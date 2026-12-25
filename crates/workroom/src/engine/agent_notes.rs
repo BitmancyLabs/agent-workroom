@@ -1,5 +1,6 @@
 //! An agent's notes changed by the person: on its page (add, change, remove, undo), or by approving a suggestion
-//! (`suggestions.rs`).
+//! (`suggestions.rs`). Its skills are changed here too, in the same way: "a note" below is either, and what differs
+//! between them is in `agent_files/learned.rs`, by [`Kind`].
 //!
 //! Only the person's own requests come here (`api/routes.rs`). No tool of an agent, no message, no workflow and no
 //! coordinator calls anything of this file; `tests/checks/test_agent_notes.py` reads the source for one that does.
@@ -24,15 +25,17 @@
 use super::agents_page::{places, SAVING_ORG_FILES};
 use super::org_files::{inside, FileEntry};
 use super::*;
-use crate::agent_files::{self, notes};
+use crate::agent_files::learned::{self, Kind};
+use crate::agent_files::{self, notes, skills};
 use crate::test_hooks;
 
 /// How many of the latest changes the page is given.
 const SHOWN: i64 = 20;
 
-/// The notes of one agent as they are now, looked at under the lock that every change of the settings folder's agents
-/// takes ([`SAVING_ORG_FILES`]): the caller holds it.
+/// The notes, or the skills, of one agent as they are now, looked at under the lock that every change of the settings
+/// folder's agents takes ([`SAVING_ORG_FILES`]): the caller holds it.
 pub(super) struct Notes {
+    pub(super) kind: Kind,
     org: String,
     agent: String,
     life: i64,
@@ -44,7 +47,13 @@ pub(super) struct Notes {
 }
 
 /// What the person is told of a change that is in place and that the database could not take.
-const NOT_KEPT: &str = "The note is changed, but Workroom could not write that down";
+fn not_kept(kind: Kind) -> Refusal {
+    let what = kind.word();
+    no(
+        500,
+        format!("The {what} is changed, but Workroom could not write that down"),
+    )
+}
 /// And of one whose agent a start did not find.
 const LEFT: &str = "Workroom was stopped while it put this in place, and did not find the agent when it started again. Start Workroom once more: it finishes this then";
 
@@ -76,6 +85,7 @@ struct Under {
     mark: String,
     /// The suggestion that is approved with it, 0 for none.
     suggestion: i64,
+    kind: Kind,
     note: String,
     agents: PathBuf,
     org: String,
@@ -101,16 +111,17 @@ enum Told {
 }
 
 impl Under {
-    fn folder(&self) -> PathBuf {
-        notes::folder(&self.agents, &self.agent)
+    fn file(&self) -> PathBuf {
+        learned::file(self.kind, &self.agents, &self.agent, &self.note)
     }
 
-    fn file(&self) -> PathBuf {
-        self.folder().join(format!("{}.md", self.note))
+    fn write_file(&self, text: &str) -> Result<PathBuf, String> {
+        let (dir, name) = learned::place(self.kind, &self.agents, &self.agent, &self.note);
+        agent_files::write_file(&dir, &name, text)
     }
 
     fn linked(&self) -> bool {
-        notes::linked(&self.agents, &self.agent).is_some()
+        learned::linked(self.kind, &self.agents, &self.agent, &self.note).is_some()
     }
 
     /// Whether the file is this now. One that cannot be read, or is behind a link, is neither what it was nor what it
@@ -119,7 +130,7 @@ impl Under {
         let file = self.file();
         !self.linked()
             && match text {
-                Some(text) => notes::read(&file).is_ok_and(|now| now == text),
+                Some(text) => learned::read(self.kind, &file).is_ok_and(|now| now == text),
                 None => !notes::there(&file),
             }
     }
@@ -133,35 +144,35 @@ impl Under {
     fn remove_file(&self) -> R<()> {
         let file = self.file();
         std::fs::remove_file(&file).map_err(|e| super::org_files::cannot_remove(&file, e))?;
-        notes::remove_folders(&self.agents, &self.agent);
+        learned::remove_folders(&self.agents, &self.agent);
         Ok(())
     }
 
     /// Give the file what it said before the change.
     fn take_back(&self) -> bool {
         match &self.was {
-            Some(text) => agent_files::write_file(&self.folder(), &self.note, text).is_ok(),
+            Some(text) => self.write_file(text).is_ok(),
             None => self.remove_file().is_ok(),
         }
     }
 }
 
 /// What a note says: its words, or its file's where they cannot be read as a note.
-pub(super) fn says(n: &notes::Listed) -> String {
+pub(super) fn says(kind: Kind, n: &notes::Listed) -> String {
     match &n.note {
         Some(note) => note.text.clone(),
-        None => notes::read(&n.file).unwrap_or_default(),
+        None => learned::read(kind, &n.file).unwrap_or_default(),
     }
 }
 
 /// The words of a note's file, as they are shown.
-fn words_in(file: &str) -> String {
-    notes::Note::parse(file).map_or_else(|_| file.to_string(), |n| n.text)
+fn words_in(kind: Kind, id: &str, file: &str) -> String {
+    learned::parse(kind, id, file).map_or_else(|_| file.to_string(), |n| n.text)
 }
 
 /// One change of a note.
 pub(super) struct Change<'a> {
-    /// The note's name; empty for a new one, which is named after its words.
+    /// The note's name; empty for a new note, which is named after its words. A new skill has one.
     pub(super) note: &'a str,
     /// Its words from now on; none takes it away.
     pub(super) text: Option<&'a str>,
@@ -191,7 +202,21 @@ impl Notes {
 
     /// What a note says now; none when it is not there. The words of its file, where they cannot be read as a note.
     pub(super) fn says(&self, id: &str) -> Option<String> {
-        self.one(id).map(says)
+        self.one(id).map(|n| says(self.kind, n))
+    }
+
+    /// Whether a new one can have this name. A note is given a free one ([`Notes::name_for`]).
+    pub(super) fn free(&self, id: &str) -> R<()> {
+        if self.kind == Kind::Note {
+            return Ok(());
+        }
+        skills::name_ok(id).map_err(|why| no(400, why))?;
+        match self.one(id) {
+            Some(_) => Err(conflict(format!(
+                "the agent has a skill {id:?} already: change that one, or take another name"
+            ))),
+            None => Ok(()),
+        }
     }
 
     pub(super) fn has(&self, text: &str) -> bool {
@@ -203,18 +228,7 @@ impl Notes {
 
     /// Whether `text` fits, in place of the note `instead` (empty: beside them all).
     pub(super) fn fits(&self, text: &str, instead: &str) -> Result<(), String> {
-        let gone = self
-            .one(instead)
-            .and_then(|n| n.note.as_ref())
-            .map_or(0, |n| n.text.chars().count());
-        let all = notes::length(&self.all) - gone + text.chars().count();
-        if all > notes::MAX_ALL {
-            return Err(format!(
-                "the agent's notes would be {all} characters together, and {} is the most: change or remove an old one",
-                notes::MAX_ALL
-            ));
-        }
-        Ok(())
+        learned::fits(self.kind, &self.all, text, instead)
     }
 
     /// A free name in the folder.
@@ -226,7 +240,7 @@ impl Notes {
     }
 
     fn file(&self, id: &str) -> PathBuf {
-        notes::folder(&self.agents, &self.agent).join(format!("{id}.md"))
+        learned::file(self.kind, &self.agents, &self.agent, id)
     }
 }
 
@@ -260,31 +274,35 @@ fn text_in<'a>(body: &'a Value, key: &str) -> &'a str {
 }
 
 /// The person looked at something else than what is there now.
-pub(super) fn changed_since(now: Option<&str>) -> Refusal {
+pub(super) fn changed_since(kind: Kind, now: Option<&str>) -> Refusal {
+    let what = kind.word();
     no(
         409,
         match now {
-            Some(now) => format!("this note has changed since. It says now: {now}"),
-            None => "this note is not there any more".into(),
+            // A skill is too long for a line of an answer: its card and its page show it.
+            Some(_) if kind == Kind::Skill => format!("this {what} has changed since"),
+            Some(now) => format!("this {what} has changed since. It says now: {now}"),
+            None => format!("this {what} is not there any more"),
         },
     )
 }
 
 impl Engine {
-    /// The notes of an agent whose file is there; the caller holds [`SAVING_ORG_FILES`].
-    pub(super) fn notes_of(&self, org: &str, agent: &str) -> R<Notes> {
+    /// The notes, or the skills, of an agent whose file is there; the caller holds [`SAVING_ORG_FILES`].
+    pub(super) fn notes_of(&self, org: &str, agent: &str, kind: Kind) -> R<Notes> {
         self.keep_note_changes();
         let (root, agents) = places(org)?;
         let (file, all) = Some(agent)
             .filter(|id| agent_files::id_ok(id))
-            .and_then(|id| agent_files::find_with_notes(&agents, id))
+            .and_then(|id| agent_files::find_with_learned(&agents, id))
             .ok_or_else(|| not_found("named agent", agent))?;
         Ok(Notes {
+            kind,
             org: org.into(),
             agent: agent.into(),
             life: self.life_of(org, &file)?,
             named: file.agent,
-            all,
+            all: all.into_of(kind),
             root,
             agents,
         })
@@ -305,9 +323,16 @@ impl Engine {
                     task: c.task,
                     text: text.into(),
                 };
-                let file = note.render();
+                // What of a skill's header Workroom does not use stays.
+                let was = learned::read(of.kind, &of.file(&id)).ok();
+                let file = learned::render(of.kind, &id, &note, was.as_deref()).map_err(|why| {
+                    conflict(format!(
+                        "the {} {id:?} cannot be written: {why}",
+                        of.kind.word()
+                    ))
+                })?;
                 // What is written reads back as the words that were approved, or it is not written.
-                if notes::Note::parse(&file).as_ref() != Ok(&note) {
+                if learned::parse(of.kind, &id, &file).as_ref() != Ok(&note) {
                     return Err(no(400, "these words cannot be kept in a file as they are"));
                 }
                 (id, Some(file))
@@ -320,13 +345,19 @@ impl Engine {
 
     /// Give a note's file the text `now` (none: no file).
     fn put_note(&self, of: &Notes, id: &str, now: Option<String>, how: How) -> R<()> {
-        if let Some(dir) = notes::linked(&of.agents, &of.agent) {
+        let what = of.kind.word();
+        if let Some(dir) = learned::linked(of.kind, &of.agents, &of.agent, id) {
             let dir = inside(&of.root, &dir);
-            return Err(conflict(format!("{dir}: {}", notes::FOLDER_LINK)));
+            return Err(conflict(format!(
+                "{dir}: the folder is a link, and a {what} is not written through one"
+            )));
         }
         let file = of.file(id);
         let was = if notes::there(&file) {
-            Some(notes::read(&file).map_err(|why| conflict(format!("the note {id:?}: {why}")))?)
+            Some(
+                learned::read(of.kind, &file)
+                    .map_err(|why| conflict(format!("the {what} {id:?}: {why}")))?,
+            )
         } else {
             None
         };
@@ -340,14 +371,15 @@ impl Engine {
         let change = self.db(|c| {
             db::insert(
                 c,
-                "INSERT INTO note_changes (org, agent, life, note, was, is_now, how, suggestion, ts, detail, mark, person_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
-                params![of.org, of.agent, of.life, id, was, now, how.action, how.suggestion, super::now(), detail.to_string(), mark, person],
+                "INSERT INTO note_changes (org, agent, life, note, was, is_now, how, suggestion, ts, detail, mark, person_id, kind) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                params![of.org, of.agent, of.life, id, was, now, how.action, how.suggestion, super::now(), detail.to_string(), mark, person, what],
             )
         })?;
         let c = Under {
             id: change,
             mark,
             suggestion: how.suggestion,
+            kind: of.kind,
             note: id.into(),
             agents: of.agents.clone(),
             org: of.org.clone(),
@@ -364,7 +396,7 @@ impl Engine {
             match self.note_change_failed(&c, told) {
                 Failed::Over => return Err(e),
                 Failed::Counts => {}
-                Failed::NotKept => return Err(no(500, NOT_KEPT)),
+                Failed::NotKept => return Err(not_kept(of.kind)),
             }
         }
         // The agent is another version of itself from here on: its record shows the date.
@@ -384,8 +416,7 @@ impl Engine {
         };
         let recorded = match &c.is_now {
             Some(text) => {
-                let file = agent_files::write_file(&c.folder(), &c.note, text)
-                    .map_err(|why| no(500, why))?;
+                let file = c.write_file(text).map_err(|why| no(500, why))?;
                 test_hooks::wait(test_hook!("WORKROOM_TEST_NOTE_WRITTEN_WAITS"));
                 self.record_written(&file, c.was.as_deref(), entry)
             }
@@ -448,7 +479,10 @@ impl Engine {
         if told == Told::Done {
             self.happened(
                 "workroom",
-                "agent_note.not_done",
+                match c.kind {
+                    Kind::Note => "agent_note.not_done",
+                    Kind::Skill => "agent_skill.not_done",
+                },
                 "agents",
                 // It ends what a person began, so it is kept with them.
                 json!({"org": c.org, "agent": c.agent, "note": c.note, "change": c.action,
@@ -485,8 +519,8 @@ impl Engine {
             let unended = lock(&self.note_changes);
             (of(&unended.in_place), of(&unended.left))
         };
-        if in_place.is_some() {
-            return Err(no(500, NOT_KEPT));
+        if let Some(c) = in_place {
+            return Err(not_kept(c.kind));
         }
         match left {
             Some(c) if self.life_there(&c) == Some(c.life) => Err(conflict(LEFT)),
@@ -503,7 +537,7 @@ impl Engine {
     /// Nothing of it is there: its row goes, and an empty folder that was made for it.
     fn forget_note_change(&self, c: &Under) {
         if !c.linked() {
-            notes::remove_folders(&c.agents, &c.agent);
+            learned::remove_folders(&c.agents, &c.agent);
         }
         if let Err(e) =
             self.db(|db| db::exec(db, "DELETE FROM note_changes WHERE id = ?1", params![c.id]))
@@ -530,8 +564,8 @@ impl Engine {
         let cut = self.db(|c| {
             db::rows(
                 c,
-                "SELECT c.id, c.mark, c.org, c.agent, c.life, c.note, c.was, c.is_now, c.how, c.suggestion, c.detail, c.person_id, \
-                 EXISTS (SELECT 1 FROM note_changes n WHERE n.id > c.id AND n.org = c.org AND n.agent = c.agent AND n.note = c.note) AS newer, \
+                "SELECT c.id, c.mark, c.kind, c.org, c.agent, c.life, c.note, c.was, c.is_now, c.how, c.suggestion, c.detail, c.person_id, \
+                 EXISTS (SELECT 1 FROM note_changes n WHERE n.id > c.id AND n.org = c.org AND n.agent = c.agent AND n.note = c.note AND (n.kind = 'skill') = (c.kind = 'skill')) AS newer, \
                  EXISTS (SELECT 1 FROM suggestions s WHERE s.id = c.suggestion AND s.state = 'dismissed') AS dismissed \
                  FROM note_changes c WHERE c.done = 0 ORDER BY c.id",
                 params![],
@@ -543,6 +577,7 @@ impl Engine {
                 id: row["id"].as_i64().unwrap_or(0),
                 mark: word("mark"),
                 suggestion: row["suggestion"].as_i64().unwrap_or(0),
+                kind: Kind::of(&word("kind")),
                 note: word("note"),
                 agents: crate::orgs::agents_of(&root, &word("org")),
                 org: word("org"),
@@ -627,7 +662,7 @@ impl Engine {
     fn note_change_told(&self, c: &Under) -> Result<Told, String> {
         // What does not wait is in the record already, if it ever happened: so this first.
         let waits = |action: &str| self.recorder.waits(action, "note_change", &c.mark);
-        if waits("agent_note.not_done") {
+        if waits("agent_note.not_done") || waits("agent_skill.not_done") {
             return Ok(Told::NotDone);
         }
         let mut told = if waits(&c.action) {
@@ -650,7 +685,8 @@ impl Engine {
             if entry["detail"]["note_change"] != c.mark.as_str() {
                 continue;
             }
-            if entry["action"] == "agent_note.not_done" {
+            if entry["action"] == "agent_note.not_done" || entry["action"] == "agent_skill.not_done"
+            {
                 return Ok(Told::NotDone);
             }
             told = Told::Done;
@@ -673,11 +709,11 @@ impl Engine {
         (from.into(), same.then_some(task.id))
     }
 
-    /// `GET /api/orgs/ORG/agents/ID/notes`: the notes, each file that cannot be used with why, and the latest changes,
-    /// each with whether it can be undone.
-    pub fn agent_notes_view(&self, org: &str, agent: &str) -> R<Value> {
+    /// `GET /api/orgs/ORG/agents/ID/notes`, or `skills`: each of them, a file that cannot be used with why, and the
+    /// latest changes, each with whether it can be undone.
+    pub fn agent_notes_view(&self, org: &str, agent: &str, kind: Kind) -> R<Value> {
         let _one = lock(&SAVING_ORG_FILES);
-        let of = self.notes_of(org, agent)?;
+        let of = self.notes_of(org, agent, kind)?;
         let placed = self.placed()?;
         let shown: Vec<Value> = of
             .all
@@ -690,6 +726,8 @@ impl Engine {
                     "says": of.says(&n.id), "date": note.date, "task": task,
                     // The number, where this Workroom has that task: the page leads to it.
                     "task_id": task_id,
+                    // What is in its header or its folder that Workroom does not use.
+                    "unused": n.unused,
                 })
             })
             .collect();
@@ -697,73 +735,94 @@ impl Engine {
             db::rows(
                 c,
                 "SELECT id, note, was, is_now, how, suggestion, ts FROM note_changes \
-                 WHERE org = ?1 AND agent = ?2 AND life = ?3 AND done = 1 ORDER BY id DESC LIMIT ?4",
-                params![org, agent, of.life, SHOWN],
+                 WHERE org = ?1 AND agent = ?2 AND life = ?3 AND done = 1 AND (kind = 'skill') = (?5 = 'skill') \
+                 ORDER BY id DESC LIMIT ?4",
+                params![org, agent, of.life, SHOWN, kind.word()],
             )
         })?;
         let changes: Vec<Value> = changes
             .into_iter()
             .map(|mut c| {
-                let words = |v: &Value| v.as_str().map(words_in);
-                let file = of.file(c["note"].as_str().unwrap_or(""));
+                let id = c["note"].as_str().unwrap_or("").to_string();
+                let words = |v: &Value| v.as_str().map(|text| words_in(kind, &id, text));
+                let file = of.file(&id);
                 c["can_undo"] = json!(self.undoes(&of, &c, &file).is_ok());
                 c["was"] = json!(words(&c["was"]));
                 c["is_now"] = json!(words(&c["is_now"]));
                 c
             })
             .collect();
+        let (length, most, most_one) = match kind {
+            Kind::Note => (notes::length(&of.all), notes::MAX_ALL, notes::MAX_NOTE),
+            Kind::Skill => (of.all.len(), skills::MAX_SKILLS, skills::MAX_TEXT),
+        };
         Ok(json!({
-            "notes": shown, "changes": changes, "length": notes::length(&of.all),
-            "most": notes::MAX_ALL, "most_note": notes::MAX_NOTE,
+            kind.many(): shown, "changes": changes, "length": length, "most": most, "most_note": most_one,
         }))
     }
 
     /// Whether a change can be undone: the note's file is still what the change left.
     fn undoes(&self, of: &Notes, change: &Value, file: &Path) -> R<()> {
-        let there = notes::there(file).then(|| notes::read(file).unwrap_or_default());
+        let there = notes::there(file).then(|| learned::read(of.kind, file).unwrap_or_default());
         if there.as_deref() != change["is_now"].as_str() {
-            return Err(conflict(
-                "the note has changed again since, so this change cannot be undone",
-            ));
+            return Err(conflict(format!(
+                "the {} has changed again since, so this change cannot be undone",
+                of.kind.word()
+            )));
         }
-        if let Some(Ok(note)) = change["was"].as_str().map(notes::Note::parse) {
-            let id = change["note"].as_str().unwrap_or("");
+        let id = change["note"].as_str().unwrap_or("");
+        let was = change["was"].as_str();
+        if let Some(Ok(note)) = was.map(|text| learned::parse(of.kind, id, text)) {
             of.fits(&note.text, id).map_err(conflict)?;
         }
         Ok(())
     }
 
-    /// `POST …/notes`: a note of the person's own.
-    pub fn add_agent_note(&self, org: &str, agent: &str, body: &Value) -> R<Value> {
-        let text = notes::words("the note", text_in(body, "text"), notes::MAX_NOTE)
-            .map_err(|why| no(400, why))?;
+    /// `POST …/notes` or `…/skills`: one of the person's own. A skill is named (`name`).
+    pub fn add_agent_note(&self, org: &str, agent: &str, kind: Kind, body: &Value) -> R<Value> {
+        let text = learned::words(kind, text_in(body, "text")).map_err(|why| no(400, why))?;
+        let name = match kind {
+            Kind::Note => "",
+            Kind::Skill => text_in(body, "name"),
+        };
         let _one = lock(&SAVING_ORG_FILES);
-        let of = self.notes_of(org, agent)?;
+        let of = self.notes_of(org, agent, kind)?;
+        of.free(name)?;
         if of.has(&text) {
-            return Err(conflict("the agent has this note already"));
+            let what = kind.word();
+            return Err(conflict(format!("the agent has this {what} already")));
         }
         let id = self.change_note(
             &of,
             Change {
-                note: "",
+                note: name,
                 text: Some(&text),
                 task: String::new(),
                 how: How {
-                    action: "agent_note.add",
+                    action: match kind {
+                        Kind::Note => "agent_note.add",
+                        Kind::Skill => "agent_skill.add",
+                    },
                     detail: json!({}),
                     suggestion: 0,
                 },
             },
         )?;
-        Ok(json!({"ok": true, "note": id}))
+        Ok(json!({"ok": true, kind.word(): id}))
     }
 
     /// `POST …/notes/NOTE`: other words for a note (`text`); `was` is what the person saw.
-    pub fn change_agent_note(&self, org: &str, agent: &str, note: &str, body: &Value) -> R<Value> {
-        let text = notes::words("the note", text_in(body, "text"), notes::MAX_NOTE)
-            .map_err(|why| no(400, why))?;
+    pub fn change_agent_note(
+        &self,
+        org: &str,
+        agent: &str,
+        kind: Kind,
+        note: &str,
+        body: &Value,
+    ) -> R<Value> {
+        let text = learned::words(kind, text_in(body, "text")).map_err(|why| no(400, why))?;
         let _one = lock(&SAVING_ORG_FILES);
-        let of = self.notes_of(org, agent)?;
+        let of = self.notes_of(org, agent, kind)?;
         self.seen_as_it_is(&of, note, body)?;
         if of.says(note).as_deref() == Some(&text) {
             return Ok(json!({"ok": true, "same": true}));
@@ -781,7 +840,10 @@ impl Engine {
                 text: Some(&text),
                 task,
                 how: How {
-                    action: "agent_note.change",
+                    action: match kind {
+                        Kind::Note => "agent_note.change",
+                        Kind::Skill => "agent_skill.change",
+                    },
                     detail: json!({}),
                     suggestion: 0,
                 },
@@ -791,9 +853,16 @@ impl Engine {
     }
 
     /// `POST …/notes/NOTE/remove`; `was` is what the person saw.
-    pub fn remove_agent_note(&self, org: &str, agent: &str, note: &str, body: &Value) -> R<Value> {
+    pub fn remove_agent_note(
+        &self,
+        org: &str,
+        agent: &str,
+        kind: Kind,
+        note: &str,
+        body: &Value,
+    ) -> R<Value> {
         let _one = lock(&SAVING_ORG_FILES);
-        let of = self.notes_of(org, agent)?;
+        let of = self.notes_of(org, agent, kind)?;
         self.seen_as_it_is(&of, note, body)?;
         self.change_note(
             &of,
@@ -802,7 +871,10 @@ impl Engine {
                 text: None,
                 task: String::new(),
                 how: How {
-                    action: "agent_note.remove",
+                    action: match kind {
+                        Kind::Note => "agent_note.remove",
+                        Kind::Skill => "agent_skill.remove",
+                    },
                     detail: json!({}),
                     suggestion: 0,
                 },
@@ -813,32 +885,44 @@ impl Engine {
 
     /// The note is there and says what the person was shown (`was`).
     fn seen_as_it_is(&self, of: &Notes, note: &str, body: &Value) -> R<()> {
-        let says = of.says(note).ok_or_else(|| not_found("note", note))?;
+        let what = of.kind.word();
+        let says = of.says(note).ok_or_else(|| not_found(what, note))?;
         match body["was"].as_str() {
             Some(was) if was == says => Ok(()),
-            Some(_) => Err(changed_since(Some(&says))),
-            None => Err(no(400, "was is what the note said when you looked at it")),
+            Some(_) => Err(changed_since(of.kind, Some(&says))),
+            None => Err(no(
+                400,
+                format!("was is what the {what} said when you looked at it"),
+            )),
         }
     }
 
     /// `POST …/note-changes/N/undo`: the note is again what it was before that change. It is a change itself.
     pub fn undo_agent_note(&self, org: &str, agent: &str, change: i64) -> R<Value> {
         let _one = lock(&SAVING_ORG_FILES);
-        let of = self.notes_of(org, agent)?;
+        self.keep_note_changes();
         let c = self
             .db(|c| {
                 db::one(
                     c,
-                    "SELECT note, was, is_now FROM note_changes WHERE id = ?1 AND org = ?2 AND agent = ?3 AND life = ?4 AND done = 1",
-                    params![change, org, agent, of.life],
+                    "SELECT kind, life, note, was, is_now FROM note_changes WHERE id = ?1 AND org = ?2 AND agent = ?3 AND done = 1",
+                    params![change, org, agent],
                 )
             })?
-            .ok_or_else(|| not_found("change", change))?;
+            .unwrap_or_default();
+        let kind = Kind::of(c["kind"].as_str().unwrap_or(""));
+        let of = self.notes_of(org, agent, kind)?;
+        if c["life"].as_i64() != Some(of.life) {
+            return Err(not_found("change", change));
+        }
         let id = c["note"].as_str().unwrap_or("");
         self.undoes(&of, &c, &of.file(id))?;
         let was = c["was"].as_str().map(str::to_string);
         let how = How {
-            action: "agent_note.undo",
+            action: match kind {
+                Kind::Note => "agent_note.undo",
+                Kind::Skill => "agent_skill.undo",
+            },
             detail: json!({"change": change}),
             suggestion: 0,
         };

@@ -596,6 +596,7 @@ fn differences(was: &Version, is: &Version) -> Vec<Value> {
     [
         "instructions",
         "notes",
+        "skills",
         "kind",
         "account",
         "model",
@@ -606,7 +607,7 @@ fn differences(was: &Version, is: &Version) -> Vec<Value> {
     .into_iter()
     .filter(|k| was[*k] != is[*k])
     .map(|k| {
-        if ["instructions", "notes"].contains(&k) {
+        if ["instructions", "notes", "skills"].contains(&k) {
             json!({"what": k})
         } else {
             json!({"what": k, "from": was[k], "to": is[k]})

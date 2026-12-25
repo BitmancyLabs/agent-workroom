@@ -53,6 +53,9 @@ impl Engine {
         let (task_id, sid) = (ctx.task_id, ctx.sid);
         // The program has ended and its work is still to be brought back: a test holds the turn here.
         crate::test_hooks::wait(test_hook!("WORKROOM_TEST_KEEP_HOLD"));
+        if ended_well {
+            self.files_told(ctx);
+        }
         if ctx.access.keeps_nothing() {
             // A turn that only reads leaves nothing to bring back: its work copy was read-only where the agent
             // saw it. One that tries things leaves all it wrote in its copy, which was for that alone. Nothing is

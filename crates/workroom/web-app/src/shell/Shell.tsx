@@ -57,6 +57,7 @@ import { dropWant, want } from "../lib/openTask";
 import { byId, popupTakes, takeEscape, useOpen } from "../lib/overlay";
 import { api } from "../lib/api";
 import { isArchived, setArchived } from "../lib/archive";
+import { attemptsOf, tryWords } from "../lib/attempts";
 import { Overview, NeedsView, TasksView } from "../views/Overview";
 import { RecordView, SandboxFacts, SandboxView } from "../views/Record";
 import { AddProjectDialog, openProjectDialog, ProjectCheckDialog } from "../views/AddProject";
@@ -399,17 +400,22 @@ function NavItems({ side, now, counts = {} }: { side: "work" | "org" | "connecti
 function TaskLink({ t, openId }: { t: Task; openId: number | null }) {
   const { setOpenMobile } = useSidebar();
   const archived = isArchived(t);
+  // The row of all attempts at one piece of work: how they stand under its title, and open while one of them is.
+  const words = tryWords(t), open = t.id === openId || attemptsOf(t).some((a) => a.task === openId);
   return (
     <SidebarMenuItem>
-      <SidebarMenuButton size="sm" isActive={t.id === openId} className={cn("tnav pl-3", !t.chat && "pr-7", openId !== null && t.id !== openId && !t.chat && ROOM, t.id === openId && "open", archived && "archived text-muted-foreground")} data-task={t.id}
+      <SidebarMenuButton size="sm" isActive={open} className={cn("tnav pl-3", !t.chat && !words && "pr-7", openId !== null && !open && !t.chat && ROOM, open && "open", archived && "archived text-muted-foreground", words && "h-auto! py-1")} data-task={t.id}
         {...row(`task-${t.id}`, () => { logAction("nav.task", { id: t.id }); setOpenMobile(false); })}>
-        <span className={cn("dot size-1.5 flex-none rounded-full", STAGE_DOT[stageOf(t)])}></span><span className="t truncate">{t.title}</span>
+        <span className={cn("dot size-1.5 flex-none rounded-full", STAGE_DOT[stageOf(t)])}></span>{words
+          ? <span className="flex min-w-0 flex-col"><span className="t truncate">{t.title}</span><span data-attempts className="text-xs text-muted-foreground whitespace-normal">{words}</span></span>
+          : <span className="t truncate">{t.title}</span>}
         {t.messages_held ? <span className="held-mark ml-auto flex-none rounded-full bg-wb-s-amber-bg px-1.5 font-mono text-[10px] text-wb-s-amber wb-num" title="Messages between agents held for you">{`${t.messages_held} held`}</span> : null}
       </SidebarMenuButton>
-      <OpenBeside where={`task-${t.id}`} words={t.title} className={t.chat ? undefined : "right-8 max-[640px]:right-11"} />
+      <OpenBeside where={`task-${t.id}`} words={t.title} className={t.chat || words ? undefined : "right-8 max-[640px]:right-11"} />
       {/* Archive, as in Claude Code: shown on hover or focus, it only takes the task out of this list. A quick chat is
-          in no project's list, and the server refuses to archive one. */}
-      {!t.chat && <SidebarMenuAction showOnHover className="tarchive" data-task={t.id} title={archived ? `Unarchive ${t.title}` : `Archive ${t.title}`}
+          in no project's list, and the server refuses to archive one. Attempts are archived one by one, each on its page:
+          here it would put away one of them and leave the row. */}
+      {!t.chat && !words && <SidebarMenuAction showOnHover className="tarchive" data-task={t.id} title={archived ? `Unarchive ${t.title}` : `Archive ${t.title}`}
         aria-label={archived ? `Unarchive ${t.title}` : `Archive ${t.title}`} onClick={() => void setArchived(t.id, !archived)}>
         {archived ? <ArchiveRestore /> : <Archive />}
       </SidebarMenuAction>}

@@ -21,6 +21,7 @@ import { goOrBeside } from "../lib/beside";
 import { go, place, useRoute } from "../lib/route";
 import { otherTheme, setTheme, useDark } from "../lib/theme";
 import { dateTime, rel } from "../lib/time";
+import { attemptOf, tryWords } from "../lib/attempts";
 import { agentName, isClosed, plural, stageOf } from "../lib/words";
 import { StatePill } from "../task/pills";
 import { openProjectDialog } from "../views/AddProject";
@@ -34,6 +35,8 @@ const KBD = "rounded border bg-muted px-1.5 font-mono text-[11px] whitespace-now
 
 // Which task a place is in, beside its title: the project, and its number, which tells two tasks of one title apart.
 const whereOf = (here: Here | null, hit: Hit) => `${here?.nameOf(hit.project_id) ?? ""} · #${hit.task}`;
+// A task's project, with how its attempts stand where it has several, or which attempt it is.
+const placeOfTask = (t: Task, project: string) => [project, tryWords(t) || attemptOf(t)?.words].filter(Boolean).join(" · ");
 const sayer = (hit: Hit) => (hit.by === "agent" ? agentName(hit.role ?? "", hit.agent) : hit.by === "task" ? "The task’s text" : "You");
 
 // A place where the words were said: the task and where it is, who said it and when, and the words around them with the
@@ -82,7 +85,9 @@ function commands(st: any, here: Here | null, dark: boolean): Cmd[] { // eslint-
 function matchTasks(here: Here | null, raw: string, projectName: (id: number) => string, openOnly = false): Task[] {
   const q = raw.trim().toLowerCase();
   const n = Number(/^t?(\d+)$/.exec(q)?.[1]);
-  const all: Task[] = here?.tasks ?? [];
+  // An attempt has no row of its own, and is found by its number.
+  const attempt = q ? here?.st.attempts?.find((t: Task) => t.id === n && t.attempt.state === "open" && !here.tasks.some((x) => x.id === n)) : null;
+  const all: Task[] = [...(attempt ? [attempt] : []), ...(here?.tasks ?? [])];
   const filtered = q
     ? all.filter((t) => t.id === n || `t${t.id} ${t.title} ${projectName(t.project_id)}`.toLowerCase().includes(q))
     // With nothing typed, the open tasks not archived; typed words find archived ones too.
@@ -146,7 +151,7 @@ export function Jump({ st, here, projectName }: { st: any; here: Here | null; pr
       <span className="grid size-7 place-items-center rounded-md bg-muted text-muted-foreground"><Ic className="size-4" /></span>
       <span className="flex min-w-0 flex-col"><b className="truncate font-semibold">{words}</b><span className="truncate text-xs text-muted-foreground">{help}</span></span>
     </>;
-    if (it.task) { const t = it.task; return <div {...attrs} data-task={t.id}>{body(MessageSquare, t.title, projectName(t.project_id))}<span className="legacy"><StatePill task={t} /></span></div>; }
+    if (it.task) { const t = it.task; return <div {...attrs} data-task={t.id}>{body(MessageSquare, t.title, placeOfTask(t, projectName(t.project_id)))}<span className="legacy"><StatePill task={t} /></span></div>; }
     if (it.hit) return <div {...attrs} data-said={it.hit.entry} data-task={it.hit.task}><HitRow hit={it.hit} where={whereOf(here, it.hit)} /></div>;
     const [ic, words, help, , , key] = it.cmd!;
     return <div {...attrs} data-command={words}>{body(ic, words, help)}{key && !isOff(key) ? <kbd className={KBD}>{keyWords(chosen(key))}</kbd> : null}</div>;
@@ -203,7 +208,7 @@ export function PhoneFind({ here }: { here: Here | null }) {
           <button key={t.id} type="button" data-task={t.id} className="flex items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-muted"
             onClick={() => { logAction("find.task", { id: t.id }); close(); go(`task-${t.id}`); }}>
             <span className={cn("size-1.5 flex-none rounded-full", STAGE_DOT[stageOf(t)])}></span><span className="min-w-0 flex-1 truncate">{t.title}</span>
-            <span className="truncate text-xs text-muted-foreground">{nameOf(t.project_id)}</span>
+            <span className="truncate text-xs text-muted-foreground">{placeOfTask(t, nameOf(t.project_id))}</span>
           </button>
         )) : <div className="px-2 py-2 text-sm text-muted-foreground">{`No task matches "${find.trim()}".`}</div>}
         {found.state === "off" ? null : <div className="px-2.5 pb-1 pt-2 font-mono text-[11px] text-muted-foreground">In conversations</div>}

@@ -14,7 +14,7 @@ use std::process::ExitStatus;
 use super::org_files::{cannot_remove, free_id, inside, FileEntry, OrgFile};
 use super::said;
 use super::*;
-use crate::agent_files::{self, notes};
+use crate::agent_files::{self, learned};
 
 /// How long a program is given to say its version or whether it is signed in.
 const ASK_TIME: Duration = Duration::from_secs(15);
@@ -633,7 +633,7 @@ impl Engine {
             ));
         }
         let mut a = agent_files::NamedAgent::from_json(id, body);
-        a.learned = notes::told(&notes::list(&dir, id));
+        learned::Learned::read(&dir, id).give(&mut a);
         let mut kept_effort = None;
         let mut had = Vec::new();
         // A page that does not know accounts sends none: the file's account stays, when the kind stays.
@@ -688,7 +688,7 @@ impl Engine {
         Ok(json!({"ok": true, "agent": a.json()}))
     }
 
-    /// A named agent taken away: its file and its notes are removed, and the record keeps what they said. A file of
+    /// A named agent taken away: its file, its notes and its skills are removed, and the record keeps what they said. A file of
     /// another kind in its folder stays where it is.
     pub fn remove_named_agent(&self, org: &str, id: &str) -> R<Value> {
         let id = named_id(id)?;
@@ -696,7 +696,7 @@ impl Engine {
         let (root, dir) = places(org)?;
         let file = dir.join(format!("{id}.md"));
         let before = std::fs::read_to_string(&file).map_err(|_| not_found("named agent", id))?;
-        let kept = notes::kept(&dir, id);
+        let kept = learned::kept(&dir, id);
         let mut detail =
             json!({"id": id, "org": org, "file": inside(&root, &file), "text": before});
         if !kept.is_empty() {
@@ -716,7 +716,7 @@ impl Engine {
             },
             cannot_remove,
         )?;
-        notes::remove_folders(&dir, id);
+        learned::remove_folders(&dir, id);
         self.agent_was_removed(org, id);
         // What was suggested for it waits for nobody any more.
         self.emit(0, 0, "state", json!({"org": org}));

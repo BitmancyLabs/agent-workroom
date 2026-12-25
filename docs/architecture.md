@@ -151,9 +151,13 @@ copy of your files. What it wrote comes back through one checked path, and you r
    Workroom into the work copy, as `.workroom/attachments/NAME`, when the message's turn begins, and the message says
    that path. The same rule holds: each folder on the way is opened by handle without following a link, and the file
    is made new, never written through a link or over another file, so a link the agent left there makes the save fail
-   and writes nothing elsewhere (`engine/composer.rs`, `save_docs`; a unit test holds it). Its name keeps only its last
-   part. Nothing is converted or opened on the host. The folder holds an ignore file of its own, so the file is in no
-   commit.
+   and writes nothing elsewhere (`engine/composer.rs`, `save_docs_but`; a unit test holds it). Its name keeps only its
+   last part. Nothing is converted or opened on the host. The folder holds an ignore file of its own, so the file is in
+   no commit; Workroom puts that ignore file back before each commit, as an agent can take it out (`kept_out_of_commits`).
+   Workroom keeps each attached file, a picture or a text file too, in its database (`item_files`) until the item ends,
+   and before each turn puts back by the same rule what the turn's copy lacks (`engine/composer/item_files.rs`). It
+   looks files up by the item whose turn it is, and no sandbox is shown the database, so no other item's agent gets
+   them. They are taken away in the database step that ends the item; a daily backup from before still holds them.
 4. Its network is one socket. A proxy on the other side passes connections to listed places and refuses the rest:
    the list of the agent the task runs, which is also what the agent is told it can reach.
    **Only the agent program itself gets to those places** (`crates/proxy/src/opener.rs`), so that a command cannot send
@@ -807,7 +811,10 @@ folder shared for reading (`shares`) is not a row of `folders` yet.
 A task given to several agents (not to be used yet, [agents.md](agents.md#one-task-for-several-agents)) is a row of `tries`,
 and `attempts` names the tasks that are its attempts (`db/tries.rs`, `engine/tries.rs`). What an attempt may not do
 before it is kept is asked in one place, `engine/attempts.rs`, as is which attempts have a row of their own in a list
-(`UNDER_A_TRY`). The person's choice is one write that only one request can make; its entry in the record and the discards
+(`UNDER_A_TRY`). `engine/attempts_row.rs` makes the one row that stands for the others in every list a person is shown; a
+unit test names each file that reads `seen_tasks`, and refuses one that is new or lists tasks for a person without asking.
+Another organization is told of an attempt what it is told of any task: that it is there, and no title, word or number of
+it (`api/apart.rs`). The person's choice is one write that only one request can make; its entry in the record and the discards
 follow from it, also after a restart. That only one attempt ever goes into the project is held twice: the engine refuses
 the others in words, and a trigger on `finish_line` refuses them also to an earlier Workroom, which knows no attempts.
 The rows go with their tasks and their project, by triggers. Attempts are kept from each other by Workroom's tools, by
@@ -1911,13 +1918,16 @@ every session has that server, for `read_web_page` ([below](#web-search-and-web-
   picks, with that project's agent and checks. The agent's answer does not say whether a project it named exists.
   A proposal that names a goal is made a request to that goal ([requests.md](requests.md)) by the same Start, by the
   person, and no other way. Tests in `crates/workroom/tests/flow_acp_flow.py` and `flow_requests.py` hold it.
-- **Only the person changes what an agent is told from earlier work.** `suggest_note` (`engine/suggestions.rs`) keeps an
-  agent's suggestion for its [notes](agents.md#notes), and nothing more. A note is put in place, changed or taken away
+- **Only the person changes what an agent is told from earlier work.** `suggest_note` and `suggest_skill`
+  (`engine/suggestions.rs`) keep an agent's suggestion for its [notes](agents.md#notes) or [skills](agents.md#skills), and
+  nothing more. What is said here of a note holds for a skill: both go through the same code, and what differs between
+  the two files is in `agent_files/learned.rs`. A note is put in place, changed or taken away
   only by the person's own requests (`engine/agent_notes.rs`): no tool, message, workflow or coordinator leads there, and
   `tests/checks/test_agent_notes.py` reads the source for one that does. The notes are files of the settings folder, which
   no sandbox shows. Who suggests is the named agent of the turn, as the meter has it, not what the call says; it reaches
-  another agent of its organization only where its own file says `suggests: org`, and none of another organization. The
-  card shows every word as plain text above its buttons, and a text with characters nobody sees is refused. What was
+  another agent of its organization only where its own file says `suggests: org`, and none of another organization. A task whose project
+  has moved to another organization than the one it was made in reads no skill and suggests nothing until it is back
+  (`flow_places.py`). The card shows every word as plain text above its buttons, and a text with characters nobody sees is refused. What was
   approved is what is written, and a note that says something else by then than the card showed is not written over. The
   words of a suggestion that waits or was dismissed are told to no later task by themselves; an agent that looks into
   another task's work ([messages.md](messages.md)) can read there what was suggested in it (its record leaves that out
@@ -1927,11 +1937,13 @@ every session has that server, for `read_web_page` ([below](#web-search-and-web-
   (`agent_note.not_done`) where that had it already, and the card waits again. While a change is in place that the database could not take, or a
   cut one waits for its agent's file to be there, the suggestion is not decided against what the file says. A change is known in the record by a random
   mark, never by its number. Notes are told as words, after the agent's instructions: nothing reads them for a rule, a
-  tool, a place or a login. What this does not hold: an agent that runs with the sandbox off can use the page as the
+  tool, a place or a login. Of a skill the agent is told the name and what it is for, and `read_skill` gives it the text as
+  it is when it asks; a header that says `allowed-tools`, and any file beside `SKILL.md`, is not used, and no skill is
+  put into a work copy or an agent program's own folder. What this does not hold: an agent that runs with the sandbox off can use the page as the
   person does, so it could approve a suggestion of its own ([agents.md](agents.md#without-a-sandbox)); approved words
   are followed as well as the model follows any, so a bad note the person approves does harm until it is removed; and where the person made the settings folder itself a project, a task's work there can change
   the notes, as it can the agents' files, once they press Finish. `crates/workroom/tests/flow_agent_notes.py`,
-  `flow_agent_notes_whole.py`, `flow_agent_notes_cut.py` and `flow_agent_notes_unended.py` hold the rest.
+  `flow_agent_notes_whole.py`, `flow_agent_notes_cut.py`, `flow_agent_notes_unended.py` and `flow_agent_skills.py` hold the rest.
 - **A project's coordinator starts only what the person let it.** It is off until the person turns it on in the
   project's settings, and starts tasks without asking only when they chose "Starts tasks itself"; otherwise,
   and by default, `start_task` is a proposal. A task it starts is made in its own project alone, as the New task form makes one,

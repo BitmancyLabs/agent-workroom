@@ -28,6 +28,8 @@
 use std::collections::BTreeSet;
 
 use super::at_once::AtOnce;
+use super::attempts::could_not_start;
+use super::attempts_row::{pieces, say_choice, waits_words, Piece};
 use super::maker::{maker_of, one_line, Maker, ANSWER};
 pub use super::maker::{named, Driver};
 use super::notices::Notice;
@@ -36,7 +38,7 @@ use super::*;
 /// The words of `standing.rs` that stop work until the person answers, whoever made the task. `line_stands`: the line of
 /// finished work stands still on this task for something in the person's own folder.
 /// `before_you_start`: only the person can accept it, and the task goes on by itself then.
-const STOPS: &[&str] = &[
+pub(super) const STOPS: &[&str] = &[
     "asks",
     "before_you_start",
     "held",
@@ -45,7 +47,7 @@ const STOPS: &[&str] = &[
     "line_stands",
 ];
 /// Those of a task at rest that waits for a next move: its maker's, when it has one that still looks.
-const TURN: &[&str] = &[
+pub(super) const TURN: &[&str] = &[
     "failed",
     "stopped",
     "interrupted",
@@ -126,8 +128,24 @@ impl Engine {
         if away > 0 && word != "asks" && self.rest_since(task) <= away {
             return nobody(word);
         }
+        let attempt = rows.attempt(id);
+        // One that was not kept is about to be discarded: it waits for nobody.
+        if attempt.is_some_and(|a| a["try_state"] != "open") {
+            return nobody(word);
+        }
         if STOPS.contains(&word) {
             return yours(word, "stops");
+        }
+        // One of several at the same work: what is done waits for the others, and then for the choice
+        // (`attempts_row.rs`). What went wrong is told at once.
+        if attempt.is_some() {
+            let wrong = matches!(word, "failed" | "interrupted")
+                || word == "not_started" && could_not_start(&task["state"], &task["note"]);
+            return if wrong {
+                yours(word, "turn")
+            } else {
+                nobody(word)
+            };
         }
         let level = match word {
             ANSWER => "read",
@@ -242,8 +260,9 @@ impl Engine {
         let besides = many("held_messages") + many("proposals") + many("suggestions");
         let shares = state["shares"].as_array().cloned().unwrap_or_default();
         if let Value::Array(mut tasks) = state["tasks"].take() {
-            state["needs_you"] = self.add_moves(&mut tasks, besides, &shares, &rows);
-            state["tasks"] = Value::Array(tasks);
+            let (needs, pieces) = self.add_moves(&mut tasks, besides, &shares, &rows);
+            state["needs_you"] = needs;
+            Self::say_attempts(&mut state, tasks, &rows.tried, &pieces);
         }
         Ok(state)
     }
@@ -257,6 +276,7 @@ impl Engine {
             if let Some(task) = answer["task"].as_object_mut() {
                 task.remove("acted_on");
             }
+            page_reads::reading(|| self.say_attempt(&mut answer["task"], "move"));
         }
         answer
     }
@@ -264,14 +284,15 @@ impl Engine {
     /// Put on each task whose move it is (`move`), and give what the page counts and lists: `count`, all that waits for
     /// the person; `tasks`, those of it that are tasks; `others`, the tasks that wait for somebody else. `besides` is
     /// what waits for the person and is no task: messages held, tasks proposed, notes suggested. A folder an agent asked
-    /// for is counted as its request, and its task not once more. `rows`: those read with the tasks.
+    /// for is counted as its request, and its task not once more. `rows`: those read with the tasks. With it the pieces of
+    /// work whose attempts are still to be chosen from: each attempt that asks counts, and an open choice counts once.
     pub(super) fn add_moves(
         &self,
         tasks: &mut [Value],
         besides: usize,
         shares: &[Value],
         rows: &AtOnce,
-    ) -> Value {
+    ) -> (Value, Vec<Piece>) {
         let asked: BTreeSet<i64> = shares
             .iter()
             .filter_map(|s| s["task_id"].as_i64())
@@ -279,8 +300,19 @@ impl Engine {
         let (mut mine, mut others) = (Vec::new(), Vec::new());
         let all = waits::HoldsAll::default();
         for task in tasks.iter_mut() {
+            task["move"] = self.move_of(task, &all, Some(rows));
+        }
+        let pieces = pieces(&rows.tried, |id| {
+            let row = tasks.iter().find(|t| t["id"] == json!(id));
+            row.map_or_else(Default::default, |t| {
+                let word = t["move"]["why"].as_str().unwrap_or("");
+                (word.to_string(), waits_words(t).to_string())
+            })
+        });
+        for task in tasks.iter_mut() {
             let id = task["id"].as_i64().unwrap_or(0);
-            let said = self.move_of(task, &all, Some(rows));
+            let mut said = task["move"].take();
+            say_choice(&pieces, id, &mut said);
             match said["who"].as_str() {
                 Some("you")
                     if said["why"] == "asks"
@@ -292,7 +324,11 @@ impl Engine {
             }
             task["move"] = said;
         }
-        json!({"count": mine.len() + besides + shares.len(), "tasks": mine, "others": others})
+        let count = mine.len() + besides + shares.len();
+        (
+            json!({"count": count, "tasks": mine, "others": others}),
+            pieces,
+        )
     }
 
     /// [`Engine::whose_move`] of a task from its row, with the cheap answers first: this is asked of every task there
@@ -494,6 +530,7 @@ impl Engine {
         let Ok((tasks, rows)) = read else {
             return;
         };
+        self.tell_of_choices(&rows.tried);
         let mut now_said: HashMap<i64, String> = HashMap::new();
         let all = waits::HoldsAll::default();
         for task in &tasks {

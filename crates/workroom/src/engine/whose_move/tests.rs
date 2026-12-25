@@ -79,7 +79,7 @@ fn said(e: &Engine, id: i64) -> Value {
 /// [`Engine::add_moves`] with the rows as they are now.
 fn moves(e: &Engine, tasks: &mut [Value], besides: usize, shares: &[Value]) -> Value {
     let (_, rows) = e.at_once(None, |_| Ok(())).unwrap();
-    e.add_moves(tasks, besides, shares, &rows)
+    e.add_moves(tasks, besides, shares, &rows).0
 }
 
 fn who(e: &Engine, id: i64) -> String {

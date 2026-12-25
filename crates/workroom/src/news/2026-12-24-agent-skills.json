@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "20:31",
+  "kind": "new",
+  "title": "Your agents can keep how-tos",
+  "body": "A named agent can suggest a skill for itself: a longer how-to, such as how a stock list is cleaned. It waits in Needs you with its whole text. Once you approve it, the agent reads it when a task needs it. The agent's page lists its skills under its notes.",
+  "open": "agents",
+  "moved": []
+}

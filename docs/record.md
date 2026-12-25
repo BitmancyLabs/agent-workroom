@@ -182,8 +182,13 @@ prints it as it is. Another document that names an action names one of these.
 | `agent_note.remove` | removed the note {note} of the agent {agent} | Workroom |
 | `agent_note.undo` | undid a change of the note {note} of the agent {agent} | Workroom |
 | `agent_note.not_done` | did not make a change of the note {note} of the agent {agent} after all ({change}) | Workroom |
+| `agent_skill.add` | added the skill {note} for the agent {agent} | Workroom |
+| `agent_skill.change` | changed the skill {note} of the agent {agent} | Workroom |
+| `agent_skill.remove` | removed the skill {note} of the agent {agent} | Workroom |
+| `agent_skill.undo` | undid a change of the skill {note} of the agent {agent} | Workroom |
+| `agent_skill.not_done` | did not make a change of the skill {note} of the agent {agent} after all ({change}) | Workroom |
 | `suggestion.make` | suggested something for the agent {agent} ({action}) | Workroom |
-| `suggestion.approve` | approved suggestion #{suggestion}: the note {note} of the agent {agent} ({action}) | Workroom |
+| `suggestion.approve` | approved suggestion #{suggestion} for the agent {agent} ({action} {note}) | Workroom |
 | `suggestion.done` | marked suggestion #{suggestion} for the agent {agent} as done | Workroom |
 | `suggestion.dismiss` | dismissed suggestion #{suggestion} for the agent {agent} ({action}) | Workroom |
 | `goal.add` | added the goal {name} | Workroom |

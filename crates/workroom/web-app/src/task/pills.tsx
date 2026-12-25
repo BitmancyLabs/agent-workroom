@@ -1,10 +1,13 @@
 // Where a task stands and how its check went, as the short pills its head, the details and the lists show.
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { canChoose, couldNotStart, tryWords } from "../lib/attempts";
 import { hasAnswer, isMakers, moveOf } from "../lib/move";
 import { atRest, atRestWords, CHAT_IDLE, CHECK_WAIT, CHECK_WORDS, choiceWaits, choiceWords, finishBack, finishClosed, finishPlace, finishWaits, INTERRUPTED, STOPPED, isHeld, isResting, lineOf, QUICK_WORDS, restWhy, restWords, STATE_WORDS, turnCut, turnFailed, type TaskState, waitsForCheck, waitsForCommand, COMMAND_WAIT, finishCombined } from "../lib/words";
 
 export function StatePill({ task, id }: { task: any; id?: string }) {
   if (task.pending > 0) return <span id={id} className="pill bad">needs your answer</span>;
+  if (canChoose(task) && moveOf(task).who === "you") return <span id={id} className="pill warn" title={tryWords(task)}>you can choose now</span>;
+  if (couldNotStart(task)) return <span id={id} className="pill bad" title={task.note}>could not start</span>;
   const line = lineOf(task);
   if (line) return <span id={id} className="pill info" title={line.why}>{line.words}</span>;
   const place = finishPlace(task);

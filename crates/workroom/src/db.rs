@@ -69,11 +69,11 @@ pub mod tries;
 /// cut (`engine::kept_places`). `database_log` holds what was
 /// done to the database itself (`crate::database`) until the record has it: written in the same step as the change.
 /// `suggestions` holds what named agents suggested to keep in mind (`engine::suggestions`): its `kind` (`note`, or
-/// `advice`, which changes nothing), the agent it is about (`org`, `agent`, and which `life` of that id,
+/// `skill`; or `advice`, which changes nothing), the agent it is about (`org`, `agent`, and which `life` of that id,
 /// `crate::track`), the agent that made it (`by_agent`), what it would do (`action`: `add`, `change`, `remove`) to which
-/// `note`, what that note said then (`was`), the words suggested, why, what happened that shows it, the tasks it is
+/// `note` (or skill, by its name), what that said then (`was`), the words suggested, why, what happened that shows it, the tasks it is
 /// based on, a digest by which the same one is known again (`same`), and what became of it (`state`: `open`,
-/// `approved`, `dismissed`). `note_changes` holds each change of an agent's note file made in Workroom, with the file's
+/// `approved`, `dismissed`). `note_changes` holds each change of an agent's note or skill file made in Workroom (`kind`), with the file's
 /// whole text before and after (null: no file), so that it can be undone. It is written before the file is, and `done`
 /// once the file and the record have it: a stop in between is gone on from (`detail` is what the record is to say, `mark`
 /// by what its entry there is known: random, since a number is given again where an older copy is put back).
@@ -159,6 +159,11 @@ CREATE INDEX IF NOT EXISTS queued_task ON queued (task_id, id);
 -- the files and images attached to a task's own prompt when it was made, kept as a waiting message keeps its own
 -- (`extra`): they go with the prompt whenever an agent is told the task's text in a new conversation
 CREATE TABLE IF NOT EXISTS task_attachments (task_id INTEGER PRIMARY KEY, extra TEXT NOT NULL);
+-- the files a person attached to an item, kept for its later turns until it ends (`engine/composer/item_files.rs`): the
+-- `name` each has in the work copy's folder, its bytes as base64, the conversations that were told of it, each between
+-- two spaces, and whether the person was told that it could not be put back
+CREATE TABLE IF NOT EXISTS item_files (task_id INTEGER NOT NULL, name TEXT NOT NULL, data TEXT NOT NULL,
+  told TEXT NOT NULL DEFAULT ' ', said INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (task_id, name));
 CREATE TABLE IF NOT EXISTS workflow_versions (sha TEXT PRIMARY KEY, workflow TEXT NOT NULL, text TEXT NOT NULL,
   parsed TEXT NOT NULL, created_ts INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS workflow_files (org TEXT NOT NULL, id TEXT NOT NULL, sha TEXT NOT NULL, seen_ts INTEGER NOT NULL,
@@ -638,6 +643,10 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         ("tasks", "agent_notes"),
         // that named agent's notes (`agent_files::notes`), which the person approved, as they were then: what it is told
         ("tasks", "agent_learned"),
+        // and its skills (`agent_files::skills`), each name with what it is for, as they were then
+        ("tasks", "agent_skills"),
+        // what a change of what an agent learned is of (`agent_files::learned::Kind`): empty is a note
+        ("note_changes", "kind"),
         // the ids of the tools (MCP servers) that named agent had when the task was made (or when a workflow's step
         // put it on the task), split at commas; empty is none. What each is comes from the settings as they are
         ("tasks", "agent_tools"),

@@ -1,6 +1,7 @@
 //! The routes of `/api/`, each handed to the engine, the stream of events, and the files of the page by path.
 
 use super::*;
+use crate::agent_files::learned::Kind;
 use crate::engine::whose_move::Driver;
 use crate::page_reads::reading;
 
@@ -212,7 +213,7 @@ fn answer(
         }
         ("POST", ["api", "proposals", id, "accept"]) => engine.accept_proposal(id_of(id)?, &body),
         ("POST", ["api", "proposals", id, "dismiss"]) => engine.dismiss_proposal(id_of(id)?),
-        // What an agent suggested for an agent's notes: only the person decides, here.
+        // What an agent suggested for an agent's notes or skills: only the person decides, here.
         ("POST", ["api", "suggestions", id, "approve"]) => {
             engine.approve_suggestion(id_of(id)?, &body)
         }
@@ -497,15 +498,29 @@ fn answer(
         ("POST", ["api", "orgs", org, "workspaces", id, "remove"]) => {
             engine.remove_workspace(org, &http::percent_decode(id))
         }
-        ("GET", ["api", "orgs", org, "agents", id, "notes"]) => engine.agent_notes_view(org, id),
+        ("GET", ["api", "orgs", org, "agents", id, "notes"]) => {
+            engine.agent_notes_view(org, id, Kind::Note)
+        }
         ("POST", ["api", "orgs", org, "agents", id, "notes"]) => {
-            engine.add_agent_note(org, id, &body)
+            engine.add_agent_note(org, id, Kind::Note, &body)
         }
         ("POST", ["api", "orgs", org, "agents", id, "notes", note]) => {
-            engine.change_agent_note(org, id, note, &body)
+            engine.change_agent_note(org, id, Kind::Note, note, &body)
         }
         ("POST", ["api", "orgs", org, "agents", id, "notes", note, "remove"]) => {
-            engine.remove_agent_note(org, id, note, &body)
+            engine.remove_agent_note(org, id, Kind::Note, note, &body)
+        }
+        ("GET", ["api", "orgs", org, "agents", id, "skills"]) => {
+            engine.agent_notes_view(org, id, Kind::Skill)
+        }
+        ("POST", ["api", "orgs", org, "agents", id, "skills"]) => {
+            engine.add_agent_note(org, id, Kind::Skill, &body)
+        }
+        ("POST", ["api", "orgs", org, "agents", id, "skills", skill]) => {
+            engine.change_agent_note(org, id, Kind::Skill, skill, &body)
+        }
+        ("POST", ["api", "orgs", org, "agents", id, "skills", skill, "remove"]) => {
+            engine.remove_agent_note(org, id, Kind::Skill, skill, &body)
         }
         ("POST", ["api", "orgs", org, "agents", id, "note-changes", change, "undo"]) => {
             engine.undo_agent_note(org, id, id_of(change)?)
@@ -554,7 +569,7 @@ fn answer(
         ("GET", ["api", "orgs", org, "workflows", id]) => engine.workflow_view(org, id),
         // The items under way in it, for its picture on the page.
         ("GET", ["api", "orgs", org, "workflows", id, "items"]) => {
-            reading(|| engine.workflow_items(org, id))
+            reading(|| engine.with_one_row_each(engine.workflow_items(org, id)?))
         }
         ("POST", ["api", "orgs", org, "workflows", id]) => engine.change_workflow(org, id, &body),
         ("POST", ["api", "orgs", org, "workflows", id, "layout"]) => {
@@ -588,10 +603,10 @@ fn answer(
                 .query
                 .get("project")
                 .ok_or_else(|| no(400, "say which project: /api/board?project=N"))?;
-            engine.board(
+            engine.with_one_row_each(engine.board(
                 id_of(project)?,
                 req.query.get("workflow").map(String::as_str),
-            )
+            )?)
         }
         ("GET", ["api", "accounts"]) => engine.accounts_view(Afresh::from_query(
             req.query.get("fresh").map(String::as_str),

@@ -38,7 +38,7 @@ import { place, useNav } from "../lib/route";
 import { toast } from "../lib/toast";
 import { CHAT, newTask } from "../lib/newTask";
 import { shortLine, useTrackRecords, type Short, type Who } from "../lib/trackRecord";
-import { AgentNotesPart } from "./AgentNotes";
+import { LearnedPart } from "./AgentNotes";
 import { AgentRecord, OtherWork } from "./AgentRecord";
 import { Page } from "./Page";
 
@@ -68,11 +68,11 @@ const MESSAGE_WORDS: Record<string, Said> = {
   receive: { label: "Is messaged only", description: "Other agents may message it; it sends none" },
   off: { label: "No messages", description: "It is given no message tools" },
 };
-// Whose notes it may suggest a change of; each suggestion waits for the person.
+// Whose notes and skills it may suggest a change of; each suggestion waits for the person.
 const SUGGEST_WORDS: Record<string, Said> = {
-  off: { label: "Nothing", description: "It is told its notes, and suggests no change of them" },
-  self: { label: "For itself", description: "It may suggest a change of its own notes" },
-  org: { label: "Also for the other agents", description: "For an agent that looks back over finished work: it sees the notes of every agent of its organization" },
+  off: { label: "Nothing", description: "It has its notes and skills, and suggests no change of them" },
+  self: { label: "For itself", description: "It may suggest a change of its own notes and skills" },
+  org: { label: "Also for the other agents", description: "For an agent that looks back over finished work: it sees the notes and skills of every agent of its organization" },
 };
 // What an agent does when its file names none is the menu's empty choice: the first word, unless another is said.
 const optionsOf = (words: string[], said: Record<string, Said>, none = words[0]): PickOption[] =>
@@ -309,7 +309,8 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, justSa
           </div>
         )}
         <AgentRecord org={org} who={{ agent: start.id }} kindName={(k) => kindName(k, kinds)} />
-        <AgentNotesPart org={org} agent={start.id} />
+        <LearnedPart kind="note" org={org} agent={start.id} />
+        <LearnedPart kind="skill" org={org} agent={start.id} />
         <div className="flex justify-end">
           <RemoveButton org={org} id={start.id} name={start.id} confirm={confirm} onGone={close} />
         </div>
@@ -390,10 +391,11 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, justSa
       </PanelHead>
 
       {start ? <AgentRecord org={org} who={{ agent: start.id }} kindName={(k) => kindName(k, kinds)} /> : null}
-      {start ? <AgentNotesPart org={org} agent={start.id} /> : null}
+      {start ? <LearnedPart kind="note" org={org} agent={start.id} /> : null}
+      {start ? <LearnedPart kind="skill" org={org} agent={start.id} /> : null}
 
       {/* The bar of buttons sticks to the bottom only while what it saves is on screen: it is in the form, and its record
-          and notes, which it does not save, are above. A field that takes focus is scrolled clear of the bar. */}
+          and notes and skills, which it does not save, are above. A field that takes focus is scrolled clear of the bar. */}
       <form className="flex flex-col gap-5 [&_button]:scroll-mb-28 [&_input]:scroll-mb-28 [&_textarea]:scroll-mb-28" aria-label={start ? `${start.name}` : "New agent"} onSubmit={(e) => { e.preventDefault(); void save(); }}>
       <Section id="ag-who" title="Who it is" icon={Bot} hint="What you call it and what it is for: how you pick it for a task, and how its turns are named in the record.">
         <Row label="Name" htmlFor="ag-name">
@@ -471,8 +473,8 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, justSa
           </Row>
         ) : null}
         {choices.suggests.length ? (
-          <Row label="Suggests notes" help="Short lessons, under Notes. Each suggestion waits for you in Needs you, and nothing changes unless you approve it.">
-            <div id="ag-suggests"><Picker name="agent-suggests" className="max-w-none" label="Suggests notes" options={optionsOf(choices.suggests, SUGGEST_WORDS, "self")} value={d.suggests ?? ""} onChange={(v) => set("suggests", v)} /></div>
+          <Row label="Suggests notes and skills" help="Short lessons and longer how-tos, listed above under Notes and Skills. Each suggestion waits for you in Needs you, and nothing changes unless you approve it.">
+            <div id="ag-suggests"><Picker name="agent-suggests" className="max-w-none" label="Suggests notes and skills" options={optionsOf(choices.suggests, SUGGEST_WORDS, "self")} value={d.suggests ?? ""} onChange={(v) => set("suggests", v)} /></div>
           </Row>
         ) : null}
         <Row label="Standing instructions" htmlFor="ag-instructions" help="Given to it with every task it starts, after its organization’s notes and before the project’s own.">

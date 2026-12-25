@@ -53,7 +53,8 @@ export function rollUp(tasks: any[]) {
     if (isClosed(t)) { finished++; continue; }
     open++;
     if (goesOn(t)) running++;
-    else if (isYours(t)) needs++;
+    // Of several attempts at one piece of work one can work while another asks: both are said.
+    if (isYours(t) && (t.try || !goesOn(t))) needs++;
   }
   return { needs, running, open, finished, projects: projects.size };
 }

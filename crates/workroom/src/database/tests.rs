@@ -715,6 +715,35 @@ fn a_suggestion_and_a_change_of_a_note_keep_their_ids_when_a_copy_goes_back() {
 }
 
 #[test]
+fn a_change_of_a_skill_stays_one_when_a_copy_from_before_skills_goes_back() {
+    let t = TestDir::new("wr-database", "before-skills");
+    let home = data(&t);
+    drop(open(&home).unwrap());
+    raw(&home)
+        .execute_batch("ALTER TABLE note_changes DROP COLUMN kind; PRAGMA user_version = 0;")
+        .unwrap();
+    let conn = open(&home).unwrap();
+    let copy = copies::list(&home).remove(0);
+    suggested(&conn, 1);
+    let (_, skill) = suggested(&conn, 1);
+    conn.execute(
+        "UPDATE note_changes SET kind = 'skill' WHERE id = ?1",
+        [skill],
+    )
+    .unwrap();
+    drop(conn);
+    put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
+    drop(open(&home).unwrap());
+    assert_eq!(
+        all(&home, "SELECT id, kind FROM note_changes ORDER BY id"),
+        [
+            json!({"id": 1, "kind": ""}),
+            json!({"id": skill, "kind": "skill"})
+        ]
+    );
+}
+
+#[test]
 fn numbers_go_on_far_away_where_those_given_cannot_be_read() {
     let t = TestDir::new("wr-database", "newer-tables-damaged");
     let home = data(&t);

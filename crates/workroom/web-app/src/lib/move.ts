@@ -3,6 +3,7 @@
 // and the goals read it here; none of them works it out for itself (tests/pages-whose-move.mjs). The title counts every
 // organization's; all else shows the open one's, of the tasks named here (`needsCount` in here.ts).
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { canChoose } from "./attempts";
 import { ago, dateTime } from "./time";
 
 export type Move = {
@@ -33,6 +34,8 @@ const said = (st: any): NeedsYou => st?.needs_you ?? NONE;
 export const needsEverywhere =(st: any): number => said(st).count;
 const among = (st: any, ids: number[]): any[] => {
   const by = new Map<number, any>((st?.tasks ?? []).map((t: any) => [t.id, t]));
+  // What one of several attempts asks is that attempt's own; the choice between them is their row's (lib/attempts.ts).
+  for (const a of st?.attempts ?? []) if (!canChoose(by.get(a.id))) by.set(a.id, a);
   return ids.map((id) => by.get(id)).filter(Boolean);
 };
 /** The tasks that wait for the person, and those that wait for somebody else, of the tasks this state holds: of the open

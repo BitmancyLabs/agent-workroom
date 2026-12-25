@@ -665,6 +665,16 @@ fn keep_counts(conn: &Connection, then: &str) -> Result<(), String> {
                 .map_err(err)?;
         }
     }
+    // A copy from before agents had skills has no column for which changes are of one: without it they would all be of notes.
+    let has = |of: &str| columns(conn, of, "note_changes");
+    let kind = "kind".to_string();
+    let there = has(then)?;
+    if !there.is_empty() && !there.contains(&kind) && has("main")?.contains(&kind) {
+        conn.execute_batch(&format!(
+            "ALTER TABLE {then}.note_changes ADD COLUMN kind TEXT NOT NULL DEFAULT ''"
+        ))
+        .map_err(err)?;
+    }
     for table in OF_THE_DISK.iter().chain(COUNTS) {
         let both = shared(conn, then, table)?.join(", ");
         if !both.is_empty() {

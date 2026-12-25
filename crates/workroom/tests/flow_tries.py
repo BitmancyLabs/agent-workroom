@@ -40,7 +40,7 @@ def tries(base, others):
     check(len(bases) == 1 and began["base_sha"] in bases and [v["task"]["kind"] or "claude" for v in views] == ["claude", "b", "claude"]
           and len({v["task"]["worktree"] for v in views}) == 3 and began["state"] == "open" and not any("refused" in a for a in began["attempts"]),
           "each attempt is a task at work in a copy of its own, with the account it was given, all from one commit", json.dumps(began)[:900])
-    check(all(any(x["id"] == i for x in tasks()) for i in t), "in this version each of them is in the lists as any other task")
+    check([[a["task"] for a in x["attempts"]] for x in tasks()] == [t], "the list has one row for the three, with each of them under it")
     made = h.entries("try.make")
     check(len(made) == 1 and made[0]["actor"] == "person" and made[0]["subject"] == f"project/{p}" and made[0]["detail"]["tasks"] == t
           and [x["account"] for x in made[0]["detail"]["tried"]] == ["claude", "b", "claude"],
@@ -90,16 +90,19 @@ def tries(base, others):
     check(s == 409 and "made already" in said["error"] and [e["subject"] for e in h.entries("try.none")] == [f"project/{p}"],
           "none is kept: all are discarded, and the choice is not made again", str(said))
 
-    # A named agent in an attempt has no suggest_note before it is kept, and is not told of it.
+    # A named agent in an attempt has no suggest_note and no suggest_skill before it is kept, and is not told of them. It
+    # may open a skill that it has.
     h.ok("POST", "/api/orgs/default/agents", {"name": "Ann", "kind": "claude", "instructions": "Write plainly."})
+    h.ok("POST", "/api/orgs/default/agents/ann/skills", {"name": "letters", "text": "For letters.\n\nBegin with the date."})
     lesson = "wr list\nargv\nwr suggest_note " + json.dumps({"action": "add", "text": "A lesson.", "why": "why", "happened": "it did"})
+    lesson += "\nwr suggest_skill " + json.dumps({"action": "add", "name": "b", "description": "b", "text": "b", "why": "why", "happened": "it did"}) + '\nwr read_skill {"name": "letters"}'
     made = h.ok("POST", at(p), {"title": "Same work", "prompt": lesson, "mode": "accept-edits", "attempts": [{"agent": "ann"}, {"agent": "ann"}]})
     n, t = made["id"], [a["task"] for a in made["attempts"]]
     h.ok("POST", f"{at(p)}/{n}/start")
     said = [" ".join(says(answer_all(h, x))) for x in t]
-    check(all("Write plainly." in x and "With suggest_note" not in x and "suggest_note" not in x.split("tools: ")[1].splitlines()[0]
-              and "there is no tool" in x for x in said) and not h.ok("GET", "/api/state").get("suggestions"),
-          "an attempt of a named agent suggests no note, and is not told that it can", json.dumps(said)[:1500])
+    check(all("Write plainly." in x and "With suggest_note" not in x and "With suggest_skill" not in x and "suggest_" not in x.split("tools: ")[1].splitlines()[0]
+              and x.count("there is no tool") == 2 and "Begin with the date." in x for x in said) and not h.ok("GET", "/api/state").get("suggestions"),
+          "an attempt of a named agent suggests no note and no skill, is not told that it can, and opens a skill it has", json.dumps(said)[:1500])
     h.ok("POST", f"{at(p)}/{n}/none")
     until(lambda: [state(x) for x in t] == ["discarded"] * 2, "those to be discarded")
 
@@ -211,5 +214,3 @@ def tries(base, others):
     asked = [off.call("POST", at(q), {"title": "x", "prompt": "say x", "attempts": [{}, {}]}), off.call("GET", f"{at(q)}/1"), off.call("POST", f"{at(q)}/1/keep", {"task": 1})]
     check(all(s == 409 and "can't be used yet" in x["error"] for s, x in asked) and off.ok("GET", "/api/state")["tasks"] == [],
           "without the test's switch every such request says that it can't be used yet, and makes nothing", str(asked))
-    links = [off.call(way, f"/api/projects/{q}/together", body) for way, body in (("GET", None), ("POST", {"projects": []}))]
-    check(all(s == 409 and "can't be made yet" in x["error"] for s, x in links), "nor can a task that changes several projects", str(links))

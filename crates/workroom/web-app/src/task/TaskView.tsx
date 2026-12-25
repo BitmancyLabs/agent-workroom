@@ -5,6 +5,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useQuery } from "@tanstack/react-query";
 import { ChatBox, type Bridge, type View } from "../chat/Composer";
 import { AgentOff } from "./AgentOff";
+import { AttemptLine } from "./AttemptLine";
+import { taskIn } from "../lib/attempts";
 import { AccountStop, agentMenu, moveAsk, moveTask } from "./RunsAs";
 import { act, api } from "../lib/api";
 import { plainWhy } from "../lib/plain";
@@ -305,11 +307,11 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const failed = turnFailed(task);
   // Its place in the line for room moves with the other tasks', which the app's state follows and this task's view does
   // not: the view says whether it waits, the state how many are ahead now.
-  const line = lineOf(task) && (lineOf(st?.tasks?.find((t: any) => t.id === id)) ?? lineOf(task));
+  const line = lineOf(task) && (lineOf(taskIn(st, id)) ?? lineOf(task));
   // Its place in the line of finished work moves with the other tasks' too.
-  const place = finishPlace(task) && (finishPlace(st?.tasks?.find((t: any) => t.id === id)) ?? finishPlace(task));
+  const place = finishPlace(task) && (finishPlace(taskIn(st, id)) ?? finishPlace(task));
   // A heavy command of its own that waits for the machine: the same, and nothing the person has to do.
-  const heavy = commandWaits(task) && (commandWaits(st?.tasks?.find((t: any) => t.id === id)) ?? commandWaits(task));
+  const heavy = commandWaits(task) && (commandWaits(taskIn(st, id)) ?? commandWaits(task));
   // The last turn was cut by a restart or a Stop: a follow-up goes on, and Finish, still offered, is not the first thing.
   const cut = turnCut(task);
   const check = v.check;
@@ -338,6 +340,9 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
     // A plain folder's kept work can be taken back out again.
     unkeep: !!project.history && !several && task.state === "merged" && !!task.merge_sha,
   };
+  // What only a task of its own can do is not offered for one of several attempts before it is kept, nor for one that
+  // was not (the server's `not_an_attempt`).
+  if (task.attempt) for (const key of ["retry", "done", "merge", "combine", "update"] as const) show[key] = false;
   const archived = isArchived(task);
   // A plain folder Workroom keeps the history of: its buttons say what they do without git words.
   const kept = !!project.history;
@@ -527,6 +532,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
           <div id="t-meta" className="dim small min-w-0">{[projectName, usd ? `${cost(usd)} so far` : ""].filter(Boolean).join("  ·  ")}</div>
           {phone ? nextStep : null}
         </div>
+        <AttemptLine task={task} st={st} />
         {line ? <RoomLine id={id} line={line} onDone={() => void queryClient.invalidateQueries({ queryKey: ["task", id] })} /> : null}
         {/* While what goes in waits for a command, the line below says for what: that is the one to read. */}
         {place && !(heavy && place.state === "going") ? <FinishLine id={id} place={place} combines={combines} onFinish={ready ? () => void merge() : undefined} onDone={readAgain} /> : null}

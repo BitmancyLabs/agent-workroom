@@ -80,7 +80,7 @@ export type NamedAgent = {
   name: string; about: string; kind: string; account: string; model: string; effort: string; mode: string; tools: string[]; instructions: string;
   // What it may do with messages between agents (docs/messages.md); "" is both. Absent where Workroom has no such key yet.
   messages?: string;
-  /** Whose notes it may suggest a change of (docs/agents.md, "Notes"); "" is its own. */
+  /** Whose notes and skills it may suggest a change of (docs/agents.md, "Notes"); "" is its own. */
   suggests?: string;
 };
 /** An organization's named agents, and the words each choice of one may take: `modes` (the first, `ask`, is what an

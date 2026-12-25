@@ -2,7 +2,7 @@
 // fits: crates/workroom/src/api/key_notice.rs crates/workroom/src/engine/key_sent.rs crates/agent/src/keys.rs
 // fits: crates/workroom/web-app/src/lib/keyNotice.ts crates/workroom/web-app/src/shell/KeyNotice.tsx
 // A key in what a person writes is noticed before it is sent: in the text of a new task and its attached file, in a
-// message, in one that waits, in the answer to a question, a side question and an agent's note. "Take it out" leaves the rest in the box, nothing sent;
+// message, in one that waits, in the answer to a question, a side question, an agent's note and its skill. "Take it out" leaves the rest in the box, nothing sent;
 // "Send it anyway" sends it as it is; Escape leaves all as it was. Only an agent program's sign-in links to Accounts. A
 // commit number, a checksum and a long name bring no notice.
 //   node pages-key-notice.mjs WORKROOM [PICTURE-FOLDER]
@@ -209,6 +209,16 @@ try {
   await press("out");
   await b.until("document.querySelector('.note-writing textarea').value === 'Upload with  first'", "the rest of the note", 5000);
   ok((await get("/api/orgs/default/agents/ada/notes")).notes.length === 0, "nor is an agent's note with one saved, and its rest stays to be saved");
+  const skill = async (text) => {
+    await b.click("#ag-skills .note-add"); await b.type("#ag-skills .skill-name", "upload");
+    await b.type("#ag-skills .skill-about", "How to upload."); await b.type("#ag-skills .skill-text", text);
+    await b.click("#ag-skills .note-keep"); await b.wait(UP, 10000);
+  };
+  await skill(`1. Use ${NPM} there.`);
+  await press("out");
+  await b.until("document.querySelector('#ag-skills .skill-text').value === '1. Use  there.'", "the rest of the skill", 5000);
+  ok((await get("/api/orgs/default/agents/ada/skills")).skills.length === 0 && await b.evaluate("document.querySelector('#ag-skills .skill-about').value") === "How to upload.",
+    "nor is a skill with one in its text, and what it is for and the rest stay to be saved");
   await b.goto(`${w.url}#task-${t}`); await b.wait(ED, 20000);
 
   // In a phone's width it fits.

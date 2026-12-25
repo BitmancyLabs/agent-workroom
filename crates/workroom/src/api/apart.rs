@@ -148,6 +148,15 @@ impl Seen<'_> {
             |t| self.at.of_task(t["id"].as_i64()?),
             bare_task,
         );
+        // The attempts at pieces of work, whole beside the one row of each: there only while there are any.
+        if state["attempts"].is_array() {
+            self.rows(
+                state,
+                "attempts",
+                |t| self.at.of_task(t["id"].as_i64()?),
+                bare_task,
+            );
+        }
         for (list, task, project) in [
             ("waiting", "task_id", ""),
             ("held_messages", "to_task", ""),
@@ -182,7 +191,7 @@ impl Seen<'_> {
         self.at_work(state, "/restart/waiting/at_work");
     }
 
-    /// What agents suggest for an agent's notes: it is where that agent is. A task it came from, or goes by, may be in
+    /// What agents suggest for an agent's notes and skills: it is where that agent is. A task it came from, or goes by, may be in
     /// another organization by now, with its project: then its title stays there.
     fn suggestions(&self, state: &mut Value) {
         self.rows(

@@ -59,7 +59,7 @@ pub(crate) enum Thing {
     Org(String),
     Proposal(i64),
     Share(i64),
-    /// What an agent suggests for an agent's notes.
+    /// What an agent suggests for an agent's notes or skills.
     Suggestion(i64),
     Message(i64),
     Permission(i64),
@@ -609,6 +609,7 @@ mod tests {
             ("suggestion.approve", "agents"),
             ("agent_note.undo", "agents"),
             ("agent_note.not_done", "agents"),
+            ("agent_skill.add", "agents"),
         ] {
             assert_eq!(
                 at(json!({"action": action, "subject": subject, "detail": {"org": "default"}})),

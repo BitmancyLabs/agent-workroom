@@ -228,6 +228,7 @@ mod tests {
             "a message on its way: it goes when it is sent, and the turn has one",
         ),
         ("task_attachments", "of a task"),
+        ("item_files", "of a task, by name"),
         ("message_turns", "of a turn"),
         ("resume_after_limit", "a turn that waits"),
         ("turn_line", "a place in a line"),
