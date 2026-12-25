@@ -108,9 +108,11 @@ def since_last(base, others):
         check(start["shown"][-1]["finished"] is True and NEWER in told and "newest-line" not in told and "+later-line" in told,
               "an item finished in between and updated after that is told too that newer work came in", told[-900:])
 
+        # That note is put in the very second the item was taken up again, as it can be on a quick machine: it is from after it.
         db = sqlite3.connect(h.home / "workroom.db", timeout=10)
         with db:
-            db.execute("UPDATE workflow_kept SET data = json_set(data, '$.head', ?) WHERE task_id = ? AND kind = 'note:two'", ("0" * 40, t))
+            again = "(SELECT json_extract(data, '$.ts') FROM workflow_kept WHERE task_id = ? AND kind = 'reopened')"
+            db.execute(f"UPDATE workflow_kept SET data = json_set(data, '$.head', ?, '$.ts', {again}) WHERE task_id = ? AND kind = 'note:two'", ("0" * 40, t, t))
         db.close()
         told, _ = goes("two")
         check(notes(told, "Two says fine.") == 1 and "cannot be shown: the commit it ended on is not there any more." in told and "```diff" not in told,
