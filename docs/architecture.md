@@ -1582,7 +1582,10 @@ it was before. What is promised of them:
   copied into its sandbox is waited for even past the limit, since nothing in the store says yet that it is there; a
   Stop finds it too. A turn cut in the end stays marked as running, so the start treats it as any cut turn; that it
   was cut on purpose is in a field of its own (`turns.cut_why`), which its agent, the task's conversation and the page
-  say. For a service, systemd restarts it once the wait is over, so a new unit file is used. A plain
+  say. For a service, systemd restarts it once the wait is over, so a new unit file is used. systemd gives up a
+  service that was started five times within two minutes; a start or restart asked for with `workroom service` first
+  sets that count back (`systemctl --user reset-failed`). Starts systemd makes itself after a crash still count, and
+  so does a plain `systemctl --user restart`. A plain
   `systemctl restart` or `stop`, a signal and the machine going down end Workroom at once, as before: systemd's own
   stop has 30 seconds, and a longer one would hold up a shutdown.
 - **Why not for turns.** This reverses two earlier choices: that a restart waits for running turns to end, and that a
