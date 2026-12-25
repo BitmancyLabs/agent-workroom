@@ -356,7 +356,7 @@ def message_reach(base, others):
     fake = "sk-ant-api03-" + "Ab1_Cd2-Ef" * 4
     turn(sec, f'wr send_message {{"to": {qa}, "text": "the key is {fake}"}}', key_anyway=True)
     kept = json.dumps(h.ok("GET", f"/api/tasks/{qa}/messages")) + json.dumps(h.entries())
-    check(fake not in kept and "the key is [a sign-in token was here and was removed]" in kept,
+    check(fake not in kept and "the key is [a key or sign-in was here and was removed]" in kept,
           "a token in an agent's message is taken out before it is kept, recorded or given", kept[-300:])
 
     status, said = h.call("POST", "/api/settings", {"key": "messages.reach", "value": "everyone"})
