@@ -19,7 +19,7 @@ enum Reads {
 use Reads::{Asks, Each, Folded};
 
 #[rustfmt::skip]
-const READS: [(&str, Reads); 37] = [
+const READS: [(&str, Reads); 38] = [
     ("engine/account_users.rs", Each("what runs as an account: each attempt does by itself")),
     ("engine/actions/between.rs", Each("the workflow's own steps after a restart")),
     ("engine/actions/children.rs", Each("the items a task's workflow made")),
@@ -53,6 +53,7 @@ const READS: [(&str, Reads); 37] = [
     ("engine/trials.rs", Each("which task of an agent can be done again: a kept attempt is one by itself")),
     ("engine/trials_view.rs", Each("the title of the task that was done again")),
     ("engine/under_way.rs",Folded("with_one_row_each(engine.workflow_items(")),
+    ("engine/unkeep.rs", Each("what an undone keep had in common with others: an attempt that was kept too")),
     ("engine/versions.rs", Each("two versions of a file, by task")),
     ("engine/whose_move.rs", Asks("say_attempts(")),
     ("engine/workflows.rs", Folded("with_one_row_each(engine.board(")),
