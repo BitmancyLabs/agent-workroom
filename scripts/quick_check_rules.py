@@ -420,7 +420,7 @@ RULES = [
     ("Makefile", "checks:make_ci checks:make_hooks checks:make_web checks:ci_speed"),
     (".github/*", "checks:ci_speed checks:make_ci"),
     (".githooks/*", "checks:make_hooks"),
-    ("scripts/side_by_side.py", "checks:ci_speed checks:quick_check"),
+    ("scripts/side_by_side.py", "checks:ci_speed checks:quick_check checks:second_go"),
     ("scripts/flowparts.py", "flow:walk checks:ci_speed checks:quick_check"),
     ("scripts/quick_check_rules.py", "checks:quick_check"),
     ("scripts/install.sh", "install"),

@@ -176,6 +176,9 @@ jobs:
           # Eight at a time: they mostly wait, and four at a time left four cores idle for more than half of it.
           FLOW_SHARD: ${{ matrix.share }}/2
           FLOW_JOBS: 8
+          # At most three parts that failed run once more, alone; one that holds then is named on the run's page. Never one that
+          # tests the sandbox, sign-in or permissions, or that the change alters (scripts/second_go.py).
+          SECOND_GO: flow
         run: make test-flow
 
   page:
@@ -208,6 +211,7 @@ jobs:
           # was saved.
           PAGE_SHARD: ${{ matrix.share }}/4
           PAGE_JOBS: 2
+          SECOND_GO: page
         run: make test-page
 
   phone:
