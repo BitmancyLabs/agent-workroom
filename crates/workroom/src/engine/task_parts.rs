@@ -275,7 +275,11 @@ mod tests {
         assert!(there.starts_with(p.dir.path()), "{}", there.display());
         std::fs::write(there.join("d.txt"), "new\n").unwrap();
         worktree::commit_all(&there, "there", "test").unwrap();
-        refused(p.e.merge(task, Some(&head), None), 409, "not the one you");
+        refused(
+            p.e.merge(task, Some(&head), None, ""),
+            409,
+            "not the one you",
+        );
         assert!(!p.dir.join("docs").join("d.txt").exists());
         // A copy that is gone is said, and not taken for one without work.
         let away = p.dir.join("away");

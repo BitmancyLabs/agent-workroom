@@ -363,6 +363,7 @@ impl Engine {
         task_id: i64,
         seen: &str,
         choices: Option<&Value>,
+        says: &str,
     ) -> R<Value> {
         // Or it may be in already, which is looked for first.
         if self.finish_row(task_id).is_some_and(|r| {
@@ -375,7 +376,7 @@ impl Engine {
             let _gate = self.starting.of(task_id);
             let (_, project) = self.ready_to_finish(task_id, seen)?;
             self.finish_is_online(task_id, seen)?;
-            self.finish_put(task_id, &project, seen, choices)?;
+            self.finish_put(task_id, &project, seen, choices, says)?;
             project
         };
         let project_id = int(&project, "id");
@@ -459,6 +460,7 @@ impl Engine {
         project: &Value,
         seen: &str,
         choices: Option<&Value>,
+        says: &str,
     ) -> R<()> {
         let project_id = int(project, "id");
         // A choice between two versions holds for the versions the person saw.
@@ -472,6 +474,7 @@ impl Engine {
         };
         let again = self.finish_failed_for(project_id) == Some(task_id);
         let goes = self.finish_goes_to(task_id, project);
+        self.pull_words_sent(task_id, says)?;
         // An earlier Workroom writes none, and is refused by the database: it would take the task alone (`db/together.rs`).
         let parts = i64::try_from(self.parts_of(task_id)?.len()).unwrap_or(1);
         self.db(|c| {
@@ -517,11 +520,11 @@ impl Engine {
             )?;
             db::exec(
                 c,
-                "INSERT INTO finish_line (task_id, project_id, pos, since, run, state, seen, choices, checked, rounds, person_id, goes, parts) \
-                 VALUES (?1, ?2, COALESCE(?8, (SELECT COALESCE(MAX(pos), 0) + 1 FROM finish_line)), ?3, ?4, 'waits', ?5, ?6, ?7, ?9, ?10, ?11, ?12) \
+                "INSERT INTO finish_line (task_id, project_id, pos, since, run, state, seen, choices, checked, rounds, person_id, goes, parts, says) \
+                 VALUES (?1, ?2, COALESCE(?8, (SELECT COALESCE(MAX(pos), 0) + 1 FROM finish_line)), ?3, ?4, 'waits', ?5, ?6, ?7, ?9, ?10, ?11, ?12, ?13) \
                  ON CONFLICT (task_id) DO UPDATE SET seen = excluded.seen, choices = excluded.choices, \
-                   kind = '', person_id = excluded.person_id, goes = excluded.goes",
-                params![task_id, project_id, now(), run, seen, choices, checked, pos, int(&shown, "rounds"), people::at_hand(), goes, parts],
+                   kind = '', person_id = excluded.person_id, goes = excluded.goes, says = excluded.says",
+                params![task_id, project_id, now(), run, seen, choices, checked, pos, int(&shown, "rounds"), people::at_hand(), goes, parts, says],
             )
         })?;
         Ok(())

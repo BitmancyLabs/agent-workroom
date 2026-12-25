@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-25",
+  "time": "12:16",
+  "kind": "improved",
+  "title": "You choose what a pull request says",
+  "body": "Where Finish sends work online, it now shows the title and the text of the pull request, for you to change. The task's agent drafts them and follows the repository's own template, and Workroom says what the words do there, such as a name that is told.",
+  "open": "",
+  "moved": []
+}

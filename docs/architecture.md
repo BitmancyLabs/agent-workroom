@@ -632,7 +632,13 @@ copy of your files. What it wrote comes back through one checked path, and you r
    for it follows what is on that branch, never by force, and what others added there has to be in the task first (Update
    brings it). Then the task leaves the line and has a row in `pull_requests`, so nobody waits behind it. A task that
    changed several projects (`engine/finish_parts.rs`) goes in nowhere while one of them sends its work online: its page
-   says so, and what to choose. Workroom merges nothing online itself. Where the person chose so beside that setting, a
+   says so, and what to choose. What the pull request says (`engine/pull_text.rs`) goes with the press too (`says`: a title
+   and a text, or `draft`, the name of the words its caller was shown) and is kept in the line (`finish_line.says`): what
+   stood there is what is sent, and a press without words sends the task's title and a fixed sentence, never a draft that
+   nobody was shown. The task's agent only drafts, with its tool `pull_request_text` (table `pull_texts`); names in a draft
+   are marked as code, as GitHub would tell them, or start a program, with the person's rights. The person's own words are
+   not replaced by a draft. Refused are what looks like a key, characters that change how a text reads, and words in the
+   title that keep GitHub's checks from running. A pull request that is open keeps its words. Workroom merges nothing online itself. Where the person chose so beside that setting, a
    Finish has GitHub merge the pull request once the repository's rules are met (`engine/pull_rules.rs`,
    `projects.finish_merge`, `rules` in the same request; off by default, and refused where the repository does not allow
    auto-merge). The person is told who merges before they send, and what they were told holds to the end: `online` in

@@ -74,8 +74,25 @@ try {
   await b.click("#act-merge");
   await b.wait(ASK, 10000);
   const asked = await b.text(ASK);
-  ok(/Send this task's work to acme\/widget\?/.test(asked) && /“Write the letter”/.test(asked) && /1 file changed/.test(asked) && /into main/.test(asked)
+  ok(/Send this task's work to acme\/widget\?/.test(asked) && (await b.evaluate(`document.querySelector("${ASK} [data-online-title]").value`)) === "Write the letter" && /1 file changed/.test(asked) && /into main/.test(asked)
     && /project folder stays as it is until somebody merges it there/.test(asked), "the question names the repository, the title and the change, and what happens here", asked);
+  // The title and the text are the person's to change, and it says what they do there.
+  const says = (sel) => b.evaluate(`document.querySelector('${ASK} ${sel}')?.${sel.includes("online-t") ? "value" : "innerText"} ?? ""`);
+  ok(/Nobody wrote anything for it yet/.test(await says("[data-whose]")) && /^Finished in Workroom, item T/.test(await says("[data-online-text]")), "it says that nobody wrote the words, and what they are");
+  await b.type(`${ASK} [data-online-title]`, "A letter to all [skip ci]");
+  await press("Open the pull request", `${ASK} button`);
+  await b.until(`/keeps the repository's checks from running/.test(document.querySelector('${ASK} [data-online-why]')?.innerText ?? "")`, "the refusal to be said in the question");
+  ok(pulls().length === 0, "a title that would keep the checks from running is refused where it is written");
+  await b.type(`${ASK} [data-online-title]`, "A letter to all");
+  await b.type(`${ASK} [data-online-text]`, "Closes #12, thanks @ann");
+  await b.until(`/Closes #12 when it is merged/.test(document.querySelector('${ASK} [data-online-does]')?.innerText ?? "") && !document.querySelector('${ASK} [data-online-why]')`, "it to say what the words do");
+  ok(/Tells @ann/.test(await says("[data-online-does]")), "what the words do online is said before they are sent", await says("[data-online-does]"));
+  // Closed without an answer, it keeps what was typed.
+  await press("Not yet", `${ASK} button`);
+  await b.until(`!document.querySelector('${ASK}')`, "the question to close");
+  await b.click("#act-merge");
+  await b.wait(ASK, 10000);
+  ok(await says("[data-online-title]") === "A letter to all" && /typed here before/.test(await says("[data-whose]")), "what was typed is there again");
   ok(pulls().length === 0, "nothing is sent before the answer");
   await w.shot("finish-online-ask.png");
   await press("Open the pull request", `${ASK} button`);
@@ -83,6 +100,7 @@ try {
   const link = await b.evaluate(`document.querySelector('${LINE} [data-line=pull]')?.href`);
   ok(pulls().length === 1 && link === pulls()[0].url && /Somebody merges it there/.test(await b.text(LINE)) && await b.evaluate("document.querySelector('#act-merge').hidden"),
     "sent, the task says that it waits online, with the way there, and offers Finish no more", `${link} ${await b.text(LINE)}`);
+  ok(pulls()[0].title === "A letter to all" && pulls()[0].body === "Closes #12, thanks @ann", "with the title and the text that stood there", JSON.stringify(pulls()[0]));
   ok(!fs.existsSync(path.join(repo, "letter.txt")) && /Waits online/.test(await b.text("#t-state")), "the project's folder has nothing of it yet");
   await w.shot("finish-online-waits.png");
 

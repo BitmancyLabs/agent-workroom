@@ -110,6 +110,19 @@ summaries it chose ([coordinator.md](coordinator.md#what-it-can-do)): the card s
 them. A summary is of a task of the coordinator's own project, so with one, Start works only there; with an agent, a
 workflow or a goal, in any project of the same organization.
 
+### What a pull request says: `pull_request_text`
+
+In a project whose finished work goes online ([using.md](using.md)), the task's agent drafts the title and the text of its
+pull request:
+
+| Tool | What it does |
+|---|---|
+| `pull_request_text` | `title` (one line) and `text` (Markdown): kept as a draft, in place of the one before |
+
+Nothing is sent. You see the draft when you press Finish and can change it; what you wrote there no agent replaces. The
+tool names the repository's own template, where it has one, for the agent to follow. It is not given to a step that only
+reads, to an attempt before it is kept, or to work whose pull request is open.
+
 ### Notes and skills of its own: `suggest_note`, `suggest_skill`
 
 A named agent can suggest a change of its own [notes](agents.md#notes) and [skills](agents.md#skills), and one you set so,

@@ -162,6 +162,7 @@ mod tests {
             "propose_task",
             "suggest_note",
             "suggest_skill",
+            "pull_request_text",
             "ask_for_folder",
             "bring_in_newest",
         ] {

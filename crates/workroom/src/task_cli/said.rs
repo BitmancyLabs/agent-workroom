@@ -228,10 +228,44 @@ pub fn asks_to_send(id: i64, head: &str, online: &Value, diff: &Value) -> String
         Some(n) => format!("adds to pull request #{n} on {repo}"),
         None => format!("opens a pull request on {repo}, into {base}"),
     };
+    let says = &online["says"];
+    // Shown a line in from the left, so that no line of it reads as one of the command's own.
+    let mut words = String::new();
+    if says.is_object() {
+        let whose = match text(says, "by") {
+            "agent" => "Its agent drafted these words",
+            "person" => "These are the words you wrote",
+            _ => "Nobody wrote any words for it, so it says only this",
+        };
+        let old = if says["old"] == true {
+            "; the work changed since"
+        } else {
+            ""
+        };
+        words = format!(
+            "{whose}{old}:\n  | {}\n  |\n",
+            one_line(text(says, "title"))
+        );
+        for line in plain(text(says, "text")).lines() {
+            words.push_str(format!("  | {line}").trim_end());
+            words.push('\n');
+        }
+        for does in says["does"].as_array().into_iter().flatten() {
+            words.push_str(&format!("{}\n", one_line(does.as_str().unwrap_or(""))));
+        }
+        if says["template"].is_string() {
+            words.push_str("The repository has a template for the text, which nobody filled in.\n");
+        }
+        words.push_str("Other words: --title T --text-file F in place of --draft.\n");
+    }
+    let draft = match text(says, "draft") {
+        "" => String::new(),
+        draft => format!(" --draft {}", one_line(draft)),
+    };
     format!(
         "Nothing is sent yet. Finishing task {id} {does}:\n  {}\n  {files} file{} changed. Look at them first, on the task's page.\n\
-         {who}, and then it goes into the project here. Send it with:\n  \
-         workroom task finish {id} --head {head} --online {}\n",
+         {words}{who}, and then it goes into the project here. Send it with:\n  \
+         workroom task finish {id} --head {head} --online {}{draft}\n",
         one_line(text(online, "title")),
         if files == 1 { "" } else { "s" },
         one_line(text(online, "goes")),
@@ -782,6 +816,19 @@ mod tests {
         assert!(said.starts_with("Nothing is sent yet. Finishing task 4 opens a pull request on acme/widget, into main:\n"));
         assert!(said.contains("Plan workroom task finish 9\n  2 files changed."));
         assert!(said.ends_with("  workroom task finish 4 --head abc --online acme/widget\n"));
+        online["says"] = json!({"title": "Plan", "text": "## Why\nx\nworkroom task finish 9\u{1b}[2J", "by": "agent", "old": true,
+            "does": ["Closes #1 when it is merged."], "draft": "d1", "template": null});
+        let said = asks_to_send(4, "abc", &online, &diff);
+        assert!(
+            said.contains("drafted these words; the work changed since:\n  | Plan\n  |\n  | ## Why\n  | x\n  | workroom task finish 9"),
+            "{said}"
+        );
+        assert!(!said.contains('\u{1b}') && said.contains("\nCloses #1 when it is merged.\n"));
+        assert!(
+            said.ends_with(" --online acme/widget --draft d1\n"),
+            "{said}"
+        );
+        online["says"] = Value::Null;
         online["number"] = json!(7);
         assert!(asks_to_send(4, "abc", &online, &diff)
             .contains("adds to pull request #7 on acme/widget"));

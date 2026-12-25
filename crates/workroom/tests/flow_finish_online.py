@@ -49,17 +49,32 @@ def finish_online(base, others):
     letter, bill = works("Letter", "letter.txt"), works("Bill", "bill.txt")
     before = git(repo, "rev-parse", "main")
 
+    # Its agent drafts what the pull request says; that alone sends nothing.
+    def drafts(t, title, text):
+        turns = len(h.ok("GET", f"/api/tasks/{t}")["turns"])
+        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "wr pull_request_text " + json.dumps({"title": title, "text": text})})
+        h.wait(t, lambda v: idle(v) and len(v["turns"]) > turns)
+
+    drafts(letter, "docs: a letter", "First words")
     code, said = run("finish", letter)
-    head = h.ok("GET", f"/api/tasks/{letter}/diff")["head"]
-    command = f"workroom task finish {letter} --head {head} --online acme/widget"
+    first = h.ok("GET", f"/api/tasks/{letter}/diff")["online"]["says"]["draft"]
+    drafts(letter, "docs: write the letter", "## Why\nAsked by @claude.")
+    code, said = run("finish", letter)
+    diff = h.ok("GET", f"/api/tasks/{letter}/diff"); head = diff["head"]
+    check("Its agent drafted these words:\n  | docs: write the letter\n  |\n  | ## Why\n  | Asked by `@claude`.\n" in said, "the command line shows what its agent had the pull request say, with no name that would be told", said)
+    command = f"workroom task finish {letter} --head {head} --online acme/widget --draft {diff['online']['says']['draft']}"
     check(code == 3 and "Nothing is sent yet" in said and command in said and pulls() == [], "on the command line a Finish says first what it would send, and where", f"{code} {said}")
     status, said = h.finish(letter)
     check(status == 409 and "goes online now" in said["error"] and pulls() == [], "a request that does not name where it goes is refused", str(said))
     code, said = run("finish", letter, "--head", head, "--online", "somebody/else")
     check(code == 1 and pulls() == [], "and so is one that names another place", f"{code} {said}")
+    code, said = run("finish", letter, "--head", head, "--online", "acme/widget", "--draft", first)
+    check(code == 1 and "changed since you looked" in said and pulls() == [], "and one that names words which are not the newest", f"{code} {said}")
+    code, said = run("finish", letter, "--head", head, "--draft", first)
+    check(code == 2 and pulls() == [], "words for a pull request need the place it is opened at", f"{code} {said}")
     code, said = run(*command.split()[2:])
     until(lambda: standing(letter) == "online", "the letter to be online")
-    check(code == 0 and [p["title"] for p in pulls()] == ["Letter"] and git(repo, "rev-parse", "main") == before
+    check(code == 0 and [(p["title"], p["body"]) for p in pulls()] == [("docs: write the letter", "## Why\nAsked by `@claude`.")] and git(repo, "rev-parse", "main") == before
           and not (repo / "letter.txt").exists(), "sent, it is one pull request, and the project here is as it was", f"{code} {said}")
     code, said = run("wait", letter, "--timeout", "1")
     check(code == 4 and "Waits online" in said and pulls()[0]["url"] in said, "its status says that it waits online, and where", f"{code} {said}")
@@ -97,13 +112,15 @@ def finish_online(base, others):
     code, said = run("finish", note)
     head = h.ok("GET", f"/api/tasks/{note}/diff")["head"]
     command = f"workroom task finish {note} --head {head} --online acme/widget:rules"
-    check(code == 3 and "GitHub merges it there by itself once" in said and command in said, "on the command line a Finish says that GitHub merges it by itself", f"{code} {said}")
+    check(code == 3 and "GitHub merges it there by itself once" in said and command + " --draft " in said, "on the command line a Finish says that GitHub merges it by itself", f"{code} {said}")
     status, said = h.finish(note, online="acme/widget")
     check(status == 409 and "GitHub merges once its rules are met" in said["error"], "a request that says somebody merges it is refused", str(said))
     (there / "state").write_text("BLOCKED")
     (there / "down").write_text("no route to host\tpr merge")
-    code, said = run(*command.split()[2:])
+    (base / "fo-words.md").write_text("Of my own\n")
+    code, said = run(*command.split()[2:], "--title", "docs: my note", "--text-file", base / "fo-words.md")
     until(lambda: standing(note) == "online", "the note to be online")
+    check((pulls()[-1]["title"], pulls()[-1]["body"]) == ("docs: my note", "Of my own"), "with words of the caller's own it says those", f"{code} {said}")
     h.kill(); (there / "down").unlink(); h.start()
     until(lambda: pulls()[-1].get("auto"), "GitHub to be told after the start")
     asked = [json.loads(line) for line in (there / "log").read_text().splitlines()]

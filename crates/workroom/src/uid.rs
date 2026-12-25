@@ -234,6 +234,7 @@ mod tests {
         ("turn_line", "a place in a line"),
         ("finish_line", "a place in a line"),
         ("pull_requests", "what was sent online of a task"),
+        ("pull_texts", "words for a task's pull request"),
         (
             "finish_half",
             "what a finish left in a folder of this computer",

@@ -175,6 +175,7 @@ mod pull_follow;
 mod pull_host;
 mod pull_rules;
 mod pull_stands;
+mod pull_text;
 mod push_refused;
 mod quick_after;
 mod quick_check;

@@ -382,6 +382,14 @@ pub fn own_work_on(
         .collect())
 }
 
+/// The first line of a commit's message.
+pub fn subject_of(repo: &Path, commit: &str) -> Option<String> {
+    if commit.is_empty() || commit.starts_with('-') {
+        return None;
+    }
+    one_line(repo, &["show", "-s", "--format=%s", commit]).ok()
+}
+
 /// The commit the remote-tracking ref of `up` holds.
 pub fn online_tip(repo: &Path, up: &Upstream) -> Result<String, String> {
     let tip = format!("{}^{{commit}}", up.tracking);

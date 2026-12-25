@@ -140,7 +140,7 @@ impl Place {
     pub(in crate::engine) fn finish(&self, id: i64) -> R<Value> {
         let wt = self.dir.join(format!("home/worktrees/t{id}"));
         let head = worktree::head(&wt).unwrap_or_else(|_| "0".repeat(40));
-        self.e.merge(id, Some(&head), None)
+        self.e.merge(id, Some(&head), None, "")
     }
 
     /// Until nobody is at the line: what a look did can be seen before that look is over. It only watches, as asking
@@ -550,7 +550,7 @@ fn where_the_check_waits_for_finish_work_goes_in_only_with_a_check_of_its_very_c
         let head = worktree::head(&wt).unwrap();
         p.e.finish_put_back(t);
         let project = p.e.row("projects", p.project).unwrap();
-        p.e.finish_put(t, &project, &head, None).unwrap();
+        p.e.finish_put(t, &project, &head, None, "").unwrap();
         p.e.finish_check(&p.e.finish_row(t).unwrap())
     };
     let quick = |state: &str| {
@@ -704,7 +704,7 @@ fn a_work_copy_that_cannot_be_read_for_good_leaves_the_line_and_says_what() {
     p.held(|| {
         let project = p.e.row("projects", p.project).unwrap();
         let head = worktree::head(&wt).unwrap();
-        p.e.finish_put(t, &project, &head, None).unwrap();
+        p.e.finish_put(t, &project, &head, None, "").unwrap();
         std::fs::rename(&link, &aside).unwrap();
         std::fs::write(&link, "gitdir: /nowhere\n").unwrap();
         for _ in 0..2 {
@@ -835,7 +835,7 @@ fn a_choice_between_two_versions_holds_only_for_the_versions_that_were_seen() {
     let moving = p.e.finish_begin(p.project).unwrap();
     for (t, f) in [(one, "a.txt"), (two, "b.txt")] {
         let choices = json!({f: "agent"});
-        p.e.merge(t, Some(&head(t)), Some(&choices)).unwrap();
+        p.e.merge(t, Some(&head(t)), Some(&choices), "").unwrap();
     }
     std::fs::write(p.folder().join("b.txt"), "mine again\n").unwrap();
     drop(moving);
@@ -898,6 +898,7 @@ fn a_stop_at_any_point_of_going_in_puts_the_work_in_once_and_runs_what_follows_o
                 &p.e.row("projects", p.project).unwrap(),
                 &worktree::head(&p.dir.join(format!("home/worktrees/t{next}"))).unwrap(),
                 None,
+                "",
             )
             .unwrap();
             p.e = open(&p.dir);
@@ -961,6 +962,7 @@ fn a_stop_with_the_projects_folder_away_at_the_next_start_leaves_out_nothing_tha
                 &p.e.row("projects", p.project).unwrap(),
                 &worktree::head(&p.dir.join(format!("home/worktrees/t{next}"))).unwrap(),
                 None,
+                "",
             )
             .unwrap();
             let began = usize::from(at == "told");
@@ -1325,6 +1327,7 @@ fn nothing_but_the_persons_requests_finishes_work_or_moves_the_line() {
         }
     }
     let tests = [
+        "pull_text_tests.rs",
         "finish_line_tests.rs",
         "finish_line_fault_tests.rs",
         "finish_command_tests.rs",

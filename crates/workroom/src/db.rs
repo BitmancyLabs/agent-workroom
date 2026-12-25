@@ -42,7 +42,7 @@ pub mod tries;
 /// commit just before the work goes in (`tip`), why the line stands `still` for it (of one that is `going`: what of its
 /// finish is still to be done, its work being in), whether it could not be read if it is in (`unread`), and `why` it left
 /// and what `kind` of reason that is. `goes`: the repository online that the person was shown it goes to, empty for the
-/// project here.
+/// project here. `says`: the title and the text that its pull request gets.
 /// `finish_command` holds the runs of a command after Finish that a project waits for before more goes in
 /// (`engine::finish_command`): the `kind` (`task`, `group`), the `tasks` it is for, its folder (`run`), and its `state`:
 /// `runs`, or how it ended where that was not well.
@@ -53,6 +53,8 @@ pub mod tries;
 /// which commit (`merged_as`), since when nothing could be read of it (`unread`), when its work began to go into the
 /// project here (`landed`), who sent it (`person_id`), and whether GitHub merges it by itself (`rules`, `rules_why`,
 /// `armed`, `rules_at`: `engine::pull_rules`).
+/// `pull_texts` holds the title and the text of a pull request that is not open yet (`engine::pull_text`): `by` the task's
+/// `agent`, as a draft, or as the `person` sent them, and the last turn there was then (`turn_id`).
 /// `finish_half` holds what a finish that was cut half way left staged in a project, until it is gone from there: whose
 /// it was (`task_id`, the commit `seen`, counted from `was`), the project's commit then (`tip`), and the `files` in which
 /// it cannot be told from an edit of the person's (empty while that was not looked at). It is the project's, whatever
@@ -217,6 +219,8 @@ CREATE TABLE IF NOT EXISTS pull_requests (task_id INTEGER PRIMARY KEY, project_i
   ended_by TEXT NOT NULL DEFAULT '',
   merged_as TEXT NOT NULL DEFAULT '', unread INTEGER NOT NULL DEFAULT 0, landed INTEGER NOT NULL DEFAULT 0,
   since INTEGER NOT NULL, person_id TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS pull_texts (task_id INTEGER PRIMARY KEY, title TEXT NOT NULL, text TEXT NOT NULL,
+  by TEXT NOT NULL, turn_id INTEGER NOT NULL DEFAULT 0, ts INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS agent_offers (agent TEXT NOT NULL, program TEXT NOT NULL, args TEXT NOT NULL,
   report TEXT NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY (agent, program, args));
 CREATE TABLE IF NOT EXISTS links (id INTEGER PRIMARY KEY, from_task INTEGER NOT NULL, to_task INTEGER NOT NULL,
@@ -879,6 +883,8 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         ("finish_line", "person_id", "TEXT NOT NULL DEFAULT ''"),
         // where the person was shown that it goes: a repository online, or empty for the project here
         ("finish_line", "goes", "TEXT NOT NULL DEFAULT ''"),
+        // what the person had its pull request say, as JSON (`engine/pull_text.rs`)
+        ("finish_line", "says", "TEXT NOT NULL DEFAULT ''"),
         // whether GitHub is to merge a pull request by itself, why it does not any more, the commit it was told so for, and
         // when that was said or wanted last (`engine/pull_rules.rs`)
         ("pull_requests", "rules", "TEXT NOT NULL DEFAULT ''"),

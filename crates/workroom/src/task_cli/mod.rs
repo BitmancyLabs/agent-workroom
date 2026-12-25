@@ -114,8 +114,8 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "finish",
-        usage: "TASK [--head COMMIT] [--online REPOSITORY] [--anyway]",
-        valued: &["--head", "--online"],
+        usage: "TASK [--head COMMIT] [--online REPOSITORY [--draft NAME | --title T --text-file F]] [--anyway]",
+        valued: &["--head", "--online", "--draft", "--title", "--text-file"],
         switches: &["--anyway"],
         run: finish,
     },
@@ -705,6 +705,7 @@ fn update(client: &Client, given: &Given) -> Done {
 
 fn finish(client: &Client, given: &Given) -> Done {
     let id = only_task(given)?;
+    let says = words_online(given)?;
     let now = status(client, id)?;
     // The page shows these before it asks; here nobody is asked, so they stop it unless the caller says so.
     // Work that is done and whose check still runs waits for that in the line, as on the page; so does what was sent back
@@ -737,7 +738,7 @@ fn finish(client: &Client, given: &Given) -> Done {
         );
         return Ok(said::NEEDS_AN_ANSWER);
     }
-    let body = json!({"head": head, "online": given.value("--online")});
+    let body = json!({"head": head, "online": given.value("--online"), "says": says});
     let merged = post_in_line(client, given, id, "merge", &body)?;
     // Its check could not be started: it was sent back at once, and stands in no line.
     if merged["finish_line"]["state"] == "left" {
@@ -769,6 +770,27 @@ fn finish(client: &Client, given: &Given) -> Done {
         out
     });
     Ok(0)
+}
+
+/// What the pull request is to say, from the command: the draft it was shown, a title and a text of its own, or nothing.
+fn words_online(given: &Given) -> Result<Value, Fault> {
+    let (title, file) = (given.value("--title"), given.value("--text-file"));
+    match (given.value("--draft"), title, file) {
+        (None, None, None) => Ok(Value::Null),
+        _ if given.value("--online").is_none() => Err(Fault::Wrong(
+            "--draft, --title and --text-file are for work that goes online: name it with --online"
+                .into(),
+        )),
+        (Some(draft), None, None) => Ok(json!({"draft": draft})),
+        (None, Some(title), Some(file)) => {
+            let text = std::fs::read_to_string(file)
+                .map_err(|e| Fault::Failed(format!("{file} could not be read: {e}")))?;
+            Ok(json!({"title": title, "text": text}))
+        }
+        _ => Err(Fault::Wrong(
+            "give --draft alone, or --title and --text-file together".into(),
+        )),
+    }
 }
 
 /// End a task that changed nothing: its answer was its work.

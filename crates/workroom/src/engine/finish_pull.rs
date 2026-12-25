@@ -26,6 +26,7 @@
 use super::check_ci::github_repo;
 use super::pull_host::{Is, Pull, Repo};
 use super::pull_stands::{over, rows_sql, stands, unknown, Stands, ELSEWHERE};
+use super::pull_text::Words;
 use super::*;
 use std::time::Instant;
 
@@ -33,8 +34,7 @@ use std::time::Instant;
 const ONLINE: &str = "pull_request";
 /// How long the fetch before a Finish may take. A person waits for it.
 pub(super) const FETCH: Duration = Duration::from_secs(60);
-/// The longest title a pull request is given, and how many of the project's own commits a refusal names.
-const TITLE: usize = 200;
+/// How many of the project's own commits a refusal names.
 const NAMED: usize = 3;
 /// How many names are tried for a branch that is not there yet.
 const NAMES: usize = 50;
@@ -565,7 +565,12 @@ impl Engine {
         let open = self
             .pull_row(int(task, "id"))
             .filter(|r| text(r, "state") == "open");
-        json!({"repo": there.repo.words(), "base": there.base(), "title": title_of(task),
+        // One that is open keeps its words.
+        let says = match &open {
+            Some(_) => Value::Null,
+            None => self.pull_words_ask(task),
+        };
+        json!({"repo": there.repo.words(), "base": there.base(), "title": pull_text::plain(task).title, "says": says,
             "goes": pull_rules::goes(&there.repo.words(), by_itself(project)), "rules": by_itself(project),
             "number": open.as_ref().map(|r| r["number"].clone()), "url": open.as_ref().map(|r| r["url"].clone())})
     }
@@ -632,7 +637,8 @@ impl Engine {
         })?;
         let before = self.pull_row(task_id);
         let (_, rules) = pull_rules::goes_where(text(row, "goes"));
-        let sent = self.pull_send(&task, project, &there, seen, rules);
+        let words = Words::of(text(row, "says")).unwrap_or_else(|| pull_text::plain(&task));
+        let sent = self.pull_send(&task, project, &there, seen, rules, &words);
         if let Err(e) = &sent {
             self.pull_not_sent(task_id, before.as_ref())
                 .map_err(|_| no(e.status, e.text.clone()))?;
@@ -715,6 +721,7 @@ impl Engine {
         there: &There,
         seen: &str,
         rules: bool,
+        words: &Words,
     ) -> R<Value> {
         let task_id = int(task, "id");
         let (dir, base) = (there.dir.as_path(), project.base_branch());
@@ -780,19 +787,21 @@ impl Engine {
                 )));
             }
         }
-        let title = title_of(task);
         // Cut before: what was made then is what goes, on its way or not.
         let again = row.as_ref().filter(|r| {
             // Set back online meanwhile, or changed, the branch does not get what was made for how it was.
             text(r, "state") == "sending"
                 && text(r, "seen") == seen
+                // Finished again with another title before it was pushed, it is made with that one.
+                && (text(r, "way") == "pushed"
+                    || worktree::subject_of(dir, text(r, "sent")).as_deref() == Some(&words.title))
                 && at
                     .as_ref()
                     .is_none_or(|at| worktree::follows(dir, at, text(r, "sent")))
         });
         let sent = match again {
             Some(r) => text(r, "sent").to_string(),
-            None => self.pull_commit(task, project, there, seen, at.as_deref(), &title)?,
+            None => self.pull_commit(task, project, there, seen, at.as_deref(), &words.title)?,
         };
         let branch = match &row {
             Some(r) => text(r, "branch").to_string(),
@@ -856,13 +865,17 @@ impl Engine {
             )
         });
         self.finish_cut_here("online-pushed");
-        let pull = match number {
-            0 => self.pull_of(there, &branch, &sent, &title, task_id)?,
-            number => Pull {
-                number,
-                url: row.as_ref().map_or("", |r| text(r, "url")).to_string(),
-                ..Pull::default()
-            },
+        let (pull, was_there) = match number {
+            0 => self.pull_of(there, &branch, &sent, words)?,
+            number => {
+                let url = row.as_ref().map_or("", |r| text(r, "url")).to_string();
+                let pull = Pull {
+                    number,
+                    url,
+                    ..Pull::default()
+                };
+                (pull, false)
+            }
         };
         self.finish_cut_here("online-opened");
         self.db(|c| {
@@ -887,11 +900,13 @@ impl Engine {
         );
         let text = if number == 0 {
             format!(
-                "Sent online as pull request #{} on {}: {}. {}The project here stays as it is until it is merged there; then \
+                "Sent online as pull request #{} on {}: {}. {}{}The project here stays as it is until it is merged there; then \
                  this task is finished by itself.",
                 pull.number,
                 there.repo.words(),
                 pull.url,
+                // Opened just before a stop, or by somebody there.
+                if was_there { "It was open there already and keeps its title and text: change them there. " } else { "" },
                 if rules { "GitHub merges it by itself once its rules are met. " } else { "" }
             )
         } else {
@@ -985,15 +1000,8 @@ impl Engine {
             .ok_or_else(|| not_sent("every name for its branch is taken online"))
     }
 
-    /// The pull request of this branch: the one that is there, or a new one.
-    fn pull_of(
-        &self,
-        there: &There,
-        branch: &str,
-        sent: &str,
-        title: &str,
-        task_id: i64,
-    ) -> R<Pull> {
+    /// The pull request of this branch: the one that is there (true), or a new one.
+    fn pull_of(&self, there: &There, branch: &str, sent: &str, words: &Words) -> R<(Pull, bool)> {
         let asked = |e: String| {
             not_sent(format!(
                 "the work was sent, but no pull request could be opened ({}). Finish it again to go on from there",
@@ -1004,17 +1012,15 @@ impl Engine {
             .pull_find(&there.dir, &there.repo, branch)
             .map_err(asked)?;
         if let Some(p) = there_already.into_iter().find(|p| p.head == sent) {
-            return Ok(p);
+            return Ok((p, true));
         }
-        let body = format!(
-            "Finished in Workroom, item T{task_id}: a person read this change there and sent it."
-        );
         self.pull_open(
             &there.dir,
             &there.repo,
             (branch, there.base()),
-            (title, &body),
+            (&words.title, &words.text),
         )
+        .map(|p| (p, false))
         .map_err(asked)
     }
 
@@ -1190,17 +1196,6 @@ impl Engine {
             );
         }
         Ok(())
-    }
-}
-
-/// The title a task's pull request gets.
-fn title_of(task: &Value) -> String {
-    let title = text(task, "title").split_whitespace();
-    let title = title.collect::<Vec<_>>().join(" ");
-    if title.is_empty() {
-        format!("Workroom item T{}", int(task, "id"))
-    } else {
-        subject_line(&title, TITLE)
     }
 }
 
