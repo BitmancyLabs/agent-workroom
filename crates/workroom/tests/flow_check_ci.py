@@ -48,6 +48,9 @@ if m and args[3:4] == ["--jq"]:
         print("completed" if looks >= 2 else "in_progress")
     sys.exit(0)
 if args == ["api", "-X", "POST", "repos/acme/widget/actions/runs/77/cancel"]:
+    if os.path.exists(os.path.join(state, "refuse-cancel")):
+        sys.stderr.write("gh: Resource not accessible by personal access token (HTTP 403)\n")
+        sys.exit(1)
     print("{}")
     sys.exit(0)
 if re.match(r"repos/acme/widget/actions/runs\?head_sha=[0-9a-f]+&per_page=100$", path):
@@ -185,6 +188,20 @@ def check_ci(base, others):
               and "unset-all" not in s and "orphan processes" not in s for s in (end["output"], told)),
           "what is kept of a failed job, and what its agent is sent, ends where the failed step ended, not with the "
           "clean-up after it", json.dumps([end["output"], told])[:1500])
+
+    # Where GitHub does not let Workroom stop the rest, the output does not say that it was stopped: it goes on there,
+    # and the permission the key lacks is named.
+    (state / "refuse-cancel").write_text("")
+    t4b = h.new_task(project, "writenow calc.txt lintbug", title="Fails fast, and the rest cannot be stopped", mode="accept-edits", start=True)
+    v = h.wait(t4b, lambda v: checks(v), secs=60)
+    (state / "refuse-cancel").unlink()
+    end = checks(v)[0]
+    check(end["state"] == "failed" and "did not wait for the rest.\nWorkroom could not stop page. What was not stopped may go on in the project's CI" in end["output"]
+          and "page not waited for" in end["output"] and "stopped what still ran" not in end["output"] and "page stopped" not in end["output"]
+          and end["output"].count('needs the permission "Actions: Read and write" for acme/widget') == 1,
+          "where the key may not stop what still runs, the output says that it goes on and is not read, and names the permission",
+          json.dumps(end)[:900])
+    h.wait(t4b, lambda v: idle(v) and len(v["turns"]) == 2, secs=60)
 
     # A commit that changes .github/ (what the CI runs, and gives a run) is never pushed.
     before = len(calls.read_text().splitlines())
