@@ -6,6 +6,7 @@
 //! request follows what is there, so nothing online is ever written over.
 
 use super::*;
+use std::cell::Cell;
 use std::collections::BTreeMap;
 
 /// What [`for_online`] came to.
@@ -128,6 +129,12 @@ pub fn has_commit(repo: &Path, of: &str, commit: &str) -> bool {
     is_ancestor(repo, commit, of).unwrap_or(false)
 }
 
+/// Whether a branch that is at `at` can take the commit `sent` with nothing coming back that was taken out of it
+/// meanwhile: it has that commit, or is where it was when the commit was made.
+pub fn follows(repo: &Path, at: &str, sent: &str) -> bool {
+    at == sent || one_line(repo, &["rev-parse", &format!("{sent}^1")]).is_ok_and(|was| was == at)
+}
+
 /// Merge `commit` into a task's branch. The files both changed, where git does not put the two together: nothing changed
 /// then.
 fn bring_in(
@@ -146,8 +153,8 @@ fn bring_in(
 }
 
 /// Online, the commit `landed` has the task's work as it was at `seen`, and more: what others added to it, or, once it was
-/// merged, the rest of the project. Bring that into the task, which may have gone on since. Git would not see that the two hold the same work, and find it changed on both sides; so what
-/// comes in is the difference between `seen` and `landed`. Gives the task's new commit, or the files both changed, where
+/// merged, the rest of the project. Bring that into the task, which may have gone on since. Git would not see that the two
+/// hold the same work, and find it changed on both sides; so what comes in is the difference between `seen` and `landed`. Gives the task's new commit, or the files both changed, where
 /// nothing changed then.
 pub fn bring_landed_in(
     worktree: &Path,
@@ -159,8 +166,36 @@ pub fn bring_landed_in(
     bring_in(worktree, &both, message)
 }
 
-/// Whether the branch at `there` has a commit that neither `sent` nor the base before `merged_as` had, merges of the base
-/// into it apart.
+/// Which of the commits that were `sent` one after the other, the oldest first, came in as `merged_as` when a branch at
+/// `there` was merged: the last one that the branch still held. None where it held none of them, as after somebody set it
+/// back online, unless all of the last one is in `merged_as` under other commits (a rebase online).
+pub fn last_merged(
+    repo: &Path,
+    sent: &[&str],
+    there: &str,
+    merged_as: &str,
+) -> Result<Option<usize>, String> {
+    if let Some(n) = sent.iter().rposition(|s| has_commit(repo, there, s)) {
+        return Ok(Some(n));
+    }
+    let Some((last, before)) = sent.split_last() else {
+        return Ok(None);
+    };
+    let Some(fork) = parted_at(repo, merged_as, last) else {
+        return Ok(None);
+    };
+    // What the last one took back of an earlier one counts too, so it is held against each of them.
+    let left = Cell::new(MOST_MERGED);
+    for was in before.iter().copied().chain([fork.as_str()]) {
+        if !has_change(repo, was, merged_as, last, &left)? {
+            return Ok(None);
+        }
+    }
+    Ok(Some(sent.len() - 1))
+}
+
+/// Whether the branch at `there` has something that neither `sent` nor the base before `merged_as` had: a commit, or a
+/// change made in a merge. The base brought into it, as git puts the two together by itself, is none.
 pub fn has_more_than(
     repo: &Path,
     there: &str,
@@ -168,14 +203,27 @@ pub fn has_more_than(
     merged_as: &str,
 ) -> Result<bool, String> {
     let before = format!("{merged_as}^1");
-    let args = [
-        "rev-list",
-        "--no-merges",
-        "--count",
-        there,
-        "--not",
-        sent,
-        &before,
-    ];
-    Ok(one_line(repo, &args)? != "0")
+    let new = |which: &str| {
+        let args = [
+            "rev-list",
+            "--parents",
+            which,
+            there,
+            "--not",
+            sent,
+            &before,
+        ];
+        git(repo, &args)
+    };
+    if !new("--no-merges")?.trim().is_empty() {
+        return Ok(true);
+    }
+    let left = Cell::new(MOST_MERGED);
+    for merge in new("--merges")?.lines() {
+        let all: Vec<&str> = merge.split(' ').collect();
+        if !by_itself(repo, all[0], &all[1..], &left)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }

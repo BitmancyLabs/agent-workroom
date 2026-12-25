@@ -33,7 +33,7 @@ export function ProjectFinishBy({ p, by }: { p: any; by: FinishBy }) {
         </select>
       </CardRow>
       <CardFoot id="ps-by-save" words="Save" same={online === saved} why={why} onSave={() => void save({ online }, {
-        said: online ? `Saved: Finish sends work to ${by.repo} as a pull request.` : "Saved: Finish puts work into the project. What is online already is followed until it is merged or closed.",
+        said: online ? `Saved: Finish sends work to ${by.repo} as a pull request.` : "Saved: Finish puts work into the project. What is online already is followed until it is merged or closed, and more of it goes there too.",
       })} />
     </section>
   );

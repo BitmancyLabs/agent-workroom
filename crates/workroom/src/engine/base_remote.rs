@@ -207,7 +207,7 @@ impl Engine {
             .map(|s| s.base_updates_itself())
             .unwrap_or(false);
         // Where finished work goes in online, the project here is only ever a copy of that.
-        let by_itself = by_itself || finish_pull::goes_online(project);
+        let by_itself = by_itself || self.pull_goes(task_id, project);
         if !by_itself || project["kind"] == chats::CHATS || super::kept::is_kept(project) {
             return None;
         }

@@ -257,3 +257,67 @@ fn what_others_added_is_told_from_the_base_brought_in_with_githubs_button() {
         .unwrap();
     assert!(has_commit(&wt, &now, &added) && wt.join("d.txt").exists());
 }
+
+#[test]
+fn a_change_made_inside_a_merge_is_more_than_what_was_sent() {
+    let (temp, dir, wt, up) = online("send-in-merge");
+    let was = head(&dir).unwrap();
+    let seen = work(&wt, "b.txt", "two\n");
+    let first = commit_of(sent(&dir, &seen, &up, &was, None, &temp.join("beside")));
+    let theirs = others(&temp, "main", "c.txt", "three\n");
+    fetch_upstream(&dir, &up, long()).unwrap();
+    // The base brought in as it is, and the same with a file that neither side had.
+    let button = commit_of(sent(&dir, &seen, &up, &was, None, &temp.join("beside")));
+    let hidden = work(&wt, "hidden.txt", "nobody read this\n");
+    let hidden = commit_of(sent(&dir, &hidden, &up, &was, None, &temp.join("beside")));
+    for (tree, more) in [(button, false), (hidden, true)] {
+        let branch = loose_commit(&dir, &tree, &[&first, &theirs], "Merge branch 'main'").unwrap();
+        let merged = loose_commit(&dir, &tree, &[&theirs], "The title (#7)").unwrap();
+        assert_eq!(has_more_than(&dir, &branch, &first, &merged), Ok(more));
+    }
+}
+
+#[test]
+fn what_was_merged_is_the_last_part_that_its_branch_still_held() {
+    let (temp, dir, wt, up) = online("send-last");
+    let was = head(&dir).unwrap();
+    let make = |seen: &str, there: Option<&str>| {
+        commit_of(sent(&dir, seen, &up, &was, there, &temp.join("beside")))
+    };
+    let one = work(&wt, "a.txt", "one\nfirst\n");
+    let first = make(&one, None);
+    let two = work(&wt, "b.txt", "second\n");
+    let second = make(&two, Some(&first));
+    let all = [first.as_str(), second.as_str()];
+    let squashed = |of: &str| loose_commit(&dir, of, &[&was], "The title (#7)").unwrap();
+    let last = |there: &str, merged: &str| last_merged(&dir, &all, there, merged).unwrap();
+    assert_eq!(last(&second, &squashed(&second)), Some(1));
+    // Set back online before it was merged.
+    assert_eq!(last(&first, &squashed(&first)), Some(0));
+    assert_eq!(last(&was, &squashed(&was)), None);
+    // Put on newer work online, all of it is there under other commits.
+    let again = loose_commit(&dir, &first, &[&was], "again").unwrap();
+    let again = loose_commit(&dir, &second, &[&again], "again").unwrap();
+    assert_eq!(last(&again, &squashed(&again)), Some(1));
+    // The last part took back what the first had brought: a merge that still has that is not all of it.
+    std::fs::remove_file(wt.join("b.txt")).unwrap();
+    let three = make(&work(&wt, "d.txt", "third\n"), Some(&second));
+    let all = [second.as_str(), three.as_str()];
+    let odd = work(&wt, "b.txt", "second\n");
+    let odd = squashed(&make(&odd, None));
+    assert_eq!(last_merged(&dir, &all, &odd, &odd), Ok(None));
+}
+
+#[test]
+fn a_commit_kept_from_before_goes_only_on_the_branch_it_was_made_for() {
+    let (temp, dir, wt, up) = online("send-follows");
+    let was = head(&dir).unwrap();
+    let make = |seen: &str, there: Option<&str>| {
+        commit_of(sent(&dir, seen, &up, &was, there, &temp.join("beside")))
+    };
+    let first = make(&work(&wt, "a.txt", "two\n"), None);
+    let second = make(&work(&wt, "b.txt", "two\n"), Some(&first));
+    let third = make(&work(&wt, "c.txt", "two\n"), Some(&second));
+    assert!(follows(&dir, &third, &third) && follows(&dir, &second, &third));
+    assert!(!follows(&dir, &first, &third));
+}

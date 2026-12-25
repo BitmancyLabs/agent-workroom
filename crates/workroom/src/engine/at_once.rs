@@ -225,7 +225,7 @@ impl AtOnce {
     pub(super) fn merged_online(&self, task_id: i64) -> bool {
         self.pulls
             .get(&task_id)
-            .is_some_and(|r| r["state"] == "merged")
+            .is_some_and(|r| r["state"] == "merged" && !pull_stands::over(r))
     }
 
     /// How its own agent's last turn ended, or null.

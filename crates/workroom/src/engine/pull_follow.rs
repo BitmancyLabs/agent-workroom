@@ -8,6 +8,9 @@
 //!   Where the base cannot move (an edit of the person's is in the way), the task says so, and it is tried again.
 //! - **Merged while the task went on**: what was sent is in the project, so what came since is a change of its own on top
 //!   of that (`worktree::bring_landed_in`), and the task stays open with it.
+//! - **Merged without all of what was sent**, as when somebody pressed Merge just before more of it came, or set its branch
+//!   back: the task stays open with the rest, and the person is told. A task is finished only when what was merged has
+//!   all of what they sent (`worktree::last_merged`).
 //! - **More in it than was sent**: others added commits online. They are in, as whoever merged it wanted. But nobody read
 //!   them here, so the project's command after Finish does not run by itself then.
 //! - **Closed there, or in need of the person** (a clash, a failed check, a change somebody asked for): the task says so,
@@ -17,9 +20,9 @@
 //!
 //! Area: Finish.
 
-use super::finish_pull::{repo_of, words, FETCH};
+use super::finish_pull::{earlier, repo_of, words, FETCH};
 use super::pull_host::{Is, Pull, Repo};
-use super::pull_stands::{stands, Stands};
+use super::pull_stands::{over, stands, Stands, ELSEWHERE};
 use super::*;
 use std::time::Instant;
 
@@ -36,17 +39,38 @@ fn text<'a>(row: &'a Value, key: &str) -> &'a str {
     row[key].as_str().unwrap_or("")
 }
 
+/// Why the work of a merged pull request is not in the project here.
+enum NotHere {
+    /// It is not in the branch online that it was sent for.
+    Elsewhere,
+    Because(String),
+}
+
+/// What of a task's work came in when its pull request was merged.
+struct CameIn {
+    /// The commit of the task it was made from; empty where nothing of it is known to have come in.
+    seen: String,
+    /// All that was sent came in.
+    all: bool,
+}
+
 /// How long until these are asked about again.
 fn every(rows: &[Value]) -> Duration {
     if let Some(ms) = crate::test_hooks::number(test_hook!("WORKROOM_TEST_PULL_LOOK_MS")) {
         return Duration::from_millis(ms);
     }
-    if rows.iter().any(|r| text(r, "state") == "merged") {
+    if rows
+        .iter()
+        .any(|r| text(r, "state") == "merged" && !over(r))
+    {
         return NOT_IN_YET;
     }
     let lately = rows.iter().any(|r| now() - int(r, "since") < LATELY);
     Duration::from_secs(if lately { 60 } else { 300 })
 }
+
+/// How long a merge may take to be in what a fetch gets, once GitHub says it is there.
+const A_MOMENT: Duration = Duration::from_secs(2);
 
 /// A project whose pull requests are looked at: by one at a time.
 struct Looking {
@@ -158,6 +182,13 @@ impl Engine {
 
     /// Keep what GitHub says of it, and say what is news.
     pub(super) fn pull_known(&self, row: &Value, p: &Pull) {
+        // Without the commit nothing can be brought in: it is asked for again.
+        if p.is == Is::Merged && p.merged_as.is_empty() {
+            return self.pull_unknown(
+                row,
+                "it was merged, and GitHub does not say as which commit",
+            );
+        }
         let state = match p.is {
             Is::Open => "open",
             Is::Merged => "merged",
@@ -261,6 +292,10 @@ impl Engine {
                 return;
             };
             if self.finish_stands(project_id).is_some() {
+                // One that is not to come in now anyway keeps what it says.
+                if over(&row) {
+                    continue;
+                }
                 return self.pull_held(&row);
             }
             people::by(people::of(&row), || self.pull_lands(&row, project));
@@ -311,8 +346,10 @@ impl Engine {
         if !marked && (task["state"] != TaskState::Idle || self.finish_busy(task_id).is_some()) {
             return;
         }
-        if let Err(why) = self.pull_base_forward(row, project) {
-            return self.pull_not_here(row, &why);
+        match self.pull_base_forward(row, project) {
+            Ok(()) => {}
+            Err(NotHere::Because(why)) => return self.pull_not_here(row, "folder", &why),
+            Err(NotHere::Elsewhere) => return self.pull_not_here(row, ELSEWHERE, ""),
         }
         let wt = Path::new(text(&task, "worktree"));
         let merged_as = text(row, "merged_as");
@@ -326,8 +363,15 @@ impl Engine {
         if !marked && !cleared && (head.is_empty() || worktree::merge_head(wt).is_some()) {
             return;
         }
-        if head != seen {
-            return self.pull_first_part(row, &task, merged_as);
+        // Once it began to go in, that was found out.
+        if int(row, "landed") == 0 {
+            let came = match self.pull_came_in(row, project) {
+                Ok(came) => came,
+                Err(why) => return self.pull_not_here(row, "folder", &why),
+            };
+            if !came.all || head != seen {
+                return self.pull_first_part(row, &task, merged_as, &came);
+            }
         }
         // From here on a stop finds it begun, and nothing of it is done twice.
         let since = match int(row, "landed") {
@@ -365,7 +409,7 @@ impl Engine {
                 "workroom: what follows the finish of task {task_id}: {}",
                 e.text
             );
-            return self.pull_not_here(row, e.text.trim_end_matches('.'));
+            return self.pull_not_here(row, "folder", e.text.trim_end_matches('.'));
         }
         if unread {
             self.after_finish_not_run(
@@ -400,23 +444,27 @@ impl Engine {
     }
 
     /// The project here moves forward to its branch online, which has the merged work.
-    fn pull_base_forward(&self, row: &Value, project: &Value) -> Result<(), String> {
+    fn pull_base_forward(&self, row: &Value, project: &Value) -> Result<(), NotHere> {
         let (dir, base) = (Path::new(project.folder()), project.base_branch());
-        let up = worktree::upstream_of(dir, base)
-            .ok_or("it does not follow a branch online any more")?;
+        let up = worktree::upstream_of(dir, base).ok_or_else(|| {
+            NotHere::Because("it does not follow a branch online any more".into())
+        })?;
         let merged_as = text(row, "merged_as");
         let is_in = |of: &str| worktree::has_commit(dir, of, merged_as);
         if is_in(&format!("refs/heads/{base}")) {
             return Ok(());
         }
-        worktree::fetch_upstream(dir, &up, FETCH)?;
-        if !is_in(&up.tracking) {
-            return Err(format!(
-                "it was merged there into another branch than {}",
-                up.short()
-            ));
+        let fetched = || worktree::fetch_upstream(dir, &up, FETCH).map_err(NotHere::Because);
+        fetched()?;
+        if !is_in(&up.tracking) && text(row, "way") != ELSEWHERE {
+            // GitHub may say that it is merged a moment before a fetch has it.
+            std::thread::sleep(A_MOMENT);
+            fetched()?;
         }
-        let moved = worktree::forward_or_landed(dir, base, &up)?;
+        if !is_in(&up.tracking) {
+            return Err(NotHere::Elsewhere);
+        }
+        let moved = worktree::forward_or_landed(dir, base, &up).map_err(NotHere::Because)?;
         self.base_changed(
             int(row, "task_id"),
             int(project, "id"),
@@ -429,82 +477,186 @@ impl Engine {
     }
 
     /// Merged there, and not in the project here yet, for this reason: the person is told once, and it is tried again.
-    fn pull_not_here(&self, row: &Value, why: &str) {
+    fn pull_not_here(&self, row: &Value, way: &str, why: &str) {
         let task_id = int(row, "task_id");
         let why = clip(why.trim(), 400).trim_end_matches('.').to_string();
-        if text(row, "way") == "folder" && text(row, "why") == why {
+        if text(row, "way") == way && text(row, "why") == why {
             return;
         }
         let _ = self.db(|c| {
             db::exec(
                 c,
-                "UPDATE pull_requests SET way = 'folder', why = ?1 WHERE task_id = ?2 AND state = 'merged'",
-                params![why, task_id],
+                "UPDATE pull_requests SET way = ?1, why = ?2 WHERE task_id = ?3 AND state = 'merged'",
+                params![way, why, task_id],
             )
         });
         self.pull_says(task_id);
         self.line_changed();
     }
 
-    /// What was sent is in, and the task went on since: what it has now is a change on top of that.
-    fn pull_first_part(&self, row: &Value, task: &Value, merged_as: &str) {
+    /// What was sent, or an earlier part of it, is in, and the task has more: what it has now is a change on top of that.
+    fn pull_first_part(&self, row: &Value, task: &Value, merged_as: &str, came: &CameIn) {
         let (task_id, number) = (int(row, "task_id"), int(row, "number"));
         let wt = Path::new(text(task, "worktree"));
-        let message =
-            format!("Merge pull request #{number}, the first part of this task (Workroom)");
-        let brought = worktree::bring_landed_in(wt, text(row, "seen"), merged_as, &message);
-        let is_in = format!(
-            "Pull request #{number} was merged online: that part of this task is in the project."
+        // Somebody may write into its copy by hand now.
+        let kept = self.save_rest(
+            task_id,
+            wt,
+            "work not yet committed, as an earlier part was merged",
         );
-        let text = match brought {
-            Ok(Ok(head)) => {
-                let kept = self.db(|c| {
+        match kept {
+            Ok(None) => {}
+            Ok(Some(head)) => {
+                let _ = self.db(|c| {
                     db::exec(
                         c,
-                        "UPDATE tasks SET base_sha = ?1, head_sha = ?2 WHERE id = ?3",
-                        params![merged_as, head, task_id],
+                        "UPDATE tasks SET head_sha = ?1 WHERE id = ?2",
+                        params![head, task_id],
                     )
                 });
-                if kept.is_err() {
-                    return;
-                }
-                self.drop_task_lives(task_id);
-                format!("{is_in} What came since is a new change on top of it: finish it when it is ready.")
             }
-            _ => format!(
-                "{is_in} What came since changes the same places: press Update to have the two combined, then finish it."
+            Err(why) => return self.pull_not_here(row, "folder", &why),
+        }
+        let message =
+            format!("Merge pull request #{number}, the first part of this task (Workroom)");
+        let brought = if came.seen.is_empty() {
+            None
+        } else {
+            match worktree::bring_landed_in(wt, &came.seen, merged_as, &message) {
+                Ok(Ok(head)) => Some(head),
+                Ok(Err(_)) => None,
+                Err(why) => return self.pull_not_here(row, "folder", &why),
+            }
+        };
+        if let Some(head) = &brought {
+            let kept = self.db(|c| {
+                db::exec(
+                    c,
+                    "UPDATE tasks SET base_sha = ?1, head_sha = ?2 WHERE id = ?3",
+                    params![merged_as, head, task_id],
+                )
+            });
+            if kept.is_err() {
+                return;
+            }
+            self.drop_task_lives(task_id);
+        }
+        let is_in = match (came.all, came.seen.is_empty()) {
+            (true, _) => format!("Pull request #{number} was merged online: that part of this task is in the project."),
+            (false, false) => format!(
+                "Pull request #{number} was merged online without the last of what you sent: only an earlier part of this \
+                 task is in the project."
             ),
+            (false, true) => format!(
+                "Pull request #{number} was merged online, but its branch had been changed there and did not have what you \
+                 sent."
+            ),
+        };
+        let rest = match (&brought, came.all) {
+            (Some(_), true) => "What came since is a new change on top of it: finish it when it is ready.",
+            (Some(_), false) => "The rest is a new change on top of it: look at it, and finish it again if it is still wanted.",
+            (None, _) if came.seen.is_empty() => {
+                "This task still has all of its work: press Update to have it combined with what is in the project now, look \
+                 at the result, then finish it again or discard it."
+            }
+            (None, true) => {
+                "What came since changes the same places: press Update to have the two combined, then finish it."
+            }
+            (None, false) => {
+                "The rest changes the same places: press Update to have the two combined, then finish it again if it is \
+                 still wanted."
+            }
         };
         if self.pull_forget(task_id).is_err() {
             return;
         }
-        self.emit(task_id, 0, "note", json!({ "text": text }));
+        let words = format!("{is_in} {rest}");
+        self.emit(
+            task_id,
+            0,
+            "note",
+            json!({"text": words, "warn": !came.all}),
+        );
+        // They sent it, and count it as done.
+        if !came.all {
+            self.notice(notices::Notice {
+                key: format!("pull-part-{task_id}-{number}"),
+                kind: "failed",
+                task_id,
+                room_id: 0,
+                title: format!("{}: not all of it was merged", text(task, "title")),
+                body: words,
+            });
+        }
         self.line_changed();
         if let Some(me) = self.me.get().and_then(std::sync::Weak::upgrade) {
             me.check_after_turn(task_id);
         }
     }
 
-    /// Whether what was merged has commits of others that were not in what the person sent. The newest work of the
-    /// project's own, brought in there with GitHub's button, is none.
+    /// What of the task's work was merged. Its branch may have been behind what the person sent: merged a moment before
+    /// more came, or set back.
+    fn pull_came_in(&self, row: &Value, project: &Value) -> Result<CameIn, String> {
+        let (there, seen) = (text(row, "there"), text(row, "seen"));
+        if there != text(row, "sent") {
+            self.pull_fetch(row, project).map_err(|e| {
+                format!(
+                    "what was merged could not be fetched ({})",
+                    e.lines().last().unwrap_or("").trim()
+                )
+            })?;
+        }
+        let mut parts = earlier(row);
+        parts.push((seen.into(), text(row, "sent").into()));
+        let sent: Vec<&str> = parts.iter().map(|(_, sent)| sent.as_str()).collect();
+        let last = worktree::last_merged(
+            Path::new(project.folder()),
+            &sent,
+            there,
+            text(row, "merged_as"),
+        )?;
+        Ok(CameIn {
+            seen: last.map_or(String::new(), |n| parts[n].0.clone()),
+            all: last == Some(parts.len() - 1),
+        })
+    }
+
+    /// Get the commit the pull request's branch was at. The branch may be gone by now; GitHub keeps the commit under the
+    /// pull request's own name.
+    fn pull_fetch(&self, row: &Value, project: &Value) -> Result<(), String> {
+        let dir = Path::new(project.folder());
+        let up = worktree::upstream_of(dir, project.base_branch())
+            .ok_or("the project does not follow a branch online any more")?;
+        let name = format!("refs/pull/{}/head", int(row, "number"));
+        let args = ["fetch", "--no-tags", "--quiet", &up.remote, &name];
+        self.ci_run(dir, "git", &args, crate::ask::MAX_ANSWER)
+            .map(|_| ())
+    }
+
+    /// Whether what was merged has something of others that was not in what the person sent. The newest work of the
+    /// project's own, brought in there with GitHub's button, is nothing.
     fn pull_has_more(&self, row: &Value, project: &Value) -> bool {
         let (there, sent) = (text(row, "there"), text(row, "sent"));
         if there == sent {
             return false;
         }
         let dir = Path::new(project.folder());
-        let Some(up) = worktree::upstream_of(dir, project.base_branch()) else {
-            return true;
-        };
-        // Its branch may be gone by now; GitHub keeps the commit under the pull request's own name.
-        let name = format!("refs/pull/{}/head", int(row, "number"));
-        let fetched = self.ci_run(
-            dir,
-            "git",
-            &["fetch", "--no-tags", "--quiet", &up.remote, &name],
-            crate::ask::MAX_ANSWER,
-        );
-        fetched.is_err()
+        self.pull_fetch(row, project).is_err()
             || worktree::has_more_than(dir, there, sent, text(row, "merged_as")).unwrap_or(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_that_was_merged_elsewhere_is_asked_about_as_seldom_as_one_that_is_open() {
+        let of = |state: &str, way: &str, since: i64| {
+            every(&[json!({"state": state, "way": way, "since": since})]).as_secs()
+        };
+        assert_eq!(of("merged", "", 0), NOT_IN_YET.as_secs());
+        assert_eq!((of("merged", ELSEWHERE, 0), of("open", "", 0)), (300, 300));
+        assert_eq!(of("open", "", now()), 60);
     }
 }

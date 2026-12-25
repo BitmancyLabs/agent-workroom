@@ -55,7 +55,7 @@ export function OwnWordsCard({ project, task, asks, onFinish }: { project: any; 
   const can = shown.rows.filter((r) => r.can).length, all = shown.rows.length;
   const used = ownWordsUsed(project, own, true);
   // The button that brings the task's work into the project, by its own words.
-  const last = project.history ? "Keep the work" : finishLabel(project.base_branch, goesOnline(project));
+  const last = project.history ? "Keep the work" : finishLabel(project.base_branch, goesOnline(project, task));
   const run = async (what: () => Promise<unknown>, ok: string) => {
     setBusy(true);
     await act(what, ok);

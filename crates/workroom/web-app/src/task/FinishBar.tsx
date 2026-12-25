@@ -25,7 +25,7 @@ export function FinishBar({ id, v, diff, diffError, size, looked, cut, offered }
       <div className="fb-text">
         {cut && show.merge ? <div id="fin-cut" className="warn-text">{CUT_FINISH}</div> : null}
         {kept ? <FolderWords diff={diff} diffError={diffError} size={size} words={words} />
-          : <CodeWords diff={diff} diffError={diffError} size={size} words={words} branch={v.project.base_branch} online={goesOnline(v.project)} />}
+          : <CodeWords diff={diff} diffError={diffError} size={size} words={words} branch={v.project.base_branch} online={goesOnline(v.project, v.task)} />}
         <ClashingFiles id="fin-clashes" clashes={clashes} project={v.project} className="small" />
       </div>
       <div className="row">
@@ -33,7 +33,7 @@ export function FinishBar({ id, v, diff, diffError, size, looked, cut, offered }
         <ActionButton name="merge" main={!cut} offered={offered}>{head && show.merge && !kept ? `Finish ${head}` : words.merge}</ActionButton>
       </div>
       {/* Where Finish itself opens the pull request, there is nothing to hand on. */}
-      {goesOnline(v.project) ? null : <HandOn id={id} task={v.task} />}
+      {goesOnline(v.project, v.task) ? null : <HandOn id={id} task={v.task} />}
     </div>
   );
 }

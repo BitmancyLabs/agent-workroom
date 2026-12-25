@@ -599,16 +599,21 @@ copy of your files. What it wrote comes back through one checked path, and you r
    A project with a copy on github.com may have its finished work go in through a pull request instead
    (`engine/finish_pull.rs`, `projects.finish_by`, `POST /api/projects/N/finish-by`): off until the person turns it on,
    and refused while the project's branch here has work that is not online. A Finish then names the repository the person
-   was shown (`online` in `POST /api/tasks/N/merge`), and is refused where the work goes elsewhere by now. In its turn in
+   was shown (`online` in `POST /api/tasks/N/merge`), and is refused where the work goes elsewhere by now; the line keeps
+   it too (`finish_line.goes`), and a task whose work would go another way when its turn comes leaves. In its turn in
    the line, what they read is sent as one commit in their name on the newest version online (`worktree::for_online`),
    with their own git and gh sign-in and their git hooks, on a branch of its own, and a pull request is opened. More work
    for it follows what is on that branch, never by force, and what others added there has to be in the task first (Update
    brings it). Then the task leaves the line and has a row in `pull_requests`, so nobody waits behind it. Workroom merges
    nothing online. It asks GitHub how those it sent stand (`engine/pull_follow.rs`: each minute for an hour, then each
    five) and says it once when one needs the person: a failed check, asked changes, newer work in its way, closed. When
-   somebody merged it, the project here moves forward to the version online, and what follows a finish happens as ever:
+   somebody merged it, the project here moves forward to the version online. The task is finished only when what was
+   merged has all of what was sent (`worktree::last_merged`): merged a moment before more came, or after its branch was set
+   back, the rest stays with the task and the person is told. One merged into another branch does not count until its work
+   is in the project's; it can be let go or finished again. After the setting is turned off, what is open is followed to
+   its end, and more of it goes there too. What follows a finish then happens as ever:
    the task is finished, its worktree goes, and the command after Finish runs, unless others added work nobody read
-   here. What the task did since it was sent stays with it as a new change. What is written online is shown as text and
+   here, in a commit or inside a merge. What the task did since it was sent stays with it as a new change. What is written online is shown as text and
    given to no agent. Only the page's requests and `workroom task finish` send work, take it back
    (`finish-line/online-back`) or set this: no agent tool and no workflow action does, which a test in
    `engine/finish_line_tests.rs` holds. `crates/workroom/tests/flow_finish_online.py` walks it.

@@ -15,7 +15,7 @@ const MOST_COMMITS: u64 = 50;
 const MOST_LOOKS: u32 = 100;
 /// The most files that are merged line by line for one answer: each costs git a few starts. What is not merged any more
 /// counts as one that cannot be.
-const MOST_MERGED: u32 = 100;
+pub(crate) const MOST_MERGED: u32 = 100;
 
 /// What the remote branch would bring into the base.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -213,9 +213,25 @@ fn take_over(
     Ok(said)
 }
 
+/// Whether the files of `ours` have all of the change from `was` to `theirs`: taking it over would change nothing.
+pub(crate) fn has_change(
+    repo: &Path,
+    was: &str,
+    ours: &str,
+    theirs: &str,
+    left: &Cell<u32>,
+) -> Result<bool, String> {
+    Ok(take_over(repo, was, ours, theirs, left)? == Taken::Same)
+}
+
 /// Whether the merge commit `merge` holds no change of its own: every file is as one of its sides has it, or as git puts
 /// the two together by itself.
-fn by_itself(repo: &Path, merge: &str, sides: &[&str], left: &Cell<u32>) -> Result<bool, String> {
+pub(crate) fn by_itself(
+    repo: &Path,
+    merge: &str,
+    sides: &[&str],
+    left: &Cell<u32>,
+) -> Result<bool, String> {
     let [ours, theirs] = sides else {
         return Ok(false);
     };

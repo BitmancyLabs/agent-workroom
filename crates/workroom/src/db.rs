@@ -41,14 +41,15 @@ pub mod tries;
 /// read (`seen`), the versions they chose (`choices`), the last check that had ended then (`checked`), the project's
 /// commit just before the work goes in (`tip`), why the line stands `still` for it (of one that is `going`: what of its
 /// finish is still to be done, its work being in), whether it could not be read if it is in (`unread`), and `why` it left
-/// and what `kind` of reason that is.
+/// and what `kind` of reason that is. `goes`: the repository online that the person was shown it goes to, empty for the
+/// project here.
 /// `finish_command` holds the runs of a command after Finish that a project waits for before more goes in
 /// (`engine::finish_command`): the `kind` (`task`, `group`), the `tasks` it is for, its folder (`run`), and its `state`:
 /// `runs`, or how it ended where that was not well.
 /// `pull_requests` holds each task whose finished work is in a pull request online, or on its way into one
 /// (`engine::finish_pull`): how that stands (`state`: `sending`, `open`, `merged`, `closed`), the repository, the branch it
 /// is to go into (`base`) and its own, its `number` and `url`, the commit the person read (`seen`), the one that was sent
-/// (`sent`) and the last one seen `there`, what is in its `way` and `why`, who merged or closed it (`ended_by`) and as
+/// (`sent`), the same two of each Finish that was sent to it before (`earlier`, as JSON), and the last one seen `there`, what is in its `way` and `why`, who merged or closed it (`ended_by`) and as
 /// which commit (`merged_as`), since when nothing could be read of it (`unread`), when its work began to go into the
 /// project here (`landed`), and who sent it (`person_id`).
 /// `finish_half` holds what a finish that was cut half way left staged in a project, until it is gone from there: whose
@@ -200,7 +201,8 @@ CREATE TABLE IF NOT EXISTS finish_half (project_id INTEGER PRIMARY KEY, task_id 
 CREATE TABLE IF NOT EXISTS pull_requests (task_id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, state TEXT NOT NULL,
   repo TEXT NOT NULL, base TEXT NOT NULL, branch TEXT NOT NULL, number INTEGER NOT NULL DEFAULT 0,
   url TEXT NOT NULL DEFAULT '', seen TEXT NOT NULL, sent TEXT NOT NULL, there TEXT NOT NULL DEFAULT '',
-  way TEXT NOT NULL DEFAULT '', why TEXT NOT NULL DEFAULT '', ended_by TEXT NOT NULL DEFAULT '',
+  earlier TEXT NOT NULL DEFAULT '[]', way TEXT NOT NULL DEFAULT '', why TEXT NOT NULL DEFAULT '',
+  ended_by TEXT NOT NULL DEFAULT '',
   merged_as TEXT NOT NULL DEFAULT '', unread INTEGER NOT NULL DEFAULT 0, landed INTEGER NOT NULL DEFAULT 0,
   since INTEGER NOT NULL, person_id TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS agent_offers (agent TEXT NOT NULL, program TEXT NOT NULL, args TEXT NOT NULL,
@@ -851,6 +853,8 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         // who asked for the check, and who pressed Finish
         ("checks", "person_id", "TEXT NOT NULL DEFAULT ''"),
         ("finish_line", "person_id", "TEXT NOT NULL DEFAULT ''"),
+        // where the person was shown that it goes: a repository online, or empty for the project here
+        ("finish_line", "goes", "TEXT NOT NULL DEFAULT ''"),
     ] {
         if !has_col(tx, table, column)? {
             tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"))

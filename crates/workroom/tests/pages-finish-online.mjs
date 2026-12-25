@@ -144,6 +144,30 @@ try {
   await b.until("/was merged online by ann/.test(document.querySelector('#stream').innerText)", "the conversation to say who merged it", 15000);
   ok(fs.existsSync(path.join(repo, "letter.txt")) && fs.existsSync(path.join(repo, "second.txt")), "merged there, the work is in the project's folder and the task is finished by itself");
   await w.shot("finish-online-in.png");
+
+  // Turned off with one open: more of it goes to the same pull request, and only another task goes into the project.
+  const plan = await make("Write the plan", "plan.txt", "one");
+  await post(`/api/tasks/${plan}/merge`, { head: (await view(plan)).head_sha, online: "acme/widget" });
+  await waitFor(async () => (await view(plan)).finish_line?.state === "online", "the plan to be sent");
+  const number = String((await view(plan)).finish_line.number);
+  await post(`/api/projects/${pid}/finish-by`, { online: false });
+  await post(`/api/tasks/${plan}/prompt`, { text: "writenow plan2.txt two" });
+  await waitFor(async () => { const v = await get(`/api/tasks/${plan}`); return v.task.state === "idle" && v.turns.length === 2; }, "the plan's second turn");
+  await openTask(plan);
+  await lineSays("An earlier part of it is online");
+  ok(/send online/.test(await b.text("#act-merge")), "with the setting off, what came since still goes to its pull request", await b.text("#act-merge"));
+  await b.click(`${LINE} [data-line=finish]`); await b.wait(ASK, 10000); await press("Add to it", `${ASK} button`);
+  await lineSays("Waits online");
+
+  // Merged into another branch there: the task says so, and the person can stop waiting for it.
+  there("onto", number, "next"); there("merge", number, "squash", "ann");
+  await lineSays("Merged online, but not into main");
+  ok(JSON.stringify(await buttons()) === JSON.stringify([`Open pull request #${number}`, "Finish it again", "Stop waiting for it"]), "one merged into another branch can be finished again or let go", JSON.stringify(await buttons()));
+  await w.shot("finish-online-elsewhere.png");
+  await b.click(`${LINE} [data-line="online-back"]`);
+  await b.gone(LINE, 15000);
+  await b.until("/Finish: add to main/.test(document.querySelector('#act-merge')?.innerText)", "Finish to go into the project again");
+  ok((await view(plan)).state === "idle", "let go of, the task has its work, and Finish goes into the project as the setting says");
   fs.rmSync(side, { recursive: true, force: true });
   await w.done();
 } catch (e) { fs.rmSync(side, { recursive: true, force: true }); await w.done(e); }

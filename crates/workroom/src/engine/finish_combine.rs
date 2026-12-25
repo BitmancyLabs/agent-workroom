@@ -144,16 +144,21 @@ impl Engine {
         self.tell(
             task_id,
             0,
-            &format!("{words} {}.", self.finish_then(project)),
+            &format!("{words} {}.", self.finish_then(task_id, project)),
         );
         self.finish_combine_begins(task_id);
         self.line_changed();
         true
     }
 
+    /// Whether this task's combined work goes in by itself: none that goes online does.
+    fn combined_goes_in(&self, task_id: i64, project: &Value) -> bool {
+        goes_in(project) && !self.pull_goes(task_id, project)
+    }
+
     /// What comes when it is combined.
-    fn finish_then(&self, project: &Value) -> &'static str {
-        if goes_in(project) {
+    fn finish_then(&self, task_id: i64, project: &Value) -> &'static str {
+        if self.combined_goes_in(task_id, project) {
             "It goes in by itself when that is done"
         } else {
             "You see the result before it goes in"
@@ -242,7 +247,8 @@ impl Engine {
             )
         });
         // Not known whether somebody read it is not that they did.
-        matches!(unseen, Ok(None)) || (goes_in(project) && !self.asks_the_person(task_id))
+        matches!(unseen, Ok(None))
+            || (self.combined_goes_in(task_id, project) && !self.asks_the_person(task_id))
     }
 
     /// Whether what the task got since it was finished is what combining made of it, and what the repair of its own
@@ -332,8 +338,9 @@ impl Engine {
         if !checked && lock(&self.checking).contains_key(&task_id) {
             return; // its check is about to begin
         }
-        let alone =
-            goes_in(project) && self.only_combined(row, &own) && !self.asks_the_person(task_id);
+        let alone = self.combined_goes_in(task_id, project)
+            && self.only_combined(row, &own)
+            && !self.asks_the_person(task_id);
         // Work that nobody looks at goes in only checked, also where the project's check runs only when asked for.
         let unchecked = !checked
             || text(&last, "state") == check::NOT_NEEDED
@@ -469,7 +476,7 @@ impl Engine {
         };
         (
             format!("In line to finish: {at}"),
-            self.finish_then(project).into(),
+            self.finish_then(int(row, "task_id"), project).into(),
         )
     }
 }

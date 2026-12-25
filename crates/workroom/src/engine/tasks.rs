@@ -926,7 +926,7 @@ impl Engine {
                 (base.to_string(), left, true)
             } else {
                 // Anything Workroom brought back and could not commit goes onto the branch first.
-                self.commit_rest(task_id, 0, wt, "work not yet committed, before an update")
+                self.save_rest(task_id, wt, "work not yet committed, before an update")
                     .map_err(|e| no(409, e))?;
                 // What others added to its pull request comes first: the person looks at both together.
                 let added = self.pull_added_in(&task, &project)?;
@@ -1383,6 +1383,16 @@ impl Engine {
         Ok(done)
     }
 
+    /// Commit what is in a task's copy and is not committed yet, an edit made there by hand say, as a turn's end would.
+    pub(super) fn save_rest(
+        &self,
+        task_id: i64,
+        wt: &Path,
+        what: &str,
+    ) -> Result<Option<String>, String> {
+        self.commit_rest(task_id, 0, wt, what)
+    }
+
     fn discard_alone(&self, task_id: i64) -> R<Value> {
         let _one_at_a_time = self.starting.of(task_id);
         let task = self.row("tasks", task_id)?;
@@ -1422,7 +1432,7 @@ impl Engine {
             let wt = Path::new(worktree);
             if worktree::merge_head(wt).is_none() {
                 // What Workroom brought back and could not commit is kept on the branch.
-                let _ = self.commit_rest(task_id, 0, wt, "work not yet committed, at discard");
+                let _ = self.save_rest(task_id, wt, "work not yet committed, at discard");
             }
             self.remove_worktree(Path::new(project.folder()), wt)
                 .map_err(|e| no(409, format!("the worktree could not be removed: {e}")))?;

@@ -85,12 +85,14 @@ export type FinishPlace = {
   waits_for: "runs" | "ended" | null; waits_run?: string | null; online?: boolean; newer?: boolean; url?: string; number?: number;
 };
 export const finishPlace = (t: any): FinishPlace | null => t?.finish_line ?? null;
+/** Its pull request is over online, and its work does not come in by itself: closed there, or merged into another branch. */
+const pullOver = (p: FinishPlace | null) => p?.state === "online" && ["closed", "elsewhere"].includes(p.kind);
 /** Its work is in a pull request that is open online, and nothing came since. */
-const inPull = (p: FinishPlace | null) => p?.state === "online" && !p.newer && p.kind !== "closed";
+const inPull = (p: FinishPlace | null) => p?.state === "online" && !p.newer && !pullOver(p);
 /** Finished, and it goes in by itself: nothing to finish again meanwhile. */
 export const finishWaits = (t: any) => ["waits", "going", "combines"].includes(finishPlace(t)?.state ?? "") || inPull(finishPlace(t));
-/** Its pull request was closed online and not merged. */
-export const finishClosed = (t: any) => finishPlace(t)?.state === "online" && finishPlace(t)?.kind === "closed" && !finishPlace(t)?.newer;
+/** Its pull request ended online, and its work is not in. */
+export const finishClosed = (t: any) => pullOver(finishPlace(t)) && !finishPlace(t)?.newer;
 /** Finished, and it did not go in: what the person looks at next. */
 export const finishBack = (t: any) => t?.state === "idle" && !isResting(t) && !t.line && (finishPlace(t)?.state === "left" || finishClosed(t));
 /** It did not go in because its agent combined it with newer work, which the person has not seen yet. */
@@ -160,8 +162,10 @@ export const finishWords = (t: any, base?: string) =>
   `Done in its workflow${t?.ended_in?.name ? ` (${t.ended_in.name})` : ""}: finish it to merge its work into ${base || "the base branch"}.`;
 // Finish, in the words of a person who does not use git: the task's work is added to the base in the project folder.
 // The git words (a merge of the task's branch) are in its title, for whoever wants them.
-// Where the project says that finished work goes in through a pull request (`online`), it is sent there instead.
-export const goesOnline = (project: any): boolean => project?.finish_by === "pull_request";
+// Where the project says that finished work goes in through a pull request (`online`), it is sent there instead; and so is
+// what came since of a `task` that has one open, also when the project's setting was turned off.
+export const goesOnline = (project: any, task?: any): boolean =>
+  project?.finish_by === "pull_request" || (finishPlace(task)?.state === "online" && !pullOver(finishPlace(task)));
 export const finishLabel = (base: string, online = false) => (online ? "Finish: send online" : `Finish: add to ${base}`);
 export const finishTitle = (base: string, online = false) => (online
   ? "Sends the task's work online as a pull request, which somebody merges there. Your project folder stays as it is until then; you are asked first."

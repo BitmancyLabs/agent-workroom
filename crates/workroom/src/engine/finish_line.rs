@@ -205,6 +205,11 @@ enum Landed {
     Unread,
 }
 
+/// Whether its work goes online, as the person was shown when they finished it.
+fn online(row: &Value) -> bool {
+    !text(row, "goes").is_empty()
+}
+
 /// Whether what was noted for the task at this place in the line is younger than `holds`.
 fn lately(of: &Mutex<HashMap<i64, (i64, Instant)>>, row: &Value, holds: Duration) -> bool {
     lock(of)
@@ -326,19 +331,15 @@ impl Engine {
             project
         };
         let project_id = int(&project, "id");
-        // What goes online takes its time, and nobody waits for it at the page.
-        if finish_pull::goes_online(&project) {
-            self.finish_soon();
-            return self.finish_waits(task_id);
-        }
         // Someone goes in now: the line is looked along again when that is done.
         let Some(moving) = self.finish_begin(project_id) else {
             return self.finish_waits(task_id);
         };
         let row = self.finish_row(task_id).unwrap_or(Value::Null);
-        // Also one whose check ended badly just now: the line sends it back, with the reason. And one that finds a
+        // What goes online takes its time, and nobody waits for it at the page. Also one whose check ended badly just now: the line sends it back, with the reason. And one that finds a
         // half-done change in the project: the line says so, with what can be done about it.
-        if self.finish_check(&row) != Check::Fine
+        if online(&row)
+            || self.finish_check(&row) != Check::Fine
             || self.finish_any_ahead(&row)
             || self.finish_half_left(&project).is_some()
             || !self.finish_command_lets(project_id, task_id)
@@ -406,6 +407,7 @@ impl Engine {
             None => String::new(),
         };
         let again = self.finish_failed_for(project_id) == Some(task_id);
+        let goes = self.finish_goes_to(task_id, project);
         self.db(|c| {
             // The last check that had ended when the person pressed Finish: what it said they knew.
             let last = db::one(
@@ -448,11 +450,11 @@ impl Engine {
             )?;
             db::exec(
                 c,
-                "INSERT INTO finish_line (task_id, project_id, pos, since, run, state, seen, choices, checked, rounds, person_id) \
-                 VALUES (?1, ?2, COALESCE(?8, (SELECT COALESCE(MAX(pos), 0) + 1 FROM finish_line)), ?3, ?4, 'waits', ?5, ?6, ?7, ?9, ?10) \
+                "INSERT INTO finish_line (task_id, project_id, pos, since, run, state, seen, choices, checked, rounds, person_id, goes) \
+                 VALUES (?1, ?2, COALESCE(?8, (SELECT COALESCE(MAX(pos), 0) + 1 FROM finish_line)), ?3, ?4, 'waits', ?5, ?6, ?7, ?9, ?10, ?11) \
                  ON CONFLICT (task_id) DO UPDATE SET seen = excluded.seen, choices = excluded.choices, \
-                   checked = excluded.checked, kind = '', person_id = excluded.person_id",
-                params![task_id, project_id, now(), run, seen, choices, checked, pos, int(&shown, "rounds"), people::at_hand()],
+                   checked = excluded.checked, kind = '', person_id = excluded.person_id, goes = excluded.goes",
+                params![task_id, project_id, now(), run, seen, choices, checked, pos, int(&shown, "rounds"), people::at_hand(), goes],
             )
         })?;
         Ok(())
@@ -727,7 +729,6 @@ impl Engine {
             let Some(row) = self.finish_next(&project) else {
                 break;
             };
-            let online = finish_pull::goes_online(&project);
             // Whether it is in already could not be read: that is asked again before anything else.
             if int(&row, "unread") != 0 {
                 if finish_commits(&row, &project).is_err() {
@@ -743,7 +744,7 @@ impl Engine {
             }
             // What is in the way still is: nothing is tried, and nothing said that was said. What is sent online goes
             // past the project's folder.
-            if !online {
+            if !online(&row) {
                 if let Some(half) = self.finish_half_left(&project) {
                     self.finish_stands_still(&row, &self.finish_half_words(&half, &row, &project));
                     break;
@@ -906,9 +907,21 @@ impl Engine {
             return Err(conflict("this task does not wait in line any more"));
         }
         self.line_changed();
+        // Another way than the person was shown, or to another place, it does not go.
+        let goes = self.finish_goes_to(task_id, project);
+        if goes != text(row, "goes") {
+            return Err(finish_pull::another_way(&goes));
+        }
         // It leaves the line then, in the same step that keeps the pull request.
-        if finish_pull::goes_online(project) {
+        if online(row) {
             return self.finish_sends(row, project);
+        }
+        // Of a Finish that was to go online and never got as far as a pull request nothing is followed any more.
+        if self
+            .pull_row(task_id)
+            .is_some_and(|r| text(&r, "state") == "sending")
+        {
+            self.pull_forget(task_id)?;
         }
         if at_once || !lately(&self.finish_line.online, row, ONLINE_HOLDS) {
             note_now(&self.finish_line.online, row);
@@ -1059,7 +1072,7 @@ impl Engine {
             return false;
         }
         // Something of the person's came into the way since the look before.
-        if !finish_pull::goes_online(project) && !self.finish_way_is_free(row, project) {
+        if !online(row) && !self.finish_way_is_free(row, project) {
             return false;
         }
         self.finish_leaves(row, &reason(&why.text), "refused");
@@ -1729,13 +1742,13 @@ impl Engine {
                 .iter()
                 .any(|r| text(r, "state") == "waits" && !text(r, "still").is_empty());
             let stands = self.finish_line_stands(&project);
-            let online = finish_pull::goes_online(&project);
+            let all_online = finish_pull::goes_online(&project);
             let again = self.finish_comes_again(project_id).is_some();
             let out = self.finish_command(project_id).ok().flatten();
-            let out = out.filter(|_| !again && !online);
+            let out = out.filter(|_| !again && !all_online);
             let half = self
                 .finish_half(project_id)
-                .filter(|h| !online && !text(h, "files").is_empty());
+                .filter(|h| !all_online && !text(h, "files").is_empty());
             let mut ahead = 0;
             for (n, r) in lines.iter().enumerate() {
                 let own = text(r, "still");
@@ -1747,7 +1760,7 @@ impl Engine {
                     n + 1
                 };
                 let (words, why, its) = match text(r, "state") {
-                    "going" if online && own.is_empty() => {
+                    "going" if online(r) && own.is_empty() => {
                         ahead += 1;
                         ("Being sent online now".into(), String::new(), 0)
                     }
@@ -1793,10 +1806,10 @@ impl Engine {
                                 format!("The line stands still: {why}")
                             }
                             (None, None) if still => "The line stands still".into(),
-                            (None, None) if online => ONLINE_WHY.into(),
+                            (None, None) if online(r) => ONLINE_WHY.into(),
                             (None, None) => "It goes in by itself".into(),
                         };
-                        let words = if online && held.is_none() && ahead == 1 {
+                        let words = if online(r) && held.is_none() && ahead == 1 {
                             "Being sent online".to_string()
                         } else {
                             format!("In line to finish: {words}")
@@ -1807,7 +1820,7 @@ impl Engine {
                 view.insert(
                     int(r, "task_id"),
                     json!({"state": r["state"], "ahead": its, "words": words, "why": why, "since": r["since"],
-                        "order": order, "online": online, "still": waits && !own.is_empty(), "cut": waits && half.is_some(), "kind": r["kind"],
+                        "order": order, "online": online(r), "still": waits && !own.is_empty(), "cut": waits && half.is_some(), "kind": r["kind"],
                         // What the person may do about the command the line waits for: go on without it, and run one
                         // that did not end well again.
                         "waits_for": out.as_ref().filter(|_| waits).map(|o| if o.ended.is_some() { "ended" } else { "runs" }),

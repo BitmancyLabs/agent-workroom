@@ -310,9 +310,12 @@ fn a_stop_at_any_step_opens_no_second_pull_request_and_finishes_once() {
         let cut = catch_unwind(AssertUnwindSafe(|| o.look()));
         assert!(cut.is_err(), "{at}: it was not cut");
         let o = again(o);
-        o.look();
+        // Its own command may run by now, and what is left to do comes after that.
+        o.p.wait("it is over", || {
+            o.look();
+            o.row(t).is_null()
+        });
         assert_eq!(o.p.state(t), "merged", "{at}");
-        assert!(o.row(t).is_null(), "{at}");
         let entries =
             o.p.e
                 .record_entries(Some(t), Some("task.merge"), 9)
@@ -694,4 +697,295 @@ fn a_command_for_all_that_was_finished_together_runs_for_what_was_merged_online(
     });
     let ran = std::fs::read_to_string(&runs).unwrap();
     assert!(ran.contains(&one.to_string()), "{ran}");
+}
+
+impl Online {
+    /// The task's work goes on after it was sent.
+    fn goes_on(&self, t: i64, file: &str, words: &str) {
+        self.p.works(t, file, words);
+        self.p
+            .set("UPDATE tasks SET head_sha = 'newer' WHERE id = ?1", t);
+    }
+
+    /// The task is open, and its change now is `patch` on top of the project.
+    fn has_left(&self, t: i64, patch: &str) {
+        assert_eq!(self.p.state(t), "idle", "{}", self.said(t));
+        assert!(self.wt(t).exists() && self.row(t).is_null());
+        let diff = self.p.e.diff(t).unwrap();
+        assert!(text(&diff, "patch").contains(patch), "{diff}");
+    }
+}
+
+#[test]
+fn one_merged_just_before_more_of_it_came_does_not_finish_the_task() {
+    let o = Online::on("fp-lost");
+    let t = o.p.task("a.txt", "one\nfirst\n");
+    o.finish(t);
+    o.goes_on(t, "a.txt", "one\nfirst\nsecond\n");
+    // Somebody merges it right after Workroom asked how it stands, and its branch stays there.
+    let (gh, real) = (o.p.dir.join("gh"), o.p.dir.join("gh-real"));
+    std::fs::rename(&gh, &real).unwrap();
+    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_gh_pulls.py");
+    let (d, up) = (o.p.dir.display(), o.up().display().to_string());
+    let branch = format!("refs/heads/{}", text(&o.row(t), "branch"));
+    let words = format!(
+        "#!/bin/sh\n'{}' \"$@\"; s=$?\ncase \"$*\" in *state=all*) [ -e '{d}/once' ] || {{ touch '{d}/once'\n\
+         b=$(git -C '{up}' rev-parse '{branch}'); python3 '{fake}' '{d}' merge 7 squash bob\n\
+         git -C '{up}' update-ref '{branch}' $b; }};; esac\nexit $s\n",
+        real.display()
+    );
+    std::fs::write(&gh, words).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    o.finish(t);
+    o.look();
+    assert_eq!(o.p.read("a.txt"), "one\nfirst\n");
+    o.has_left(t, "+second");
+    assert!(
+        o.said(t).contains("without the last of what you sent"),
+        "{}",
+        o.said(t)
+    );
+    // The rest goes as a pull request of its own.
+    o.finish(t);
+    o.there(&["merge", "8", "squash", "bob"]);
+    o.look();
+    assert_eq!(
+        (o.p.state(t), o.p.read("a.txt")),
+        ("merged".into(), "one\nfirst\nsecond\n".into())
+    );
+}
+
+#[test]
+fn one_whose_branch_was_set_back_or_changed_before_it_was_merged_keeps_the_rest_here() {
+    // Set back to the first part.
+    let o = Online::on("fp-set-back");
+    let t = o.p.task("a.txt", "one\nfirst\n");
+    let base = o.tip();
+    o.finish(t);
+    let first = text(&o.row(t), "sent").to_string();
+    o.goes_on(t, "b.txt", "second\n");
+    o.finish(t);
+    o.there(&["back", "7", &first]);
+    o.there(&["merge", "7", "squash", "bob"]);
+    o.look();
+    o.has_left(t, "+second");
+    assert!(!text(&o.p.e.diff(t).unwrap(), "patch").contains("+first"));
+    // Set back to before all of it, with something else in its place.
+    let t = o.p.task("c.txt", "mine\n");
+    o.finish(t);
+    o.there(&["back", "8", &base]);
+    o.there(&["add", "8", "d.txt", "theirs"]);
+    o.there(&["merge", "8", "squash", "bob"]);
+    o.look();
+    o.has_left(t, "+mine");
+    assert!(o.said(t).contains("did not have what you sent"));
+}
+
+#[test]
+fn work_shown_as_going_into_the_project_never_goes_online_and_the_other_way_round() {
+    let o = online("fp-turned");
+    let turn = |online: bool| {
+        let set = json!({ "online": online });
+        o.p.e.set_finish_by(o.p.project, &set).unwrap();
+    };
+    let t = o.p.task("a.txt", "two\n");
+    for on in [true, false] {
+        o.p.held(|| {
+            assert_eq!(o.p.finish(t).unwrap()["in_line"], true);
+            turn(on);
+        });
+        o.p.walk();
+        o.p.wait("it left", || o.p.view(t)["state"] == "left");
+        let words = text(&o.p.view(t), "words").to_string();
+        let said = if on {
+            "goes online now"
+        } else {
+            "goes straight into it now"
+        };
+        assert!(words.contains(said), "{words}");
+    }
+    assert_eq!((o.pulls().len(), o.p.read("a.txt")), (0, "one\n".into()));
+}
+
+#[test]
+fn what_is_in_a_pull_request_is_followed_and_added_to_after_the_setting_is_turned_off() {
+    let o = Online::on("fp-off-open");
+    let t = o.p.task("a.txt", "one\nfirst\n");
+    o.p.held(|| {
+        o.p.finish(t).unwrap();
+    });
+    // Cut on its way, and turned off before Workroom goes on.
+    *lock(&o.p.e.finish_line.cut) = "online-opened";
+    assert!(catch_unwind(AssertUnwindSafe(|| o.p.walk())).is_err());
+    let off = json!({"online": false});
+    o.p.e.set_finish_by(o.p.project, &off).unwrap();
+    let o = again(o);
+    o.p.wait("it is sent", || o.row(t)["state"] == "open");
+    o.goes_on(t, "a.txt", "one\nfirst\nsecond\n");
+    let ask = o.p.e.diff_to_finish(t).unwrap()["online"].clone();
+    assert_eq!(ask["number"], 7, "{ask}");
+    o.finish(t);
+    assert_eq!((o.pulls().len(), o.p.read("a.txt")), (1, "one\n".into()));
+    o.there(&["merge", "7", "merge", "bob"]);
+    o.look();
+    assert_eq!(
+        (o.p.state(t), o.p.read("a.txt")),
+        ("merged".into(), "one\nfirst\nsecond\n".into())
+    );
+    // The next one goes straight in.
+    let next = o.p.task("b.txt", "two\n");
+    assert!(o.p.finish(next).unwrap()["merge_commit"].is_string());
+}
+
+#[test]
+fn one_merged_into_another_branch_can_be_let_go_or_finished_again_or_comes_in_later() {
+    let o = Online::on("fp-elsewhere");
+    let all: Vec<i64> = ["a.txt", "b.txt", "c.txt"]
+        .iter()
+        .map(|f| o.p.task(f, "two\n"))
+        .collect();
+    for (n, t) in all.iter().enumerate() {
+        let n = (7 + n).to_string();
+        o.finish(*t);
+        o.there(&["onto", &n, "next"]);
+        o.there(&["merge", &n, "merge", "bob"]);
+    }
+    o.look();
+    for t in &all {
+        let place = o.p.view(*t);
+        assert_eq!(
+            (&place["kind"], &place["still"], text(&place, "words")),
+            (
+                &json!("elsewhere"),
+                &json!(true),
+                "Merged online, but not into main"
+            )
+        );
+        assert_eq!(o.p.e.standing_word(*t), "online_back");
+    }
+    let said = o.said(all[0]);
+    o.look();
+    assert_eq!(o.said(all[0]), said, "it is said once");
+    // Let go of, the task is as it was before Finish.
+    o.p.e.pull_take_back(all[0]).unwrap();
+    assert_eq!(o.p.e.standing_word(all[0]), "ready");
+    assert!(o.said(all[0]).contains("is not waited for any more"));
+    // Finished again, it gets one of its own.
+    o.finish(all[1]);
+    assert_eq!(
+        (&o.row(all[1])["number"], &o.row(all[1])["state"]),
+        (&json!(10), &json!("open"))
+    );
+    // Or the other branch goes into main, and that is that.
+    let next = git(&o.up(), &["rev-parse", "next"]);
+    git(&o.up(), &["update-ref", "refs/heads/main", &next]);
+    o.look();
+    assert_eq!(o.p.state(all[2]), "merged");
+}
+
+#[test]
+fn one_merged_as_a_commit_that_is_not_said_is_asked_about_again() {
+    let o = Online::on("fp-as-none");
+    let t = o.p.task("a.txt", "two\n");
+    o.finish(t);
+    o.there(&["merge", "7", "merge", "bob"]);
+    o.there(&["say", "7", "mergeCommit", "none"]);
+    o.look();
+    assert_eq!(
+        (&o.row(t)["state"], o.p.view(t)["still"].clone()),
+        (&json!("open"), json!(false))
+    );
+    o.there(&["say", "7", "mergeCommit", "known"]);
+    o.look();
+    assert_eq!(o.p.state(t), "merged");
+}
+
+#[test]
+fn the_command_after_finish_waits_for_the_person_where_a_merge_there_held_something_of_its_own() {
+    let o = Online::on("fp-in-merge");
+    let runs = o.p.dir.join("runs");
+    let command = json!({"command": format!("echo x >> '{}'", runs.display())});
+    o.p.e.set_after_finish(o.p.project, &command).unwrap();
+    let t = o.p.task("a.txt", "two\n");
+    o.finish(t);
+    o.there(&["push", "c.txt", "three"]);
+    o.there(&["update", "7"]);
+    let (branch, tmp) = (text(&o.row(t), "branch").to_string(), o.p.dir.join("tmp"));
+    let at = tmp.to_str().unwrap();
+    git(&o.up(), &["worktree", "add", "-q", "--detach", at, &branch]);
+    std::fs::write(tmp.join("hidden.txt"), "nobody read this\n").unwrap();
+    git(&tmp, &["add", "-A"]);
+    git(&tmp, &["commit", "-q", "--amend", "--no-edit"]);
+    o.there(&["back", "7", &git(&tmp, &["rev-parse", "HEAD"])]);
+    o.there(&["merge", "7", "squash", "bob"]);
+    o.look();
+    assert_eq!(o.p.state(t), "merged");
+    assert!(o.folder().join("hidden.txt").exists() && !runs.exists());
+    assert!(o.said(t).contains("nobody read that here"), "{}", o.said(t));
+}
+
+#[test]
+fn a_cut_finish_puts_nothing_back_that_was_taken_out_online_meanwhile() {
+    let o = Online::on("fp-cut-back");
+    let t = o.p.task("a.txt", "one\nfirst\n");
+    o.finish(t);
+    let first = text(&o.row(t), "sent").to_string();
+    o.goes_on(t, "key.txt", "not for others\n");
+    o.finish(t);
+    std::fs::remove_file(o.wt(t).join("key.txt")).unwrap();
+    o.goes_on(t, "a.txt", "one\nfirst\nthird\n");
+    o.p.held(|| {
+        o.p.finish(t).unwrap();
+    });
+    *lock(&o.p.e.finish_line.cut) = "online-kept";
+    assert!(catch_unwind(AssertUnwindSafe(|| o.p.walk())).is_err());
+    o.there(&["back", "7", &first]);
+    let branch = format!("refs/heads/{}", text(&o.row(t), "branch"));
+    let o = again(o);
+    o.p.wait("it is sent", || o.row(t)["state"] == "open");
+    let there = git(&o.up(), &["rev-list", "--objects", &branch]);
+    assert!(!there.contains("key.txt"), "{there}");
+    o.there(&["merge", "7", "squash", "bob"]);
+    o.look();
+    assert_eq!(
+        (o.p.state(t), o.p.read("a.txt")),
+        ("merged".into(), "one\nfirst\nthird\n".into())
+    );
+}
+
+#[test]
+fn one_merged_while_a_finish_of_more_was_cut_is_seen_and_the_rest_stays() {
+    let o = Online::on("fp-cut-merged");
+    let t = o.p.task("a.txt", "one\nfirst\n");
+    o.finish(t);
+    o.goes_on(t, "b.txt", "second\n");
+    o.p.held(|| {
+        o.p.finish(t).unwrap();
+    });
+    *lock(&o.p.e.finish_line.cut) = "online-kept";
+    assert!(catch_unwind(AssertUnwindSafe(|| o.p.walk())).is_err());
+    o.there(&["merge", "7", "squash", "bob"]);
+    let o = again(o);
+    o.p.wait("it left the line", || !o.p.e.in_finish_line(t));
+    o.look();
+    assert_eq!(o.p.read("a.txt"), "one\nfirst\n");
+    o.has_left(t, "+second");
+}
+
+#[test]
+fn an_edit_by_hand_is_kept_when_an_earlier_part_was_merged() {
+    let o = Online::on("fp-by-hand");
+    let t = o.p.task("a.txt", "one\nfirst\n");
+    o.finish(t);
+    o.goes_on(t, "b.txt", "second\n");
+    std::fs::write(o.wt(t).join("e.txt"), "by hand\n").unwrap();
+    o.there(&["push", "c.txt", "three"]);
+    o.there(&["merge", "7", "squash", "bob"]);
+    o.look();
+    o.has_left(t, "+by hand");
+    assert_eq!(
+        std::fs::read_to_string(o.wt(t).join("c.txt")).unwrap(),
+        "three\n"
+    );
 }

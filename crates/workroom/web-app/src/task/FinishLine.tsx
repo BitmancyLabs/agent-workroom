@@ -20,6 +20,7 @@ export function FinishLine({ id, place, combines, onFinish, onDone }: { id: numb
       onClick={() => say("go-on", "The line goes on.")}>{place.waits_for === "runs" ? "Go on without waiting" : "Go on anyway"}</Button>
   </> : null;
   if (place.state === "online") return <Online place={place} command={command} by={combines?.name} onFinish={onFinish} onBack={() => say("online-back", "Taken back. Its pull request is closed; the work stays in this task.")}
+    onForget={() => say("online-back", "It is not waited for any more. The work stays in this task.")}
     onUpdate={() => void letAgentCombine(id, combines?.name).then(() => onDone?.())} />;
   if (place.kind === "combined") {
     return (
@@ -51,16 +52,17 @@ export function FinishLine({ id, place, combines, onFinish, onDone }: { id: numb
 }
 
 /** Finished work that is in a pull request online: how that stands, the way to it, and what the person can do here. */
-function Online({ place, command, by, onFinish, onBack, onUpdate }: { place: FinishPlace; command: ReactNode; by?: string; onFinish?: () => void; onBack: () => void; onUpdate: () => void }) {
-  const closed = place.kind === "closed", merged = place.kind === "merged";
+function Online({ place, command, by, onFinish, onBack, onForget, onUpdate }: { place: FinishPlace; command: ReactNode; by?: string; onFinish?: () => void; onBack: () => void; onForget: () => void; onUpdate: () => void }) {
+  const elsewhere = place.kind === "elsewhere", over = place.kind === "closed" || elsewhere;
   return (
     <PlaceInLine words={place.words} why={place.why}>
       {place.url ? <a className="link" data-line="pull" href={place.url} target="_blank" rel="noopener noreferrer">{`Open pull request #${place.number}`}</a> : null}
       {!place.newer && ["clash", "behind"].includes(place.kind) && onFinish
         ? <Button size="sm" variant="outline" data-line="update" onClick={onUpdate}>{place.kind === "clash" ? `Let ${combiner(by)} combine them` : "Bring it up to date"}</Button> : null}
-      {(place.newer || closed) && onFinish ? <Button size="sm" variant="outline" data-line="finish" onClick={onFinish}>{closed ? "Finish it again" : "Finish what came since"}</Button> : null}
+      {(place.newer || over) && onFinish ? <Button size="sm" variant="outline" data-line="finish" onClick={onFinish}>{over ? "Finish it again" : "Finish what came since"}</Button> : null}
       {command}
-      {closed || merged ? null : <Button size="sm" variant="ghost" data-line="online-back" title="Closes the pull request. The work stays in this task." onClick={onBack}>Take it back</Button>}
+      {elsewhere ? <Button size="sm" variant="ghost" data-line="online-back" title="Nothing changes online. The work stays in this task." onClick={onForget}>Stop waiting for it</Button> : null}
+      {over || place.kind === "merged" ? null : <Button size="sm" variant="ghost" data-line="online-back" title="Closes the pull request. The work stays in this task." onClick={onBack}>Take it back</Button>}
     </PlaceInLine>
   );
 }

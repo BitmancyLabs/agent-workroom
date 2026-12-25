@@ -25,6 +25,21 @@ pub(super) enum Stands {
     MovedOn,
 }
 
+/// What is in the `way` of one that was merged, and whose work is not in the branch it was sent for: it went into another
+/// one, or was taken out again.
+pub(super) const ELSEWHERE: &str = "elsewhere";
+
+/// Whether the task went on since its work was sent.
+fn moved_on(row: &Value) -> bool {
+    !text(row, "at").is_empty() && row["at"] != row["seen"]
+}
+
+/// Whether it is over online, and nothing of it comes here by itself: closed there, or merged elsewhere.
+pub(super) fn over(row: &Value) -> bool {
+    text(row, "state") == "closed"
+        || (text(row, "state") == "merged" && text(row, "way") == ELSEWHERE)
+}
+
 /// The same from a row of `pull_requests`, with the commit the task is `at`.
 pub(super) fn stands(row: &Value) -> Stands {
     let state = text(row, "state");
@@ -34,10 +49,12 @@ pub(super) fn stands(row: &Value) -> Stands {
     if state == "merged" {
         return match text(row, "way") {
             "folder" | "line" => Stands::Yours,
+            ELSEWHERE if moved_on(row) => Stands::MovedOn,
+            ELSEWHERE => Stands::Yours,
             _ => Stands::Waits,
         };
     }
-    if !text(row, "at").is_empty() && row["at"] != row["seen"] {
+    if moved_on(row) {
         return Stands::MovedOn;
     }
     let yours = state == "closed" || !["", "queued"].contains(&text(row, "way")) || unknown(row);

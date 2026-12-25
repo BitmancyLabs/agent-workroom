@@ -180,9 +180,9 @@ export function CardPanel({ card: boardCard, state: boardState, agent, steps, bu
               )}
               <div className="flex flex-wrap gap-2">
                 {state === "finish" && v && (
-                  <Button id="cp-finish" className="wb-press wb-glow h-9 rounded-full" title={finishTitle(base, goesOnline(v.project))}
+                  <Button id="cp-finish" className="wb-press wb-glow h-9 rounded-full" title={finishTitle(base, goesOnline(v.project, v.task))}
                     onClick={() => void finish(card.id, base).then((done) => { if (done) reread(); })}>
-                    <GitMerge />{finishLabel(base, goesOnline(v.project))}
+                    <GitMerge />{finishLabel(base, goesOnline(v.project, v.task))}
                   </Button>
                 )}
                 <Button id="cp-open" variant="outline" className="wb-press h-9 rounded-full" onClick={() => { onClose(); go(`task-${card.id}`); }}>

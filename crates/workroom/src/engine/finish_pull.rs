@@ -12,7 +12,8 @@
 //! - **The project here does not change** until the pull request is merged. Then it moves forward to the version online,
 //!   which has the work, and the task is finished as after any Finish (`pull_follow.rs`).
 //! - **Nobody waits in line behind it.** Sent, the task leaves the line of finished work (`finish_line.rs`) and has a row
-//!   in `pull_requests` instead: which pull request, the commit read (`seen`), the commit sent (`sent`), and how it stands.
+//!   in `pull_requests` instead: which pull request, the commit read (`seen`), the commit sent (`sent`), the same two of each
+//!   earlier Finish that went into it (`earlier`: it may be merged without the last), and how it stands.
 //!   An earlier Workroom, which knows no such row, sees a task that is ready.
 //!
 //! A row is `sending` before anything is sent, with the commit and the branch in it, and so until the pull request is
@@ -24,7 +25,7 @@
 
 use super::check_ci::github_repo;
 use super::pull_host::{Is, Pull, Repo};
-use super::pull_stands::{rows_sql, stands, unknown, Stands};
+use super::pull_stands::{over, rows_sql, stands, unknown, Stands, ELSEWHERE};
 use super::*;
 use std::time::Instant;
 
@@ -134,6 +135,12 @@ fn named(row: &Value) -> String {
     format!("pull request #{}", int(row, "number"))
 }
 
+/// The same at the beginning of a sentence.
+fn upper(mut words: String) -> String {
+    words[..1].make_ascii_uppercase();
+    words
+}
+
 /// How a task's pull request reads: in few words, and why.
 pub(super) fn words(row: &Value) -> (String, String) {
     let (it, by) = (named(row), text(row, "ended_by"));
@@ -149,9 +156,17 @@ pub(super) fn words(row: &Value) -> (String, String) {
             format!("{} online, not merged", who("Closed")),
             "Nothing of it is in the project. Finish it again to open a new pull request, write to its agent, or discard it".into(),
         ),
+        "merged" if over(row) => (
+            format!("Merged online, but not into {}", text(row, "base")),
+            format!(
+                "{} online does not have it: it went into another branch, or was taken out again. When {0} has it, this task \
+                 is finished by itself. Or finish it again, or stop waiting for it",
+                text(row, "base")
+            ),
+        ),
         "merged" if text(row, "way") == "folder" => (
             "Merged online, not here yet".into(),
-            format!("The project on this computer could not take the newest version: {}. Workroom tries it again by itself", text(row, "why")),
+            format!("What was merged could not be brought in: {}. Workroom tries it again by itself", text(row, "why")),
         ),
         "merged" if text(row, "way") == "line" => {
             ("Merged online, and waits here".into(), text(row, "why").to_string())
@@ -213,9 +228,24 @@ pub(super) fn merged_words(row: &Value) -> Option<String> {
     } else {
         format!(" by {by}")
     };
-    let mut it = named(row);
-    it[..1].make_ascii_uppercase();
-    Some(format!("{it} was merged online{by}."))
+    Some(format!("{} was merged online{by}.", upper(named(row))))
+}
+
+/// The refusal of a Finish that would go another way than the person was shown: `goes`, the repository, or empty for the
+/// project here.
+pub(super) fn another_way(goes: &str) -> Refusal {
+    let words = if goes.is_empty() {
+        "Not finished: finished work of this project goes straight into it now, not online. Look again, then finish."
+            .to_string()
+    } else {
+        format!("Not finished: finished work of this project goes online now, as a pull request on {goes}. Look at what would be sent, then finish.")
+    };
+    no(409, words)
+}
+
+/// The two commits of each Finish that a row's pull request got before the last: what was read, and what was sent.
+pub(super) fn earlier(row: &Value) -> Vec<(String, String)> {
+    serde_json::from_str(text(row, "earlier")).unwrap_or_default()
 }
 
 /// A refusal of a Finish that would have gone online.
@@ -306,7 +336,11 @@ impl Engine {
                     "still": its == Stands::Yours, "cut": false,
                     "waits_for": out.as_ref().map(|o| if o.ended.is_some() { "ended" } else { "runs" }),
                     "waits_run": out.as_ref().map(finish_command::Out::name),
-                    "kind": match text(&r, "state") { "open" => text(&r, "way"), other => other },
+                    "kind": match text(&r, "state") {
+                        "open" => text(&r, "way"),
+                        "merged" if over(&r) => ELSEWHERE,
+                        other => other,
+                    },
                     // It has newer work than what is online: finished again, that goes there too.
                     "newer": its == Stands::MovedOn, "url": r["url"], "number": r["number"]})
             });
@@ -414,9 +448,32 @@ impl Engine {
 
     // ------------------------------------------------------------------ Finish
 
+    /// Whether a Finish of the task goes online: where the project says so, and where an earlier part of it is in an open
+    /// pull request, also after the project's setting was turned off. The rest goes there too, or it would be in the
+    /// project beside a pull request that nobody closes.
+    pub(super) fn pull_goes(&self, task_id: i64, project: &Value) -> bool {
+        goes_online(project)
+            || self
+                .pull_row(task_id)
+                .is_some_and(|r| match text(&r, "state") {
+                    "open" => true,
+                    // On its way, or cut there.
+                    "sending" => int(&r, "number") > 0 || self.in_finish_line(task_id),
+                    _ => false,
+                })
+    }
+
+    /// The repository a Finish of the task goes to now; empty for the project here.
+    pub(super) fn finish_goes_to(&self, task_id: i64, project: &Value) -> String {
+        if !self.pull_goes(task_id, project) {
+            return String::new();
+        }
+        there_of(project).map_or_else(|_| "another host".into(), |t| t.repo.words())
+    }
+
     /// What a Finish of the task does online, for its confirm: null where it goes into the project here.
     fn finish_online_ask(&self, task: &Value, project: &Value) -> Value {
-        if !goes_online(project) {
+        if !self.pull_goes(int(task, "id"), project) {
             return Value::Null;
         }
         let Ok(there) = there_of(project) else {
@@ -442,15 +499,9 @@ impl Engine {
         if goes == shown {
             return Ok(());
         }
-        let words = if goes.is_empty() {
-            "Not finished: finished work of this project goes straight into it now, not online. Look again, then finish."
-                .to_string()
-        } else {
-            format!("Not finished: finished work of this project goes online now, as a pull request on {goes}. Look at what would be sent, then finish.")
-        };
         Err(Refusal {
             api: Some(json!({"finish_online": ask})),
-            ..no(409, words)
+            ..another_way(goes)
         })
     }
 
@@ -465,7 +516,7 @@ impl Engine {
                     words(&r).1
                 ),
             )),
-            Some(r) if text(&r, "state") == "merged" => Err(no(
+            Some(r) if text(&r, "state") == "merged" && !over(&r) => Err(no(
                 409,
                 "This work was merged online, and is on its way into the project here.",
             )),
@@ -504,15 +555,17 @@ impl Engine {
         sent
     }
 
-    /// Nothing went online: the row is as it was. One whose branch is there keeps it, for the next Finish to use.
+    /// Nothing went online: the row is as it was. One whose branch is there keeps it, for the next Finish to use. One that
+    /// was cut before its newest part went is what it was before that part.
     fn pull_not_sent(&self, task_id: i64, before: Option<&Value>) -> R<()> {
         let now = self.pull_row(task_id);
         let Some(now) = now.filter(|r| text(r, "state") == "sending") else {
             return Ok(());
         };
+        let pushed = text(&now, "way") == "pushed";
         match before {
             // It is on its branch online already.
-            Some(b) if int(b, "number") > 0 && text(&now, "way") == "pushed" => {
+            _ if pushed && int(&now, "number") > 0 => {
                 self.db(|c| {
                     db::exec(
                         c,
@@ -521,18 +574,41 @@ impl Engine {
                     )
                 })?;
             }
+            _ if pushed => {}
             Some(b) if int(b, "number") > 0 => {
-                let all = ["state", "seen", "sent", "branch", "way", "why"].map(|k| text(b, k));
+                let mut b = b.clone();
+                if text(&b, "state") == "sending" {
+                    let mut parts = earlier(&b);
+                    if let Some((seen, sent)) = parts.pop() {
+                        (b["seen"], b["sent"]) = (json!(seen), json!(sent));
+                    }
+                    (b["state"], b["way"]) = (json!("open"), json!(""));
+                    b["earlier"] = json!(json!(parts).to_string());
+                }
+                let all = [
+                    "state",
+                    "seen",
+                    "sent",
+                    "earlier",
+                    "branch",
+                    "base",
+                    "way",
+                    "why",
+                    "ended_by",
+                    "merged_as",
+                    "url",
+                ]
+                .map(|k| text(&b, k));
                 self.db(|c| {
                     db::exec(
                         c,
-                        "UPDATE pull_requests SET state = ?1, seen = ?2, sent = ?3, branch = ?4, way = ?5, why = ?6, \
-                         number = ?7, url = ?8 WHERE task_id = ?9",
-                        params![all[0], all[1], all[2], all[3], all[4], all[5], int(b, "number"), text(b, "url"), task_id],
+                        "UPDATE pull_requests SET state = ?1, seen = ?2, sent = ?3, earlier = ?4, branch = ?5, base = ?6, way = ?7, \
+                         why = ?8, ended_by = ?9, merged_as = ?10, url = ?11, number = ?12 WHERE task_id = ?13",
+                        params![all[0], all[1], all[2], all[3], all[4], all[5], all[6], all[7], all[8], all[9], all[10],
+                            int(&b, "number"), task_id],
                     )
                 })?;
             }
-            _ if text(&now, "way") == "pushed" => {}
             _ => self.pull_forget(task_id)?,
         }
         Ok(())
@@ -559,14 +635,16 @@ impl Engine {
         // The one it is in already, as it stands now: it may have been merged or closed since the last look.
         let mut row = self
             .pull_row(task_id)
-            .filter(|r| text(r, "state") != "closed" && text(r, "repo") == there.repo.words());
+            .filter(|r| !over(r) && text(r, "repo") == there.repo.words());
         if let Some(r) = row.clone().filter(|r| int(r, "number") > 0) {
             let all = self
                 .pull_find(dir, &there.repo, text(&r, "branch"))
                 .map_err(asked)?;
             match all.into_iter().find(|p| p.number == int(&r, "number")) {
                 Some(p) if p.is == Is::Merged => {
-                    self.pull_known(&r, &p);
+                    // Cut on its way, it is `open` again before that is kept.
+                    self.pull_not_sent(task_id, Some(&r))?;
+                    self.pull_known(&self.pull_row(task_id).unwrap_or(r.clone()), &p);
                     self.pull_look_now(int(project, "id"));
                     return Err(not_sent(format!(
                         "{} was merged online just now. What this task did since stays with it",
@@ -604,12 +682,12 @@ impl Engine {
         let title = title_of(task);
         // Cut before: what was made then is what goes, on its way or not.
         let again = row.as_ref().filter(|r| {
-            text(r, "state") == "sending" && text(r, "seen") == seen && {
-                // Nothing of the branch was set back meanwhile, or changed.
-                let sent = text(r, "sent");
-                at.as_ref()
-                    .is_none_or(|at| worktree::has_commit(dir, sent, at))
-            }
+            // Set back online meanwhile, or changed, the branch does not get what was made for how it was.
+            text(r, "state") == "sending"
+                && text(r, "seen") == seen
+                && at
+                    .as_ref()
+                    .is_none_or(|at| worktree::follows(dir, at, text(r, "sent")))
         });
         let sent = match again {
             Some(r) => text(r, "sent").to_string(),
@@ -620,17 +698,25 @@ impl Engine {
             None => self.pull_branch(there, text(task, "branch"))?,
         };
         let number = row.as_ref().map_or(0, |r| int(r, "number"));
+        // What the pull request got before this. Of one that was cut before it was pushed nobody online knows.
+        let mut parts = row.as_ref().map_or_else(Vec::new, earlier);
+        if let Some(r) = row.as_ref().filter(|r| {
+            let went = text(r, "state") != "sending" || text(r, "way") == "pushed";
+            went && text(r, "sent") != sent
+        }) {
+            parts.push((text(r, "seen").into(), text(r, "sent").into()));
+        }
         self.db(|c| {
             db::exec(
                 c,
-                "INSERT INTO pull_requests (task_id, project_id, state, repo, base, branch, number, url, seen, sent, since, person_id) \
-                 VALUES (?1, ?2, 'sending', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) \
+                "INSERT INTO pull_requests (task_id, project_id, state, repo, base, branch, number, url, seen, sent, since, person_id, earlier) \
+                 VALUES (?1, ?2, 'sending', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) \
                  ON CONFLICT (task_id) DO UPDATE SET state = 'sending', repo = excluded.repo, base = excluded.base, \
                    branch = excluded.branch, number = excluded.number, url = excluded.url, seen = excluded.seen, \
                    sent = excluded.sent, way = '', why = '', ended_by = '', unread = 0, landed = 0, \
-                   merged_as = '', there = '', since = excluded.since, person_id = excluded.person_id",
+                   merged_as = '', there = '', since = excluded.since, person_id = excluded.person_id, earlier = excluded.earlier",
                 params![task_id, int(project, "id"), there.repo.words(), there.base(), branch, number,
-                    row.as_ref().map_or("", |r| text(r, "url")), seen, sent, now(), people::at_hand()],
+                    row.as_ref().map_or("", |r| text(r, "url")), seen, sent, now(), people::at_hand(), json!(parts).to_string()],
             )
         })?;
         self.finish_cut_here("online-kept");
@@ -903,7 +989,9 @@ impl Engine {
     /// merged a moment before counts as merged. Where GitHub cannot be asked nothing is done. The caller holds the task.
     pub(super) fn pull_let_go(&self, task_id: i64) -> R<()> {
         let project_id = self.task(task_id)?.project_id;
-        if self.finish_goes_on(task_id) && goes_online(&self.row("projects", project_id)?) {
+        let project = self.row("projects", project_id)?;
+        let sent_now = |r: Value| text(&r, "state") == "going" && !text(&r, "goes").is_empty();
+        if self.finish_row(task_id).is_some_and(sent_now) {
             return Err(conflict(
                 "this task's work is being sent online now; try it again in a moment",
             ));
@@ -917,10 +1005,9 @@ impl Engine {
                 named(&row)
             ))
         };
-        if text(&row, "state") == "merged" {
+        if text(&row, "state") == "merged" && !over(&row) {
             return Err(on_its_way());
         }
-        let project = self.row("projects", project_id)?;
         let dir = Path::new(project.folder());
         let asked = |e: String| {
             no(
@@ -932,7 +1019,7 @@ impl Engine {
                 ),
             )
         };
-        let repo = repo_of(&row).filter(|_| text(&row, "state") != "closed");
+        let repo = repo_of(&row).filter(|_| !over(&row));
         let mut closed = false;
         if let Some(repo) = repo {
             let all = self
@@ -963,11 +1050,24 @@ impl Engine {
                 &subject(task_id),
                 json!({"number": row["number"], "url": row["url"]}),
             );
+            let (it, branch) = (named(&row), text(&row, "branch"));
+            self.tell(
+                task_id,
+                0,
+                &format!(
+                    "Taken back: {it} is closed online, and nothing of it went in. What was sent can still be read there, in \
+                     the branch {branch}: delete that there if nobody should."
+                ),
+            );
+        } else if text(&row, "way") == ELSEWHERE {
             let it = named(&row);
             self.tell(
                 task_id,
                 0,
-                &format!("Taken back: {it} is closed online, and nothing of it went in."),
+                &format!(
+                    "{} is not waited for any more. Nothing changed online.",
+                    upper(it)
+                ),
             );
         }
         Ok(())

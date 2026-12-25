@@ -4,9 +4,12 @@
 A test acts as the people there with:
   DIR merge N [merge|squash|rebase] [WHO]   merge pull request N
   DIR close N [WHO]                         close it
-  DIR say N KEY VALUE                       what GitHub says of it (mergeStateStatus, reviewDecision, checks, isInMergeQueue)
+  DIR say N KEY VALUE                       what GitHub says of it (mergeStateStatus, reviewDecision, checks, isInMergeQueue,
+                                            mergeCommit: none)
   DIR add N FILE TEXT                       somebody adds a commit to its branch
   DIR update N                              GitHub's button: bring the base into its branch
+  DIR onto N BRANCH                         it is to go into this branch now, made from main where it is not there
+  DIR back N COMMIT                         somebody sets its branch back to a commit
   DIR push FILE TEXT                        somebody else's work goes into main
 DIR/log holds each request; with a file DIR/down every request fails with its words, and a line `WORDS\\tPART` in it only
 those that contain PART. DIR/reader: the person may only read there."""
@@ -85,6 +88,12 @@ elif what == "add":
 elif what == "update":
     p = of(args[0])
     commit(p["branch"], "", lambda at: git("merge", "-q", "--no-ff", "-m", "Merge branch 'main'", p["base"], cwd=at))
+elif what == "onto":
+    if not git("rev-parse", "--verify", "-q", "refs/heads/" + args[1], ok=True):
+        git("branch", args[1], "main")
+    of(args[0])["base"] = args[1]; save()
+elif what == "back":
+    git("update-ref", "refs/heads/" + of(args[0])["branch"], args[1])
 elif what == "push":
     commit("main", "somebody else's", write(args[0], args[1]))
 elif what == "gh":
@@ -105,7 +114,7 @@ elif what == "gh":
             out["p" + n] = {"number": p["number"], "url": p["url"], "state": p["state"], "headRefOid": head,
                 "mergeable": "CONFLICTING" if clash else "MERGEABLE", "mergeStateStatus": says.get("mergeStateStatus", "CLEAN"),
                 "reviewDecision": says.get("reviewDecision"), "isInMergeQueue": says.get("isInMergeQueue") == "yes",
-                "mergeCommit": {"oid": p["merged_as"]} if p.get("merged_as") else None,
+                "mergeCommit": {"oid": p["merged_as"]} if p.get("merged_as") and says.get("mergeCommit") != "none" else None,
                 "mergedBy": {"login": p["by"]} if p["state"] == "MERGED" else None,
                 "timelineItems": {"nodes": [{"actor": {"login": p["by"]}}] if p["state"] == "CLOSED" else []}}
             if "statusCheckRollup" in given["query"]:
