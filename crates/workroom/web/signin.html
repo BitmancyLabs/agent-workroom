@@ -20,7 +20,32 @@
       <button type="submit">Sign in</button>
       <p id="error" role="alert"></p>
     </form>
-    <p class="note">Forgot it? On the machine that runs Workroom: <code>workroom password set</code>.</p>
+    <p class="note">Forgot it? Use your backup code, if you made one. Or on the machine that runs Workroom: <code>workroom password set</code>.</p>
+    <button type="button" id="forgot" class="quiet">Use a backup code</button>
+  </section>
+  <section id="code-part" hidden>
+    <p>Choose a new password with the backup code you wrote down or kept. Every other browser is signed out then.</p>
+    <form id="with-code">
+      <label for="backup-code">Backup code</label>
+      <input id="backup-code" name="backup-code" type="text" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" required>
+      <label for="code-password">New page password</label>
+      <input id="code-password" name="code-password" type="password" autocomplete="new-password" minlength="15" required>
+      <label for="code-again">The same again</label>
+      <input id="code-again" name="code-again" type="password" autocomplete="new-password" minlength="15" required>
+      <button type="submit">Save and sign in</button>
+      <p id="code-error" role="alert"></p>
+    </form>
+    <p class="note">At least 15 characters.</p>
+    <button type="button" id="code-back" class="quiet">Back to the password</button>
+  </section>
+  <section id="new-code-part" hidden>
+    <h1 tabindex="-1">Your new backup code</h1>
+    <p>You are signed in. Your new password is saved, and every other browser is signed out. The code you used is used up: this one takes its place.</p>
+    <code id="new-backup-code"></code>
+    <p><b>It is not shown again.</b> Write it down, or keep it in your password manager, but not on a note beside this device. If you forget the password, you choose a new one with it.</p>
+    <button type="button" id="code-copy" class="quiet">Copy</button>
+    <button type="button" id="code-done">Go on to the page</button>
+    <p id="code-copied" role="status"></p>
   </section>
   <section id="setup-part" hidden>
     <p>Choose the password that this page will ask for. This browser is signed in once it is saved.</p>
