@@ -1026,8 +1026,21 @@ impl Engine {
                 self.emit(task_id, 0, "note", note);
             }
         };
+        let what = if itself {
+            quick_after::WHAT
+        } else if is_quick {
+            "The agent's quick check"
+        } else {
+            "The agent's check"
+        };
         let (mut copy, mut no_copy) = (None, None);
         if run.light.is_none() && !run.tries {
+            // While a restart waits the run does not begin, and its copy may be large: it stands in the machine's line
+            // until that opens again, and only then is the copy begun.
+            if self.check_line.is_shut() && self.may_want_copy(task_id, &run.project) {
+                let over = || gone() || !self.check_line.is_shut();
+                drop(self.heavy_place(task_id, what, &over, &waits));
+            }
             let waits = || {
                 if self.check_line.room(task_id, n, true) {
                     let mark = if is_quick { "check_quick" } else { "check_try" };
@@ -1047,13 +1060,6 @@ impl Engine {
                 Err(why) => no_copy = Some(why),
             }
         }
-        let what = if itself {
-            quick_after::WHAT
-        } else if is_quick {
-            "The agent's quick check"
-        } else {
-            "The agent's check"
-        };
         // Of a quick check too: `quick_check_call` is given this one, or it would wait for it.
         let place = if run.light == Some(Looks::Small) {
             Some(None)
@@ -1084,6 +1090,10 @@ impl Engine {
 
     fn run_words(&self, task_id: i64, n: i64, seen: Seen) -> (String, &'static str) {
         let why = match seen {
+            // A restart that waits holds it back, whatever else it waits for: its copy, or the run it stands behind.
+            Seen::Room | Seen::Waiting { .. } if self.check_line.is_shut() => {
+                check_line::SHUT_WORDS.to_string()
+            }
             Seen::Room if self.waits_for_copy(task_id) => {
                 let text = format!(
                     "Run {n} waits until this task has its copy of the project's ready-made build, so that it builds only \
@@ -1098,8 +1108,6 @@ impl Engine {
                 .remove(&task_id)
                 .and_then(|w| w["why"].as_str().map(str::to_string))
                 .unwrap_or_else(|| "it is starting".into()),
-            // A restart that waits holds it back, whatever the run it stands behind does.
-            Seen::Waiting { .. } if self.check_line.is_shut() => check_line::SHUT_WORDS.to_string(),
             _ => String::new(),
         };
         run_words(n, seen, &why)

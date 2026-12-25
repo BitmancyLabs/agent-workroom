@@ -87,8 +87,12 @@ pub(super) const NO_ROOM: &str = "the disk has too little room for it";
 /// Why none is made for a run with no sandbox: no place is the same in two of those, so the build is of no use there.
 const OPEN: &str = "when this run was asked for it was to have no sandbox";
 /// How long after a build failed that was to take a damaged one's place it is made again from the same commit, in seconds.
-/// Until then the project has none, unlike after any other that failed, where the one before stays. It may fail each time.
+/// Until then the project has none, unlike after any other that failed, where the one before stays. It may fail each
+/// time, so each pause is twice the one before, up to [`AGAIN_AT_MOST`].
 const AGAIN_AFTER: i64 = 3600;
+const AGAIN_AT_MOST: i64 = 24 * 3600;
+/// In a project's `ready_said`, of such a one that failed: the pause until the next, in seconds. The page reads it.
+const AGAIN_IN: &str = "again_in";
 
 /// A time as the file system has it: seconds and nanoseconds.
 type Time = (i64, u32);
@@ -1151,6 +1155,19 @@ fn made_by(project: &Value) -> String {
     .join("\n")
 }
 
+/// The pause after one that failed in a damaged one's place, by what was said before it: the first, or twice the last
+/// that the same command (`made_by`) had.
+fn pause_after(before: &Value, made_by: &str) -> i64 {
+    let last = before[AGAIN_IN]
+        .as_i64()
+        .filter(|_| before["made_by"].as_str() == Some(made_by));
+    let first = || crate::test_hooks::number(test_hook!("WORKROOM_TEST_READY_AGAIN_SECS"));
+    last.map_or_else(
+        || first().unwrap_or(AGAIN_AFTER),
+        |s| s.saturating_mul(2).min(AGAIN_AT_MOST),
+    )
+}
+
 /// The command at the lowest priority the machine has. On its own first line, so that the numbers of the lines a shell
 /// names stay the command's.
 fn at_low_priority(command: &str) -> String {
@@ -1526,6 +1543,11 @@ impl Engine {
                 crate::disk::free_now(&home).is_some_and(|free| free >= least)
             }),
         })
+    }
+
+    /// May a run of the task that builds something begin with a copy of the ready-made build ([`Engine::copy_for_run`])?
+    pub(super) fn may_want_copy(&self, task_id: i64, project: &Value) -> bool {
+        command_of(project).is_some() && !self.keeps_a_build(task_id)
     }
 
     /// A task's run that may build something is about to ask for its place on the machine. Where it is the first, its copy
@@ -1916,14 +1938,15 @@ impl Engine {
             && said["made_by"].as_str() == Some(&made_by(project));
         let gone = said["state"] == "made" && about(&self.ready_dir(id)).is_none();
         // One in place of a damaged one that merely failed does not count as tried for good.
-        let after = crate::test_hooks::number(test_hook!("WORKROOM_TEST_READY_AGAIN_SECS"));
         let again = said[DAMAGED].as_str() == Some(&tip)
-            && now() - said["ts"].as_i64().unwrap_or(0) >= after.unwrap_or(AGAIN_AFTER);
+            && now() - said["ts"].as_i64().unwrap_or(0)
+                >= said[AGAIN_IN].as_i64().unwrap_or(AGAIN_AFTER);
         (!tried || gone || again).then_some(tip)
     }
 
     /// The tasks at work that have made no test run yet, and could start from the build of the commit `old` but not from
-    /// the one of `new` that is to take its place: most often because that saw a file which the task does not have.
+    /// the one of `new` that is to take its place: most often because that saw a file which the task does not have. One
+    /// that works with no sandbox could start from neither.
     fn left_behind(&self, project_id: i64, repo: &Path, old: &str, new: &str) -> Vec<i64> {
         self.db(|c| {
             db::rows(
@@ -1941,6 +1964,7 @@ impl Engine {
         // One with a copy made ahead has the build it could start from.
         .filter(|(id, _)| self.no_run_yet(*id) && !lock(&self.ahead).contains_key(id))
         .filter(|(_, base)| !goes_on_to(repo, new, base, false) && goes_on_to(repo, old, base, false))
+        .filter(|(id, _)| self.with_no_sandbox(*id, "workroom").is_none())
         .map(|(id, _)| id)
         .collect()
     }
@@ -2077,6 +2101,7 @@ impl Engine {
         if said["state"] != "made" && before[DAMAGED].as_str() == Some(&commit) {
             // Still to be made in place of the damaged one ([`Engine::ready_wanted`]), and known as such once it is.
             said[DAMAGED] = json!(commit);
+            said[AGAIN_IN] = json!(pause_after(&before, &made_by(&project)));
         }
         said["commit"] = json!(commit);
         said["made_by"] = json!(made_by(&project));
@@ -2182,10 +2207,9 @@ impl Engine {
         let more = if goes_on { 0 } else { of("bytes") };
         if crate::disk::disk_short(&self.home, more) {
             check::remove_tree(&new);
-            return failed(
-                "the disk has too little room for it; the one before stays".into(),
-                "",
-            );
+            // After a damaged one there is none.
+            let stays = before.as_ref().map_or("", |_| "; the one before stays");
+            return failed(format!("{NO_ROOM}{stays}"), "");
         }
         if let Err(e) = crate::fsutil::private_dir(&new) {
             return failed(e, "");
@@ -3370,6 +3394,66 @@ mod tests {
         assert!(wanted(
             json!({"state": "failed", "ts": now(), DAMAGED: tip})
         ));
+        // One that failed more than once waits longer.
+        let mut twice = in_place(long_ago);
+        twice[AGAIN_IN] = json!(2 * AGAIN_AFTER);
+        assert!(!wanted(twice.clone()));
+        twice["ts"] = json!(now() - 2 * AGAIN_AFTER);
+        assert!(wanted(twice));
+    }
+
+    #[test]
+    fn the_pauses_after_one_that_fails_each_time_get_longer_up_to_a_day() {
+        let mut said = json!({"state": "failed", DAMAGED: "x"});
+        let mut hours = Vec::new();
+        for _ in 0..7 {
+            let pause = pause_after(&said, "make");
+            hours.push(pause / 3600);
+            said = json!({"state": "failed", DAMAGED: "x", "made_by": "make", AGAIN_IN: pause});
+        }
+        assert_eq!(hours, [1, 2, 4, 8, 16, 24, 24]);
+        assert_eq!(
+            pause_after(&said, "make all"),
+            AGAIN_AFTER,
+            "another command"
+        );
+    }
+
+    #[test]
+    fn a_task_with_no_sandbox_is_not_given_the_build_that_is_replaced() {
+        let (dir, eng, repo, ..) = given_to("left-behind");
+        let git = |args: &[&str]| {
+            let git = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(args)
+                .status();
+            assert!(git.unwrap().success());
+        };
+        git(&["add", "-A"]);
+        git(&["commit", "-q", "-m", "one"]);
+        let old = worktree::head(&repo).unwrap();
+        std::fs::write(repo.join("new.txt"), "new\n").unwrap();
+        git(&["add", "-A"]);
+        git(&["commit", "-q", "-m", "a new file"]);
+        let new = worktree::head(&repo).unwrap();
+        let project = eng.db(|c| project_folder::for_a_test(c, "p", &repo.to_string_lossy()));
+        assert_eq!(project.unwrap(), 1);
+        worked(&eng, 1, 1, false);
+        eng.db(|c| {
+            db::exec(c, "UPDATE tasks SET base_sha = ?1", params![old])?;
+            db::exec(c, "UPDATE turns SET ended_ts = ?1", params![now()])
+        })
+        .unwrap();
+        assert_eq!(eng.left_behind(1, &repo, &old, &new), [1]);
+        // The same data, with the settings that let agents work without one.
+        drop(eng);
+        let open = crate::engine::tests::engine_in(
+            &dir,
+            "sandbox = \"off\"\n[sandbox]\noff = \"always\"\n",
+        );
+        assert!(open.with_no_sandbox(1, "workroom").is_some());
+        assert!(open.left_behind(1, &repo, &old, &new).is_empty());
     }
 
     #[test]
