@@ -595,6 +595,25 @@ fn diff_part(
     git_capped(dir, &args, max)
 }
 
+/// The lines a change adds to a file and takes out of it; None where it has none to count, such as a picture.
+pub type Lines = Option<(u64, u64)>;
+
+/// How much that change does to each file, by the file's name as [`Diff::files`] has it.
+pub fn lines_to(dir: &Path, base_sha: &str, head: &str) -> Result<Vec<(String, Lines)>, String> {
+    let (said, _) = diff_part(dir, base_sha, head, &["--numstat", "-z"], 1 << 20, &[])?;
+    // Each `ADDED<tab>TAKEN OUT<tab>NAME`, ended by a zero byte: `-` for both where there are no lines.
+    let ended = said.rfind('\0').map_or("", |i| &said[..i]);
+    Ok(ended
+        .split('\0')
+        .filter_map(|one| {
+            let mut parts = one.splitn(3, '\t');
+            let (add, del, name) = (parts.next()?, parts.next()?, parts.next()?);
+            let lines = add.parse().ok().zip(del.parse().ok());
+            Some((name.to_string(), lines))
+        })
+        .collect())
+}
+
 /// Only the files of that change, each as [`Diff::files`] has it, and whether some were left out: one git command
 /// where [`diff_to`] needs three.
 pub fn files_to(

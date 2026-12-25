@@ -1,15 +1,15 @@
 // seconds: 30
 // fits: crates/workroom/src/engine/attempts_row.rs crates/workroom/web-app/src/lib/attempts.ts crates/workroom/web-app/src/task/AttemptLine.tsx
 // One task given to three agents, on the page: one row or card for all three in the side column, on the Overview, in Needs
-// you, in the task list and on the board, with how they stand in words. It opens the attempt that needs the person, whose
-// page has the others one press away. The question is answered and the row moves on; with nothing under way any more the
+// you, in the task list and on the board, with how they stand in words. It opens the page of the work, and from there each
+// attempt's own, which has the others one press away. The question is answered and the row moves on; with nothing under way any more the
 // page says that the person can choose. After the choice the kept one is a task like any other, and another says what
 // became of it. A search says which attempt said a word. Then pictures at four widths, light and dark, where nothing runs
 // off the side.
 //   node pages-tries-shown.mjs WORKROOM [PICTURE-FOLDER]
 import { drawn, startWorkroom, waitFor } from "./kitpage.mjs";
 
-const w = await startWorkroom("pages-tries-shown", { env: { WORKROOM_TEST_TRIES: "1" } });
+const w = await startWorkroom("pages-tries-shown");
 const { b, ok, get, post, fits } = w;
 const pid = w.project.id;
 // Text as a string literal of the code the browser runs, with nothing in it that could end a script or a line.
@@ -66,9 +66,12 @@ try {
   ok(runs[0] === "1" && runs[1].includes(TITLE) && /1 running/.test(runs[2]) && runs[3] === "1" && runs[4].includes(TITLE) && /· 1 running ·/.test(runs[5]),
     "Needs you, the Overview and the page's title say that one is running", JSON.stringify(runs));
 
-  // The row opens the attempt that needs the person; the others are one press away.
+  // The row opens the page of the work, where each attempt's own is one press away; from there the others are too.
   await go("tasks");
   await b.click(`#task-table tr[data-task="${t[2]}"]`);
+  await b.wait(`#attempts-cards [data-task="${t[2]}"]`, 20000);
+  ok((await b.evaluate("location.hash")) === `#attempts/${pid}/${made.id}` && await b.evaluate(`document.querySelector(${literal(`.tnav[data-task="${t[2]}"]`)}).classList.contains('open')`), "the row opens the page of the work, and is the open one there");
+  await b.click(`#attempts-cards [data-task="${t[2]}"] [data-act="open"]`);
   await b.wait(`#t-key[data-id="${t[2]}"]`, 20000);
   await b.wait("#t-attempts [data-attempt]", 10000);
   ok(/Attempt 3 of 3/.test(await b.text("#t-attempts")) && (await links()).join() === "Attempt 1: done,Attempt 2: working", "opened, the attempt that asks says which it is, and names the others by number and state", await b.text("#t-attempts"));
@@ -88,7 +91,8 @@ try {
   await post(`/api/tasks/${t[2]}/stop`);
   await oneRow(["the side column", "the Overview's cards", "the Overview's board", "Needs you", "the task list", "the board"], t, t[0], "3 attempts: 2 done, 1 stopped", "the first that is done");
   await go("needs");
-  ok(/you can choose now/i.test(await b.text(`#needs-list .need[data-task="${t[0]}"]`)) && (await counts()) === "1,1", "with nothing under way, Needs you says that the person can choose now, and it counts once", await counts());
+  const choice = await b.text(`#needs-list .need[data-task="${t[0]}"]`);
+  ok(choice.match(/you can choose now/gi)?.length === 1 && (await counts()) === "1,1", "with nothing under way, Needs you says once that the person can choose now, and it counts once", JSON.stringify([choice, await counts()]));
 
   // -------------------------------------------------------------------------------------- a search, and pictures
   await b.type("#jump", "chartreuse");

@@ -825,11 +825,13 @@ the view `project_rows`, a project with its main folder's columns, so an answer 
 `project_folder::set` is the one writer. `finish_half`, which a half-done Finish leaves, stays with the project, and a
 folder shared for reading (`shares`) is not a row of `folders` yet.
 
-A task given to several agents (not to be used yet, [agents.md](agents.md#one-task-for-several-agents)) is a row of `tries`,
+A task given to several agents ([agents.md](agents.md#one-task-for-several-agents)) is a row of `tries`,
 and `attempts` names the tasks that are its attempts (`db/tries.rs`, `engine/tries.rs`). What an attempt may not do
 before it is kept is asked in one place, `engine/attempts.rs`, as is which attempts have a row of their own in a list
 (`UNDER_A_TRY`). `engine/attempts_row.rs` makes the one row that stands for the others in every list a person is shown; a
 unit test names each file that reads `seen_tasks`, and refuses one that is new or lists tasks for a person without asking.
+The page that shows the attempts beside each other has the address `#attempts/PROJECT/ID` and one request
+(`engine/attempts_view.rs`), with long answers and changes cut there.
 Another organization is told of an attempt what it is told of any task: that it is there, and no title, word or number of
 it (`api/apart.rs`). The person's choice is one write that only one request can make; its entry in the record and the discards
 follow from it, also after a restart. That only one attempt ever goes into the project is held twice: the engine refuses
@@ -839,6 +841,7 @@ what they are told, and by the view their git reads, which has no other open att
 project's commits lie in its one object folder, which every sandbox is shown, so an agent that lists all objects there
 (`git cat-file --batch-all-objects`, `git fsck`) can find another attempt's commit, without a branch or a name.
 And a project's own folder that the person shares with an agent (`engine/shares.rs`) is shown with its git as it is.
+Agents that run with the sandbox off are not kept from each other's attempts: they can read whatever the person can.
 
 Every row that is a thing of its own (a project, a folder, a task, a conversation, a turn, a message between agents, a
 request and its answer, a proposal, a shared folder, a team chat and its lines, a check, one task for several agents, a

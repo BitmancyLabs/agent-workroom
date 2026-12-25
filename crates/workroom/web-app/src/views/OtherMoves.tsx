@@ -4,6 +4,7 @@
 import { type ReactNode } from "react";
 import { MessageSquareText } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { placeOfRow } from "../lib/attempts";
 import { placeName } from "../lib/chats";
 import { useHere } from "../lib/here";
 import { othersOf } from "../lib/move";
@@ -27,7 +28,7 @@ export function OtherMoves({ st, id, className }: { st: any; id: string; classNa
         <span className="text-xs text-muted-foreground">nothing for you to do: whoever started them looks at them next</span>
       </div>
       <div className="flex min-w-0 flex-col divide-y divide-border rounded-2xl border border-border bg-card">{others.map((t) => (
-        <button key={t.id} type="button" data-task={t.id} onClick={() => go(`task-${t.id}`)}
+        <button key={t.id} type="button" data-task={t.id} onClick={() => go(placeOfRow(t))}
           className="flex min-h-11 min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5 rounded-lg border-0 bg-transparent px-4 py-2 text-left hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring">
           <span className="min-w-0 flex-[1_1_16rem]"><span className="text-sm font-medium text-foreground wrap-anywhere">{t.title}</span>
             <span className="text-xs text-muted-foreground">{` · ${here?.nameOf(t.project_id) ?? placeName(st, t.project_id)}`}</span></span>

@@ -135,8 +135,10 @@ pub(super) struct Piece {
     /// The attempt whose row, number and place it has.
     lead: i64,
     works: bool,
+    /// Where the page shows it (`attempts::page_of`).
+    page: String,
     /// The attempts, in the order the person named them.
-    attempts: Vec<Value>,
+    pub(super) attempts: Vec<Value>,
 }
 
 /// What a task's next turn waits for, in the words the page has for it.
@@ -197,10 +199,17 @@ pub(super) fn pieces(tried: &[Value], at: impl Fn(i64) -> (String, String)) -> V
                 last_turn: turns.max().unwrap_or(0),
                 lead: lead.1["task_id"].as_i64().unwrap_or(0),
                 works: kinds.contains(&Works),
+                page: page_of_row(&of[0]),
                 attempts,
             })
         })
         .collect()
+}
+
+/// The page of the work that a row of [`tried_rows`] is an attempt at.
+fn page_of_row(a: &Value) -> String {
+    let int = |key: &str| a[key].as_i64().unwrap_or(0);
+    attempts::page_of(int("project_id"), int("try_id"))
 }
 
 /// Which attempt a task is, and what became of the choice.
@@ -216,7 +225,7 @@ fn attempt_said(a: &Value) -> Value {
     }
     json!({
         "try": a["try_id"], "n": a["place"], "of": a["count"], "state": a["try_state"], "kept": a["kept_task"],
-        "kept_n": a["kept_place"], "words": words,
+        "kept_n": a["kept_place"], "words": words, "page": page_of_row(a),
     })
 }
 
@@ -284,9 +293,10 @@ pub(super) fn one_row_each(
 }
 
 impl Piece {
-    fn said(&self) -> Value {
+    pub(super) fn said(&self) -> Value {
         json!({
             "id": self.try_id, "title": self.title, "words": self.words, "choose": self.choose, "works": self.works,
+            "page": self.page,
         })
     }
 

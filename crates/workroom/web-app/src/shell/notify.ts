@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { ELSEWHERE, type Here } from "../lib/here";
 import { go } from "../lib/route";
-import { anyWorks, canChoose, couldNotStart, isOpenAttempt, taskIn, titleIn, tryWords } from "../lib/attempts";
+import { anyWorks, attemptOf, canChoose, couldNotStart, isOpenAttempt, placeOfRow, taskIn, titleIn, tryWords } from "../lib/attempts";
 import { READY_STATE, cutWords, failWords, finishLeft } from "../lib/words";
 import { hasAnswer, isAside, isYours, moveOf, moveWords, needsEverywhere } from "../lib/move";
 import { toast } from "../lib/toast";
@@ -14,10 +14,37 @@ import { toast } from "../lib/toast";
 // notification says only that it is there: no title and no words of it.
 const TITLE = "Workroom";
 const NOTIFY_KEY = "workroom.notify";
-const seen: { asks: Set<number> | null; ready: Map<number, boolean> | null; back: Set<number>; aside: Set<number> } = { asks: null, ready: null, back: new Set(), aside: new Set() };
+// `back`: the tasks that are back at the time they were put aside for. `aside`: what waited on each that is put aside.
+const seen: { asks: Set<number> | null; ready: Map<string, boolean> | null; back: Set<number>; aside: Map<number, string[]> } = { asks: null, ready: null, back: new Set(), aside: new Map() };
 // At rest and the person's to look at. One they put away counts as seen, so bringing it back is not news; a quick chat
 // that answered waits on nothing, and is still told. One put aside was seen too; that it is back is told.
 const readyFor = (t: any) => t.state === READY_STATE && (!!t.chat || t.archived_ts > 0 || isAside(t) || isYours(t)); // eslint-disable-line @typescript-eslint/no-explicit-any
+
+// What may become the person's, each under a name of its own, and whether it is: a task, an attempt at a piece of work,
+// and the choice between the attempts (`work-`, or for those in another organization `choice-`). Of an attempt in another
+// organization the state has a row that says no more than any task's there does, so it is known by its list alone, and
+// the choice by whose move it is. Its rows are all taken from that list: which attempt has the one row among the tasks
+// changes, and one that takes it over is nothing new. Nor does a row there say which work it is of, and the attempt a
+// choice is said of changes, so the choices in a project there are only counted: the first, the second, and so on.
+type May = { t: any; now: boolean; choice?: boolean }; // eslint-disable-line @typescript-eslint/no-explicit-any
+function mayBeReady(st: any): Map<string, May> { // eslint-disable-line @typescript-eslint/no-explicit-any
+  const all = new Map<string, May>();
+  for (const t of st.tasks ?? []) {
+    if (t.try) all.set(`work-${t.try.id}`, { t, now: canChoose(t) && isYours(t), choice: true });
+    else all.set(`task-${t.id}`, { t, now: readyFor(t) });
+  }
+  const chooses = (t: any) => moveOf(t).why === "choose"; // eslint-disable-line @typescript-eslint/no-explicit-any
+  const rows: any[] = st.attempts ?? [], there = rows.filter((t) => t.elsewhere); // eslint-disable-line @typescript-eslint/no-explicit-any
+  for (const t of rows) if (isOpenAttempt(t) || t.elsewhere) all.set(`task-${t.id}`, { t, now: (readyFor(t) && !chooses(t)) || couldNotStart(t) });
+  for (const now of [true, false]) {
+    for (const t of there.filter((x) => (chooses(x) && isYours(x)) === now)) {
+      let n = 1;
+      while (all.has(`choice-${t.project_id}-${n}`)) n++;
+      all.set(`choice-${t.project_id}-${n}`, { t, now, choice: true });
+    }
+  }
+  return all;
+}
 
 // The tab's icon: the logo, with an amber dot while something waits on the person, a green one while agents work. The
 // icon is a picture, which cannot read the page's colours, so they are read from the theme's roles when it is drawn.
@@ -31,11 +58,12 @@ function favicon(dot: "--wb-s-amber" | "--wb-s-green" | null) {
   if (link) link.href = `data:image/svg+xml,${encodeURIComponent(svg)}`;
 }
 export const notifyOn = () => typeof Notification !== "undefined" && Notification.permission === "granted" && localStorage.getItem(NOTIFY_KEY) === "on";
-function notify(text: string, body: string, taskId: number, tag: string, openId: number | null) {
-  if (!notifyOn() || (!document.hidden && openId === taskId)) return;
+// `where` a press on it leads, and `also` another place that shows the same; `open` is the place that is open now.
+function notify(text: string, body: string, where: string, tag: string, open: string, also?: string) {
+  if (!notifyOn() || (!document.hidden && (open === where || open === also))) return;
   try {
     const n = new Notification(text, { body, tag });
-    n.onclick = () => { window.focus(); go(`task-${taskId}`); n.close?.(); };
+    n.onclick = () => { window.focus(); go(where); n.close?.(); };
   } catch { /* the browser said no */ }
 }
 export async function turnNotifyOn() {
@@ -52,7 +80,8 @@ function offerNotify() {
   toast("An agent waits on you. Get a browser notification when this page is not in view?", false, { label: "Turn on", run: () => turnNotifyOn().catch((e) => toast(e.message, true)) });
 }
 
-export function useNoticeWaiting(st: any, here: Here | null, openId: number | null) { // eslint-disable-line @typescript-eslint/no-explicit-any
+/** `open`: the address of what is open now. */
+export function useNoticeWaiting(st: any, here: Here | null, open: string) { // eslint-disable-line @typescript-eslint/no-explicit-any
   useEffect(() => {
     if (!st) return;
     const waiting: any[] = st.waiting ?? []; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -61,51 +90,43 @@ export function useNoticeWaiting(st: any, here: Here | null, openId: number | nu
     document.title = `${needs ? `(${needs}) ` : ""}${running ? `${running} running · ` : ""}${TITLE}`;
     favicon(needs ? "--wb-s-amber" : running ? "--wb-s-green" : null);
     const asks = new Set<number>(waiting.map((w) => w.permission_id));
-    // Each attempt at a piece of work by itself, and beside them, under a number no task has, the choice between them.
-    const works = (st.tasks ?? []).filter((t: any) => t.try), own = (st.tasks ?? []).filter((t: any) => !t.try); // eslint-disable-line @typescript-eslint/no-explicit-any
-    const ready = new Map<number, boolean>([
-      ...own.map((t: any) => [t.id, readyFor(t)]), // eslint-disable-line @typescript-eslint/no-explicit-any
-      ...(st.attempts ?? []).filter(isOpenAttempt).map((t: any) => [t.id, (readyFor(t) && moveOf(t).why !== "choose") || couldNotStart(t)]), // eslint-disable-line @typescript-eslint/no-explicit-any
-      ...works.map((t: any) => [-t.try.id, canChoose(t) && isYours(t)]), // eslint-disable-line @typescript-eslint/no-explicit-any
-    ] as [number, boolean][]);
-    const back = new Set<number>(own.filter((t: any) => isYours(t) && moveOf(t).put_aside).map((t: any) => t.id)); // eslint-disable-line @typescript-eslint/no-explicit-any
+    const may = mayBeReady(st), ready = new Map([...may].map(([key, m]) => [key, m.now]));
+    const back = new Map<number, any>([...may.values()].filter(({ t, choice }) => !choice && isYours(t) && moveOf(t).put_aside).map(({ t }) => [t.id, t])); // eslint-disable-line @typescript-eslint/no-explicit-any
+    const aside = new Map<number, string[]>((st.tasks ?? []).filter(isAside).map((t: any) => [t.id, moveOf(t).waits_for ?? []])); // eslint-disable-line @typescript-eslint/no-explicit-any
+    // Back before its time, for something they had not seen; one they brought back themselves is no news.
+    const early = (t: any) => isYours(t) && seen.aside.has(t.id) && (moveOf(t).waits_for ?? []).some((n) => !seen.aside.get(t.id)!.includes(n)); // eslint-disable-line @typescript-eslint/no-explicit-any
     const away = (id: number) => !!here && !here.holdsTask(id);
     const there = "Open it to go to that organization.";
     if (seen.asks && seen.ready) {
       for (const w of waiting) {
         if (seen.asks.has(w.permission_id)) continue;
-        if (away(w.task_id)) { notify(`An agent in ${ELSEWHERE} waits on you`, there, w.task_id, `ask-${w.permission_id}`, openId); continue; }
+        const at = `task-${w.task_id}`;
+        if (away(w.task_id)) { notify(`An agent in ${ELSEWHERE} waits on you`, there, at, `ask-${w.permission_id}`, open); continue; }
         const what = w.tool === "AskUserQuestion" ? "asks you a question" : w.tool === "ExitPlanMode" ? "wants to start work on its plan" : `asks to use ${w.tool}`;
-        notify(`${w.title} ${what}`, w.what, w.task_id, `ask-${w.permission_id}`, openId);
+        // The page of all attempts at the same work shows what one of them asks too.
+        notify(`${w.title} ${what}`, w.what, at, `ask-${w.permission_id}`, open, attemptOf(taskIn(st, w.task_id))?.page);
       }
-      for (const [id, now] of ready) {
-        if (now && seen.ready.get(id) === false && !waiting.some((w) => w.task_id === id)) {
-          if (id < 0) {
-            const work = works.find((x: any) => x.try.id === -id); // eslint-disable-line @typescript-eslint/no-explicit-any
-            if (away(work.id)) notify(`Work in ${ELSEWHERE} is ready for you`, there, work.id, `choose-${-id}`, openId);
-            else notify(`${work.title}: you can choose which attempt to keep`, `${tryWords(work)}.`, work.id, `choose-${-id}`, openId);
-            continue;
-          }
-          const t = taskIn(st, id);
-          if (!away(id) && isOpenAttempt(t)) {
-            notify(`${titleIn(st, id)} needs you`, couldNotStart(t) ? t.note : t.last_turn?.state === "failed" ? failWords(t.last_turn) : cutWords(t), id, `ready-${id}`, openId);
-            continue;
-          }
+      for (const [key, { t, now, choice }] of may) {
+        if (now && (seen.ready.get(key) === false || early(t)) && (choice || !waiting.some((w) => w.task_id === t.id))) {
+          const at = placeOfRow(t);
+          const say = (text: string, body: string) => notify(text, body, at, `ready-${key}`, open, attemptOf(t)?.page);
+          if (away(t.id)) say(`Work in ${ELSEWHERE} is ready for you`, there);
+          else if (choice) say(`${t.title}: you can choose which attempt to keep`, `${tryWords(t)}.`);
+          else if (isOpenAttempt(t)) say(`${titleIn(st, t.id)} needs you`, couldNotStart(t) ? t.note : t.last_turn?.state === "failed" ? failWords(t.last_turn) : cutWords(t));
           // Its workflow ended in a final step: what is left is the person's Finish, not another look at a turn.
-          if (away(id)) notify(`Work in ${ELSEWHERE} is ready for you`, there, id, `ready-${id}`, openId);
-          else if (finishLeft(t)) notify(`${t.title} is done in its workflow`, "Finish it to merge its work.", id, `ready-${id}`, openId);
-          else if (moveOf(t).words) notify(`${t.title} waits for you`, moveWords(t), id, `ready-${id}`, openId);
-          else if (hasAnswer(t)) notify(`${t.title}: its answer is ready to read`, "It changed no file.", id, `ready-${id}`, openId);
-          else notify(`${t?.title ?? "A task"} is ready for you`, "Open it to see what the agent did.", id, `ready-${id}`, openId);
+          else if (finishLeft(t)) say(`${t.title} is done in its workflow`, "Finish it to merge its work.");
+          else if (moveOf(t).words) say(`${t.title} waits for you`, moveWords(t));
+          else if (hasAnswer(t)) say(`${t.title}: its answer is ready to read`, "It changed no file.");
+          else say(`${t.title ?? "A task"} is ready for you`, "Open it to see what the agent did.");
         }
       }
-      for (const id of back) {
+      for (const [id, t] of back) {
         if (seen.back.has(id)) continue;
-        if (away(id)) notify(`Work in ${ELSEWHERE} is back`, there, id, `back-${id}`, openId);
-        else notify(`${titleIn(st, id)} is back`, "You had put it aside until now.", id, `back-${id}`, openId);
+        if (away(id)) notify(`Work in ${ELSEWHERE} is back`, there, placeOfRow(t), `back-${id}`, open);
+        else notify(`${t.title} is back`, "You had put it aside until now.", placeOfRow(t), `back-${id}`, open);
       }
       if (waiting.some((w) => !seen.asks!.has(w.permission_id))) offerNotify();
     }
-    seen.asks = asks; seen.ready = ready; seen.back = back;
+    seen.asks = asks; seen.ready = ready; seen.back = new Set(back.keys()); seen.aside = aside;
   }, [st]); // eslint-disable-line react-hooks/exhaustive-deps
 }

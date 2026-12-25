@@ -598,6 +598,8 @@ impl Engine {
     /// Hold a Finish to where the person was told it goes: `online` in the request is what they were shown (`goes`: the
     /// repository, and who merges there), and is not there where the work goes into the project here.
     pub fn finish_shown(&self, task_id: i64, body: &Value) -> R<()> {
+        // An attempt still to be chosen from goes nowhere, and is not told where its work would.
+        self.not_an_attempt(task_id, "finished")?;
         let task = self.row("tasks", task_id)?;
         let project = self.row("projects", int(&task, "project_id"))?;
         let ask = self.finish_online_ask(&task, &project);

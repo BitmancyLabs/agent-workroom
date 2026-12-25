@@ -7,12 +7,17 @@
 
 export type Attempt = { task: number; n: number; state: string; stands: string; says: string; waits: string };
 /** Which attempt a task is: `state` is `open` while the choice is, then `kept` or `none`. */
-export type AttemptOf = { try: number; n: number; of: number; state: string; kept: number; kept_n: number | null; words: string };
+export type AttemptOf = { try: number; n: number; of: number; state: string; kept: number; kept_n: number | null; words: string; page: string };
 
 export const attemptOf = (t: any): AttemptOf | null => t?.attempt ?? null;
 export const attemptsOf = (t: any): Attempt[] => t?.attempts ?? [];
 /** How all attempts of a row stand, such as "3 attempts: 1 working, 2 done"; empty for any other task. */
 export const tryWords = (t: any): string => t?.try?.words ?? "";
+/** Where the row or card of a task leads: to its own page, and for several attempts at one task to the page that has them
+ *  beside each other (pages/Attempts.tsx), at the address the server gives it. */
+export const placeOfRow = (t: any): string => t?.try?.page ?? `task-${t.id}`;
+/** The one row of a piece of work, by the work's own number; none once the choice is made. */
+export const workOf = (st: any, id: number): any => st?.tasks?.find((t: any) => t.try?.id === id);
 /** Nothing of the attempts goes on any more: the person can choose. */
 export const canChoose = (t: any): boolean => !!t?.try?.choose;
 /** One of the attempts of a row works, also where another one has the row. */
@@ -22,6 +27,9 @@ export const isOpenAttempt = (t: any): boolean => attemptOf(t)?.state === "open"
 /** The start of an attempt was refused, by a budget for example, and nothing goes on by itself. Of no other task the
  *  server says that it is the person's before it has begun. */
 export const couldNotStart = (t: any): boolean => t?.state === "new" && t.move?.who === "you" && t.move.why === "not_started";
+
+/** An attempt that can be started: one that was, and waits in line for room, begins by itself. */
+export const canStart = (a: { state: string; says: string }): boolean => a.state === "new" && a.says !== "waiting";
 
 /** A task by its number, also an attempt that has no row of its own. */
 export const taskIn = (st: any, id: number): any =>

@@ -12,7 +12,7 @@ import { loadState } from "../lib/appState";
 import { Choose, type Option } from "../lib/Choose";
 import { effortsOf } from "../task/chatView";
 import { toast } from "../lib/toast";
-import { baseModelOptions, newTaskAgentOptions, ownKindOf } from "../views/NewTask";
+import { baseModelOptions, newTaskAgentOptions, ownKindOf } from "../views/agentChoice";
 import { CardFoot, CardRow, useCardSave } from "../views/settings/cards";
 
 // Whether a project is held, and how: archived comes before paused, as the server says it.

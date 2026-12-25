@@ -5,7 +5,7 @@ import { createContext, useContext, useSyncExternalStore } from "react";
 // address is read as it is, and the links people keep (#task-7) stay what they were. The views after "sandbox" are the
 // pages built from the design source's kit (pages/registry.tsx).
 const VIEWS = ["overview", "needs", "tasks", "agents", "record", "sandbox",
-  "board", "workflows", "triggers", "accounts", "usage", "tools", "orgs", "team", "goals", "project", "side"] as const;
+  "board", "workflows", "triggers", "accounts", "usage", "tools", "orgs", "team", "goals", "project", "side", "attempts"] as const;
 export type View = (typeof VIEWS)[number] | "task";
 // A view's own place in it comes after its name: #workflows/ORG/ID?step=S&view=text is one workflow of one
 // organization, at one step, in its Text tab. `path` is the parts after the name, each decoded; `query` is what follows
@@ -87,6 +87,8 @@ export function place(view: View, path: (string | null | undefined)[] = [], quer
   const q = new URLSearchParams(Object.entries(query).filter((e): e is [string, string] => !!e[1])).toString();
   return parts.join("/") + (q ? `?${q}` : "");
 }
+/** The address of what a route opens, without the place in it: `task-7`, `team/3`. */
+export const addressOf = (r: Route) => (r.view === "task" ? `task-${r.task}` : place(r.view, r.path));
 // Where the person is inside a view, written in the address in place of the one before: a reload comes back to it,
 // and Back leaves the view rather than stepping through every pick made in it.
 export function replace(where: string) {

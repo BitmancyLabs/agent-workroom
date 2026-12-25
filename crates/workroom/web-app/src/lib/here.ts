@@ -249,7 +249,7 @@ function orgOfPlace(st: any, orgs: Org[], route: Route, rooms: RoomRow[] | undef
   if (route.view === "team" && route.path[0]) { const r = rooms?.find((x) => x.id === Number(route.path[0])); return r ? listed(orgs, r.org) : undefined; }
   // One made a moment ago is not in the list yet: its page is drawn, and it is opened once it is in the list.
   if (OF_ONE.includes(route.view) && route.path[0]) return orgs.some((o) => o.id === route.path[0]) ? route.path[0] : null;
-  const project = route.view === "project" ? route.path[0] : route.view === "board" ? route.query.project : undefined;
+  const project = route.view === "project" || route.view === "attempts" ? route.path[0] : route.view === "board" ? route.query.project : undefined;
   return project ? orgOfProject(st, orgs, Number(project)) ?? undefined : null;
 }
 

@@ -38,8 +38,9 @@ export function parsePatch(patch?: string, of?: Other): DiffFile[] {
 }
 
 // One file's diff with its line numbers, old and new; or every file, one after another.
-export function Diff({ files, file }: { files: DiffFile[]; file: string | null }) {
-  if (!files.length) return <div id="diff" className="diff numbered"><div className="dim nolines">No change on the task's branch yet.</div></div>;
+// `file`: the `id` of the one to show. `elementId`: the drawn element's own, where a page shows several.
+export function Diff({ files, file, elementId = "diff" }: { files: DiffFile[]; file: string | null; elementId?: string }) {
+  if (!files.length) return <div id={elementId} className="diff numbered"><div className="dim nolines">No change on the task's branch yet.</div></div>;
   const rows: ReactNode[] = [];
   const row = (cls: string, a: ReactNode, b: ReactNode, code: string) => <div key={rows.length} className={cls || undefined}><span className="ln">{a}</span><span className="ln">{b}</span><span className="code">{code}</span></div>;
   for (const f of file ? files.filter((x) => x.id === file) : files) {
@@ -55,5 +56,5 @@ export function Diff({ files, file }: { files: DiffFile[]; file: string | null }
       else if (line !== "" || o) rows.push(row("", o++, n++, line));
     }
   }
-  return <div id="diff" className="diff numbered">{rows}</div>;
+  return <div id={elementId} className="diff numbered">{rows}</div>;
 }

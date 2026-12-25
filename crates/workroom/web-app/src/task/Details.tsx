@@ -4,6 +4,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { ReactNode } from "react";
 import { atRestWords, capital, checkWait, COMMAND_WAIT, CHECK_WORDS, combinesOf, finishBack, finishPlace, isClosed, local, QUICK_WORDS, restWords, short, stageOf, finishCombined } from "../lib/words";
+import { isOpenAttempt } from "../lib/attempts";
 import { MoveLine } from "./MoveLine";
 import { costWords, taskCost } from "../lib/figures";
 import { CHAT_WORDS } from "../lib/chats";
@@ -190,8 +191,9 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
       {chat ? null : <WhyThis taskId={task.id} />}
 
       <section className="d-card d-connected" aria-label="Connected work">
-        {chat ? null : <Links taskId={task.id} st={st} />}
-        {chat ? null : <Requests task={task} st={st} />}
+        {/* An attempt is linked, and asks a goal for something, once it was kept. */}
+        {chat || isOpenAttempt(task) ? null : <Links taskId={task.id} st={st} />}
+        {chat || isOpenAttempt(task) ? null : <Requests task={task} st={st} />}
         <h4 className="sec">Shared folders</h4>
         <SharedFolders id="d-shares" taskId={task.id} st={st} />
       </section>

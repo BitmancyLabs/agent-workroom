@@ -100,13 +100,6 @@ fn answer(
     if let [_, "tasks", id, ..] = parts {
         reading(|| engine.no_side_as_task(id))?;
     }
-    // One task for several agents: refused as a whole until the page has its part.
-    if parts.get(1) == Some(&"projects")
-        && parts.get(3) == Some(&"tries")
-        && !crate::engine::tries::in_use()
-    {
-        return Err(crate::engine::tries::not_yet());
-    }
     match (req.method.as_str(), parts) {
         // Side questions (`engine::aside`): asked beside a task, which never sees them.
         ("GET", ["api", "tasks", id, "sides"]) => reading(|| engine.sides_view(id_of(id)?)),
@@ -199,7 +192,9 @@ fn answer(
         ("GET", ["api", "projects", id, "together"]) => engine.together_view(id_of(id)?),
         ("POST", ["api", "projects", id, "together"]) => engine.set_together(id_of(id)?, &body),
         ("POST", ["api", "projects", id, "tries"]) => engine.create_try(id_of(id)?, &body),
-        ("GET", ["api", "projects", id, "tries", t]) => engine.try_view(id_of(id)?, id_of(t)?),
+        ("GET", ["api", "projects", id, "tries", t]) => {
+            reading(|| engine.try_view(id_of(id)?, id_of(t)?))
+        }
         ("POST", ["api", "projects", id, "tries", t, "start"]) => {
             engine.start_try(id_of(id)?, id_of(t)?)
         }
