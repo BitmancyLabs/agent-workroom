@@ -85,8 +85,9 @@ jobs:
   # for, passes when every job the run owes did. Together they run every target of `make ci`, so a local `make ci`
   # still checks what CI checks.
   #
-  # This job runs every time: it is what a pull request learns from before the queue, and on main it alone keeps
-  # Rust's cache up to date. The four long jobs below run where a change is tested in full: in the merge queue, on a
+  # This job runs every time: it is what a pull request learns from before the queue. On main after the queue, where the
+  # same files were tested a moment ago, it runs only to fill Rust's cache, when there is none yet for this toolchain and
+  # these crates; else its steps are left out and it ends in seconds. The four long jobs below run where a change is tested in full: in the merge queue, on a
   # Workroom task's check branch, when someone asks ("Run workflow"), and on pull requests only where the variable
   # CI_PULL_REQUESTS says `full`. Each of them and `checks` carry the same condition, word for word (a test of the
   # checks keeps it so). Not on main after the queue: that tree was tested there.
@@ -102,6 +103,17 @@ jobs:
           fetch-depth: 0
       - name: Is this run still wanted?
         run: scripts/ci_still_wanted.sh
+      - name: On main, is Rust's cache there already?
+        # The same key as the step below that fills it: the same action, the same shared-key, before anything is built.
+        # Not where the variable CI_PULL_REQUESTS says `full`: with no merge queue, main's own run is the first of what
+        # two merges make together.
+        id: kept
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.CI_PULL_REQUESTS != 'full'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+        with:
+          shared-key: ci
+          lookup-only: true
+          save-if: false
       - name: Leave the private-name list to its own job
         # This job runs the change's own code (its Makefile, scripts and tests), which an agent may have written, so it
         # gets no secret: the list is checked in the "private names" job, which runs none of it. Every other rule of the
@@ -115,9 +127,11 @@ jobs:
           PR_BODY: ${{ github.event.pull_request.body }}
         run: printf '%s\n%s\n' "$PR_TITLE" "$PR_BODY" | python3 scripts/check_public_text.py . --text -
       - name: Install the sandbox and let it make user namespaces
+        if: steps.kept.outputs.cache-hit != 'true'
         # Ubuntu 24.04 keeps unprivileged programs from making them, and bubblewrap needs one. Retries a failed update.
         run: scripts/ci_install_sandbox.sh
       - name: Keep Rust's downloaded crates and build output between runs
+        if: steps.kept.outputs.cache-hit != 'true'
         # Keyed on the toolchain, Cargo.lock and the Cargo.toml files, so a change to any of them starts a fresh cache.
         # Only this job on main writes it (its `cargo test` builds everything the other jobs build); every job and
         # every pull request reads it. Only the release workflow, which uses no cache, makes what is published.
@@ -126,7 +140,10 @@ jobs:
           shared-key: ci
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: make hooks public design test-checks test-web rust test-fence test-install licences
+        if: steps.kept.outputs.cache-hit != 'true'
         env:
+          # Twice as many unit tests at once as a runner has cores: many of them wait for a program or a clock.
+          RUST_TEST_THREADS: 8
           # The runner has a systemd user manager, so the service is installed and judged for real.
           WORKROOM_SERVICE_TEST: required
         run: make hooks public design test-checks test-web rust test-fence test-install licences

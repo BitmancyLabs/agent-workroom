@@ -68,7 +68,7 @@ impl Engine {
                     ctx.task_id,
                     "person",
                     "prompt.steer",
-                    json!({"session": ctx.sid, "turn": ctx.turn_id, "queued": id, "text": clip(&text, 2000),
+                    json!({"session": ctx.sid, "turn": ctx.turn_id, "queued": id, "text": clip_clean(&text, 2000),
                         "attachments": attached, "mentions": extra.mentions}),
                 );
             });

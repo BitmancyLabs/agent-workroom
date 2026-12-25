@@ -4,7 +4,7 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := ci
 PYTHON ?= python3
 
-.PHONY: setup ci hooks public design test-checks test-web web web-deps page-built rust test-phone test-fence test-flow test-page test-install licences pr run install uninstall dist
+.PHONY: setup ci hooks public design test-checks test-web web web-deps page-built readme-shots rust test-phone test-fence test-flow test-page test-install licences pr run install uninstall dist
 
 # Turn the git hooks on for this clone. A contributor needs nothing else. A maintainer passes the list of private
 # names and the leak gate:  make setup PRIVATE_NAMES_FILE=/path/to/list LEAK_GATE=/path/to/gate
@@ -60,9 +60,11 @@ design:
 	@if command -v node >/dev/null; then node $(WEB)/src/components/workbench/kit-guard.mjs $(WEB); \
 	else echo "design: kit-guard NOT RUN, there is no Node.js on this machine"; [ -z "$${CI:-}" ]; fi
 
-# The checks' own tests: each rule must refuse a planted example.
+# The checks' own tests: each rule must refuse a planted example. A file at a time in a process of its own, CHECK_JOBS
+# side by side, the longest first (`# seconds: N` in a file says how long it takes; a file says it from 5 seconds up).
+CHECK_JOBS ?= 4
 test-checks:
-	$(PYTHON) -m unittest discover -s tests/checks -p 'test_*.py'
+	$(PYTHON) scripts/side_by_side.py --jobs $(CHECK_JOBS) $(foreach f,$(sort $(wildcard tests/checks/test_*.py)),"$(PYTHON) -m unittest discover -s tests/checks -p $(notdir $(f))")
 
 # The page's React program is in crates/workroom/web-app, built into web/ui.js and the files beside it, which git ignores.
 # scripts/build_page.sh builds them when they are missing or older than their source; `make web` checks the types too.
@@ -133,6 +135,13 @@ test-phone: page-built
 	cargo build --locked --workspace
 	@if [ -n "$${CI:-}" ] && [ -d $(WEB)/node_modules ]; then :; else $(MAKE) --no-print-directory web-deps; fi
 	node crates/workroom/tests/phone.mjs target/debug/workroom
+
+# The README's banner and pictures, taken again from a made-up demo and put in docs/assets (about a minute; needs
+# Chromium or Chrome). Run it when the page looks different from them. Where this shell is root, run the last line through
+# scripts/as_user.sh, with a folder that user can write to in place of docs/assets.
+readme-shots: page-built
+	cargo build --locked --workspace
+	node scripts/readme_shots.mjs target/debug/workroom docs/assets
 
 # Build the program and serve the page on this machine.
 run: page-built

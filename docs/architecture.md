@@ -565,7 +565,10 @@ copy of your files. What it wrote comes back through one checked path, and you r
    message to it makes worktree and branch again from the base branch. A discarded task's worktree is removed and its
    branch kept, since its work is nowhere else.
    For a project whose remote takes work by pull request, Review & finish also offers Push branch and Open draft PR
-   (`engine/publish.rs`): `git push REMOTE BRANCH`, and for the second `gh pr create --draft` after it, run on this
+   (`engine/publish.rs`): `git push REMOTE COMMIT:refs/heads/BRANCH`, and for the second `gh pr create --draft` after
+   it. The commit is one for the whole work, in the person's name (`worktree::one_commit`), and a later one goes on top of
+   it: the commits of the task's turns stay here, since they hold what a turn wrote and a later one took out, a secret
+   too. The base's own commits that are not online yet go along, and the page names them. Both commands run on this
    machine outside the sandbox, in the project folder, as the person would type them there, with their own git and gh
    sign-in and their own git hooks (a pre-push check is theirs and is not gone around; the worktree is never the
    folder they run in, so no hook is read from the agent's files). Only the person's press starts them: the page shows
@@ -983,6 +986,17 @@ change of it says, refused or made, names who uses it here and only counts the o
 start, the requests that name none or were about another one, by their first word and by the program that sent them, and
 names no thing.
 
+A request that carries a person's words to an agent passes `api/key_notice.rs` before its route. When the words or an
+attached text file hold a key by its known beginning (`agent::keys`, the one rule: the page has none of its own), it
+is refused with 409 and nothing is made or sent. `api.key` holds what was found (`found`: each `key`, and the `file` it
+stands in) and `accounts`, whether one is an agent program's own sign-in. The same request with `"key_anyway": true`
+goes on, and the record gets `prompt.key_anyway` once it was carried out. The check makes no network call and keeps and
+logs nothing of the text; what it found is only in the answer to who sent it. The same rule blanks keys in every text that
+goes into the record, and in a task's title, which names branches and commits. Words that are cut short for the record
+have their keys taken out before the cut (`record_entry::clip_clean`): the piece a cut leaves of a key may not be known
+for one. It notices by shape: a key with no known
+beginning, or one written in another form, goes by, and what a webhook or a schedule brings is not looked at.
+
 Named agents are the one thing made with an id that is not refused when taken: their id is made from their name, so
 a second agent of one name gets `-2` ([agents.md](agents.md#named-agents)).
 
@@ -1003,8 +1017,8 @@ in with the page password, or is refused when there is none. What holds the door
 - **The sign-in is checked from outside, by another project's rules.** `scripts/sign_in_check.py`, an unchanged copy
   of Latchwise's own check, drives a running Workroom as a stranger would (`crates/workroom/tests/sign_in_rules.rs`,
   in `cargo test`, so on every pull request). Where it cannot run, the test fails and says NOT RUN. Where Workroom
-  differs from the rules is written at the top of `crates/signin/src/lib.rs` and in the README, the same in both. The check
-  is given Workroom's own number for one of them: Latchwise says a body is at most 2 MB, and a signed-in person's may be
+  differs from the rules is written at the top of `crates/signin/src/lib.rs` and in [remote.md](remote.md), the same in both. The
+  check is given Workroom's own number for one of them: Latchwise says a body is at most 2 MB, and a signed-in person's may be
   12 MB here, for attached files. It does not ask about the others.
 - **A sign-in is a person's** (`crates/signin/src/account.rs`). The account is a person's id and their password, nothing
   else. The password stays in `page-password`; `page-account` beside it says whose it is, so an older Workroom still opens

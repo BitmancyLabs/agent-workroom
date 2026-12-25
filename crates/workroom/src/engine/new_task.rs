@@ -110,7 +110,9 @@ struct NewTask<'a> {
     /// The project's folder.
     dir: String,
     from_chat: Option<i64>,
-    title: &'a str,
+    /// With no key in it, which the start of a prompt may hold: a title names the branch and the commits, and other tasks'
+    /// agents read it. The prompt keeps it, once the person chose to send it (`api/key_notice.rs`).
+    title: std::borrow::Cow<'a, str>,
     prompt: &'a str,
     attached: composer::Extra,
     org: Org,
@@ -260,7 +262,7 @@ impl Engine {
             project_id: asked.project_id,
             dir: dir.to_string(),
             from_chat: asked.from_chat,
-            title: asked.title,
+            title: agent::keys::redact_title(asked.title, asked.prompt),
             prompt: asked.prompt,
             attached,
             org,
@@ -557,7 +559,7 @@ impl Engine {
             placed,
             ..
         } = new;
-        let mut detail = json!({"project": new.project_id, "title": new.title, "prompt": clip(new.prompt, 4000), "model": choices.model, "effort": choices.effort, "mode": choices.mode, "kind": agent.kind.word(), "account": agent.id});
+        let mut detail = json!({"project": new.project_id, "title": new.title, "prompt": clip_clean(new.prompt, 4000), "model": choices.model, "effort": choices.effort, "mode": choices.mode, "kind": agent.kind.word(), "account": agent.id});
         if new.attached.attached() {
             // Their names and sizes; never their contents.
             detail["attachments"] = new.attached.shown();

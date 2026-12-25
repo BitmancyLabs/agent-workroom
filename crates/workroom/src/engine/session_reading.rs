@@ -541,7 +541,7 @@ impl Engine {
             task_id,
             &self.agent_actor(task_id),
             "session.read",
-            json!({"part": "search", "query": clip(&query, 200), "hits": hits.len(),
+            json!({"part": "search", "query": clip_clean(&query, 200), "hits": hits.len(),
                 "principal": format!("turn:{turn_id}")}),
         );
         let mark = fresh_mark();

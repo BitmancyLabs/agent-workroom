@@ -4,7 +4,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { act, api } from "../lib/api";
+import { act, api, takenOut } from "../lib/api";
 import { asked, askFns, CHAT, type Carry } from "../lib/newTask";
 import { loadState } from "../lib/appState";
 import { byId, hide, useOpen } from "../lib/overlay";
@@ -317,7 +317,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
       : { ...taskBody(st, chosen, { prompt, title, kind, model, mode: modeNow }), mode: modeNow, from_chat: carry?.from, ...(namedNow ? { agent: namedNow.id, kind: namedNow.kind } : {}), ...(goalNow ? { goal: goalNow } : {}), ...(alsoNow.length ? { also: alsoNow } : {}) };
     const attachments = held.files.length ? { attachments: held.wire() } : {};
     const t = await act(() => api("POST", chat ? "/api/chats" : "/api/tasks", { ...body, ...attachments }), null);
-    if (!t) return;
+    if (!t) { const out = takenOut(); setPrompt(out); setTitle(out); held.mend(out); return; }
     const was = offer.current?.was;
     offer.current = null;
     // A chat's agent was the chat's: the next task starts from what the person had chosen themselves.

@@ -3,7 +3,7 @@
 // same endpoints, the same settings file, the same record), so skipping it loses nothing.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { Fragment, useEffect, useState } from "react";
-import { act, api, at as inOrg } from "../lib/api";
+import { act, api, at as inOrg, takenOut } from "../lib/api";
 import { loadState, useAppState } from "../lib/appState";
 import { acceptConsent } from "../lib/acceptConsent";
 import { getConsent, loadConsent, showConsent, useConsent } from "../lib/consent";
@@ -255,13 +255,15 @@ export function Setup() {
     }
     if (key === "task") {
       const prompt = form.prompt.trim();
-      closeSetup();
-      if (!prompt || !projects.length) { go("overview"); return; }
+      if (!prompt || !projects.length) { closeSetup(); go("overview"); return; }
       const body = taskBody(st, firstTaskProject(projects, form), { ...form, prompt });
       // "Start the task" starts it: made, then its agent started as what new work runs as (or the agent picked
       // above), as Start the agent does on the task's page. A start that is refused leaves the task made, and says why.
       const t = await act(() => api("POST", "/api/tasks", body), null);
-      if (t) {
+      // One that was not made leaves the step open, with the words to mend in it.
+      if (!t) { const out = takenOut(); setForm((f) => ({ ...f, prompt: out(f.prompt) })); }
+      else {
+        closeSetup();
         await act(() => api("POST", `/api/tasks/${t.id}/start`, {}), "Task created, and the agent is starting in its sandbox.");
         await loadState().catch(() => {});
         carry(`task-${t.id}`);

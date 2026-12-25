@@ -420,10 +420,12 @@ impl Engine {
             });
         // A merged item that a message reopened does new work: named after that message.
         let again = self.flow_kept(task_id, "reopened");
+        // A key the person sent in it all the same (`api/key_notice.rs`) stays in the conversation, out of the history.
+        let message = again["message"].as_str().map(agent::keys::redact);
         commit_message(
             task_id,
             task["title"].as_str().unwrap_or(""),
-            again["message"].as_str(),
+            message.as_deref(),
             step.as_deref(),
             ctx.turn_no,
         )

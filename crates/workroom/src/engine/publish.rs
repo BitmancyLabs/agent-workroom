@@ -12,10 +12,13 @@
 //! - **Written to the record**, with the command, how it ended and the end of what it printed (`task.push`,
 //!   `task.draft_pr`).
 //!
-//! - **In the person's name.** The task's commits are by Workroom for the agent; what is pushed is the same history
-//!   made again with the person's own git name and address as author and committer, the agent named in an
-//!   `Assisted-by:` line of each message (`worktree::in_persons_name`). The person's pre-push check judges their own
-//!   address, as for a commit they made. The task's branch here is not changed, and the commit is the same each time.
+//! - **One commit, in the person's name** (`worktree::one_commit`). What goes out is the task's work as it stands: the
+//!   commits of its turns stay here, since a file with a secret that one turn wrote and a later one took out would go
+//!   online with them, unseen by the person. The person is its author and committer, and the agent is named in an
+//!   `Assisted-by:` line, so their pre-push check judges their own address. A later push goes on top of the last one
+//!   that went to the same address, where that is still there; anything else on the branch online is left alone.
+//!   The task's branch here is not changed, and the commit is the same each time. The page says so, and which commits of
+//!   the base go along because they are not online yet.
 //!
 //! They run in the project folder, as the person would type them there: git and gh with the person's own sign-in
 //! (their settings, SSH agent, credential helper, gh's login) and the person's own git hooks, since a hook that checks
@@ -27,6 +30,12 @@ use super::*;
 
 /// How long a push (with the person's pre-push hooks) or `gh pr create` may run before it is ended.
 const RUN_TIME: Duration = Duration::from_secs(600);
+/// How long git or ssh may take to say what a remote's address stands for. Neither reaches the network for it.
+const LOOK_TIME: Duration = Duration::from_secs(5);
+/// The longest first line of the commit that is sent.
+const SUBJECT_LONG: usize = 72;
+/// How many of the base's commits that go along the page names.
+const ALONG_NAMED: usize = 3;
 
 /// The tasks whose push or pull request is under way: one at a time for a task.
 fn busy() -> &'static Mutex<HashSet<i64>> {
@@ -43,8 +52,17 @@ struct Plan {
     base: String,
     push: Vec<String>,
     pr: Option<Vec<String>>,
-    /// Whose name the commits go out in, when they are made again in the person's name.
+    /// The commit that is sent.
+    sent: String,
+    /// What was sent before, which it follows.
+    last: Option<String>,
+    /// The addresses it goes to, and the word for them ([`place`]).
+    to: Vec<String>,
+    place: Option<String>,
+    /// The person as the commit names them; None where their git settings name nobody.
     as_person: Option<String>,
+    /// The commits of the base that go along, by their first lines; None where nothing of the remote was ever seen here.
+    along: Option<Vec<String>>,
 }
 
 /// A command as the page shows it and the person reads it: each word quoted for a shell where it needs to be.
@@ -59,6 +77,113 @@ fn line(words: &[String]) -> String {
 /// A branch or base name that git or gh could take for something else.
 pub(super) fn plain(name: &str) -> bool {
     !name.is_empty() && !name.starts_with('-') && !name.chars().any(char::is_control)
+}
+
+/// The message of the commit that is sent: the task's title, whole below where the first line cuts it.
+fn commit_words(task_id: i64, title: &str) -> String {
+    let title = title.lines().next().unwrap_or("").trim();
+    let first = subject_line(title, SUBJECT_LONG);
+    let whole = if first == title {
+        String::new()
+    } else {
+        format!("{title}\n\n")
+    };
+    format!("{first}\n\n{whole}Workroom item T{task_id}.")
+}
+
+/// The repository a remote's address names, as gh takes it (`--repo HOST/OWNER/NAME`). None where the address does not
+/// name one with certainty (a folder on this machine, a host gh can't be given): gh finds it out by itself then.
+/// `named` says what a host of the person's ssh settings stands for.
+fn repo_for_gh(url: &str, named: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let (host, owner, repo) = check_ci::hosted_repo(url)?;
+    let http = url.starts_with("https://") || url.starts_with("http://");
+    let host = if http {
+        host
+    } else {
+        if url.contains("://") && !url.starts_with("ssh://") {
+            return None;
+        }
+        let host = host.split(':').next()?.to_string();
+        let plain = |c: char| c.is_ascii_alphanumeric() || "._-".contains(c);
+        if host.starts_with('-') || !host.chars().all(plain) {
+            return None;
+        }
+        named(&host).unwrap_or(host)
+    };
+    let host = host.to_ascii_lowercase();
+    // GitHub's ssh on the port of https, for networks that let nothing else out.
+    let host = match host.as_str() {
+        "ssh.github.com" => "github.com",
+        host => host,
+    };
+    let known = host.contains('.') && !host.contains(':');
+    known.then(|| format!("{host}/{owner}/{repo}"))
+}
+
+/// What git or ssh answers with the person's own settings, which may give an address another name.
+fn says(dir: &Path, program: &str, args: &[&str]) -> Option<String> {
+    let program = entry::find_program(program)?;
+    let out = crate::ask::ask(&program, args, LOOK_TIME, &[], Some(dir)).ok()?;
+    out.status.success().then_some(out.stdout)
+}
+
+/// [`repo_for_gh`], a host's name read from the person's ssh settings.
+fn repo_named(dir: &Path, url: &str) -> Option<String> {
+    repo_for_gh(url, |host| {
+        let said = says(dir, "ssh", &["-G", host])?;
+        let name = said.lines().find_map(|l| l.strip_prefix("hostname "))?;
+        Some(name.trim().to_string())
+    })
+}
+
+/// The repository `remote` leads to.
+fn opens_in(dir: &Path, remote: &str) -> Option<String> {
+    let url = says(dir, "git", &["ls-remote", "--get-url", remote])?;
+    repo_named(dir, url.trim())
+}
+
+/// The addresses a push to `remote` goes to: nearly always one.
+fn pushed_to(dir: &Path, remote: &str) -> Vec<String> {
+    let urls = says(
+        dir,
+        "git",
+        &["remote", "get-url", "--push", "--all", remote],
+    );
+    let urls = urls.unwrap_or_default();
+    urls.lines().map(str::to_string).collect()
+}
+
+/// A word for where a push goes, to keep what was sent there: another address under the same remote's name gives
+/// another word, the same repository by https or ssh the same one. None where git does not say.
+fn place(dir: &Path, urls: &[String]) -> Option<String> {
+    let each = urls
+        .iter()
+        .map(|url| repo_named(dir, url).unwrap_or_else(|| worktree::shown_url(url)));
+    let each: Vec<String> = each.collect();
+    (!each.is_empty()).then(|| ledger::hex::sha256_hex(each.join("\n"))[..16].to_string())
+}
+
+/// The environment of a command that reaches a remote: nothing asks a question.
+fn quiet() -> [(&'static str, String); 4] {
+    [
+        ("GIT_TERMINAL_PROMPT", "0".to_string()),
+        ("GCM_INTERACTIVE", "never".to_string()),
+        ("GH_PROMPT_DISABLED", "1".to_string()),
+        ("GH_NO_UPDATE_NOTIFIER", "1".to_string()),
+    ]
+}
+
+/// What the conversation says when the branch online has something else than what was sent from here last.
+fn others_words(again: &str) -> String {
+    format!("the branch online has something this task did not send there last, and it would be lost. Nothing was sent. If nobody needs it, delete the branch online, then {again}.")
+}
+
+/// Whether git refused a push because the branch online has something the one that was sent does not.
+fn has_others(said: &str) -> bool {
+    said.lines().any(|l| {
+        l.trim_start().starts_with("! [rejected]")
+            && (l.contains("(fetch first)") || l.contains("(non-fast-forward)"))
+    })
 }
 
 /// The words of a draft pull request's body: where it came from.
@@ -98,24 +223,43 @@ impl Engine {
                 format!("this project has no remote to push to: its {base} follows none, and it has no origin"),
             ));
         };
-        // The agent's commits go out in the person's own name (the agent is named in each one's message): what a
-        // person's pre-push check allows for a public remote is their own address. The branch here is not changed;
-        // the same commits make the same commit every time, so what is shown is what is pushed.
+        // Never the commits of its turns (see the module's words). The branch here is not changed; the same work makes the
+        // same commit every time, so what is shown is what is pushed.
         let tip = worktree::rev_parse(&dir, &format!("refs/heads/{branch}"))
             .map_err(|e| no(409, format!("this task's branch could not be read: {e}")))?;
-        let mut not = vec![
+        let mut from = vec![
             format!("refs/heads/{base}"),
             format!("refs/remotes/{remote}/{base}"),
         ];
         if let Some(up) = worktree::upstream_of(&dir, &base) {
-            not.push(up.tracking);
+            from.push(up.tracking);
         }
-        let sent = worktree::in_persons_name(&dir, &tip, &not).map_err(|e| {
+        let title = task.title.trim();
+        let title = if title.is_empty() {
+            format!("Workroom task T{task_id}")
+        } else {
+            title.to_string()
+        };
+        let not_made = |e: String| {
             no(
                 409,
-                format!("the task's commits could not be put in your name for the push: {e}"),
+                format!("the task's work could not be made one commit for the push: {e}"),
             )
-        })?;
+        };
+        let on = worktree::stands_on(&dir, &tip, &task.base_sha, &from).map_err(not_made)?;
+        let to = pushed_to(&dir, &remote);
+        let place = place(&dir, &to);
+        let last = place.as_deref();
+        let last = last.and_then(|place| worktree::last_sent(&dir, place, &branch));
+        let sent = worktree::one_commit(
+            &dir,
+            &tip,
+            &on,
+            last.as_deref(),
+            &commit_words(task_id, &title),
+        )
+        .map_err(not_made)?;
+        let along = worktree::goes_along(&dir, &remote, &on, last.as_deref());
         let refspec = if sent == tip {
             branch.clone()
         } else {
@@ -125,25 +269,19 @@ impl Engine {
             .iter()
             .map(|s| s.to_string())
             .collect();
-        let as_person = (sent != tip).then(|| {
-            let (name, mail) = worktree::person_name(&dir);
-            format!("{name} <{mail}>")
-        });
-        let title = task.title.trim();
-        let title = if title.is_empty() {
-            format!("Workroom task T{task_id}")
-        } else {
-            title.to_string()
-        };
+        let as_person = worktree::person_name(&dir).map(|(name, mail)| format!("{name} <{mail}>"));
+        // Into the repository the branch is pushed to: with several remotes gh takes another one by itself (one named
+        // "upstream" before "origin"), where the branch is not.
         let pr = entry::find_program("gh").map(|_| {
-            [
-                "gh", "pr", "create", "--draft", "--base", &base, "--head", &branch, "--title",
-                &title, "--body",
-            ]
-            .iter()
-            .map(|s| s.to_string())
-            .chain([pr_body(task_id)])
-            .collect()
+            let mut words = vec!["gh", "pr", "create", "--draft"];
+            let into = opens_in(&dir, &remote);
+            if let Some(into) = &into {
+                words.extend(["--repo", into]);
+            }
+            let body = pr_body(task_id);
+            words.extend(["--base", &base, "--head", &branch]);
+            words.extend(["--title", &title, "--body", &body]);
+            words.iter().map(|s| s.to_string()).collect()
         });
         Ok(Plan {
             dir,
@@ -153,7 +291,12 @@ impl Engine {
             base,
             push,
             pr,
+            sent,
+            last,
+            to,
+            place,
             as_person,
+            along,
         })
     }
 
@@ -175,6 +318,10 @@ impl Engine {
             "base": p.base,
             "push": [line(&p.push)],
             "as_person": p.as_person,
+            "along": p.along.as_ref().map(|along| {
+                let named: Vec<String> = along.iter().take(ALONG_NAMED).map(|s| base_remote::work_name(s)).collect();
+                json!({"count": along.len(), "named": named})
+            }),
             "draft_pr": p.pr.as_ref().map(|pr| vec![line(&p.push), line(pr)]),
             "no_gh": p.pr.is_none().then_some("gh, GitHub's command-line program, is not on this machine's PATH: install it and sign in with gh auth login to open pull requests from here."),
         }))
@@ -241,21 +388,71 @@ impl Engine {
         Ok(json!({"started": true, "commands": lines}))
     }
 
+    /// Whether the branch online is still what was sent before; an error where it is not, with what git printed. Somebody
+    /// who deleted it online or set it back may have done so for something in it that was not to be there: a commit that
+    /// follows the one sent last would bring it back, and git would take that push. What is there now is kept as what
+    /// was sent then, so the next push follows that.
+    fn still_as_sent(&self, p: &Plan, again: &str) -> Result<(), (String, String)> {
+        let (Some(last), Some(place)) = (&p.last, &p.place) else {
+            return Ok(());
+        };
+        let only = |why: String| (why, String::new());
+        let not_asked = "the remote could not be asked for the branch";
+        let git = entry::find_program("git")
+            .ok_or_else(|| only(format!("{not_asked}: git is not here.")))?;
+        for url in &p.to {
+            let name = format!("refs/heads/{}", p.branch);
+            let args = ["ls-remote", "--", url, &name];
+            let out = crate::ask::ask(&git, &args, RUN_TIME, &quiet(), Some(&p.dir))
+                .map_err(|e| only(format!("{not_asked}: {e}")))?;
+            if !out.status.success() {
+                return Err((not_asked.to_string(), out.stderr));
+            }
+            // `COMMIT<tab>NAME`; another name that ends the same is not it.
+            let there = out.stdout.lines().find_map(|l| {
+                let (commit, of) = l.split_once('\t')?;
+                (of == name).then_some(commit)
+            });
+            let (kept, what) = match there {
+                // Its own commit is there already where a push went through and could not be noted.
+                Some(there) if there == last || *there == p.sent => continue,
+                Some(there) if worktree::is_ancestor(&p.dir, there, last).unwrap_or(false) => (
+                    worktree::keep_sent(&p.dir, place, &p.branch, there),
+                    "set back to an earlier commit online",
+                ),
+                Some(_) => return Err(only(others_words(again))),
+                None => (
+                    worktree::forget_sent(&p.dir, Some(place), &p.branch),
+                    "deleted online",
+                ),
+            };
+            kept.map_err(only)?;
+            return Err(only(format!(
+                "the branch was {what} since the last push. Nothing was sent. To send the work without what was taken away there, {again}."
+            )));
+        }
+        Ok(())
+    }
+
     fn publish_now(&self, task_id: i64, action: &str, p: &Plan, commands: &[Vec<String>]) {
         let mut said = String::new();
         let mut ended: Option<i32> = Some(0);
         let mut why = String::new();
         let mut ran = Vec::new();
-        for c in commands {
+        let again = if action == "push" {
+            "press Push branch again"
+        } else {
+            "press Open draft PR again"
+        };
+        let as_sent = self.still_as_sent(p, again);
+        if let Err((e, printed)) = &as_sent {
+            (ended, why) = (None, e.clone());
+            said.push_str(printed);
+        }
+        for c in commands.iter().filter(|_| as_sent.is_ok()) {
             ran.push(line(c));
-            let env = [
-                ("GIT_TERMINAL_PROMPT", "0".to_string()),
-                ("GCM_INTERACTIVE", "never".to_string()),
-                ("GH_PROMPT_DISABLED", "1".to_string()),
-                ("GH_NO_UPDATE_NOTIFIER", "1".to_string()),
-            ];
             let args: Vec<&str> = c[1..].iter().map(String::as_str).collect();
-            match crate::ask::ask(Path::new(&c[0]), &args, RUN_TIME, &env, Some(&p.dir)) {
+            match crate::ask::ask(Path::new(&c[0]), &args, RUN_TIME, &quiet(), Some(&p.dir)) {
                 Ok(out) => {
                     let text = format!("{}{}", out.stdout, out.stderr);
                     said.push_str(text.trim());
@@ -268,6 +465,13 @@ impl Engine {
                             ended.map_or("a signal".to_string(), |n| n.to_string())
                         );
                         break;
+                    }
+                    if c[0] == "git" {
+                        if let Some(place) = &p.place {
+                            if let Err(e) = worktree::keep_sent(&p.dir, place, &p.branch, &p.sent) {
+                                eprintln!("what was sent of task {task_id} could not be kept: {e}");
+                            }
+                        }
                     }
                 }
                 Err(e) => {
@@ -305,14 +509,12 @@ impl Engine {
                 p.branch, p.base
             ),
             (false, _) => {
-                let again = if action == "push" {
-                    "press Push branch again"
-                } else {
-                    "press Open draft PR again"
-                };
                 // One plain line; what the commands printed is the note's output, under Details.
-                match push_refused::explain(&said, again) {
+                let told = push_refused::explain(&said, again)
+                    .or_else(|| has_others(&said).then(|| others_words(again)));
+                match told {
                     Some(h) => format!("Not done: {h}"),
+                    None if ran.is_empty() && said.is_empty() => format!("Not done: {why}"),
                     None => match push_refused::hook_words(&said) {
                         Some(h) => format!("Not done: {h}."),
                         None => format!("Not done: {why}. What it printed is under Details."),
@@ -355,3 +557,7 @@ mod tests {
         assert!(!plain("-x") && !plain("") && !plain("a\nb") && plain("wr/t5"));
     }
 }
+
+#[cfg(test)]
+#[path = "publish_tests.rs"]
+mod sent;

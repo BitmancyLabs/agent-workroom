@@ -260,7 +260,7 @@ impl Engine {
             "person",
             "permission.answer",
             &subject(task_id),
-            json!({"permission": perm_id, "tool": tool, "decision": decision, "message": clip(&message, 1000), "answers": answers,
+            json!({"permission": perm_id, "tool": tool, "decision": decision, "message": clip_clean(&message, 1000), "answers": answers,
                 "scope": scope, "prefix": alone, "prefixes": given, "until": until}),
         );
         if tool == rules::PLAN_TOOL && decision != "deny" {

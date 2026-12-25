@@ -57,7 +57,7 @@ struct Command {
 const COMMANDS: &[Command] = &[
     Command {
         name: "start",
-        usage: "TEXT | - | --file FILE  [--project NAME|FOLDER|ID] [--title TITLE] [--agent AGENT] [--model MODEL] [--workflow WORKFLOW] [--after TASK,TASK]",
+        usage: "TEXT | - | --file FILE  [--project NAME|FOLDER|ID] [--title TITLE] [--agent AGENT] [--model MODEL] [--workflow WORKFLOW] [--after TASK,TASK] [--anyway]",
         valued: &[
             "--file",
             "--project",
@@ -67,7 +67,7 @@ const COMMANDS: &[Command] = &[
             "--workflow",
             "--after",
         ],
-        switches: &[],
+        switches: &["--anyway"],
         run: start,
     },
     Command {
@@ -93,16 +93,16 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "send",
-        usage: "TASK TEXT | - | --file FILE",
+        usage: "TASK TEXT | - | --file FILE  [--anyway]",
         valued: &["--file"],
-        switches: &[],
+        switches: &["--anyway"],
         run: send,
     },
     Command {
         name: "answer",
-        usage: "TASK ANSWER... | --allow | --deny [--message WHY]  [--request N]",
+        usage: "TASK ANSWER... | --allow | --deny [--message WHY]  [--request N] [--anyway]",
         valued: &["--message", "--request"],
-        switches: &["--allow", "--deny"],
+        switches: &["--allow", "--deny", "--anyway"],
         run: answer,
     },
     Command {
@@ -128,9 +128,9 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "hand-over",
-        usage: "TASK [--why TEXT]",
+        usage: "TASK [--why TEXT] [--anyway]",
         valued: &["--why"],
-        switches: &[],
+        switches: &["--anyway"],
         run: hand_over,
     },
 ];
@@ -378,6 +378,19 @@ fn after_of(words: &str) -> Result<Vec<i64>, String> {
         .map_err(|_| "--after takes task numbers, with commas between: --after 12,13".into())
 }
 
+/// Send the caller's words. When they look like they hold a key, Workroom refuses unless `--anyway` says to go on.
+fn post_words(
+    client: &Client,
+    given: &Given,
+    path: &str,
+    mut body: Value,
+) -> Result<Value, Refused> {
+    if given.on("--anyway") {
+        body["key_anyway"] = json!(true);
+    }
+    client.post(path, &body)
+}
+
 fn start(client: &Client, given: &Given) -> Done {
     given.at_most(1).map_err(Fault::Wrong)?;
     let after = given
@@ -407,7 +420,7 @@ fn start(client: &Client, given: &Given) -> Done {
             .map_or(&[][..], Vec::as_slice);
         body["workflow"] = json!(workflow_of(listed, want).map_err(Fault::Failed)?);
     }
-    let id = client.post("/api/tasks", &body)?["id"]
+    let id = post_words(client, given, "/api/tasks", body)?["id"]
         .as_i64()
         .unwrap_or(0);
     let made = |why: Fault| match why {
@@ -540,9 +553,11 @@ fn send(client: &Client, given: &Given) -> Done {
     given.at_most(2).map_err(Fault::Wrong)?;
     let id = given.task().map_err(Fault::Wrong)?;
     let words = text_of(given, given.words.get(1))?;
-    let sent = client.post(
+    let sent = post_words(
+        client,
+        given,
         &format!("/api/tasks/{id}/prompt"),
-        &json!({ "text": words }),
+        json!({ "text": words }),
     )?;
     // It waits in the line only when it is still there: a turn that had just ended may have taken it at once.
     let waits = sent["queued"]
@@ -637,10 +652,8 @@ fn answer(client: &Client, given: &Given) -> Done {
     let id = given.task().map_err(Fault::Wrong)?;
     let before = status(client, id)?;
     let (one, body) = answer_for(&before, given)?;
-    client.post(
-        &format!("/api/permissions/{}/answer", one["request"]),
-        &body,
-    )?;
+    let path = format!("/api/permissions/{}/answer", one["request"]);
+    post_words(client, given, &path, body.clone())?;
     let status = status(client, id)?;
     print(given, &status, || {
         // What was asked since the caller looked is not what the caller saw: the answer says what it was given to.
@@ -754,9 +767,11 @@ fn done(client: &Client, given: &Given) -> Done {
 fn hand_over(client: &Client, given: &Given) -> Done {
     let id = only_task(given)?;
     let why = given.value("--why").unwrap_or("");
-    client.post(
+    post_words(
+        client,
+        given,
         &format!("/api/tasks/{id}/hand-over"),
-        &json!({ "why": why }),
+        json!({ "why": why }),
     )?;
     let status = status(client, id)?;
     print(given, &status, || said::line(&status));

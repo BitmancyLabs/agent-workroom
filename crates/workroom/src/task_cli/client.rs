@@ -177,7 +177,14 @@ fn read_answer(got: &[u8]) -> Result<Result<Value, Refused>, String> {
     Ok(match (status, said) {
         ("200", Some(v)) => Ok(v),
         (_, Some(v)) if v["error"].is_string() => {
-            Err(Refused::Said(v["error"].as_str().unwrap_or("").to_string()))
+            let mut why = v["error"].as_str().unwrap_or("").to_string();
+            // The notice of a key (`api/key_notice.rs`): what the page has buttons for is said here.
+            if v["api"]["key"].is_object() {
+                why.push_str(
+                    " Nothing was sent. Take it out, or add --anyway to send it as it is.",
+                );
+            }
+            Err(Refused::Said(why))
         }
         _ => {
             return Err(format!(
@@ -253,6 +260,17 @@ mod tests {
         assert_eq!(whole("200 OK", r#"{"id":4}"#).unwrap().unwrap()["id"], 4);
         match whole("409 Conflict", r#"{"error":"this project is paused"}"#).unwrap() {
             Err(Refused::Said(why)) => assert_eq!(why, "this project is paused"),
+            other => panic!("{other:?}"),
+        }
+        let notice =
+            r#"{"error":"This looks like a key.","api":{"key":{"found":[{"key":"made-up"}]}}}"#;
+        match whole("409 Conflict", notice).unwrap() {
+            Err(Refused::Said(why)) => assert!(
+                why.starts_with("This looks like a key. Nothing was sent.")
+                    && why.contains("--anyway")
+                    && !why.contains("made-up"),
+                "{why}"
+            ),
             other => panic!("{other:?}"),
         }
         // Another program on the port, an answer cut short (Workroom restarts), and none.

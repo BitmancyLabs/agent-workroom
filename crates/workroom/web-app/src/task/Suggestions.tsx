@@ -6,7 +6,7 @@
 import { useId, useState, type ReactNode } from "react";
 import { NotebookPen, TriangleAlert } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
-import { api } from "../lib/api";
+import { takenOut } from "../lib/api";
 import { noteAct, suggestionsOf, type Suggestion } from "../lib/agentNotes";
 import { ELSEWHERE, useHere } from "../lib/here";
 import { place, useNav } from "../lib/route";
@@ -39,8 +39,11 @@ export function SuggestionCard({ s }: { s: Suggestion }) {
   const lost = s.gone || ((s.action === "change" || s.action === "remove") && s.now === null);
   const send = async (what: "approve" | "dismiss", body: unknown, said: string) => {
     setBusy(true);
-    await noteAct(s.org, `/api/suggestions/${s.id}/${what}`, body, said);
+    const done = await noteAct(s.org, `/api/suggestions/${s.id}/${what}`, body, said);
     setBusy(false);
+    // A key that was taken out of the agent's words makes them the person's, to read over and approve.
+    const words = mine ?? s.text, rest = done ? words : takenOut()(words);
+    if (rest !== words) setMine(rest);
   };
   // What the card says the note says now goes along: where the file says something else by then, nothing is written.
   const approve = () => send("approve", { ...(s.action === "remove" ? {} : { text: mine ?? s.text }), ...(s.now === null ? {} : { was: s.now }) },

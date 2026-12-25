@@ -1,12 +1,14 @@
 import { reloadSoon } from "./appState";
 import { api, type ApiError } from "./call";
 import { loadConsent } from "./consent";
+import { onKeyNotice } from "./keyNotice";
 import { queryClient } from "./query";
 import { progress, settle, shown, toast, whereNow } from "./toast";
 
 // The bare call is a file of its own (call.ts), below the state and the consent that `act` reads again. What those two
 // need of the API they take from there; everything else takes it from here.
 export { api, ApiError, at, EVERY } from "./call";
+export { takenOut } from "./keyNotice";
 
 // An action that is not answered after this long says so, so that a page that waits (for a busy disk, say) does not look
 // as if the press was lost. Not over a note that is still showing, which may say what is under way: it waits for that.
@@ -24,13 +26,16 @@ export async function act<T>(fn: () => Promise<T>, okText?: string | null): Prom
     if (!shown || shown.gone) still = progress(STILL, true);
     else late = setTimeout(sayStill, 1000);
   };
-  late = setTimeout(sayStill, STILL_MS);
-  const answered = () => { clearTimeout(late); if (still) settle(still); };
+  // While the notice of a key is up Workroom waits for the person: nothing is said then, and the time starts anew after it.
+  const quiet = () => { clearTimeout(late); if (still) settle(still); still = 0; };
+  const count = (asking: boolean) => { quiet(); if (!asking) late = setTimeout(sayStill, STILL_MS); };
+  const unheard = onKeyNotice(count);
+  const answered = () => { unheard(); quiet(); };
   try { const r = await fn(); answered(); if (okText) toast(okText, false, null, from); return r; }
   catch (e) {
     answered();
     const err = e as ApiError;
-    toast(err.message, true);
+    toast(err.message, err.status !== 0);
     if (err.status === 409 && /Before you start/.test(err.message)) loadConsent().catch(() => {});
     return null;
   } finally {

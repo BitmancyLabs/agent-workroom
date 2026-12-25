@@ -53,6 +53,7 @@ The person actions covered so far, and their tests:
 | Attach a file from the reply box's + menu | `crates/workroom/tests/pages-reply-box.mjs` (reply box attachments) |
 | Paste a picture into the reply box | `crates/workroom/tests/pages-reply-box.mjs` (reply box attachments) |
 | Attach, paste or drop files in New task | `crates/workroom/tests/pages-attach.mjs` |
+| Write a key into a task, a message or an answer: take it out, or send it anyway | `crates/workroom/tests/pages-key-notice.mjs` |
 | Make a task from a chat without saying what to do | `crates/workroom/tests/pages-more-tasks.mjs` (carried chat) |
 | Pick a model from the reply box for a local account | `crates/workroom/tests/pages-local-models.mjs` |
 | Hand a past task on with @ | `crates/workroom/tests/pages-past-task.mjs` |

@@ -7,6 +7,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ErrorState, LoadingRows } from "@/components/workbench/load-state";
 import { agentsPath } from "../lib/queries";
 import { noteAct, notePath, notesPath, useAgentNotes, type AgentNote, type NoteChange } from "../lib/agentNotes";
+import { takenOut } from "../lib/keyNotice";
 import { useOpenTask } from "../lib/openTask";
 import { dateTime } from "../lib/time";
 
@@ -22,7 +23,7 @@ function Writing({ label, first, most, save, onDone }: { label: string; first: s
     setBusy(true);
     const ok = await save(text);
     setBusy(false);
-    if (ok) onDone();
+    if (ok) onDone(); else setText(takenOut());
   };
   return (
     <div className="note-writing flex min-w-0 flex-col gap-2">

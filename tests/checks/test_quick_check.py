@@ -1,3 +1,4 @@
+# seconds: 13
 """Tests for scripts/quick_check.py: the tests that fit are picked for each kind of file, one that nothing leads to is
 never silently left out, and a failure is said before the run ends."""
 import contextlib

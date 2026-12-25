@@ -9,6 +9,7 @@ use serde_json::Value;
 use store::Store;
 
 use crate::people;
+use crate::words::{clip, clip_ends};
 
 /// A JSON value as the record keeps it.
 pub(crate) fn to_ledger(v: &Value) -> LValue {
@@ -30,12 +31,23 @@ pub(crate) fn to_ledger(v: &Value) -> LValue {
         // The record is kept for good, in every backup, and cannot have a line taken out without the chain showing
         // it: no text goes into it with a sign-in token or key in it, whoever wrote the text (an agent's message, the
         // person's own words).
-        Value::String(s) => LValue::Str(agent::guards::redact(s).into_owned()),
+        Value::String(s) => LValue::Str(agent::keys::redact(s).into_owned()),
         Value::Array(a) => LValue::Array(a.iter().map(to_ledger).collect()),
         Value::Object(o) => {
             LValue::Object(o.iter().map(|(k, x)| (k.clone(), to_ledger(x))).collect())
         }
     }
+}
+
+/// Words for the record, cut to `max`: the keys are taken out first. Of a key that the cut goes through, what is left may
+/// not be known for one any more ([`to_ledger`]), and a piece of it would be kept for good.
+pub(crate) fn clip_clean(words: &str, max: usize) -> String {
+    clip(&agent::keys::redact(words), max)
+}
+
+/// The same for words cut in their middle.
+pub(crate) fn clip_ends_clean(words: &str, max: usize) -> String {
+    clip_ends(&agent::keys::redact(words), max)
 }
 
 /// Append one entry to a data folder's record as the person, as the program does when it runs: under the record's
@@ -88,4 +100,25 @@ pub fn append_as(
             &mut store,
         )
         .map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_cut_leaves_a_piece_of_a_key() {
+        // Put together here, so that no scan of this repository stops on it.
+        let key = format!("{}{}", "npm_", "q7Zk2Xw9Lm4Rt8Vb3Np6".repeat(2));
+        let words = format!("Use {key} for the upload, please. {}", "So on. ".repeat(20));
+        for max in 1..words.len() {
+            for cut in [clip_clean(&words, max), clip_ends_clean(&words, max)] {
+                let kept = to_ledger(&Value::String(cut));
+                let said = format!("{kept:?}");
+                let piece = (0..key.len() - 5).find(|&i| said.contains(&key[i..i + 5]));
+                assert_eq!(piece, None, "{max}: {said}");
+            }
+        }
+        assert_eq!(clip_clean("Use it", 2000), "Use it");
+    }
 }

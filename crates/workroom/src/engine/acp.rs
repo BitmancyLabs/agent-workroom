@@ -791,7 +791,7 @@ impl Engine {
                                 task_id,
                                 "workroom",
                                 "agent.reply_error",
-                                json!({"session": sid, "text": clip(end.said.trim(), 600)}),
+                                json!({"session": sid, "text": clip_clean(end.said.trim(), 600)}),
                             );
                             json!({"subtype": "error", "is_error": true, "result": end.said.trim()})
                         } else if stop == "end_turn"
