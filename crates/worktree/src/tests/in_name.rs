@@ -73,8 +73,8 @@ fn more_work_goes_on_top_of_what_was_sent_with_the_newer_base_it_took_in() {
     let first = turn(&wt, "b.txt", "two\n");
     let on = stands_on(&dir, &first, &base, &main_only()).unwrap();
     let sent = one_commit_by(&dir, &first, &on, None, "Add", PAT).unwrap();
-    keep_sent(&dir, "task/t1", &sent).unwrap();
-    let last = last_sent(&dir, "origin", "task/t1", &first, &on);
+    keep_sent(&dir, "here", "task/t1", &sent).unwrap();
+    let last = last_sent(&dir, "here", "task/t1");
     assert_eq!(last.as_deref(), Some(sent.as_str()));
     let same = one_commit_by(&dir, &first, &on, last.as_deref(), "Another title", PAT).unwrap();
     assert_eq!(same, sent, "nothing new: the one sent already");
@@ -97,34 +97,27 @@ fn more_work_goes_on_top_of_what_was_sent_with_the_newer_base_it_took_in() {
 }
 
 #[test]
-fn a_branch_an_earlier_version_sent_is_gone_on_with_and_anybody_elses_commit_is_not() {
+fn only_what_was_sent_to_the_same_address_from_here_counts_as_sent() {
     let (_temp, dir, wt) = repo("one-commit-last");
     let base = worktree_add(&dir, &wt, "task/t1", "main").unwrap();
     let first = turn(&wt, "b.txt", "two\n");
-    let on = stands_on(&dir, &first, &base, &main_only()).unwrap();
-    // As the versions before sent it: a commit with each turn's files.
-    let tree = field(&dir, &first, "%T");
-    let old = named(&dir, &["commit-tree", &tree, "-p", &base, "-m", "old way"]);
-    let old = old.as_str();
-    seen_online(&dir, "task/t1", old);
-    let second = turn(&wt, "c.txt", "three\n");
-    let last = last_sent(&dir, "origin", "task/t1", &second, &on);
-    assert_eq!(last.as_deref(), Some(old));
-    let sent = one_commit_by(&dir, &second, &on, last.as_deref(), "Add", PAT).unwrap();
-    assert_eq!(field(&dir, &sent, "%P"), old);
+    // On a remote as git last saw it: the turns an earlier version sent, or somebody's revert to them.
+    seen_online(&dir, "task/t1", &first);
+    assert_eq!(last_sent(&dir, "here", "task/t1"), None);
+    let on = std::slice::from_ref(&base);
+    let sent = one_commit_by(&dir, &first, on, None, "Add", PAT).unwrap();
+    keep_sent(&dir, "here", "task/t1", &sent).unwrap();
+    keep_sent(&dir, "there", "task/t1", &base).unwrap();
+    keep_sent(&dir, "here", "task/t10", &base).unwrap();
+    assert_eq!(last_sent(&dir, "here", "task/t1"), Some(sent.clone()));
+    assert_eq!(last_sent(&dir, "elsewhere", "task/t1"), None);
 
-    // Somebody adds a commit online: a commit on top of theirs with the task's files would undo it.
-    std::fs::write(dir.join("theirs.txt"), "theirs\n").unwrap();
-    let theirs = commit_all(&dir, "Theirs", "somebody").unwrap().unwrap();
-    seen_online(&dir, "task/t1", &theirs);
-    assert_eq!(last_sent(&dir, "origin", "task/t1", &second, &on), None);
-    keep_sent(&dir, "task/t1", &sent).unwrap();
-    let last = last_sent(&dir, "origin", "task/t1", &second, &on);
-    assert_eq!(
-        last,
-        Some(sent),
-        "the one this program sent, so git refuses"
-    );
+    forget_sent(&dir, Some("there"), "task/t1").unwrap();
+    assert_eq!(last_sent(&dir, "there", "task/t1"), None);
+    assert_eq!(last_sent(&dir, "here", "task/t1"), Some(sent));
+    forget_sent(&dir, None, "task/t1").unwrap();
+    assert_eq!(last_sent(&dir, "here", "task/t1"), None);
+    assert_eq!(last_sent(&dir, "here", "task/t10"), Some(base));
 }
 
 #[test]

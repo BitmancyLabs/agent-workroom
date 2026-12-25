@@ -15,7 +15,8 @@
 //! - **One commit, in the person's name** (`worktree::one_commit`). What goes out is the task's work as it stands: the
 //!   commits of its turns stay here, since a file with a secret that one turn wrote and a later one took out would go
 //!   online with them, unseen by the person. The person is its author and committer, and the agent is named in an
-//!   `Assisted-by:` line, so their pre-push check judges their own address. A later push goes on top of the last one.
+//!   `Assisted-by:` line, so their pre-push check judges their own address. A later push goes on top of the last one
+//!   that went to the same address, where that is still there; anything else on the branch online is left alone.
 //!   The task's branch here is not changed, and the commit is the same each time. The page says so, and which commits of
 //!   the base go along because they are not online yet.
 //!
@@ -53,6 +54,11 @@ struct Plan {
     pr: Option<Vec<String>>,
     /// The commit that is sent.
     sent: String,
+    /// What was sent before, which it follows.
+    last: Option<String>,
+    /// The addresses it goes to, and the word for them ([`place`]).
+    to: Vec<String>,
+    place: Option<String>,
     /// The person as the commit names them; None where their git settings name nobody.
     as_person: Option<String>,
     /// The commits of the base that go along, by their first lines; None where nothing of the remote was ever seen here.
@@ -114,19 +120,68 @@ fn repo_for_gh(url: &str, named: impl Fn(&str) -> Option<String>) -> Option<Stri
     known.then(|| format!("{host}/{owner}/{repo}"))
 }
 
-/// The repository `remote` leads to, by the person's own git and ssh settings: both may give an address another name.
-fn opens_in(dir: &Path, remote: &str) -> Option<String> {
-    let says = |program: &str, args: &[&str]| {
-        let program = entry::find_program(program)?;
-        let out = crate::ask::ask(&program, args, LOOK_TIME, &[], Some(dir)).ok()?;
-        out.status.success().then_some(out.stdout)
-    };
-    let url = says("git", &["ls-remote", "--get-url", remote])?;
-    repo_for_gh(url.trim(), |host| {
-        let said = says("ssh", &["-G", host])?;
+/// What git or ssh answers with the person's own settings, which may give an address another name.
+fn says(dir: &Path, program: &str, args: &[&str]) -> Option<String> {
+    let program = entry::find_program(program)?;
+    let out = crate::ask::ask(&program, args, LOOK_TIME, &[], Some(dir)).ok()?;
+    out.status.success().then_some(out.stdout)
+}
+
+/// [`repo_for_gh`], a host's name read from the person's ssh settings.
+fn repo_named(dir: &Path, url: &str) -> Option<String> {
+    repo_for_gh(url, |host| {
+        let said = says(dir, "ssh", &["-G", host])?;
         let name = said.lines().find_map(|l| l.strip_prefix("hostname "))?;
         Some(name.trim().to_string())
     })
+}
+
+/// The repository `remote` leads to.
+fn opens_in(dir: &Path, remote: &str) -> Option<String> {
+    let url = says(dir, "git", &["ls-remote", "--get-url", remote])?;
+    repo_named(dir, url.trim())
+}
+
+/// The addresses a push to `remote` goes to: nearly always one.
+fn pushed_to(dir: &Path, remote: &str) -> Vec<String> {
+    let urls = says(
+        dir,
+        "git",
+        &["remote", "get-url", "--push", "--all", remote],
+    );
+    let urls = urls.unwrap_or_default();
+    urls.lines().map(str::to_string).collect()
+}
+
+/// A word for where a push goes, to keep what was sent there: another address under the same remote's name gives
+/// another word, the same repository by https or ssh the same one. None where git does not say.
+fn place(dir: &Path, urls: &[String]) -> Option<String> {
+    let each = urls
+        .iter()
+        .map(|url| repo_named(dir, url).unwrap_or_else(|| worktree::shown_url(url)));
+    let each: Vec<String> = each.collect();
+    (!each.is_empty()).then(|| ledger::hex::sha256_hex(each.join("\n"))[..16].to_string())
+}
+
+/// The environment of a command that reaches a remote: nothing asks a question.
+fn quiet() -> [(&'static str, String); 4] {
+    [
+        ("GIT_TERMINAL_PROMPT", "0".to_string()),
+        ("GCM_INTERACTIVE", "never".to_string()),
+        ("GH_PROMPT_DISABLED", "1".to_string()),
+        ("GH_NO_UPDATE_NOTIFIER", "1".to_string()),
+    ]
+}
+
+/// Why a push did not go when the branch online has something else than what was sent from here last.
+fn has_others(said: &str, again: &str) -> Option<String> {
+    let refused = |l: &str| {
+        l.trim_start().starts_with("! [rejected]")
+            && (l.contains("(fetch first)") || l.contains("(non-fast-forward)"))
+    };
+    said.lines().any(refused).then(|| format!(
+        "the branch online has something this task did not send there last, and it would be lost. Nothing was sent. If nobody needs it, delete the branch online, then {again}."
+    ))
 }
 
 /// The words of a draft pull request's body: where it came from.
@@ -189,7 +244,10 @@ impl Engine {
             )
         };
         let on = worktree::stands_on(&dir, &tip, &task.base_sha, &from).map_err(not_made)?;
-        let last = worktree::last_sent(&dir, &remote, &branch, &tip, &on);
+        let to = pushed_to(&dir, &remote);
+        let place = place(&dir, &to);
+        let last = place.as_deref();
+        let last = last.and_then(|place| worktree::last_sent(&dir, place, &branch));
         let sent = worktree::one_commit(
             &dir,
             &tip,
@@ -231,6 +289,9 @@ impl Engine {
             push,
             pr,
             sent,
+            last,
+            to,
+            place,
             as_person,
             along,
         })
@@ -324,21 +385,50 @@ impl Engine {
         Ok(json!({"started": true, "commands": lines}))
     }
 
+    /// Whether the branch that was sent before is still where it was sent; an error where it is not, with what git
+    /// printed. A branch somebody deleted online may have had something in it that was not to be there: a commit that
+    /// follows it would bring it back. It is forgotten then, and the next push sends the work as one commit anew.
+    fn not_there_any_more(&self, p: &Plan) -> Result<(), (String, String)> {
+        let (Some(_), Some(place)) = (&p.last, &p.place) else {
+            return Ok(());
+        };
+        let not_asked = "the remote could not be asked for the branch";
+        let git = entry::find_program("git")
+            .ok_or_else(|| (format!("{not_asked}: git is not here."), String::new()))?;
+        for url in &p.to {
+            let name = format!("refs/heads/{}", p.branch);
+            let args = ["ls-remote", "--", url, &name];
+            let out = crate::ask::ask(&git, &args, RUN_TIME, &quiet(), Some(&p.dir))
+                .map_err(|e| (format!("{not_asked}: {e}"), String::new()))?;
+            if !out.status.success() {
+                return Err((not_asked.to_string(), out.stderr));
+            }
+            if out.stdout.trim().is_empty() {
+                let forgot = worktree::forget_sent(&p.dir, Some(place), &p.branch);
+                forgot.map_err(|e| (e, String::new()))?;
+                return Err((
+                    "the branch was deleted online since the last push. Nothing was sent. Press again: the work goes out as one new commit, without what was sent before.".to_string(),
+                    String::new(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn publish_now(&self, task_id: i64, action: &str, p: &Plan, commands: &[Vec<String>]) {
         let mut said = String::new();
         let mut ended: Option<i32> = Some(0);
         let mut why = String::new();
         let mut ran = Vec::new();
-        for c in commands {
+        let gone = self.not_there_any_more(p);
+        if let Err((e, printed)) = &gone {
+            (ended, why) = (None, e.clone());
+            said.push_str(printed);
+        }
+        for c in commands.iter().filter(|_| gone.is_ok()) {
             ran.push(line(c));
-            let env = [
-                ("GIT_TERMINAL_PROMPT", "0".to_string()),
-                ("GCM_INTERACTIVE", "never".to_string()),
-                ("GH_PROMPT_DISABLED", "1".to_string()),
-                ("GH_NO_UPDATE_NOTIFIER", "1".to_string()),
-            ];
             let args: Vec<&str> = c[1..].iter().map(String::as_str).collect();
-            match crate::ask::ask(Path::new(&c[0]), &args, RUN_TIME, &env, Some(&p.dir)) {
+            match crate::ask::ask(Path::new(&c[0]), &args, RUN_TIME, &quiet(), Some(&p.dir)) {
                 Ok(out) => {
                     let text = format!("{}{}", out.stdout, out.stderr);
                     said.push_str(text.trim());
@@ -353,8 +443,11 @@ impl Engine {
                         break;
                     }
                     if c[0] == "git" {
-                        // Where it cannot be kept, the branch as git last saw it online says the same.
-                        let _ = worktree::keep_sent(&p.dir, &p.branch, &p.sent);
+                        if let Some(place) = &p.place {
+                            if let Err(e) = worktree::keep_sent(&p.dir, place, &p.branch, &p.sent) {
+                                eprintln!("what was sent of task {task_id} could not be kept: {e}");
+                            }
+                        }
                     }
                 }
                 Err(e) => {
@@ -398,8 +491,10 @@ impl Engine {
                     "press Open draft PR again"
                 };
                 // One plain line; what the commands printed is the note's output, under Details.
-                match push_refused::explain(&said, again) {
+                let told = push_refused::explain(&said, again).or_else(|| has_others(&said, again));
+                match told {
                     Some(h) => format!("Not done: {h}"),
+                    None if ran.is_empty() && said.is_empty() => format!("Not done: {why}"),
                     None => match push_refused::hook_words(&said) {
                         Some(h) => format!("Not done: {h}."),
                         None => format!("Not done: {why}. What it printed is under Details."),

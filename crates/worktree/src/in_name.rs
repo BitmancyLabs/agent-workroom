@@ -14,8 +14,7 @@
 
 use super::*;
 
-/// Where the commit that was last sent of a branch is kept: a remote-tracking ref is there only where the person's
-/// settings have git write one.
+/// Where the commit that was last sent of a branch is kept, for each address it went to (`SENT/PLACE/BRANCH`).
 const SENT: &str = "refs/workroom/sent";
 
 /// The commits the work at `tip` stands on: `was`, which the change the person reads is counted from, and where it parted
@@ -56,32 +55,32 @@ fn tree_of(repo: &Path, commit: &str) -> Result<String, String> {
     )
 }
 
-/// Keep that `commit` was sent as `branch`.
-pub fn keep_sent(repo: &Path, branch: &str, commit: &str) -> Result<(), String> {
-    git(repo, &["update-ref", &format!("{SENT}/{branch}"), commit]).map(|_| ())
+/// Keep that `commit` was sent as `branch` to `place`, a word that stands for one address.
+pub fn keep_sent(repo: &Path, place: &str, branch: &str, commit: &str) -> Result<(), String> {
+    let name = format!("{SENT}/{place}/{branch}");
+    git(repo, &["update-ref", &name, commit]).map(|_| ())
 }
 
-/// What was sent last of `branch`, whose work is at `tip` and stands `on` these commits. The branch as it was last seen
-/// at `remote` counts only while it is the task's own: its files are those of one of the task's commits, also where an
-/// earlier version sent each of them. After anybody else's commit there it is not, and none is made on top of theirs,
-/// which would undo it: git refuses the push then.
-pub fn last_sent(
-    repo: &Path,
-    remote: &str,
-    branch: &str,
-    tip: &str,
-    on: &[String],
-) -> Option<String> {
-    let there = rev_parse(repo, &format!("refs/remotes/{remote}/{branch}")).ok();
-    let there = there.filter(|there| {
-        let mut args = vec!["log", "--format=%T", tip, "--not"];
-        args.extend(on.iter().map(String::as_str));
-        match (tree_of(repo, there), git(repo, &args)) {
-            (Ok(tree), Ok(own)) => own.lines().any(|t| t == tree),
-            _ => false,
+/// What this program sent last as `branch` to `place`. Only its own word counts ([`keep_sent`]). The branch as git last
+/// saw it at a remote says neither who sent it nor to which address: made on top of somebody else's commit, the next one
+/// would undo theirs, and on top of what went to another address, it would take that along.
+pub fn last_sent(repo: &Path, place: &str, branch: &str) -> Option<String> {
+    rev_parse(repo, &format!("{SENT}/{place}/{branch}")).ok()
+}
+
+/// Forget what was sent as `branch`, to `place` or (None) to any: it is not there any more, or the name is another
+/// branch's now.
+pub fn forget_sent(repo: &Path, place: Option<&str>, branch: &str) -> Result<(), String> {
+    let kept = git(repo, &["for-each-ref", "--format=%(refname)", SENT])?;
+    for name in kept.lines() {
+        let of = name
+            .strip_prefix(SENT)
+            .and_then(|n| n.strip_prefix('/')?.split_once('/'));
+        if of.is_some_and(|(at, b)| b == branch && place.is_none_or(|p| p == at)) {
+            git(repo, &["update-ref", "-d", name])?;
         }
-    });
-    there.or_else(|| rev_parse(repo, &format!("{SENT}/{branch}")).ok())
+    }
+    Ok(())
 }
 
 /// Who made the commits of `tip` that none of `on` has, as lines for a message: each agent as `Assisted-by:`, anybody

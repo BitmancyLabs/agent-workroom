@@ -119,22 +119,70 @@ fn more_work_is_pushed_on_top_and_anybody_elses_commit_is_not_undone() {
     let parents = git(&there, &["log", "-1", "--format=%P", &branch]);
     assert_eq!(parents, format!("{first} {main}"));
 
-    // Somebody adds to the branch online: the next push is refused, and theirs stays.
+    // Somebody takes the last push back online, so the files there are those of an earlier turn: that stays.
     let other = p.dir.join("other");
     git(
         &p.dir,
         &["clone", "-q", "-b", &branch, "online.git", "other"],
     );
-    std::fs::write(other.join("theirs.txt"), "theirs\n").unwrap();
-    git(&other, &["add", "-A"]);
-    git(&other, &["commit", "-q", "-m", "Theirs"]);
+    git(&other, &["revert", "--no-edit", "-m", "1", "HEAD"]);
     git(&other, &["push", "-q"]);
     git(&here, &["fetch", "-q"]);
     let theirs = git(&there, &["rev-parse", &branch]);
     p.works(id, "b.txt", "four\n");
     let said = push(&p, id);
-    assert!(said.starts_with("Not done"), "{said}");
+    assert!(
+        said.contains("has something this task did not send"),
+        "{said}"
+    );
     assert_eq!(git(&there, &["rev-parse", &branch]), theirs);
+}
+
+/// A task that pushed `TAKEN_OUT` in its files, which a later turn took out.
+fn sent_and_taken_out(p: &Place) -> i64 {
+    let id = p.task("notes.txt", TAKEN_OUT);
+    assert!(push(p, id).starts_with("Pushed "));
+    p.works(id, "notes.txt", "only this\n");
+    id
+}
+
+#[test]
+fn what_went_to_one_address_does_not_follow_to_another() {
+    let _one = lock(&ONE);
+    let (p, here, _) = online("push-elsewhere");
+    let id = sent_and_taken_out(&p);
+    // The same remote's name, another address.
+    git(&p.dir, &["clone", "-q", "--bare", "project", "public.git"]);
+    let public = p.dir.join("public.git");
+    git(&public, &["branch", "-D", &format!("task/t{id}")]);
+    git(
+        &here,
+        &["remote", "set-url", "origin", &public.to_string_lossy()],
+    );
+    assert!(push(&p, id).starts_with("Pushed "));
+    let sent = git(&public, &["log", "-p", &format!("main..task/t{id}")]);
+    assert!(
+        sent.contains("only this") && !sent.contains(TAKEN_OUT),
+        "{sent}"
+    );
+}
+
+#[test]
+fn a_branch_deleted_online_does_not_come_back_with_what_it_had() {
+    let _one = lock(&ONE);
+    let (p, _, there) = online("push-deleted");
+    let id = sent_and_taken_out(&p);
+    let branch = format!("task/t{id}");
+    git(&there, &["branch", "-D", &branch]);
+    let said = push(&p, id);
+    assert!(said.contains("was deleted online"), "{said}");
+    assert_eq!(git(&there, &["branch", "--list", &branch]), "");
+    assert!(push(&p, id).starts_with("Pushed "), "pressed again");
+    let sent = git(&there, &["log", "-p", &format!("main..{branch}")]);
+    assert!(
+        sent.contains("only this") && !sent.contains(TAKEN_OUT),
+        "{sent}"
+    );
 }
 
 #[test]
