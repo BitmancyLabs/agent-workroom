@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "10:10",
+  "kind": "new",
+  "title": "A long check can wait until you finish",
+  "body": "In a project with a quick check, that one can now run after each turn, and the full check once, when you finish the task. Finish waits for it and then goes on by itself. Choose it in the project's settings, under Check after each turn, at When it runs.",
+  "open": "",
+  "moved": []
+}

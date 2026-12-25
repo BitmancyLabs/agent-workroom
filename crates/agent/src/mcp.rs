@@ -157,24 +157,31 @@ pub fn looks_like_secret(text: &str) -> bool {
     looks_like_key(text)
 }
 
+/// The public beginnings of well-known vendors' keys, beside the sign-in tokens of [`crate::guards`]. [`crate::keys`]
+/// goes by them too. Those with `_live_` and `_test_` are Stripe's: its secret keys (`sk_`) and restricted ones (`rk_`).
+pub(crate) const KEY_HEADS: [&str; 16] = [
+    "sk-",
+    "sk_live_",
+    "rk_live_",
+    "sk_test_",
+    "rk_test_",
+    "xoxb-",
+    "xoxp-",
+    "xoxa-",
+    "xapp-",
+    "AKIA",
+    "AIza",
+    "glpat-",
+    "npm_",
+    "hf_",
+    "eyJ",
+    "-----BEGIN",
+];
+
 /// Does this text hold something that looks like a key, a token or a password, by its shape alone? This is
 /// [`looks_like_secret`] without the `Bearer` or `Basic` word: a place that holds prose of its own (a workflow
 /// file's `about`, a comment) may say "a basic board", and a key in it is still found.
 pub fn looks_like_key(text: &str) -> bool {
-    const HEADS: [&str; 12] = [
-        "sk-",
-        "xoxb-",
-        "xoxp-",
-        "xoxa-",
-        "xapp-",
-        "AKIA",
-        "AIza",
-        "glpat-",
-        "npm_",
-        "hf_",
-        "eyJ",
-        "-----BEGIN",
-    ];
     if crate::guards::has_token(text) {
         return true;
     }
@@ -183,7 +190,7 @@ pub fn looks_like_key(text: &str) -> bool {
         let long = run.len() >= 40
             && run.chars().any(|c| c.is_ascii_digit())
             && run.chars().any(|c| c.is_ascii_alphabetic());
-        let headed = HEADS
+        let headed = KEY_HEADS
             .iter()
             .any(|h| run.starts_with(h) && run.len() >= h.len() + 16);
         long || headed

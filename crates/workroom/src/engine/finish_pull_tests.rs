@@ -989,3 +989,28 @@ fn an_edit_by_hand_is_kept_when_an_earlier_part_was_merged() {
         "three\n"
     );
 }
+
+#[test]
+fn where_the_check_waits_for_finish_only_work_that_passed_it_is_sent() {
+    let o = Online::on("fp-check-first");
+    let sql = project_folder::set("check_command = 'x', check_when = 'finish'", 1);
+    o.p.set(&sql, o.p.project);
+    let (one, two) = (o.p.task("a.txt", "two\n"), o.p.task("b.txt", "two\n"));
+    let diff = o.p.e.diff_to_finish(one).unwrap();
+    assert_eq!(
+        (&diff["check_first"], &diff["online"]["repo"]),
+        (&json!(true), &json!("acme/widget"))
+    );
+    for t in [one, two] {
+        o.p.check(t, "running");
+        assert_eq!(o.p.finish(t).unwrap()["in_line"], true);
+    }
+    o.p.walk();
+    assert!(o.pulls().is_empty(), "nothing goes before its check ended");
+    o.p.set("UPDATE checks SET state = 'passed' WHERE task_id = ?1", one);
+    o.p.set("UPDATE checks SET state = 'failed' WHERE task_id = ?1", two);
+    o.p.walk();
+    o.p.wait("one is sent", || o.row(one)["state"] == "open");
+    o.p.wait("the other left", || o.p.view(two)["state"] == "left");
+    assert_eq!(o.pulls().len(), 1);
+}

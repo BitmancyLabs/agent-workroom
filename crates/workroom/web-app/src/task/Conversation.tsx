@@ -7,6 +7,7 @@ import { agentName } from "../lib/words";
 import { NOTE_MAX, stepText, sumSteps, type Block, type Item, type Step } from "./conversation";
 import { Markdown } from "../lib/Markdown";
 import { act, api } from "../lib/api";
+import { useKeptWords } from "../lib/keyNotice";
 import { openProjectSettings } from "../lib/openSettings";
 import { OWN_COMMAND } from "../lib/ownWords";
 import { toast } from "../lib/toast";
@@ -175,17 +176,23 @@ function deleteAsk(x: Big): ConfirmAsk {
   };
 }
 
-// How the project's check ended: the tests it named as failed, a button that sends it to the agent to fix (when
-// Workroom has not sent it already), where the check is set, and the end of what it printed, folded.
-function CheckEnd({ b, inner }: { b: Block & { t: "check" }; inner?: boolean }) {
+// Sends the agent what the newest check or quick check of its work found: the server knows which of the two that is.
+function useSendToAgent(task: number) {
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
   const send = async () => {
     setBusy(true);
-    await act(() => api("POST", `/api/tasks/${b.task}/check-fix`, {}));
+    await act(() => api("POST", `/api/tasks/${task}/check-fix`, {}));
     setBusy(false);
     setSent(true);
   };
+  return { busy, sent, send };
+}
+
+// How the project's check ended: the tests it named as failed, a button that sends it to the agent to fix (when
+// Workroom has not sent it already), where the check is set, and the end of what it printed, folded.
+function CheckEnd({ b, inner }: { b: Block & { t: "check" }; inner?: boolean }) {
+  const { busy, sent, send } = useSendToAgent(b.task);
   return <div className={`event check ${b.passed ? "ok" : b.unsure ? "ask" : b.stopped ? "" : "bad"}${inner ? " inner" : ""}`} data-kind="check">
     <span>{b.words}</span>
     {b.failing.length ? <ul className="check-failing small">{b.failing.map((t) => <li key={t} className="mono">{t}</li>)}</ul> : null}
@@ -227,6 +234,7 @@ function AfterEnd({ b }: { b: Block & { t: "afterEnd" } }) {
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
   const [asked, setAsked] = useState(false);
+  const kept = useKeptWords();
   const go = async () => {
     setBusy(true);
     await act(() => api("POST", `/api/tasks/${b.task}/after-finish`, b.group ? { group: true } : {}));
@@ -238,9 +246,10 @@ function AfterEnd({ b }: { b: Block & { t: "afterEnd" } }) {
     setAsking(true);
     const tail = b.output.split("\n").slice(-40).join("\n");
     const text = `The project's step after Finish failed. ${b.summary}\n\nWhat it printed last:\n\`\`\`\n${tail}\n\`\`\`\n\nFix what made it fail. Workroom runs the project's check again on your work.`;
-    await act(() => api("POST", `/api/tasks/${b.task}/prompt`, { text }));
+    // What it printed may hold a key: the button stays until the message was sent.
+    const sent = await act(() => kept(text, (words) => api("POST", `/api/tasks/${b.task}/prompt`, { text: words })));
     setAsking(false);
-    setAsked(true);
+    if (sent) setAsked(true);
   };
   const sentAlready = asked || b.asked;
   return <div className={`event after-end${b.ok ? "" : " warn after-again"}`} data-kind="note">
@@ -292,21 +301,27 @@ function Tried({ b }: { b: Block & { t: "tried" } }) {
 function Quick({ b }: { b: Block & { t: "quick" } }) {
   // One made from the person's own sentences reads as a note from a colleague: no command, and no number it ended with.
   const own = b.command === OWN_COMMAND;
-  const how = b.state === "waiting" ? "Quick check: it waits until the run before it is done"
-    : b.state === "room" ? `Quick check: it waits for ${b.copy ? "this task’s copy of the ready-made build" : "room on this machine"}`
-    : b.state === "running" ? `Quick check: looking at ${b.thrown ? "what the agent tries in its copy" : "what this task has changed"}…`
-    : b.state === "dropped" ? "Quick check: not run, as the agent finished before it could begin"
-    : b.state === "cut" ? (b.began ? "Quick check: it did not end, as Workroom restarted before it was done" : "Quick check: not run, as Workroom restarted before it could begin")
-    : b.state === "nothing" ? `Quick check: it found nothing in ${b.thrown ? "what the agent tried in its copy" : "what it looked at"}`
-    : b.state === "found" ? `Quick check: it found something${b.thrown ? " in what the agent tried in its copy" : ""}`
-    : b.state === "unsure" ? "Quick check: it is not known whether it looked at everything"
-    : `Quick check: ${own ? "it did not look" : "it could not run to its end"}${b.why ? `: ${plainWhy(b.why).head}` : ""}`;
+  const { busy, sent, send } = useSendToAgent(b.task);
+  const what = b.after ? "Quick check after this turn" : "Quick check";
+  const how = b.state === "waiting" ? `${what}: it waits until the run before it is done`
+    : b.state === "room" ? `${what}: it waits for ${b.copy ? "this task’s copy of the ready-made build" : "room on this machine"}`
+    : b.state === "running" ? `${what}: looking at ${b.thrown ? "what the agent tries in its copy" : "what this task has changed"}…`
+    : b.state === "dropped" ? `${what}: ${b.after ? "ended before it was done" : "not run, as the agent finished before it could begin"}`
+    : b.state === "cut" ? `${what}: ${b.began ? "it did not end, as Workroom restarted before it was done" : "not run, as Workroom restarted before it could begin"}`
+    : b.state === "nothing" ? `${what}: it found nothing in ${b.thrown ? "what the agent tried in its copy" : "what it looked at"}`
+    : b.state === "found" ? `${what}: it found something${b.thrown ? " in what the agent tried in its copy" : ""}`
+    : b.state === "unsure" ? `${what}: it is not known whether it looked at everything`
+    : `${what}: ${own ? "it did not look" : "it could not run to its end"}${b.why ? `: ${plainWhy(b.why).head}` : ""}`;
   return <details key={b.state} className={`event tried quick${["found", "unsure", "error"].includes(b.state) ? " ask" : ""}`} data-kind="note" data-state={b.state}
     open={!["waiting", "room", "dropped", "cut", "nothing"].includes(b.state)}>
     <summary>{`${how}${b.secs != null ? ` · ${spentWords(Math.round(b.secs))}` : ""}`}</summary>
     {(b.state === "found" || b.state === "unsure") && b.why && !own ? <p className="check-why small">{b.why}</p> : null}
+    {b.ended ? <p className="quick-ended small">{b.ended}</p> : null}
     {own ? <p className="own-said small whitespace-pre-wrap wrap-anywhere">{b.output}</p>
       : <pre className="step-out mono small">{`$ ${b.command}${b.output ? `\n\n${b.output}` : ""}`}</pre>}
+    {sent || b.who ? <p className="quick-who small dim">{sent ? "The agent has it: you sent it to put right." : b.who}</p> : null}
+    {b.sent || sent || !b.task ? null : <button type="button" className="link quick-send" disabled={busy} onClick={() => void send()}
+      title="Sends the agent what the quick check found, to put right">{busy ? "Sending…" : "Send it to the agent"}</button>}
   </details>;
 }
 

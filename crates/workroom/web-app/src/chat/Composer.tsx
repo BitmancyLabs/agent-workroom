@@ -18,10 +18,11 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { cn } from "@/lib/utils";
 import { newId } from "@/components/workbench/id";
 import { StatePill } from "../task/pills";
-import { chipLetters, filesIn, readAttachment, wireOf, type Picked } from "./attach";
+import { takenOut } from "../lib/keyNotice";
+import { chipLetters, filesIn, mended, readAttachment, wireOf, type Picked } from "./attach";
 import { Thumb } from "./AttachChips";
 import { canCapture, pasteKeys, shortcutWords, takeScreenshot } from "./screenshot";
-import { below, giveBack, keepFiles, keepWords, openBox, readDraft, type Draft } from "./drafts";
+import { below, giveBack, keepFiles, keepWords, onItsWay, openBox, readDraft, type Draft } from "./drafts";
 import { bringBack, type Sent } from "./lastMessage";
 import { joinSpoken, stopDictation } from "./dictation";
 import { MicButton } from "./MicButton";
@@ -248,7 +249,7 @@ function QueueRow({ x, i, n, v, bridge }: { x: Queued; i: number; n: number; v: 
   const [text, setText] = useState(x.text);
   const box = useRef<HTMLTextAreaElement>(null);
   useEffect(() => { if (editing) box.current?.focus(); }, [editing]);
-  const save = async () => { if (await bridge.queue(x.id, "edit", { text })) setEditing(false); };
+  const save = async () => { if (await bridge.queue(x.id, "edit", { text })) setEditing(false); else setText(takenOut()); };
   if (x.sending) return (
     <div className="qi sending" data-queued="sending" aria-busy="true">
       <span className="n">{i + 1}</span>
@@ -563,8 +564,13 @@ function App({ store, bridge }: { store: Store; bridge: Bridge }) {
   const send = async (m: AppendMessage) => {
     stopDictation();
     const [text, a] = body(m), task = vRef.current.taskId;
-    if (await bridge.send(text, a)) return;
-    giveBack(task, { text, files: (m.attachments ?? []).flatMap((x) => (x.file ? [x.file] : [])) });
+    const over = onItsWay(task, text);
+    let went = false;
+    try { went = await bridge.send(text, a); } finally { over(); }
+    if (went) return;
+    const out = takenOut(), files = (m.attachments ?? []).flatMap((x) => (x.file ? [x.file] : []));
+    for (const f of files) { const p = picked.get(f); if (p) picked.set(f, mended(p, out)); }
+    giveBack(task, { text: out(text), files });
     throw new Error("not sent");
   };
   // Workroom keeps the waiting messages itself: a message sent while the agent works joins its queue there.

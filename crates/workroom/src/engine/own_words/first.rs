@@ -94,7 +94,7 @@ impl Engine {
             ctx.task_id,
             "workroom",
             "check.described",
-            json!({"session": ctx.sid, "turn": ctx.turn_id, "ok": why.is_empty(), "why": clip(&why, 600), "duration_ms": ms}),
+            json!({"session": ctx.sid, "turn": ctx.turn_id, "ok": why.is_empty(), "why": clip_clean(&why, 600), "duration_ms": ms}),
         );
         let words = if why.is_empty() {
             "Workroom looked at your files for the agent and told it in short what they hold, so that it has no need to run anything.".to_string()

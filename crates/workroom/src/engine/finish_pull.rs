@@ -280,16 +280,6 @@ fn some(titles: &[String]) -> String {
 }
 
 impl Engine {
-    /// `GET /api/tasks/ID/diff`: the task's change, and where a Finish sends it online (`online`, null where it goes into
-    /// the project here), for the confirm.
-    pub fn diff_to_finish(&self, task_id: i64) -> R<Value> {
-        let mut diff = self.diff(task_id)?;
-        let task = self.row("tasks", task_id)?;
-        let project = self.row("projects", int(&task, "project_id"))?;
-        diff["online"] = self.finish_online_ask(&task, &project);
-        Ok(diff)
-    }
-
     // ------------------------------------------------------------------ the rows
 
     pub(super) fn pull_row(&self, task_id: i64) -> Option<Value> {
@@ -472,7 +462,7 @@ impl Engine {
     }
 
     /// What a Finish of the task does online, for its confirm: null where it goes into the project here.
-    fn finish_online_ask(&self, task: &Value, project: &Value) -> Value {
+    pub(super) fn finish_online_ask(&self, task: &Value, project: &Value) -> Value {
         if !self.pull_goes(int(task, "id"), project) {
             return Value::Null;
         }

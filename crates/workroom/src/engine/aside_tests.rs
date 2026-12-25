@@ -3,7 +3,7 @@
 //! A side question is no task a person sees (`aside.rs`): not in any list, search or count, while what it costs is
 //! counted, once. And what is copied of a task's conversation.
 
-use super::aside::{copy_conversation, kept_an_hour};
+use super::aside::{copy_conversation, last_read, LastRead};
 use super::finish_line::tests::{place, Place};
 use super::*;
 use crate::test_script::{name_in_source, sources};
@@ -285,6 +285,7 @@ fn it_only_reads_has_no_tools_and_counts_on_its_task() {
     tries["side_of"] = json!(task);
     assert_eq!(p.e.step_access(&tries).unwrap(), Access::Reads);
     assert!(p.e.workroom_server_for(task) && !p.e.workroom_server_for(side));
+    assert!(p.e.messaging_for(task) && !p.e.messaging_for(side));
     // Its agent suggests no notes, should it find the tool all the same.
     let note = p.e.suggestions_call(side, 0, "suggest_note", &json!({}));
     assert_eq!(note.unwrap_err().text, "a side question suggests nothing");
@@ -418,8 +419,22 @@ fn a_conversation_is_copied_up_to_its_last_whole_line_and_no_link_is_followed() 
         ("x".repeat(3 << 20) + "\n" + &kept(9, 0), true),
     ] {
         std::fs::write(projects.join("a-1.jsonl"), lines).unwrap();
-        assert_eq!(kept_an_hour(&from, "a-1").unwrap(), hour);
+        assert_eq!(last_read(&from, "a-1").unwrap().hour, hour);
     }
+    // How much there is to read, by the last answer of the task's own agent.
+    let read = |new: u64, again: u64, kept: u64, beside: bool| {
+        let line = json!({"isSidechain": beside, "message": {"usage": {"input_tokens": new,
+            "cache_read_input_tokens": again, "cache_creation_input_tokens": kept}}});
+        format!("{line}\n")
+    };
+    let lines = read(9, 9, 9, false) + &read(2, 300, 40, false) + &read(1, 1, 1, true);
+    std::fs::write(projects.join("a-1.jsonl"), lines + "{\"n\":1}\n").unwrap();
+    let last = LastRead {
+        hour: false,
+        tokens: Some(342),
+    };
+    assert_eq!(last_read(&from, "a-1").unwrap(), last);
+    assert_eq!(last_read(&from, "c-1").unwrap(), LastRead::default());
     // A name that is no name of a conversation, and links the agent put there: to a file, and to a folder.
     let secret = dir.join("secret");
     std::fs::create_dir(&secret).unwrap();

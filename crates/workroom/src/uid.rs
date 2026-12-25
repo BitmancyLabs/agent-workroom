@@ -241,6 +241,10 @@ mod tests {
             "finish_command",
             "a command of this computer after a finish, by its own name",
         ),
+        (
+            "quick_checks",
+            "of a task: what a quick look said, gone once its check has run",
+        ),
         ("clash_quiet", "said of a file of a project"),
         (
             "drivers",

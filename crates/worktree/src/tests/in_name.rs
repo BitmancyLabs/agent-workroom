@@ -1,6 +1,8 @@
-//! A task's commits in the person's name, for sending them.
+//! A task's work as the one commit that is sent somewhere, in the person's name.
 
 use super::*;
+
+const PAT: (&str, &str) = ("Pat Person", "pat@example.invalid");
 
 fn field(dir: &Path, sha: &str, format: &str) -> String {
     git(dir, &["log", "-1", &format!("--format={format}"), sha])
@@ -9,99 +11,170 @@ fn field(dir: &Path, sha: &str, format: &str) -> String {
         .to_string()
 }
 
-#[test]
-fn the_agents_commits_go_out_in_the_persons_name_with_the_same_files_dates_and_shape() {
-    let (_temp, dir, wt) = repo("in-name");
-    worktree_add(&dir, &wt, "task/t1", "main").unwrap();
-    std::fs::write(wt.join("b.txt"), "two\n").unwrap();
-    let one = commit_all(&wt, "Turn 1", "Claude Code").unwrap().unwrap();
-    std::fs::write(wt.join("c.txt"), "three\n").unwrap();
-    let two = commit_all(&wt, "Turn 2", "Claude Code").unwrap().unwrap();
-    let not = vec![
-        "refs/heads/main".to_string(),
-        "refs/remotes/origin/main".to_string(),
+/// git as somebody with a name, for what this program doesn't do itself.
+fn named(dir: &Path, args: &[&str]) -> String {
+    let who = [
+        "-c",
+        "user.name=Sam",
+        "-c",
+        "user.email=sam@example.invalid",
     ];
-    let out = in_name_of(&dir, &two, &not, ("Pat Person", "pat@example.invalid")).unwrap();
-    assert_ne!(out, two);
-    for sha in [out.clone(), field(&dir, &out, "%P")] {
-        assert_eq!(
-            field(&dir, &sha, "%an <%ae>|%cn <%ce>"),
-            "Pat Person <pat@example.invalid>|Pat Person <pat@example.invalid>"
-        );
-        assert!(
-            field(&dir, &sha, "%B").ends_with("Assisted-by: Claude Code (Workroom)"),
-            "{}",
-            field(&dir, &sha, "%B")
-        );
-    }
-    assert_eq!(
-        field(&dir, &out, "%T"),
-        field(&dir, &two, "%T"),
-        "the same files"
-    );
-    assert_eq!(
-        field(&dir, &out, "%ad %cd"),
-        field(&dir, &two, "%ad %cd"),
-        "the same dates"
-    );
-    assert_eq!(
-        field(&dir, &field(&dir, &out, "%P"), "%P"),
-        field(&dir, &one, "%P"),
-        "on the same base commit"
-    );
-    // The same every time; more work goes on top of what was sent; the branch is as it was.
-    assert_eq!(
-        in_name_of(&dir, &two, &not, ("Pat Person", "pat@example.invalid")).unwrap(),
-        out
-    );
-    std::fs::write(wt.join("d.txt"), "four\n").unwrap();
-    let three = commit_all(&wt, "Turn 3", "Claude Code").unwrap().unwrap();
-    let later = in_name_of(&dir, &three, &not, ("Pat Person", "pat@example.invalid")).unwrap();
-    assert_eq!(
-        field(&dir, &later, "%P"),
-        out,
-        "the next push is a fast-forward of the last"
-    );
-    assert_eq!(head(&wt).unwrap(), three);
+    let out = git(dir, &[&who[..], args].concat()).unwrap();
+    out.trim().to_string()
+}
+
+fn main_only() -> Vec<String> {
+    vec!["refs/heads/main".to_string()]
+}
+
+/// A turn of the agent: `text` in `file`, committed.
+fn turn(wt: &Path, file: &str, text: &str) -> String {
+    std::fs::write(wt.join(file), text).unwrap();
+    commit_all(wt, "Turn", "Claude Code").unwrap().unwrap()
+}
+
+/// Something git saw at the remote, without one there.
+fn seen_online(dir: &Path, branch: &str, commit: &str) {
+    let name = format!("refs/remotes/origin/{branch}");
+    git(dir, &["update-ref", &name, commit]).unwrap();
 }
 
 #[test]
-fn the_persons_own_commits_and_the_base_stay_as_they_are() {
-    let (_temp, dir, wt) = repo("in-name-own");
-    let base = head(&dir).unwrap();
-    worktree_add(&dir, &wt, "task/t1", "main").unwrap();
-    std::fs::write(wt.join("b.txt"), "two\n").unwrap();
-    git(&wt, &["add", "-A"]).unwrap();
-    git(
-        &wt,
-        &[
-            "-c",
-            "user.name=Pat",
-            "-c",
-            "user.email=pat@example.invalid",
-            "commit",
-            "-q",
-            "-m",
-            "mine",
-        ],
-    )
-    .unwrap();
-    let mine = head(&wt).unwrap();
-    let not = vec!["refs/heads/main".to_string()];
+fn the_turns_go_out_as_one_commit_by_the_person_the_same_every_time() {
+    let (_temp, dir, wt) = repo("one-commit");
+    let base = worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+    turn(&wt, "notes.txt", "never to leave\n");
+    turn(&wt, "b.txt", "two\n");
+    std::fs::remove_file(wt.join("notes.txt")).unwrap();
+    let tip = commit_all(&wt, "Turn 3", "Codex").unwrap().unwrap();
+    let on = stands_on(&dir, &tip, &base, &main_only()).unwrap();
+    assert_eq!(on, std::slice::from_ref(&base));
+    let sent = one_commit_by(&dir, &tip, &on, None, "Add b\n\nWorkroom item T1.", PAT).unwrap();
+    assert_eq!(field(&dir, &sent, "%P"), base, "one commit on the base");
+    assert_eq!(field(&dir, &sent, "%T"), field(&dir, &tip, "%T"));
     assert_eq!(
-        in_name_of(&dir, &mine, &not, ("Pat", "pat@example.invalid")).unwrap(),
-        mine,
-        "nothing of this program's: sent as it is"
+        field(&dir, &sent, "%an <%ae>|%cn <%ce>"),
+        "Pat Person <pat@example.invalid>|Pat Person <pat@example.invalid>"
     );
+    assert_eq!(field(&dir, &sent, "%ai|%ci"), field(&dir, &tip, "%ci|%ci"));
     assert_eq!(
-        in_name_of(&dir, &base, &not, ("Pat", "pat@example.invalid")).unwrap(),
-        base
+        field(&dir, &sent, "%B"),
+        "Add b\n\nWorkroom item T1.\n\nAssisted-by: Claude Code (Workroom)\nAssisted-by: Codex (Workroom)"
     );
-    // With no name of the person's own, nothing is made again.
-    std::fs::write(wt.join("c.txt"), "x\n").unwrap();
-    let agent = commit_all(&wt, "Turn", "Claude Code").unwrap().unwrap();
+    let again = one_commit_by(&dir, &tip, &on, None, "Add b\n\nWorkroom item T1.", PAT).unwrap();
+    assert_eq!(again, sent);
+    assert_eq!(head(&wt).unwrap(), tip, "the task's branch is as it was");
+}
+
+#[test]
+fn more_work_goes_on_top_of_what_was_sent_with_the_newer_base_it_took_in() {
+    let (_temp, dir, wt) = repo("one-commit-more");
+    let base = worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+    let first = turn(&wt, "b.txt", "two\n");
+    let on = stands_on(&dir, &first, &base, &main_only()).unwrap();
+    let sent = one_commit_by(&dir, &first, &on, None, "Add", PAT).unwrap();
+    keep_sent(&dir, "here", "task/t1", &sent).unwrap();
+    let last = last_sent(&dir, "here", "task/t1");
+    assert_eq!(last.as_deref(), Some(sent.as_str()));
+    let same = one_commit_by(&dir, &first, &on, last.as_deref(), "Another title", PAT).unwrap();
+    assert_eq!(same, sent, "nothing new: the one sent already");
+
+    let second = turn(&wt, "b.txt", "three\n");
+    let more = one_commit_by(&dir, &second, &on, last.as_deref(), "Add", PAT).unwrap();
+    assert_eq!(field(&dir, &more, "%P"), sent, "no force is needed");
+
+    // The task takes in a newer main: both go before the new commit, and main's own files are not its change.
+    std::fs::write(dir.join("m.txt"), "main\n").unwrap();
+    let newer = commit_all(&dir, "On main", "somebody").unwrap().unwrap();
+    named(&wt, &["merge", "-q", "--no-edit", "main"]);
+    let tip = head(&wt).unwrap();
+    let on = stands_on(&dir, &tip, &base, &main_only()).unwrap();
+    assert_eq!(on, std::slice::from_ref(&newer));
+    let third = one_commit_by(&dir, &tip, &on, Some(&more), "Add", PAT).unwrap();
+    assert_eq!(field(&dir, &third, "%P"), format!("{more} {newer}"));
+    let changed = git(&dir, &["diff", "--name-only", &newer, &third]).unwrap();
+    assert_eq!(changed.trim(), "b.txt");
+}
+
+#[test]
+fn only_what_was_sent_to_the_same_address_from_here_counts_as_sent() {
+    let (_temp, dir, wt) = repo("one-commit-last");
+    let base = worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+    let first = turn(&wt, "b.txt", "two\n");
+    // On a remote as git last saw it: the turns an earlier version sent, or somebody's revert to them.
+    seen_online(&dir, "task/t1", &first);
+    assert_eq!(last_sent(&dir, "here", "task/t1"), None);
+    let on = std::slice::from_ref(&base);
+    let sent = one_commit_by(&dir, &first, on, None, "Add", PAT).unwrap();
+    keep_sent(&dir, "here", "task/t1", &sent).unwrap();
+    keep_sent(&dir, "there", "task/t1", &base).unwrap();
+    keep_sent(&dir, "here", "task/t10", &base).unwrap();
+    assert_eq!(last_sent(&dir, "here", "task/t1"), Some(sent.clone()));
+    assert_eq!(last_sent(&dir, "elsewhere", "task/t1"), None);
+
+    forget_sent(&dir, Some("there"), "task/t1").unwrap();
+    assert_eq!(last_sent(&dir, "there", "task/t1"), None);
+    assert_eq!(last_sent(&dir, "here", "task/t1"), Some(sent));
+    forget_sent(&dir, None, "task/t1").unwrap();
+    assert_eq!(last_sent(&dir, "here", "task/t1"), None);
+    assert_eq!(last_sent(&dir, "here", "task/t10"), Some(base.clone()));
+
+    // Other work that gets the name later does not follow what this one sent.
+    let other = wt.with_file_name("other");
+    worktree_add_at(&dir, &other, "task/t10", &base).unwrap();
+    assert_eq!(last_sent(&dir, "here", "task/t10"), None);
+}
+
+#[test]
+fn the_bases_own_commits_go_along_as_they_are_and_are_named() {
+    let (_temp, dir, wt) = repo("one-commit-along");
+    let online = head(&dir).unwrap();
+    std::fs::write(dir.join("m.txt"), "main\n").unwrap();
+    let ahead = commit_all(&dir, "Not online yet", "somebody")
+        .unwrap()
+        .unwrap();
+    let base = worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+    let tip = turn(&wt, "b.txt", "two\n");
+    let from = [main_only(), vec!["refs/remotes/origin/main".into()]].concat();
     assert_eq!(
-        in_name_of(&dir, &agent, &not, (NAME, EMAIL)).unwrap(),
-        agent
+        goes_along(&dir, "origin", std::slice::from_ref(&base), None),
+        None
     );
+    seen_online(&dir, "main", &online);
+    let on = stands_on(&dir, &tip, &base, &from).unwrap();
+    assert_eq!(on, [ahead], "the newest of them");
+    let along = goes_along(&dir, "origin", &on, None).unwrap();
+    assert_eq!(along, ["Not online yet"]);
+    let sent = one_commit_by(&dir, &tip, &on, None, "Add", PAT).unwrap();
+    let along = goes_along(&dir, "origin", &on, Some(&sent)).unwrap();
+    assert!(along.is_empty(), "they are there since the last push");
+}
+
+#[test]
+fn others_are_named_and_a_base_the_work_does_not_have_is_refused() {
+    let (_temp, dir, wt) = repo("one-commit-others");
+    let base = worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+    let on = [base.clone()];
+    assert_eq!(
+        one_commit_by(&dir, &base, &on, None, "Add", PAT).unwrap(),
+        base,
+        "nothing of the task's: sent as it is"
+    );
+    for (name, mail) in [PAT, ("Sam Else", "sam@example.invalid")] {
+        std::fs::write(wt.join("b.txt"), name).unwrap();
+        git(&wt, &["add", "-A"]).unwrap();
+        let (name, mail) = (format!("user.name={name}"), format!("user.email={mail}"));
+        let by = ["-c", &name, "-c", &mail, "commit", "-q", "-m", "mine"];
+        git(&wt, &by).unwrap();
+    }
+    let tip = head(&wt).unwrap();
+    let sent = one_commit_by(&dir, &tip, &on, None, "Add", PAT).unwrap();
+    assert_eq!(
+        field(&dir, &sent, "%B"),
+        "Add\n\nCo-Authored-By: Sam Else <sam@example.invalid>"
+    );
+    std::fs::write(dir.join("m.txt"), "main\n").unwrap();
+    let newer = commit_all(&dir, "On main", "somebody").unwrap().unwrap();
+    let refused = one_commit_by(&dir, &tip, &[newer], None, "Add", PAT);
+    assert!(refused.is_err(), "it would undo what main has: {refused:?}");
 }

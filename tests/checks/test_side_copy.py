@@ -1,3 +1,4 @@
+# seconds: 5
 """A side question's copy of a conversation costs little only while its request begins as the original's does.
 
 The model's cache goes by the start of a request: the tools, then the system prompt, then the messages. This starts the

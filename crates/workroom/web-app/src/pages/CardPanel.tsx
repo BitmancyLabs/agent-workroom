@@ -10,7 +10,7 @@ import { Picker, type PickOption } from "@/components/workbench/picker";
 import { StateBadge, type RunState } from "@/components/workbench/state-badge";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
-import { act, api } from "../lib/api";
+import { act, api, takenOut } from "../lib/api";
 import { Markdown } from "../lib/Markdown";
 import { queryClient } from "../lib/query";
 import { useLiveReread } from "../lib/soon";
@@ -253,7 +253,7 @@ function Body({ card, v, agent, steps, builtin }: { card: PanelCard; v: any; age
     const r = await act(() => api("POST", `/api/tasks/${card.id}/prompt`, { text: t, ...(held.files.length ? { attachments: held.wire() } : {}) }),
       running ? "It waits for the turn that is running, then goes." : ended ? "Sent: the item is open again." : "Sent.");
     setSending(false);
-    if (r) { setText(""); held.clear(); }
+    if (r) { setText(""); held.clear(); } else { setText(takenOut()); held.mend(takenOut()); }
   };
   const who = agent;
   return (
@@ -343,7 +343,7 @@ function Move({ card, steps, running, ended }: { card: PanelCard; steps: Step[];
     if (note.trim()) body.message = note.trim();
     const r = await act(() => api("POST", `/api/tasks/${card.id}/move`, body), again ? `${target?.name} runs again.` : `Moved to ${target?.name}.`);
     setBusy(false);
-    if (r) { setNote(""); void queryClient.invalidateQueries({ queryKey: ["board"] }); }
+    if (r) { setNote(""); void queryClient.invalidateQueries({ queryKey: ["board"] }); } else setNote(takenOut());
   };
   return (
     <Section id="cp-move" title="Move it"

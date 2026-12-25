@@ -10,8 +10,9 @@ use ledger::hex::hex;
 
 use crate::{account, password, Account, Device};
 
+pub mod backup_code;
 mod own;
-pub use own::{Asks, Change, Shown, Step};
+pub use own::{Asks, Change, Changed, Shown, Step};
 
 /// How long a sign-in lasts without use by a person (the server says what that is), and how long the browser keeps
 /// its cookie. Each use starts both again.
@@ -110,7 +111,8 @@ pub struct SignIns {
     setup: Mutex<Option<[u8; 32]>>,
     /// Held while a password is checked, so that one is checked at a time.
     checking: Mutex<()>,
-    /// Held while a person ends a sign-in or changes the password, from the last look at what is there to the end.
+    /// Held while a person ends a sign-in or changes the password or the backup code, from the last look at what is there to
+    /// the end.
     changing: Mutex<()>,
     /// How many changes of the password are past their check, for a test to wait for.
     #[cfg(test)]

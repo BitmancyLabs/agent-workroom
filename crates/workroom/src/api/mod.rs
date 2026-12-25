@@ -40,6 +40,8 @@ mod gate;
 use gate::*;
 mod http;
 use http::*;
+mod key_notice;
+use key_notice::route;
 mod place;
 mod restart;
 mod routes;

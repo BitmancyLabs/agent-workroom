@@ -2,3 +2,9 @@
 # change that halves the time a build takes.
 [target.aarch64-unknown-linux-gnu]
 linker = "scripts/cc-lld"
+
+# SQLite counts the memory it uses behind one lock that every thread of the program takes for every piece of memory.
+# Nothing here reads that count, and SQLite itself advises building without it (sqlite.org/compile.html): with many
+# databases open at once, as in the unit tests, most of the time went into waiting for that lock.
+[env]
+LIBSQLITE3_FLAGS = "-DSQLITE_DEFAULT_MEMSTATUS=0"

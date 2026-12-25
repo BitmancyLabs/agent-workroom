@@ -49,6 +49,9 @@ impl Drop for Asking<'_> {
     }
 }
 
+/// As [`cheap_again`], while the task's agent works.
+const AT_WORK: &str = "The task is at work now, so most of it is cheap to read again.";
+
 /// How dear the first question is, by when the agent of the task last worked, `ago` seconds before now: what it read
 /// then is kept for an hour. In words for somebody who has never heard of a token.
 fn cheap_again(ago: i64) -> String {
@@ -110,29 +113,61 @@ fn conversation_in(
     Ok(found.map(|(_, pin, folder)| (pin, folder, name)))
 }
 
-/// Whether the model provider keeps what it read of this conversation for an hour, as Claude Code writes down with each
-/// answer: with a subscription it asks for an hour, else for five minutes. The last answer that says it counts.
-pub(super) fn kept_an_hour(from: &Path, id: &str) -> std::io::Result<bool> {
+/// What Claude Code wrote down with the newest answers of a conversation.
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct LastRead {
+    /// Whether the model provider keeps what it read for an hour: with a subscription it is asked for an hour, else for
+    /// five minutes. The last answer that says it counts.
+    pub(super) hour: bool,
+    /// How much the last answer had read, in tokens: what a copy made now reads first.
+    pub(super) tokens: Option<u64>,
+}
+
+pub(super) fn last_read(from: &Path, id: &str) -> std::io::Result<LastRead> {
     const END: u64 = 2 << 20;
     let Some((pin, _, _)) = conversation_in(from, id)? else {
-        return Ok(false);
+        return Ok(LastRead::default());
     };
     let mut file = fence::sys::open_pinned_file(&pin)?;
     let size = fence::sys::meta_of(&pin)?.size;
     file.seek(SeekFrom::Start(size.saturating_sub(END)))?;
     let mut end = Vec::new();
     file.take(END).read_to_end(&mut end)?;
-    let told = end.split(|b| *b == b'\n').rev().find_map(|line| {
-        let line: Value = serde_json::from_slice(line).ok()?;
-        let kept = &line["message"]["usage"]["cache_creation"];
-        let of = |key: &str| kept[key].as_u64().unwrap_or(0);
-        let (hour, minutes) = (
-            of("ephemeral_1h_input_tokens"),
-            of("ephemeral_5m_input_tokens"),
+    let (mut hour, mut tokens) = (None, None);
+    for line in end.split(|b| *b == b'\n').rev() {
+        let Ok(line) = serde_json::from_slice::<Value>(line) else {
+            continue;
+        };
+        let usage = &line["message"]["usage"];
+        let of = |v: &Value| v.as_u64().unwrap_or(0);
+        let read = [
+            "input_tokens",
+            "cache_read_input_tokens",
+            "cache_creation_input_tokens",
+        ]
+        .map(|key| of(&usage[key]))
+        .iter()
+        .fold(0, |all: u64, n| all.saturating_add(*n));
+        // An agent that the task's agent started has read something else.
+        if tokens.is_none() && read > 0 && line["isSidechain"] != json!(true) {
+            tokens = Some(read);
+        }
+        let kept = &usage["cache_creation"];
+        let (long, short) = (
+            of(&kept["ephemeral_1h_input_tokens"]),
+            of(&kept["ephemeral_5m_input_tokens"]),
         );
-        (hour + minutes > 0).then_some(hour > 0)
-    });
-    Ok(told == Some(true))
+        if hour.is_none() && (long > 0 || short > 0) {
+            hour = Some(long > 0);
+        }
+        if hour.is_some() && tokens.is_some() {
+            break;
+        }
+    }
+    Ok(LastRead {
+        hour: hour == Some(true),
+        tokens,
+    })
 }
 
 /// Copy the conversation `id` from the settings folder `from` to `to`, up to its last whole line: the program may be
@@ -293,7 +328,7 @@ impl Engine {
             task_id,
             "person",
             "side.ask",
-            json!({"side": id, "text": clip(text, 2000)}),
+            json!({"side": id, "text": clip_clean(text, 2000)}),
         );
         self.sides_changed(task_id);
         Ok(json!({"side": id}))
@@ -437,7 +472,9 @@ impl Engine {
             what would need one is refused. Answer in your reply, and end your turn.";
         if !conversation.is_empty() && !self.is_copy(side, conversation) {
             return Ok(format!(
-                "One more side question about the same task. {READS}"
+                "One more side question about the same task. The task may have gone on since your copy of its \
+                 conversation was made, and you do not know what it did since. Where the question is about that, say so, \
+                 and that a new side question would know. {READS}"
             ));
         }
         let head = task["head_sha"].as_str().unwrap_or("");
@@ -540,11 +577,14 @@ impl Engine {
             return;
         }
         told["cost"] = json!("The side agent reads this whole conversation first, so the first question costs more than the next ones.");
-        let report: Value =
-            serde_json::from_str(task["agent_report"].as_str().unwrap_or("")).unwrap_or_default();
-        told["tokens"] = report["context"]["used"].clone();
+        let read = last_read(&login, &conversation).unwrap_or_default();
+        told["tokens"] = json!(read.tokens);
         // Where what was read is not kept for an hour (a key, a model server), nothing is said of time.
-        if agent.server.is_some() || !kept_an_hour(&login, &conversation).unwrap_or(false) {
+        if agent.server.is_some() || !read.hour {
+            return;
+        }
+        if session["state"] == "running" {
+            told["again"] = json!(AT_WORK);
             return;
         }
         let worked = self.db(|c| {

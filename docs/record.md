@@ -22,7 +22,8 @@ An approval of an agent's note that a stop cut, and the next start finishes or g
 
 There is one person so far, the one who runs this computer, and the page's password is theirs. A step taken with a sign-in has
 the id of the person whose sign-in it is, and so has the sign-in itself (`page.sign_in`) and choosing the password
-(`page.password_chosen`), once it succeeded: before that a request is nobody's. Wrong passwords are not in the record. A
+(`page.password_chosen`) or changing it with the backup code (`page.password_by_code`, with the kind of device), once it
+succeeded: before that a request is nobody's. Wrong passwords and codes are not in the record, and neither is a right one. A
 sign-in that the person ends (`page.sign_in_ended`) is named by the kind of device it was made on alone, `device`. Nobody
 can say who a person is in a request or in an agent's tool call: a `person_id` there is refused.
 
@@ -90,6 +91,10 @@ prints it as it is. Another document that names an action names one of these.
 | `page.sign_out` | signed out of the page | Workroom |
 | `page.password_changed` | changed the page password | Workroom |
 | `page.password_not_saved` | could not save the new page password, so the old one stays | Workroom |
+| `page.password_by_code` | changed the page password with the backup code, on {device} | Workroom |
+| `page.backup_code_made` | made a backup code for the page password | Workroom |
+| `page.backup_code_deleted` | deleted the backup code for the page password | Workroom |
+| `page.backup_code_not_saved` | could not save that change of the backup code, so it is as it was | Workroom |
 | `page.sign_in_ended` | ended a sign-in to the page: {device} | Workroom |
 | `page.other_sign_ins_ended` | ended all other sign-ins to the page: {count} | Workroom |
 | `person.name` | changed what Workroom calls them | Workroom |
@@ -247,6 +252,7 @@ prints it as it is. Another document that names an action names one of these.
 | `prompt.queue.edit` | changed a queued message: {text} | Workroom |
 | `prompt.queue.move` | moved a queued message | Workroom |
 | `prompt.unqueue` | took back a queued message | Workroom |
+| `prompt.key_anyway` | chose to send {what} that looks like it holds a key ({begins}) | Workroom |
 | `turn.line` | waits in line for room, {ahead} ahead of it | Workroom |
 | `turn.line.first` | let the waiting task go first | Workroom |
 | `turn.line.now` | started the waiting task without waiting for room | Workroom |

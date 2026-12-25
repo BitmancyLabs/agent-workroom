@@ -17,7 +17,8 @@
 
 const code = (location.hash.match(/^#setup=([0-9a-f]+)$/) || [])[1] || "";
 
-async function post(path, body, error, button) {
+// `then`: what is done with a good answer; else the page itself is loaded. `noAnswer`: what to say when none came.
+async function post(path, body, error, button, then, noAnswer) {
   error.textContent = "";
   button.disabled = true;
   try {
@@ -30,6 +31,7 @@ async function post(path, body, error, button) {
       // The page offers Sign out in a browser that signed in here: its session cookie is out of the page's reach, and
       // this user's own browser on the machine never signs in. The mark is this browser's, for this address alone.
       try { localStorage.setItem("workroom.signed-in", "1"); } catch { /* private mode: no Sign out offered */ }
+      if (then) return then(await r.json());
       // The code is used up: keep it out of the address bar and the history. Any other address is the place on the page
       // the person asked for, and stays.
       if (code) history.replaceState(null, "", "/");
@@ -39,7 +41,7 @@ async function post(path, body, error, button) {
     const answer = await r.json().catch(() => ({}));
     error.textContent = answer.error || `failed (${r.status})`;
   } catch (e) {
-    error.textContent = `cannot reach Workroom: ${e.message}`;
+    error.textContent = noAnswer || `cannot reach Workroom: ${e.message}`;
   } finally {
     button.disabled = false;
   }
@@ -65,8 +67,44 @@ setup.addEventListener("submit", (event) => {
   post("/api/setup", { code, password }, error, setup.querySelector("button"));
 });
 
+// Forgotten: the backup code and a new password, in one step. The answer has the next code, shown once before the page is
+// loaded. It is in this page's text alone, and goes from there when the page is left.
+document.getElementById("forgot").addEventListener("click", () => show("code-part"));
+document.getElementById("code-back").addEventListener("click", () => show("signin-part"));
+const withCode = document.getElementById("with-code");
+const newCode = document.getElementById("new-backup-code");
+withCode.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const error = document.getElementById("code-error");
+  const chosen = document.getElementById("code-password").value;
+  if (chosen !== document.getElementById("code-again").value) {
+    error.textContent = "the two passwords differ";
+    return;
+  }
+  post("/api/signin/backup-code", { code: document.getElementById("backup-code").value, new: chosen },
+    error, withCode.querySelector("button"), (answer) => {
+      withCode.reset();
+      newCode.replaceChildren(...answer.code.split("-").flatMap((group, i) => (i ? ["-", document.createElement("wbr"), group] : [group])));
+      show("new-code-part");
+      document.querySelector("#new-code-part h1").focus();
+    }, "No answer came from Workroom, so the password may have changed or not. Try to sign in with the new one first.");
+});
+document.getElementById("code-copy").addEventListener("click", async () => {
+  let copied = false;
+  // Only a page served with https, or on this computer, has the clipboard. Elsewhere the older way copies what is selected,
+  // and where a browser refuses that too, it stays selected for the person.
+  try { await navigator.clipboard.writeText(newCode.textContent); copied = true; } catch {
+    getSelection().selectAllChildren(newCode);
+    try { copied = document.execCommand("copy"); } catch { /* said below */ }
+  }
+  document.getElementById("code-copied").textContent = copied ? "Copied. Paste it into your password manager."
+    : "This browser does not let the page copy. The code is selected: copy it yourself, or write it down.";
+});
+document.getElementById("code-done").addEventListener("click", () => location.reload());
+addEventListener("pagehide", () => newCode.replaceChildren());
+
 function show(part) {
-  for (const id of ["signin-part", "setup-part", "waiting-part"]) {
+  for (const id of ["signin-part", "code-part", "new-code-part", "setup-part", "waiting-part"]) {
     document.getElementById(id).hidden = id !== part;
   }
   // With a mouse, the cursor waits in the first field. On a touch screen a field that takes the focus by itself pulls the

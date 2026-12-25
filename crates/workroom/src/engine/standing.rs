@@ -330,6 +330,12 @@ impl Engine {
         if in_finish == "left" {
             return Ok("sent_back");
         }
+        // No check of all its work has run: what the quick one found is left to the person.
+        if let Some((quick, true)) = rows.quick_of(task) {
+            if quick["state"] == "found" {
+                return Ok("quick_check_found");
+            }
+        }
         // Its own workflow has ended, and there is nothing on its branch to merge.
         let ended = self.ended_in_flow(task, &mut rows.versions.borrow_mut());
         if ended["category"] == "done" && ended["changed"] == json!(false) {
@@ -344,7 +350,13 @@ impl Engine {
         let project = self
             .row("projects", task["project_id"].as_i64().unwrap_or(0))
             .unwrap_or(Value::Null);
+        // Said wherever a task is: that only the quick check has looked at it.
+        let quick = match self.quick_standing(task["id"].as_i64().unwrap_or(0)) {
+            Value::Null => Value::Null,
+            q => json!({"state": q["state"], "current": q["current"], "words": q["words"]}),
+        };
         json!({
+            "quick_check": quick,
             "id": task["id"], "title": task["title"], "project": project["name"], "project_id": task["project_id"],
             "state": task["state"], "standing": standing, "needs_you": next["who"] == "you", "move": next,
             "runs_as": task["runs_as"], "runs_as_name": task["runs_as_name"], "agent": actions::own_agent_of(&task)["agent_name"],
@@ -392,6 +404,19 @@ impl Engine {
             (out.as_object_mut(), self.in_short(task, standing, own))
         {
             out.extend(short);
+        }
+        // Never in `check`, which says whether the project's check passed.
+        let quick = self.quick_standing(id);
+        if !quick.is_null() {
+            let output = if quick["state"] == "nothing" {
+                String::new()
+            } else {
+                check::tail(quick["output"].as_str().unwrap_or(""), CHECK_END)
+            };
+            out["quick_check"] = json!({
+                "state": quick["state"], "current": quick["current"], "words": quick["words"], "command": quick["command"],
+                "exit_code": quick["exit_code"], "why": quick["why"], "output": output,
+            });
         }
         Ok(out)
     }

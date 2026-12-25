@@ -6,6 +6,7 @@ import { useState } from "react";
 import { ListChecks, LoaderCircle } from "lucide-react";
 import { act, api } from "../lib/api";
 import { loadState } from "../lib/appState";
+import { useKeptWords } from "../lib/keyNotice";
 import { OWN_COMMAND, ownWordsOf, ownWordsUsed, ownWordsWaits, type OwnRow } from "../lib/ownWords";
 import { place } from "../lib/route";
 import { finishLabel, goesOnline } from "../lib/words";
@@ -44,6 +45,7 @@ function Row({ r }: { r: OwnRow }) {
  *  phone the page's button for it is far from this card. */
 export function OwnWordsCard({ project, task, asks, onFinish }: { project: any; task: any; asks: number; onFinish?: () => void }) {
   const [busy, setBusy] = useState(false);
+  const kept = useKeptWords();
   const own = ownWordsOf(project);
   const shown = own?.task === task.id ? own?.shown : null;
   const waits = ownWordsWaits(own, task, asks);
@@ -65,9 +67,10 @@ export function OwnWordsCard({ project, task, asks, onFinish }: { project: any; 
   const yes = () => run(() => api("POST", `/api/projects/${project.id}/own-words/yes`, { tree: shown.tree }),
     task.state === "merged" ? "In use from now on." : `Your yes is kept. Now press ${last}.`);
   const written = shown.state !== "not_ready" || !!shown.tree;
-  const mend = () => run(() => api("POST", `/api/tasks/${task.id}/prompt`, { text: written
+  const mend = () => run(() => kept(written
     ? shown.ask || `Workroom tried the quick check, and it is not ready: ${shown.why}\n\nMend this. Run no command: Workroom tries it again when your turn is over.`
-    : "The quick check is not written yet. Write it now, as I asked at the start of this task." }), written ? "The agent mends it." : "The agent goes on.");
+    : "The quick check is not written yet. Write it now, as I asked at the start of this task.",
+  (text) => api("POST", `/api/tasks/${task.id}/prompt`, { text })), written ? "The agent mends it." : "The agent goes on.");
   const other = project.quick_check && project.quick_check !== OWN_COMMAND;
   const ready = shown.state === "ready";
   const rows = <ul className="m-0 flex list-none flex-col gap-4 p-0 text-sm leading-5 text-muted-foreground">{shown.rows.map((r) => <Row key={r.sentence} r={r} />)}</ul>;

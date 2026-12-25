@@ -457,7 +457,7 @@ impl Engine {
             "person",
             "room.say",
             &format!("room/{id}"),
-            json!({"text": clip(&text, 4000), "to": to, "attachments": extra.shown()}),
+            json!({"text": clip_clean(&text, 4000), "to": to, "attachments": extra.shown()}),
         )
         .map_err(|e| {
             no(

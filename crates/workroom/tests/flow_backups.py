@@ -16,7 +16,7 @@ def backups(base, others):
         mine = f'# mine\n[https]\ncert = "{cfg_dir}/own/cert.crt"\nkey = "{cfg_dir}/own/plain"\n'
         cfg.write_text(mine)
         secret = "never-in-a-backup-7c1e"
-        for name in ("https/authority.key", "https/server.key", "page-account", "page-password", "page-sessions", "own/plain"):
+        for name in ("https/authority.key", "https/server.key", "page-account", "page-backup-code", "page-password", "page-sessions", "own/plain"):
             (cfg_dir / name).parent.mkdir(exist_ok=True)
             (cfg_dir / name).write_text(secret)
         (cfg_dir / "own" / "cert.crt").write_text("public")
@@ -50,7 +50,7 @@ def backups(base, others):
         holding = [str(p) for p in folder.rglob("*") if p.is_file() and secret.encode() in p.read_bytes()]
         check(copied == ["config.toml", "own/cert.crt"] and holding == [],
               "the page's password and sign-ins, the https keys and the key a setting names are not in the backup", f"{copied} {holding}")
-        check(first.get("never_in_a_backup") == [f"settings/{n}" for n in ("https", "own/plain", "page-account", "page-password", "page-sessions")],
+        check(first.get("never_in_a_backup") == [f"settings/{n}" for n in ("https", "own/plain", "page-account", "page-backup-code", "page-password", "page-sessions")],
               "the record names them apart from what was left out for a fault", str(first.get("never_in_a_backup")))
         readme = (folder / "README.txt").read_text()
         check(all(w in readme for w in ("workroom password set", "https certificates", "must trust the new", "https.key")),

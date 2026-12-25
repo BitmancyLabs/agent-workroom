@@ -449,7 +449,7 @@ impl Engine {
             "person",
             "prompt.queue",
             &subject(task_id),
-            json!({"queued": id, "text": clip(text, 2000), "attachments": extra.shown()}),
+            json!({"queued": id, "text": clip_clean(text, 2000), "attachments": extra.shown()}),
         );
         self.emit(
             task_id,

@@ -62,6 +62,11 @@ try {
   ok(both.length === 2 && /Chrome on Linux This browser Signed in today, last used today Sign out/.test(both[0]) && /^Safari on iPhone Signed in today/.test(both[1]) && !/This browser/.test(both[1]),
     "both sign-ins are there, in plain words, and this browser is marked", both.join(" | "));
   ok(!/\b(session|token|revoke)/i.test(await b.text("#settings-body")), "no word of a program's insides", await b.text("#settings-body"));
+  await b.type("#settings-find", (await b.text("#sign-out-others")).toLowerCase());
+  ok(await b.until("/^1 found/.test(document.querySelector('#settings-find-found').textContent.trim())", "the count", 5000).then(() => b.visible("#sign-out-others"), () => false),
+    "the search finds this part by the words on its button", await b.text("#settings-find-found"));
+  await b.type("#settings-find", "");
+  await count(b, 2);
   await b.click("[data-sign-in]:nth-of-type(2) button");
   await covered(second, "ended from the first browser, the second one's open page asks for the password");
   await count(b, 1);
@@ -123,7 +128,9 @@ try {
   ok(/not the same/.test(await wrongAt(b, "twice")), "and two that differ");
   await typeAll(b, last, next);
   await b.click("#password-save");
-  ok(/not the page password/.test(await wrongAt(b, "now")) && await b.evaluate("document.activeElement.id") === "password-now", "a wrong password of now is said at its field, which has the focus");
+  // The words are drawn first, and the focus follows in the next frame.
+  const atNow = () => b.until("document.activeElement?.id === 'password-now'", "the focus at the field", 5000).then(() => true, () => false);
+  ok(/not the page password/.test(await wrongAt(b, "now")) && await atNow(), "a wrong password of now is said at its field, which has the focus");
   ok(!(await second.visible("#signed-out")) && !(await b.visible("#signed-out")), "and nobody is signed out");
 
   const cookie = async () => (await b.send("Network.getCookies", { urls: [lan] })).cookies.find((c) => c.name === "workroom_session").value;

@@ -108,6 +108,40 @@ impl Engine {
         Ok(())
     }
 
+    /// Why the work of `row` does not fit what is in the project now, as going in would be refused for it; none where it
+    /// fits, or where that cannot be told: then its turn tells.
+    pub(super) fn finish_does_not_fit(&self, row: &Value, project: &Value) -> Option<Refusal> {
+        // The person chose between two versions already.
+        if !text(row, "choices").is_empty() {
+            return None;
+        }
+        let (task_id, seen) = (int(row, "task_id"), text(row, "seen"));
+        let files = self.beside_newest(task_id).ok()?.clashes.files;
+        if files.is_empty() {
+            return None;
+        }
+        let task = self.row("tasks", task_id).ok()?;
+        let (folder, base) = (Path::new(project.folder()), project.base_branch());
+        if !kept::is_kept(project) {
+            let who = self.who_changed_at_finish(&task, project, seen, &files);
+            return Some(tasks::combine_first(base, &files, false, &who));
+        }
+        // What the person changed there since is one of the two versions.
+        self.save_kept(project, "finished work was looked at")
+            .ok()?;
+        let tip = worktree::head_of(folder, base).ok()?;
+        let at = |commit: &str, file: &str| worktree::version_at(folder, commit, file);
+        let clashes = files.iter().map(|file| worktree::Clash {
+            file: file.clone(),
+            start: at(text(&task, "base_sha"), file),
+            here: at(&tip, file),
+            incoming: at(seen, file),
+            marks: false,
+        });
+        let why = worktree::KeepRefused::BothChanged(clashes.collect());
+        Some(self.keep_refused(why, &task, project, seen))
+    }
+
     /// The work of `row`, whose turn it was, clashes, for the reason `why`: its agent is asked to combine it. False: it
     /// was asked often enough, and the task leaves. `kind` is what it leaves as where its agent cannot be asked.
     pub(super) fn finish_combines(
@@ -277,7 +311,7 @@ impl Engine {
                     && int(t, "told") == 0
                     && (n == 0
                         || asked.starts_with(COMBINE_OPENING)
-                        || asked.starts_with(check_fix::FIX_OPENING))
+                        || check_fix::sent_a_check(asked))
             })
             && after.iter().all(|(commit, joined)| {
                 !joined && turns.iter().any(|t| text(t, "commit_sha") == commit)
@@ -337,6 +371,10 @@ impl Engine {
         let checked = last["head"] == head;
         if !checked && lock(&self.checking).contains_key(&task_id) {
             return; // its check is about to begin
+        }
+        // Its agent may get what the quick check finds in it (`quick_after.rs`).
+        if self.quick_after_runs(task_id) {
+            return;
         }
         let alone = self.combined_goes_in(task_id, project)
             && self.only_combined(row, &own)
@@ -465,6 +503,12 @@ impl Engine {
         let at = match self.finish_busy(task_id) {
             None if lock(&self.checking).contains_key(&task_id) => {
                 format!("combined with {}, waits for its check", newer(project))
+            }
+            None if self.quick_after_runs(task_id) => {
+                format!(
+                    "combined with {}, waits for its quick check",
+                    newer(project)
+                )
             }
             _ if self.in_line(task_id) => {
                 format!(

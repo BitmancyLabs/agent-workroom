@@ -91,6 +91,21 @@ try {
   const sent = (await get(`/api/tasks/${fair}`)).events.filter((e) => e.kind === "prompt").map((e) => e.data.text);
   ok(await inBox() === "" && sent.filter((t) => t === "say Book the hall for May, or June").length === 1, "a reply that was sent went once, and does not come back into the box", `${await inBox()} | ${JSON.stringify(sent)}`);
 
+  // Written while the message before it is still on its way: that one goes, and this one stays through a load of the page.
+  await b.write(ED, "say Ask the band");
+  await b.send("Fetch.enable", { patterns: [{ urlPattern: `*/api/tasks/${fair}/prompt`, requestStage: "Request" }] });
+  const leaves = b.next("Fetch.requestPaused");
+  await b.click("#followup-send");
+  const { requestId: slow } = await leaves;
+  await b.settle();
+  const held = await b.evaluate(`sessionStorage.getItem("workroom.draft.${fair}")`);
+  await b.write(ED, "say And the baker");
+  await b.send("Fetch.continueRequest", { requestId: slow });
+  await b.send("Fetch.disable");
+  await waitFor(async () => (await get(`/api/tasks/${fair}`)).events.some((e) => e.kind === "prompt" && e.data.text === "say Ask the band"), "the message to go");
+  await b.settle(); await b.reload(); await b.wait(ED, 20000);
+  ok(held === "say Ask the band" && await boxWith("baker") === "say And the baker", "a message on its way is kept until it went, and what was written meanwhile stays", `${held} | ${await inBox()}`);
+
   // Refused while another page is open, or once the task was opened again: words and file wait in its task's box.
   await page(`task-${thanks}`);
   for (const again of [false, true]) {

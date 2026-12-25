@@ -703,7 +703,7 @@ impl Engine {
                 "person",
                 "prompt.queue",
                 &subject(w.task_id),
-                json!({"queued": queued, "text": clip(w.prompt, 2000), "attachments": w.extra.shown()}),
+                json!({"queued": queued, "text": clip_clean(w.prompt, 2000), "attachments": w.extra.shown()}),
             );
         }
         if message {
@@ -1659,7 +1659,10 @@ mod tests {
         let prompt = |by: &str, text: &str| {
             e.emit(t, s, "prompt", json!({"by": by, "text": text}));
         };
-        let fix = |round| check_fix::fix_prompt("make test", "it ended with 1", "", round, 2);
+        let why = ("it ended with 1", false);
+        let fix = |round| check_fix::fix_prompt("make test", why, "", round, 2);
+        let used = || e.fix_rounds_used(t, check_fix::Which::Full);
+        let quick = || e.fix_rounds_used(t, check_fix::Which::Quick);
         prompt("person", "do this");
         // It waited in line, and was taken out of it: only this is left of it.
         e.emit(
@@ -1668,16 +1671,29 @@ mod tests {
             "note",
             json!({"text": "Workroom sends it", "check_fix": 1, "of": 2}),
         );
-        assert_eq!(e.fix_rounds_used(t), 0);
+        assert_eq!(used(), 0);
         prompt("workroom", &fix(1));
         prompt("workroom", "Combine these files.");
-        assert_eq!(e.fix_rounds_used(t), 1);
+        assert_eq!(used(), 1);
         // Started again after a lost sign-in: the same round.
         prompt("workroom", &fix(1));
         prompt("workroom", &fix(2));
-        assert_eq!(e.fix_rounds_used(t), 2);
+        assert_eq!(used(), 2);
         prompt("person", "go on");
-        assert_eq!(e.fix_rounds_used(t), 0);
+        assert_eq!(used(), 0);
+        // What a quick check found and a check of all the work are counted each alone.
+        prompt(
+            "workroom",
+            &check_fix::quick_prompt("sh words.sh", "it ended with 1", "", 1, 2),
+        );
+        assert_eq!((quick(), used()), (1, 0));
+        for round in [1, 2] {
+            prompt(
+                "workroom",
+                &check_fix::fix_prompt("make test", ("it ended with 1", true), "", round, 2),
+            );
+        }
+        assert_eq!((quick(), used()), (1, 2));
     }
 
     #[test]

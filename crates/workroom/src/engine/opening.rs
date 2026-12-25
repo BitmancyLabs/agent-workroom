@@ -91,6 +91,7 @@ impl Engine {
             consent_word: Mutex::new(None),
             checking: Mutex::new(HashMap::new()),
             check_stops: Mutex::default(),
+            quick_after: Mutex::default(),
             own_words_trials: Mutex::new(Vec::new()),
             check_line: check_line::Lines::default(),
             memory_watch: Arc::default(),
@@ -153,6 +154,7 @@ impl Engine {
         )?;
         engine.database_steps_to_record();
         let cut_checks = engine.forget_running_checks();
+        engine.forget_running_quick_checks();
         // Before anything runs: a run of an agent's that the last stop ended is closed in its conversation.
         engine.close_open_runs();
         // And before anything asks for a place: those the restart wrote down stand in the line again.
@@ -182,6 +184,7 @@ impl Engine {
             .into_iter()
             .partition(|(task_id, _)| engine.bringing_back(*task_id));
         engine.checks_after_restart(others);
+        engine.quick_checks_after_restart(&|task_id| !engine.bringing_back(task_id));
         engine.check_waits_again(None);
         engine.bring_back(cut_turns, theirs);
         // What Accounts shows is asked once now, so the first visit to it does not wait on the programs (`said.rs`).

@@ -209,6 +209,15 @@ export function failWords(turn: any) {
 }
 
 export const CHECK_WORDS: Record<string, [string, string]> = { running: ["check running", "info"], passed: ["check passed", "ok"], failed: ["check failed", "bad"], unsure: ["check not sure", "warn"], error: ["check could not run", "warn"], stopped: ["check stopped", ""] };
+// What the quick check after a turn said, in a list: words that are never a check's, and no colour of one that passed.
+export const QUICK_WORDS: Record<string, [string, string]> = { running: ["quick check running", "info"], waiting: ["quick check waits", ""], nothing: ["quick check found nothing", ""], found: ["quick check found something", "warn"], unsure: ["quick check not sure", "warn"], error: ["quick check could not run", "warn"] };
+/** When a project's check runs by itself, as it does (the server's `check_when`). One at Finish whose quick check is gone stays at Finish. */
+export type CheckWhen = "turn" | "finish" | "asked";
+export const checkWhen = (p: any): CheckWhen => (p?.check_when === "asked" ? "asked" : p?.check_when === "finish" && p.check_command ? "finish" : "turn");
+/** What looks at the work after a turn in a project whose check waits for Finish. */
+export const afterTurns = (quick: unknown) => (quick ? "the quick check after each turn" : "and with no quick check nothing after a turn");
+/** The button that finishes a project's work, by its name: the one of a folder whose history Workroom keeps, or Finish. */
+export const finishButton = (p: any) => (p?.history ? "Keep the work" : "Finish");
 // The words an "always allow" was given for, from an answer's detail: none when it was for everything the tool does,
 // one, or one for each command of a line (`prefixes`).
 export const allowedWords = (d: { prefix?: string; prefixes?: string[] }): string[] => (d.prefixes?.length ? d.prefixes : d.prefix ? [d.prefix] : []);

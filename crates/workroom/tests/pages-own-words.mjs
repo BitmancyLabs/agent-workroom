@@ -39,6 +39,15 @@ try {
   await b.click("#ps-own-words-make");
   await b.wait("#ps-own-words [role=alert]", 5000);
   ok(!(await project()).own_words, "with nothing written it says so and makes nothing");
+  // The sentences go to an agent: a key in one is noticed. It is put together here, so that no scan stops on it.
+  const KEY = "npm" + "_" + "q7Zk2Xw9Lm4Rt8Vb3Np6".repeat(2);
+  await b.type("#ps-own-words-text", `No page says ${KEY}\nIt sounds friendly`);
+  await b.click("#ps-own-words-make"); await b.wait("#key-notice[open]", 10000);
+  await w.shot("own-words-key.png");
+  await b.click("#key-notice button[value=out]"); await b.gone("#key-notice", 5000);
+  await b.until("!!document.querySelector('#ps-own-words [role=alert]')", "that nothing was sent", 5000);
+  const rest = await b.evaluate("document.querySelector('#ps-own-words-text').value");
+  ok(rest === "No page says \nIt sounds friendly" && !(await project()).own_words, "a key in a sentence is noticed; taken out, the rest stays in the form and nothing is made", rest);
   await b.type("#ps-own-words-text", "The word cheap is never used\nIt sounds friendly\nOutside links still work");
   await b.evaluate("document.querySelector('#ps-own-words').scrollIntoView({ block: 'center' })");
   await w.shot("own-words-settings.png");
@@ -60,6 +69,24 @@ try {
   ok(/The agent stopped and has not written it yet/.test(said) && !/is making it/.test(said), "and the settings do not say that an agent is making it", said);
   await b.goto(`${w.url}#task-${id}`);
   await b.wait(`#t-key[data-id="${id}"]`, 20000);
+
+  // The button's words stand in no box, and may hold a key the check met in a file. The server's notice is played here:
+  // what is taken out of them stays out at the next press.
+  await b.wait("#own-words-mend", 10000);
+  await b.evaluate(`window.fetched = window.fetch; window.asked = [];
+    window.fetch = (at, how) => {
+      if (how?.method !== "POST" || !/\\/prompt$/.test(at)) return window.fetched(at, how);
+      window.asked.push(JSON.parse(how.body).text);
+      const said = window.asked.length === 1 ? { error: "This looks like a key.", api: { key: { found: [{ key: "Write it now", file: null }], accounts: false } } } : { error: "not now" };
+      return Promise.resolve(new Response(JSON.stringify(said), { status: 409 }));
+    }; 0`);
+  await b.click("#own-words-mend"); await b.wait("#key-notice[open]", 10000);
+  await b.click("#key-notice button[value=out]"); await b.gone("#key-notice", 5000);
+  await b.click("#own-words-mend");
+  await b.until("window.asked.length === 2 && !document.querySelector('#own-words-mend').disabled", "the next press", 10000);
+  const asked = await b.evaluate("window.asked");
+  ok(/Write it now/.test(asked[0]) && asked[1] === asked[0].replace("Write it now", ""), "what was taken out of the button's words stays out at the next press", JSON.stringify(asked));
+  await b.evaluate("window.fetch = window.fetched; 0");
 
   await write(id, "cheep");
   await b.until("/could not be made to work/.test(document.querySelector('#own-words')?.textContent ?? '')", "the trial of it, and three rounds of mending", 60000);

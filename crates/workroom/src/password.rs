@@ -3,7 +3,7 @@
 //!
 //! It is chosen either here, or in the browser: a start on another address with no password set prints a one-time
 //! setup link, and the browser that opens it chooses the password (`api::Gate`). The page changes it too, for who knows
-//! the one of now.
+//! the one of now or has its backup code. That code is made on the page alone; one there was ends with the password here.
 //!
 //! What a password is and how it is stored is `crates/signin`'s (`signin::password`), read here and by the rest of the
 //! program as `crate::password`.
@@ -14,6 +14,7 @@ use std::io::{BufRead, IsTerminal, Write};
 use std::process::ExitCode;
 
 pub use basics::random::random;
+use signin::backup_code;
 pub use signin::password::*;
 
 use crate::settings::{self, Settings};
@@ -58,13 +59,20 @@ fn set(settings: &Settings) -> Result<String, String> {
         return Err("the two passwords differ; nothing was saved".into());
     }
     let alone = alone(settings.path.as_deref());
+    let had_code = backup_code::made(settings.path.as_deref()).is_some();
     choose(settings.path.as_deref(), &first)?;
     forget_sessions(settings.path.as_deref());
+    backup_code::forget(settings.path.as_deref());
     drop(alone);
-    let saved = format!(
+    let mut saved = format!(
         "page password saved in {}. Every browser that was signed in must sign in again.",
         path.display()
     );
+    if had_code {
+        saved.push_str(
+            "\nThe backup code there was no longer holds: make a new one on the page, in Settings, Signing in.",
+        );
+    }
     // The password is right now; whose it is may not be, and then it opens nothing.
     if let Err(why) = whose_is_known(settings) {
         return Ok(format!("{saved}\nBut {why}."));
@@ -112,7 +120,16 @@ fn status(settings: &Settings) -> Result<String, String> {
     whose_is_known(settings)?;
     let set = stored(settings.path.as_deref())?.is_some();
     Ok(match file_for(settings.path.as_deref()) {
-        Some(at) if set => format!("a page password is set ({})", at.display()),
+        Some(at) if set => {
+            let code = match backup_code::made(settings.path.as_deref()) {
+                Some(at) => format!(
+                    "there is a backup code for it, made {}",
+                    crate::cron::utc_text(at)
+                ),
+                None => "there is no backup code for it".into(),
+            };
+            format!("a page password is set ({})\n{code}", at.display())
+        }
         _ => "no page password is set: the page answers only this machine's own user".into(),
     })
 }
@@ -129,6 +146,7 @@ fn clear(settings: &Settings) -> Result<String, String> {
         Err(e) => return Err(format!("cannot remove {}: {e}", path.display())),
     }
     forget_sessions(settings.path.as_deref());
+    backup_code::forget(settings.path.as_deref());
     drop(alone);
     let mut out = "page password removed. Every browser that was signed in is signed out, and the page answers only \
                    this machine's own user."

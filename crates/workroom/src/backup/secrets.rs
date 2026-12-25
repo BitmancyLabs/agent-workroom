@@ -1,5 +1,6 @@
 //! What of the settings folder is never in a backup, because whoever holds it could be the page or sign in as the
-//! person: the local authority's folder (`https/`), the page's password, whose it is and its kept sign-ins, and what the settings
+//! person: the local authority's folder (`https/`), all that the sign-in keeps (`signin::FILES`: the page's password, whose it
+//! is, its kept sign-ins and its backup code), and what the settings
 //! point to (the key of a certificate of the person's own, the agents' sign-in files and the accounts' login
 //! folders), wherever in the folder they are. Beside these known places, a file that is a private key or a sign-in by
 //! its name or by what it holds is one too: an old key kept beside the new one, a half-written file a stop left.
@@ -20,15 +21,9 @@ pub struct Secrets {
 
 /// The names beside the settings file that are never in a backup.
 pub fn beside(file: &Path) -> Vec<PathBuf> {
-    [
-        crate::https::folder_for(Some(file)),
-        crate::password::file_for(Some(file)),
-        crate::password::sessions_file_for(Some(file)),
-        signin::account::file_for(Some(file)),
-    ]
-    .into_iter()
-    .flatten()
-    .collect()
+    let of_the_sign_in = signin::FILES.iter().map(|name| file.with_file_name(name));
+    let https = crate::https::folder_for(Some(file));
+    https.into_iter().chain(of_the_sign_in).collect()
 }
 
 /// A path as the settings say it, `~/` being the person's home folder.
@@ -156,13 +151,8 @@ fn secret_name(name: &str) -> bool {
     let plain = name.trim_start_matches('.');
     crate::folders::secret_name(name)
         || crate::folders::secret_name(plain)
-        || [
-            "page-password",
-            "page-account",
-            "page-sessions",
-            "auth.json",
-        ]
-        .contains(&plain)
+        || signin::FILES.contains(&plain)
+        || plain == "auth.json"
 }
 
 fn half_written(name: &str) -> Option<&str> {

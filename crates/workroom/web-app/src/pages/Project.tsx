@@ -15,7 +15,7 @@ import { EmptyState } from "@/components/workbench/empty-state";
 import { logAction } from "@/components/workbench/log";
 import { Pill, type Tone } from "@/components/app/pill";
 import { cn } from "@/lib/utils";
-import { act, api } from "../lib/api";
+import { act, api, takenOut } from "../lib/api";
 import { isArchived } from "../lib/archive";
 import { loadState, useAppState } from "../lib/appState";
 import { isChatProject } from "../lib/chats";
@@ -24,7 +24,7 @@ import { place, useNav, useRoute } from "../lib/route";
 import { useLiveReread } from "../lib/soon";
 import { startMade } from "../lib/startTask";
 import { ago } from "../lib/time";
-import { finishPlace, isClosed, isResting, notStarted, restWhy, restWords, STATE_WORDS, stageOf, type TaskState } from "../lib/words";
+import { checkWhen, finishButton, finishPlace, isClosed, isResting, notStarted, restWhy, restWords, STATE_WORDS, stageOf, type TaskState } from "../lib/words";
 import { isYours } from "../lib/move";
 import { MoveLine } from "../task/MoveLine";
 import { newTask } from "../lib/newTask";
@@ -158,13 +158,13 @@ function SayBox({ p, st, lead }: { p: any; st: any; lead: Task | null }) {
     try {
       if (toLead) {
         logAction("project.tell", { id: p.id });
-        if (!(await act(() => api("POST", `/api/tasks/${lead.id}/prompt`, { text: t }), null))) return;
+        if (!(await act(() => api("POST", `/api/tasks/${lead.id}/prompt`, { text: t }), null))) return setText(takenOut());
         setText("");
         go(`task-${lead.id}`);
       } else {
         logAction("project.start", { id: p.id });
         const made: any = await act(() => api("POST", "/api/tasks", taskBody(st, String(p.id), { prompt: t, kind: "", model: "", mode: "" })), null);
-        if (!made) return;
+        if (!made) return setText(takenOut());
         setText("");
         await startMade(made.id);
         await loadState().catch(() => {});
@@ -414,6 +414,7 @@ export default function ProjectPage() {
             <Side id="pp-check" icon={CircleCheck} title="Check after each turn" edit={() => void openProjectSettings(p.id, "check")} editWords={p.check_command ? "Change" : "Add one"}>
               {p.check_command ? <>
                 <code className="truncate font-mono text-xs" title={p.check_command}>{p.check_command}</code>
+                {checkWhen(p) === "finish" ? <p id="pp-check-when" className="text-xs text-muted-foreground">{`Runs when you press ${finishButton(p)}. ${p.quick_check ? "After each turn the quick check runs." : "There is no quick check, so nothing runs after a turn."}`}</p> : null}
                 <p id="pp-check-fix" className="text-xs text-muted-foreground">{fixLine(p.check_fix)}</p>
               </> : <p className="text-xs text-muted-foreground">None, which is fine. If you like, add a command Workroom runs on the work after each turn, such as a project's tests.</p>}
               {p.quick_check === OWN_COMMAND ? <p id="pp-quick-check" className="text-xs text-muted-foreground">Quick check while it works: made from your own sentences</p>

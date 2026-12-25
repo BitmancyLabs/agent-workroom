@@ -73,6 +73,13 @@ export function wireOf(p: Picked): Record<string, unknown> {
   return p.text != null ? { name: p.name, text: p.text } : { name: p.name, type: p.type, data: p.data };
 }
 
+// The attachment with what `out` takes out of its words (lib/keyNotice.ts). Only what goes with the message changes, not
+// the person's file. A picture, and a past task's summary, which the server writes, stay as they are.
+export function mended(p: Picked, out: (words: string) => string): Picked {
+  if (p.url || p.task != null) return p;
+  return p.text != null ? { ...p, text: out(p.text) } : { ...p, data: btoa(out(atob(p.data ?? ""))) };
+}
+
 // The files a paste or a drop holds; none when it holds words alone.
 export function filesIn(dt: DataTransfer | null | undefined): File[] {
   if (!dt) return [];

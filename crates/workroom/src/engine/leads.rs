@@ -681,6 +681,10 @@ impl Engine {
                 if !check.is_empty() {
                     line.push_str(&format!("; {check}"));
                 }
+                // Only the quick check looked at the work: said as that, never as its check.
+                if let Some(quick) = self.quick_standing(id)["words"].as_str() {
+                    line.push_str(&format!("; {quick}"));
+                }
             }
             line.push_str(if t["source"].as_str() == Some(source.as_str()) {
                 "; made by you"
@@ -781,7 +785,9 @@ impl Engine {
                      (SELECT COUNT(*) FROM permissions p WHERE p.task_id = t.id AND p.state = 'pending') AS asks, \
                      (SELECT MAX(u.id) || ':' || u.state FROM turns u JOIN sessions s ON s.id = u.session_id WHERE s.task_id = t.id) AS turn, \
                      (SELECT c.id FROM checks c WHERE c.id = (SELECT MAX(id) FROM checks WHERE task_id = t.id) \
-                      AND c.state IN ('failed', 'error', 'unsure')) AS bad_check \
+                      AND c.state IN ('failed', 'error', 'unsure')) AS bad_check, \
+                     (SELECT q.id FROM quick_checks q WHERE q.id = (SELECT MAX(id) FROM quick_checks WHERE task_id = t.id) \
+                      AND q.state IN ('found', 'error', 'unsure')) AS bad_quick \
                      FROM seen_tasks t WHERE t.project_id = ?1 AND t.state != 'discarded' ORDER BY t.id",
                     params![project_id],
                 )
@@ -791,8 +797,18 @@ impl Engine {
             .iter()
             .map(|r| {
                 format!(
-                    "{}|{}|{}|{}|{}|{}|{}",
-                    r["id"], r["state"], r["step"], r["flow"], r["asks"], r["turn"], r["bad_check"]
+                    "{}|{}|{}|{}|{}|{}|{}{}",
+                    r["id"],
+                    r["state"],
+                    r["step"],
+                    r["flow"],
+                    r["asks"],
+                    r["turn"],
+                    r["bad_check"],
+                    // Nothing where there is none: a digest kept before this was read stays the same.
+                    r["bad_quick"]
+                        .as_i64()
+                        .map_or(String::new(), |q| format!("|quick {q}"))
                 )
             })
             .collect();
