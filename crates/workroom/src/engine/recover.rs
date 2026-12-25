@@ -391,6 +391,7 @@ impl Engine {
         self.flow_recover_waiting(Some(task_id));
         self.checks_after_restart(job.check_by.into_iter().map(|by| (task_id, by)).collect());
         self.quick_checks_after_restart(&|t| t == task_id);
+        self.finish_failures_again(Some(task_id));
         self.check_waits_again(Some(task_id));
         self.own_words_after_cut(task_id);
         for t in job.turns.iter().filter(over) {

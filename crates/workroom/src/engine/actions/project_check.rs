@@ -411,8 +411,21 @@ impl Engine {
         if failed().is_none() {
             return;
         }
+        let leads = self
+            .row("tasks", task_id)
+            .ok()
+            .and_then(|task| self.at_step(&task, "enter").ok().flatten())
+            .map(|at| at.name_of(at.step["outcomes"][COMMAND_FAILED].as_str().unwrap_or("")))
+            .unwrap_or_default();
         let Some(claim) = self.flow_claim_wait(task_id) else {
-            let text = "The project's check failed at Finish while the workflow was still acting on the item, so the workflow did not follow that.";
+            // By a move with a note: a message to the step the item is in would have the work mended past the workflow.
+            let text = format!(
+                "The project's check failed at Finish, so the work did not go in. The item was not moved for this, \
+                 because its workflow was busy with it at that moment. To go on, move it to the step “{leads}”: open its \
+                 card on the Board, choose that step under Move it, and write in the note there that the project's \
+                 check failed, for the agent of that step. If the item is left as it is, Workroom follows the failure \
+                 by itself the next time it starts."
+            );
             self.emit(task_id, 0, "note", json!({"text": text, "warn": true}));
             return;
         };
@@ -428,16 +441,89 @@ impl Engine {
             check_fix::DID_NOT_PASS
         };
         self.finish_leaves(&row, why, "check");
-        // The workflow sees to it, so it does not stand as sent back to the person any more.
-        self.finish_closed(task_id);
         let before = check["id"].as_i64().unwrap_or(0) - 1;
         self.flow_put(task_id, |f| {
             f["running"] = json!({"action": "run_check", "step": task_step, "trigger": "enter", "since": now(),
                 "from": before, "after": before, "by": BY_FINISH});
         });
+        // The workflow sees to it, so it does not stand as sent back to the person any more. Only now: where Workroom
+        // ends before the wait is kept, the next start finds the failure by this row (`finish_failures_again`).
+        self.finish_closed(task_id);
         self.flow_state(task_id);
         // The end of the hold on the item looks at that wait.
         people::by(people::of(&row), || self.flow_done(claim));
+    }
+
+    /// At a start, before the waits for a check are looked at: a check that failed at Finish, and that the last Workroom
+    /// ended before it followed or sent, is followed or sent now, as at the check's end. One already seen to is left.
+    /// With `only`, that item's alone, once its cut turn's work is back.
+    pub(in crate::engine) fn finish_failures_again(&self, only: Option<i64>) {
+        let Some(me) = self.me() else {
+            return;
+        };
+        let failed = self
+            .db(|c| {
+                db::rows(
+                    c,
+                    "SELECT * FROM checks WHERE state = 'failed' \
+                     AND id IN (SELECT MAX(id) FROM checks WHERE task_id IN (SELECT task_id FROM finish_line) GROUP BY task_id)",
+                    [],
+                )
+            })
+            .unwrap_or_default();
+        for check in failed {
+            let id = check["task_id"].as_i64().unwrap_or(0);
+            if only.map_or_else(|| self.bringing_back(id), |t| t != id) {
+                continue;
+            }
+            if self.waited(id)["by"] == BY_FINISH {
+                // Cut between the two steps above: the wait is kept, and only the row is still to go.
+                self.finish_closed(id);
+            }
+            let cid = check["id"].as_i64().unwrap_or(0);
+            if self.waits_for_check(id)
+                || !self.failed_at_finish(id, cid, check["head"].as_str().unwrap_or(""))
+                || self.failure_was_seen_to(id, cid)
+            {
+                continue;
+            }
+            let me = me.clone();
+            let _ = std::thread::Builder::new()
+                .name(format!("flow-{id}"))
+                .spawn(move || {
+                    let text = |k: &str| check[k].as_str().unwrap_or("");
+                    if me.failure_at_finish_leads(id, cid, text("head")) {
+                        return me.check_failed_at_finish(id);
+                    }
+                    people::by(people::of(&check), || {
+                        me.after_failed_check(
+                            (id, check_fix::Which::Full),
+                            (text("by"), text("head")),
+                            (text("state"), text("why")),
+                            text("command"),
+                            text("output"),
+                        )
+                    });
+                });
+        }
+    }
+
+    /// Whether the conversation says that something came of the failed check since it ended: a message went to the agent,
+    /// Workroom said why it sent none, or the item was moved. Not read counts as yes: nothing is done twice.
+    fn failure_was_seen_to(&self, task_id: i64, check: i64) -> bool {
+        self.db(|c| {
+            db::one(
+                c,
+                "SELECT 1 AS n FROM events WHERE task_id = ?1 AND json_valid(data) \
+                 AND id > COALESCE((SELECT MAX(id) FROM events WHERE task_id = ?1 AND kind = 'check' \
+                   AND json_valid(data) AND json_extract(data, '$.check') = ?2), 0) \
+                 AND (kind = 'prompt' OR (kind = 'note' AND COALESCE(json_extract(data, '$.check_fix'), \
+                   json_extract(data, '$.check_held'), json_extract(data, '$.check_fix_done'), \
+                   json_extract(data, '$.check_not_sent'), json_extract(data, '$.moved')) IS NOT NULL)) LIMIT 1",
+                params![task_id, check],
+            )
+        })
+        .map_or(true, |seen| seen.is_some())
     }
 
     /// The check has said `word`: the wait is over, and the item goes where its step says that leads. The caller holds

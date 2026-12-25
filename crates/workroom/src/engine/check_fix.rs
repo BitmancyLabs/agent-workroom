@@ -1774,20 +1774,18 @@ impl Engine {
                 );
             }
             Err(e) => {
-                self.tell_failed(
+                // Marked, so that the next start does not try it again (`finish_failures_again`).
+                let (what, mark) = if quick {
+                    ("What the quick check found", "quick_not_sent")
+                } else {
+                    ("The failed check", "check_not_sent")
+                };
+                let text = format!("{what} could not be sent to the agent: {}", e.text);
+                self.emit(
                     task_id,
                     0,
-                    &if quick {
-                        format!(
-                            "What the quick check found could not be sent to the agent: {}",
-                            e.text
-                        )
-                    } else {
-                        format!(
-                            "The failed check could not be sent to the agent: {}",
-                            e.text
-                        )
-                    },
+                    "note",
+                    json!({"text": text, "error": true, mark: true}),
                 );
                 lead_hears(&format!(
                     "{how}: {}. It could not be sent to its agent: {}",
@@ -1865,17 +1863,21 @@ impl Engine {
             && !self.check_is_beside(task_id)
             && matches!(self.running_session(task_id), Ok(None))
             && worktree::head(Path::new(text("worktree"))).is_ok_and(|now| now == head)
-            && self
-                .db(|c| {
-                    db::one(
-                        c,
-                        "SELECT 1 AS n FROM finish_line WHERE task_id = ?1 AND checked < ?2 AND CASE WHEN seen = ?3 \
-                         THEN state = 'waits' OR (state = 'left' AND why = ?4) \
-                         ELSE state = 'combines' OR (state = 'left' AND why = ?5) END",
-                        params![task_id, check, head, DID_NOT_PASS, COMBINED_DID_NOT_PASS],
-                    )
-                })
-                .is_ok_and(|r| r.is_some())
+            && self.failed_at_finish(task_id, check, head)
+    }
+
+    /// Whether the check `check` of the commit `head`, which failed, failed at Finish, as said above.
+    pub(super) fn failed_at_finish(&self, task_id: i64, check: i64, head: &str) -> bool {
+        self.db(|c| {
+            db::one(
+                c,
+                "SELECT 1 AS n FROM finish_line WHERE task_id = ?1 AND checked < ?2 AND CASE WHEN seen = ?3 \
+                 THEN state = 'waits' OR (state = 'left' AND why = ?4) \
+                 ELSE state = 'combines' OR (state = 'left' AND why = ?5) END",
+                params![task_id, check, head, DID_NOT_PASS, COMBINED_DID_NOT_PASS],
+            )
+        })
+        .is_ok_and(|r| r.is_some())
     }
 
     /// How many times in a row Workroom sent the agent a failed check, or what its quick check found (`which`), since

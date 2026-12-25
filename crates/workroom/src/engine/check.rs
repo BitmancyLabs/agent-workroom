@@ -994,6 +994,8 @@ impl Engine {
                    "duration_ms": shown_ms, "why": end.why, "output": tail(&output, 4000), "by": by, "workflow": followed,
                    "failing": failed.tests, "errors": failed.errors, "project": project["id"]}),
         );
+        // For a test: the end is written, and nothing has come of it yet.
+        crate::test_hooks::wait(test_hook!("WORKROOM_TEST_CHECK_ENDED_HOLD"));
         if !followed && !stopped {
             self.after_failed_check(
                 (task_id, check_fix::Which::Full),
