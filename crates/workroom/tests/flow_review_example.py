@@ -165,7 +165,7 @@ def review_example(base, others):
         reviewers = v["sessions"][0]["agent_session"]
         h.prompt(c, "writenow sneak.txt x\nsay the reviewer answered")
         v = h.wait(c, lambda v: rested(v) and len(v["turns"]) == 4 and len(h.acted(c, "use_outcome")) >= 4, secs=60)
-        check(to == {"agent": "reviewer", "name": "Reviewer", "account": "claude", "of": "step", "access": "read", "step": "review", "by": "message"}
+        check(to == {"agent": "reviewer", "name": "Reviewer", "account": "claude", "model": "", "effort": "", "mode": "ask", "of": "step", "access": "read", "step": "review", "by": "message"}
               and v["sessions"][0]["agent_session"] == reviewers and h.entries("task.agent", task=c) == [] and "could not write sneak.txt" in " ".join(says(v))
               and v["turns"][3]["commit_sha"] == "" and not (pathlib.Path(v["task"]["worktree"]) / "sneak.txt").exists()
               and [e["detail"]["result"] for e in h.acted(c, "use_outcome")] == ["followed", "asked again", "no outcome", "no outcome"],
