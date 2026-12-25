@@ -15,7 +15,7 @@ const useOpens = () => {
   const { go } = useNav();
   return (t: Task) => ({ role: "link", tabIndex: 0, onClick: () => go(placeOfRow(t)), onKeyDown: (e: { key: string }) => { if (e.key === "Enter") go(placeOfRow(t)); } });
 };
-import { attemptOf, atWork, canChoose, couldNotStart, isOpenAttempt, placeOfRow, rowsFor, taskIn, titleIn, tryWords } from "../lib/attempts";
+import { attemptOf, atWork, canChoose, couldNotStart, hiddenIn, isHidden, isOpenAttempt, placeOfAttempt, placeOfRow, rowsFor, SHOWN_LATER, taskIn, titleIn, tryWords } from "../lib/attempts";
 import { capital, checkWaits, choiceWaits, choiceWords, cutWords, failWords, finishBack, finishCombined, finishLabel, finishPlace, finishWaits, finishWords, flowOf, goesOn, goesOnline, isClosed, lineOf, local, notStarted, restWhy, restWords, STATE_WORDS, type TaskState, stageOf, turnCut, turnFailed } from "../lib/words";
 import { moveOf, othersOf, yoursOf } from "../lib/move";
 import { MoveLine } from "../task/MoveLine";
@@ -134,7 +134,7 @@ function NeedCard({ t, st, v }: { t: Task; st: any; v?: any }) {
   const project = here?.nameOf(t.project_id) ?? projectNameOf(st, t.project_id);
   // One of several attempts at the same work says which it is.
   const at = { "data-task": t.id, project: attemptOf(t) ? `${project} · ${attemptOf(t)!.words}` : project, ts: t.state_ts, title: t.title, from: backWords(t) || undefined, later: <LaterMenu task={t} /> };
-  const open = (label: string, main = false, tab?: "changes") => <CardButton main={main} className="need-open" onClick={() => openTask(t.id, tab)}>{label}</CardButton>;
+  const open = (label: string, main = false, tab?: "changes") => <CardButton main={main} className="need-open" onClick={() => (isHidden(t) ? go(placeOfAttempt(t)) : openTask(t.id, tab))}>{label}</CardButton>;
   // The card's heading says that the person can choose, which the server's words end with: the line says how they stand.
   if (canChoose(t)) return <WaitCard {...at} data-choose tone="amber" icon={ListChecks} kind="You can choose now" actions={<CardButton main className="need-open" onClick={() => go(placeOfRow(t))}>Compare and choose</CardButton>}><What>{`${tryWords(t).split(";")[0]}.`}</What></WaitCard>;
   if (couldNotStart(t)) return <WaitCard {...at} tone="red" icon={CircleAlert} kind="Could not start" actions={open("Open")}><What>{capital(t.note)}</What></WaitCard>;
@@ -217,7 +217,7 @@ function AskCard({ t, p, v, at, open }: { t: Task; p: any; v: any; at: At; open:
   // Whether Finish was pressed is the live state's to say: this view was read when the request came.
   // `tries`: the turn that asks only tries things in a copy.
   const tries = askedIn(v, p) === "try";
-  const where = askWhere(p, { ...placeOf({ ...v, task: { ...v.task, finish_line: t.finish_line } }), tries });
+  const where = askWhere(p, { ...placeOf({ ...v, task: { ...v.task, finish_line: t.finish_line } }), tries, unnamed: isHidden(t) });
   const card = { ...at, "data-perm": p.id, tone: "amber" as const, icon, kind };
   const offersAlways = !COMMAND_TOOLS.includes(p.tool) || always.length > 0;
   const more = t.pending > 1 ? <div className="text-xs text-muted-foreground">{`and ${t.pending - 1} more`}</div> : null;
@@ -266,14 +266,20 @@ function useHappened(st: any, { word, here, whole }: LookedAt): { entries?: any[
   return { entries: entries.filter((e) => isAbout(here, e)).slice(-HAPPENED), all };
 }
 const taskSubject = (e: any) => Number(/^task\/(\d+)$/.exec(e.subject ?? "")?.[1] ?? 0);
+// An entry about an attempt whose doer is hidden, without what names it. The Record page has the whole of it.
+const NAMES = ["account", "agent", "named_agent", "model", "effort", "kind", "runs_as", "program", "name", "from", "to", "why", "error"];
+const unnamed = (e: any) => ({ ...e, actor: String(e.actor ?? "").startsWith("agent:") ? "agent" : e.actor,
+  detail: Object.fromEntries(Object.entries(e.detail ?? {}).filter(([k]) => !NAMES.includes(k))) });
 function Happened({ st, look }: { st: any; look: LookedAt }) {
   useSettingWords();
   useRecordActions();
   const { entries, all } = useHappened(st, look);
   return (
     <div id="happened" className="happened">
-      {!entries ? null : entries.length ? [...entries].reverse().map((e) => {
-        const task = taskSubject(e);
+      {!entries ? null : entries.length ? [...entries].reverse().map((entry) => {
+        const task = taskSubject(entry), hidden = !!hiddenIn(look.whole?.st ?? st, task), e = hidden ? unnamed(entry) : entry;
+        // It says how much of a budget this one attempt has used.
+        if (hidden && e.action === "budget.warn" && e.detail.scope === "item") return null;
         const you = e.actor === "person" && whoWords(e) === "You";
         const title = task ? taskTitleOf(st, task) : "";
         const who = you ? "you" : whoWords(e);
@@ -580,7 +586,7 @@ export function TasksView() {
             {part.map((t) => (
             <tr key={t.id} className="click" data-task={t.id} {...opens(t)}>
               <td className="t-title">{t.title}</td><td className="t-project">{projectNameOf(st, t.project_id)}</td><td className="t-state">{stageOf(t) === "maker" && !turnFailed(t) ? null : <TaskStatePill task={t} base={baseOf(st, t.project_id)} />}<MoveLine task={t} /></td>
-              <td className="t-model" data-label="model">{[t.kind ? taskAgentName(st, t) : "", t.model || "default"].filter(Boolean).join(" · ")}</td><td className="t-check">{t.quick_check ? <QuickPill q={t.quick_check} /> : <CheckPill c={t.check} finished={t.state === "merged"} waits={checkWaits(t)} />}</td><td className="dim t-since">{ago(t.state_ts)}</td>
+              <td className="t-model" data-label="model">{isHidden(t) ? SHOWN_LATER : [t.kind ? taskAgentName(st, t) : "", t.model || "default"].filter(Boolean).join(" · ")}</td><td className="t-check">{t.quick_check ? <QuickPill q={t.quick_check} /> : <CheckPill c={t.check} finished={t.state === "merged"} waits={checkWaits(t)} />}</td><td className="dim t-since">{ago(t.state_ts)}</td>
             </tr>
           ))}</tbody>)}
         </table>}</div>

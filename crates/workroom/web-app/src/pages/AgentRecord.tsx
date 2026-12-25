@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils";
 import { useOpenTask } from "../lib/openTask";
 import { ago, dateTime } from "../lib/time";
 import {
-  changeWords, count, reasons, shortLine, useTrackRecord, useTrackRecords, type Numbers, type Short, type TaskRow, type TrackRecord, type Who,
+  changeWords, count, givenWords, notKeptWords, reasons, shortLine, useTrackRecord, useTrackRecords, type Numbers, type Short, type TaskRow, type TrackRecord, type Who,
 } from "../lib/trackRecord";
 
 const FEW = 8;
@@ -42,6 +42,16 @@ const outcomes = (n: Numbers) =>
   [`${n.finished} finished`, n.dropped ? `${n.dropped} dropped` : "", n.open ? `${n.open} still open` : ""].filter(Boolean).join(", ");
 const missing = (n: Numbers) => (n.cost.turns_without_cost ? `${count(n.cost.turns_without_cost, "turn")} of ${n.cost.turns} reported no cost` : "");
 
+/** Whether there is anything to say: an attempt that was not kept is no task, and still was some work. */
+const hasWork = (n: Numbers) => !!(n.tasks || givenWords(n) || n.cost.not_kept);
+
+/** What it cost beside the tasks: "attempts that were not kept: $1.20". */
+function NotKept({ n }: { n: Numbers }) {
+  const k = n.cost.not_kept!;
+  return <>{`${notKeptWords(n)}: `}<span className="wb-num font-semibold">{dollars(k.usd)}</span>
+    {k.usd !== null && k.turns_without_cost ? `, and ${count(k.turns_without_cost, "turn")} of these reported no cost` : ""}</>;
+}
+
 /** The same numbers in short, to hold two or more beside each other. */
 function Block({ name, title, note, n }: { name: string; title: string; note?: string; n: Numbers }) {
   const why = reasons(n).filter((r) => r.n).map((r) => `${r.n} ${r.short}`).join(", ");
@@ -54,7 +64,7 @@ function Block({ name, title, note, n }: { name: string; title: string; note?: s
     <div data-block={name} className="min-w-0 rounded-xl border bg-card p-3">
       <p className="text-sm font-semibold break-words">{title}</p>
       {note ? <p className="text-xs text-muted-foreground">{note}</p> : null}
-      {n.tasks ? (
+      {hasWork(n) ? (
         <>
           <dl className="mt-2 grid grid-cols-[repeat(auto-fill,minmax(6.5rem,1fr))] gap-x-3 gap-y-2">
             {facts.map(([label, value]) => (
@@ -69,6 +79,8 @@ function Block({ name, title, note, n }: { name: string; title: string; note?: s
               {[why && `Sent back: ${why}.`, missing(n) && `${missing(n)}.`, n.cost.earlier && `${count(n.cost.earlier.tasks, "task")} counted the older way ${n.cost.earlier.tasks === 1 ? "is" : "are"} not in the cost.`].filter(Boolean).join(" ")}
             </p>
           ) : null}
+          {givenWords(n) ? <p data-given className="mt-2 text-xs text-muted-foreground">{givenWords(n)}</p> : null}
+          {n.cost.not_kept ? <p data-not-kept className="mt-1 text-xs text-muted-foreground">Of the cost, <NotKept n={n} /></p> : null}
         </>
       ) : <p className="mt-1 text-sm text-muted-foreground">No work yet.</p>}
     </div>
@@ -91,6 +103,7 @@ function CostPart({ n }: { n: Numbers }) {
             : <><span className="wb-num font-semibold">{dollars(cost.each_finished)}</span>{` for each finished task, from ${count(of.finished, "finished task")}${of.dropped ? ` and what ${count(of.dropped, "dropped one")} cost` : ""}.`}</>}
           {cost.each_finished !== null && of.left_out ? ` ${count(of.left_out, "more task")} left out: part of the cost is not known.` : ""}
         </li>
+        {cost.not_kept ? <li data-cost="not-kept">Of all of it, <NotKept n={n} />.</li> : null}
         {was ? (
           <li data-cost="earlier" className="rounded-xl bg-muted px-3 py-2 text-muted-foreground">
             Apart from these: <span className="wb-num font-semibold text-foreground">{dollars(was.usd)}</span> reported in {count(was.tasks, "task")} with turns from before Workroom
@@ -179,13 +192,14 @@ export function AgentRecord({ org, who, kindName }: { org: string; who: Who; kin
           : !r || !n ? <LoadingRows rows={3} label="Counting the work" />
           : <>
             {r.counting ? <p role="status" className="rec-counting px-4 py-3 text-sm text-muted-foreground">Older work is still being counted. These numbers will change.</p> : null}
-            {!n.tasks ? <p className="rec-none px-4 py-3 text-sm text-muted-foreground">{days ? `No task was worked on in the last 30 days.` : "No task yet. The record begins with the first one."}</p> : <>
+            {!hasWork(n) ? <p className="rec-none px-4 py-3 text-sm text-muted-foreground">{days ? `No task was worked on in the last 30 days.` : "No task yet. The record begins with the first one."}</p> : <>
               <dl className="grid grid-cols-[repeat(auto-fit,minmax(8.5rem,1fr))] gap-4 px-4 py-3">
                 <Figure name="tasks" label="Tasks" value={n.tasks}>{outcomes(n)}</Figure>
                 <Figure name="sent-back" label="Sent back" value={count(n.sent_back.times, "time")}>{n.sent_back.times ? `in ${n.sent_back.tasks} of ${count(n.tasks, "task")}` : "no work came back"}</Figure>
                 <Figure name="follow-ups" label="Follow-ups" value={n.follow_ups}>your later messages; many are new wishes</Figure>
                 <Figure name="cost" label="Cost for each finished task" value={dollars(n.cost.each_finished)}>{n.cost.usd !== null ? `${dollars(n.cost.usd)} reported in all` : n.cost.earlier ? "see Cost, below" : "no turn reported a cost"}</Figure>
               </dl>
+              {givenWords(n) ? <p id="rec-given" className="px-4 py-3 text-sm">{givenWords(n)}</p> : null}
               <Part name="reasons" title="Why work was sent back">
                 <ul className="flex flex-col gap-1 text-sm">
                   {reasons(n).map((x) => (
@@ -203,7 +217,7 @@ export function AgentRecord({ org, who, kindName }: { org: string; who: Who; kin
                 </div>
               </Part>
             </>}
-            {r.changes && (n.tasks || r.changes.dates.length) ? <Changes changes={r.changes} kindName={kindName} /> : null}
+            {r.changes && (hasWork(n) || r.changes.dates.length) ? <Changes changes={r.changes} kindName={kindName} /> : null}
             {r.tasks.length ? <Tasks key={days} rows={r.tasks} total={n.tasks} /> : null}
           </>}
       </div>

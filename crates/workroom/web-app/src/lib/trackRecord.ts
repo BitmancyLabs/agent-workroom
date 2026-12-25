@@ -7,7 +7,12 @@ export type Numbers = {
   tasks: number; finished: number; dropped: number; open: number;
   sent_back: { times: number; tasks: number; by_agent: number; by_person: number; by_workflow: number; check: number; reopened: number };
   follow_ups: number; turns: number; turns_cut: number;
+  /** Work given to several agents at once, each piece once: where one was kept (`times`), where it was this one's
+   *  (`kept`), and where none was (`none`). An attempt that was not kept is none of the tasks above. */
+  given: { times: number; kept: number; none: number };
   cost: {
+    /** What the attempts that were not kept cost, and those of trials of a suggestion: a part of `usd`. */
+    not_kept: { usd: number | null; turns: number; turns_without_cost: number; attempts: number; trials: number } | null;
     usd: number | null; turns: number; turns_without_cost: number; each_finished: number | null;
     each_finished_of: { finished: number; dropped: number; left_out: number };
     /** What turns reported that were counted the older way, apart from every other cost. */
@@ -56,6 +61,15 @@ export const useTrackRecord = (org: string, who: Who, days: string) => {
 };
 
 export const count = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
+
+/** "Given beside others: 6 times, kept 4"; empty where it never was, or no choice was made. */
+export function givenWords({ given: g }: Numbers): string {
+  const said = [g.times ? `${count(g.times, "time")}, kept ${g.kept}` : "", g.none ? `none was kept ${count(g.none, "time")}` : ""].filter(Boolean);
+  return said.length ? `Given beside others: ${said.join("; ")}` : "";
+}
+/** What the cost of attempts that were not kept is called; empty where there is none. */
+export const notKeptWords = ({ cost: { not_kept: k } }: Numbers): string =>
+  !k ? "" : k.trials ? "attempts that were not kept, and trials" : "attempts that were not kept";
 
 /** One short line for a card: "12 finished, 2 tasks sent back". It counts tasks; the record says how many times too.
  *  Nothing for no work. */

@@ -8,7 +8,7 @@ import { want } from "../lib/openTask";
 import type { Route } from "../lib/route";
 import ProjectPage from "../pages/Project";
 import { SideView } from "../task/Sides";
-import { TaskView } from "../task/TaskView";
+import { TaskOrAsk } from "../task/TaskOrAsk";
 import { NeedsView, Overview, TasksView } from "../views/Overview";
 import { RecordView, SandboxView } from "../views/Record";
 
@@ -35,7 +35,7 @@ export const PlaceView = memo(function PlaceView({ route }: { route: Route }) {
   const asked = useMemo(() => wantOf(route), [route]);
   const view = route.view;
   if (view === "task") {
-    return <div id="beside-task" ref={setEl} className="task-frame view legacy wb-enter fill-mode-backwards">{el && <TaskView key={route.task} id={route.task!} frame={el} want={asked} />}</div>;
+    return <div id="beside-task" ref={setEl} className="task-frame view legacy wb-enter fill-mode-backwards">{el && <TaskOrAsk key={route.task} id={route.task!} frame={el} want={asked} />}</div>;
   }
   return (
     <section key={view} ref={setEl} id="beside-view" data-view={view} className={cn("view wb-enter fill-mode-backwards", LEGACY.includes(view) ? "legacy" : "kit")}>

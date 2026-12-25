@@ -75,7 +75,7 @@ def trials(base, others):
     git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "later")
     s = a.waiting()[0]
     offer = a.offer(s)
-    check(offer["from"] == first and offer["why"] == "" and offer["tasks"][0] == {"id": first, "title": "Count the stock", "stepless": False},
+    check(offer["from"] == first and offer["why"] == "" and offer["tasks"][0] == {"id": first, "title": "Count the stock", "stepless": False, "ran": None},
           "the card offers the task the suggestion came from first", json.dumps(offer))
     made, t = a.start(s, first)
     asked = [h.wait(x, lambda v: v["permissions"])["permissions"][0]["tool"] for x in t]
@@ -115,7 +115,8 @@ def trials(base, others):
     check(status == 409 and "still runs" in said["error"], "a suggestion has one trial at a time", str(said))
     h.kill(); h.start()
     for x in t2:
-        h.wait(x, lambda v: len(v["turns"]) == 2 and v["turns"][-1]["state"] == "running")
+        # Until it has said how it was started, which is what is read below.
+        h.wait(x, lambda v: len(v["turns"]) == 2 and v["turns"][-1]["state"] == "running" and "--setting-sources" in "\n".join(says(v)))
     trial = a.waiting()[0]["trial"]
     check(trial["runs"] and trial["try"] == again["id"] and trial["text"] == "My own words.", "after a restart both go on, and the card says the second trial", json.dumps(trial))
     # What each is told now, after the restart: a turn runs a moment before its agent has said it.

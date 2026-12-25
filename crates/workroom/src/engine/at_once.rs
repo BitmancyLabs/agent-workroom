@@ -378,6 +378,8 @@ impl Engine {
             self.db(|c| Ok((more(c)?, AtOnce::read(c, only)?)))
         })?;
         busy.extend(acted_on.on);
+        let mut rows = rows;
+        self.with_names(&mut rows.tried);
         let every = AtOnce {
             busy,
             unsteady: acted_on.unsteady,

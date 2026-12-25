@@ -104,6 +104,120 @@ fn the_page_of_the_work_gets_all_of_each_attempt_with_long_ones_cut() {
     );
 }
 
+/// Each order comes up in some of many draws, and nothing is lost: with three, one of the six is missing from 600 draws
+/// about once in 10^46 runs.
+#[test]
+fn the_order_drawn_is_any_of_them_and_loses_nobody() {
+    let mut seen = std::collections::BTreeSet::new();
+    for _ in 0..600 {
+        let mut all = ["a", "b", "c"];
+        mixed(&mut all).unwrap();
+        seen.insert(all);
+    }
+    let whole = seen.iter().all(|all| {
+        let mut sorted = *all;
+        sorted.sort_unstable();
+        sorted == ["a", "b", "c"]
+    });
+    assert!(seen.len() == 6 && whole, "{seen:?}");
+}
+
+#[test]
+fn whether_it_is_hidden_is_true_or_false() {
+    let p = place("tries-hide", false);
+    for hide in [json!("yes"), json!(1), json!([])] {
+        let body = json!({"title": "t", "prompt": "p", "hide": hide, "attempts": [{"kind": "claude"}, {"kind": "claude"}]});
+        let said = p.e.create_try(p.project, &body).err().unwrap();
+        assert!(
+            said.status == 400 && said.text.starts_with("hide is true or false"),
+            "refused with other words"
+        );
+    }
+    assert!(p.e.row("tries", 1).is_err(), "nothing was made");
+}
+
+#[test]
+fn who_does_what_is_hidden_until_it_is_shown_or_chosen_and_never_again() {
+    let p = place("tries-hidden", false);
+    let hide = |id: i64| p.set("UPDATE tries SET hidden = 1 WHERE id = ?1", id);
+    let (id, _) = attempts(&p, 2);
+    let names = |v: &Value| {
+        ["agent", "used"].map(|key| {
+            v["attempts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|a| !a[key].is_null())
+        })
+    };
+    let view = p.e.try_view(p.project, id).unwrap();
+    assert_eq!((names(&view), &view["hidden"]), ([true; 2], &json!(false)));
+    hide(id);
+    let view = p.e.try_view(p.project, id).unwrap();
+    assert_eq!((names(&view), &view["hidden"]), ([false; 2], &json!(true)));
+    let said = p.e.show_who(p.project, id).unwrap();
+    assert_eq!([&said["hidden"], &said["was_hidden"]], [&json!(false); 2]);
+    assert_eq!(names(&p.e.try_view(p.project, id).unwrap()), [true; 2]);
+    // The choice shows it too, and the page can say that it was hidden.
+    let (id, t) = attempts(&p, 2);
+    hide(id);
+    p.e.keep_attempt(p.project, id, &json!({"task": t[1]}))
+        .unwrap_or_else(|_| panic!("not kept"));
+    let view = p.e.try_view(p.project, id).unwrap();
+    assert_eq!(
+        (names(&view), &view["hidden"], &view["was_hidden"]),
+        ([true; 2], &json!(false), &json!(true))
+    );
+}
+
+/// What one attempt has used gives away who does it: the bell warns of its budget with no amount while that is hidden.
+#[test]
+fn a_budget_warns_of_a_hidden_attempt_without_what_it_used() {
+    let p = place("tries-budget", false);
+    let file = p.dir.join("settings.toml");
+    std::fs::write(
+        &file,
+        "[agent]\nprogram = \"/bin/true\"\n[budgets.each]\nscope = \"item\"\nmeasure = \"usd\"\nlimit = 10\nperiod = \"total\"\nwarn_at = 50\n",
+    )
+    .unwrap();
+    let settings = crate::settings::Settings::load_from(Some(file)).unwrap();
+    let e = crate::engine::tests::engine_with(&p.dir, &settings, None);
+    let (id, t) = attempts(&p, 2);
+    p.set("UPDATE tries SET hidden = 1 WHERE id = ?1", id);
+    let told = |turn: i64, task: i64| {
+        e.db(|c| {
+            db::exec(
+                c,
+                "INSERT INTO meter (turn_id, task_id, started_ts, state, account, kind, model, cost_usd, no_cost) \
+                 VALUES (?1, ?2, 1, 'done', 'claude', 'claude', 'one', 7.25, '')",
+                params![turn, task],
+            )
+        })
+        .unwrap();
+        let agent = e.agent_of_task(task).unwrap();
+        let pass = e.budget_gate(&e.row("tasks", task).unwrap(), &agent, "person");
+        e.budget_passed(&pass.unwrap_or_else(|_| panic!("the budget is not used up")));
+        let bell = "SELECT title, body FROM notices WHERE task_id = ?1 AND kind = 'budget'";
+        let row = e
+            .db(|c| db::one(c, bell, params![task]))
+            .unwrap()
+            .expect("a notice");
+        format!("{}. {}", row["title"], row["body"])
+    };
+    let hidden = told(77, t[0]);
+    assert!(
+        hidden.contains("Budget each has reached its warning") && !hidden.contains(['$', '%', '7']),
+        "{hidden}"
+    );
+    // Shown, it says all of it, as for any task.
+    e.show_who(p.project, id).unwrap();
+    let shown = told(78, t[1]);
+    assert!(
+        shown.contains("is 72% used") && shown.contains("$7.25 of $10.00"),
+        "{shown}"
+    );
+}
+
 /// What the person is told under a failed check names only what they can do: before the choice nothing is sent to the
 /// attempt's agent, and it is not given to another.
 #[test]

@@ -360,6 +360,9 @@ impl Engine {
             let by_agent = matches!(said.kind.as_str(), "say" | "ask");
             // A task's text that a schedule, a hook, a coordinator or another item wrote is not the person's.
             let by_task = said.kind == OWN_TEXT && task["persons"] != 1;
+            let hidden = tried
+                .iter()
+                .any(|a| a["task_id"] == json!(said.task) && attempts_hidden::is_hidden(a));
             hits.push(json!({
                 "task": said.task,
                 "title": attempts::name_in(&tried, said.task).map_or(task["title"].clone(), Value::from),
@@ -367,7 +370,7 @@ impl Engine {
                 "entry": said.entry,
                 "ts": said.ts,
                 "by": if by_agent { "agent" } else if by_task { "task" } else { "person" },
-                "agent": if by_agent { json!(self.who_spoke(said.task, said.entry)?) } else { Value::Null },
+                "agent": if by_agent && !hidden { json!(self.who_spoke(said.task, said.entry)?) } else { Value::Null },
                 "role": if by_agent { self.role_of(said.session)? } else { Value::Null },
                 "before": before,
                 "match": words,

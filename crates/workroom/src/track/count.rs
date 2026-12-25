@@ -9,6 +9,11 @@
 //!   that was cut, stopped, failed or refused is held against nobody. Its cost counts all the same.
 //! - A cost nobody reported is not known, never 0. A task with even one turn whose use was not counted whole
 //!   (`older`) is left out of every cost but `earlier`, which says what those turns reported, apart.
+//! - Of a task given to several agents, the attempt that was kept is a task like any other, and one whose choice is open is
+//!   an open task. An attempt that was not kept, or was discarded by itself before the choice, is no task here, and
+//!   nothing that came of it is counted but what it cost, in the total and by itself (`not_kept`): it was compared, not
+//!   dropped. That it was given beside others is a number of its own (`given`). The two of a trial of a suggestion are
+//!   never tasks, nor given beside others ([`Role`]).
 //! - No share, no score: the numbers, and what they are out of.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -75,6 +80,35 @@ impl Outcome {
     }
 }
 
+/// What a task is to the work it was made for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Role {
+    /// Counted as a task: any task, and an attempt whose choice is open.
+    Task,
+    /// The attempt that was kept, of this piece of work (`tries.id`): counted as any task is.
+    Kept(i64),
+    /// An attempt that was not kept, and what became of its work.
+    NotKept(i64, Choice),
+    /// One of the two that only tried a suggestion.
+    Trial,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Choice {
+    /// It was discarded by itself, and the choice between the others is still to be made.
+    Open,
+    /// Another one was kept.
+    Another,
+    /// None was.
+    None,
+}
+
+impl Role {
+    fn is_task(self) -> bool {
+        matches!(self, Role::Task | Role::Kept(_))
+    }
+}
+
 #[derive(Debug)]
 struct Turn {
     id: i64,
@@ -124,6 +158,7 @@ struct Task {
     project: i64,
     project_name: String,
     outcome: Outcome,
+    role: Role,
     /// On a workflow of the person's own, whose steps can send work back.
     steps: bool,
     /// Its project has a check, so one can fail.
@@ -154,8 +189,12 @@ pub fn load(c: &Connection, since: i64) -> Result<Work, String> {
     let mut st = c
         .prepare(&format!(
             "SELECT t.id, t.title, t.project_id, p.name, t.state, t.workflow, t.workflow_sha, t.step, \
-               p.check_command != '' OR p.check_ci != '' \
-             FROM seen_tasks t JOIN {} p ON p.id = t.project_id WHERE p.kind != ?2 AND {}",
+               p.check_command != '' OR p.check_ci != '', \
+               COALESCE(y.id, 0), COALESCE(y.state, ''), COALESCE(y.kept_task, 0), \
+               EXISTS (SELECT 1 FROM trials r WHERE r.try_id = y.id) \
+             FROM seen_tasks t JOIN {} p ON p.id = t.project_id \
+               LEFT JOIN attempts a ON a.task_id = t.id LEFT JOIN tries y ON y.id = a.try_id \
+             WHERE p.kind != ?2 AND {}",
             crate::project_folder::ROWS,
             only("t.id")
         ))
@@ -178,6 +217,15 @@ pub fn load(c: &Connection, since: i64) -> Result<Work, String> {
                 }
             },
         };
+        let (of, choice): (i64, String) = (r.get(9).map_err(err)?, r.get(10).map_err(err)?);
+        let role = match choice.as_str() {
+            _ if r.get(12).map_err(err)? => Role::Trial,
+            "kept" if r.get::<_, i64>(11).map_err(err)? == id => Role::Kept(of),
+            "kept" => Role::NotKept(of, Choice::Another),
+            "none" => Role::NotKept(of, Choice::None),
+            "open" if state == "discarded" => Role::NotKept(of, Choice::Open),
+            _ => Role::Task,
+        };
         at.insert(id, tasks.len());
         tasks.push(Task {
             id,
@@ -185,6 +233,7 @@ pub fn load(c: &Connection, since: i64) -> Result<Work, String> {
             project: r.get(2).map_err(err)?,
             project_name: r.get(3).map_err(err)?,
             outcome,
+            role,
             steps: workflow != crate::workflows::BUILTIN,
             checked: r.get(8).map_err(err)?,
             whole: true,
@@ -364,13 +413,56 @@ fn parts<'a>(work: &'a Work, pick: impl Fn(&Turn) -> bool, since: i64) -> Vec<Pa
         .collect()
 }
 
+/// How often some parts of tasks were given beside others, each piece of work once, also where one agent had two of its
+/// attempts: `times` where one of the attempts was kept, `kept` where it was one of these, and `none` where none was.
+fn given(parts: &[Part]) -> Value {
+    let (mut times, mut kept, mut none) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+    for p in parts {
+        match p.task.role {
+            Role::Kept(of) => {
+                times.insert(of);
+                kept.insert(of);
+            }
+            Role::NotKept(of, Choice::Another) => {
+                times.insert(of);
+            }
+            Role::NotKept(of, Choice::None) => {
+                none.insert(of);
+            }
+            Role::NotKept(_, Choice::Open) | Role::Task | Role::Trial => {}
+        }
+    }
+    json!({"times": times.len(), "kept": kept.len(), "none": none.len()})
+}
+
+/// What the attempts that were not kept cost, and the trials of suggestions: a part of the total. Null without any.
+fn not_kept(parts: &[Part]) -> Value {
+    let beside = parts.iter().filter(|p| !p.task.role.is_task());
+    let (mut cost, mut trials, mut attempts) = (Cost::default(), 0, 0);
+    for p in beside {
+        match p.task.role {
+            Role::Trial => trials += 1,
+            _ => attempts += 1,
+        }
+        if p.task.whole {
+            cost.plus(p.cost());
+        }
+    }
+    if trials + attempts == 0 {
+        return Value::Null;
+    }
+    json!({"usd": cost.usd, "turns": cost.turns, "turns_without_cost": cost.unsaid, "attempts": attempts,
+        "trials": trials})
+}
+
 /// The numbers of some parts of tasks.
 fn numbers(parts: &[Part]) -> Value {
-    let outcomes = |o: Outcome| parts.iter().filter(|p| p.task.outcome == o).count();
+    let tasks: Vec<&Part> = parts.iter().filter(|p| p.task.role.is_task()).collect();
+    let outcomes = |o: Outcome| tasks.iter().filter(|p| p.task.outcome == o).count();
     let marked = |kind: &str, by: Option<&str>| {
-        parts
+        tasks
             .iter()
-            .flat_map(Part::marks)
+            .flat_map(|p| p.marks())
             .filter(|m| m.kind == kind && by.is_none_or(|by| m.by == by))
             .count()
     };
@@ -386,7 +478,7 @@ fn numbers(parts: &[Part]) -> Value {
         } else {
             cost.plus(own);
         }
-        if p.task.outcome == Outcome::Open {
+        if p.task.outcome == Outcome::Open || !p.task.role.is_task() {
             continue;
         }
         match own.usd {
@@ -407,13 +499,13 @@ fn numbers(parts: &[Part]) -> Value {
         .filter(|t| !["done", "running"].contains(&t.state.as_str()))
         .count();
     json!({
-        "tasks": parts.len(),
+        "tasks": tasks.len(),
         "finished": outcomes(Outcome::Finished),
         "dropped": outcomes(Outcome::Dropped),
         "open": outcomes(Outcome::Open),
         "sent_back": {
-            "times": parts.iter().map(Part::sent_back).sum::<usize>(),
-            "tasks": parts.iter().filter(|p| p.sent_back() > 0).count(),
+            "times": tasks.iter().map(|p| p.sent_back()).sum::<usize>(),
+            "tasks": tasks.iter().filter(|p| p.sent_back() > 0).count(),
             "by_agent": marked(marks::RETURNED, Some(marks::BY_AGENT)),
             "by_person": marked(marks::RETURNED, Some(marks::BY_PERSON)),
             "by_workflow": marked(marks::RETURNED, Some(marks::BY_WORKFLOW)),
@@ -421,6 +513,7 @@ fn numbers(parts: &[Part]) -> Value {
             "reopened": marked(marks::REOPENED, None),
         },
         "follow_ups": marked(marks::MESSAGE, None),
+        "given": given(parts),
         "turns": cost.turns + earlier.turns,
         "turns_cut": cut,
         "cost": {
@@ -429,13 +522,14 @@ fn numbers(parts: &[Part]) -> Value {
             "turns_without_cost": cost.unsaid,
             "each_finished": (finished > 0).then(|| spent / finished as f64),
             "each_finished_of": {"finished": finished, "dropped": dropped, "left_out": left_out},
+            "not_kept": not_kept(parts),
             "earlier": (earlier_tasks > 0).then(|| json!({
                 "usd": earlier.usd, "turns": earlier.turns, "turns_without_cost": earlier.unsaid, "tasks": earlier_tasks,
             })),
         },
         // What cannot happen in this work is not a number of it.
-        "has_steps": parts.iter().any(|p| p.task.steps),
-        "has_check": parts.iter().any(|p| p.task.checked || p.marks().any(|m| m.kind == marks::CHECK)),
+        "has_steps": tasks.iter().any(|p| p.task.steps),
+        "has_check": tasks.iter().any(|p| p.task.checked || p.marks().any(|m| m.kind == marks::CHECK)),
     })
 }
 
@@ -501,7 +595,10 @@ pub fn record(work: &Work, org: &str, by: By, who: &Subject, since: i64) -> Valu
                 })
                 .collect();
             let last = of.iter().map(Part::last).max().unwrap_or(0);
-            let mixed = of.iter().filter(|p| !p.alone).count();
+            let mixed = of
+                .iter()
+                .filter(|p| !p.alone && p.task.role.is_task())
+                .count();
             (
                 last,
                 json!({"kind": kind, "model": model, "last_ts": last, "tasks_of_several": mixed, "numbers": numbers(&of)}),
@@ -511,6 +608,7 @@ pub fn record(work: &Work, org: &str, by: By, who: &Subject, since: i64) -> Valu
     by_model.sort_by_key(|(last, _)| std::cmp::Reverse(*last));
     let tasks: Vec<Value> = parts
         .iter()
+        .filter(|p| p.task.role.is_task())
         .take(MOST_TASKS)
         .map(|p| {
             let cost = p.cost();
@@ -569,7 +667,7 @@ pub fn changes(
                 before.push(p);
             } else if sides.iter().all(|s| *s == Some(true)) {
                 after.push(p);
-            } else {
+            } else if p.task.role.is_task() {
                 both += 1;
             }
         }

@@ -112,7 +112,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
   const st = here?.st;
   const open = useOpen(el);
   // What stood in it before the page loaded again.
-  const [kept] = useState(() => readNew<{ prompt: string; title: string; project: string; model: string; kind: string; picks: Pick[] }>());
+  const [kept] = useState(() => readNew<{ prompt: string; title: string; project: string; model: string; kind: string; picks: Pick[]; hideWho: boolean }>());
   const [prompt, setPrompt] = useState(kept.prompt ?? "");
   const [title, setTitle] = useState(kept.title ?? "");
   const [project, setProject] = useState(kept.project ?? "");
@@ -120,6 +120,8 @@ export function NewTask({ el }: { el: HTMLElement }) {
   const [kind, setKind] = useState(kept.kind ?? "");
   // One task for several agents: a line for each attempt, none for a task of one agent.
   const [picks, setPicks] = useState<Pick[]>(kept.picks ?? []);
+  // Whether it is hidden who did what until the person has chosen.
+  const [hideWho, setHideWho] = useState(!!kept.hideWho);
   // What the person chose under File edits themselves; "" while they have not. An agent's own is never put in here, so
   // that its leave to edit without asking goes when the agent does.
   const [mode, setMode] = useState("");
@@ -222,7 +224,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
         if (asked.carry?.before) { setModel(asked.carry.model ?? ""); mine.current = true; setPicks([]); }
         if (asked.carry?.files?.length) void held.take(asked.carry.files);
       }
-      if (asked.agent) { setPending(asked.agent); setPicks([]); }
+      if (asked.agent) { setPending(asked.agent); setPicks([]); setHideWho(false); }
     };
     take();
     askFns.add(take);
@@ -230,13 +232,13 @@ export function NewTask({ el }: { el: HTMLElement }) {
   }, []);
   // Kept for a load of the page, but for what Workroom or a chat put in: that is asked for again where it came from.
   const fromBefore = before.current ?? { kind, model };
-  const draft = !prompt && !title && !picks.length ? "" : JSON.stringify({ prompt, title, project, ...fromBefore, picks });
+  const draft = !prompt && !title && !picks.length ? "" : JSON.stringify({ prompt, title, project, ...fromBefore, picks, hideWho });
   useEffect(() => { if (!offer.current) keepNew(draft ? JSON.parse(draft) : null); }, [draft]);
   const onlyOne = useOnlyOne(here?.id, projects.find((p) => String(p.id) === chosen), open, chat, carry !== null, alsoNow.length > 0, !!from);
   const several = picks.length > 1 && !onlyOne;
   const pickSeveral = (now: Pick[]) => {
     if (now.length > 1) return setPicks(now);
-    setPicks([]);
+    setPicks([]); setHideWho(false);
     if (now[0]) { setNamed(now[0].named); setKind(now[0].kind); setModel(now[0].model); mine.current = !!now[0].model; }
     setTimeout(() => byId("task-several")?.focus());
   };
@@ -264,7 +266,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
     const body = chat ? { title: title.trim(), prompt, ...(here ? { org: here.id } : {}), ...agentModelBody(st, chosen, kind, model), mode: modeNow, ...(namedNow ? { agent: namedNow.id, kind: namedNow.kind } : {}) }
       : { ...taskBody(st, chosen, { prompt, title, kind, model, mode: modeNow }), mode: modeNow, from_chat: carry?.from, ...(from ? { from: { task: from.task, message: from.message } } : {}), ...(namedNow ? { agent: namedNow.id, kind: namedNow.kind } : {}), ...(goalNow ? { goal: goalNow } : {}), ...(alsoNow.length ? { also: alsoNow } : {}) };
     const attachments = held.files.length ? { attachments: held.wire() } : {};
-    const work = several ? await act(() => makeWork(st, chosen, agents, picks, { title: title.trim() || titleFrom(prompt), prompt, mode: modeNow, ...(goalNow ? { goal: goalNow } : {}), ...attachments }), null) : null;
+    const work = several ? await act(() => makeWork(st, chosen, agents, picks, { title: title.trim() || titleFrom(prompt), prompt, mode: modeNow, ...(goalNow ? { goal: goalNow } : {}), ...(hideWho ? { hide: true } : {}), ...attachments }), null) : null;
     const t = several ? work : await act(() => api("POST", chat ? "/api/chats" : "/api/tasks", { ...body, ...attachments }), null);
     if (!t) { const out = takenOut(); setPrompt(out); setTitle(out); held.mend(out); return; }
     const was = offer.current?.was;
@@ -272,7 +274,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
     // A chat's agent was the chat's: the next task starts from what the person had chosen themselves.
     if (carry && was) { setKind(was.kind); setModel(was.model); before.current = null; }
     setTitle(was?.title ?? ""); setPrompt(was?.prompt ?? ""); setCarry(null); held.clear(); hide("task-dialog");
-    setPicks([]);
+    setPicks([]); setHideWho(false);
     // One attempt that could not start says why on the page of the work, and the others go on.
     if (start) await (work ? act(() => api("POST", `${work.path}/start`, {}), null) : startMade(t.id));
     await loadState().catch(() => {});
@@ -316,7 +318,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
           {several || onlyOne ? null : <button id="task-several" type="button" className="link min-h-8" title="Give this task to two or three agents, and keep the result you like" onClick={() => setPicks(firstTwo(st, chosen, { named: namedNow ? named : "", kind, model, effort: "" }))}>Try with more than one agent</button>}
           <Choose id="task-mode" name="task-mode" label="File edits" icon={ShieldCheck} value={modeNow} disabled={edits.length < 2} onChange={setMode} options={several ? editsOptions(rule) : edits} />
         </div>
-        {several ? <SeveralAgents st={st} projectId={chosen} agents={agents} picks={picks} onPicks={pickSeveral} /> : null}
+        {several ? <SeveralAgents st={st} projectId={chosen} agents={agents} picks={picks} onPicks={pickSeveral} hide={hideWho} onHide={setHideWho} /> : null}
         {onlyOne ? <p id="task-only-one" className="dim small">{onlyOne}</p> : null}
         {noProject ? <p id="task-project-missing" role="alert" className="text-xs font-medium text-destructive">Choose the project this task is for.</p> : null}
         {here?.many && !here.projects.length ? <p id="task-no-project" className="dim small">{`${noProjectYet(here)}, so this is a quick chat. `}

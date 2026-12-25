@@ -19,6 +19,7 @@
 
 use super::agents_page::SAVING_ORG_FILES;
 use super::*;
+use crate::agent_files::NamedAgent;
 
 /// What the record's entries of a trial are about: the agents, as an approval's are. Not a task: an agent that reads
 /// another task's record would read the words there.
@@ -32,6 +33,7 @@ static STARTING: Mutex<()> = Mutex::new(());
 
 /// A task that may be done again, as far as that is asked.
 const TASKS: &str = "SELECT k.id, k.title, k.prompt, k.project_id, k.workflow, k.goal, k.room, k.lead_of, p.kind AS project_kind, \
+       k.named_agent, k.model, k.own_agent, \
        k.id IN (SELECT a.task_id FROM attempts a JOIN trials r ON r.try_id = a.try_id) AS in_trial, \
        EXISTS (SELECT 1 FROM tasks o WHERE o.part_of = k.id) AS several, \
        EXISTS (SELECT 1 FROM meter m WHERE m.task_id = k.id AND m.agent = ?1 AND m.agent_life = ?2) AS its_own, \
@@ -144,7 +146,8 @@ impl Engine {
     }
 
     /// `GET /api/suggestions/N/trial`: the tasks that can be done again for a suggestion that waits, the one it came from
-    /// first where it can be, else why it cannot (`why`); and for each whether its workflow's steps are left out.
+    /// first where it can be, else why it cannot (`why`); and for each whether its workflow's steps are left out. `now`:
+    /// what the agent runs as today, as both attempts will; a task that ran on another model has what it ran on (`ran`).
     pub fn tasks_to_try(&self, id: i64) -> R<Value> {
         let s = self.open_suggestion(id)?;
         let from = s["from_task"].as_i64().unwrap_or(0);
@@ -164,14 +167,60 @@ impl Engine {
             .iter()
             .filter_map(|t| self.task_to_try(&s, t["id"].as_i64()?).ok()?)
             .filter(|t| self.not_again(&s, Some(t), &placed).is_none());
+        let word = |key: &str| s[key].as_str().unwrap_or("");
+        let now = crate::orgs::root()
+            .and_then(|root| {
+                let agents = crate::orgs::agents_of(&root, word("org"));
+                crate::agent_files::find(&agents, word("agent"))
+            })
+            .and_then(|listed| listed.agent.ok());
         let tasks: Vec<Value> = first
             .filter(|_| why.is_none())
             .into_iter()
             .chain(others)
             .take(OFFERED)
-            .map(|t| json!({"id": t["id"], "title": t["title"], "stepless": has_steps(&t)}))
+            .map(|t| {
+                let ran = now.as_ref().and_then(|now| self.ran_on_other(&s, &t, now));
+                json!({"id": t["id"], "title": t["title"], "stepless": has_steps(&t), "ran": ran})
+            })
             .collect();
-        Ok(json!({"tasks": tasks, "from": from, "why": why.unwrap_or_default()}))
+        let now = now.map(|a| {
+            json!({"runs_as": a.runs_as(), "runs_as_name": self.account_name(a.runs_as()), "model": a.model,
+                "effort": a.effort})
+        });
+        Ok(json!({"tasks": tasks, "from": from, "why": why.unwrap_or_default(), "now": now}))
+    }
+
+    /// What the agent of the suggestion `s` ran on in the task `t`, where that was another model than its file names `now`:
+    /// the one chosen for the task, and the one that answered its first turn. None too where it is not known.
+    fn ran_on_other(&self, s: &Value, t: &Value, now: &NamedAgent) -> Option<Value> {
+        let first = self.db(|c| {
+            db::one(
+                c,
+                "SELECT account, kind, model FROM meter WHERE task_id = ?1 AND agent = ?2 AND agent_life = ?3 \
+                 ORDER BY turn_id LIMIT 1",
+                params![t["id"].as_i64(), s["agent"].as_str(), s["life"].as_i64()],
+            )
+        });
+        let first = first.ok()??;
+        // The task's own choice, also where a step of its workflow has put another agent on it since.
+        let own = [Some(who_runs::who_in(t)), who_runs::own_in(t)];
+        let chosen = own
+            .into_iter()
+            .flatten()
+            .find(|who| Some(who["named_agent"].as_str()) == s["agent"].as_str())
+            .map_or_else(String::new, |who| who["model"].clone());
+        let other = if chosen.is_empty() && now.model.is_empty() {
+            // Both were left to the program, so only another program says that it was another model.
+            first["kind"] != json!(now.kind)
+        } else {
+            chosen != now.model && first["model"] != json!(now.model)
+        };
+        other.then(|| {
+            let account = first["account"].as_str().unwrap_or("");
+            json!({"runs_as": account, "runs_as_name": self.account_name(account), "model": chosen,
+                "answered": first["model"]})
+        })
     }
 
     /// `POST /api/suggestions/N/trial`, `{"task": N, "text", "was"}`: do that task twice, once with the suggestion. `text`

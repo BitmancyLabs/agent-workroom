@@ -70,7 +70,8 @@ const placesWords = (net: string[]) => net.map((x) => x.replace(/:443$/, "")).jo
 // null: the settings no longer offer what it runs as, and its sandbox is not made again, so nothing is said about it.
 // `open`: it works with no sandbox, by the person's choice, and nothing holds it to its folder or to those places.
 // `tries`: the turn that asks tries things in a copy, and nothing of it is kept (`access: try` on its step).
-export type Place = { chat: boolean; room?: boolean; open?: boolean; finished?: boolean; tries?: boolean; network: string[] | null; commands: string[] | null };
+// `unnamed`: who asks is hidden, and a place can say who it is, so it is said only that there are some.
+export type Place = { chat: boolean; room?: boolean; open?: boolean; finished?: boolean; tries?: boolean; unnamed?: boolean; network: string[] | null; commands: string[] | null };
 export const placeOf = (v: any, room = false): Place => ({ chat: !!v?.chat, room: room || !!v?.task?.room, open: !!v?.no_sandbox, finished: !!v?.task && finishWaits(v.task), network: Array.isArray(v?.network) ? v.network : null,
   commands: Array.isArray(v?.commands_network) ? v.commands_network : Array.isArray(v?.network) ? v.network : null });
 const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
@@ -79,6 +80,7 @@ const sameList = (a: string[], b: string[]) => a.length === b.length && a.every(
 function reachWords(place: Place) {
   const { network: net, commands: cmd } = place;
   if (cmd === null) return "";
+  if (place.unnamed) return cmd.length ? ", and can reach some places on the network: the page of the work names them" : ", with no network";
   if (!cmd.length) return net?.length ? `, with no network (only the agent itself reaches ${placesWords(net)})` : ", with no network";
   if (net && !sameList(net, cmd)) return `, and can reach only ${placesWords(cmd)} (the agent itself reaches ${placesWords(net)})`;
   return `, and can reach only ${placesWords(cmd)}`;
