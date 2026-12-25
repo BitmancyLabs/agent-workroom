@@ -486,7 +486,7 @@ fn the_setup_code_chooses_one_password_once() {
 }
 
 /// Where this crate keeps Latchwise's rules and where it is known to differ (see its top): whoever changes one changes the
-/// words there and in the README too.
+/// words there and in docs/remote.md too.
 #[test]
 fn the_rules_and_the_known_differences_are_as_the_crate_says() {
     let long = made_up();
@@ -501,9 +501,9 @@ fn the_rules_and_the_known_differences_are_as_the_crate_says() {
     assert_eq!((TRIES_PER_MINUTE, TRIES_PER_HOUR_ALL), (5, 300));
 }
 
-/// The README names the same differences, by the numbers of the rules.
+/// docs/remote.md names the same differences, by the numbers of the rules.
 #[test]
-fn the_readme_and_the_crate_name_the_same_differences() {
+fn the_guide_and_the_crate_name_the_same_differences() {
     let rules = |text: &str| {
         let mut found: Vec<String> = text
             .split("SI-")
@@ -514,12 +514,12 @@ fn the_readme_and_the_crate_name_the_same_differences() {
         found.dedup();
         found
     };
-    let readme = include_str!("../../../README.md");
+    let guide = include_str!("../../../docs/remote.md");
     let part = |text: &str, from: &str, to: &str| {
         let rest = text.split_once(from).expect(from).1;
         rest.split_once(to).expect(to).0.to_string()
     };
-    let there = part(readme, "What differs from its rules", "**HTTPS, served");
+    let there = part(guide, "What differs from its rules", "**HTTPS, served");
     let here = part(include_str!("lib.rs"), "# Where it differs", "pub mod");
     assert_eq!(rules(&there), rules(&here));
     assert_eq!(rules(&here).len(), 7);

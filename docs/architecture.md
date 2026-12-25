@@ -987,8 +987,8 @@ in with the page password, or is refused when there is none. What holds the door
 - **The sign-in is checked from outside, by another project's rules.** `scripts/sign_in_check.py`, an unchanged copy
   of Latchwise's own check, drives a running Workroom as a stranger would (`crates/workroom/tests/sign_in_rules.rs`,
   in `cargo test`, so on every pull request). Where it cannot run, the test fails and says NOT RUN. Where Workroom
-  differs from the rules is written at the top of `crates/signin/src/lib.rs` and in the README, the same in both. The check
-  is given Workroom's own number for one of them: Latchwise says a body is at most 2 MB, and a signed-in person's may be
+  differs from the rules is written at the top of `crates/signin/src/lib.rs` and in [remote.md](remote.md), the same in both. The
+  check is given Workroom's own number for one of them: Latchwise says a body is at most 2 MB, and a signed-in person's may be
   12 MB here, for attached files. It does not ask about the others.
 - **A sign-in is a person's** (`crates/signin/src/account.rs`). The account is a person's id and their password, nothing
   else. The password stays in `page-password`; `page-account` beside it says whose it is, so an older Workroom still opens

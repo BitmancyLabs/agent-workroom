@@ -4,7 +4,7 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := ci
 PYTHON ?= python3
 
-.PHONY: setup ci hooks public design test-checks test-web web web-deps page-built rust test-phone test-fence test-flow test-page test-install licences pr run install uninstall dist
+.PHONY: setup ci hooks public design test-checks test-web web web-deps page-built readme-shots rust test-phone test-fence test-flow test-page test-install licences pr run install uninstall dist
 
 # Turn the git hooks on for this clone. A contributor needs nothing else. A maintainer passes the list of private
 # names and the leak gate:  make setup PRIVATE_NAMES_FILE=/path/to/list LEAK_GATE=/path/to/gate
@@ -135,6 +135,13 @@ test-phone: page-built
 	cargo build --locked --workspace
 	@if [ -n "$${CI:-}" ] && [ -d $(WEB)/node_modules ]; then :; else $(MAKE) --no-print-directory web-deps; fi
 	node crates/workroom/tests/phone.mjs target/debug/workroom
+
+# The README's banner and pictures, taken again from a made-up demo and put in docs/assets (about a minute; needs
+# Chromium or Chrome). Run it when the page looks different from them. Where this shell is root, run the last line through
+# scripts/as_user.sh, with a folder that user can write to in place of docs/assets.
+readme-shots: page-built
+	cargo build --locked --workspace
+	node scripts/readme_shots.mjs target/debug/workroom docs/assets
 
 # Build the program and serve the page on this machine.
 run: page-built
