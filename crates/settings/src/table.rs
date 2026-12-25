@@ -38,7 +38,7 @@ pub enum Shape {
 
 /// One setting: its key in the file, the environment variable that wins over it, what its value is, the value it has
 /// when nothing sets it, what it touches, its words on the page, and what it is in a sentence (`workroom config`,
-/// the page's help when it has none of its own, the README's table).
+/// the page's help when it has none of its own, the table in docs/settings.md).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Setting {
     pub key: &'static str,
@@ -384,7 +384,7 @@ pub(super) const CHOICE_LABELS: [(&str, Labels); 8] = [
 
 pub(super) const ALLOW_ASK_DENY: &[&str] = &["allow", "ask", "deny"];
 
-/// Every setting, in the order `workroom config list`, the page and the README show them.
+/// Every setting, in the order `workroom config list`, the page and docs/settings.md show them.
 pub const SETTINGS: [Setting; 45] = [
     Setting::new(
         "home",

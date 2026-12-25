@@ -81,7 +81,7 @@ There are no dates. The order is what the next piece needs.
   and branch cleared, and agents' raw lines forgotten after 30 days
 - The Overview, called the Cockpit before, with its Summary and Board switch
 - A release workflow and `make dist`: an archive of both programs for each architecture, with checksums and a signed
-  statement of how it was built, and README's steps to install from one
+  statement of how it was built, and the steps to install from one by hand ([install.md](install.md#install-it))
 - Installing in one line: `scripts/install.sh` puts both programs in `~/.local/bin`, from a release checked against
   its sums or, while there is none, built from the source (`make install` in a clone); `workroom service` runs
   Workroom as a systemd user service that starts with your login and comes back after a crash

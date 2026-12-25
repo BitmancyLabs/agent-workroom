@@ -22,7 +22,7 @@ const CHECK: &str = concat!(
 );
 const MADE_UP: &str = "made up for this check alone";
 /// What a signed-in person may send (`MAX_BODY` in `api/mod.rs`): 12 MB, because people attach files. Latchwise's rule
-/// SI-12 says 2 MB at most; the README says that this is a chosen difference.
+/// SI-12 says 2 MB at most; docs/remote.md says that this is a chosen difference.
 const BODY_CAP: &str = "12582912";
 /// The rules the check looks at in Workroom. One that it stops looking at must not go by without a word.
 const LOOKED_AT: [&str; 11] = [
