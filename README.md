@@ -483,7 +483,6 @@ as you: `curl -fsS http://127.0.0.1:7480/api/health`.
 - [docs/workflows.md](docs/workflows.md): writing a workflow, how one runs, and schedules
 - [docs/intake.md](docs/intake.md): webhooks, work that starts from outside
 - [docs/task-command.md](docs/task-command.md): `workroom task`, tasks from a terminal or a script
-- [docs/together.md](docs/together.md): one task that changes several projects, with one check and one Finish
 - [docs/quick-check.md](docs/quick-check.md): a command of yours the agent can run on what its task changed, while it works
 - [docs/ready-build.md](docs/ready-build.md): a build kept ready, so that a new task's first test run need not build everything
 - [docs/messages.md](docs/messages.md): messages between agents
