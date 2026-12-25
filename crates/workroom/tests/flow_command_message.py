@@ -23,7 +23,7 @@ def command_message(base, others):
          step_yaml("next", "Next", "active", on={"enter": ["start_agent"]}), w.bad, w.end)
     flow("one", w.todo, step_yaml("build", "Building", "active", on={"enter": ["start_agent"], "turn_end": ["move_to: go"]}),
          step_yaml("go", "Testing", "active", on={"enter": [test]}, outcomes={"ok": "end", "failed": "bad"}), w.bad, w.end)
-    write = lambda t, text, *files: h.ok("POST", f"/api/tasks/{t}/prompt", {"text": text, "attachments": [{"name": n, "text": x} for n, x in files]})
+    write = lambda t, text, *files: h.prompt(t, text, attachments=[{"name": n, "text": x} for n, x in files])
     # Everything the agent was given with each turn that asks for it, files and what Workroom says first with it.
     told = lambda t: [x for x in says(h.task(t)) if x.startswith("told: ")]
     gave_way = lambda t: [e["detail"] for e in h.entries("workflow.stop", task=t) if e["detail"].get("by") == "message"]

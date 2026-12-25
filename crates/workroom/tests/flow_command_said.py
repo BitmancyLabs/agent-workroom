@@ -26,7 +26,7 @@ def command_said(base, others):
     flow("other", w.todo, step_yaml("go", "Works", "active", on={"enter": test, "comment": [run("another"), "start_agent"]}, outcomes=on), *after)
     flow("quiet", ask, step_yaml("go", "Talks", "active", on={"comment": test}, outcomes=on), *after)
 
-    write = lambda t, text, *files: h.ok("POST", f"/api/tasks/{t}/prompt", {"text": text, "attachments": [{"name": n, "text": x} for n, x in files]})
+    write = lambda t, text, *files: h.prompt(t, text, attachments=[{"name": n, "text": x} for n, x in files])
     chooses = lambda t, word, **more: h.ok("POST", f"/api/tasks/{t}/outcome", {"word": word, **more})
     flow_of = lambda t: h.task(t)["workflow"]
     lines = lambda t: [n for n in notes(t) if "your message came first" in n]
