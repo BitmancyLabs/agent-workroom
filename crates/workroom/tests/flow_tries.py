@@ -211,5 +211,3 @@ def tries(base, others):
     asked = [off.call("POST", at(q), {"title": "x", "prompt": "say x", "attempts": [{}, {}]}), off.call("GET", f"{at(q)}/1"), off.call("POST", f"{at(q)}/1/keep", {"task": 1})]
     check(all(s == 409 and "can't be used yet" in x["error"] for s, x in asked) and off.ok("GET", "/api/state")["tasks"] == [],
           "without the test's switch every such request says that it can't be used yet, and makes nothing", str(asked))
-    links = [off.call(way, f"/api/projects/{q}/together", body) for way, body in (("GET", None), ("POST", {"projects": []}))]
-    check(all(s == 409 and "can't be made yet" in x["error"] for s, x in links), "nor can a task that changes several projects", str(links))

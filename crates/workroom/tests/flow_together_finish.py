@@ -147,7 +147,7 @@ def together_finish(base, others):
 
     # Work in another project alone is work to finish; a task that changed nothing anywhere is closed, and its copies go.
     t = h.new_task(app, "writenow ../more/login/src/only.txt only there", title="Only there", mode="accept-edits", also=[login], start=True)
-    v = h.wait(t, checked); was = tip("app")
+    v = h.wait(t, lambda v: checked(v) and v["task"]["move"]["why"] != "working"); was = tip("app")
     s, said = h.call("POST", f"/api/tasks/{t}/done", {}); word = v["task"]["move"]["why"]
     check(word == "ready" and s == 409 and "changed files" in said["error"] and state(t) == "idle", "a task whose work is in another project alone is ready to finish, and is not closed as one that changed nothing",
           json.dumps([word, s, said]))
@@ -155,7 +155,8 @@ def together_finish(base, others):
     check(s == 200 and not said.get("closed") and said["changed"] is True and state(t) == "merged" and file("login", "src/only.txt") == "only there" and git(repos["app"], "diff", "--name-only", was, "main").strip() == "",
           "finished, its work is in that project, and no file of its own project is another", json.dumps(said)[:300])
     t = h.new_task(app, "hello", title="Only asked", mode="accept-edits", also=[login], start=True)
-    v = h.wait(t, idle); there = pathlib.Path(part(t, login)[0]); were = tip("app"), tip("login")
+    # At rest, and all that follows its turn is over.
+    v = h.wait(t, lambda v: idle(v) and v["task"]["move"]["why"] != "working"); there = pathlib.Path(part(t, login)[0]); were = tip("app"), tip("login")
     (there / "left.txt").write_text("not kept\n"); s, said = h.call("POST", f"/api/tasks/{t}/done", {})
     check(v["task"]["move"]["why"] == "answer" and s == 409 and "not committed" in said["error"] and there.is_dir(), "a file left in the other project's copy keeps the task open", json.dumps([v["task"]["move"]["why"], s, said]))
     (there / "left.txt").unlink(); s, said = h.finish(t)
