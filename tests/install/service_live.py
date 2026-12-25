@@ -179,8 +179,7 @@ def main():
             return task
 
         # A restart waits for a check that runs, and not for a turn. The check stands still until the restart is waiting
-        # for it, so nothing here leans on how fast this machine is. The service is started five times in all here, which
-        # is as often as its unit lets it start within two minutes: so the two are asked of one restart.
+        # for it, so nothing here leans on how fast this machine is.
         gate = "touch at-gate; until test -e go; do sleep 0.05; done; rm at-gate go"
         api("POST", f"/api/projects/{project}/check-command", {"command": f"{gate}; echo checked"})
         checked = api("POST", "/api/tasks", {"project_id": project, "title": "Checked", "prompt": "writenow a.txt a\nsay wrote", "mode": "accept-edits"})["id"]

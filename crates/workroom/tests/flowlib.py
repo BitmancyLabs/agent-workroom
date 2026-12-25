@@ -363,9 +363,13 @@ def rested(view):
 def persons_kept(base):
     """Every step of a person, in the record of every Workroom of this run, is kept with who did it (`person_id`), and it
     is somebody that Workroom's database has."""
-    for record in sorted(base.rglob("record/ledger.ndjson")):
-        if "backups" in record.parts:
-            continue
+    records = []
+    # Not `rglob`: a Workroom that still runs may be making its backup, and a folder that goes meanwhile ends that.
+    for folder, folders, files in os.walk(base):
+        folders[:] = [name for name in folders if name != "backups"]
+        if os.path.basename(folder) == "record" and "ledger.ndjson" in files:
+            records.append(pathlib.Path(folder) / "ledger.ndjson")
+    for record in sorted(records):
         db = record.parents[1] / "workroom.db"
         steps = [e for e in map(json.loads, record.read_text().splitlines()) if "person" in (e["actor"], e["detail"].get("principal"))]
         if not steps or not db.is_file():

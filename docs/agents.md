@@ -2173,8 +2173,10 @@ none.
 "Try again", and "Ask again" on a side question, send the last message once more without asking again: the agent and the
 conversation have it already.
 
-A key you sent all the same is in the conversation and with the model. The task's title, which names its branch and its
-commits, has it blanked. [`workroom task`](task-command.md) says the same on the terminal.
+A key you sent all the same is in the conversation and with the model. Discarding the task or the chat does not take
+it out of what Workroom keeps: if it was a mistake, make a new key where you got it and let the old one end there. The
+task's title, which names its branch and its commits, has it blanked. [`workroom task`](task-command.md) says the same
+on the terminal.
 
 ## Messages written while the agent works
 

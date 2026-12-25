@@ -1428,7 +1428,7 @@ impl Engine {
                 &json!({"message": subject_line(
                     message.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or(""),
                     200,
-                ), "ts": now()}),
+                ), "ts": now(), "base": base_sha}),
             );
         }
         let mut preface = preface;

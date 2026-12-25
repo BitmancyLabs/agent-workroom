@@ -656,7 +656,7 @@ fn each_thing_that_is_wrong_refuses_the_file_and_says_where() {
                 "    agent: builder",
                 "    agent: builder\n    show: [diff, secrets]",
             ),
-            "step build: show \"secrets\" is not one of diff, last_message, command_output, check, notes",
+            "step build: show \"secrets\" is not one of diff, last_message, command_output, check, notes, since_last",
         ),
         (
             with(
@@ -1149,7 +1149,7 @@ fn what_is_wrong_on_one_line_is_said_in_the_order_it_is_looked_at() {
             ("a", "ask_again must be a whole number from 0 to 3"),
             ("a", "stall_after \"soon\" must be a whole number of minutes, hours or days, such as 45m, 2h or 3d, from 1m to 30d"),
             ("a", "max_visits must be a whole number from 1 to 50"),
-            ("a", "show \"all\" is not one of diff, last_message, command_output, check, notes"),
+            ("a", "show \"all\" is not one of diff, last_message, command_output, check, notes, since_last"),
             ("a", "access \"all\" is not one of write, read, try"),
             ("a", "prompt \"/x\" must be a path inside the organization's folder, written from that folder (prompts/build.md)"),
             ("a", "agent \"A b\" must be the id of a named agent of this organization: lower-case letters, digits and dashes"),
@@ -1416,6 +1416,7 @@ fn the_published_schema_names_the_same_words_as_the_reader() {
     );
     assert_eq!(words(&step["properties"]["show"]["items"]["enum"]), SHOWS);
     assert_eq!(step["properties"]["show"]["uniqueItems"], true);
+    assert_eq!(step["properties"]["show"]["maxItems"], SHOWS.len());
     assert_eq!(
         words(&step["properties"]["beside"]["items"]["enum"]),
         BESIDE

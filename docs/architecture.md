@@ -441,7 +441,8 @@ copy of your files. What it wrote comes back through one checked path, and you r
    A project can have its check run in its own CI on GitHub instead (`engine/check_ci.rs`, `check_ci`), when you turn
    it on: Workroom makes a commit of the task commit's files by your git identity, pushes it as you, with your git
    hooks, to `workroom-check/tN` on the project's GitHub remote (made new each time, deleted once read), waits
-   for that commit's checks and check suites (`gh api` on the repository the push went to, 45 minutes at most), and
+   for that commit's checks and check suites (`gh api` on the repository the push went to, 45 minutes at most, and
+   as long again before that where GitHub is slow to begin the commit's run), and
    reads a failed GitHub Actions job's log for what failed. Handed over of it are the lines that said something
    failed, the first of them with a few lines around (8 before and 5 after, so a deep traceback lacks its outer
    frames), then the last 25 lines up to the end of the step that failed (the log's last
@@ -455,8 +456,14 @@ copy of your files. What it wrote comes back through one checked path, and you r
    whether the others passed and failed because one of them was cancelled: one that began when a cancelled job and
    all else of the same run of the workflow was over, and failed within two minutes, is taken for that. Nothing is
    sent to the agent, and its page is shown to you. A failure of the code's own beside it goes back as ever, with its
-   own log only. Your CI must run on pushes to `workroom-check/*`; when no check starts within 4 minutes, the check
-   could not run.
+   own log only. Your CI must run on pushes to `workroom-check/*`; when no check starts within 4 minutes and GitHub
+   has made no run of the commit, the check could not run. A run that GitHub has made and not begun, because its
+   machines are all taken or an earlier run of the branch goes first, is waited for (45 minutes at most): the task
+   says that the check has not begun yet, and the 45 minutes of the run itself count from when its first check is
+   there. If the wait for a machine runs out, the check ends with an error that says so, and Workroom asks GitHub to
+   cancel the run (the error says when GitHub did not). A run that ended without a check, as one cancelled before it
+   began does, ends the check with an error that says that; so does GitHub not saying, four times in a row, which
+   runs the commit has.
    A project that checks in its CI can also have the CI run what failed once more, for tests that fail now and then
    without a fault in the work (`check_ci_again` is `once`; `ci_again` in `POST /api/projects/N/check-command`; off
    unless you turn it on). Then a failed job whose lines, those Workroom would hand to the agent, name a file the
@@ -1606,7 +1613,10 @@ it was before. What is promised of them:
   copied into its sandbox is waited for even past the limit, since nothing in the store says yet that it is there; a
   Stop finds it too. A turn cut in the end stays marked as running, so the start treats it as any cut turn; that it
   was cut on purpose is in a field of its own (`turns.cut_why`), which its agent, the task's conversation and the page
-  say. For a service, systemd restarts it once the wait is over, so a new unit file is used. A plain
+  say. For a service, systemd restarts it once the wait is over, so a new unit file is used. systemd gives up a
+  service that was started five times within two minutes; a start or restart asked for with `workroom service` first
+  sets that count back (`systemctl --user reset-failed`). Starts systemd makes itself after a crash still count, and
+  so does a plain `systemctl --user restart`. A plain
   `systemctl restart` or `stop`, a signal and the machine going down end Workroom at once, as before: systemd's own
   stop has 30 seconds, and a longer one would hold up a shutdown.
 - **Why not for turns.** This reverses two earlier choices: that a restart waits for running turns to end, and that a
