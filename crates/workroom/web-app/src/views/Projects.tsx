@@ -6,6 +6,7 @@ import { FolderGit2 } from "lucide-react";
 import { NothingYet } from "@/components/app/nothing-yet";
 import { openProjectSettings } from "../lib/openSettings";
 import { place, useNav } from "../lib/route";
+import { afterTurns, checkWhen, finishButton } from "../lib/words";
 import type { Here } from "../lib/here";
 
 // What a list of projects says when the open organization has none, and that one added now is put in it.
@@ -14,7 +15,8 @@ export const addedHere = (here: Here) => (here.many ? ` One you add now is put i
 
 // A project's check, in short: the command, or that there is none, and the way to its settings, where it is changed.
 function CheckSummary({ p }: { p: any }) {
-  const more = [p.check_when === "asked" ? "runs only when asked" : "", p.check_prepare ? `prepares with ${p.check_prepare}` : "",
+  const when = checkWhen(p);
+  const more = [when === "asked" ? "runs only when asked" : when === "finish" ? `runs at ${finishButton(p)}, ${afterTurns(p.quick_check)}` : "", p.check_prepare ? `prepares with ${p.check_prepare}` : "",
     p.check_carry ? `carries ${p.check_carry}` : ""].filter(Boolean).join("; ");
   return (
     <div className="check-box">

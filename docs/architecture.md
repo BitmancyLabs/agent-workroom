@@ -245,7 +245,7 @@ copy of your files. What it wrote comes back through one checked path, and you r
    the same place. So a Python `.venv` or a `node_modules/.bin` the agent made is whole when a later sandbox is handed
    the worktree; a link that leads anywhere else stays out and is named. If you gave the project a check command (`make test`,
    a linter, anything that ends with 0 when the work is fine), the program runs it on that commit, in a sandbox of its
-   own with no network and no sign-in, and shows you the result (or only when you ask, if the project says so). The
+   own with no network and no sign-in, and shows you the result (or only when you ask, or when you finish the task, if the project says so). The
    check gets the commit's files, not the worktree: nothing the agent or a tool left there and did not commit, and
    none of the agent's build output. Only the build output of the task's earlier checks is kept beside them, so a
    build need not start from nothing each time; a task's first check starts from the build output of the check copy
@@ -342,8 +342,10 @@ copy of your files. What it wrote comes back through one checked path, and you r
    is not known to have passed, the page says what you can do: finish anyway, or put its lines into a script. A check
    that ended with 0 and failed by a part before its end is sent to the agent too, which can fix that part; it is told
    that the command is yours to change. Tests are spoken of only where the output holds a test program's words. The output of the others is never read.
-   The check runs on a task's work only, never on a branch of your own, and nothing is merged or refused because of
-   its result.
+   The check runs on a task's work only, never on a branch of your own, and nothing is merged because of its result.
+   A project may have it hold work back: with the check at Finish (below), work goes in only once a check of that very
+   commit has ended and you know what it said. In the other projects nothing is refused because of it, but for a check
+   that still runs when you press Finish and then fails: the task leaves the line, and you decide.
    No check follows a turn of a task with no change of its own (it would be a check of the base), nor a turn that an
    update from the base follows at once: the check is then of what the update made.
    A check that fails after a turn goes back to the agent (`engine/check_fix.rs`): Workroom names the tests it failed
@@ -396,6 +398,11 @@ copy of your files. What it wrote comes back through one checked path, and you r
    discarded or gone is removed at the look after a start (`workroom.tidy`). How it ended is read from the exit codes
    of its parts alone, never from its words: an end by a signal, such as the system's when memory runs out, is "could not run", not "found something". It writes nothing to the table of checks, so no task is ready, or refused,
    because of it; the record has each run as `check.quick`.
+   A project with both can have its quick check after each turn and its check at Finish (`check_when` is `finish`,
+   `engine/quick_after.rs`). The program then runs the quick check itself, in the same line and sandbox, and keeps how it
+   ended in a table of its own (`quick_checks`): whatever asks whether the check passed reads `checks`, and finds nothing
+   there. When the quick check is taken away, or goes with the task that made it, the check stays at Finish and nothing
+   runs after a turn.
    A person who writes no command can ask for one from their own sentences (`engine/own_words.rs`). The agent of an
    ordinary task writes it into the project's files. So that it has no reason to run a command, the program first puts
    the file that reads yours into the task's copy, following no link, and runs it there in a sandbox like the setup's
@@ -558,7 +565,10 @@ copy of your files. What it wrote comes back through one checked path, and you r
    message to it makes worktree and branch again from the base branch. A discarded task's worktree is removed and its
    branch kept, since its work is nowhere else.
    For a project whose remote takes work by pull request, Review & finish also offers Push branch and Open draft PR
-   (`engine/publish.rs`): `git push REMOTE BRANCH`, and for the second `gh pr create --draft` after it, run on this
+   (`engine/publish.rs`): `git push REMOTE COMMIT:refs/heads/BRANCH`, and for the second `gh pr create --draft` after
+   it. The commit is one for the whole work, in the person's name (`worktree::one_commit`), and a later one goes on top of
+   it: the commits of the task's turns stay here, since they hold what a turn wrote and a later one took out, a secret
+   too. The base's own commits that are not online yet go along, and the page names them. Both commands run on this
    machine outside the sandbox, in the project folder, as the person would type them there, with their own git and gh
    sign-in and their own git hooks (a pre-push check is theirs and is not gone around; the worktree is never the
    folder they run in, so no hook is read from the agent's files). Only the person's press starts them: the page shows
@@ -571,7 +581,10 @@ copy of your files. What it wrote comes back through one checked path, and you r
    is looked along when something about it changes, at the end of every turn and with the clock's look. It goes in only
    as the commit the person read. A changed commit, a check that fails or is not known to have passed, or a versions
    choice sends it back with the reason (`finish.line.left`), and the next one passes it; one whose check runs is passed
-   meanwhile. One that clashes goes to its agent, as with the person's own Update, and is passed too
+   meanwhile. Where the check waits for Finish (`check_when` is `finish`), work that no check has looked at as it is now
+   does not go in: taking its place starts the check, or has it combined first where it clashes with what is there by
+   then, so that it is checked once. A check that fails while the task stands in line sends it back, also when Finish is
+   pressed again meanwhile. What cannot be read just then is not known, and waits. One that clashes goes to its agent, as with the person's own Update, and is passed too
    (`engine/finish_combine.rs`, state `combines`). What comes of it is new work nobody has read: it is shown to the
    person, who finishes it, and it keeps its place for that. Where the person said so for the project
    (`projects.after_combine`), it goes in by itself once its check has passed; never in a project with a command after
@@ -691,7 +704,7 @@ has no event of any of it: open pages are told with one that is not kept.
 | `crates/worktree` | The git a task needs: its own worktree and branch, commits, the diff, and the merge. Finish puts a task on the base branch as one commit (a squash merge, the person's name on it and each agent in a `Co-Authored-By` line): the task's branch holds a commit for each of its agent's turns, and what one turn wrote and a later one removed would otherwise stay in the project's history and go with every push. The task's own commits are kept under `refs/workroom/finished/` (never a branch, so no push takes them), its change still reads from them, and a reopened task starts again at the base's tip. For a plain folder (`history.rs`), a repository in Workroom's data folder (`history/`) keeps its history, and every git call on that folder names it by `GIT_DIR` and `GIT_WORK_TREE`, never by anything in the folder: nothing is written there but the work a person keeps. Its config names no work tree, so a task's linked worktree never takes the person's folder for its own. The folder is saved as it is, with the person's name, before a task starts from it, before its work comes back (Finish), before an update and before a reopen (`engine/kept.rs`, `folder.save` in the record), so a merge never walks over an edit of theirs. Each save, and each commit of a task's work, first looks at what the kept repository's exclude file leaves out (`left_out.rs`): a folder is left out only when what is in it shows that a tool made it (`made_by_a_tool`), never for its name, and also when the history holds a file in it (that file's changes are still saved, nothing else in the folder comes in), and what is left out is named on the project's page. That page only reads: it holds no lock a task's start waits for, stops after a few seconds, and says when it did. A file that an ignore rule leaves out is in no save and no commit, and git writes over one without a word: before anything is written into a project's own folder (Finish, keep, the undo of a keep, Update main), in a git project as well, `never_saved.rs` looks for such files where the work would write, and stops with nothing changed, naming them. A file both changed stops the keep with nothing changed until the person chooses for each such file: theirs, the agent's, or both, the agent's then beside theirs as `NAME (agent's version).EXT` (`keeping.rs`). A keep can be undone (`unkeep`): a revert of its merge, so what the person changed after it stays, and refused with nothing changed where they changed since a file the keep brought; the task gets its branch and copy back |
 | `crates/agent` | The agent program: which kinds there are and what each needs, how it is shown in the sandbox, what it may do without asking, and the wall around Claude Code's sign-in |
 | `crates/basics` | Small helpers most of it uses: what a name may be, where the data folder and its files are, lists and long texts in a sentence, files written whole or not at all, random bytes |
-| `crates/signin` | Signing in to the page: the password and how it is stored, the kept sign-ins, the limit on wrong guesses and the first-time setup code. It knows of no request: the page's server (`api/gate.rs`) reads the cookie, asks it, and passes its answers on. Where it differs from Latchwise's rules is said at its top |
+| `crates/signin` | Signing in to the page: the password and how it is stored, the backup code for a forgotten one, the kept sign-ins, the limit on wrong guesses and the first-time setup code. It knows of no request: the page's server (`api/gate.rs`) reads the cookie, asks it, and passes its answers on. Where it differs from Latchwise's rules is said at its top |
 | `crates/settings` | The settings: what the file and the environment say, every check of it, and writing it back. A budget and the web search service are here as the file says them; counting and searching are the program's |
 | `crates/chat-agent` | Model only: Workroom's own small agent program around a bare model, with its tools and the task's tool servers. `workroom chat-agent` runs it in the sandbox ([below](#accounts-on-a-model-server)) |
 | `crates/office` | Makes a Word document from Markdown and an Excel workbook from rows of cells, with the results of its formulas, and reads what either says. It is given the bytes, opens no file and uses no network ([files.md](files.md#making-a-word-document-or-an-excel-workbook)) |
@@ -1003,7 +1016,7 @@ in with the page password, or is refused when there is none. What holds the door
   by its /64, so the many addresses of one network are one guesser. A right password is not counted. This user's
   own browser on this machine needs no password and is never stopped by any of it, so the person can always reach
   the page there (or run `workroom password set`). The password of now, which a change of it on the page asks for, is
-  checked in the same place with the same count, on this machine too. What this does not hold: behind a reverse proxy on this machine
+  checked in the same place with the same count, on this machine too, and so is a backup code. What this does not hold: behind a reverse proxy on this machine
   every browser it serves comes from the proxy's address, so they share one address's tries, and one stranger's
   wrong guesses make the others wait too. Workroom does not take the proxy's `X-Forwarded-For` as the address: it
   has no way to know which proxy to believe. Tests in `api/tests.rs` and `crates/signin/src/tests.rs` hold it.
@@ -1015,7 +1028,7 @@ in with the page password, or is refused when there is none. What holds the door
   it too, until the 90 days are over. Use is written to `page-sessions` at most once an hour for each sign-in. A
   sign-in may so end up to an hour early, or two after a restart, never late. Tests in `api/tests.rs` and
   `tests/pages-sign-in.mjs` hold it.
-- **A person sees and ends their own sign-ins, and only who knows the password changes it** (`crates/signin/src/sign_ins/own.rs`,
+- **A person sees and ends their own sign-ins, and only who knows the password, or has its backup code, changes it** (`crates/signin/src/sign_ins/own.rs`,
   `own_sign_ins` in `api/gate.rs`; Settings, Signing in). `POST /api/sign-ins` lists them, `/api/sign-ins/end` and
   `/api/sign-ins/end-others` end one or all others, `POST /api/password` changes the password. Each passes the checks of
   every request, and looks at whether who asks is still signed in once more when its turn comes, so of two browsers that
@@ -1031,6 +1044,26 @@ in with the page password, or is refused when there is none. What holds the door
   from this machine, or change the password. Where a disk knows no locks on a folder, a change in the terminal at the very
   moment of one on the page is not held apart. Tests in `crates/signin/src/tests.rs`, `api/tests.rs` and
   `tests/pages-signing-in.mjs` hold it.
+- **A backup code opens the page to who forgot the password, once** (`crates/signin/src/sign_ins/backup_code.rs`; Settings,
+  Signing in, and "Use a backup code" where the page asks for the password). One code, 25 letters and digits (123 random bits), in
+  one answer and nowhere after it. It is made (`POST /api/backup-code/make`) and deleted (`/api/backup-code/delete`) only
+  with the password of now, also on this machine, so a stolen sign-in is not enough. `page-backup-code`, for its owner
+  alone, keeps a one-way hash of the code together with the stored password and the person: a password that was changed in
+  any way, by an older Workroom too, makes the code worthless without anybody touching the file. A missing, damaged or
+  unreadable file means that there is no code. `POST /api/signin/backup-code` takes the code and the new password from a
+  browser that is not signed in, in the same place, with the same locks and order of steps as a change of the password: of
+  two at once one wins, and a step that cannot be recorded or a password that cannot be saved changes nothing, the code
+  still holds. Then every sign-in ends, this browser gets a new one, and a new code comes with the answer, as it does when
+  who has a code changes the password in Settings. The file holds the old code and the new one for the moment in which the
+  password is written, and only the one of the password that is there counts, so a stop halfway leaves one that works.
+  A wrong code is a guess like a wrong password, and its answer is the same whether there is a code or not. The record
+  says that a code was made or deleted, and that the password was changed with it and on what kind of device; Settings
+  says when that was last, from the record, where who has only the code cannot take it out. What this does not hold: whoever
+  has the code has the page, as with the password. The hash of a wrong code is worked out before the file is looked at,
+  but reading a file that is there takes some microseconds longer than finding none. When Workroom stops between the
+  record's step and the saving, the record and Settings name a change that did not come about. Backups made by a Workroom
+  from before the code take the file along; it holds the hash alone, which nobody can guess back. Tests in
+  `crates/signin/src/tests/backup_code.rs`, `api/tests.rs` and `tests/pages-backup-code.mjs` hold it.
 - **A live stream ends with the sign-in that opened it.** `/api/events` asks whether it still holds before each event
   and at least every second. This user's own browser has no sign-in, and its stream is not asked. Tests in
   `api/tests.rs` and `tests/pages-sign-in.mjs` hold it.
@@ -1121,7 +1154,7 @@ moment, and appends are not held up for the database's copy. In the copy, a work
 stopped and its item waits for the person, by the same statement as for a copy that `workroom database put-back` puts back
 (`db/commands.rs`): once put back, it may have run since. With them goes the settings folder; keys stay out, as each
 is promised to be in one file only, and so does what is secret in the settings folder (`backup/secrets.rs`): the local
-authority's folder `https/`, `page-password`, `page-account` and `page-sessions`, the file `https.key` names, agents' sign-in files and
+authority's folder `https/`, `page-password`, `page-account`, `page-sessions` and `page-backup-code`, the file `https.key` names, agents' sign-in files and
 accounts' login folders, all known by their real paths wherever in the folder they are; and any other file that is a
 private key or a sign-in by its name (`.pem`, `.key`, `.env`, `credentials.json` and the like) or by what it holds (a
 PEM or PGP private key, a password's hash). When the settings file cannot be read, so that what it names is not known,

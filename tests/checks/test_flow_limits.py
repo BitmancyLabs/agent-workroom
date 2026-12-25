@@ -1,3 +1,4 @@
+# seconds: 25
 """The flow check never waits without end, and says what it waited for.
 
 A Workroom that printed a warning before the line for its page once left a part of the flow check waiting for the end

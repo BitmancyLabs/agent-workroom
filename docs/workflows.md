@@ -415,7 +415,7 @@ machine or in the project's CI), so the command stands in one place:
 
 - **It is about the work the last step left**: the item's last commit. A check that runs on that commit already is
   waited for, and one that ran on it before with the same command is used and not run again. Otherwise it starts now,
-  also in a project whose check runs only when you ask. When the work changes meanwhile, the old result moves nothing
+  also in a project whose check runs only when you ask or at Finish: what a quick check said is no result here. When the work changes meanwhile, the old result moves nothing
   and the changed work is checked. Run this step again uses no result that was there before.
 - **What it said goes to the next step's agent**, as a command's output does: that it passed, or the tests that failed
   and the end of what it wrote. `show: [check]` tells it to any other step's agent, a reviewer say.

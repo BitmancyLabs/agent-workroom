@@ -896,6 +896,22 @@ try {
     assert.equal(called.doing, "running the project's quick check");
     assert.ok(!/test/.test(called.doing + called.done));
   });
+  check("a quick check Workroom ran after a turn says who has what it found, and offers it only while it is the newest", () => {
+    const note = (id, data) => ({ id, kind: "note", ts: id, data });
+    const quick = (id, state, run) => note(id, { check_quick: state, run, command: "sh words.sh", after_turn: true });
+    const last = (events) => { const b = convo.buildConversation(events, {}, undefined, { task: 7, project: 1 }).filter((x) => x.t === "quick").at(-1); return [b.state, b.sent, b.who]; };
+    const found = [quick(1, "running", 1), quick(2, "found", 1)];
+    assert.deepEqual(last(found), ["found", false, ""], "what it found can be sent");
+    const held = note(3, { quick_held: "busy", send: true, text: "Not sent to the agent: it was working." });
+    assert.deepEqual(last([...found, held]), ["found", false, "Not sent to the agent: it was working."]);
+    assert.deepEqual(last([...found, note(3, { quick_fix: 1, of: 2, text: "x" })]), ["found", true, "The agent has it: Workroom sent it to put right (1 of 2 in a row)."]);
+    const older = convo.buildConversation([...found, { id: 4, kind: "check", ts: 4, data: { state: "failed", head: "abc", command: "make" } }], {}, undefined, { task: 7, project: 1 });
+    assert.deepEqual(older.map((b) => [b.t, b.sent]), [["quick", true], ["check", false]], "a check of all the work takes its place");
+    assert.deepEqual(last([quick(1, "nothing", 1)]), ["nothing", true, ""], "nothing found is nothing to send");
+    // The agent's own runs are its own to act on, and leave a check's button where it is.
+    const own = convo.buildConversation([older[1] && { id: 1, kind: "check", ts: 1, data: { state: "failed", head: "abc", command: "make" } }, note(2, { check_quick: "found", run: 1, command: "x" })], {}, undefined, { task: 7, project: 1 });
+    assert.deepEqual(own.map((b) => [b.t, b.sent]), [["check", false], ["quick", true]]);
+  });
   check("a new run of the step for all that was finished together leaves the task's own failed step its button, and the other way round", () => {
     const step = (id, state, group) => ({ id, kind: "note", ts: id, data: { after_finish: state, ...(state === "started" ? { text: "Running" } : { summary: "It stopped" }), ...(group ? { group: [7, 8] } : {}) } });
     const over = (...events) => convo.buildConversation(events, {}, undefined, { task: 7, project: 1 }).filter((b) => b.t === "afterEnd").map((b) => [b.group, b.done]);

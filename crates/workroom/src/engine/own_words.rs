@@ -800,6 +800,8 @@ impl Engine {
                 || self.set_quick_check(&project, before).is_err()
             {
                 ""
+            } else if before.is_empty() && check::check_when(&project) == check::AT_FINISH {
+                "The quick check made from your sentences went with it, so nothing looks at the work after a turn now. The full check still runs before any work goes in."
             } else if before.is_empty() {
                 "The quick check made from your sentences went with it, so it is not in use."
             } else {

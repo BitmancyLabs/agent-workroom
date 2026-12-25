@@ -205,7 +205,8 @@ No sign-in for the agent program was found. Start /usr/local/bin/claude now, her
   covered by what was accepted, and asks nothing.
 - `setup` asks two things only: tool folders, when none are set, and whether to start the agent program to sign in,
   when no sign-in is found. The other values are shown, and `workroom config set` changes them.
-- The page password is kept hashed in its own file beside the settings, and whose it is in another, never in this file.
+- The page password is kept hashed in its own file beside the settings, whose it is in another and the
+  hash of its backup code in a third, never in this file.
 - What agents run as: `new work as` is what a task, a quick chat or an item that names no agent runs as
   (`agent.default`), and `accounts` lists the other logins, API keys and model servers of the file. When new work runs
   as one of those accounts, a `new work` line under `network` says the places it reaches (a model server's own address

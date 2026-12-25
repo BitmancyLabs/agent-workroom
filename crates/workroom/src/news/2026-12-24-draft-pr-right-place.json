@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "19:52",
+  "kind": "fixed",
+  "title": "Open draft PR works in a copy of somebody else's project",
+  "body": "When your project was also linked to the one it was copied from, Open draft PR looked for your branch in the other one and failed. It now opens the pull request where the branch was sent.",
+  "open": "",
+  "moved": []
+}

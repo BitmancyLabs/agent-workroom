@@ -14,7 +14,8 @@ whether all is well.
 4. **Read the diff** in the Changes tab. You can send a follow-up. If you gave the project a check command (in its
    settings, under Check after each turn), such as `make test`, the task also shows whether it passed on that commit: the
    program runs it after each turn on the commit's files alone, in a sandbox with no network (or, when its settings say
-   so, only when you ask with Run the check). Workroom has no review of its own: a second agent that
+   so, only when you ask with Run the check, or once, when you finish the task, with a
+   [quick check](quick-check.md) after each turn). Workroom has no review of its own: a second agent that
    reviews the work is a step of a workflow you write
    ([an example](examples/workflows/build-and-review.yaml)).
 5. **Merge it or discard it.** The merge is a local `git merge` into the branch that is checked out in your project
@@ -25,7 +26,9 @@ whether all is well.
    `__pycache__` does not count); a message to the task makes them again. A discarded task's branch stays.
    For a project whose remote takes work by pull request, Push branch and Open draft PR hand the branch on there
    instead: each shows its exact command (`git push`, `gh pr create --draft`) before it runs with your own sign-in,
-   and the record keeps what ran. A task's details show its work copy's folder, to open in an editor or a terminal.
+   and the record keeps what ran. The work goes out as one commit in your name, so what the agent wrote and took out
+   again on the way stays on your computer. A task's details show its work copy's folder, to open in an editor or a
+   terminal.
    When the project is Workroom's own source and the running program was built in it, the finish says the running
    program is unchanged: build it again your way, then Restart Workroom in Settings.
 

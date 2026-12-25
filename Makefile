@@ -60,9 +60,11 @@ design:
 	@if command -v node >/dev/null; then node $(WEB)/src/components/workbench/kit-guard.mjs $(WEB); \
 	else echo "design: kit-guard NOT RUN, there is no Node.js on this machine"; [ -z "$${CI:-}" ]; fi
 
-# The checks' own tests: each rule must refuse a planted example.
+# The checks' own tests: each rule must refuse a planted example. A file at a time in a process of its own, CHECK_JOBS
+# side by side, the longest first (`# seconds: N` in a file says how long it takes; a file says it from 5 seconds up).
+CHECK_JOBS ?= 4
 test-checks:
-	$(PYTHON) -m unittest discover -s tests/checks -p 'test_*.py'
+	$(PYTHON) scripts/side_by_side.py --jobs $(CHECK_JOBS) $(foreach f,$(sort $(wildcard tests/checks/test_*.py)),"$(PYTHON) -m unittest discover -s tests/checks -p $(notdir $(f))")
 
 # The page's React program is in crates/workroom/web-app, built into web/ui.js and the files beside it, which git ignores.
 # scripts/build_page.sh builds them when they are missing or older than their source; `make web` checks the types too.

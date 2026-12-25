@@ -70,6 +70,9 @@ def aside(base, others):
     # Asked while the task works.
     h.prompt(t, "waitfor go\nsay task went on")
     working = h.wait(t, lambda v: v["turns"][-1]["state"] == "running" and "turn 2" in " ".join(says(v)))
+    told = s.view()["told"]
+    check(told["again"] == "The task is at work now, so most of it is cheap to read again." and told["tokens"] == 500,
+          "while the task works that is said, with how much its conversation holds now", json.dumps(told))
     file = conversation(h, working)
     before = (file.read_text(), [e["id"] for e in working["events"]])
     a = s.ask("say aside-one\nwrite made.txt two\nwritenow made.txt three\nargv\ncat made.txt\nwaitfor go\nmcp")
@@ -84,7 +87,9 @@ def aside(base, others):
     check("not allowed to write made.txt" in words and "could not write made.txt" in words and not h.task(t)["permissions"]
           and "one" in words and h.ok("GET", "/api/state").get("permissions", []) == [], "what it wants to write is refused, and the person is asked for nothing", words)
     args = next(x for x in said if x.startswith("args: "))
+    fence = next(e["detail"]["fence"] for e in h.entries("session.sandbox") if e["subject"] == f"task/{a}")
     check("--fork-session" in args and "--mcp-config" not in args and "mcp servers: none" in words
+          and not any(x.startswith(("messages: ", "questions: ")) for x in fence)
           and all(w in started_with for w in args.split() if w.startswith("--") and w not in ("--fork-session", "--resume")),
           "it is started as the task was, in a copy and with no tool server", f"{args}\n{started_with}")
     now = h.task(t)

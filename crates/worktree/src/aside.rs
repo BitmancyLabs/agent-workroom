@@ -17,7 +17,7 @@ pub fn aside_branch(base: &str, tip: &str) -> String {
 }
 
 /// Whether `a` is `b` or one of the commits `b` came from.
-pub(crate) fn is_ancestor(repo: &Path, a: &str, b: &str) -> Result<bool, String> {
+pub fn is_ancestor(repo: &Path, a: &str, b: &str) -> Result<bool, String> {
     match run(repo, &["merge-base", "--is-ancestor", a, b])? {
         (0, _, _) => Ok(true),
         (1, _, _) => Ok(false),

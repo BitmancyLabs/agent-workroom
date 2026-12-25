@@ -182,12 +182,15 @@ try {
   await b.until("document.querySelector('#ps-check-carry')?.value === 'node_modules,web/vendor'", "the folders to carry in to be saved");
   ok(true, "beside it, the folders the check carries in from the work are kept, tidied");
   // When the check runs by itself: after each turn, or only when asked (Run the check on a task).
-  await b.click("#ps-check-asked"); await b.click("#ps-check-save");
+  const runsWhen = (when) => b.evaluate(`(() => { const s = document.querySelector("#ps-check-when"); s.value = "${when}"; s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+  ok(await b.evaluate(`(() => { const s = document.querySelector("#ps-check-when"); return s.value === "turn" && s.querySelector("[value=finish]").disabled; })()`),
+    "it runs after each turn unless the person says otherwise, and with no quick check it cannot be left to Finish");
+  await runsWhen("asked"); await b.click("#ps-check-save");
   await b.until("/runs it when you ask/.test(document.querySelector('#toast').textContent)", "the check to be set to run when asked");
   ok(await b.evaluate("fetch('/api/state').then((r) => r.json()).then((s) => s.projects[0].check_when)") === "asked"
     && /project\.check_when/.test(await b.evaluate("fetch('/api/record?limit=50').then((r) => r.text())")),
     "the check can be set to run only when asked, beside the command, and the record says so");
-  await b.click("#ps-check-asked"); await b.click("#ps-check-save");
+  await runsWhen("turn"); await b.click("#ps-check-save");
   await b.until("fetch('/api/state').then((r) => r.json()).then((s) => s.projects[0].check_when === 'turn')", "the check to run after each turn again");
   ok(true, "and back to after each turn");
   await b.click("#ps-close");

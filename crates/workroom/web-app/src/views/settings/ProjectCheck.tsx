@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { queryClient } from "../../lib/query";
 import { ago } from "../../lib/time";
+import { afterTurns, checkWhen, finishButton, type CheckWhen } from "../../lib/words";
 import { Switch } from "@/components/ui/switch";
 import { CardFoot, CardRow, CommandRow, useCardSave } from "./cards";
 
@@ -34,7 +35,7 @@ export function ProjectCheck({ p }: { p: any }) {
   const [command, setCommand] = useState(p.check_command ?? "");
   const [prepare, setPrepare] = useState(p.check_prepare ?? "");
   const [carry, setCarry] = useState(p.check_carry ?? "");
-  const [asked, setAsked] = useState(p.check_when === "asked");
+  const [when, setWhen] = useState<CheckWhen>(checkWhen(p));
   const [quick, setQuick] = useState(p.quick_check ?? "");
   const sameQuick = quick.trim() === (p.quick_check ?? "");
   const [ready, setReady] = useState(p.ready_build ?? "");
@@ -52,15 +53,16 @@ export function ProjectCheck({ p }: { p: any }) {
   const [again, setAgain] = useState(savedAgain);
   const { why, edited, save } = useCardSave(`/api/projects/${p.id}/check-command`);
   const same = command.trim() === (p.check_command ?? "") && prepare.trim() === (p.check_prepare ?? "") && carry.trim() === (p.check_carry ?? "")
-    && asked === (p.check_when === "asked") && rounds === savedRounds && nested === savedNeeds.includes("nested") && browsers === savedNeeds.includes("browsers") && inCi === savedCi && (!inCi || again === savedAgain) && sameQuick && sameReady;
+    && when === checkWhen(p) && rounds === savedRounds && nested === savedNeeds.includes("nested") && browsers === savedNeeds.includes("browsers") && inCi === savedCi && (!inCi || again === savedAgain) && sameQuick && sameReady;
   const onSave = () => {
     // The rounds and the needs go only when changed, so a save of the command alone records nothing more.
     const needsNow = [...(nested ? ["nested"] : []), ...(browsers ? ["browsers"] : [])];
-    void save({ command, prepare, carry, when: asked ? "asked" : "turn",
+    void save({ command, prepare, carry, when,
       ...(rounds !== savedRounds ? { fix_rounds: Number(rounds) } : {}),
       ...(needsNow.join(",") !== savedNeeds.join(",") ? { needs: needsNow } : {}),
       ...(inCi !== savedCi ? { in_ci: inCi } : {}), ...(inCi && again !== savedAgain ? { ci_again: again } : {}), ...(sameQuick ? {} : { quick }), ...(sameReady ? {} : { ready }) }, {
-      said: !command.trim() ? (quick.trim() ? "Saved: a quick check for the agent, and no check after its turns." : "Saved: no check.") : asked ? "Saved: Workroom runs it when you ask, with Run the check on a task."
+      said: !command.trim() ? (quick.trim() ? "Saved: a quick check for the agent, and no check after its turns." : "Saved: no check.") : when === "asked" ? "Saved: Workroom runs it when you ask, with Run the check on a task."
+        : when === "finish" ? (quick.trim() ? `Saved: Workroom runs the quick check after each turn, and the check when you press ${finishButton(p)}.` : `Saved: Workroom runs the check when you press ${finishButton(p)}. With no quick check, nothing runs after a turn.`)
         : "Saved: Workroom runs it after each turn of the agent.",
       // A task's page shows its project's check: the tasks are asked for again.
       afterState: () => void queryClient.invalidateQueries({ queryKey: ["task"] }),
@@ -72,10 +74,11 @@ export function ProjectCheck({ p }: { p: any }) {
   );
   return (
     <section className="settings-sec" data-section="check" id="ps-check"><h3 className="text-balance">Check after each turn</h3>
-      <p className="dim small">Workroom runs this itself on the files of a task's commit after each turn of the agent, in a sandbox with no network and no sign-in, and shows whether it passed. Nothing is merged or refused because of it.</p>
+      {when === "finish" ? <p className="dim small">{`${quick.trim() ? "Workroom runs the quick check itself on what a task has changed after each turn of the agent, and the check on all of it" : "There is no quick check, so nothing runs after a turn. Workroom runs the check on all of a task's work"} when you press ${finishButton(p)}, in a sandbox with no network and no sign-in. The work goes in once the check has passed. If it fails, the agent gets it and the task leaves the line: finish it again then. While a workflow of your own goes on with a task, that says what comes next, and the agent is sent nothing.`}</p>
+        : <p className="dim small">Workroom runs this itself on the files of a task's commit after each turn of the agent, in a sandbox with no network and no sign-in, and shows whether it passed. Nothing is merged or refused because of it.</p>}
       {field("command", "Check command", "Any command that ends with 0 when the work is fine: tests, a linter, a build. Every part of it counts: in make test | tee log, the end of make test too. Write || true after a part that may fail. Run by bash, or by sh where the machine has no bash. Empty: no check.", command, setCommand, "e.g. make test (none)")}
       {/* Right under the command: what Workroom does when it fails is the first thing to know about a check. */}
-      <CardRow name="check.fix" label="When the check fails" htmlFor="ps-check-fix" help="Workroom gives the agent what failed and lets it try again, up to this many turns in a row, before the task waits for you. Each of those turns uses your agent's usage. A message of yours starts the count again. Never: every failure waits for you.">
+      <CardRow name="check.fix" label="When the check fails" htmlFor="ps-check-fix" help={`Workroom gives the agent what failed and lets it try again, up to this many turns in a row, before the task waits for you. Each of those turns uses your agent's usage. What the quick check finds after a turn goes back the same way, and is counted alone. A message of yours starts the count again. ${when === "finish" ? "While a workflow of your own goes on with a task, that" : "For a task on a workflow of your own, the workflow"} says what comes next instead. Never: every failure waits for you.`}>
         <select id="ps-check-fix" value={rounds} onChange={(e) => { setRounds(e.target.value); edited(); }}>
           {["0", "1", "2", "3", "4", "5"].map((n) => <option key={n} value={n}>{fixWords(n)}</option>)}</select>
       </CardRow>
@@ -84,8 +87,11 @@ export function ProjectCheck({ p }: { p: any }) {
       {field("ready", "Build ahead for new tasks", "For a project that takes long to build: the command that builds it. Workroom keeps one build ready, made by itself in the background when the project's main version has changed. The tests an agent runs in a new task then start from a copy of it instead of from nothing. The check above never uses it. It takes disk space for that one build and a copy for each open task; the full description is in docs/ready-build.md.", ready, setReady, "e.g. make build (none)")}
       <ReadyLine p={p} />
       {field("carry", "Folders it needs from the work", "The check gets the commit's files only. Ignored folders it needs from the task's work copy, such as installed packages, separated by commas.", carry, setCarry, "e.g. node_modules (none)")}
-      <CardRow name="check.when" label="Only when asked" htmlFor="ps-check-asked" help="Off: Workroom runs the check after each turn of the agent that committed work. On: only when you ask, with Run the check on a task, for a check that takes long.">
-        <Switch id="ps-check-asked" checked={asked} onCheckedChange={(on) => { setAsked(on); edited(); }} aria-label="Run the check only when asked" />
+      <CardRow name="check.when" label="When it runs" htmlFor="ps-check-when" help={`After each turn that changed something, for a check that is quick. At ${finishButton(p)}, for one that takes long: the quick check then runs after each turn, and the check once, on exactly the work you finish; it waits in line until the check has passed. To choose this, set both a check and a quick check. If the quick check goes later, the check still runs before any work goes in. Or only when you ask, with Run the check on a task, which you can always do.`}>
+        <select id="ps-check-when" value={when} onChange={(e) => { setWhen(e.target.value as CheckWhen); edited(); }}>
+          <option value="turn">After each turn</option>
+          <option value="finish" disabled={!command.trim() || (!quick.trim() && checkWhen(p) !== "finish")}>{`At ${finishButton(p)}, ${afterTurns(quick.trim() || checkWhen(p) !== "finish")}`}</option>
+          <option value="asked">Only when asked</option></select>
       </CardRow>
       <CardRow name="check.nested" label="It starts sandboxes of its own" htmlFor="ps-check-nested" help="For tests that start bubblewrap, a container or a browser with its own sandbox. The check may then make namespaces of its own inside its sandbox, which lets the code it runs reach more of this machine's kernel; it still has no network and no sign-in. Turn it on only for a project whose tests need it.">
         <Switch id="ps-check-nested" checked={nested} onCheckedChange={(on) => { setNested(on); edited(); }} aria-label="The check starts sandboxes of its own" />

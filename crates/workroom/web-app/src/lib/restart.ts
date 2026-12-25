@@ -10,7 +10,7 @@ import { openNow } from "./call";
 // Workroom's own work between two things, not for a turn. `again`: false for a workflow's command that its
 // step does not let run again after a restart that cut it. `cut_before`: an earlier restart cut a command of this kind of the
 // task, so this one waits for it past its usual time (`until` of the restart says until when).
-export type AtWork = { task: number; title: string; what: "turn" | "check" | "workflow"; since: number; asks: boolean; cuts: number; runs: string; waited: boolean; again?: boolean; cut_before?: boolean };
+export type AtWork = { task: number; title: string; what: "turn" | "check" | "quick" | "workflow"; since: number; asks: boolean; cuts: number; runs: string; waited: boolean; again?: boolean; cut_before?: boolean };
 // `usual`: when it restarts unless it waits longer for a command with `cut_before`; `until` is then the later time.
 export type Waiting = { since: number; until: number; usual?: number; update: boolean; port: number; at_work: AtWork[] };
 export type Restart = { run: string; waiting: Waiting | null; failed: string };
@@ -22,7 +22,7 @@ export const timesWords = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" :
 
 /** What goes on in one task that a restart would cut, beside its title. */
 export const workWords = (w: AtWork) => (w.runs ? `${w.runs.charAt(0).toLowerCase()}${w.runs.slice(1)} runs`
-  : w.what === "check" ? (w.waited ? "its check runs" : "its check stands in line") : w.what === "workflow" ? "its workflow runs"
+  : w.what === "check" ? (w.waited ? "its check runs" : "its check stands in line") : w.what === "quick" ? (w.waited ? "its quick check runs" : "its quick check stands in line") : w.what === "workflow" ? "its workflow runs"
   : w.asks ? "waits for your answer" : w.waited ? "Workroom is at work on it" : "its agent works") + (w.waited && w.cut_before ? `: ${CUT_BEFORE}` : "") + (w.cuts ? `; cut ${timesWords(w.cuts)} before` : "");
 
 /** What becomes of a workflow's command that the restart cuts, where its step does not let it run again. */
