@@ -240,6 +240,8 @@ prints it as it is. Another document that names an action names one of these.
 | `try.none` | kept none of {count} attempts at the same work | Workroom |
 | `task.archive` | archived (it left the sidebar's list) | Workroom |
 | `task.unarchive` | brought back from the archive | Workroom |
+| `task.later` | put aside until later | Workroom |
+| `task.later_over` | took up again what was put aside | Workroom |
 | `task.update` | updated from the base | Workroom |
 | `task.version` | settled two versions of {file}, and kept {kept} | Workroom |
 | `task.update_waits` | asked for an update from the base when the turn ends | Workroom |

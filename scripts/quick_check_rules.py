@@ -26,6 +26,7 @@ LAYOUT = "page:layout-phone page:layout-narrow page:layout-tablet page:layout-sm
 RULES = [
     # The engine: turns, tasks and what they run behind.
     (ENGINE + "turn/*", "flow:walk flow:quiet_turns flow:live_stream flow:cut_work"),
+    (ENGINE + "later*", "flow:put_aside flow:whose_move page:put-aside page:whose-move unit:workroom"),
     (ENGINE + "aside*", "flow:aside page:aside unit:workroom checks:side_copy"),
     (ENGINE + "own_servers.rs", "flow:server_off flow:account_fallback"),
     (ENGINE + "server_off.rs", "flow:server_off flow:turn_line flow:account_fallback page:server-off"),
@@ -493,7 +494,8 @@ RULES = [
 
 # What every file of a kind gets besides. A file that only these match is one nothing is known about.
 WIDE = [
-    ("crates/*.rs", "checks:module_loops checks:project_folder checks:leak_gate_list"),
+    ("crates/*.rs", "checks:module_loops checks:project_folder checks:leak_gate_list checks:old_git"),
+    (TESTS + "*.py", "checks:old_git"),
     ("crates/workroom/src/engine/*.rs", "checks:engine_areas"),
     ("scripts/*.py", "checks:vendored checks:leak_gate_list"),
     (APP + "*", "types web-lib.mjs"),

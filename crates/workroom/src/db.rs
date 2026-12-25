@@ -714,6 +714,9 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         ("tasks", "driver"),
         // that its maker gave the task to the person: who, why and when, as JSON; empty when nobody did
         ("tasks", "handed"),
+        // that the person put aside what the task waits for: since when, until when and what it was, as JSON
+        // (`engine/later.rs`); empty when not
+        ("tasks", "later"),
         // the team chat an agent's quick chat speaks in, by its id; empty is none (`engine::rooms`)
         ("tasks", "room"),
         // the commit that holds a team chat's files as its last speaker left them (`engine::chat_files`); empty is none

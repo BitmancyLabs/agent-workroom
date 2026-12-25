@@ -295,6 +295,10 @@ fn finished_again_with_other_words_after_a_stop_it_goes_with_those() {
             title,
             "{at}"
         );
+        // The note comes a moment after the row says that it is open.
+        o.p.wait("the note", || {
+            o.said(t).contains("Sent online as pull request")
+        });
         let said = o.said(t).contains("keeps its title and text");
         assert_eq!(said, at == "online-opened", "{at}");
     }

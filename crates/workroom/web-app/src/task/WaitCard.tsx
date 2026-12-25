@@ -23,9 +23,9 @@ export function CardGrid({ n, className, ...props }: ComponentProps<"div"> & { n
   return <div {...props} className={cn("grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(24rem,100%),1fr))] gap-4", widest(n), className)} />;
 }
 
-export function WaitCard({ tone, icon: Icon, kind, project, ts, title, from, children, actions, className, ...props }: Omit<ComponentProps<"div">, "title"> & {
+export function WaitCard({ tone, icon: Icon, kind, project, ts, title, from, children, actions, later, className, ...props }: Omit<ComponentProps<"div">, "title"> & {
   tone: WaitTone; icon: ComponentType<{ className?: string }>; kind: string; project?: string; ts?: number | null;
-  title: ReactNode; from?: ReactNode; actions: ReactNode; [data: `data-${string}`]: unknown;
+  title: ReactNode; from?: ReactNode; actions: ReactNode; later?: ReactNode; [data: `data-${string}`]: unknown;
 }) {
   return (
     <div {...props} className={cn("need wb-lift row-span-2 grid min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-subgrid gap-0 rounded-2xl border border-border bg-card text-card-foreground", className)}>
@@ -44,7 +44,7 @@ export function WaitCard({ tone, icon: Icon, kind, project, ts, title, from, chi
         </div>
         {children}
       </div>
-      <div className="need-actions flex flex-wrap items-start gap-1.5 border-0 border-t border-solid border-border px-5 py-3.5">{actions}</div>
+      <div className="need-actions flex flex-wrap items-start gap-1.5 border-0 border-t border-solid border-border px-5 py-3.5">{actions}{later}</div>
     </div>
   );
 }

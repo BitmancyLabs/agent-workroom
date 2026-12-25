@@ -464,6 +464,8 @@ pub const ACTIONS: &[Action] = &[
     a("try.none", "kept none of {count} attempts at the same work"),
     a("task.archive", "archived (it left the sidebar's list)"),
     a("task.unarchive", "brought back from the archive"),
+    a("task.later", "put aside until later"),
+    a("task.later_over", "took up again what was put aside"),
     a("task.update", "updated from the base"),
     a(
         "task.version",

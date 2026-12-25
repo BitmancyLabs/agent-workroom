@@ -4,7 +4,30 @@
 //! failed, a wait nobody answered, a flag nobody saw. A running turn or action is never cut: the time counts from
 //! when the item came into the step, or from the end of its last turn when that is later.
 
+use super::super::at_once::AtOnce;
 use super::*;
+
+/// When the item came into its step; when it was made, for one that has not moved since that was kept.
+fn came_into_step(task: &Value) -> i64 {
+    let ts = |key: &str| task[key].as_i64().filter(|t| *t > 0);
+    ts("step_ts").or_else(|| ts("created_ts")).unwrap_or(0)
+}
+
+/// The step an item is in and its time limit in seconds, where that limit counts for the item now.
+fn limit_of(task: &Value, parsed: &Value) -> Option<(Value, i64)> {
+    let step = step_of(parsed, task["step"].as_str().unwrap_or(""))?;
+    let secs = step["stall_secs"].as_i64().filter(|s| *s > 0)?;
+    if step["final"] == json!(true) || step["on_stall"].as_str().unwrap_or("").is_empty() {
+        return None;
+    }
+    let flow = Flow::of(task);
+    // An item from outside that waits to be let in has run nothing of its step: it is the person's to let in. Nor
+    // has one that starts once other tasks are finished. One that waits for room is done here, or has not begun.
+    let counts = flow.waiting_for_person() != "held"
+        && !flow.starts_after()
+        && !task_facts::waits_for_room(task);
+    counts.then(|| (step.clone(), secs))
+}
 
 impl Engine {
     /// Move each item that is due, as the clock (`now`) has it.
@@ -38,23 +61,11 @@ impl Engine {
         if !Self::on_own_workflow(&task) || TaskState::is_closed(&task) {
             return None;
         }
-        let step = self
+        let parsed = self
             .version(task["workflow_sha"].as_str().unwrap_or(""))
-            .ok()
-            .and_then(|p| step_of(&p, task["step"].as_str().unwrap_or("")).cloned())?;
-        let secs = step["stall_secs"].as_i64().filter(|s| *s > 0)?;
-        if step["final"] == json!(true) || step["on_stall"].as_str().unwrap_or("").is_empty() {
-            return None;
-        }
+            .ok()?;
+        let (step, secs) = limit_of(&task, &parsed)?;
         let flow = Flow::of(&task);
-        // An item from outside that waits to be let in has run nothing of its step: it is the person's to let in. Nor
-        // has one that starts once other tasks are finished. One that waits for room is done here, or has not begun.
-        if flow.waiting_for_person() == "held"
-            || flow.starts_after()
-            || task_facts::waits_for_room(&task)
-        {
-            return None;
-        }
         if (!claimed && lock(&self.flowing).contains(&task_id))
             || !matches!(self.running_session(task_id), Ok(None))
             || self.in_line(task_id)
@@ -88,13 +99,26 @@ impl Engine {
         Some((step, since))
     }
 
+    /// When an item at rest goes on without anybody, as its step has a time limit (`later.rs`): from the rows read with
+    /// it, so nothing is asked for each.
+    pub(in crate::engine) fn moves_on_at(&self, task: &Value, rows: &AtOnce) -> Option<i64> {
+        let id = task["id"].as_i64()?;
+        if !Self::on_own_workflow(task) || rows.is_busy(id) || rows.is_paused(task) {
+            return None;
+        }
+        let sha = task["workflow_sha"].as_str().unwrap_or("").to_string();
+        let mut versions = rows.versions.borrow_mut();
+        let parsed = versions
+            .entry(sha.clone())
+            .or_insert_with(|| self.version(&sha).ok());
+        let (_, secs) = limit_of(task, parsed.as_ref()?)?;
+        let since = came_into_step(task).max(rows.last_turn_ts(id));
+        (Flow::of(task).0["stall_tried"] != json!(since)).then_some(since + secs)
+    }
+
     /// When the item's time in its step counts from: when it came into the step (when it was made, for one that
     /// has not moved since that was kept), or the end of its last turn when that is later.
     fn stall_since(&self, task_id: i64, task: &Value) -> i64 {
-        let came = task["step_ts"]
-            .as_i64()
-            .filter(|t| *t > 0)
-            .unwrap_or_else(|| task["created_ts"].as_i64().unwrap_or(0));
         let turned = self
             .db(|c| {
                 db::one(
@@ -108,7 +132,7 @@ impl Engine {
             .flatten()
             .and_then(|r| r["ended"].as_i64())
             .unwrap_or(0);
-        came.max(turned)
+        came_into_step(task).max(turned)
     }
 
     /// Move one item to its step's `on_stall`, then run that step's `enter` list, as a move of the workflow's own:

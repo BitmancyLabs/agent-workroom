@@ -19,10 +19,25 @@ export type Move = {
   seen: number | null;
   quiet: boolean;
   words: string;
+  // The person put aside what it waits for: since when, and until when (0: until something happens). Then it is nobody's.
+  later?: { since: number; until: number };
+  // It was put aside at this time, and is back; why it can't be put aside; when it goes on by itself.
+  put_aside?: number;
+  not_later?: string;
+  goes_on?: number;
+  // A name for each thing that waits now: sent back when it is put aside, so nothing newer goes with it.
+  waits_for?: string[];
 };
 const NOBODY: Move = { who: "", why: "", level: "", maker: null, seen: null, quiet: false, words: "" };
 export const moveOf = (t: any): Move => t?.move ?? NOBODY;
 export const isYours = (t: any) => moveOf(t).who === "you";
+export const isAside = (t: any) => !!moveOf(t).later;
+/** What is put aside until later, of the tasks this state holds. */
+export const asidesOf = (st: any): any[] => (st?.tasks ?? []).filter(isAside);
+/** A task on its own page: put aside or not, it stands where it stands. */
+export const asItStands = (t: any): any => (isAside(t) ? { ...t, move: { ...moveOf(t), who: "you", later: undefined } } : t);
+/** The folders agents asked for that wait now: not those put aside with their task. */
+export const sharesNow = (st: any): any[] => (st?.shares ?? []).filter((s: any) => !s.put_aside);
 export const isMakers = (t: any) => moveOf(t).who === "maker";
 // It changed no file: its answer is what there is to it, and it can be closed.
 export const hasAnswer = (t: any) => t?.state === "idle" && moveOf(t).why === "answer";

@@ -3,7 +3,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { getAppState } from "./appState";
 import { anyWorks, canChoose, couldNotStart, isOpenAttempt } from "./attempts";
-import { hasAnswer, isMakers, moveOf } from "./move";
+import { hasAnswer, isAside, isMakers, moveOf } from "./move";
 import { restEnds } from "./time";
 
 export const capital = (x: unknown) => String(x ?? "").replace(/^./, (c) => c.toUpperCase());
@@ -179,6 +179,8 @@ export const finishTitle = (base: string, online = false, several = false) => on
   : several ? "Puts the work into each project it changes. Nothing goes in unless all of it fits; you are asked first."
   : `Adds the task's work to ${base} in your project folder. In git words: merges the task's branch into ${base}; you are asked first.`;
 export function stageOf(t: any) {
+  // The person has put aside what it waits for, whatever that is (lib/putAside.ts).
+  if (isAside(t)) return "aside";
   if (t.pending > 0) return "asks";
   // All attempts at one piece of work have ended, whatever each came to, or the start of one was refused.
   if (canChoose(t) && moveOf(t).who === "you" || couldNotStart(t)) return "yours";

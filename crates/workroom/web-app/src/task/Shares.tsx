@@ -12,6 +12,9 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { FolderPick } from "@/components/app/folder-pick";
 import { cn } from "@/lib/utils";
+import { taskIn } from "../lib/attempts";
+import { sharesNow } from "../lib/move";
+import { LaterMenu } from "./Later";
 import { act, api } from "../lib/api";
 import { CHAT_WORDS, isChatProject, placeName } from "../lib/chats";
 import { useHere } from "../lib/here";
@@ -21,7 +24,7 @@ import { toast } from "../lib/toast";
 import { Markdown } from "../lib/Markdown";
 import { CardButton, Fold, FromTask, MD_IN_CARD, WaitCard } from "./WaitCard";
 
-export const shareAsksOf = (st: any): any[] => st?.shares ?? [];
+export const shareAsksOf = sharesNow;
 
 const again = () => {
   void queryClient.invalidateQueries({ queryKey: ["shares"] });
@@ -65,6 +68,7 @@ export function ShareAskCard({ s, st, here = false }: { s: any; st: any; here?: 
   const chat = isChatProject(st, s.project_id);
   // Asked by an agent of a team chat: the team can have it with one answer, and the agent goes on in the team chat.
   const team = !!s.room;
+  const asker = taskIn(st, s.task_id);
   const allow = async (scope: "task" | "project" | "team") => {
     setBusy(true); setWhy("");
     try {
@@ -88,7 +92,7 @@ export function ShareAskCard({ s, st, here = false }: { s: any; st: any; here?: 
         <CardButton main={!team} className="share-allow-task" disabled={busy || !folder.trim()} onClick={() => void allow("task")}>{team ? "Only for this agent" : chat ? "Allow for this chat" : "Allow for this task"}</CardButton>
         {chat ? null : <CardButton className="share-allow-project" disabled={busy || !folder.trim()} onClick={() => void allow("project")}>Allow for the whole project</CardButton>}
         <CardButton quiet className="share-decline" disabled={busy} onClick={() => void decline()}>Not now</CardButton>
-      </>}>
+      </>} later={here || !asker ? null : <LaterMenu task={asker} />}>
       {s.why ? <Fold><Markdown answered className={MD_IN_CARD} text={s.why} /></Fold> : null}
       {s.guess ? <div className="text-xs text-muted-foreground wrap-anywhere">{`It thinks it is at ${s.guess}.`}</div> : null}
       <FolderField id={`share-${s.id}`} value={folder} set={(v) => { setFolder(v); setWhy(""); }} st={st} skip={s.project_id} />
@@ -99,8 +103,9 @@ export function ShareAskCard({ s, st, here = false }: { s: any; st: any; here?: 
 }
 
 export function ShareAskCards({ st, taskId }: { st: any; taskId?: number }) {
-  const list = shareAsksOf(st).filter((s) => taskId === undefined || s.task_id === taskId);
-  return <>{list.map((s) => <ShareAskCard key={`s${s.id}`} s={s} st={st} here={taskId !== undefined} />)}</>;
+  // On the task's own page also while it is put aside.
+  const list = taskId === undefined ? shareAsksOf(st) : (st?.shares ?? []).filter((s: any) => s.task_id === taskId);
+  return <>{list.map((s: any) => <ShareAskCard key={`s${s.id}`} s={s} st={st} here={taskId !== undefined} />)}</>;
 }
 
 // The folders shared with a task (its own and its project's) or with a project, each with Stop sharing, and a way to

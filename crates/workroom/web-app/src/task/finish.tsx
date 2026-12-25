@@ -9,6 +9,7 @@ import { useConfirm } from "@/components/workbench/confirm";
 import { Pill } from "@/components/app/pill";
 import { act, api, type ApiError } from "../lib/api";
 import { toast } from "../lib/toast";
+import { isAside } from "../lib/move";
 import { capital, combiner, doneNothingLeft, finishBack, finishLeft, finishPlace, finishWaits, lineOf, plural, short } from "../lib/words";
 import { CLOSE_TITLE, CLOSED } from "./done";
 import { sentWords, useOnlineAsk, type Words } from "./onlineAsk";
@@ -186,7 +187,7 @@ export function useFinish(): [ReactNode, (id: number, base: string, head?: strin
 
 // The pill of a task's state, saying "done: finish to merge" for an item whose workflow ended with its work unmerged.
 export function TaskStatePill({ task, id, base }: { task: any; id?: string; base?: string }) {
-  if (lineOf(task) || finishWaits(task) || finishBack(task)) return <StatePill id={id} task={task} />;
+  if (isAside(task) || lineOf(task) || finishWaits(task) || finishBack(task)) return <StatePill id={id} task={task} />;
   if (!task.pending && finishLeft(task)) {
     return <span id={id} className="pill ok" data-finish-left title={`Its workflow ended in ${task.ended_in?.name || "a final step"}; Finish merges its work into ${base || "the base branch"}`}>done: finish to merge</span>;
   }
