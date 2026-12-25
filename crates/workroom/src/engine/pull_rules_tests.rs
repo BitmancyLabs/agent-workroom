@@ -559,7 +559,8 @@ fn written_to_while_more_of_it_fails_to_go_the_earlier_part_is_held_too() {
         row.is_none_or(|r| text(&r, "state") == "left")
     });
     o.p.wait("the clock looks at once", || {
-        !lock(&o.p.e.pulls.next).contains_key(&o.p.project)
+        let next = lock(&o.p.e.pulls.next);
+        next.get(&o.p.project).is_none_or(|at| *at < later)
     });
     std::fs::remove_file(&hook).unwrap();
     o.look();
@@ -607,6 +608,28 @@ fn held_while_workroom_waits_to_restart_github_is_told_all_the_same() {
     lock(&o.p.e.pulls.looking).insert(o.p.project);
     o.p.e.pull_hold(t);
     o.p.wait("GitHub to be told", || o.pulls()[0]["auto"].is_null());
+}
+
+#[test]
+fn a_look_that_is_asked_for_while_one_goes_on_comes_after_it() {
+    let o = by_rules("pr-again");
+    let t = o.p.task("a.txt", "two\n");
+    sent(&o, t);
+    o.look();
+    let next = || lock(&o.p.e.pulls.next).get(&o.p.project).copied();
+    lost_answer(&o, "pullRequest(number");
+    o.p.e.pull_look_now(o.p.project);
+    o.p.wait("a look has asked GitHub", || {
+        o.p.e.pulls_soon();
+        o.p.dir.join("took").exists()
+    });
+    o.p.e.pull_look_now(o.p.project);
+    let asked = next();
+    go(&o);
+    o.p.wait("that look is over", || {
+        !lock(&o.p.e.pulls.looking).contains(&o.p.project)
+    });
+    assert_eq!(next(), asked, "the next one is due at once");
 }
 
 #[test]

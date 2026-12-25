@@ -86,8 +86,8 @@ fn every(rows: &[Value]) -> Duration {
 /// How long a merge may take to be in what a fetch gets, once GitHub says it is there.
 const A_MOMENT: Duration = Duration::from_secs(2);
 
-/// A project whose pull requests are looked at: by one at a time.
-struct Looking {
+/// A look at a project's pull requests: one at a time, or the answer of an earlier one could be kept over a later one's.
+pub(super) struct Looking {
     engine: Arc<Engine>,
     project_id: i64,
 }
@@ -120,27 +120,41 @@ impl Engine {
             let waits = lock(&self.pulls.next)
                 .get(&project_id)
                 .is_some_and(|at| *at > Instant::now());
-            if waits || !lock(&self.pulls.looking).insert(project_id) {
+            if waits {
                 continue;
             }
-            let looking = Looking {
-                engine: me.clone(),
-                project_id,
+            let Some(looking) = me.pulls_looking(project_id) else {
+                continue;
             };
             let _ = std::thread::Builder::new()
                 .name("pull-requests".into())
                 .spawn(move || {
                     let engine = looking.engine.clone();
+                    let began = Instant::now();
                     engine.pulls_walk(project_id);
                     let wait = every(&engine.pull_rows(project_id));
-                    lock(&engine.pulls.next).insert(project_id, Instant::now() + wait);
+                    let mut next = lock(&engine.pulls.next);
+                    // Asked for meanwhile, it is looked at again: this look may have heard from GitHub before that.
+                    if next.get(&project_id).is_none_or(|at| *at < began) {
+                        next.insert(project_id, Instant::now() + wait);
+                    }
                 });
         }
     }
 
+    /// The project's are looked at from now until this is dropped; None while somebody else does.
+    pub(super) fn pulls_looking(self: &Arc<Self>, project_id: i64) -> Option<Looking> {
+        lock(&self.pulls.looking)
+            .insert(project_id)
+            .then(|| Looking {
+                engine: Arc::clone(self),
+                project_id,
+            })
+    }
+
     /// The project's are looked at with the clock's next look.
     pub(super) fn pull_look_now(&self, project_id: i64) {
-        lock(&self.pulls.next).remove(&project_id);
+        lock(&self.pulls.next).insert(project_id, Instant::now());
     }
 
     fn pull_rows(&self, project_id: i64) -> Vec<Value> {
