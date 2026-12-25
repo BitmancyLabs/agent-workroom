@@ -11,7 +11,8 @@
 //! - **A check that could not run says nothing of the work.** Where the step names no step for `not-run`, the item waits
 //!   for the person with why; where it does, the step the item goes to counts no try for it.
 //! - **For one failure one of the two acts.** While an item waits here, a failed check is not sent back to its agent
-//!   (`check_fix.rs`): the workflow decides what follows.
+//!   (`check_fix.rs`): the workflow decides what follows. So it is where the check fails at Finish and the item's step,
+//!   its last one say, names an outcome `failed` ([`Engine::check_failed_at_finish`]).
 //!
 //! The wait for the project's quick check (`run_quick_check`) is this one too; what is its own is in `quick_step.rs`.
 
@@ -387,6 +388,58 @@ impl Engine {
         Ok(true)
     }
 
+    /// The item's check has ended: where it failed at Finish and the item's step says where `failed` leads, the item leaves
+    /// the line of finished work and waits for this check as a step's `run_check` does, which has its answer already. So it
+    /// goes there at once, in a paused project once that goes on.
+    pub(in crate::engine) fn check_failed_at_finish(self: &Arc<Self>, task_id: i64) {
+        let failed = || {
+            self.db(|c| {
+                db::one(
+                    c,
+                    "SELECT * FROM checks WHERE task_id = ?1 ORDER BY id DESC LIMIT 1",
+                    params![task_id],
+                )
+            })
+            .ok()
+            .flatten()
+            .filter(|check| {
+                let (id, head) = (check["id"].as_i64(), check["head"].as_str());
+                check["state"] == "failed"
+                    && self.failure_at_finish_leads(task_id, id.unwrap_or(0), head.unwrap_or(""))
+            })
+        };
+        if failed().is_none() {
+            return;
+        }
+        let Some(claim) = self.flow_claim_wait(task_id) else {
+            let text = "The project's check failed at Finish while the workflow was still acting on the item, so the workflow did not follow that.";
+            self.emit(task_id, 0, "note", json!({"text": text, "warn": true}));
+            return;
+        };
+        // Again, now that nothing else can act on the item.
+        let (check, row) = (failed(), self.finish_row(task_id));
+        let task_step = self.row("tasks", task_id).map(|t| t["step"].clone());
+        let (Some(check), Some(row), Ok(task_step)) = (check, row, task_step) else {
+            return self.flow_done(claim);
+        };
+        let why = if row["state"] == "combines" {
+            check_fix::COMBINED_DID_NOT_PASS
+        } else {
+            check_fix::DID_NOT_PASS
+        };
+        self.finish_leaves(&row, why, "check");
+        // The workflow sees to it, so it does not stand as sent back to the person any more.
+        self.finish_closed(task_id);
+        let before = check["id"].as_i64().unwrap_or(0) - 1;
+        self.flow_put(task_id, |f| {
+            f["running"] = json!({"action": "run_check", "step": task_step, "trigger": "enter", "since": now(),
+                "from": before, "after": before, "by": BY_FINISH});
+        });
+        self.flow_state(task_id);
+        // The end of the hold on the item looks at that wait.
+        people::by(people::of(&row), || self.flow_done(claim));
+    }
+
     /// The check has said `word`: the wait is over, and the item goes where its step says that leads. The caller holds
     /// the item.
     fn check_said(self: &Arc<Self>, task_id: i64, word: &'static str, check: &Value, why: &str) {
@@ -402,7 +455,8 @@ impl Engine {
         let id = check["id"].as_i64().unwrap_or(0);
         let (quick, action, the) = (is_quick(&waits), action_of(&waits), called(&waits));
         let event = if quick { "quick-check" } else { "check" };
-        let mut chain = Chain::new(Cause::event(format!("{event}:{id}"), action));
+        let by = waits["by"].as_str().unwrap_or(action);
+        let mut chain = Chain::new(Cause::event(format!("{event}:{id}"), by));
         chain.moves = waits["moves"].as_u64().unwrap_or(0) as usize;
         self.flow_put(task_id, |f| {
             f["running"] = Value::Null;

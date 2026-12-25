@@ -403,7 +403,7 @@ impl Engine {
         match text(&last, "state") {
             "running" if checked => return,
             "failed" if checked => {
-                self.finish_leaves(row, "combined, but its check did not pass then", "check");
+                self.finish_leaves(row, check_fix::COMBINED_DID_NOT_PASS, "check");
                 return;
             }
             "unsure" | "error" if checked && alone => {

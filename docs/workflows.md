@@ -431,6 +431,12 @@ machine or in the project's CI), so the command stands in one place:
   nobody did anything wrong; the checking step counts its own tries, so this cannot go round for ever.
 - **It has no limit of its own.** `max_visits` and `on_cap` hold as for any step, and when an item stops there because
   the check kept failing, the reason you read says what failed in it. Your decision gives fresh tries.
+- **A check that fails at Finish** can go back through the workflow too. Where the step the item is in when you press
+  Finish, its last one say, names an outcome `failed` (`outcomes: {failed: build}`), the item leaves the line of finished
+  work and goes where that leads: the agent there gets what failed, and the steps after it, a review say, look at what it
+  mends before you finish again. Its conversation says so, and `max_visits` holds as for any step. Workroom then does
+  not send the failure to the agent itself. A step without `failed` changes nothing: the item stays in it
+  ([quick-check.md](quick-check.md) says what its agent gets then).
 - **While it waits it holds no agent**, and nothing but the check takes room on the machine. The item can be moved,
   written to or stopped (Stop waiting): the check then ends by itself and moves nothing. The wait survives a restart of
   Workroom, which runs a cut check again, and in a paused project the item goes on when the project does.

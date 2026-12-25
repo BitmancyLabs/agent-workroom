@@ -128,6 +128,9 @@ fn actor_of(org: &str, workflow: &str) -> String {
     format!("workflow:{org}/{workflow}")
 }
 
+/// What a [`Cause`] is `by` where the project's check failed at Finish (`project_check.rs`).
+const BY_FINISH: &str = "finish";
+
 /// What set a list of actions off: the person, or an event (a turn's end, an item's end), and by which act.
 #[derive(Clone, Debug)]
 pub(super) struct Cause {
@@ -1498,6 +1501,12 @@ impl Engine {
             String::new()
         } else {
             format!(" ({word})")
+        };
+        // Why an item goes on that rested, finished by the person.
+        let how = if chain.cause.by == BY_FINISH && chain.moves == 0 {
+            format!("{how}, because the project's check failed at Finish")
+        } else {
+            how
         };
         let mut said = format!(
             "Moved from {} to {} by the workflow{how}.",

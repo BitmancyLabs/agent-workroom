@@ -655,7 +655,7 @@ impl Engine {
                     Check::Cut
                 }
             }
-            "failed" if new => Check::Failed("its check did not pass".into()),
+            "failed" if new => Check::Failed(check_fix::DID_NOT_PASS.into()),
             // It ended after the person finished the task, so they have not seen it: they decide, not the line.
             "unsure" if new => Check::Failed("its check is not known to have passed".into()),
             "error" if new => Check::Failed(format!(
