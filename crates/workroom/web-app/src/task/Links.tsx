@@ -21,8 +21,11 @@ export const LINK_WORDS: Record<string, [string, string]> = {
   relates: ["Related to", "Only says the two belong together"],
   uses: ["Uses", "This task uses what that one makes"],
   used_by: ["Used by", "That task uses what this one makes"],
+  // Made with the task ("Start a new task from here"), and by nothing else.
+  goes_on: ["Goes on from", "This task began from an earlier message of that one"],
+  gone_on_in: ["Gone on in", "That task began from an earlier message of this one"],
 };
-const AS_OPTIONS: Option[] = Object.entries(LINK_WORDS).map(([v, [l, help]]) => [v, l, help]);
+const AS_OPTIONS: Option[] = Object.entries(LINK_WORDS).filter(([v]) => !["goes_on", "gone_on_in"].includes(v)).map(([v, [l, help]]) => [v, l, help]);
 
 const linksKey = (id: number) => ["task-links", id];
 const again = (id: number) => {

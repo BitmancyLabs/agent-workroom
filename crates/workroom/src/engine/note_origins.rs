@@ -9,7 +9,8 @@
 //! **Text from outside** ([`Outside`]) is what Workroom saw come into a task, never what an agent says of it. What an
 //! agent reads on the web or hears from a remote tool is written to `outside_text` as it is handed over; that a webhook
 //! made the task, and that a message came from another project, is in their own tables already. It counts for the whole
-//! task from then on, whichever agent or conversation goes on in it. A note's mark stays through every later change by an
+//! task from then on, whichever agent or conversation goes on in it, and for a task begun from an earlier message of it
+//! (`begun_from.rs`), whose agent knows that conversation. A note's mark stays through every later change by an
 //! agent, and goes when the person writes the note or says that it is still true.
 //!
 //! Nothing here asks, refuses or deletes anything.
@@ -366,8 +367,9 @@ impl Engine {
         for r in &read {
             if let Some(kind) = Outside::ALL.iter().find(|k| r["kind"] == k.key()) {
                 let places = came.entry(*kind).or_default();
-                if places.len() < MOST_PLACES {
-                    places.push(r["place"].as_str().unwrap_or("").to_string());
+                let place = r["place"].as_str().unwrap_or("");
+                if places.len() < MOST_PLACES && !place.is_empty() {
+                    places.push(place.to_string());
                 }
             }
         }
@@ -391,6 +393,30 @@ impl Engine {
             came.insert(Outside::Message, Vec::new());
         }
         Ok(came)
+    }
+
+    /// A task begins with the conversation and the files of another as they were: what came into that one from outside until
+    /// now came into this one too. Some of it may be from after that point, which nobody can tell where a place was read
+    /// twice: it is counted then.
+    pub(super) fn outside_goes_along(&self, from: i64, to: i64, project_id: i64) -> R<()> {
+        for (kind, places) in self.came_into(from, project_id)? {
+            // A message from another project has no place that may be said.
+            let places = if places.is_empty() {
+                vec![String::new()]
+            } else {
+                places
+            };
+            for place in places {
+                self.db(|c| {
+                    db::exec(
+                        c,
+                        "INSERT OR IGNORE INTO outside_text (task_id, kind, place, ts) VALUES (?1, ?2, ?3, ?4)",
+                        params![to, kind.key(), place, now()],
+                    )
+                })?;
+            }
+        }
+        Ok(())
     }
 
     /// What a change of a note is after: nothing for the person's own.

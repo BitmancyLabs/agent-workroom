@@ -55,7 +55,7 @@ impl Engine {
     }
 
     pub(super) fn beside_newest(&self, task_id: i64) -> R<worktree::Beside> {
-        let task = self.row("tasks", task_id)?;
+        let task = self.counted(self.row("tasks", task_id)?);
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
         let work = Path::new(task["worktree"].as_str().unwrap_or(""));
         let was = task["base_sha"].as_str().unwrap_or("");

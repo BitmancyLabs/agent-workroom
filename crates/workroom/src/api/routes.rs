@@ -101,6 +101,10 @@ fn answer(
         reading(|| engine.no_side_as_task(id))?;
     }
     match (req.method.as_str(), parts) {
+        // What a new task that begins before a message of this one's would start with (`engine::from_message`).
+        ("GET", ["api", "tasks", id, "from", message]) => {
+            reading(|| engine.begin_from_view(id_of(id)?, id_of(message)?))
+        }
         // Side questions (`engine::aside`): asked beside a task, which never sees them.
         ("GET", ["api", "tasks", id, "sides"]) => reading(|| engine.sides_view(id_of(id)?)),
         ("POST", ["api", "tasks", id, "sides"]) => engine.ask_aside(id_of(id)?, None, &body),

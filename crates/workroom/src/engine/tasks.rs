@@ -270,8 +270,9 @@ impl Engine {
     /// A start that is pressed again after one that failed: the task's copy, which holds no work yet, is brought up to
     /// the project as it is now. What the person did about the failure (moved big files out, say) then counts.
     fn newest_for_start(&self, task_id: i64) -> R<()> {
-        // An attempt keeps the commit that all attempts at its work start from (`starts_from`).
-        if self.attempt_of(task_id)?.is_some() {
+        // An attempt keeps the commit that all attempts at its work start from (`starts_from`), and a task begun from an
+        // earlier message of another the one that task stood at.
+        if self.attempt_of(task_id)?.is_some() || self.begun_from(task_id)?.is_some() {
             return Ok(());
         }
         let _one_at_a_time = self.starting.of(task_id);
@@ -378,6 +379,7 @@ impl Engine {
             branch,
             shown,
             base_sha,
+            head,
             first,
         } = self.make_worktree(&task, &project)?;
         let base = project.base_branch();
@@ -386,7 +388,7 @@ impl Engine {
             db::exec(
                 c,
                 WORKTREE_MADE,
-                params![branch, shown, base_sha, task_id],
+                params![branch, shown, base_sha, head, task_id],
             )?;
             db::insert(
                 c,
@@ -398,10 +400,18 @@ impl Engine {
             actor,
             "task.start",
             &subject(task_id),
-            json!({"branch": branch, "worktree": shown, "base": base, "base_sha": base_sha, "session": sid}),
+            json!({"branch": branch, "worktree": shown, "base": base, "base_sha": base_sha, "head": head, "session": sid}),
         );
+        let begun = self.begun_from(task_id)?.is_some();
         let made = if project["kind"] == chats::CHATS {
             "The chat has a scratch folder of its own, empty, in the sandbox.".to_string()
+        } else if begun && kept::is_kept(&project) {
+            "The task works on a copy of your folder, with the files as they were at that point. Your folder does not change until you keep the work.".to_string()
+        } else if begun {
+            format!(
+                "Worktree made on branch {branch}, from the files as they were at that point ({}).",
+                &head[..head.len().min(10)]
+            )
         } else if kept::is_kept(&project) {
             "The task works on a copy of your folder, with your files as they are now. Your folder does not change until you keep the work.".to_string()
         } else {
@@ -444,7 +454,7 @@ impl Engine {
             .ok_or_else(|| no(409, format!("no free branch name like {stem}")))?;
         let worktree = self.home.join("worktrees").join(format!("t{task_id}"));
         let base = project.base_branch();
-        let (first, base_sha) = self.starts_from(task_id, repo, || {
+        let newest = || {
             // With base.check_remote = "update", the base is brought up to date with its remote branch first.
             let first = self.base_up_first(task_id, project, base_remote::Look::Start);
             // A plain folder: the task starts from the person's newest files.
@@ -453,13 +463,21 @@ impl Engine {
                 first,
                 worktree::base_tip(repo, base).map_err(|e| no(409, e))?,
             ))
-        })?;
-        worktree::worktree_add_at(repo, &worktree, &branch, &base_sha).map_err(|e| no(409, e))?;
+        };
+        let (first, base_sha, head) = match self.begins_at(task_id, repo, base)? {
+            Some(at) => (Some(Value::Null), at.counted_from, at.commit),
+            None => {
+                let (first, tip) = self.starts_from(task_id, repo, newest)?;
+                (first, tip.clone(), tip)
+            }
+        };
+        worktree::worktree_add_at(repo, &worktree, &branch, &head).map_err(|e| no(409, e))?;
         let shown = worktree.to_string_lossy().into_owned();
         Ok(NewWorktree {
             branch,
             shown,
             base_sha,
+            head,
             first,
         })
     }
@@ -604,7 +622,7 @@ impl Engine {
     /// project's.
     pub(super) fn ready_to_finish(&self, task_id: i64, seen: &str) -> R<(Value, Value)> {
         self.not_an_attempt(task_id, "finished")?;
-        let task = self.row("tasks", task_id)?;
+        let task = self.counted(self.row("tasks", task_id)?);
         let state = task["state"].as_str().unwrap_or("");
         if state != TaskState::Idle {
             return Err(no(
@@ -845,6 +863,7 @@ impl Engine {
         // Done a second time, after a stop, each finds nothing left to do.
         self.quiet_parts_end(task_id);
         self.own_words_went_in(task_id, sha);
+        self.beginning_went_in(task_id, sha);
         self.finish_cut_here("merged");
         if !again.is_some_and(|since| self.after_finish_began(task_id, since)) {
             self.after_finish_start(task, project, sha);
@@ -946,7 +965,7 @@ impl Engine {
             if called_off() {
                 return self.task_view(task_id);
             }
-            let task = self.row("tasks", task_id)?;
+            let task = self.counted(self.row("tasks", task_id)?);
             let state = task["state"].as_str().unwrap_or("");
             // While a turn runs, the update waits for it to end and happens then, before a waiting message goes:
             // the agent is not stopped, and the person need not come back to ask again (`update_waiting`).
@@ -1632,14 +1651,18 @@ pub(super) struct NewWorktree {
     pub branch: String,
     /// Where it is.
     pub shown: String,
+    /// The commit its change is counted from.
     pub base_sha: String,
+    /// The commit it starts at: the same, but for a task begun from an earlier message of another (`begun_from.rs`).
+    pub head: String,
     /// What bringing the base up to date first came to (`base_up_first`).
     pub first: Option<Value>,
 }
 
-/// Writes down a task's new worktree: its branch, its place, the commit it starts from, and the task.
+/// Writes down a task's new worktree: its branch, its place, the commit its change is counted from, the one it starts at,
+/// and the task.
 pub(super) const WORKTREE_MADE: &str =
-    "UPDATE tasks SET branch = ?1, worktree = ?2, base_sha = ?3, head_sha = ?3 WHERE id = ?4";
+    "UPDATE tasks SET branch = ?1, worktree = ?2, base_sha = ?3, head_sha = ?4 WHERE id = ?5";
 
 /// The message of the commit that a finished task is in its project. `versions::finished_task` reads the task's number back
 /// from its first line, so a title of several is one here.

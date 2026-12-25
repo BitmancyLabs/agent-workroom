@@ -52,6 +52,8 @@ struct Asked<'a> {
     changes: &'a Value,
     /// The other projects it changes too, by number (`task_parts.rs`); null for none.
     also: &'a Value,
+    /// The earlier message of another task it begins from (`begun_from.rs`); null for none.
+    from: &'a Value,
     /// Not with `"start": false`: those tasks then only block it, and it waits for the person's Start.
     by_itself: bool,
 }
@@ -84,6 +86,7 @@ impl<'a> Asked<'a> {
             after: &body["after"],
             changes: &body["changes"],
             also: &body["also"],
+            from: &body["from"],
             by_itself: body["start"] != json!(false),
         })
     }
@@ -132,6 +135,8 @@ struct NewTask<'a> {
     changes: Vec<String>,
     /// The other projects it changes too.
     also: Vec<i64>,
+    /// The earlier message of another task it begins from.
+    from: Option<begun_from::FromMessage>,
 }
 
 impl Engine {
@@ -156,12 +161,16 @@ impl Engine {
         let waits = new.by_itself && !new.after.is_empty();
         self.links_of_new_task(id, &new.after, waits, actor)
             .and_then(|()| self.make_parts(id, &new.also))
+            .and_then(|()| self.keep_begun_from(id, new.from.as_ref()))
             .and_then(|()| self.record_new_task(id, &new, actor, made))
             .inspect_err(|_| self.unmake_new_task(id))?;
         self.emit(id, 0, "state", json!({"state": TaskState::New.as_str()}));
         let task = self.row("tasks", id)?;
         if let Some(c) = new.from_chat {
             self.carried_from_chat(c, &task);
+        }
+        if let Some(from) = &new.from {
+            self.say_begun_from(id, &new.title, from);
         }
         for other in &new.after {
             self.emit(*other, 0, "state", json!({"links": id}));
@@ -251,6 +260,13 @@ impl Engine {
         let after = self.after_of_new_task(asked.project_id, asked.after)?;
         let changes = named_files::expected(asked.changes)?;
         let also = self.also_of_new_task(asked.project_id, asked.also, &agent, made.is_none())?;
+        let from = self.begins_from(
+            asked.from,
+            asked.project_id,
+            &org.id,
+            made.is_none(),
+            asked.also,
+        )?;
         // The workflow the task is on: the one it names, else its project's, as the file is now. The task keeps
         // that version; it starts in the workflow's first step.
         let placed = self.place_new_task(
@@ -279,6 +295,7 @@ impl Engine {
             by_itself: asked.by_itself,
             changes,
             also,
+            from,
         })
     }
 
@@ -549,6 +566,8 @@ impl Engine {
         let _ = self.db(|c| {
             for gone in [
                 "DELETE FROM links WHERE to_task = ?1",
+                "DELETE FROM begun_from WHERE task_id = ?1",
+                "DELETE FROM outside_text WHERE task_id = ?1",
                 "DELETE FROM task_attachments WHERE task_id = ?1",
                 "DELETE FROM tasks WHERE id = ?1",
             ] {
@@ -618,6 +637,10 @@ impl Engine {
         }
         if !new.also.is_empty() {
             detail["also"] = json!(new.also);
+        }
+        if let Some(from) = &new.from {
+            detail["from"] =
+                json!({"task": from.task.id, "message": from.message, "commit": from.commit});
         }
         if !new.after.is_empty() {
             let how = if new.by_itself { "after" } else { "blocked_by" };

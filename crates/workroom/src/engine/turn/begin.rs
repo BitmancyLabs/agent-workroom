@@ -201,6 +201,11 @@ impl Engine {
             .apart(|| self.make_sandbox(asked, &chosen))
             .map_err(|e| put_on.give_back(e))?;
 
+        // The first turn of a task begun from an earlier message of another goes on in that conversation's copy.
+        let from_there = self
+            .begin_from_there(&chosen.task, &mut chosen.session, &chosen.agent)
+            .map_err(|e| put_on.give_back(e))?;
+
         // The turn is written, with the lock held again until the end.
         let (budget, begun) = self
             .write_turn(asked, &chosen, &head, &extra)
@@ -217,6 +222,7 @@ impl Engine {
             self.drop_resume(task_id);
         }
         self.waits_no_more(task_id, begun.answered);
+        self.note_cut(begun.turn_id, &chosen.session, &chosen.task, &chosen.agent);
 
         // What its agent is told, and what the item and the record say of who takes it.
         let text = words_sent(begun.taken.as_ref(), text, &mut extra);
@@ -237,6 +243,9 @@ impl Engine {
         self.tell_first(asked, &mut chosen, first, &live, &mut extra);
         if !told_before.is_empty() {
             extra.preface = format!("{told_before}\n\n{}", extra.preface);
+        }
+        if let Some(told) = self.told_of_beginning(task_id, from_there, &text) {
+            extra.preface = format!("{told}\n\n{}", extra.preface);
         }
         self.say_who_took_it(asked, &chosen);
         if let Some(ask) = &chosen.ask {

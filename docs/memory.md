@@ -67,7 +67,8 @@ a note says when its agent had taken in text from outside before it wrote:
 | A message from a task of another project | written after a message from another project |
 
 It goes by what Workroom saw arrive, never by what the agent says. It counts from that moment to the end of the task,
-also after a restart and in a new conversation of the same task. The note keeps the mark when an agent changes it
+also after a restart, in a new conversation of the same task, and in a task that
+[goes on from an earlier message](agents.md#starting-a-new-task-from-an-earlier-message) of it. The note keeps the mark when an agent changes it
 later, also one that read nothing from outside, and when an agent takes it away and writes it again under the same
 name. It goes when you write the note or press **Still true**; saving a note with nothing changed is not writing it.
 The project's page has the addresses under **Details**. Nobody is asked anything because of it, and nothing is held back: it is a word to the reader, not a wall.

@@ -64,7 +64,7 @@ impl Engine {
     /// work: it takes no place there and nobody waits for it. The work copy is asked, not only the row: the person may
     /// have made commits in it. All else is [`Engine::merge`]'s to refuse.
     pub fn nothing_to_finish(&self, task_id: i64, seen: &str) -> R<bool> {
-        let task = self.row("tasks", task_id)?;
+        let task = self.counted(self.row("tasks", task_id)?);
         let wt = Path::new(task["worktree"].as_str().unwrap_or(""));
         Ok(!self.is_chat(task_id)
             && task["state"] == TaskState::Idle
@@ -232,6 +232,7 @@ impl Engine {
                 "this task changed files: finish it to bring them in, or discard it",
             )
         };
+        let task = &self.counted(task.clone());
         let id = task["id"].as_i64().unwrap_or(0);
         if self.word_at_rest(task) != ANSWER || !self.parts_with_work(id)?.is_empty() {
             return Err(differs());

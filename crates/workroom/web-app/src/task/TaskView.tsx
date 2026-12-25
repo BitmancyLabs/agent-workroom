@@ -7,7 +7,7 @@ import { ChatBox, type Bridge, type View } from "../chat/Composer";
 import { AgentOff } from "./AgentOff";
 import { AttemptLine, WriteOnceKept } from "./AttemptLine";
 import { KEEP_ONE_TITLE, keepThis, useKeep } from "./keepAttempt";
-import { isOpenAttempt, isTrial, taskIn } from "../lib/attempts";
+import { attemptOf, isOpenAttempt, isTrial, taskIn } from "../lib/attempts";
 import { AccountStop, agentMenu, moveAsk, moveTask } from "./RunsAs";
 import { act, api } from "../lib/api";
 import { plainWhy } from "../lib/plain";
@@ -47,6 +47,7 @@ import { RecordPane } from "./RecordPane";
 import { MessagesPane, useMessages } from "./Messages";
 import { carry, progress, settle, toast } from "../lib/toast";
 import { openPlace, type Place, type Tab, type Want } from "../lib/openTask";
+import { FromTask } from "./startFrom";
 import { GoToMark, ONLY_MARKS, wireOfMark, type Mark } from "../lib/marks";
 import { useSelected, wordsMarked } from "./marking";
 import { ReplyTo } from "./ReplyTo";
@@ -538,7 +539,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
         {tab === "messages" && !chat ? <MessagesPane id={id} /> : <section id="pane-messages" hidden />}
   </>);
   return (
-    <GoToMark value={goToMark}>
+    <GoToMark value={goToMark}><FromTask value={chat || attemptOf(task) || task.also?.length ? null : id}>
       {confirmDialog}
       {finishDialog}
       {keepDialog}
@@ -603,7 +604,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
           {button("unkeep", "", "Undo keeping", "Take this task's work back out of your folder")}
           {button("discard", "danger", "Discard", "Give this task up: its work copy is removed; its work stays in the project, on its branch.")}
         </>} />
-    </GoToMark>
+    </FromTask></GoToMark>
   );
 }
 

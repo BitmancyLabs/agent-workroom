@@ -81,7 +81,7 @@ class Runners(unittest.TestCase):
 
     def run_it(self, kind, *words, path=""):
         env = {k: v for k, v in os.environ.items() if not k.startswith(("GITHUB_", "SECOND_GO"))}
-        env |= {"GITHUB_EVENT_PATH": str(self.event), "GITHUB_STEP_SUMMARY": str(self.top / "summary"), "PATH": path + env["PATH"]}
+        env |= {"GITHUB_EVENT_PATH": str(self.event), "GITHUB_STEP_SUMMARY": str(self.top / "summary"), "PATH": path + env["PATH"], "FLOW_FOLDER": str(self.top)}
         r = subprocess.run([sys.executable, *words], cwd=self.repo, env=env | ({"SECOND_GO": kind} if kind else {}), capture_output=True, text=True)
         self.said = r.stdout + r.stderr
         return r.returncode

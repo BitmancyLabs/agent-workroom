@@ -222,6 +222,18 @@ mod tests {
             "trials",
             "says which suggestion a piece of work of `tries` is a trial of",
         ),
+        (
+            "begun_from",
+            "says which message of another task a task began from",
+        ),
+        (
+            "common_work",
+            "says where a task's change is counted from; commits of this computer",
+        ),
+        (
+            "cut_points",
+            "of a turn; how long its conversation's file was here",
+        ),
         ("same_files", "says which files two tasks both changed"),
         ("rules", "said of a task, asked again where the task goes"),
         (

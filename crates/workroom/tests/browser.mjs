@@ -78,14 +78,16 @@ function playwrightChromium() {
 }
 
 // A browser that has not started in 20 s is started once more, with a new profile: on a busy machine (checks run side by
-// side) the first start now and then never gets as far as listening. `args` are more of the browser's own switches (a
+// side) the first start now and then never gets as far as listening. One that ended is not waited for: it is started once
+// more too, and then the error has its last words. `args` are more of the browser's own switches (a
 // name mapped to this machine: pages-plain-http.mjs).
+export const NO_START = "Chromium did not start";
 export async function openBrowser(profileParent, args = []) {
   try {
     return await openBrowserOnce(profileParent, args);
   } catch (e) {
-    if (e.message !== "Chromium did not start") throw e;
-    console.log("note   Chromium did not start in 20 s; starting it once more");
+    if (!e.message.startsWith(NO_START)) throw e;
+    console.log(`note   ${e.message === NO_START ? `${NO_START} in 20 s` : e.message}; starting it once more`);
     return await openBrowserOnce(profileParent, args);
   }
 }
@@ -97,16 +99,18 @@ async function openBrowserOnce(profileParent, args) {
   if (!bin) throw new Error(noBrowser());
   // --password-store=basic: without it the browser can wait a long time for the desktop's keyring.
   const child = spawn(bin, ["--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-proxy-server", "--disable-background-networking", "--disable-component-update", "--disable-sync", "--disable-default-apps", "--disable-extensions", "--password-store=basic", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--window-size=1440,1000", ...args, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
-  let port = 0;
+  let port = 0, words = "", ended = "";
+  child.on("error", (e) => { ended = e.message; });
+  child.on("close", (code, signal) => { ended ||= `it ended with ${signal ?? code}: ${words.trim().split("\n").slice(-3).join(" ")}`; });
   child.stderr.setEncoding("utf8");
-  child.stderr.on("data", (d) => { const m = d.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//); if (m) port = Number(m[1]); });
+  child.stderr.on("data", (d) => { words = (words + d).slice(-2000); const m = d.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//); if (m) port = Number(m[1]); });
   const cleanup = () => { try { child.kill("SIGKILL"); } catch { /* gone */ } try { fs.rmSync(profile, { recursive: true, force: true }); } catch { /* busy */ } };
   process.on("exit", cleanup);
-  for (let i = 0; i < 200 && !port; i++) {
+  for (let i = 0; i < 200 && !port && !ended; i++) {
     await sleep(100);
     try { port = Number(fs.readFileSync(path.join(profile, "DevToolsActivePort"), "utf8").split("\n")[0]) || port; } catch { /* not yet */ }
   }
-  if (!port) { cleanup(); throw new Error("Chromium did not start"); }
+  if (!port) { cleanup(); throw new Error(ended ? `${NO_START}: ${ended}` : NO_START); }
   let target;
   for (let i = 0; i < 80 && !target; i++) {
     try { target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((t) => t.type === "page"); } catch { /* not yet */ }

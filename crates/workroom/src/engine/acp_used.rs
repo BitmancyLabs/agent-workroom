@@ -119,7 +119,7 @@ fn named(model: &Value) -> Option<String> {
 }
 
 impl Engine {
-    fn login_of(&self, sid: i64) -> PathBuf {
+    pub(super) fn login_of(&self, sid: i64) -> PathBuf {
         self.home.join("login").join(format!("s{sid}"))
     }
 

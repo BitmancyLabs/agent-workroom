@@ -71,16 +71,18 @@ class SnapStub(unittest.TestCase):
             addEventListener("click", (e) => { if (e.target === b) pressed.push(b.style.top); else beside++; });</script>"""
         with tempfile.TemporaryDirectory() as d:
             said = self.node(f"""
-                import {{ openBrowser, browser }} from {json.dumps(str(BROWSER))};
-                if (!browser()) {{ console.log("null"); process.exit(0); }}
-                const b = await openBrowser({json.dumps(d)});
+                import {{ openBrowser, browser, NO_START }} from {json.dumps(str(BROWSER))};
+                const none = (why) => {{ console.log(JSON.stringify(why)); process.exit(0); }};
+                if (!browser()) none("no Chromium on this machine");
+                const b = await openBrowser({json.dumps(d)}).catch((e) => {{ if (!e.message.startsWith(NO_START)) throw e; none(e.message); }});
                 await b.send("Page.navigate", {{ url: "data:text/html," + encodeURIComponent({json.dumps(page)}) }});
                 await b.wait("button", 10000);
                 await b.tap("button", 10000);
                 const said = await b.evaluate("({{ pressed, beside }})");
                 await b.close(); console.log(JSON.stringify(said)); process.exit(0);""", secs=120)
-        if said is None:
-            self.skipTest("no Chromium on this machine")
+        # As in the shell of an agent's program, whose sandbox lets no browser start. CI has one, so there it is a fault.
+        if isinstance(said, str) and not os.environ.get("CI"):
+            self.skipTest(f"no browser can start here: {said}")
         self.assertEqual(said, {"pressed": ["140px"], "beside": 1})
 
 

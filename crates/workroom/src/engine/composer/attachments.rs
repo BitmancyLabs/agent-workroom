@@ -43,7 +43,7 @@ pub(super) fn doc_size(data: &str) -> Option<usize> {
 
 /// The name a saved file gets in [`SAVED_DIR`]: the last part of the name it had, in letters, digits and a few signs,
 /// not hidden and not too long. Nothing in it names another folder.
-fn saved_name(name: &str) -> String {
+pub(super) fn saved_name(name: &str) -> String {
     let last = name.rsplit(['/', '\\']).next().unwrap_or("");
     let kept: String = last
         .chars()

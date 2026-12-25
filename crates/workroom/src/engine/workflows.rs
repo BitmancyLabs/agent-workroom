@@ -339,6 +339,15 @@ impl Engine {
         })
     }
 
+    /// The named agent of the step that the project's new tasks begin in, as the workflow's file is now. None where the
+    /// step names none, so that a task's own agent begins.
+    pub(super) fn first_steps_agent(&self, project: &Value, org: &str) -> Option<String> {
+        let listed = self.load_workflow(org, &self.default_workflow(project, org))?;
+        let workflow = listed.usable().ok()?;
+        let first = workflow.steps.iter().find(|s| s.id == workflow.start)?;
+        Some(first.agent.clone()).filter(|a| !a.is_empty())
+    }
+
     /// The person's projects of an organization that name a workflow, by their ids.
     fn projects_naming(&self, org: &str, id: &str) -> R<Vec<Value>> {
         let all = self.db(project_folder::all)?;
