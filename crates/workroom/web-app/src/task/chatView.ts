@@ -296,7 +296,8 @@ const dashed = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-");
 export function pastTasks(st: any, self: number, q: string, nameOf = (id: number) => placeName(st, id)): PastTask[] {
   const w = q.trim().toLowerCase();
   return (st?.tasks ?? [])
-    .filter((t: any) => t.id !== self && !t.room && (!w || String(t.title ?? "").toLowerCase().includes(w) || dashed(String(t.title ?? "")).includes(w)))
+    // No attempt still to be chosen from: no other task's agent is told of one.
+    .filter((t: any) => t.id !== self && !t.room && !t.try && (!w || String(t.title ?? "").toLowerCase().includes(w) || dashed(String(t.title ?? "")).includes(w)))
     .slice(0, MAX_PAST_TASKS)
     .map((t: any) => ({ id: t.id, title: t.title || `Task ${t.id}`, project: nameOf(t.project_id), task: t }));
 }

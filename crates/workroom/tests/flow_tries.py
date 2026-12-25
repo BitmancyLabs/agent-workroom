@@ -40,7 +40,7 @@ def tries(base, others):
     check(len(bases) == 1 and began["base_sha"] in bases and [v["task"]["kind"] or "claude" for v in views] == ["claude", "b", "claude"]
           and len({v["task"]["worktree"] for v in views}) == 3 and began["state"] == "open" and not any("refused" in a for a in began["attempts"]),
           "each attempt is a task at work in a copy of its own, with the account it was given, all from one commit", json.dumps(began)[:900])
-    check(all(any(x["id"] == i for x in tasks()) for i in t), "in this version each of them is in the lists as any other task")
+    check([[a["task"] for a in x["attempts"]] for x in tasks()] == [t], "the list has one row for the three, with each of them under it")
     made = h.entries("try.make")
     check(len(made) == 1 and made[0]["actor"] == "person" and made[0]["subject"] == f"project/{p}" and made[0]["detail"]["tasks"] == t
           and [x["account"] for x in made[0]["detail"]["tried"]] == ["claude", "b", "claude"],

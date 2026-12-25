@@ -53,6 +53,8 @@ same Save and Put in a project.
   them. They are not in the list, and are not handed to the next one: with them, one agent could change what another's
   program does. That goes by the names Workroom knows; a program you add yourself may read others. A
   teammate's other files can still lead an agent that reads them, as its words can.
+- A file you attach to a message goes to the agents that message is for, and stays with each of them until its chat is
+  discarded. The others see its name only.
 - A team chat made before Workroom had this shares what its agents have from your next message on.
 
 ## The project it is about

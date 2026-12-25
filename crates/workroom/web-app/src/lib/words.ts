@@ -2,6 +2,7 @@
 // figures in figures.ts.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { getAppState } from "./appState";
+import { anyWorks, canChoose, couldNotStart, isOpenAttempt } from "./attempts";
 import { hasAnswer, isMakers, moveOf } from "./move";
 import { restEnds } from "./time";
 
@@ -54,7 +55,7 @@ export const STATE_WORDS: Record<TaskState, [string, string]> = { new: ["not sta
 /** A task whose turn has ended and that waits for nobody, as the server says (lib/move.ts): put away by the person, or
  *  waiting for the tasks it made. It is not theirs, so nothing of it says so. */
 export const atRest = (t: any) => t?.state === "idle" && !!t.move && moveOf(t).who === "" && moveOf(t).why !== "working";
-export const atRestWords = (t: any) => (moveOf(t).why === "waits_for_items" ? "waits for the tasks it made" : "at rest");
+export const atRestWords = (t: any) => (moveOf(t).why === "waits_for_items" ? "waits for the tasks it made" : isOpenAttempt(t) || t.try ? "done" : "at rest");
 // The stage of what waits for the person, unless the server says that it does not wait for them now.
 const theirs = (t: any) => (atRest(t) ? "rest" : "yours");
 export const CLOSE_WORDS = "Close: nothing to bring in";
@@ -120,9 +121,12 @@ export const turnCut = (t: any): "interrupted" | "stopped" | null =>
 // A turn a restart cut goes on by itself; one that stays cut is the person's, such as when Workroom gave up starting it again.
 export const INTERRUPTED: [string, string] = ["needs you to go on", "warn"];
 // The server says how often it was cut, and why it does not go on by itself.
-export const cutWords = (t: any) => (turnCut(t) === "interrupted"
-  ? `${t.last_turn.outcome || "Workroom was stopped while this turn ran"}. Send a follow-up to go on.`
-  : "Stopped by you: send a follow-up to go on.");
+export const cutWords = (t: any) => {
+  // An attempt takes no follow-up before it is kept.
+  const why = turnCut(t) === "interrupted" ? t.last_turn.outcome || "Workroom was stopped while this turn ran" : "Stopped by you";
+  if (isOpenAttempt(t)) return `${why}. It can go on once you have kept it.`;
+  return turnCut(t) === "interrupted" ? `${why}. Send a follow-up to go on.` : `${why}: send a follow-up to go on.`;
+};
 export const CUT_FINISH = "The last turn did not finish: Finish would merge its work as it was cut.";
 // What a task's own workflow says of it now (the `flow` column, as the state sends it): empty on the built-in one.
 export function flowOf(t: any): { waiting?: string; why?: string; running?: { action?: string; waits?: boolean } | null } {
@@ -139,8 +143,8 @@ export const CHECK_WAIT = "waits for its check";
 export const COMMAND_WAIT = "waits for its command";
 export const waitsForCommand = (t: any) => (t.state === "idle" || t.state === "new") && flowOf(t).running?.action === "run_command" && flowOf(t).running?.waits === true;
 // The stages in which work goes on without the person: its agent works, or its workflow waits for the check or for
-// its command's place.
-export const goesOn = (t: any) => ["running", "checking", "command"].includes(stageOf(t));
+// its command's place. Of several attempts at one piece of work: one of them works, whichever has the row.
+export const goesOn = (t: any) => anyWorks(t) || ["running", "checking", "command"].includes(stageOf(t));
 // An item whose own workflow ended in a final step of the done kind, its work neither merged nor discarded: what is left
 // is the person's Finish, which merges it (docs/workflows.md: no step merges). With no change on its branch there is
 // nothing to finish (`endedDone`). `ended_in` is what the program sends, in the state's tasks and in a task's own view.
@@ -157,6 +161,8 @@ export const finishTitle = (base: string, several = false) => several ? "Puts th
   : `Adds the task's work to ${base} in your project folder. In git words: merges the task's branch into ${base}; you are asked first.`;
 export function stageOf(t: any) {
   if (t.pending > 0) return "asks";
+  // All attempts at one piece of work have ended, whatever each came to, or the start of one was refused.
+  if (canChoose(t) && moveOf(t).who === "you" || couldNotStart(t)) return "yours";
   if (isHeld(t)) return "held";
   if (lineOf(t)) return "line";
   // Finished, and waiting for its turn to go in. Where the line stands still for the person, it is theirs.

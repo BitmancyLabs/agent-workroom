@@ -1,7 +1,8 @@
 import { useEffect } from "react";
 import { ELSEWHERE, type Here } from "../lib/here";
 import { go } from "../lib/route";
-import { READY_STATE, finishLeft } from "../lib/words";
+import { anyWorks, canChoose, couldNotStart, isOpenAttempt, taskIn, titleIn, tryWords } from "../lib/attempts";
+import { READY_STATE, cutWords, failWords, finishLeft } from "../lib/words";
 import { hasAnswer, isYours, moveOf, moveWords, needsEverywhere } from "../lib/move";
 import { toast } from "../lib/toast";
 
@@ -55,12 +56,18 @@ export function useNoticeWaiting(st: any, here: Here | null, openId: number | nu
   useEffect(() => {
     if (!st) return;
     const waiting: any[] = st.waiting ?? []; // eslint-disable-line @typescript-eslint/no-explicit-any
-    const running = (st.tasks ?? []).filter((t: any) => t.state === "working").length; // eslint-disable-line @typescript-eslint/no-explicit-any
+    const running = (st.tasks ?? []).filter((t: any) => t.state === "working" || anyWorks(t)).length; // eslint-disable-line @typescript-eslint/no-explicit-any
     const needs = needsEverywhere(st);
     document.title = `${needs ? `(${needs}) ` : ""}${running ? `${running} running · ` : ""}${TITLE}`;
     favicon(needs ? "--wb-s-amber" : running ? "--wb-s-green" : null);
     const asks = new Set<number>(waiting.map((w) => w.permission_id));
-    const ready = new Map<number, boolean>((st.tasks ?? []).map((t: any) => [t.id, readyFor(t)])); // eslint-disable-line @typescript-eslint/no-explicit-any
+    // Each attempt at a piece of work by itself, and beside them, under a number no task has, the choice between them.
+    const works = (st.tasks ?? []).filter((t: any) => t.try), own = (st.tasks ?? []).filter((t: any) => !t.try); // eslint-disable-line @typescript-eslint/no-explicit-any
+    const ready = new Map<number, boolean>([
+      ...own.map((t: any) => [t.id, readyFor(t)]), // eslint-disable-line @typescript-eslint/no-explicit-any
+      ...(st.attempts ?? []).filter(isOpenAttempt).map((t: any) => [t.id, (readyFor(t) && moveOf(t).why !== "choose") || couldNotStart(t)]), // eslint-disable-line @typescript-eslint/no-explicit-any
+      ...works.map((t: any) => [-t.try.id, canChoose(t) && isYours(t)]), // eslint-disable-line @typescript-eslint/no-explicit-any
+    ] as [number, boolean][]);
     const away = (id: number) => !!here && !here.holdsTask(id);
     const there = "Open it to go to that organization.";
     if (seen.asks && seen.ready) {
@@ -72,7 +79,17 @@ export function useNoticeWaiting(st: any, here: Here | null, openId: number | nu
       }
       for (const [id, now] of ready) {
         if (now && seen.ready.get(id) === false && !waiting.some((w) => w.task_id === id)) {
-          const t = st.tasks.find((x: any) => x.id === id); // eslint-disable-line @typescript-eslint/no-explicit-any
+          if (id < 0) {
+            const work = works.find((x: any) => x.try.id === -id); // eslint-disable-line @typescript-eslint/no-explicit-any
+            if (away(work.id)) notify(`Work in ${ELSEWHERE} is ready for you`, there, work.id, `choose-${-id}`, openId);
+            else notify(`${work.title}: you can choose which attempt to keep`, `${tryWords(work)}.`, work.id, `choose-${-id}`, openId);
+            continue;
+          }
+          const t = taskIn(st, id);
+          if (!away(id) && isOpenAttempt(t)) {
+            notify(`${titleIn(st, id)} needs you`, couldNotStart(t) ? t.note : t.last_turn?.state === "failed" ? failWords(t.last_turn) : cutWords(t), id, `ready-${id}`, openId);
+            continue;
+          }
           // Its workflow ended in a final step: what is left is the person's Finish, not another look at a turn.
           if (away(id)) notify(`Work in ${ELSEWHERE} is ready for you`, there, id, `ready-${id}`, openId);
           else if (finishLeft(t)) notify(`${t.title} is done in its workflow`, "Finish it to merge its work.", id, `ready-${id}`, openId);

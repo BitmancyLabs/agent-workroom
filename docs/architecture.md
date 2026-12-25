@@ -151,9 +151,13 @@ copy of your files. What it wrote comes back through one checked path, and you r
    Workroom into the work copy, as `.workroom/attachments/NAME`, when the message's turn begins, and the message says
    that path. The same rule holds: each folder on the way is opened by handle without following a link, and the file
    is made new, never written through a link or over another file, so a link the agent left there makes the save fail
-   and writes nothing elsewhere (`engine/composer.rs`, `save_docs`; a unit test holds it). Its name keeps only its last
-   part. Nothing is converted or opened on the host. The folder holds an ignore file of its own, so the file is in no
-   commit.
+   and writes nothing elsewhere (`engine/composer.rs`, `save_docs_but`; a unit test holds it). Its name keeps only its
+   last part. Nothing is converted or opened on the host. The folder holds an ignore file of its own, so the file is in
+   no commit; Workroom puts that ignore file back before each commit, as an agent can take it out (`kept_out_of_commits`).
+   Workroom keeps each attached file, a picture or a text file too, in its database (`item_files`) until the item ends,
+   and before each turn puts back by the same rule what the turn's copy lacks (`engine/composer/item_files.rs`). It
+   looks files up by the item whose turn it is, and no sandbox is shown the database, so no other item's agent gets
+   them. They are taken away in the database step that ends the item; a daily backup from before still holds them.
 4. Its network is one socket. A proxy on the other side passes connections to listed places and refuses the rest:
    the list of the agent the task runs, which is also what the agent is told it can reach.
    **Only the agent program itself gets to those places** (`crates/proxy/src/opener.rs`), so that a command cannot send
@@ -774,7 +778,10 @@ folder shared for reading (`shares`) is not a row of `folders` yet.
 A task given to several agents (not to be used yet, [agents.md](agents.md#one-task-for-several-agents)) is a row of `tries`,
 and `attempts` names the tasks that are its attempts (`db/tries.rs`, `engine/tries.rs`). What an attempt may not do
 before it is kept is asked in one place, `engine/attempts.rs`, as is which attempts have a row of their own in a list
-(`UNDER_A_TRY`). The person's choice is one write that only one request can make; its entry in the record and the discards
+(`UNDER_A_TRY`). `engine/attempts_row.rs` makes the one row that stands for the others in every list a person is shown; a
+unit test names each file that reads `seen_tasks`, and refuses one that is new or lists tasks for a person without asking.
+Another organization is told of an attempt what it is told of any task: that it is there, and no title, word or number of
+it (`api/apart.rs`). The person's choice is one write that only one request can make; its entry in the record and the discards
 follow from it, also after a restart. That only one attempt ever goes into the project is held twice: the engine refuses
 the others in words, and a trigger on `finish_line` refuses them also to an earlier Workroom, which knows no attempts.
 The rows go with their tasks and their project, by triggers. Attempts are kept from each other by Workroom's tools, by

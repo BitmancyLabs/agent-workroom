@@ -652,6 +652,8 @@ last message, which the next step can be shown as after any other step.
   with it. No file comes back and nothing is committed, however the turn ends: done, stopped by you, failed, or cut when
   Workroom stops. A turn cut that way starts again as one that tries things, and its agent is told that what it had tried
   is gone. The next turn in the step starts from the item's work again.
+- A file you attach to a message there is not lost with the copy, nor in a step that only reads: it stays with the item,
+  and the next step's agent finds it as you sent it ([agents.md](agents.md#attached-files)).
 - It may do what a turn of a step that writes may, and no more: the same sandbox and network list, the same rules and
   your "always allow", and it asks you about the same things. An "always" you give there is a rule like any other: it
   holds later too, in turns that change the real work, and the card says so. The item's mode holds too: one that plans

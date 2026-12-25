@@ -63,6 +63,8 @@ impl Engine {
         also: &[String],
     ) -> Result<Option<String>, String> {
         let wt = tree.wt;
+        // Every commit of the item's work comes by here first, and git is asked below what it would take.
+        attached_folder::kept_out_of_commits(wt)?;
         let mut seen = worktree::Seen::default();
         let mut committed = worktree::changed(wt)?;
         committed.retain(|p| worktree::build_output_of(wt, p, &mut seen).is_none());

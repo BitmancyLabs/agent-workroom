@@ -6,12 +6,13 @@ use serde_json::{json, Value};
 use super::composer::{Doc, Extra};
 
 impl Extra {
-    /// The attachments as they are kept with a queued message.
+    /// The attachments as they are kept with a queued message. Not a file a turn has saved already: its bytes are the
+    /// item's (`composer/item_files.rs`), and the next turn finds it.
     pub(super) fn stored(&self) -> Value {
         json!({
             "images": self.images.iter().map(|(t, d, n)| json!({"type": t, "data": d, "name": n})).collect::<Vec<_>>(),
             "files": self.files.iter().map(|(n, t)| json!({"name": n, "text": t})).collect::<Vec<_>>(),
-            "docs": self.docs.iter().map(|d| json!({"name": d.name, "type": d.kind, "data": d.data, "size": d.size})).collect::<Vec<_>>(),
+            "docs": self.docs.iter().filter(|d| d.at.is_empty()).map(|d| json!({"name": d.name, "type": d.kind, "data": d.data, "size": d.size, "of_item": d.of_item})).collect::<Vec<_>>(),
             "after_turn": self.after_turn,
         })
     }
@@ -115,6 +116,7 @@ impl Extra {
                     kind: s(x, "type"),
                     data: s(x, "data"),
                     size: x["size"].as_u64().unwrap_or(0) as usize,
+                    of_item: x["of_item"] == json!(true),
                     ..Doc::default()
                 })
                 .collect(),

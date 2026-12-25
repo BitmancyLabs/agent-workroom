@@ -339,6 +339,7 @@ impl Engine {
                 clip(&e.text, 300)
             ),
         );
+        self.notice_not_started(task_id, &e.text);
     }
 
     /// The files and images attached to the task's own prompt when it was made: they go with that prompt, at the
@@ -355,6 +356,7 @@ impl Engine {
         .flatten()
         .map(|row| {
             let mut extra = composer::Extra::stored_in(&row);
+            extra.docs.iter_mut().for_each(|d| d.of_item = true);
             extra.by_lead = row["source"]
                 .as_str()
                 .is_some_and(|s| s.starts_with("lead:"));

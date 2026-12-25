@@ -9,6 +9,7 @@
 use std::time::Instant;
 
 use super::at_once::AtOnce;
+use super::attempts_row::{one_row_each, say_choice};
 use super::*;
 
 /// The longest one request waits. A client that waits longer asks again, so a connection is never held for hours.
@@ -124,22 +125,30 @@ impl Engine {
         if let Some(id) = project {
             self.row("projects", id).map_err(named_in_body)?;
         }
-        let rows = self.db(|c| {
-            db::rows(
+        let (rows, mut tried) = self.db(|c| {
+            let rows = db::rows(
                 c,
                 "SELECT t.id FROM seen_tasks t JOIN projects p ON p.id = t.project_id WHERE p.kind != ?1 \
                  AND (?2 = 0 OR t.project_id = ?2) \
                  AND (?3 OR (t.state NOT IN ('merged', 'done', 'discarded') AND t.archived_ts = 0)) ORDER BY t.id DESC",
                 params![chats::CHATS, project.unwrap_or(0), all],
-            )
+            )?;
+            Ok((rows, attempts::tried_rows(c, 0)?))
         })?;
         let all_held = waits::HoldsAll::default();
-        let tasks: Vec<Value> = rows
+        let mut tasks: Vec<Value> = rows
             .iter()
             .filter_map(|r| self.standing(r["id"].as_i64()?, &all_held).ok())
             .map(|(task, standing, own)| self.in_short(task, standing, &own))
             .collect();
-        Ok(json!({ "tasks": tasks }))
+        // One row for all attempts at the same work; those that were not kept beside the other discarded tasks.
+        tried.retain(|a| project.is_none_or(|p| a["project_id"] == json!(p)));
+        let pieces = self.pieces_with(&tried, &tasks);
+        for task in &mut tasks {
+            say_choice(&pieces, task["id"].as_i64().unwrap_or(0), &mut task["move"]);
+            task["needs_you"] = json!(task["move"]["who"] == "you");
+        }
+        Ok(json!({ "tasks": one_row_each(tasks, &tried, &pieces, all) }))
     }
 
     /// The task's row, with what its next turn waits for (`waits`, or `line`), the word for where it stands, and the
@@ -397,6 +406,8 @@ impl Engine {
         {
             out.extend(short);
         }
+        self.say_attempt(&mut out, "move");
+        out["needs_you"] = json!(out["move"]["who"] == "you");
         // Never in `check`, which says whether the project's check passed.
         let quick = self.quick_standing(id);
         if !quick.is_null() {

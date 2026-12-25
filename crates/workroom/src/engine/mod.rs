@@ -72,7 +72,9 @@ mod aside_tests;
 mod asking;
 mod at_once;
 mod attached;
+mod attached_folder;
 mod attempts;
+mod attempts_row;
 mod backups;
 mod base_remote;
 mod before_start;
@@ -454,6 +456,12 @@ fn as_its_turn_left_it(c: &Connection, task_id: i64) -> Result<bool, String> {
 
 /// A task's state and note, written: the step a task on the built-in workflow is in follows its state.
 fn task_state(c: &Connection, task_id: i64, state: TaskState, note: &str) -> Result<(), String> {
+    // All of it or nothing: a state that could not be saved leaves the item what it had.
+    if c.is_autocommit() {
+        let tx = db::write_tx(c)?;
+        task_state(&tx, task_id, state, note)?;
+        return tx.commit().map_err(|e| format!("database: {e}"));
+    }
     db::exec(
         c,
         "UPDATE tasks SET state = ?1, note = ?2 WHERE id = ?3",
@@ -464,6 +472,12 @@ fn task_state(c: &Connection, task_id: i64, state: TaskState, note: &str) -> Res
         db::exec(
             c,
             "DELETE FROM turn_line WHERE task_id = ?1",
+            params![task_id],
+        )?;
+        // The files attached to its messages were kept for its turns (`composer/item_files.rs`).
+        db::exec(
+            c,
+            "DELETE FROM item_files WHERE task_id = ?1",
             params![task_id],
         )?;
     }

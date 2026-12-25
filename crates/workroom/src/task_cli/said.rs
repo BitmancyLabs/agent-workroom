@@ -90,7 +90,23 @@ fn why(status: &Value) -> &str {
 }
 
 /// Where a task stands and, when somebody else drives it, who has the next move and when they were last heard of.
+///
+/// Of a row that stands for all attempts at one piece of work: how all of them stand. Of one attempt: which it is, and
+/// what became of the choice.
 pub fn stands(status: &Value) -> String {
+    let attempt = plain(text(&status["attempt"], "words"));
+    if attempt.is_empty() && status["attempts"].is_array() {
+        return plain(text(&status["try"], "words"));
+    }
+    if !attempt.is_empty() {
+        // The words that follow a finish or a follow-up are not for it: it is chosen first.
+        let at = match text(status, "standing") {
+            "ready" | "answer" => "done".to_string(),
+            "interrupted" => "cut when Workroom stopped, and does not go on by itself".into(),
+            _ => standing(status),
+        };
+        return format!("{at}. {}", attempt.trim_end_matches('.'));
+    }
     let at = standing(status);
     let next = &status["move"];
     let words = plain(text(next, "words"));
@@ -310,6 +326,30 @@ pub fn answered(id: i64, one: &Value, body: &Value) -> String {
     }
 }
 
+/// While the choice between attempts is open: how all of them stand, and the others by number and state.
+fn attempts(status: &Value) -> String {
+    let all = status["attempts"].as_array().map_or(&[][..], Vec::as_slice);
+    if all.is_empty() {
+        return String::new();
+    }
+    let others: String = all
+        .iter()
+        .filter(|a| a["task"] != status["id"])
+        .map(|a| {
+            format!(
+                "    Attempt {}: {} (task {})\n",
+                a["n"],
+                plain(text(a, "says")),
+                a["task"]
+            )
+        })
+        .collect();
+    format!(
+        "  Work:    {}\n{others}",
+        plain(text(&status["try"], "words"))
+    )
+}
+
 /// Everything `workroom task show` says of a task.
 pub fn show(status: &Value, page: &str) -> String {
     let mut out = line(status);
@@ -327,6 +367,7 @@ pub fn show(status: &Value, page: &str) -> String {
     if !why(status).is_empty() {
         out.push_str(&format!("  Why:     {}\n", plain(why(status))));
     }
+    out.push_str(&attempts(status));
     // A turn that Workroom's end cut: how often, and whether it goes on by itself.
     let last = &status["last_turn"];
     if text(last, "state") == "interrupted" && !text(last, "outcome").is_empty() {

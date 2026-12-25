@@ -17,6 +17,7 @@ import { Pill, type Tone } from "@/components/app/pill";
 import { cn } from "@/lib/utils";
 import { act, api, takenOut } from "../lib/api";
 import { isArchived } from "../lib/archive";
+import { tryWords } from "../lib/attempts";
 import { loadState, useAppState } from "../lib/appState";
 import { isChatProject } from "../lib/chats";
 import { useRooms } from "../lib/rooms";
@@ -442,7 +443,7 @@ export function LeadOverview({ st, projectId }: { st: any; projectId: number }) 
         <div key={g.id} data-group={g.id} className="flex flex-col">
           <div className="flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground"><g.icon className="size-3" />{g.words}<span className="wb-num">{by[g.id].length}</span></div>
           {by[g.id].slice(0, 5).map((t) => (
-            <button key={t.id} type="button" data-task={t.id} className="link truncate rounded px-1 py-0.5 text-left text-xs hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => go(`task-${t.id}`)}>{t.title}</button>
+            <button key={t.id} type="button" data-task={t.id} className="link truncate rounded px-1 py-0.5 text-left text-xs hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" title={tryWords(t) || undefined} onClick={() => go(`task-${t.id}`)}>{[t.title, tryWords(t)].filter(Boolean).join(" · ")}</button>
           ))}
         </div>
       )) : <div className="text-xs text-muted-foreground">{`No open task in ${p.name}.`}</div>}

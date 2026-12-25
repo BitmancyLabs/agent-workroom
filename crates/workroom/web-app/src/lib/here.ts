@@ -12,6 +12,7 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { getAppState, useAppState } from "./appState";
 import { usableIn } from "./accounts";
 import { isArchived } from "./archive";
+import { taskIn, titleIn } from "./attempts";
 import { isChatProject, placeName } from "./chats";
 import { chooseOrg, setOrg, useOrg, useOrgs, type Org, type Orgs, type Workspace } from "./org";
 import { queryClient } from "./query";
@@ -25,7 +26,7 @@ export type Here = {
   id: string; name: string; orgs: Org[];
   // Whether there is more than one organization: with one, the page does not speak of organizations.
   many: boolean;
-  // Workroom's state with only what the open organization holds: `projects`, `tasks`, what waits (`waiting`,
+  // Workroom's state with only what the open organization holds: `projects`, `tasks`, `attempts`, what waits (`waiting`,
   // `held_messages`, `proposals`, `shares`, `suggestions`), `links`, `requests` and what its quick chats can run as
   // (`chat_kinds`). The rest of it is this computer's, as it is.
   st: any;
@@ -50,7 +51,7 @@ export type Here = {
 /** What a page says of a thing that is in another organization, in place of its name or title. */
 export const ELSEWHERE = "another organization";
 export const taskTitle = (here: Here | null, st: any, id: number): string =>
-  (here && !here.holdsTask(id) ? `a task in ${ELSEWHERE}` : taskOf(st, id)?.title ?? "");
+  (here && !here.holdsTask(id) ? `a task in ${ELSEWHERE}` : titleIn(st, id));
 
 // An organization's name, or its id where its file cannot be read.
 export const orgName = (o: Org) => o.name || o.id;
@@ -81,7 +82,7 @@ export async function openOrgOf(project: number): Promise<boolean> {
 }
 /** The organization an item is in, for a page that shows every organization's: null where it cannot be told. */
 export const orgOfItem = (id: number): string | null => orgOfTask(getAppState(), orgsNow(), taskOf(getAppState(), id));
-const taskOf = (st: any, id: number) => st?.tasks?.find((t: any) => t.id === id);
+const taskOf = taskIn;
 
 const orgsNow = (): Org[] => queryClient.getQueryData<Orgs>(["orgs"])?.orgs ?? [];
 /** The projects of an organization, for a page that shows one by its address. */
@@ -98,7 +99,7 @@ export const needsCount = (here: Here | null): number => (here ? waitsIn(here.st
 function hereOf(st: any, orgs: Org[], id: string): Here {
   const all: any[] = st.tasks ?? [];
   const ofProject = (p: number | null | undefined) => orgOfProject(st, orgs, p);
-  const placed = new Map(all.map((t) => [t.id, orgOfTask(st, orgs, t)]));
+  const placed = new Map([...all, ...(st.attempts ?? [])].map((t) => [t.id, orgOfTask(st, orgs, t)]));
   const ofTask = (t: number) => placed.get(t) ?? null;
   const known = orgs.length > 0;
   // The state's part in one organization. A thing whose task and project are both gone is the built-in one's.
@@ -107,7 +108,7 @@ function hereOf(st: any, orgs: Org[], id: string): Here {
     // The server's word goes before the page's own reading: what it says is elsewhere has nothing to show here.
     const of = (key: string, place: (x: any) => string | null) => (st[key] ?? []).filter((x: any) => at(place(x)) && !(x.elsewhere && org === id));
     return {
-      projects: of("projects", (p) => ofProject(p.id)), tasks: of("tasks", (t) => ofTask(t.id)), waiting: of("waiting", (w) => ofTask(w.task_id)),
+      projects: of("projects", (p) => ofProject(p.id)), tasks: of("tasks", (t) => ofTask(t.id)), attempts: of("attempts", (t) => ofTask(t.id)), waiting: of("waiting", (w) => ofTask(w.task_id)),
       held_messages: of("held_messages", (m) => ofTask(m.to_task)), proposals: of("proposals", (p) => ofTask(p.from_task) ?? ofProject(p.project_id)),
       shares: of("shares", (s) => ofTask(s.task_id) ?? ofProject(s.project_id)), requests: of("requests", (r) => ofProject(r.to_project ?? r.from_project)),
       // What an agent suggests is where the agent is that it is about.
