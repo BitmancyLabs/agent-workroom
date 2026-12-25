@@ -145,7 +145,7 @@ impl Place {
 
     /// Until nobody is at the line: what a look did can be seen before that look is over. It only watches, as asking
     /// for the line makes the one at it look once more.
-    pub(in crate::engine) fn until_free(&self) {
+    fn until_free(&self) {
         let since = std::time::Instant::now();
         while !self.e.finish_is_free(self.project) {
             assert!(since.elapsed() < SOON, "the line is never free");

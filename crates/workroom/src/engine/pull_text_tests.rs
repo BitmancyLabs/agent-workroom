@@ -285,8 +285,6 @@ fn finished_again_with_other_words_after_a_stop_it_goes_with_those() {
             .merge(t, Some(&o.head(t)), None, &says("New"))
             .unwrap();
         o.p.wait("it is sent", || o.row(t)["state"] == "open");
-        // The task is told of it only after that, by the same look at the line.
-        o.p.until_free();
         assert_eq!(o.pulls().len(), 1);
         assert_eq!(o.pulls()[0]["title"], title, "{at}");
         let sent = text_of(&o.row(t), "sent");
