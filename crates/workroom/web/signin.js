@@ -69,7 +69,8 @@ setup.addEventListener("submit", (event) => {
 
 // Forgotten: the backup code and a new password, in one step. The answer has the next code, shown once before the page is
 // loaded. It is in this page's text alone, and goes from there when the page is left.
-document.getElementById("forgot").addEventListener("click", () => show("code-part"));
+let wentOn = false;
+document.getElementById("forgot").addEventListener("click", () => { wentOn = true; show("code-part"); });
 document.getElementById("code-back").addEventListener("click", () => show("signin-part"));
 const withCode = document.getElementById("with-code");
 const newCode = document.getElementById("new-backup-code");
@@ -116,7 +117,8 @@ function show(part) {
 fetch("/api/signin")
   .then((r) => r.json())
   .then((state) => {
-    if (state.password_set) show("signin-part");
+    // The form for the password is there from the start: who went on from it before this answer came stays where they are.
+    if (state.password_set) { if (!wentOn) show("signin-part"); }
     else show(code ? "setup-part" : "waiting-part");
   })
   .catch(() => {});
