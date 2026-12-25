@@ -188,7 +188,7 @@ RULES = [
     (ENGINE + "notices.rs", "page:bell"),
     (ENGINE + "news.rs", "page:whatsnew"),
     # The rest of the program.
-    (SRC + "api/*", "flow:walk page:sign-in page:live"),
+    (SRC + "api/*", "flow:walk flow:record_waits page:sign-in page:live"),
     (SRC + "api/place.rs", "flow:places page:org-apart page:org-switch"),
     (SRC + "api/apart.rs", "flow:places page:org-apart page:org-switch"),
     (SRC + "api/restart.rs", "flow:restart_waits page:restart"),
@@ -469,6 +469,7 @@ RULES = [
     ("scripts/side_by_side.py", "checks:ci_speed checks:quick_check checks:second_go"),
     ("scripts/flowparts.py", "flow:walk checks:ci_speed checks:quick_check"),
     ("scripts/quick_check_rules.py", "checks:quick_check"),
+    ("scripts/quick_check_units.py", "checks:quick_check"),
     ("scripts/install.sh", "install"),
     ("scripts/cc-lld", "checks:cc_lld"),
     (".cargo/*", "checks:cc_lld unit:workroom"),
@@ -520,6 +521,13 @@ NEEDS = {
     "flow:api_keys": ("/etc/ssl/certs", "it needs this machine's certificate authorities, which a check's sandbox does not show; CI runs it"),
 }
 
+# What a failure says when a place lacks what one check of a test needs, and the rest of the test does not: where the file
+# or folder is missing and each failure of the test has these words, it is no failure.
+LACKS = [
+    ("/etc/ssl/certs", "this machine has no certificate authorities",
+     "one check of it needs this machine's certificate authorities, which a check's sandbox does not show; CI runs it"),
+]
+
 # Never picked, each with why: said with what was left out. A test file here that the change touches counts as not run.
 NEVER = {
     TESTS + "page.mjs": "the first section of the walk through the page: about 45 s",
@@ -530,3 +538,5 @@ NEVER = {
     "tests/install/service_live.py": "it installs a service of this person's systemd, which a check's sandbox has not; make test-install",
     "scripts/check_public_text.py": "about 25 s; the hooks run it",
 }
+# Of those, the ones that are not here because this place lacks something, and not by choice.
+NEVER_FOR_LACK = {"tests/install/service_live.py"}

@@ -2,10 +2,12 @@
 """This repository's quick check: the tests that fit the files a task changed, and no others. It is not the check (`make
 ci` and what CI runs): it finds what is easy to find, early, and says what it left out.
 
-It builds once, picks the tests by scripts/quick_check_rules.py, and runs them side by side: those that failed last time
-first, then the quickest. Each failure is printed as it happens, and at the end once more with the command that runs that
-one test alone. Once something failed it goes on for a few seconds more and then stops, since there is something to fix.
-Every test it picked ends as fine, failed or not run; one that did not run is named with why, and the end is then not 0.
+It builds once, picks the tests by scripts/quick_check_rules.py, those nearest to the change first and as many as fit in
+its time, and runs them side by side. What fails is printed as it happens and, once nothing else of it runs any more, run
+again by itself: only what fails twice is a failure, printed with the command that runs that one test alone. What passed
+by itself is named, as a test to mend. Every test it picked ends as fine, failed or not run, and each that did not run is
+named with why: the time was used up, or this place lacks what the test needs (neither is a fault of the work), or
+something went wrong, and then the end is not 0.
 
 Workroom runs it for an agent (docs/quick-check.md) and gives it, in these variables:
   WORKROOM_CHANGED_FILES, WORKROOM_REMOVED_FILES   files that list names, each ended by a zero byte
@@ -21,29 +23,35 @@ does no more: set as the project's command to build ahead (docs/ready-build.md),
 build only what the task changed.
 
 usage: quick_check.py [--pick | --build]     --pick says what it would run, and runs nothing
-exit 0 = nothing failed in what it ran, 1 = something failed or does not build, 2 = not all it picked could run
+exit 0 = nothing failed twice in what it ran, 1 = something failed or does not build, 2 = nothing ran, or something broke off;
+when nothing ran only because this place lacks what the tests need, that is no fault of the work: 0, and it says so
 """
-import collections, fnmatch, functools, hashlib, json, os, pathlib, re, shlex, shutil, signal, subprocess, sys, threading, time
+import collections, contextlib, fnmatch, functools, hashlib, json, os, pathlib, re, shlex, shutil, signal, subprocess, sys, threading, time
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from flowparts import flow_parts
-from quick_check_rules import NEEDS, NEVER, NO_SYSTEMD, RULES, WIDE
-from side_by_side import UNLISTED, seconds_of
+from quick_check_rules import LACKS, NEEDS, NEVER, NEVER_FOR_LACK, NO_SYSTEMD, RULES, WIDE
+import quick_check_units as units
+from side_by_side import SECONDS, UNLISTED, seconds_of
 
 TESTS = "crates/workroom/tests/"
 WEB = "crates/workroom/web/"
 APP = "crates/workroom/web-app/"
 JOBS = 8
-# A test known to take longer than this is left out, and so are the longest when all together would take longer than
-# WHOLE side by side (in seconds). Not left out: what failed last time, a test the change itself touches, a test no rule names, and
-# the quickest test of each changed file.
+# It picks tests until together they take WHOLE seconds side by side (as their files say it, in CI; beside other tasks'
+# work it is about twice that). One that takes longer than LONG is only picked when the change touches it.
 LONG = 20
-WHOLE = 20
+WHOLE = 30
 # One that takes no longer than this is never left out for its time.
 SHORT = 3
-# How long the other tests go on after the first failure.
-GO_ON = 10
+# How long the tests go on after the programs are built, in seconds. What still runs then is stopped and named; only what
+# failed last time and the test files the change itself touches go on, for LAST at most. The unit tests of a package stop
+# at LIMIT whoever wrote them, unless some of that package failed last time.
+LIMIT = 70
+LAST = 240
+# How long all second runs together take at most, in seconds. What has no second run by then stays a failure.
+AGAIN = 45
 # How much of what failed is printed, in characters: of all together, and of one test. An agent gets the last 12000 of
 # all that is printed here.
 DETAILS, DETAIL = 6000, 2000
@@ -128,10 +136,16 @@ def is_test(path):
             or path in NEVER and "/tests/" in f"/{path}")
 
 
+@functools.cache
+def fits(pattern):
+    """What says whether a path fits a pattern: fnmatch itself keeps only the last few hundred, and there are more."""
+    return re.compile(fnmatch.translate(pattern)).match
+
+
 def ruled(path, root):
     """The tests the table and the tests' own files name for a file, and whether they know the file: a line for every
     file of a kind does not."""
-    of = lambda table: [names.split() for pattern, names in table if fnmatch.fnmatchcase(path, pattern)]
+    of = lambda table: [names.split() for pattern, names in table if fits(pattern)(path)]
     known = of(RULES + said_in_tests(root))
     return [n for names in known + of(WIDE) for n in names if n != "none"], bool(known)
 
@@ -150,7 +164,9 @@ def sources_of(root):
 class Picked:
     def __init__(self):
         self.why = collections.OrderedDict()   # a test: the files it was picked for
+        self.near = {}                         # a test: how near it is to the change, 0 the nearest
         self.must = set()                      # tests that are not left out for their time
+        self.own = set()                       # test files the change itself writes
         self.unknown = []                      # changed files nothing is known about
         self.orphans = []                      # tests that no rule and no name leads to
         self.lost = {}                         # flow_*.py files whose parts cannot be told: why
@@ -161,7 +177,11 @@ class Picked:
 def pick(changed, removed, root=ROOT, failed=()):
     """The tests that fit the changed files. Nothing is left out here."""
     tests, users, got = all_tests(root), crates(root), Picked()
-    add = lambda test, why: got.why.setdefault(test, []).append(why)
+
+    def add(test, why, near=0):
+        got.why.setdefault(test, []).append(why)
+        got.near[test] = min(near, got.near.get(test, near))
+
     for path in [*changed, *removed]:
         if is_test(path):
             got.touched.append(path)
@@ -169,19 +189,23 @@ def pick(changed, removed, root=ROOT, failed=()):
                 got.not_here[path] = NEVER[path]
         own = own_test(path, tests, root)
         of_table, known = ruled(path, root)
-        found = own + same_name(path, tests) + of_table
+        named = same_name(path, tests)
+        # A line for this one file is nearer than one for a whole folder, and that nearer than one for a kind of file.
+        exact = {t for pattern, names in RULES + said_in_tests(root) if pattern == path for t in names.split()}.union(named)
+        wide = {t for pattern, names in WIDE if fits(pattern)(path) for t in names.split()}
+        found = own + named + of_table
         # The files of this crate and its users: a change there can break any of their unit tests.
         crate = path.split("/")[1] if path.startswith("crates/") and path.endswith(".rs") else None
         if crate in users:
             found += [f"unit:{c}" for c in sorted(users[crate])]
-        if not known and not own and not same_name(path, tests) and path not in NEVER:
+        if not known and not own and not named and path not in NEVER:
             got.unknown.append(path)
             got.must.add("flow:walk")
             found += [f"unit:{c}" for c in users] + ["flow:walk"]
         for test in found:
             if test in tests and path not in got.why.get(test, []):
-                add(test, path)
-        got.must.update(own)
+                add(test, path, 0 if test in own else 1 if test in exact else 3 if test in wide or test not in of_table else 2)
+        got.own.update(own)
     # A test file nothing leads to is run until it says what it fits: left out, nobody would ever hear of it here.
     led = {t for _, names in RULES + WIDE + said_in_tests(root) for t in names.split()} | {f"unit:{c}" for c in users}
     led.update(t for s in sources_of(root) for t in same_name(s, tests))
@@ -197,30 +221,34 @@ def pick(changed, removed, root=ROOT, failed=()):
 
 
 def shorten(got, seconds, long=LONG, whole=WHOLE, jobs=JOBS):
-    """The tests to run of those picked, and those left out for their time, longest first."""
+    """The tests to run of those picked, as many as fit in the time, and those left out for it, longest first."""
     # The unit tests are the first thing to know after a change to Rust, and the page's types after one to the page.
-    must = got.must | {t for t in got.why if t.startswith("unit:") or t in ("types", "install")}
-    files = {path for of in got.why.values() for path in of}
-    for path in files:
-        real = [t for t, of in got.why.items() if path in of and t.startswith(("flow:", "page:"))]
-        if real:
-            must.add(min(real, key=lambda t: (seconds(t), t)))
-    run, out = [], []
-    total = sum(seconds(t) for t in must if t in got.why)
-    for test in sorted(got.why, key=lambda t: (seconds(t), t)):
-        if test in must:
-            run.append(test)
-        elif seconds(test) > long or seconds(test) > SHORT and (total + seconds(test)) / jobs > whole:
-            out.append(test)
-        else:
+    must = [t for t in got.why if t in got.must or t.startswith("unit:") or t in ("types", "install") or seconds(t) <= SHORT]
+    # For each changed file its nearest test, the quickest of those; then by nearness.
+    order, short = lambda t: (got.near[t], seconds(t), t), lambda t: t in got.own or seconds(t) <= long
+    of_file = {}
+    for test in sorted(got.why, key=order):
+        if test.startswith(("flow:", "page:")) and short(test):
+            for path in got.why[test]:
+                of_file.setdefault(path, test)
+    run = dict.fromkeys(must)
+    # The unit tests have a time of their own (quick_check_units.py).
+    total = sum(seconds(t) for t in must if not t.startswith("unit:"))
+    for test in dict.fromkeys([*sorted(got.own & set(got.why), key=order), *sorted(set(of_file.values()), key=order), *sorted(got.why, key=order)]):
+        if test not in run and short(test) and total + seconds(test) <= whole * jobs:
+            run[test] = None
             total += seconds(test)
-            run.append(test)
-    return run, out[::-1]
+    return [t for t in got.why if t in run], sorted((t for t in got.why if t not in run), key=lambda t: (-seconds(t), t))
 
 
 def in_order(tests, seconds, failed, unfinished):
-    """Those that failed last time first, then those it was stopped before, then the quickest."""
-    return sorted(tests, key=lambda t: (0 if t in failed else 1 if t in unfinished else 2, seconds(t), t))
+    """Those that failed last time first, then those it was stopped before. Of the rest the quickest and the longest by
+    turns: the quick ones say soon what is wrong, and the long ones have to begin early to end in time."""
+    first = sorted((t for t in tests if t in failed or t in unfinished), key=lambda t: (t not in failed, seconds(t), t))
+    rest, mixed = collections.deque(sorted((t for t in tests if t not in first), key=lambda t: (seconds(t), t))), []
+    while rest:
+        mixed.append(rest.pop() if len(mixed) % 2 else rest.popleft())
+    return first + mixed
 
 
 # What it keeps from run to run.
@@ -241,6 +269,9 @@ class Kept:
             self.state.setdefault(name, empty)
         self.known = {f"flow:{part}": seconds for part, (_, seconds) in flow_parts(ROOT / TESTS)[0].items()}
         self.known.update({test: seconds_of(path) for test, path in test_files(ROOT).items() if test.startswith("page:")})
+        # Those of tests/checks take a second or two, but for the few that say otherwise.
+        self.known.update({test: int(said[1]) if (said := SECONDS.search(path.read_text(errors="replace"))) else 2
+                           for test, path in test_files(ROOT).items() if test.startswith("checks:")})
 
     def read(self, name, otherwise):
         try:
@@ -254,7 +285,9 @@ class Kept:
         new.replace(self.dir / name)
 
     def seconds(self, test):
-        return self.state["seconds"].get(test, self.known.get(test, UNLISTED))
+        """The least that is known: what its file says, or what it took here. A busy machine takes many times as long, and
+        a test must not be left out for that the next time."""
+        return min((times[test] for times in (self.state["seconds"], self.known) if test in times), default=UNLISTED)
 
     def whole(self, out):
         """Where the whole output is, for who can open it: an agent's sandbox does not show this folder."""
@@ -513,11 +546,15 @@ class Run:
         self.test, self.commands, self.env, self.out = test, commands, env, out
         self.process, self.stopped, self.failed, self.told, self.passed = None, False, [], 0, 0
         self.why, self.parts = "", []  # why it did not run, and what it said of a part of it that did not
+        self.lacks = False  # it did not run because of what this place has not
+        self.fine = set()  # the unit tests that passed
+        self.broke = False  # a program of unit tests ended by itself before it had run them all
         self.lock = threading.Lock()
 
     def go(self, tell):
-        """Run it to its end; how it ended: `ok`, `failed`, `stopped` or `not run`, with `why`. A failure it printed
-        counts whatever it ended with. `tell` hears the first failures."""
+        """Run it to its end; how it ended: `ok`, `failed`, `stopped`, `not run` or `lacks`, with `why`. A failure
+        it printed counts whatever it ended with, unless each one says that this place lacks something (LACKS): then it
+        is `lacks`, as is a test that says so itself. `tell` hears the first failures."""
         bad = False
         with open(self.out, "w") as file, open(self.out, errors="replace") as printed:
             for command, cwd in self.commands:
@@ -530,13 +567,13 @@ class Run:
                     except OSError as e:
                         self.why = f"{pathlib.Path(command[0]).name} could not be started: {e.strerror or e}"
                         break
-                last, ran = collections.deque(maxlen=3), None
+                last, ran, whole_way = collections.deque(maxlen=3), None, False
                 for line in self.lines(printed):
                     if line.strip():
                         last.append(line.rstrip())
                     if m := self.NOT_RUN.match(line):
                         if m.group(1):
-                            self.why = m.group(2).strip() or "it said so itself"
+                            self.why, self.lacks = m.group(2).strip() or "it said so itself", True
                         else:
                             self.parts.append(line.strip())
                     if m := re.match(r"Ran (\d+) tests? in ", line):
@@ -546,22 +583,35 @@ class Run:
                         skipped = int(m.group(1) or 0)
                         if skipped >= ran:
                             self.why = f"all of its tests were skipped ({skipped})" if skipped else "it holds no test"
-                    if "--exact" not in command and (m := re.match(r"test result: \w+\. (\d+) passed", line)):
+                            self.lacks = True
+                    whole_way = whole_way or line.startswith("test result: ")
+                    # Those that failed last time run before all of them: they are counted there.
+                    whole = "--exact" not in command or [c[0] for c, _ in self.commands].count(command[0]) == 1
+                    if whole and (m := re.match(r"test result: \w+\. (\d+) passed", line)):
                         self.passed += int(m.group(1))
+                    if m := re.match(r"test (\S+) \.\.\. ok$", line):
+                        self.fine.add(m.group(1))
                     if self.SAID.match(line) and not self.stopped:
                         self.failed.append(line.strip())
+                        if lacking(line):
+                            continue
                         self.told += 1
                         if self.told <= 3:
                             tell(self, [line.strip()])
                         elif self.told == 4:
                             tell(self, ["... and more"])
+                if self.test.startswith("unit:") and self.process.returncode and not whole_way and not self.stopped:
+                    self.broke = True
                 if self.process.returncode == -signal.SIGKILL and not self.stopped and not self.failed:
                     self.why = "it was killed, as the system does when memory runs out"
                 elif self.process.returncode and not self.stopped:
                     bad = True
                     if not self.failed:
                         tell(self, list(last) or [f"it ended with {self.process.returncode} and printed nothing"])
-        return "failed" if bad or self.failed else "stopped" if self.stopped else "not run" if self.why else "ok"
+        if self.failed and all(map(lacking, self.failed)):
+            self.why = f"{lacking(self.failed[0])}. Nothing else in it failed"
+            return "lacks"
+        return "failed" if bad or self.failed else "stopped" if self.stopped else "ok" if not self.why else "lacks" if self.lacks else "not run"
 
     def lines(self, printed):
         """What the process prints, line by line, until it has ended. Read from its file and not from a pipe: a program
@@ -596,8 +646,15 @@ class Run:
                 continue
 
 
-def commands_of(test, program, made, kept):
-    """What to run for a test: commands, each with the folder it runs in."""
+def lacking(line):
+    """Why a failure is this place's and not the work's, when it is: the place has not got something, and the failure
+    says that it missed that."""
+    return next((why for there, words, why in LACKS if words in line and not os.path.exists(there)), "")
+
+
+def commands_of(test, program, made, kept, near=None):
+    """What to run for a test: commands, each with the folder it runs in. `near` picks of the unit tests of `workroom`,
+    given all their names."""
     kind, _, name = test.rpartition(":")
     if kind == "flow":
         return [([sys.executable, TESTS + "flow.py", program, "--only", name], ROOT)]
@@ -615,8 +672,31 @@ def commands_of(test, program, made, kept):
     again = [line.split()[1] for line in kept.state["failed"].get(test, []) if line.startswith("test ")]
     cwd = ROOT / "crates" / name
     left = [word for t in without_systemd(test) for word in ("--skip", t)]
+    if name == "workroom" and near:
+        main = [m for m in of if m["target"]["name"] == name]
+        # The other files of tests take a few seconds together.
+        return [([m["executable"], "--exact", *near(names_in(m["executable"], cwd))], cwd) for m in main] + [([m["executable"]], cwd) for m in of if m not in main]
     # The unit tests that failed last time alone, before all of them.
     return [([m["executable"], "--exact", *again, *left], cwd) for m in of if again] + [([m["executable"], *left], cwd) for m in of]
+
+
+def names_in(program, cwd):
+    """The names of all the tests in a program of unit tests."""
+    said = subprocess.run([program, "--list", "--format", "terse"], cwd=cwd, capture_output=True, check=True, **TEXT).stdout
+    return [line.removesuffix(": test") for line in said.splitlines() if line.endswith(": test")]
+
+
+def failed_units(run):
+    return list(dict.fromkeys(line.split()[1] for line in run.failed if line.startswith("test ")))
+
+
+def commands_again(test, run):
+    """What to run for the second run of a test that failed: of unit tests only those that failed, one after another.
+    When their program broke off, nobody knows how the others end: then all of them."""
+    names = failed_units(run) if test.startswith("unit:") and not run.broke else []
+    if not names:
+        return run.commands
+    return [([program, "--exact", "--test-threads=1", *names], cwd) for program, cwd in dict.fromkeys((c[0], cwd) for c, cwd in run.commands)]
 
 
 def without_systemd(test):
@@ -634,7 +714,7 @@ def again(test, run=None):
     if kind == "page":
         return f"{BUILD} && node {TESTS}pages-{name}.mjs target/debug/workroom"
     if kind == "unit":
-        names = list(dict.fromkeys(line.split()[1] for line in said if line.startswith("test ")))[:8]
+        names = failed_units(run)[:8] if run else []
         return f"cargo test --offline --locked -p {name}" + (" -- --exact " + shlex.join(names) if names else "")
     if kind == "checks":
         names = list(dict.fromkeys(m.group(1) for line in said if (m := re.match(r"(?:FAIL|ERROR): (test_\w+) \(", line))))[:8]
@@ -655,16 +735,17 @@ def told(run, kept):
     return kept.details([line for line in lines if not line.startswith("ok ")][-40:], from_end=True)
 
 
-def run_all(order, commands, env, kept, jobs=JOBS, go_on=GO_ON, late=None):
+def run_all(order, commands, env, kept, jobs=JOBS, late=None, limit=None, longer=(), last=LAST):
     """Run the tests of `order`, `jobs` at a time, first to last, and say each failure as it happens. Those of `late`
-    ({test: something to wait for}) take their turn once that is there. Returns {test: how it ended}, the runs, and
-    {test: why it did not run}."""
-    ends, runs, why, began, first = {}, {}, {}, {}, threading.Event()
-    lock, room = threading.Condition(), threading.Semaphore(jobs)
+    ({test: something to wait for}) begin once that is there, and their time counts from then. After `limit` seconds
+    nothing begins any more and what runs is stopped, but for the tests of `longer`, which have `last` seconds. Returns
+    {test: how it ended}, the runs, and {test: why it did not run}."""
+    ends, runs, why, began, ready = {}, {}, {}, time.time(), {}
+    lock, room = threading.Lock(), threading.Semaphore(jobs)
+    over = lambda test: limit is not None and time.time() - ready.get(test, began) > (last if test in longer else limit)
 
     def tell(run, lines):
-        say(f"FAILED {run.test}\n" + "\n".join(f"    {line[:600]}" for line in lines) + kept.whole(run.out))
-        first.set()
+        say(f"FAILED {run.test}: it is looked at again, by itself, when the rest has ended\n" + "\n".join(f"    {line[:600]}" for line in lines) + kept.whole(run.out))
 
     def one(test):
         # Whatever goes wrong with a test here, it did not run, and is named with why.
@@ -673,37 +754,33 @@ def run_all(order, commands, env, kept, jobs=JOBS, go_on=GO_ON, late=None):
         except Exception as e:
             ends[test] = "failed" if test in runs and runs[test].failed else "not run"
             why[test] = f"it could not be run: {e}"
-        if ends[test] == "not run":
+        if ends[test] in ("not run", "lacks"):
             say(f"NOT RUN {test}: {why[test]}")
 
     def its_end(test):
         if late and test in late:
             late[test].wait()
-        with room:
-            if first.is_set() and time.time() > stop_at():
+            ready[test] = time.time()
+        # What waited for its build takes no place: behind all the others the unit tests would begin when the time is over.
+        with contextlib.nullcontext() if late and test in late else room:
+            if over(test):
                 return "stopped"
-            run = Run(test, commands(test), env, kept.said / f"{re.sub('[^A-Za-z0-9_.-]', '-', test)}.txt")
+            run = Run(test, commands(test), env, kept.said / f"{file_name(test)}.txt")
+            started = time.time()
             with lock:
-                runs[test], began[test] = run, time.time()
+                runs[test] = run
             if not run.commands:
                 why[test] = "there is no program of its tests"
                 return "not run"
             end = run.go(tell)
-            took = time.time() - began[test]
+            took = time.time() - started
             if end == "ok":
                 # The least it took: a busy machine makes a test slow once, and must not have it left out from then on.
                 kept.state["seconds"][test] = min(round(took, 1), kept.state["seconds"].get(test, took))
                 say(f"nothing failed in {test} ({took:.0f} s)" + "".join(f"\n    but a part of it was not run: {p[:300]}" for p in run.parts))
-            elif end == "failed" and (said := told(run, kept)):
-                say(f"what {test} said:\n{said}")
-            elif end == "not run":
+            elif end in ("not run", "lacks"):
                 why[test] = run.why
             return end
-
-    since = {}
-
-    def stop_at():
-        return since.setdefault("at", time.time() + go_on)
 
     pool = []
     for test in order:
@@ -717,12 +794,63 @@ def run_all(order, commands, env, kept, jobs=JOBS, go_on=GO_ON, late=None):
         pool.append(t)
         time.sleep(0.002)  # so that they queue in this order
     while any(t.is_alive() for t in pool):
-        if first.is_set() and time.time() > stop_at():
-            for run in list(runs.values()):
-                if ends.get(run.test) is None:
-                    run.stop()
+        with lock:
+            going = [run for test, run in runs.items() if test not in ends and not run.stopped and over(test)]
+        # Side by side, as each may take a few seconds to end.
+        stops = [threading.Thread(target=run.stop, daemon=True) for run in going]
+        for t in stops:
+            t.start()
+        for t in stops:
+            t.join()
         time.sleep(0.05)
     return ends, runs, why
+
+
+def file_name(test):
+    return re.sub("[^A-Za-z0-9_.-]", "-", test)
+
+
+def look_again(order, ends, runs, env, kept, most=AGAIN):
+    """Run each test that failed once more, by itself, the quickest first: nothing else of this quick check runs by now.
+    One that passes is no failure: it ends as `once`, or as `stopped` when the time was used up before all of its unit
+    tests had run, or as `lacks` when all that fails again is what this place lacks. One that fails again is a failure,
+    and so is one there was no time for, or whose second run did not come to its end. Returns
+    {test: its first failures} of all or a part that passed by itself, and {test: why nobody knows} of those with no whole
+    second run or that lack something."""
+    began, once, unsure = time.time(), {}, {}
+    for test in sorted((t for t in order if ends.get(t) == "failed" and t in runs), key=lambda t: (kept.seconds(t), t)):
+        left, was = most - (time.time() - began), runs[test]
+        if left <= 0:
+            unsure[test] = "there was no time left to run it again"
+        elif was.commands:
+            run = Run(test, commands_again(test, was), env, kept.said / f"{file_name(test)}-again.txt")
+            clock = threading.Timer(left, run.stop)
+            clock.start()
+            end = run.go(lambda *_: None)
+            clock.cancel()
+            names = failed_units(was) if test.startswith("unit:") else []
+            if run.stopped:
+                unsure[test] = f"its second run was stopped after {left:.0f} s"
+            elif end == "ok" and set(names) <= run.fine:
+                ends[test], once[test] = "stopped" if names and was.stopped else "once", was.failed or ["it did not end well"]
+                say(f"{test} failed once, passed by itself: no failure, but a test to mend")
+                continue
+            elif end == "lacks" and run.failed:
+                ends[test], once[test], unsure[test] = "lacks", [line for line in was.failed if not lacking(line)] or ["it did not end well"], run.why
+                say(f"{test}: what failed once passed by itself. NOT RUN {test}: {run.why}")
+                continue
+            elif end == "failed":
+                run.passed, runs[test] = was.passed, run
+                run.stopped = bool(names) and was.stopped  # some of its unit tests had no run at all
+                if some := [line for line in was.failed if names and line.split()[1] in run.fine]:
+                    once[test] = some
+                say(f"FAILED {test} again, by itself" + (f". What it said:\n{said}" if (said := told(run, kept)) else ""))
+                continue
+            else:
+                unsure[test] = f"its second run did not come to its end: {run.why or 'not each of them ran'}"
+        said = told(was, kept)
+        say(f"FAILED {test}, and {unsure.get(test, 'it cannot be run again')}" + (f". What it said:\n{said}" if said else ""))
+    return once, unsure
 
 
 def by_hand():
@@ -768,6 +896,16 @@ def rust_tests(text, all_of_it):
             shared.append(line.strip())
         i += 1
     return tests, shared
+
+
+def tests_written(changed, base):
+    """The Rust tests that the change adds or edits, by file."""
+    found = {}
+    for path in (p for p in changed if base and p.endswith(".rs") and (ROOT / p).is_file()):
+        was = subprocess.run(["git", "cat-file", "blob", f"{base}:{path}"], cwd=ROOT, capture_output=True)
+        before = rust_tests(was.stdout.decode(errors="replace"), False)[0] if was.returncode == 0 else {}
+        found[path] = {name for name, body in rust_tests((ROOT / path).read_text(errors="replace"), False)[0].items() if before.get(name) != body}
+    return found
 
 
 def edited(changed, removed, base):
@@ -870,7 +1008,7 @@ def main(argv):
     by_page = [t for t in order if t.startswith("page:") or t == "web-lib.mjs"]
     page_there, as_given = page_is_fresh(), Page()
     no_page = "npm is not here" if not shutil.which("npm") else ""
-    said = None
+    said, broke = None, False
     try:
         if not no_page and not packages(kept, given):
             no_page = "the page's packages are not here (make web-deps)"
@@ -878,7 +1016,7 @@ def main(argv):
             said = build_page(kept)
             page_there = not said
     except (OSError, subprocess.CalledProcessError) as e:
-        no_page = f"npm could not do its work: {e}"
+        no_page, broke = f"npm could not do its work: {e}", True
     if said:
         say_errors("the page does not build", *said, kept, PAGE_AGAIN)
         return finish(kept, order, dict.fromkeys(order, "stopped"), {}, ["the page does not build"], why)
@@ -888,11 +1026,14 @@ def main(argv):
         without = {t: no_page for t in order if t in ("types", "pi-tools.mjs") or t in by_page and not page_there}
         if of_page and not page_there:
             without["the page's build"] = no_page
+        broke = broke and bool(without)
         order = [t for t in order if t not in without]
         why.update(without)
         if without:
             say(f"not run: {', '.join(without)}: {no_page}")
 
+    if "unit:workroom" in order:
+        written = tests_written(changed, base)
     programs, unit = any(t.startswith(("flow:", "page:")) for t in order), [t for t in order if t.startswith("unit:")]
     build = None
     if programs or unit:
@@ -916,48 +1057,73 @@ def main(argv):
     def commands(test):
         if test in unit and not build.good:
             raise RuntimeError("the unit tests were not built")
-        return commands_of(test, program, build.tests if build else [], kept)
+        return commands_of(test, program, build.tests if build else [], kept, near)
 
-    ends, runs, late_why = run_all(order, commands, env, kept, jobs=JOBS, late={t: build.over for t in unit})
+    def near(names):
+        run, out = units.pick(names, [*changed, *removed], written, failed_before_units, ROOT)
+        say(f"unit:workroom: {len(run)} of its {len(names)} tests, all the quick ones and of the slow ones those nearest to the change"
+            + (f". {len(out)} are left for the full check: {units.by_module(out)}" if out else ""))
+        return run
+
+    failed_before_units = [line.split()[1] for line in failed_before.get("unit:workroom", []) if line.startswith("test ")]
+    longer = {t for t in order if t in failed_before or t in got.own}
+    ends, runs, late_why = run_all(order, commands, env, kept, jobs=JOBS, late={t: build.over for t in unit}, limit=LIMIT, longer=longer)
     why.update(late_why)
+    began = time.time()
+    once, unsure = look_again(order, ends, runs, env, kept)
+    took = time.time() - began
     if build and not build.why:
         build.over.wait()
         if not build.good and not build.why:
             bad.append(f"the unit tests do not build. To run it again: {BUILD_AGAIN}")
         elif build.warnings:
             say(f"it builds with {len(build.warnings)} warnings, which the check refuses:\n    " + "\n    ".join(line[:300] for line in list(build.warnings)[:4]) + kept.whole(build.out))
-    return finish(kept, order, ends, runs, bad, why)
+    return finish(kept, order, ends, runs, bad, why, once, unsure, took, cannot=broke or bool(build and build.why))
 
 
-def finish(kept, order, ends, runs, bad, why):
+def finish(kept, order, ends, runs, bad, why, once=None, unsure=None, took=0, cannot=False):
     """Say how it went, keep what the next run needs to know, and give the exit code. Each test of `order` ended as
-    fine, failed or stopped, or it did not run; `why` also names what was picked and never came to be tried."""
+    `ok`, `once` (it failed, and passed by itself), `failed`, `stopped` (the time was used up) or `lacks` (this place has
+    not what it needs), or something went wrong with it; `why` also names what was picked and never came to be tried, for
+    something this place lacks unless `cannot`. `once` and `unsure` are what look_again gave, `took` its seconds."""
+    once, unsure = once or {}, unsure or {}
     by = lambda how: [t for t in order if ends.get(t) == how]
-    failed, stopped, fine = by("failed"), by("stopped"), by("ok")
-    unrun = {t: why.get(t, "nothing says why") for t in order if t not in failed + stopped + fine}
+    failed, stopped, lacks, fine = by("failed"), by("stopped"), by("lacks"), [t for t in order if ends.get(t) in ("ok", "once")]
+    wrong = [t for t in order if t not in failed + stopped + lacks + fine]
+    unrun = {t: why.get(t) or unsure.get(t, "nothing says why") for t in lacks + wrong}
+    # Of these unit tests one failed twice, and others were never begun or not ended.
+    cut = [t for t in failed if t.startswith("unit:") and runs[t].stopped]
     unrun.update({t: because for t, because in why.items() if t not in order})
     state = kept.state
     state["failed"] = {**{t: v for t, v in state["failed"].items() if t not in fine}, **{t: runs[t].failed[:50] for t in failed}}
-    state["unfinished"] = stopped + [t for t in unrun if t in order]
+    state["unfinished"] = stopped + cut + wrong
     kept.write("state.json", state)
-    unit = sum(runs[t].passed for t in fine if t.startswith("unit:"))
+    unit = sum(runs[t].passed or len(runs[t].fine) for t in fine + stopped if t.startswith("unit:") and t in runs)
     others = len([t for t in fine if not t.startswith("unit:")])
     ran = f"{unit + others} tests I ran ({unit} unit tests, {others} other test files)"
-    lines = [f"    not run: {t}: {because[:300]}" for t, because in list(unrun.items())[:12]]
+    lines = [f"    failed once, passed by itself: {t}: {'; '.join(said[:3])[:400]}" for t, said in once.items()]
+    lines += [f"    not run: {t}: {because[:300]}" for t, because in list(unrun.items())[:12]]
     lines += [f"    and not run: {names_of(list(unrun)[12:])}"] if len(unrun) > 12 else []
-    lines += [f"    stopped or not started: {names_of(stopped)}"] if stopped else []
+    lines += [f"    {'left for the full check, as the time was used up' if runs else 'not started'}: {names_of(stopped + cut)}"] if stopped or cut else []
+    lines += [f"    the second runs took {took:.0f} s; together they take {AGAIN} s at most"] if once or failed and runs else []
     if failed or bad:
         said = [f"    {line}" for line in bad]
-        said += [f"    {t}: {(runs[t].failed or ['it did not end well'])[0][:300]}{kept.whole(runs[t].out)}\n        to run it again: {again(t, runs[t])}" for t in failed]
+        said += [f"    {t}: {(runs[t].failed or ['it did not end well'])[0][:300]}" + (f" ({unsure[t]})" if t in unsure else "")
+                 + f"{kept.whole(runs[t].out)}\n        to run it again: {again(t, runs[t])}" for t in failed]
         say("something failed:\n" + "\n".join(said + lines))
         return 1
-    if lines:
-        say("not all it picked could run:\n" + "\n".join(lines) + (f"\nNo failure in the {ran}" if unit + others else "\nNo test was run"))
+    more = "\n" + "\n".join(lines) if lines else ""
+    if wrong or cannot:
+        say(f"not all it picked could run:{more}" + (f"\nNo failure in the {ran}" if unit + others else "\nNo test was run"))
         return 2
+    by_choice = set(unrun) & set(NEVER) - NEVER_FOR_LACK
+    if not unit + others and unrun and not stopped and not by_choice:
+        say(f"no test ran to its end, as this place lacks what those that fit this change need. That is no failure, and tests nothing either:{more}")
+        return 0
     if not unit + others:
-        say(f"no test was run: {names_of(order) + ' held none' if order else 'all that fits this change was left out, as listed above'}")
+        say(f"no test was run: {names_of(order) + ' held none' if order and not lines else 'all that fits this change was left out, as listed above'}{more}")
         return 2
-    say(f"nothing failed in the {ran}. This is not the check: what was left out is listed above")
+    say(f"nothing failed in the {ran}. This is not the check: what was left out is listed above{' and here:' if more else ''}{more}")
     return 0
 
 

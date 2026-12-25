@@ -237,11 +237,29 @@ The agent then hears `spring letter.txt:3:we guarantee it`: which file, and whic
 
 `scripts/quick_check.py` is the quick check of Workroom's own repository. It builds once, picks the tests that fit the
 changed files (`scripts/quick_check_rules.py`; a file and a test of the same name need no line there, nor does a test whose own file
-says `fits:` and which files), and runs them
-side by side: what failed last time first, then the quickest. It says what it left out and why, each failure as it
-happens and the command that runs that one test again, a changed file it has no rule for, and which tests that were there
-before the change edits, also those inside a Rust source file. Each test it picked ends as fine, failed or not run; when
-one did not run, it is named with why and the script ends with 2. Set it as `python3
+says `fits:` and which files), and runs them side by side. It says what it left out and why, a changed file it has no
+rule for, and which tests that were there before the change edits, also those inside a Rust source file.
+
+**A failure is one only when it comes twice.** The first is shown at once. When nothing else of the quick check runs any
+more, what failed runs once more by itself (of the unit tests, only those that failed), for 45 seconds at most all
+together. Failed again: it is found, with what the second run said and the command that runs that one test. Passed: it
+is named as "failed once, passed by itself", a test to mend, and is no failure. A failure there was no time to look at
+again stays one, and says so. A test that needs what its sandbox has not (certificate authorities, a systemd of the
+person's, a browser) is named as not run, with why, and is no failure either.
+
+**It is made to end in 90 seconds.** It takes the tests nearest to the change first (what the change itself writes, then
+tests of the same name or with a line for that very file, then those for its folder) and stops picking when their time is
+used up, by the `# seconds:` in their files. Of the unit tests of `workroom` all the quick ones run, well over half,
+and of the slow ones those the change writes, those of the changed files and those of the files that use them
+(`scripts/quick_check_units.py`). 70 seconds after the programs are built (for the unit tests: after their own build,
+which ends later) it stops what still runs, but for the test files the change itself writes and those that failed last
+time. The unit tests of a package stop then whoever wrote them, unless some of that package failed last time. All that
+was left out is named, of unit tests cut that way only their package: the full check runs it. A change that writes
+long tests, a first build, and the second runs (45 seconds at most) can take it past the 90.
+
+It ends with 0 when nothing failed twice, with 1 when something did or does not build, and with 2 when nothing ran or
+something it picked broke off (a program that could not be started, or that the system ended). When nothing ran only
+because the sandbox lacks what those tests need, it ends with 0 and says that this tests nothing. Set it as `python3
 scripts/quick_check.py`, with a check that may use sandboxes of its own and this machine's browsers. In a clone it can
 be run by hand; it then looks at what changed since `main`, and `--pick` says what it would run. It builds in
 `target/`, as every cargo command here does, which Workroom keeps between a task's runs; with `--build` it only fills that

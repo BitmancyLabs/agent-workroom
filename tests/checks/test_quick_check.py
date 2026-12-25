@@ -1,6 +1,7 @@
 # seconds: 13
 """Tests for scripts/quick_check.py: the tests that fit are picked for each kind of file, one that nothing leads to is
-never silently left out, and a failure is said before the run ends."""
+never silently left out, and a failure is said before the run ends, and is one only when it comes twice."""
+# seconds: 20
 import contextlib
 import fnmatch
 import io
@@ -19,7 +20,8 @@ import unittest.mock
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import quick_check as qc
-from quick_check_rules import NO_SYSTEMD, RULES, WIDE
+import quick_check_units as units
+from quick_check_rules import LACKS, NO_SYSTEMD, RULES, WIDE
 
 APP = "crates/workroom/web-app/src/"
 ENGINE = "crates/workroom/src/engine/"
@@ -134,17 +136,64 @@ class Picks(unittest.TestCase):
             got = qc.pick([ENGINE + "newest.rs"], [], root)
             self.assertEqual((got.unknown, "flow:says_so" in got.why, "page:says-so" in got.why), ([], True, False))
 
-    def test_what_is_left_out_for_its_time_is_said_and_the_quickest_test_of_each_file_stays(self):
-        got = qc.pick([ENGINE + "goals.rs", APP + "pages/Board.tsx"], [], failed=["flow:links"])
-        took = {"flow:goals": 400, "page:goals": 300, "page:board": 200, "page:one-workspace": 250, "flow:links": 600}
-        run, out = qc.shorten(got, lambda t: took.get(t, 1))
-        self.assertLessEqual({"page:goals", "page:board", "flow:links", "unit:workroom"}, set(run))
-        self.assertEqual(sorted(out), ["flow:goals", "page:one-workspace"])
-        self.assertEqual(set(run) | set(out), set(got.why), "nothing picked goes missing without a word")
+    def test_the_picking_stops_at_its_time_takes_the_nearest_first_and_names_what_it_left_out(self):
+        got = qc.pick([ENGINE + "goals.rs", APP + "pages/Board.tsx", "crates/workroom/tests/flow_links.py"], [], failed=["flow:walk"])
+        took = {"flow:goals": 9, "page:goals": 12, "page:board": 8, "flow:links": 70, "flow:walk": 600, "page:frame": 7, "page:one-workspace": 250}
+        seconds = lambda t: took.get(t, 1)
+        # What failed last time counts as well, and what takes a second or two always runs.
+        quick = sum(1 for t in got.why if t not in took and not t.startswith("unit:"))
+        run, out = qc.shorten(got, seconds, whole=600 + quick + 70 + 8 + 9, jobs=1)
+        self.assertEqual({t for t in run if t in took}, {"flow:walk", "flow:links", "page:board", "flow:goals"}, "a long one only when the change writes it")
+        self.assertLessEqual({"page:goals", "page:one-workspace"}, set(out))
+        self.assertEqual((set(run) | set(out), set(run) & set(out)), (set(got.why), set()), "nothing picked goes missing without a word")
+        self.assertNotIn("flow:goals", qc.shorten(got, lambda t: 70 if t == "flow:goals" else seconds(t), whole=2000, jobs=1)[0], "one that is too long by itself")
 
-    def test_what_failed_last_time_runs_first_then_the_quickest(self):
-        took = {"a": 9, "b": 2, "c": 5, "d": 1, "e": 3}
-        self.assertEqual(qc.in_order("abcde", took.get, {"a": []}, ["c"]), ["a", "c", "d", "b", "e"])
+    def test_a_test_that_took_long_on_a_busy_machine_is_not_left_out_the_next_time(self):
+        with tempfile.TemporaryDirectory() as d:
+            kept = qc.Kept(d)
+            said = kept.known["flow:check_fix"]
+            kept.state["seconds"].update({"flow:check_fix": said + 60, "flow:walk": 0.5, "web-lib.mjs": 9})
+            self.assertEqual([kept.seconds(t) for t in ("flow:check_fix", "flow:walk", "web-lib.mjs")], [said, 0.5, 9])
+
+    def test_of_a_change_of_many_files_no_more_is_picked_than_fits(self):
+        kept = qc.Kept("/nowhere", only_read=True)
+        run, out = qc.shorten(qc.pick([s for s in qc.sources_of(ROOT) if s.startswith(ENGINE)], []), kept.seconds)
+        long = [kept.seconds(t) for t in run if kept.seconds(t) > qc.SHORT and not t.startswith("unit:")]
+        self.assertGreater(len(out), 50)
+        self.assertLessEqual(sum(long), qc.WHOLE * qc.JOBS)
+
+    def test_what_failed_last_time_runs_first_then_the_quickest_and_the_longest_by_turns(self):
+        took = {"a": 9, "b": 2, "c": 5, "d": 1, "e": 3, "f": 4}
+        self.assertEqual(qc.in_order("abcdef", took.get, {"a": []}, ["c"]), ["a", "c", "d", "f", "b", "e"])
+
+    def test_of_the_slow_unit_tests_those_nearest_to_the_change_run_and_the_quick_ones_always(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            files = {"near.rs": "pub fn only_here() {}\n", "user.rs": "fn f() { only_here() }\n", "far.rs": "fn g() {}\n", "quick.rs": "",
+                     "engine/mod.rs": '#[cfg(test)]\n#[path = "near_tests.rs"]\nmod tests;\n', "engine/near_tests.rs": ""}
+            for name, text in files.items():
+                (root / units.SRC / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / units.SRC / name).write_text(text)
+            tests = [f"{m}::tests::{n}" for m in ("engine", "far", "near", "quick", "user") for n in ("one", "two")]
+            slow = {f"{m}::": 10 for m in ("engine", "far", "near", "user")}
+            pick = lambda *more, **left: units.pick(tests, *more, root, **left)
+            with unittest.mock.patch.object(units, "SECONDS", {**slow, "near::tests::two": 50}):
+                run, out = pick([units.SRC + "near.rs"], {}, [], whole=31)
+                self.assertEqual(run, ["near::tests::one", "quick::tests::one", "quick::tests::two", "user::tests::one", "user::tests::two"])
+                self.assertEqual(sorted(run + out), sorted(tests), "what is left out is known")
+                self.assertNotIn("user::tests::two", pick([units.SRC + "near.rs"], {}, [], whole=25)[0])
+                # What the change writes and what failed last time run whatever they take, and a file named by a path is that module.
+                self.assertIn("near::tests::two", pick([units.SRC + "near.rs"], {units.SRC + "near.rs": {"two"}}, [], whole=25)[0])
+                self.assertIn("far::tests::one", pick([units.SRC + "near.rs"], {}, ["far::tests::one", "gone::tests::x"], whole=0)[0])
+                self.assertIn("engine::tests::one", pick([units.SRC + "engine/near_tests.rs"], {}, [])[0])
+
+    def test_each_slow_module_and_test_that_is_named_is_there(self):
+        files = units.modules(ROOT)
+        for begin in units.SECONDS:
+            name = begin.removesuffix("::").removesuffix("::tests")
+            file = units.file_of(begin + "x" if begin.endswith("::") else begin, files)
+            with self.subTest(begin):
+                self.assertTrue(files[file] and (files[file] in (name, f"{name}::tests") if begin.endswith("::") else f"fn {name.rsplit('::', 1)[1]}(" in (ROOT / file).read_text()))
 
     def test_a_change_that_edits_a_test_already_there_is_told_apart_from_a_new_one(self):
         with tempfile.TemporaryDirectory() as d:
@@ -181,6 +230,19 @@ class Picks(unittest.TestCase):
                 self.assertEqual(qc.edited([source], [moved], base), [])
 
 
+class OverOnce:
+    """A limit of time for run_all that is over once something has happened, and not after some seconds."""
+
+    def __init__(self, happened, mark=None):
+        self.happened, self.mark = happened, mark
+
+    def __lt__(self, seconds):
+        over = self.happened()
+        if over and self.mark:
+            self.mark.touch()
+        return over
+
+
 class Runs(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
@@ -189,7 +251,7 @@ class Runs(unittest.TestCase):
 
     def run_all(self, scripts, order=None, **more):
         """Run the Python texts of `scripts`; what was said, each with when, and what came of it."""
-        said = []
+        said = self.said = []
         was, qc.say = qc.say, lambda text: said.append((time.time() - began, text))
         began = time.time()
         try:
@@ -198,6 +260,10 @@ class Runs(unittest.TestCase):
         finally:
             qc.say = was
         return said, ends, runs, time.time() - began
+
+    def has_printed(self, test, text):
+        out = self.kept.said / f"{qc.file_name(test)}.txt"
+        return out.exists() and out.read_text().endswith(text)
 
     def test_a_failure_is_said_before_the_run_ends_and_to_a_person_with_the_file_that_holds_it_all(self):
         self.kept.by_hand = True
@@ -212,11 +278,133 @@ class Runs(unittest.TestCase):
         self.assertIn("ok     one", file.read_text())
         self.assertEqual(ends, {"flow:bad": "failed", "flow:good": "ok"})
 
-    def test_after_a_failure_the_rest_goes_on_for_a_moment_and_then_stops(self):
-        said, ends, _, took = self.run_all({"a": "raise SystemExit(3)", "b": "import time; time.sleep(60)", "c": "import time; time.sleep(60)"}, jobs=2, go_on=1)
-        self.assertEqual(ends, {"a": "failed", "b": "stopped", "c": "stopped"})
-        self.assertLess(took, 20)
-        self.assertTrue(any("it ended with 3" in text for _, text in said), said)
+    def again(self, ends, runs, **more):
+        """The second runs: what was said, and what came of it."""
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            once, unsure = qc.look_again(list(ends), ends, runs, dict(os.environ), self.kept, **more)
+        return out.getvalue(), once, unsure
+
+    # Fails the first time and never again.
+    FLAKY = "import os\nif os.path.exists('was'): raise SystemExit(print('ok     x'))\nopen('was', 'w')\nprint('FAILED x within 100 ms [142]')\nraise SystemExit(1)"
+
+    def test_what_fails_and_then_passes_by_itself_is_no_find_and_is_named(self):
+        said, ends, runs, _ = self.run_all({"page:send": self.FLAKY, "flow:b": "import time; time.sleep(1); open('ended', 'w')"})
+        self.assertTrue(any("FAILED page:send: it is looked at again" in text and "142" in text for _, text in said), "said at once")
+        self.assertEqual(ends, {"page:send": "failed", "flow:b": "ok"}, "the rest goes on to its end")
+        told, once, unsure = self.again(ends, runs)
+        self.assertEqual((ends["page:send"], list(once), unsure), ("once", ["page:send"], {}))
+        code, end = self.finish(["page:send", "flow:b"], ends, runs, once=once)
+        self.assertEqual(code, 0)
+        self.assertIn("failed once, passed by itself: page:send: FAILED x within 100 ms [142]", end)
+        self.assertIn(f"they take {qc.AGAIN} s at most", end)
+        self.assertEqual(qc.Kept(self.dir.name).state["failed"], {})
+
+    def test_what_fails_twice_is_a_find_with_what_the_second_run_said(self):
+        count = "import os; n = len(os.listdir('.')); open(f'run{n}', 'w'); print('FAILED x', os.path.exists('second')); open('second', 'w'); raise SystemExit(1)"
+        _, ends, runs, _ = self.run_all({"flow:a": count})
+        told, once, unsure = self.again(ends, runs)
+        self.assertEqual((ends, once, unsure), ({"flow:a": "failed"}, {}, {}))
+        self.assertIn("FAILED flow:a again, by itself", told)
+        self.assertIn("FAILED x True", told)
+        code, end = self.finish(["flow:a"], ends, runs)
+        self.assertEqual(code, 1)
+        self.assertIn("flow:a: FAILED x True", end)
+
+    def test_of_the_unit_tests_only_those_that_failed_run_again_and_each_counts_for_itself(self):
+        program = pathlib.Path(self.dir.name) / "tests"
+        program.write_text(f"#!{sys.executable}\n" + textwrap.dedent("""\
+            import sys
+            asked = [a for a in sys.argv[1:] if not a.startswith("--")]
+            open("asked", "a").write(" ".join(asked) + "\\n")
+            bad = ["m::real"] if asked else ["m::busy", "m::real"]
+            for t in asked or ["m::busy", "m::fine", "m::real"]: print("test", t, "...", "FAILED" if t in bad else "ok")
+            print("test result: FAILED. 1 passed")
+            sys.exit(101)
+            """))
+        program.chmod(0o755)
+        _, ends, runs, _ = self.run_all({"unit:workroom": [str(program)]})
+        _, once, unsure = self.again(ends, runs)
+        self.assertEqual((program.parent / "asked").read_text().splitlines(), ["", "m::busy m::real"])
+        self.assertEqual((ends, once, unsure), ({"unit:workroom": "failed"}, {"unit:workroom": ["test m::busy ... FAILED"]}, {}))
+        code, end = self.finish(["unit:workroom"], ends, runs, once=once)
+        self.assertEqual(code, 1)
+        self.assertIn("-- --exact m::real\n", end)
+        self.assertIn("failed once, passed by itself: unit:workroom: test m::busy", end)
+
+    def unit_program(self, all_of_them):
+        """A program of unit tests: `all_of_them` is what it does when it is asked for no test by name; each it is asked
+        for by name passes, but for m::real."""
+        program = pathlib.Path(self.dir.name) / "tests"
+        program.write_text(f"#!{sys.executable}\n" + textwrap.dedent("""\
+            import os, sys, time
+            asked = [a for a in sys.argv[1:] if not a.startswith("--")]
+            if not asked:
+                print("test m::fine ... ok\\ntest m::busy ...", "ok" if os.path.exists("was") else "FAILED", flush=True)
+            """) + "    " + all_of_them + textwrap.dedent("""
+            for t in asked: print("test", t, "...", "FAILED" if t == "m::real" else "ok")
+            print("test result: ok. 1 passed")
+            sys.exit(101 if "m::real" in asked else 0)
+            """))
+        program.chmod(0o755)
+        return {"unit:x": [str(program)]}
+
+    def test_unit_tests_stopped_for_their_time_are_named_though_what_failed_passes_by_itself(self):
+        for failed, code in (("m::busy", 0), ("m::real", 1)):
+            with self.subTest(failed):
+                also = f"print('test {failed} ... FAILED', flush=True); time.sleep(600)"
+                # The time is over once both failures are said, however long that takes: printed is not yet read.
+                _, ends, runs, _ = self.run_all(self.unit_program(also), limit=OverOnce(lambda: any(f"test {failed} ... FAILED" in text for _, text in self.said)))
+                self.assertEqual(ends, {"unit:x": "failed"})
+                _, once, unsure = self.again(ends, runs)
+                self.assertEqual(ends, {"unit:x": "failed" if code else "stopped"})
+                self.assertIn("test m::busy ... FAILED", once["unit:x"])
+                got, end = self.finish(["unit:x"], ends, runs, once=once, unsure=unsure)
+                self.assertEqual(got, code)
+                self.assertIn("left for the full check, as the time was used up: unit: x", end)
+                self.assertIn("failed once, passed by itself: unit:x: test m::busy", end)
+                self.assertEqual(qc.Kept(self.dir.name).state["unfinished"], ["unit:x"])
+
+    def test_unit_tests_that_broke_off_run_again_whole_whatever_failed_before(self):
+        # They break off each time: found, though the one that failed before that passes by itself.
+        for how in ("os.abort()", "os.kill(os.getpid(), 9)", "os._exit(3)"):
+            with self.subTest(how):
+                _, ends, runs, _ = self.run_all(self.unit_program(how))
+                _, once, _ = self.again(ends, runs)
+                self.assertEqual((ends, once), ({"unit:x": "failed"}, {}))
+        # Once: then all of them ran the second time.
+        _, ends, runs, _ = self.run_all(self.unit_program(
+            "if not os.path.exists('was'): open('was', 'w'); os.abort()"))
+        _, once, unsure = self.again(ends, runs)
+        self.assertEqual((ends, list(once), unsure), ({"unit:x": "once"}, ["unit:x"], {}))
+
+    def test_a_second_run_that_finds_no_such_test_proves_nothing(self):
+        _, ends, runs, _ = self.run_all({"unit:x": "import sys; print('test a::b ... FAILED'); sys.exit(1)"})
+        runs["unit:x"].commands = [(["true"], self.dir.name)]
+        _, once, unsure = self.again(ends, runs)
+        self.assertEqual((ends, once, list(unsure)), ({"unit:x": "failed"}, {}, ["unit:x"]))
+
+    def test_the_second_runs_have_a_bound_and_what_has_none_stays_a_failure_and_says_so(self):
+        slow = "import os, time\nif os.path.exists('{0}'): time.sleep(60)\nopen('{0}', 'w'); print('FAILED {0}'); raise SystemExit(1)"
+        _, ends, runs, _ = self.run_all({"flow:a": slow.format("a"), "flow:b": slow.format("b")})
+        began = time.time()
+        _, once, unsure = self.again(ends, runs, most=1)
+        self.assertLess(time.time() - began, 20)
+        self.assertEqual((ends, once), ({"flow:a": "failed", "flow:b": "failed"}, {}))
+        self.assertIn("stopped", unsure["flow:a"])
+        self.assertIn("no time left", unsure["flow:b"])
+        self.assertIn("no time left to run it again", self.finish(["flow:a", "flow:b"], ends, runs, unsure=unsure)[1])
+
+    def test_when_the_time_is_used_up_the_rest_is_stopped_and_named_and_is_no_failure(self):
+        long = "import time; print('test a::b ... ok'); time.sleep(600)"
+        # The time is over once flow:a has ended and unit:b has said what passed. What the change writes ends only after that.
+        over = OverOnce(lambda: "flow:a" in self.kept.state["seconds"] and self.has_printed("unit:b", "ok\n"), pathlib.Path(self.dir.name) / "over")
+        own = "import os, time\nwhile not os.path.exists('over'): time.sleep(0.05)"
+        _, ends, runs, _ = self.run_all({"flow:a": "print(1)", "unit:b": long, "flow:own": own, "flow:c": long, "flow:d": long}, jobs=4, limit=over, longer={"flow:own"})
+        self.assertEqual(ends, {"flow:a": "ok", "unit:b": "stopped", "flow:own": "ok", "flow:c": "stopped", "flow:d": "stopped"}, "what the change writes goes on")
+        code, end = self.finish(["flow:a", "flow:own", "flow:c", "flow:d", "unit:b"], ends, runs)
+        self.assertEqual(code, 0)
+        self.assertIn("left for the full check, as the time was used up: flow: c, d; unit: b", end)
+        self.assertIn("the 3 tests I ran (1 unit tests, 2 other", end, "the unit tests that had ended count")
 
     def test_a_program_a_test_leaves_behind_does_not_hold_its_end(self):
         _, ends, _, took = self.run_all({"a": "import subprocess; subprocess.Popen(['sleep', '8']); print('done')"})
@@ -230,9 +418,16 @@ class Runs(unittest.TestCase):
         self.assertEqual((ends, runs["unit:x"].passed), ({"unit:x": "ok", "b": "ok"}, 7))
         self.assertGreater(took, 0.9)
 
-    def finish(self, order, ends, runs, bad=(), why=None):
+    def test_what_waited_for_its_build_begins_at_once_though_every_place_is_taken(self):
+        ready = threading.Event()
+        ready.set()
+        b = "import os, time\nwhile not os.path.exists('begun'): time.sleep(0.05)"
+        _, ends, _, _ = self.run_all({"b": b, "c": b, "unit:x": "open('begun', 'w')"}, jobs=1, late={"unit:x": ready}, limit=10)
+        self.assertEqual(ends, {"b": "ok", "c": "ok", "unit:x": "ok"})
+
+    def finish(self, order, ends, runs, bad=(), why=None, **more):
         with contextlib.redirect_stdout(io.StringIO()) as out:
-            code = qc.finish(self.kept, order, ends, runs, list(bad), why or {})
+            code = qc.finish(self.kept, order, ends, runs, list(bad), why or {}, **more)
         return code, out.getvalue()
 
     def test_an_agent_hears_more_of_each_failure_and_how_to_run_it_again_and_no_file_it_cannot_open(self):
@@ -242,9 +437,13 @@ class Runs(unittest.TestCase):
             "checks:version": "print('FAIL: test_it (test_version.V.test_it)'); print('Traceback'); print('AssertionError: 3 != 4'); raise SystemExit(1)",
             "flow:goals": "print('ok     one'); raise ValueError('the goal is lost')",
             "page:board": "print('FAILED it drags [no]'); raise SystemExit(1)"}
-        said, ends, runs, _ = self.run_all(scripts, go_on=60)
+        said, ends, runs, _ = self.run_all(scripts)
+        for test, run in runs.items():
+            run.commands = [([sys.executable, "-u", "-c", scripts[test]], self.dir.name)]
+        with unittest.mock.patch.object(qc, "commands_again", lambda test, run: run.commands):
+            second, once, unsure = self.again(ends, runs)
         code, end = self.finish(list(scripts), ends, runs)
-        told = "\n".join(text for _, text in said) + end
+        told = "\n".join(text for _, text in said) + second + end
         for part in ("right: 2", "AssertionError: 3 != 4", "the goal is lost", "FAILED it drags [no]",
                      "cargo test --offline --locked -p worktree -- --exact a::b\n",
                      "python3 -m unittest discover -s tests/checks -p test_version.py -k test_it\n",
@@ -255,9 +454,10 @@ class Runs(unittest.TestCase):
 
     def test_what_is_said_of_many_failures_fits_what_the_agent_gets(self):
         scripts = {f"flow:part_{n}": "for n in range(200): print('a line of what went wrong', n)\nraise SystemExit(1)" for n in range(12)}
-        said, ends, runs, _ = self.run_all(scripts, go_on=60)
+        said, ends, runs, _ = self.run_all(scripts)
+        second, _, _ = self.again(ends, runs)
         _, end = self.finish(list(scripts), ends, runs)
-        self.assertLess(sum(len(text) + 12 for _, text in said) + len(end), 11500)
+        self.assertLess(sum(len(text) + 12 for _, text in said) + len(second) + len(end), 11500)
         self.assertEqual(end.count("to run it again: "), 12)
 
     def test_a_test_that_could_not_be_started_is_named_as_not_run(self):
@@ -279,14 +479,44 @@ class Runs(unittest.TestCase):
 
     def test_a_page_test_that_found_no_browser_did_not_run(self):
         _, ends, runs, _ = self.run_all({"page:a": "print('pages-a: NOT RUN, there is no Chromium or Chrome on this machine')"})
-        self.assertEqual(ends, {"page:a": "not run"})
+        self.assertEqual(ends, {"page:a": "lacks"})
         code, end = self.finish(["page:a"], ends, runs, why=self.why)
-        self.assertEqual(code, 2)
+        self.assertEqual(code, 0, "what this place lacks is no fault of the work")
+        self.assertIn("tests nothing", end)
         self.assertIn("page:a: there is no Chromium", end)
+        code, end = self.finish(["page:a", "flow:b"], {**ends, "flow:b": "ok"}, runs, why=self.why)
+        self.assertEqual(code, 0)
+        self.assertIn("not run: page:a: there is no Chromium", end)
         # One part of a test that says so itself: the rest of it ran.
         said, ends, _, _ = self.run_all({"flow:a": "print('ok     one'); print('NOT RUN: this machine has no address')"})
         self.assertEqual(ends, {"flow:a": "ok"})
         self.assertIn("NOT RUN: this machine has no address", said[-1][1])
+
+    def test_a_failure_that_says_what_this_sandbox_lacks_is_none_and_only_there_and_only_then(self):
+        there, words, why = LACKS[0]
+        script = f"print('ok     one'); print('FAILED a key is sent  [{words} to check with]'); raise SystemExit(1)"
+        gone, here = str(pathlib.Path(self.dir.name) / "gone"), self.dir.name
+        for place, more, ends_as in ((gone, "", "lacks"), (here, "", "failed"), (gone, "print('FAILED another'); ", "failed")):
+            with unittest.mock.patch.object(qc, "LACKS", [(place, words, why)]):
+                said, ends, runs, _ = self.run_all({"flow:no_sandbox": more + script, "flow:b": "print(1)"})
+            self.assertEqual(ends, {"flow:no_sandbox": ends_as, "flow:b": "ok"})
+            self.assertEqual(any("FAILED" in text for _, text in said), ends_as == "failed")
+            code, end = self.finish(list(ends), ends, runs, why=self.why)
+            self.assertEqual((code, f"not run: flow:no_sandbox: {why}" in end), (0, True) if ends_as == "lacks" else (1, False))
+        self.assertTrue(any(words in f.read_text() for f in (ROOT / "crates/proxy/src").glob("*.rs")), "Workroom still says it so")
+
+    def test_what_fails_once_beside_what_this_sandbox_lacks_is_no_failure_and_both_are_named(self):
+        _, words, why = LACKS[0]
+        lacks = f"print('FAILED a key is sent  [{words} to check with]')\n"
+        with unittest.mock.patch.object(qc, "LACKS", [(str(pathlib.Path(self.dir.name) / "gone"), words, why)]):
+            _, ends, runs, _ = self.run_all({"flow:no_sandbox": lacks + self.FLAKY.replace("print('ok     x')", "1")})
+            self.assertEqual(ends, {"flow:no_sandbox": "failed"})
+            _, once, unsure = self.again(ends, runs)
+        self.assertEqual((ends, once), ({"flow:no_sandbox": "lacks"}, {"flow:no_sandbox": ["FAILED x within 100 ms [142]"]}))
+        code, end = self.finish(list(ends), ends, runs, once=once, unsure=unsure)
+        self.assertEqual(code, 0)
+        self.assertIn(f"not run: flow:no_sandbox: {why}", end)
+        self.assertIn("failed once, passed by itself: flow:no_sandbox: FAILED x within", end)
 
     def test_a_python_file_whose_tests_were_all_skipped_did_not_run(self):
         head = "import unittest\nclass T(unittest.TestCase):\n"
@@ -297,9 +527,9 @@ class Runs(unittest.TestCase):
             "checks:one": head + skipped.format("a") + run + "unittest.main()",
             "checks:none_skipped": head + run + "unittest.main()"}
         _, ends, runs, _ = self.run_all(scripts)
-        self.assertEqual(ends, {"checks:all": "not run", "checks:one": "ok", "checks:none_skipped": "ok"})
+        self.assertEqual(ends, {"checks:all": "lacks", "checks:one": "ok", "checks:none_skipped": "ok"})
         code, end = self.finish(list(scripts), ends, runs, why=self.why)
-        self.assertEqual(code, 2)
+        self.assertEqual(code, 0)
         self.assertIn("not run: checks:all: all of its tests were skipped (2)", end)
 
     def test_a_test_that_prints_a_failure_failed_whatever_it_ends_with(self):
@@ -321,16 +551,18 @@ class Runs(unittest.TestCase):
     def project(self):
         """A copy of the project's files: the script makes folders in the project it stands in."""
         top = pathlib.Path(self.dir.name) / "project"
-        for name in subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split("\0"):
+        for name in subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split("\0"):
             if name and (ROOT / name).is_file():
                 (top / name).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(ROOT / name, top / name, follow_symlinks=False)
         subprocess.run(["git", "init", "-q", str(top)], check=True, capture_output=True)
         return top
 
-    def script(self, changed, path):
+    def script(self, changed, path, folder=None):
         """The script itself, as Workroom runs it, for these changed files and with only these folders on the PATH."""
         top = self.project()
+        if folder:
+            (top / folder).mkdir()
         lists = pathlib.Path(self.dir.name) / "lists"
         lists.mkdir()
         (lists / "changed").write_bytes(b"".join(os.fsencode(c) + b"\0" for c in changed))
@@ -351,10 +583,31 @@ class Runs(unittest.TestCase):
         self.assertIn("not run: unit:ledger: ", said)
         self.assertNotIn("nothing failed in the", said)
 
+    def test_packages_that_cannot_be_copied_are_no_matter_to_a_change_that_needs_no_page(self):
+        # npm is there, and no `cp` for its packages.
+        few = pathlib.Path(self.dir.name) / "bin"
+        few.mkdir()
+        for name in ("git", "npm"):
+            (few / name).symlink_to(shutil.which("git"))
+        code, said = self.script(["docs/changes/new.md"], str(few), folder=qc.APP + "node_modules")
+        self.assertIn("nothing failed in checks:changelog", said)
+        self.assertEqual(code, 0, said)
+
     def test_a_change_nothing_can_test_says_so_and_ends_well(self):
         code, said = self.script(["LICENSE"], os.environ["PATH"])
         self.assertEqual(code, 0, said)
         self.assertIn("no test was run: nothing here can test", said)
+
+    def test_a_test_left_out_for_its_length_is_no_lack_of_this_place(self):
+        code, said = self.script([qc.TESTS + "page.mjs"], os.environ["PATH"])
+        self.assertEqual(code, 2, said)
+        self.assertIn("no test was run", said)
+        self.assertIn(f"not run: {qc.TESTS}page.mjs: ", said)
+        self.assertNotIn("lacks", said)
+        # That one of them needs a systemd is this place's.
+        live = "tests/install/service_live.py"
+        code, said = self.finish([], {}, {}, why={live: qc.NEVER[live]})
+        self.assertEqual((code, "lacks" in said), (0, True))
 
     def test_it_never_says_passed_and_remembers_what_failed_until_it_no_longer_does(self):
         _, ends, runs, _ = self.run_all({"flow:a": "print('FAILED x'); raise SystemExit(1)", "flow:b": "print(1)"})
@@ -377,7 +630,7 @@ class Runs(unittest.TestCase):
             code, said = self.finish(["flow:a"], ends, {})
             self.assertEqual(code, 2)
             self.assertNotIn("nothing failed", said)
-            self.assertIn("a", said.split("could run")[1])
+            self.assertIn("flow: a" if ends else "flow:a", said)
 
 
 class Times(unittest.TestCase):
