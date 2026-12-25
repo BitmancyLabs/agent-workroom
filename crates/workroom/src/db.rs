@@ -606,6 +606,8 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         // who merges that pull request: somebody (empty), or GitHub by itself once the repository's rules are met (`rules`,
         // `engine/pull_rules.rs`)
         ("projects", "finish_merge"),
+        // the files and folders that a person merges even then, one a line (`engine/pull_files.rs`)
+        ("projects", "finish_hold"),
         // a command of the person's that Workroom runs on a task's work copy, in a sandbox of its own, before the agent
         // starts in a new sandbox (an install of the project's packages); empty is none (`engine/setup.rs`)
         ("projects", "task_setup"),

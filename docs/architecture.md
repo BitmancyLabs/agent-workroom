@@ -642,7 +642,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    Finish has GitHub merge the pull request once the repository's rules are met (`engine/pull_rules.rs`,
    `projects.finish_merge`, `rules` in the same request; off by default, and refused where the repository does not allow
    auto-merge). The person is told who merges before they send, and what they were told holds to the end: `online` in
-   the request, and the line's `goes`, name it too (`OWNER/NAME:rules`). GitHub is told with `gh pr merge --auto` for
+   the request, and the line's `goes`, name it too (`OWNER/NAME:rules`). Work that changes a file or folder which the project keeps for a
+   person (`projects.finish_hold`, `engine/pull_files.rs`) is never merged by GitHub itself: for it a Finish names the
+   repository alone, as where somebody merges, and what cannot be read counts as such a file. GitHub is told with `gh pr merge --auto` for
    exactly the commit that was sent (`--match-head-commit`), never `--admin`, so no rule of the repository is passed; one
    with no rules merges at once, which the setting says before it is saved. What others added there and nobody read here
    is not merged by itself: looked for each minute, it has GitHub told not to merge. Between two looks it can go in, as

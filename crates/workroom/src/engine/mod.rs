@@ -171,6 +171,7 @@ mod project_files;
 mod prompts;
 mod proposals;
 mod publish;
+mod pull_files;
 mod pull_follow;
 mod pull_host;
 mod pull_rules;

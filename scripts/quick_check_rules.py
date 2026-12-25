@@ -72,6 +72,7 @@ RULES = [
     (ENGINE + "pull_follow.rs", "flow:finish_online page:finish-online"),
     (ENGINE + "pull_host.rs", "flow:finish_online"),
     (ENGINE + "pull_rules.rs", "flow:finish_online page:finish-online"),
+    (ENGINE + "pull_files.rs", "unit:workroom page:finish-online"),
     (ENGINE + "pull_stands.rs", "flow:finish_online page:finish-online"),
     (ENGINE + "pull_text.rs", "unit:workroom flow:finish_online page:finish-online"),
     (ENGINE + "check.rs", "flow:check_fix flow:check_ci flow:quick_check flow:packages page:check-fix flow:venv_links"),

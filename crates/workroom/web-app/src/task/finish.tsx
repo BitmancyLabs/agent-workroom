@@ -88,10 +88,10 @@ export function finishAsk(diff: any, base: string): { title: string; body: strin
 // The project's finished work goes online as a pull request: which repository and which change, before anything is sent.
 // The title and the text of a new one stand under it, to be changed (onlineAsk.tsx).
 function onlineAsk(diff: any, left: string): { title: string; body: string; yes: string } {
-  const { repo, base, number, rules, url } = diff.online as { repo: string; base: string; url?: string | null; number?: number | null; rules?: boolean };
+  const { repo, base, number, rules, url, held } = diff.online as { held?: string | null; repo: string; base: string; url?: string | null; number?: number | null; rules?: boolean };
   const change = `${plural(diff?.files?.length ?? 0, "file")} changed, as you read ${diff?.files?.length === 1 ? "it" : "them"} (${short(diff?.head).slice(0, 7)})`;
   // Who merges it: what they press is that person's yes to it (`engine/pull_rules.rs`).
-  const then = (rules ? " GitHub merges it by itself once the rules of the repository are met, or at once where it has none. Your project folder stays as it is until then." : " Your project folder stays as it is until somebody merges it there.") + " Then the work comes into the project and this task is finished by itself.";
+  const then = (held ? ` It changes ${held}, which a person merges in this project.` : "") + (rules ? " GitHub merges it by itself once the rules of the repository are met, or at once where it has none. Your project folder stays as it is until then." : " Your project folder stays as it is until somebody merges it there.") + " Then the work comes into the project and this task is finished by itself.";
   return {
     title: number ? `Add this to pull request #${number}?` : `Send this task's work to ${repo}?`,
     body: (number ? `What the task did goes to pull request #${number} on ${repo}: ${change}. Its title and text stay as they are${url ? `; you can change them there: ${url}` : ""}.`

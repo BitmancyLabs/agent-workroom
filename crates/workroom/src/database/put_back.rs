@@ -444,6 +444,13 @@ const MAY: &[May] = &[
         only_same: None,
         unknown: Some("''"),
     },
+    May {
+        table: "projects",
+        column: "finish_hold",
+        now: "n.finish_hold",
+        only_same: None,
+        unknown: None,
+    },
     // It runs by itself when the base branch moves; and how the last one went belongs to the build that is on the disk.
     May {
         table: "projects",

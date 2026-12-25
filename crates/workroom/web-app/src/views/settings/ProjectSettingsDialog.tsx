@@ -128,7 +128,7 @@ export function ProjectSettingsDialog() {
           <p className="dim small">Folders every task of this project may read, such as another project's code or a folder of notes. Each is shown read-only at /opt/ref/NAME from the agent's next turn; it can never change them. An agent can also ask for a folder, and you allow it on a card. These are your answers, not settings: they do not change "Before you start".</p>
           <SharedFolders id="ps-share-list" projectId={v.project} st={st} />
         </section>
-        {project && finishByShown(by.data) ? <div hidden={!parts["finish-by"]}><ProjectFinishBy key={`by:${project.id}\n${project.finish_by ?? ""}\n${project.finish_merge ?? ""}`} p={project} by={by.data!} /></div> : null}
+        {project && finishByShown(by.data) ? <div hidden={!parts["finish-by"]}><ProjectFinishBy key={`by:${project.id}\n${project.finish_by ?? ""}\n${project.finish_merge ?? ""}\n${project.finish_hold ?? ""}`} p={project} by={by.data!} /></div> : null}
         {project ? <div hidden={!parts.after}><ProjectAfterFinish key={[project.id, project.after_finish, project.after_finish_waits, project.after_group, project.after_group_wait, project.after_group_waits].join("\n")} p={project} /></div> : null}
         {project ? <div hidden={!parts.combine}><ProjectAfterCombine key={[project.id, project.after_combine, project.after_finish, project.after_group, project.finish_by].join("\n")} p={project} /></div> : null}
         <div hidden={!parts.intake}><ProjectIntake key={`${v.project}:${v.intake ?? ""}`} id={v.project} name="This project" word={v.intake ?? ""} onSaved={(nv) => { setV(nv); afterSave(); }} /></div>

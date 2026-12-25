@@ -30,6 +30,8 @@ whether all is well.
    again on the way stays on your computer. If all finished work of a project on GitHub is to go in that way, set it in
    the project's settings, under How finished work goes in: Finish then opens the pull request, and the task is finished
    once it is merged there: by somebody, or, if you choose so, by GitHub itself once the repository's rules are met.
+   Beside that choice you can name files and folders that a person merges even then, such as a price list or contracts:
+   work that changes one of them waits for somebody there, and Finish says so before it is sent.
    Finish shows the title and the text the pull request gets, for you to change: a draft by the task's agent, which
    follows the repository's own template if there is one, or the task's title and one sentence. It also says what they do
    there, such as `Closes #12`, or a name that is told.

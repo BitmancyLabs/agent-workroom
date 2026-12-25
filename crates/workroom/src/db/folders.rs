@@ -42,6 +42,7 @@ pub const COLUMNS: &[&str] = &[
     "after_group_waits",
     "finish_by",
     "finish_merge",
+    "finish_hold",
 ];
 
 const RULES: &str = "

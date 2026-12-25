@@ -218,11 +218,24 @@ try {
   await b.wait("#ps-by-online", 10000);
   await b.type("#ps-by-online", "rules");
   await b.until("/the checks it asks for have passed, and somebody has approved it/.test(document.querySelector('#ps-by-rules')?.innerText)", "the choice to say what GitHub waits for", 10000);
+  await b.type("#ps-by-hold", "../prices.csv");
+  await b.click("#ps-by-save");
+  await b.until("/is not a file or a folder of the project/.test(document.querySelector('#ps-by')?.innerText)", "the refusal of a file that is not the project's", 10000);
+  await b.type("#ps-by-hold", "prices.csv\ncontracts/");
   await b.evaluate("document.querySelector('#ps-by').scrollIntoView({ block: 'center' })");
   await w.shot("finish-online-rules.png");
   await b.click("#ps-by-save");
   await waitFor(async () => (await get("/api/state")).projects.find((x) => x.id === pid).finish_merge === "rules", "the choice to be saved", 20000);
   await b.click("#ps-close");
+  // Work that changes a file which a person merges: the question says so, and GitHub does not merge it by itself.
+  const prices = await make("Raise the prices", "prices.csv", "12");
+  await openTask(prices);
+  await b.until("!document.querySelector('#act-merge').hidden", "Finish to be offered");
+  await b.click("#act-merge"); await b.wait(ASK, 10000);
+  const held = await b.text(ASK);
+  ok(/It changes prices\.csv, which a person merges in this project/.test(held) && /until somebody merges it there/.test(held) && !/GitHub merges it by itself/.test(held), "work that changes such a file is merged by a person, and the question says why", held);
+  await w.shot("finish-online-held-file.png");
+  await press("Not yet", `${ASK} button`);
   const note = await make("Write the note", "note.txt", "hello");
   await openTask(note);
   await b.until("!document.querySelector('#act-merge').hidden", "Finish to be offered");

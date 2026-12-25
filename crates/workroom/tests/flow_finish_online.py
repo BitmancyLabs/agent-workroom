@@ -36,7 +36,7 @@ def finish_online(base, others):
 
     project = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
     sees = h.ok("GET", f"/api/projects/{project}/finish-by")
-    check(sees == {"online": False, "rules": False, "can": "github", "repo": "acme/widget", "base": "main"}, "a project with a copy on GitHub can, and does not", str(sees))
+    check(sees == {"online": False, "rules": False, "hold": "", "can": "github", "repo": "acme/widget", "base": "main"}, "a project with a copy on GitHub can, and does not", str(sees))
     h.ok("POST", f"/api/projects/{project}/finish-by", {"online": True})
     h.ok("POST", f"/api/projects/{project}/after-finish", {"command": f"cat letter.txt >> '{base}/fo-after'"})
 

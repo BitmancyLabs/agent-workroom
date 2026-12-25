@@ -24,6 +24,7 @@
 //! Area: Finish.
 
 use super::check_ci::github_repo;
+use super::pull_files::{self, Merges};
 use super::pull_host::{Is, Pull, Repo};
 use super::pull_stands::{over, rows_sql, stands, unknown, Stands, ELSEWHERE};
 use super::pull_text::Words;
@@ -398,7 +399,7 @@ impl Engine {
             Err(NotThere::NoCopy) => ("", String::new(), String::new()),
         };
         Ok(
-            json!({"online": goes_online(&project), "rules": by_itself(&project), "can": can, "repo": repo, "base": base}),
+            json!({"online": goes_online(&project), "rules": by_itself(&project), "hold": text(&project, "finish_hold"), "can": can, "repo": repo, "base": base}),
         )
     }
 
@@ -412,7 +413,7 @@ impl Engine {
     }
 
     /// `POST /api/projects/ID/finish-by` with `{"online": true}` or false, and `"rules": true` where GitHub is to merge by
-    /// itself once its rules are met. It counts from the next Finish on; what is
+    /// itself once its rules are met; `hold`: the files that a person merges even then (`pull_files.rs`). It counts from the next Finish on; what is
     /// online already is followed to its end. Turned on only where it can work: the project follows a branch on GitHub,
     /// the person is signed in and may send work there, and all that is finished here is online.
     pub fn set_finish_by(&self, project_id: i64, body: &Value) -> R<Value> {
@@ -422,7 +423,20 @@ impl Engine {
             .ok_or_else(|| no(400, "send {\"online\": true} or false"))?;
         let project = self.row("projects", project_id)?;
         let rules = wanted && body["rules"] == true;
-        if (wanted, rules) == (goes_online(&project), by_itself(&project)) {
+        // Said only where GitHub merges by itself; else the lines stay as they are, for when it does again.
+        let hold = match body["hold"].as_str() {
+            Some(lines) => {
+                pull_files::lines_of(lines).map_err(|e| no(400, format!("Not saved: {e}.")))?
+            }
+            None => text(&project, "finish_hold").to_string(),
+        };
+        if (wanted, rules, hold.as_str())
+            == (
+                goes_online(&project),
+                by_itself(&project),
+                text(&project, "finish_hold"),
+            )
+        {
             return Ok(project);
         }
         if wanted && !goes_online(&project) {
@@ -438,14 +452,15 @@ impl Engine {
         }
         self.save_project_setting(
             project_id,
-            &project_folder::set("finish_by = ?1, finish_merge = ?3", 2),
+            &project_folder::set("finish_by = ?1, finish_merge = ?3, finish_hold = ?4", 2),
             params![
                 if wanted { ONLINE } else { "" },
                 project_id,
-                if rules { pull_rules::RULES } else { "" }
+                if rules { pull_rules::RULES } else { "" },
+                hold
             ],
             "project.finish_by",
-            json!({"project": project_id, "how": match (wanted, rules) {
+            json!({"project": project_id, "a_person_merges": hold.lines().collect::<Vec<_>>(), "how": match (wanted, rules) {
                 (true, true) => "through a pull request online that GitHub merges by itself once its rules are met",
                 (true, false) => "through a pull request online",
                 (false, _) => "straight into the project",
@@ -546,7 +561,7 @@ impl Engine {
         }
         there_of(project).map_or_else(
             |_| "another host".into(),
-            |t| pull_rules::goes(&t.repo.words(), by_itself(project)),
+            |t| pull_rules::goes(&t.repo.words(), self.github_merges(task_id, project)),
         )
     }
 
@@ -565,13 +580,18 @@ impl Engine {
         let open = self
             .pull_row(int(task, "id"))
             .filter(|r| text(r, "state") == "open");
+        let (rules, held) = match self.who_merges(int(task, "id"), project) {
+            Merges::GitHub => (true, None),
+            Merges::Somebody(files) if files.is_empty() => (false, None),
+            Merges::Somebody(files) => (false, Some(pull_files::some(&files))),
+        };
         // One that is open keeps its words.
         let says = match &open {
             Some(_) => Value::Null,
             None => self.pull_words_ask(task),
         };
         json!({"repo": there.repo.words(), "base": there.base(), "title": pull_text::plain(task).title, "says": says,
-            "goes": pull_rules::goes(&there.repo.words(), by_itself(project)), "rules": by_itself(project),
+            "goes": pull_rules::goes(&there.repo.words(), rules), "rules": rules, "held": held,
             "number": open.as_ref().map(|r| r["number"].clone()), "url": open.as_ref().map(|r| r["url"].clone())})
     }
 

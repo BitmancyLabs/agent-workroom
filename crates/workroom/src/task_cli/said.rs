@@ -219,6 +219,12 @@ pub fn asks_to_send(id: i64, head: &str, online: &Value, diff: &Value) -> String
         one_line(text(online, "repo")),
         one_line(text(online, "base")),
     );
+    let held = one_line(text(online, "held"));
+    let held = if held.is_empty() {
+        held
+    } else {
+        format!("It changes {held}, which a person merges in this project. ")
+    };
     let who = if online["rules"] == true {
         "GitHub merges it there by itself once the repository's rules are met, or at once where it has none"
     } else {
@@ -264,7 +270,7 @@ pub fn asks_to_send(id: i64, head: &str, online: &Value, diff: &Value) -> String
     };
     format!(
         "Nothing is sent yet. Finishing task {id} {does}:\n  {}\n  {files} file{} changed. Look at them first, on the task's page.\n\
-         {words}{who}, and then it goes into the project here. Send it with:\n  \
+         {words}{held}{who}, and then it goes into the project here. Send it with:\n  \
          workroom task finish {id} --head {head} --online {}{draft}\n",
         one_line(text(online, "title")),
         if files == 1 { "" } else { "s" },
