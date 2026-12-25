@@ -5,7 +5,11 @@
 //! commit all its attempts start from, empty until the first one starts; `recorded` says that the choice is in the
 //! record; `chosen_by` is the person who chose, empty where an earlier Workroom finished an attempt without a choice.
 //!
-//! Both are tables of their own, with no column added to `tasks`: an earlier Workroom goes on beside them, and what it
+//! `trials` says of a piece of work that it only tries a suggestion for an agent (`engine/trials.rs`): which one, the words
+//! that are tried (`was`: what the note or skill said that they replace or take away), and the task that is done again.
+//! Its second attempt is the one the suggestion counts for. `tries.state` ends as `none`, never as `kept`.
+//!
+//! All are tables of their own, with no column added to `tasks`: an earlier Workroom goes on beside them, and what it
 //! makes of an attempt is an ordinary task. No step of the database's version is needed for that.
 
 use rusqlite::Connection;
@@ -17,6 +21,10 @@ CREATE TABLE IF NOT EXISTS tries (id INTEGER PRIMARY KEY, project_id INTEGER NOT
   person_id TEXT NOT NULL DEFAULT '', chosen_by TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS attempts (task_id INTEGER PRIMARY KEY, try_id INTEGER NOT NULL, place INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS attempts_try ON attempts (try_id);
+CREATE TABLE IF NOT EXISTS trials (try_id INTEGER PRIMARY KEY, suggestion INTEGER NOT NULL, org TEXT NOT NULL,
+  agent TEXT NOT NULL, agent_name TEXT NOT NULL, kind TEXT NOT NULL, action TEXT NOT NULL, note TEXT NOT NULL,
+  was TEXT NOT NULL, text TEXT NOT NULL, from_task INTEGER NOT NULL, stepless INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS trials_suggestion ON trials (suggestion);
 ";
 
 /// The rows go with the tasks and the project they are of, whoever takes those out.
@@ -27,6 +35,9 @@ END;
 CREATE TRIGGER IF NOT EXISTS tries_go_with_last AFTER DELETE ON attempts
 WHEN NOT EXISTS (SELECT 1 FROM attempts WHERE try_id = OLD.try_id) BEGIN
   DELETE FROM tries WHERE id = OLD.try_id;
+END;
+CREATE TRIGGER IF NOT EXISTS trials_go_with_try AFTER DELETE ON tries BEGIN
+  DELETE FROM trials WHERE try_id = OLD.id;
 END;
 CREATE TRIGGER IF NOT EXISTS tries_go_with_project AFTER DELETE ON projects BEGIN
   DELETE FROM attempts WHERE try_id IN (SELECT id FROM tries WHERE project_id = OLD.id);
@@ -173,6 +184,42 @@ mod tests {
         .unwrap();
         assert!(finishes(&c, 2).is_err() && finishes(&c, 4).is_err());
         finishes(&c, 3).unwrap();
+    }
+
+    #[test]
+    fn an_older_workroom_finishes_and_keeps_no_attempt_of_a_trial() {
+        let dir = testdir::TestDir::new("wr", "tries-trial");
+        let path = file(&dir);
+        // As a database has it that was opened before there were trials: with the first trigger alone.
+        let c = Connection::open(&path).unwrap();
+        c.execute_batch(
+            "DROP TRIGGER trials_never_finish; DROP TRIGGER trials_never_kept; DROP TABLE trials;",
+        )
+        .unwrap();
+        drop(c);
+        drop(open(&path).unwrap());
+        let c = as_older(&path);
+        c.execute_batch(
+            "INSERT INTO trials (try_id, suggestion, org, agent, agent_name, kind, action, note, was, text, from_task) \
+             VALUES (1, 7, 'default', 'ada', 'Ada', 'note', 'add', '', '', 'words', 9)",
+        )
+        .unwrap();
+        for state in ["open", "none"] {
+            exec(&c, "UPDATE tries SET state = ?1 WHERE id = 1", [state]).unwrap();
+            for task in [1, 2] {
+                let refused = finishes(&c, task).unwrap_err();
+                assert!(refused.contains("try a suggestion"), "{refused}");
+            }
+            let kept =
+                c.execute_batch("UPDATE tries SET state = 'kept', kept_task = 1 WHERE id = 1");
+            assert!(kept.unwrap_err().to_string().contains("try a suggestion"));
+        }
+        finishes(&c, 4).expect("an attempt that is of no trial is not held");
+        c.execute_batch("UPDATE tries SET state = 'kept', kept_task = 4 WHERE id = 2")
+            .unwrap();
+        c.execute_batch("DELETE FROM projects WHERE id = 1")
+            .unwrap();
+        assert_eq!(count(&c, "trials"), 0, "its row goes with the project");
     }
 
     #[test]

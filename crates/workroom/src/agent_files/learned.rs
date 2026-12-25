@@ -129,6 +129,35 @@ pub fn words(kind: Kind, text: &str) -> Result<String, String> {
     }
 }
 
+/// What an agent with these is told of them at the start of a task.
+pub fn told(kind: Kind, all: &[Listed]) -> String {
+    match kind {
+        Kind::Note => notes::told(all),
+        Kind::Skill => skills::told(&skills::used(all)),
+    }
+}
+
+/// `all` as they would be with the words `text` under the name `id`, or without that one (no text). No file is touched:
+/// this is for looking at what would be.
+pub fn as_if(all: &[Listed], id: &str, text: Option<&str>) -> Vec<Listed> {
+    let mut out: Vec<Listed> = all.iter().filter(|n| n.id != id).cloned().collect();
+    if let Some(text) = text {
+        out.push(Listed {
+            id: id.into(),
+            file: PathBuf::new(),
+            note: Some(Note {
+                text: text.into(),
+                ..Note::default()
+            }),
+            problem: String::new(),
+            unused: Vec::new(),
+        });
+        // As the folder lists them.
+        out.sort_by(|a, b| a.id.cmp(&b.id));
+    }
+    out
+}
+
 /// Whether `text` fits among `all`, in place of the one named `instead` (none of that name: beside them all).
 pub fn fits(kind: Kind, all: &[Listed], text: &str, instead: &str) -> Result<(), String> {
     let old = all.iter().find(|n| n.id == instead);

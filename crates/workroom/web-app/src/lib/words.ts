@@ -2,7 +2,7 @@
 // figures in figures.ts.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { getAppState } from "./appState";
-import { anyWorks, canChoose, couldNotStart, isOpenAttempt } from "./attempts";
+import { anyWorks, canChoose, couldNotStart, isOpenAttempt, isTrial } from "./attempts";
 import { hasAnswer, isAside, isMakers, moveOf } from "./move";
 import { restEnds } from "./time";
 
@@ -137,6 +137,7 @@ export const INTERRUPTED: [string, string] = ["needs you to go on", "warn"];
 export const cutWords = (t: any) => {
   // An attempt takes no follow-up before it is kept.
   const why = turnCut(t) === "interrupted" ? t.last_turn.outcome || "Workroom was stopped while this turn ran" : "Stopped by you";
+  if (isTrial(t)) return `${why}. It only tries a suggestion, and does not go on.`;
   if (isOpenAttempt(t)) return `${why}. It can go on once you have kept it.`;
   return turnCut(t) === "interrupted" ? `${why}. Send a follow-up to go on.` : `${why}: send a follow-up to go on.`;
 };

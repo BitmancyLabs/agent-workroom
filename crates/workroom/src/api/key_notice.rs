@@ -67,7 +67,7 @@ fn words_of(parts: &[&str]) -> Option<&'static str> {
         // person approves.
         ["api", "orgs", _, "agents", _, "notes" | "skills"]
         | ["api", "orgs", _, "agents", _, "notes" | "skills", _]
-        | ["api", "suggestions", _, "approve"] => "an agent's note or skill",
+        | ["api", "suggestions", _, "approve" | "trial"] => "an agent's note or skill",
         _ => return None,
     })
 }
@@ -294,6 +294,7 @@ mod tests {
             skills,
             &format!("{skills}/clean-stock-list"),
             "/api/suggestions/4/approve",
+            "/api/suggestions/4/trial",
         ] {
             assert_eq!(named(path), Some("an agent's note or skill"), "{path}");
         }

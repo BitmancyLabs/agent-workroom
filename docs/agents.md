@@ -1406,7 +1406,7 @@ suggests. Nothing about it changes until you say yes, and you can undo it.
 - **A dismissed suggestion is remembered.** The same words are not shown again: an agent that suggests them once more is
   told then that you dismissed them. Words are compared without case, signs and spacing (those of a
   [skill](#skills) without case and spacing alone); the same idea in other words can still come. The words of a dismissed suggestion, or of one that waits, are told to no later task: not at its start,
-  and not by `agent_notes`.
+  and not by `agent_notes`. The one exception is the attempt you start yourself to [try it first](#try-it-first).
 - **Limits**: 3 suggestions a turn, 5 waiting for each agent, 600 characters a note and 6,000 for all of an agent's
   notes. When they are full, a new one has to replace an old one. A note, a reason or what happened with more than two
   empty lines in a row is refused, so that nothing stands far below where you stopped reading.
@@ -1449,8 +1449,47 @@ What was suggested for the one before cannot be approved for it, also after an o
 | `POST /api/orgs/ORG/agents/ID/note-changes/N/undo` | Undo a change |
 | `POST /api/suggestions/N/approve` | Approve a suggestion of `suggestions` in `GET /api/state`: what you saw goes along. To add or change a note, `text`: the words to put in place, its own or yours. To change or remove one, `was`: what the note says now. 400 without them, 409 when the note says something else. A [skill](#skills)'s are both what it is for, an empty line, and its text. Advice needs neither, and is marked as done |
 | `POST /api/suggestions/N/dismiss` | Dismiss it |
+| `GET /api/suggestions/N/trial` | The `tasks` it can be tried on, the one it came from first; where that one can't be done again, `why` |
+| `POST /api/suggestions/N/trial` | [Try it first](#try-it-first): `{"task"}` with `text` and `was` as for an approval. Only the page asks this; `workroom task` has no command for it |
 
 Not there yet: suggestions for the prompt of a workflow's step.
+
+#### Try it first
+
+A lesson that sounds right can still make an agent worse. So before you say yes to a suggested note, change or removal,
+you can see what it does: the agent does one task twice, once with it and once without.
+
+1. **Start.** Press "Try it first" on the card. The task the suggestion came from is chosen already, and you can pick
+   another one of that agent. If you are editing the words, yours are the ones that are tried. "Start" begins both
+   attempts. Each uses the agent's plan or budget as any task does, so it costs twice.
+2. **While it runs** the card says how the two stand and links to their page, which is the one for
+   [several agents](#one-task-for-several-agents). There they are called "Without the note" and "With the note", and the
+   words that are tried are at the top. An attempt may ask you something: what you allowed in the first run is not
+   allowed again by itself. You can approve or dismiss the suggestion at any time; a trial that still runs is then stopped.
+   "Stop the trial" on the page ends it and leaves the suggestion waiting.
+3. **Afterwards** the card shows what differed, side by side: how each ended, what the project's check said, how long it
+   worked, what it used, and how many files and lines it changed. Workroom doesn't say which is better, and one try is
+   only one try: a second could come out another way. If you change the words after that, the card says that others were
+   tried. "Try it again" starts another trial, which takes the place of the first.
+
+What holds:
+
+- **Nothing of a trial goes into your project.** Neither attempt can be kept, finished, sent online or written to, during
+  the trial or after it. When it is over both are discarded, and you can still look at them. If you go back to a Workroom
+  from before it could give one task to several agents, that one shows the two as ordinary tasks: it can't finish them,
+  but it doesn't stop you from writing to them or pushing their branches.
+- **The suggestion is the only difference.** Both attempts are the agent as it is now, with its instructions, account,
+  model, and approved notes and skills. Both start from the version of the project the task started from, with its first
+  message and files. Only the second is told the suggested words. No other task is told them, and nothing about the agent changes.
+- **Only you start one**, each time, on the page. No agent, coordinator, schedule, hook or workflow can.
+- **Which tasks can be done again:** one that this agent did in this organization, that changed one project, whose
+  project is still there and still has the version it started from. The card says why when the task it came from can't. A
+  task on a workflow of your own is done without the steps of its workflow.
+- **When one can't start**, for example because a budget is used up, it says why. The other goes on, and the card says
+  that there is nothing to compare.
+- **It ends too** when its project moves to another organization. The card then says only that.
+
+The start and the end of a trial are in the [record](record.md), with who, which suggestion and which task.
 
 ### Skills
 
@@ -1464,6 +1503,7 @@ the record holds for both. What is different:
 
 - **The card** shows the skill's name, what it is for and its whole text above the buttons, nothing folded. For a change
   it shows what is different line by line, and then the whole new text.
+- **Try it first** works [as for a note](#try-it-first): the attempt with the skill can open the suggested text, and the other can't.
 - **What an agent is told** in a task is fixed when the task is made: which skills there are and what each is for. The
   text is read when the agent asks for it (`read_skill`), so it is the text of then; one you removed since is said to be
   gone. While the task's project is in another organization than the one the task was made in, its agent is told of no

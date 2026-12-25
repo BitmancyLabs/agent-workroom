@@ -52,7 +52,7 @@ impl Engine {
             "" => None,
             _ => Some(self.placed()?),
         };
-        let apart_yet = self.open_attempts()?;
+        let apart_yet = self.apart_from(me)?;
         let mut out = Vec::new();
         for t in rows {
             let id = number(&t, "id");

@@ -216,9 +216,26 @@ fn answer(
         ("POST", ["api", "proposals", id, "dismiss"]) => engine.dismiss_proposal(id_of(id)?),
         // What an agent suggested for an agent's notes or skills: only the person decides, here.
         ("POST", ["api", "suggestions", id, "approve"]) => {
-            engine.approve_suggestion(id_of(id)?, &body)
+            let done = engine.approve_suggestion(id_of(id)?, &body)?;
+            engine.settle_tries();
+            Ok(done)
         }
-        ("POST", ["api", "suggestions", id, "dismiss"]) => engine.dismiss_suggestion(id_of(id)?),
+        ("POST", ["api", "suggestions", id, "dismiss"]) => {
+            let done = engine.dismiss_suggestion(id_of(id)?)?;
+            engine.settle_tries();
+            Ok(done)
+        }
+        ("GET", ["api", "suggestions", id, "trial"]) => engine.tasks_to_try(id_of(id)?),
+        // It uses the agent's plan or budget twice: a person at the page starts it, and no `workroom` command.
+        ("POST", ["api", "suggestions", id, "trial"]) => match driver {
+            Driver::Person if !req.headers.contains_key("workroom-driver") => {
+                engine.start_trial(id_of(id)?, &body)
+            }
+            _ => Err(no(
+                409,
+                "only a person starts a trial, on the suggestion's card",
+            )),
+        },
         ("POST", ["api", "shares"]) => engine.add_share(&body),
         ("POST", ["api", "shares", id, "allow"]) => engine.allow_share(id_of(id)?, &body),
         ("POST", ["api", "shares", id, "decline"]) => engine.decline_share(id_of(id)?),
@@ -678,7 +695,11 @@ fn answer(
         // A project's settings, and the keys of its table that are not settings: `org`, `workflow`, `intake`.
         ("POST", ["api", "projects", id, "settings"]) => {
             let (key, value) = setting_change(&body)?;
-            engine.change_project_setting(id_of(id)?, key, value)
+            let done = engine.change_project_setting(id_of(id)?, key, value)?;
+            if key == "org" {
+                engine.settle_tries();
+            }
+            Ok(done)
         }
         _ => Err(no(
             404,

@@ -232,7 +232,7 @@ impl Notes {
     }
 
     /// A free name in the folder.
-    fn name_for(&self, text: &str) -> String {
+    pub(super) fn name_for(&self, text: &str) -> String {
         super::org_files::free_id(
             &notes::folder(&self.agents, &self.agent),
             notes::name_of(text),

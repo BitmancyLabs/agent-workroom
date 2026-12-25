@@ -100,6 +100,7 @@ impl Engine {
         view["documents"] = json!(kept::is_kept(&project));
         view["has_check"] = json!(!project["check_command"].as_str().unwrap_or("").is_empty());
         view["attempts"] = json!(attempts);
+        self.say_trial(&mut view)?;
         Ok(view)
     }
 

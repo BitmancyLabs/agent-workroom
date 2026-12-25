@@ -7,7 +7,7 @@ import { ChatBox, type Bridge, type View } from "../chat/Composer";
 import { AgentOff } from "./AgentOff";
 import { AttemptLine, WriteOnceKept } from "./AttemptLine";
 import { KEEP_ONE_TITLE, keepThis, useKeep } from "./keepAttempt";
-import { isOpenAttempt, taskIn } from "../lib/attempts";
+import { isOpenAttempt, isTrial, taskIn } from "../lib/attempts";
 import { AccountStop, agentMenu, moveAsk, moveTask } from "./RunsAs";
 import { act, api } from "../lib/api";
 import { plainWhy } from "../lib/plain";
@@ -353,7 +353,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
     // A plain folder's kept work can be taken back out again.
     unkeep: !!project.history && !several && task.state === "merged" && !!task.merge_sha,
     // One of several attempts: the choice stands in Finish's place.
-    keep: isOpenAttempt(task) && !["new", "discarded"].includes(task.state),
+    keep: isOpenAttempt(task) && !isTrial(task) && !["new", "discarded"].includes(task.state),
   };
   // What only a task of its own can do is not offered for one of several attempts before it is kept, nor for one that
   // was not (the server's `not_an_attempt`).
@@ -777,7 +777,7 @@ function SessionPane({ hidden, v, st, events, blocks, early, place, doing, proje
       {v.agent_off ? <AgentOff off={v.agent_off} st={st} task={task} />
         : v.account_stop ? <AccountStop stop={v.account_stop} st={st} task={task} fixed={!!v.step_agent} /> : null}
       {inBeside ? null : <AsideButton />}
-      <div className="composer" id="composer">{isOpenAttempt(task) ? <WriteOnceKept page={task.attempt.page} /> : <ChatBox key={task.id} view={view} bridge={bridge} />}</div>
+      <div className="composer" id="composer">{isOpenAttempt(task) ? <WriteOnceKept page={task.attempt.page} trial={isTrial(task)} /> : <ChatBox key={task.id} view={view} bridge={bridge} />}</div>
       <div className="cm-hint dim small" hidden={isOpenAttempt(task)}><span><kbd>Enter</kbd> send</span><span><kbd>Shift</kbd>+<kbd>Enter</kbd> new line</span><span><kbd>/</kbd> commands</span><span><kbd>@</kbd> files and tasks</span>
         <span id="cm-hint-run">{task.state === "working" ? <><kbd>Esc</kbd> stop</> : null}</span></div>
     </section>

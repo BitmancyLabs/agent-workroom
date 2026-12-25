@@ -29,6 +29,7 @@ NOTES = "engine/agent_notes.rs"
 LEARNED = "agent_files/learned.rs"
 SKILL_FILES = "agent_files/skills.rs"
 SUGGESTIONS = "engine/suggestions.rs"
+TRIALS = "engine/trials.rs"
 AGENTS = "engine/agents_page.rs"
 ORGS = "engine/orgs.rs"
 PUT_BACK = "database/put_back.rs"
@@ -37,6 +38,12 @@ PUT_BACK = "database/put_back.rs"
 MAY_CALL = {
     "approve_suggestion": {ROUTES},
     "dismiss_suggestion": {ROUTES},
+    # A trial of a suggestion uses the agent's plan twice, and tells one attempt words nobody approved: only the person
+    # starts one, on the page. What it tells is worked out for the trial alone.
+    "start_trial": {ROUTES},
+    "tasks_to_try": {ROUTES},
+    "words_to_try": {TRIALS},
+    "tell_for_trial": {TRIALS},
     "add_agent_note": {ROUTES},
     "change_agent_note": {ROUTES},
     "remove_agent_note": {ROUTES},
@@ -83,6 +90,7 @@ NAMES_A_TABLE = {
     "engine/placing.rs",
     "api/key_notice.rs",
     "engine/key_sent.rs",
+    "engine/trials_view.rs",  # puts on each of the state's list how its last trial stands, and only reads the table
     "engine/whose_move.rs",  # counts the state's list among what waits for the person, and asks the table nothing
 }
 

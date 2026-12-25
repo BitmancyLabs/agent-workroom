@@ -5,9 +5,11 @@
 // the one that was kept is a task like any other, and the others say so where discarded tasks show (`attempt`).
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-export type Attempt = { task: number; n: number; state: string; stands: string; says: string; waits: string };
+export type Attempt = { task: number; n: number; state: string; stands: string; says: string; waits: string; name?: string | null };
 /** Which attempt a task is: `state` is `open` while the choice is, then `kept` or `none`. */
-export type AttemptOf = { try: number; n: number; of: number; state: string; kept: number; kept_n: number | null; words: string; page: string };
+export type AttemptOf = { try: number; n: number; of: number; state: string; kept: number; kept_n: number | null; words: string; page: string;
+  /** It only tries a suggestion for an agent ("Try it first"), so it is never kept; and what it is called then, "With the note". */
+  trial?: boolean; name?: string | null };
 
 export const attemptOf = (t: any): AttemptOf | null => t?.attempt ?? null;
 export const attemptsOf = (t: any): Attempt[] => t?.attempts ?? [];
@@ -24,6 +26,11 @@ export const canChoose = (t: any): boolean => !!t?.try?.choose;
 export const anyWorks = (t: any): boolean => !!t?.try?.works;
 /** One attempt of several whose choice is open. */
 export const isOpenAttempt = (t: any): boolean => attemptOf(t)?.state === "open";
+/** One of the two of a trial: none of them is ever kept. */
+export const isTrial = (t: any): boolean => !!attemptOf(t)?.trial;
+/** What an attempt is called: "Attempt 2", or in a trial "With the note". `inside`: in the middle of a sentence. */
+export const attemptName = (a: { n: number; name?: string | null }, inside = false): string =>
+  a.name ? (inside ? `“${a.name}”` : a.name) : `${inside ? "attempt" : "Attempt"} ${a.n}`;
 /** The start of an attempt was refused, by a budget for example, and nothing goes on by itself. Of no other task the
  *  server says that it is the person's before it has begun. */
 export const couldNotStart = (t: any): boolean => t?.state === "new" && t.move?.who === "you" && t.move.why === "not_started";
@@ -37,7 +44,7 @@ export const taskIn = (st: any, id: number): any =>
 /** What a task is called where one line has to say which it is. */
 export const titleIn = (st: any, id: number): string => {
   const t = taskIn(st, id), a = attemptOf(t);
-  return t ? `${t.title}${a ? ` (attempt ${a.n} of ${a.of})` : ""}` : "";
+  return t ? `${t.title}${a ? ` (${a.name ? a.name.charAt(0).toLowerCase() + a.name.slice(1) : `attempt ${a.n} of ${a.of}`})` : ""}` : "";
 };
 /** Whose doing and since when "Running now" says: for the row of several attempts, the first that works. */
 export const atWork = (st: any, t: any): any => {

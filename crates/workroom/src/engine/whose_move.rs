@@ -280,6 +280,7 @@ impl Engine {
                 share["put_aside"] = json!(is_put_aside(&tasks, share));
             }
             Self::say_attempts(&mut state, tasks, &rows.tried, &pieces);
+            self.say_trials(&mut state, &pieces);
         }
         Ok(state)
     }

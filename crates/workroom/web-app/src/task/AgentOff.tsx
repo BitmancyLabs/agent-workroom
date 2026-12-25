@@ -7,7 +7,7 @@ import { useNav } from "@/lib/route";
 import { whoWords } from "../lib/recordWords";
 import { useHere } from "../lib/here";
 import { isOpenAttempt } from "../lib/attempts";
-import { ONCE_KEPT, othersFor, RunAsPick } from "./RunsAs";
+import { onceKept, othersFor, RunAsPick } from "./RunsAs";
 
 export type AgentOffFacts = {
   kind: string; name: string; setting_label: string; at?: number; actor?: string; action?: string; via?: string;
@@ -44,7 +44,7 @@ export function AgentOff({ off, st, task }: { off: AgentOffFacts; st: any; task:
       {off.movable === false ? (
         <p id="agent-off-step">This step's agent, {off.step_agent?.name || off.step_agent?.id}, runs as it. Pick what that agent runs as on
           the Agents page, or turn {off.name} back on in Settings.</p>
-      ) : isOpenAttempt(task) ? <p>{ONCE_KEPT}</p> : options.length ? (
+      ) : isOpenAttempt(task) ? <p>{onceKept(task)}</p> : options.length ? (
         <RunAsPick id="agent-off" options={options} taskId={task.id} goOn={false} running={task.state === "working"} label="Run it as this"
           after="It goes on in a new conversation, with the same work." />
       ) : (

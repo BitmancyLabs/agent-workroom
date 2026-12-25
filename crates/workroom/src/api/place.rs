@@ -126,7 +126,7 @@ pub(super) fn about(
         (_, ["rooms", id, ..]) => numbered(id, Thing::Room),
         ("POST", ["proposals", id, _]) => numbered(id, Thing::Proposal),
         ("POST", ["shares", id, _]) => numbered(id, Thing::Share),
-        ("POST", ["suggestions", id, _]) => numbered(id, Thing::Suggestion),
+        ("GET" | "POST", ["suggestions", id, _]) => numbered(id, Thing::Suggestion),
         ("POST", ["messages", id, _]) => numbered(id, Thing::Message),
         ("POST", ["permissions", id, _]) => numbered(id, Thing::Permission),
         ("POST", ["links", id, _]) => numbered(id, Thing::Link),

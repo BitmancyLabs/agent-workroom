@@ -9,14 +9,15 @@ import { Pill, type Tone } from "@/components/app/pill";
 import { Said } from "@/components/app/said";
 import { cn } from "@/lib/utils";
 import { act, api } from "../lib/api";
-import { canStart } from "../lib/attempts";
-import { compact, dollars, NOT_KNOWN } from "../lib/figures";
+import { attemptName, canStart } from "../lib/attempts";
+import { usedWords } from "../lib/attemptUse";
 import { Markdown } from "../lib/Markdown";
 import { useOpenTask } from "../lib/openTask";
 import { queryClient } from "../lib/query";
 import { spentWords, useNow } from "../lib/time";
 import { capital, failWords, seconds } from "../lib/words";
 import { AskCard } from "./Asks";
+import { kindsOf } from "../views/agentChoice";
 import { modelsOf } from "./chatView";
 import { Diff, filesWord, parsePatch } from "./Diff";
 import { CheckPill, QuickPill } from "./pills";
@@ -24,8 +25,9 @@ import { FilePreview, previewOf } from "./Preview";
 import { ShareAskCards, shareAsksOf } from "./Shares";
 import { Fold, MD_IN_CARD } from "./WaitCard";
 
-/** The work the attempt is one of, as far as a card needs it. */
-export type WorkOf = { open: boolean; documents: boolean; has_check: boolean; kept_task: number };
+/** The work the attempt is one of, as far as a card needs it. `trial`: it only tries a suggestion, and none is kept;
+ *  `tokens`: what they used is said in tokens for all of them. */
+export type WorkOf = { open: boolean; trial: boolean; project: string; tokens: boolean; documents: boolean; has_check: boolean; kept_task: number };
 /** How many parts a card has: the rows of the page's grid it takes. */
 export const partsOf = (work: { has_check: boolean }) => (work.has_check ? 8 : 7);
 const FILES_SHOWN = 8;
@@ -42,20 +44,16 @@ function Part({ name, title, children, className }: { name: string; title: strin
 }
 const NotYet = ({ children }: { children: ReactNode }) => <p className="m-0 text-sm text-muted-foreground">{children}</p>;
 
-/** Who does it: the named agent, the account or program it runs as, its model and thinking level. */
-function whoWords(st: any, agent: any): string {
+const inside = (a: any) => attemptName({ n: a.place, name: a.name }, true);
+
+/** Who does it: the named agent, the account or program it runs as, its model and thinking level. An account that runs one
+ *  model, as one of a model server does, is said as the form for a new task says it, and not as its program names it. */
+function whoWords(st: any, agent: any, project: string): string {
   const models = modelsOf(st?.agent_reports?.[agent.runs_as]);
   const word = agent.model || agent.answered;
-  const model = word ? models.find((m: any) => m.value === word)?.name ?? word : "its default model";
+  const model = kindsOf(st, project).find((k) => k.word === agent.runs_as)?.model
+    || (word ? models.find((m: any) => m.value === word)?.name ?? word : "its default model");
   return [agent.runs_as_name || agent.runs_as, model, agent.effort ? `thinking: ${agent.effort}` : ""].filter(Boolean).join(" · ");
-}
-
-function usedWords(a: any): string {
-  const { cost_usd, cost_missing, tokens, tokens_missing } = a.used;
-  const but = (missing: number) => (missing ? `, and ${missing === 1 ? "1 turn" : `${missing} turns`} ${NOT_KNOWN}` : "");
-  if (cost_usd !== null) return `${dollars(cost_usd)}${but(cost_missing)}`;
-  if (tokens !== null) return `${compact(tokens)} tokens${but(tokens_missing)}`;
-  return cost_missing ? NOT_KNOWN : a.state === "new" ? "Nothing yet" : a.state === "working" ? "Said when its turn ends" : NOT_KNOWN;
 }
 
 function Worked({ a }: { a: any }) {
@@ -101,7 +99,7 @@ function Changes({ a, work }: { a: any; work: WorkOf }) {
       {c.files.length > FILES_SHOWN ? <Button type="button" variant="link" size="sm" className="h-10 self-start px-1" aria-expanded={all} onClick={() => setAll(!all)}>
         {all ? "Show fewer" : `Show all ${c.files.length}`}</Button> : null}
       {c.cut || c.count > c.files.length ? <p className="m-0 text-xs text-muted-foreground">It is too long to be shown whole here.{" "}
-        <button type="button" className="min-h-8 font-medium text-foreground underline underline-offset-2" onClick={rest}>{`Open attempt ${a.place} for the rest`}</button></p> : null}
+        <button type="button" className="min-h-8 font-medium text-foreground underline underline-offset-2" onClick={rest}>{`Open ${inside(a)} for the rest`}</button></p> : null}
     </>
   );
   function shownChange(f: any) {
@@ -122,7 +120,7 @@ function Asks({ a, st, projectName }: { a: any; st: any; projectName: string }) 
     <div data-part="asks" className="legacy min-w-0 px-5 pb-4 [&_.ask-card]:mt-0">
       {a.asks.map((p: any) => <AskCard key={p.id} p={p} v={a.ask_view} projectName={projectName} speaker={a.ask_view.task?.speaker} />)}
       <ShareAskCards st={st} taskId={a.task} />
-      {a.asks.length || folders ? null : <Button type="button" variant="outline" className="wb-press h-10 rounded-full" onClick={() => openTask(a.task)}>{`See what attempt ${a.place} waits for`}</Button>}
+      {a.asks.length || folders ? null : <Button type="button" variant="outline" className="wb-press h-10 rounded-full" onClick={() => openTask(a.task)}>{`See what ${inside(a)} waits for`}</Button>}
     </div>
   );
 }
@@ -146,9 +144,9 @@ export function AttemptCard({ a, st, work, projectName, hidden, keep }: {
     <article data-attempt={a.place} data-task={a.task} data-says={a.says} aria-labelledby={title} hidden={hidden} style={{ gridRow: `span ${partsOf(work)}` }}
       className={cn("wb-lift min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-subgrid gap-0 rounded-2xl border border-solid border-border bg-card text-card-foreground", hidden ? "hidden" : "grid")}>
       <header className="flex min-w-0 flex-col gap-1 px-5 pb-3 pt-5">
-        <h2 id={title} className="m-0 font-display text-lg font-semibold tracking-tight">{`Attempt ${a.place}`}</h2>
+        <h2 id={title} className="m-0 font-display text-lg font-semibold tracking-tight">{attemptName({ n: a.place, name: a.name })}</h2>
         {a.agent.named ? <div className="text-sm font-medium wrap-anywhere">{a.agent.named}</div> : null}
-        <div data-slot="who" className="text-sm text-muted-foreground wrap-anywhere">{whoWords(st, a.agent)}</div>
+        <div data-slot="who" className="text-sm text-muted-foreground wrap-anywhere">{whoWords(st, a.agent, work.project)}</div>
         {a.ask_view.no_sandbox ? <Pill tone="amber" icon={ShieldOff} className="self-start" title="It runs as you, and can read whatever you can, the other attempts too">no sandbox</Pill> : null}
       </header>
       <div data-part="stands" className="flex min-w-0 flex-col gap-1.5 px-5 pb-3.5">
@@ -158,7 +156,7 @@ export function AttemptCard({ a, st, work, projectName, hidden, keep }: {
       <Asks a={a} st={st} projectName={projectName} />
       <Part name="said" title="What it said last">
         {a.said ? <Fold><Markdown text={a.said} className={MD_IN_CARD} /></Fold> : <NotYet>{begun ? "Nothing yet." : "Nothing yet: it has not begun."}</NotYet>}
-        {a.said_cut ? <button type="button" className="min-h-8 self-start text-xs font-medium underline underline-offset-2" onClick={() => openTask(a.task)}>{`Open attempt ${a.place} for the rest of it`}</button> : null}
+        {a.said_cut ? <button type="button" className="min-h-8 self-start text-xs font-medium underline underline-offset-2" onClick={() => openTask(a.task)}>{`Open ${inside(a)} for the rest of it`}</button> : null}
       </Part>
       <Part name="changes" title="What it changed"><Changes a={a} work={work} /></Part>
       {work.has_check ? <Part name="check" title="What the project’s check said">
@@ -169,13 +167,13 @@ export function AttemptCard({ a, st, work, projectName, hidden, keep }: {
       <Part name="used" title="Time and use">
         <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
           <dt className="text-muted-foreground">Worked</dt><dd className="m-0"><Worked a={a} /></dd>
-          <dt className="text-muted-foreground">Used</dt><dd data-slot="used" className="wb-num m-0 wrap-anywhere">{usedWords(a)}</dd>
+          <dt className="text-muted-foreground">Used</dt><dd data-slot="used" className="wb-num m-0 wrap-anywhere">{usedWords(a, work.tokens, true)}</dd>
         </dl>
       </Part>
       <div data-part="actions" className="flex flex-wrap items-center gap-2 border-0 border-t border-solid border-border px-5 py-3.5">
-        {work.open && begun && a.state !== "discarded" ? <Button type="button" data-act="keep" variant="outline" className="wb-press h-10 rounded-full px-4" aria-label={`Keep this one: attempt ${a.place}`} onClick={keep}>Keep this one</Button> : null}
-        {work.open && canStart(a) ? <Button type="button" data-act="start" variant="outline" className="wb-press h-10 rounded-full px-4" disabled={starting} aria-label={`Start attempt ${a.place}`} onClick={() => void start()}>{starting ? "Starting…" : "Start it"}</Button> : null}
-        <Button type="button" data-act="open" variant={mine ? "default" : "ghost"} className="wb-press h-10 rounded-full px-4" aria-label={mine ? `Open the kept one: attempt ${a.place}` : `Open attempt ${a.place}`} onClick={() => openTask(a.task)}>{mine ? "Open the kept one" : "Open it"}</Button>
+        {work.open && !work.trial && begun && a.state !== "discarded" ? <Button type="button" data-act="keep" variant="outline" className="wb-press h-10 rounded-full px-4" aria-label={`Keep this one: ${inside(a)}`} onClick={keep}>Keep this one</Button> : null}
+        {work.open && canStart(a) ? <Button type="button" data-act="start" variant="outline" className="wb-press h-10 rounded-full px-4" disabled={starting} aria-label={`Start ${inside(a)}`} onClick={() => void start()}>{starting ? "Starting…" : "Start it"}</Button> : null}
+        <Button type="button" data-act="open" variant={mine ? "default" : "ghost"} className="wb-press h-10 rounded-full px-4" aria-label={mine ? `Open the kept one: ${inside(a)}` : `Open ${inside(a)}`} onClick={() => openTask(a.task)}>{mine ? "Open the kept one" : "Open it"}</Button>
       </div>
     </article>
   );
