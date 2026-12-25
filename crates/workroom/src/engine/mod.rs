@@ -1024,7 +1024,8 @@ struct TurnEnd {
 ///   `quick_after` is a leaf lock.
 /// - A copy of a ready-made build (`ahead.rs`) has locks of its own. Its `work` is taken before `ready` and `db`, as it is
 ///   decided whether the copy is made, so nobody who holds one of those waits for a piece of it. `ahead` may be taken under
-///   `ready`, and acquires only a copy's `stands` and `source`, which are leaf locks. A thread at the lowest priority
+///   `ready`, and acquires only a copy's `stands` and `source` and the lock of the runs' lines in `check_line`, which
+///   are leaf locks. A thread at the lowest priority
 ///   takes none of `Engine`'s locks, and of a copy's only what it needs for a piece.
 /// - The locks of `finish_line` are leaf locks. A project that is marked in it moves its line: whoever marked it may
 ///   acquire `starting` and all below, and nobody waits for a mark.

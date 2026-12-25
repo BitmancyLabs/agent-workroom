@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useState } from "react";
 import { queryClient } from "../../lib/query";
-import { ago } from "../../lib/time";
+import { ago, restEnds } from "../../lib/time";
 import { afterTurns, checkWhen, finishButton, type CheckWhen } from "../../lib/words";
 import { Switch } from "@/components/ui/switch";
 import { CardFoot, CardRow, CommandRow, useCardSave } from "./cards";
@@ -19,9 +19,13 @@ function ReadyLine({ p }: { p: any }) {
   if (!p.check_command && !p.quick_check) return <p id="ps-check-ready-said" className="dim small">Nothing is built yet: agents run tests of their own only in a project with a check or a quick check.</p>;
   if (!said) return <p id="ps-check-ready-said" className="dim small">Not built yet: Workroom does it in the background, after the commands that wait already.</p>;
   if (said.state === "made") return <p id="ps-check-ready-said" className="dim small">{`Ready: built ${ago(said.ts)} in ${Math.max(1, Math.round(said.ms / 1000))} s, ${gb(said.bytes)}. New tasks start from a copy of it.`}</p>;
+  // One that is to take a damaged one's place has none before it, and is tried again by itself (`again_in`, in seconds).
+  const next = !said.damaged ? "New tasks use the one before it, if there is one. Workroom tries again when the project changes."
+    : !said.commit ? "Workroom makes a new one now. Until it is there, new tasks build everything themselves."
+    : `Until there is one, new tasks build everything themselves. Workroom tries again after ${restEnds(said.ts + (said.again_in ?? 3600))}, or when the project changes.`;
   return (
     <div id="ps-check-ready-said" className="small">
-      <p>{`The last build did not work: ${said.why}. New tasks use the one before it, if there is one. Workroom tries again when the project changes.`}</p>
+      <p>{`The last build did not work: ${said.why}. ${next}`}</p>
       {said.output ? <details><summary>What it printed</summary><pre className="whitespace-pre-wrap break-words">{said.output}</pre></details> : null}
     </div>
   );
