@@ -42,6 +42,7 @@ impl Engine {
     pub fn prompt_from_person(self: &Arc<Self>, task_id: i64, body: &Value) -> R<Value> {
         let sent = self.prompt_or_queue(task_id, body)?;
         let _ = self.set_archived(task_id, false, json!({"because": "message"}));
+        self.later_is_over(task_id, "message");
         Ok(sent)
     }
 
@@ -68,6 +69,7 @@ impl Engine {
         // Every open page reads the list again; the task's own conversation is not told.
         self.emit(0, 0, "state", json!({"archived": task_id}));
         if archived {
+            self.later_is_over(task_id, "archive");
             self.read_settled_notices(task_id);
         }
         Ok(())

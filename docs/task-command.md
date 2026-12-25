@@ -103,6 +103,8 @@ was last heard of. The same holds for a task that a project's coordinator or ano
 - **Quiet for too long** (4 hours; `tasks.maker_quiet_hours`, 0 for never): the task is the person's, and says that
   NAME has not looked since then. Your next command makes it yours again.
 - **`hand-over`** gives a task to the person at once.
+- **Put aside until later** ([notices.md](notices.md#put-aside-until-later)): a task the person has put aside waits for
+  nobody meanwhile. `list` has it among those, with "put aside until" and the time; `standing` stays what it was.
 
 A name is one line of up to 60 characters. It cannot be one of Workroom's own words for who has the move (you, person,
 script, coordinator, workroom, "a script", "the project's coordinator"), nor hold a character that cannot be seen. Neither

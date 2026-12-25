@@ -29,6 +29,8 @@ pub(super) struct AtOnce {
     settling: HashSet<i64>,
     /// How many requests of each task wait for the person.
     pub(super) pending: HashMap<i64, i64>,
+    /// The numbers of those requests, and of the folders a task asked for (`later.rs`).
+    asks: HashMap<i64, Vec<String>>,
     /// Those that asked for a folder.
     pub(super) asked: HashSet<i64>,
     /// Their latest check: `state` and the commit it ran on (`head`).
@@ -103,20 +105,21 @@ impl AtOnce {
         };
         let rows = |sql: String| db::rows(c, &sql, []);
         let pending = rows(format!(
-            "SELECT task_id, COUNT(*) AS n FROM permissions WHERE state = 'pending' AND {} GROUP BY task_id",
+            "SELECT task_id, COUNT(*) AS n, group_concat('ask-' || id) AS asks FROM permissions \
+             WHERE state = 'pending' AND {} GROUP BY task_id",
             of("task_id")
         ))?;
         let asked = rows(format!(
-            "SELECT task_id FROM shares WHERE state = 'asked' AND {}",
+            "SELECT task_id, group_concat('folder-' || id) AS asks FROM shares WHERE state = 'asked' AND {} GROUP BY task_id",
             of("task_id")
         ))?;
         let checks = rows(format!(
-            "SELECT task_id, state, head FROM checks \
+            "SELECT id, task_id, state, head FROM checks \
              WHERE id IN (SELECT MAX(id) FROM checks WHERE {} GROUP BY task_id)",
             of("task_id")
         ))?;
         let quick = rows(format!(
-            "SELECT q.task_id, q.state, q.head, p.check_when, p.check_command, p.quick_check, p.history \
+            "SELECT q.id, q.task_id, q.state, q.head, p.check_when, p.check_command, p.quick_check, p.history \
              FROM quick_checks q JOIN tasks t ON t.id = q.task_id JOIN {} p ON p.id = t.project_id \
              WHERE t.state NOT IN ('merged', 'discarded') AND q.id IN (SELECT MAX(id) FROM quick_checks \
              WHERE state NOT IN ('dropped', 'cut') AND {} GROUP BY task_id)",
@@ -124,7 +127,7 @@ impl AtOnce {
             of("task_id")
         ))?;
         let ended = rows(format!(
-            "SELECT s.task_id, t.state, t.outcome, t.ended_ts, t.cut_why FROM turns t JOIN sessions s ON s.id = t.session_id \
+            "SELECT s.task_id, t.id, t.state, t.outcome, t.ended_ts, t.cut_why FROM turns t JOIN sessions s ON s.id = t.session_id \
              WHERE t.id IN (SELECT MAX(t2.id) FROM turns t2 JOIN sessions s2 ON s2.id = t2.session_id \
              WHERE s2.role = 'author' AND {} GROUP BY s2.task_id) AND t.state != 'running'",
             of("s2.task_id")
@@ -181,7 +184,19 @@ impl AtOnce {
             }
             of.wakes += i64::from(starts && ts >= day);
         }
+        let mut asks: HashMap<i64, Vec<String>> = HashMap::new();
+        for r in pending.iter().chain(&asked) {
+            let named = r["asks"]
+                .as_str()
+                .unwrap_or("")
+                .split(',')
+                .map(String::from);
+            asks.entry(r["task_id"].as_i64().unwrap_or(0))
+                .or_default()
+                .extend(named);
+        }
         Ok(AtOnce {
+            asks,
             pending: pending
                 .iter()
                 .filter_map(|r| Some((r["task_id"].as_i64()?, r["n"].as_i64()?)))
@@ -237,9 +252,19 @@ impl AtOnce {
         self.finish.get(&task_id).unwrap_or(&NONE)
     }
 
+    /// What the task's agents ask the person, each request with a name of its own.
+    pub(super) fn asks(&self, task_id: i64) -> &[String] {
+        self.asks.get(&task_id).map_or(&[], Vec::as_slice)
+    }
+
+    /// The row of the task's pull request, or null.
+    pub(super) fn pull(&self, task_id: i64) -> &Value {
+        self.pulls.get(&task_id).unwrap_or(&NONE)
+    }
+
     /// How the task's pull request stands.
     pub(super) fn online(&self, task_id: i64) -> pull_stands::Stands {
-        pull_stands::stands(self.pulls.get(&task_id).unwrap_or(&NONE))
+        pull_stands::stands(self.pull(task_id))
     }
 
     /// Whether its pull request was merged there, and its work is not in the project here yet.
@@ -274,6 +299,10 @@ impl AtOnce {
 
     pub(super) fn is_chat(&self, task: &Value) -> bool {
         self.project_of(task)["kind"] == rows::CHATS
+    }
+
+    pub(super) fn is_paused(&self, task: &Value) -> bool {
+        self.project_of(task)["paused_ts"].as_i64().unwrap_or(0) > 0
     }
 
     fn project_of(&self, task: &Value) -> &Value {

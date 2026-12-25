@@ -120,6 +120,7 @@ mod kept;
 mod kept_places;
 mod key_sent;
 mod lapses;
+mod later;
 mod launchers;
 mod lead_choices;
 mod leads;
@@ -477,6 +478,12 @@ fn task_state(c: &Connection, task_id: i64, state: TaskState, note: &str) -> Res
     )?;
     // Nothing more starts on a closed task: it leaves the line of those that wait for room.
     if state.closed() {
+        // Nor is it put aside any more (`later.rs`).
+        db::exec(
+            c,
+            "UPDATE tasks SET later = '' WHERE id = ?1 AND later != ''",
+            params![task_id],
+        )?;
         db::exec(
             c,
             "DELETE FROM turn_line WHERE task_id = ?1",

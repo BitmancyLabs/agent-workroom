@@ -83,9 +83,10 @@ impl Engine {
             // next look, some seconds from now, tells the person of it, or leaves it to its maker
             // (`tell_what_is_theirs`). Until then what was written stays out of the bell and has no time, so it is not
             // taken for a notice the person had, and keeps the same from being news to the coordinator twice.
+            // So is one the person has put aside until later: only what is new on it is told (`later.rs`).
             let driven = || {
                 self.row("tasks", n.task_id)
-                    .is_ok_and(|t| maker_of(&t) != Maker::Person)
+                    .is_ok_and(|t| maker_of(&t) != Maker::Person || t["later"] != "")
             };
             if matches!(n.kind, "ready" | "failed" | "interrupted") && driven() {
                 if let Ok(id) = made {

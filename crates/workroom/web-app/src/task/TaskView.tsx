@@ -22,7 +22,8 @@ import { namesTask, readTask, withEvents } from "../lib/queries";
 import { later, reread } from "../lib/soon";
 import { mayBeCut } from "../lib/restart";
 import { restEnds, spentWords, timeSpent, useNow } from "../lib/time";
-import { moveOf } from "../lib/move";
+import { asItStands, isYours, moveOf } from "../lib/move";
+import { AsideLine, LaterMenu } from "./Later";
 import { CLOSE_TITLE, closeTask } from "./done";
 import { agentName, capital, checkWaits, choiceWaits, choiceWords, CLOSE_WORDS, combiner, combinesOf, commandWaits, isClosed, CUT_FINISH, cutWords, failWords, finishClash, finishLabel, finishLeft, finishPlace, finishTitle, finishWaits, finishWords, goesOnline, isResting, lineOf, restWhy, short, seconds, stageOf, turnCut, turnFailed } from "../lib/words";
 import { CheckPill } from "./pills";
@@ -186,7 +187,9 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const st = useAppState();
   const { go } = useNav();
   const here = useHere();
-  const { v, events, error, textBack, preparing, setPreparing } = useTask(id);
+  const { v: read, events, error, textBack, preparing, setPreparing } = useTask(id);
+  // Put aside until later, it stands here where it stands; a line of its own says that it is.
+  const v = useMemo(() => read && { ...read, task: asItStands(read.task) }, [read]);
   const [pending, setPending] = useState<Pending[]>([]);
   // One clock for the time worked, read again each second while the agent works: the working line and the details'
   // Runtime both count from it.
@@ -539,6 +542,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
         {place && !(heavy && place.state === "going") ? <FinishLine id={id} place={place} combines={combines} onFinish={ready ? () => void merge() : undefined} onDone={readAgain} /> : null}
         {heavy ? <PlaceInLine words={heavy.words} why={`${heavy.why}. It starts by itself.`} /> : null}
         <div id="t-note" className={`dim small${failed ? " bad" : ""}`}><Said text={line ? "" : note} /></div>
+        <AsideLine task={read.task} />
         {restart ? <div id="t-restart" className="dim small">{restart}</div> : null}
         <div id="t-check" className="dim small">{!check ? null : <>
           <CheckPill c={check} finished={task.state === "merged"} waits={checkWaits({ command_waits: heavy })} title={`${check.command} on ${short(check.head).slice(0, 7)}`} />{check.state === "running" ? "" : ` · ${seconds(check.duration_ms)}`}{check.why ? `: ${plainWhy(check.why).head}` : ""}</>}</div>
@@ -565,6 +569,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
         more={<>
           {button("check", "", "Run the check", v.no_sandbox ? "Run the project's check command on this task's work now, as you: the sandbox is off" : "Run the project's check command on this task's work now, in a sandbox of its own")}
           {button("update", "", words.update, several ? `Gives the task what is new in each project it changes. Where both changed the same part of a file, ${combiner(combines?.name)} brings the two together.` : kept ? `Gives the task your folder's newest files. Where you both changed the same part of a file, ${combiner(combines?.name)} brings the two together.` : running ? `When this turn ends, brings what changed in this project's local ${project.base_branch} branch since the task started into its work copy, before anything else goes to the agent. The turn is not stopped.` : `Brings what changed in this project's local ${project.base_branch} branch since the task started into its work copy (in git words: merges ${project.base_branch} into the task's branch), and checks if ${project.base_branch} is behind its remote. Where both changed the same lines, ${combiner(combines?.name)} is asked to resolve it.`)}
+          {isYours(task) ? <LaterMenu task={read.task} trigger={<button id="act-later" type="button" title="Put this aside: it leaves Needs you and comes back by itself. Its work goes on." />} /> : null}
           {button("archive", "", archived ? "Unarchive" : "Archive", archived ? "Put this task back in its project's list in the side column" : "Take this task out of its project's list and out of Needs you. Nothing else changes: its work, branch and conversation stay, and a message to it brings it back.")}
           {button("unkeep", "", "Undo keeping", "Take this task's work back out of your folder")}
           {button("discard", "danger", "Discard", "Give this task up: its work copy is removed; its work stays in the project, on its branch.")}

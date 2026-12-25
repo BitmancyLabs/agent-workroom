@@ -16,7 +16,7 @@ import { taskIn, titleIn } from "./attempts";
 import { isChatProject, placeName } from "./chats";
 import { chooseOrg, setOrg, useOrg, useOrgs, type Org, type Orgs, type Workspace } from "./org";
 import { queryClient } from "./query";
-import { yoursOf } from "./move";
+import { sharesNow, yoursOf } from "./move";
 import { BY_WORKSPACE, dropBeside, getRoute, go, place, replace, useNav, useRoute, type Beside, type Route, type View } from "./route";
 import { roomsNow, useRooms, type RoomRow } from "./rooms";
 import { isClosed, isHeld } from "./words";
@@ -92,7 +92,7 @@ export const projectsIn = (st: any, org: string): any[] => {
 };
 
 // What waits on the person, of a state or of one organization's part of it. Which tasks do is the server's word.
-const waitsIn = (st: any): any[] => [...yoursOf(st), ...(st.held_messages ?? []), ...(st.proposals ?? []), ...(st.shares ?? []), ...(st.suggestions ?? [])];
+const waitsIn = (st: any): any[] => [...yoursOf(st), ...(st.held_messages ?? []), ...(st.proposals ?? []), ...sharesNow(st), ...(st.suggestions ?? [])];
 /** How many cards Needs you has. */
 export const needsCount = (here: Here | null): number => (here ? waitsIn(here.st).length : 0);
 

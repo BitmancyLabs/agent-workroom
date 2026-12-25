@@ -26,7 +26,7 @@
 //!   could be finished beside the first. Where the present database cannot be read, the copy's own stands.
 //!
 //! And nothing goes on by itself from a state that is over: what ran or waited then is stopped, and every project is
-//! paused until the person resumes it.
+//! paused until the person resumes it. What was put aside until later is not any more, so no copy hides a task.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -382,6 +382,14 @@ const MAY: &[May] = &[
         now: "max(n.side_of, {c})",
         only_same: None,
         unknown: None,
+    },
+    // What was put aside then has waited since: no copy hides a task from the person.
+    May {
+        table: "tasks",
+        column: "later",
+        now: "''",
+        only_same: None,
+        unknown: Some("''"),
     },
     May {
         table: "projects",

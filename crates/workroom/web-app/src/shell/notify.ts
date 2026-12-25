@@ -3,7 +3,7 @@ import { ELSEWHERE, type Here } from "../lib/here";
 import { go } from "../lib/route";
 import { anyWorks, canChoose, couldNotStart, isOpenAttempt, taskIn, titleIn, tryWords } from "../lib/attempts";
 import { READY_STATE, cutWords, failWords, finishLeft } from "../lib/words";
-import { hasAnswer, isYours, moveOf, moveWords, needsEverywhere } from "../lib/move";
+import { hasAnswer, isAside, isYours, moveOf, moveWords, needsEverywhere } from "../lib/move";
 import { toast } from "../lib/toast";
 
 // The tab's title counts what waits on the person, so a page in another tab still says so. With notifications on, each
@@ -14,10 +14,10 @@ import { toast } from "../lib/toast";
 // notification says only that it is there: no title and no words of it.
 const TITLE = "Workroom";
 const NOTIFY_KEY = "workroom.notify";
-const seen: { asks: Set<number> | null; ready: Map<number, boolean> | null } = { asks: null, ready: null };
+const seen: { asks: Set<number> | null; ready: Map<number, boolean> | null; back: Set<number> } = { asks: null, ready: null, back: new Set() };
 // At rest and the person's to look at. One they put away counts as seen, so bringing it back is not news; a quick chat
-// that answered waits on nothing, and is still told.
-const readyFor = (t: any) => t.state === READY_STATE && (!!t.chat || t.archived_ts > 0 || isYours(t)); // eslint-disable-line @typescript-eslint/no-explicit-any
+// that answered waits on nothing, and is still told. One put aside was seen too; that it is back at its time is told.
+const readyFor = (t: any) => t.state === READY_STATE && (!!t.chat || t.archived_ts > 0 || isAside(t) || isYours(t)); // eslint-disable-line @typescript-eslint/no-explicit-any
 
 // The tab's icon: the logo, with an amber dot while something waits on the person, a green one while agents work. The
 // icon is a picture, which cannot read the page's colours, so they are read from the theme's roles when it is drawn.
@@ -68,6 +68,7 @@ export function useNoticeWaiting(st: any, here: Here | null, openId: number | nu
       ...(st.attempts ?? []).filter(isOpenAttempt).map((t: any) => [t.id, (readyFor(t) && moveOf(t).why !== "choose") || couldNotStart(t)]), // eslint-disable-line @typescript-eslint/no-explicit-any
       ...works.map((t: any) => [-t.try.id, canChoose(t) && isYours(t)]), // eslint-disable-line @typescript-eslint/no-explicit-any
     ] as [number, boolean][]);
+    const back = new Set<number>(own.filter((t: any) => isYours(t) && moveOf(t).put_aside).map((t: any) => t.id)); // eslint-disable-line @typescript-eslint/no-explicit-any
     const away = (id: number) => !!here && !here.holdsTask(id);
     const there = "Open it to go to that organization.";
     if (seen.asks && seen.ready) {
@@ -98,8 +99,13 @@ export function useNoticeWaiting(st: any, here: Here | null, openId: number | nu
           else notify(`${t?.title ?? "A task"} is ready for you`, "Open it to see what the agent did.", id, `ready-${id}`, openId);
         }
       }
+      for (const id of back) {
+        if (seen.back.has(id)) continue;
+        if (away(id)) notify(`Work in ${ELSEWHERE} is back`, there, id, `back-${id}`, openId);
+        else notify(`${titleIn(st, id)} is back`, "You had put it aside until now.", id, `back-${id}`, openId);
+      }
       if (waiting.some((w) => !seen.asks!.has(w.permission_id))) offerNotify();
     }
-    seen.asks = asks; seen.ready = ready;
+    seen.asks = asks; seen.ready = ready; seen.back = back;
   }, [st]); // eslint-disable-line react-hooks/exhaustive-deps
 }

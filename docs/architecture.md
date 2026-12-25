@@ -1974,6 +1974,10 @@ every session has that server, for `read_web_page` ([below](#web-search-and-web-
   work copy, and refuses when any differs; the record names the coordinator, and a message opens the task again. It
   refuses too once the person has written to the task or was given it, and while a message waits for the task.
   `flow_whose_move.py` and `engine/finish_line_tests.rs` hold that it cannot close a task of the person's.
+- **What is put aside is decided in one place.** `tasks.later` keeps until when and what the task waited for then
+  (`engine/later.rs`); `engine/whose_move.rs` asks it before it says that a task is the person's move, so the page, the
+  counts, the bell and `workroom task` agree without a rule of their own. The look at moves that runs each second brings
+  a task back; there is no timer for it.
 - **Who drives a task is a word, not a key.** `workroom task --as NAME` says who has the next move, so that Needs you
   can leave out what waits for a script (`engine/whose_move.rs`). It gives no right that the command does not have
   without it, and hides nothing that stops work: a permission request, a question or a workflow's ask is always the

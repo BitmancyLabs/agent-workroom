@@ -170,6 +170,7 @@ impl Seen<'_> {
                 "to_task",
                 "from_task",
                 "project_id",
+                "put_aside",
             ];
             self.rows(
                 state,

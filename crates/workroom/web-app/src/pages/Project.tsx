@@ -26,7 +26,8 @@ import { useLiveReread } from "../lib/soon";
 import { startMade } from "../lib/startTask";
 import { ago } from "../lib/time";
 import { checkWhen, finishButton, finishPlace, isClosed, isResting, notStarted, restWhy, restWords, STATE_WORDS, stageOf, type TaskState } from "../lib/words";
-import { isYours } from "../lib/move";
+import { isAside, isYours } from "../lib/move";
+import { asideWords } from "../lib/putAside";
 import { MoveLine } from "../task/MoveLine";
 import { newTask } from "../lib/newTask";
 import { taskBody } from "../views/NewTask";
@@ -59,6 +60,7 @@ export const GROUPS: { id: string; words: string; tone: Tone; icon: typeof Inbox
   { id: "finish", words: "Ready to finish", tone: "green", icon: CircleCheck, stages: ["finish"], about: "Done in its workflow: Finish adds its work to the base branch" },
   { id: "answer", words: "Answers to read", tone: "primary", icon: MessageSquareText, stages: ["answer"], about: "It changed no file: its answer is ready to read, and it can be closed" },
   { id: "maker", words: "Waiting for someone else", tone: "muted", icon: Hourglass, stages: ["maker"], about: "Whoever started it (a script, a coordinator, another task) looks at it next" },
+  { id: "aside", words: "Put aside", tone: "muted", icon: Clock, stages: ["aside"], about: "You put it aside until later: it comes back by itself" },
   { id: "finishing", words: "In line to finish", tone: "green", icon: CircleCheck, stages: ["finishing"], about: "Finished by you: its work goes into the project by itself when its turn comes" },
   { id: "online", words: "Waiting online", tone: "green", icon: CircleCheck, stages: ["online"], about: "Finished by you and sent as a pull request: once it is merged there, it goes into the project by itself" },
   { id: "working", words: "Working", tone: "primary", icon: Loader2, stages: ["running", "busy", "checking", "command"], about: "Its agent is taking a turn, or its workflow waits for the project's check or for its command's place" },
@@ -90,7 +92,7 @@ function TaskRow({ t }: { t: Task }) {
         <span className={cn("size-2 flex-none rounded-full", g.id === "you" ? "bg-wb-s-amber" : g.id === "finish" ? "bg-wb-s-green" : g.id === "answer" ? "bg-wb-s-blue" : g.id === "working" ? "bg-wb-bright wb-live" : "bg-wb-dim")} aria-hidden />
         <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{t.title}</span>
           <MoveLine task={t} /></span>
-        {t.pending > 0 ? <Pill tone="amber">asks you</Pill> : stageOf(t) === "failed" ? <Pill tone="red">turn failed</Pill>
+        {isAside(t) ? <span className="flex-none text-xs text-muted-foreground">{asideWords(t)}</span> : t.pending > 0 ? <Pill tone="amber">asks you</Pill> : stageOf(t) === "failed" ? <Pill tone="red">turn failed</Pill>
           : t.line ? <span className="min-w-0 max-w-[50%] truncate text-xs text-muted-foreground" title={[t.line.words, t.line.why].filter(Boolean).join(" · ")}>{t.line.words}</span>
           : isClosed(t) ? <span className="flex-none text-xs text-muted-foreground">{STATE_WORDS[t.state as TaskState][0]}</span>
           : isResting(t) ? <span className="flex-none text-xs text-muted-foreground" title={restWhy(t)}>{restWords(t)}</span>
