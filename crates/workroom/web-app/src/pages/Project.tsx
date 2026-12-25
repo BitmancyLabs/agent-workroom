@@ -15,7 +15,7 @@ import { EmptyState } from "@/components/workbench/empty-state";
 import { logAction } from "@/components/workbench/log";
 import { Pill, type Tone } from "@/components/app/pill";
 import { cn } from "@/lib/utils";
-import { act, api } from "../lib/api";
+import { act, api, takenOut } from "../lib/api";
 import { isArchived } from "../lib/archive";
 import { loadState, useAppState } from "../lib/appState";
 import { isChatProject } from "../lib/chats";
@@ -157,13 +157,13 @@ function SayBox({ p, st, lead }: { p: any; st: any; lead: Task | null }) {
     try {
       if (toLead) {
         logAction("project.tell", { id: p.id });
-        if (!(await act(() => api("POST", `/api/tasks/${lead.id}/prompt`, { text: t }), null))) return;
+        if (!(await act(() => api("POST", `/api/tasks/${lead.id}/prompt`, { text: t }), null))) return setText(takenOut());
         setText("");
         go(`task-${lead.id}`);
       } else {
         logAction("project.start", { id: p.id });
         const made: any = await act(() => api("POST", "/api/tasks", taskBody(st, String(p.id), { prompt: t, kind: "", model: "", mode: "" })), null);
-        if (!made) return;
+        if (!made) return setText(takenOut());
         setText("");
         await startMade(made.id);
         await loadState().catch(() => {});

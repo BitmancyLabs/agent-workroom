@@ -57,7 +57,9 @@ impl Engine {
     pub fn create_try(&self, project_id: i64, body: &Value) -> R<Value> {
         const SHARED: [&str; 5] = ["title", "prompt", "mode", "goal", "attachments"];
         const OWN: [&str; 4] = ["agent", "kind", "model", "effort"];
-        only_keys(body, &[&SHARED[..], &["attempts"]].concat(), "the request")?;
+        // `key_anyway` is for the notice of a key, which every request passes first (`api/key_notice.rs`).
+        let known = [&SHARED[..], &["attempts", "key_anyway"]].concat();
+        only_keys(body, &known, "the request")?;
         let asked = body["attempts"]
             .as_array()
             .filter(|a| (FEWEST..=MOST).contains(&a.len()))

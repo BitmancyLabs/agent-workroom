@@ -10,6 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ErrorState, LoadingRows } from "@/components/workbench/load-state";
 import { agentsPath } from "../lib/queries";
 import { noteAct, notePath, notesPath, SKILL_ABOUT, SKILL_TEXT, skillParts, skillSays, useAgentNotes, type AgentNote, type Learned, type NoteChange } from "../lib/agentNotes";
+import { takenOut } from "../lib/keyNotice";
 import { useOpenTask } from "../lib/openTask";
 import { dateTime } from "../lib/time";
 
@@ -25,7 +26,7 @@ function Writing({ label, first, most, save, onDone }: { label: string; first: s
     setBusy(true);
     const ok = await save(text);
     setBusy(false);
-    if (ok) onDone();
+    if (ok) onDone(); else setText(takenOut());
   };
   return (
     <div className="note-writing flex min-w-0 flex-col gap-2">
@@ -73,7 +74,7 @@ function WritingSkill({ named, first, save, onDone }: { named?: string; first: s
     setBusy(true);
     const ok = await save(name, says);
     setBusy(false);
-    if (ok) onDone();
+    if (ok) onDone(); else setSays(takenOut());
   };
   return (
     <div className="note-writing flex min-w-0 flex-col gap-2">

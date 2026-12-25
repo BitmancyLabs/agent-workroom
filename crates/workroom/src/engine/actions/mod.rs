@@ -380,7 +380,7 @@ impl AgentSwitch {
         } else {
             switch_told(title, prompt, message, self.earlier)
         };
-        self.recorded["told"] = json!(clip(&self.told, 6000));
+        self.recorded["told"] = json!(clip_clean(&self.told, 6000));
     }
 
     /// The agent has the conversation again in which it wrote the item's work, with the account `runs`.

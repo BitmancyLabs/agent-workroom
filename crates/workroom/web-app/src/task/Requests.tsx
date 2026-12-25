@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Pill, type Tone } from "@/components/app/pill";
 import { Field, FormDialog, Segmented, TextInput } from "@/components/app/form";
-import { act, api } from "../lib/api";
+import { act, api, takenOut } from "../lib/api";
 import { Choose, type Option } from "../lib/Choose";
 import { projectsIn, taskTitle, useHere, type Here } from "../lib/here";
 import { useAllGoals } from "../lib/goals";
@@ -109,7 +109,7 @@ function AskDialog({ task, st, open, onClose }: { task: any; st: any; open: bool
       goal: d.goal, project_id: Number(project), title: d.title.trim(), prompt: d.prompt.trim(), wait: d.wait === "wait",
     }), `Asked ${name}.`);
     setBusy(false);
-    if (r) { again(task.id); close(); }
+    if (r) { again(task.id); close(); } else { const out = takenOut(); setD({ ...d, title: out(d.title), prompt: out(d.prompt) }); }
   };
   return (
     <FormDialog id="request-form" submitId="request-save" open={open} onOpenChange={(o) => { if (!o) close(); }} busy={busy} busyText="Asking…"

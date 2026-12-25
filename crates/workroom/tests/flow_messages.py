@@ -17,9 +17,9 @@ def bench(base, others, name):
         h.wait(tid, idle)
         return tid
 
-    def turn(tid, prompt):
+    def turn(tid, prompt, **more):
         before = len(h.task(tid)["turns"]) if "turns" in h.task(tid) else None
-        h.ok("POST", f"/api/tasks/{tid}/prompt", {"text": prompt})
+        h.ok("POST", f"/api/tasks/{tid}/prompt", {"text": prompt, **more})
         return h.wait(tid, lambda v: idle(v) and (before is None or len(v["turns"]) > before))
 
     def said_json(view, prefix="workroom said: "):
@@ -352,8 +352,9 @@ def message_reach(base, others):
     # A word that is not one of its own is refused, from the page and from `workroom config set`, as the other
     # settings with words to choose are: nothing is written, and agents reach as before.
     # A token in a message goes no further: not to the database, the record or the agent it is for.
+    # (The person sends it to the first agent all the same: Workroom asks before a key is sent.)
     fake = "sk-ant-api03-" + "Ab1_Cd2-Ef" * 4
-    turn(sec, f'wr send_message {{"to": {qa}, "text": "the key is {fake}"}}')
+    turn(sec, f'wr send_message {{"to": {qa}, "text": "the key is {fake}"}}', key_anyway=True)
     kept = json.dumps(h.ok("GET", f"/api/tasks/{qa}/messages")) + json.dumps(h.entries())
     check(fake not in kept and "the key is [a sign-in token was here and was removed]" in kept,
           "a token in an agent's message is taken out before it is kept, recorded or given", kept[-300:])

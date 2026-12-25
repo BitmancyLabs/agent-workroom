@@ -12,7 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Picker } from "@/components/workbench/picker";
 import { cn } from "@/lib/utils";
 import { Said } from "@/components/app/said";
-import { act, api } from "../lib/api";
+import { act, api, takenOut } from "../lib/api";
 import { checkWaits, commandWaits, isClosed, type CommandWaits } from "../lib/words";
 import { awaited, CATEGORY_DOT, commandAwaited, workflowPlace } from "../lib/workflows";
 
@@ -55,7 +55,7 @@ export function Choices({ id, ids, offered, name, strong, busy, onChosen, classN
     setSending(true);
     const r = await act(() => api("POST", `/api/tasks/${id}/outcome`, { word: choosing.word, message: reason.trim() || undefined }), `${choosing.word}: on to ${name(choosing.to)}.`)
       .finally(() => setSending(false));
-    if (r) { setChoosing(null); setReason(""); onChosen?.(); }
+    if (r) { setChoosing(null); setReason(""); onChosen?.(); } else setReason(takenOut());
   };
   return (
     <>

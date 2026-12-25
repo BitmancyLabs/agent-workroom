@@ -14,8 +14,17 @@ export function readDraft(task: number): Draft {
   return { text, files: files.get(task) ?? [] };
 }
 
-export function keepWords(task: number, text: string) {
-  words.set(task, text);
+export function keepWords(task: number, text: string) { words.set(task, text); store(task); }
+
+// Messages on their way: the box is empty already, and a load of the page before they went brings them back into it (the
+// notice of a key may stand there for minutes). What is written in the box meanwhile comes before them.
+const going = new Map<number, string[]>();
+export function onItsWay(task: number, text: string) {
+  going.set(task, [...going.get(task) ?? [], text]); store(task);
+  return () => { const all = [...going.get(task) ?? []], at = all.indexOf(text); if (at >= 0) all.splice(at, 1); going.set(task, all); store(task); };
+}
+function store(task: number) {
+  const text = words.get(task) || (going.get(task) ?? []).join("\n");
   try { if (text) sessionStorage.setItem(KEY + task, text); else sessionStorage.removeItem(KEY + task); } catch { /* kept above */ }
 }
 
@@ -51,6 +60,6 @@ export function addBelow(task: number, more: string) {
 // sign-in form (lib/signin.ts), and its words with it.
 addEventListener("storage", (e) => { if (e.key === "workroom.signed-in" && e.newValue === null) forgetDrafts([...open.keys()]); });
 export function forgetDrafts(but: number[] = []) {
-  for (const kept of [words, files]) for (const task of [...kept.keys()]) if (!but.includes(task)) kept.delete(task);
+  for (const kept of [words, files, going]) for (const task of [...kept.keys()]) if (!but.includes(task)) kept.delete(task);
   try { for (const k of Object.keys(sessionStorage)) if (k.startsWith(KEY) && !but.includes(Number(k.slice(KEY.length)))) sessionStorage.removeItem(k); } catch { /* nothing kept */ }
 }

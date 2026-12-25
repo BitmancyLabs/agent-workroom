@@ -327,8 +327,9 @@ pub fn told(notes: &[Listed]) -> String {
     lines.join("\n")
 }
 
-/// A file's name from the first words of a note.
+/// A file's name from the first words of a note. The record names the file, so a key among them is no part of its name.
 pub fn name_of(text: &str) -> String {
+    let text = agent::keys::redact(text);
     let start: Vec<&str> = text.split_whitespace().take(6).collect();
     let start = start.join(" ");
     if start.chars().any(|c| c.is_ascii_alphanumeric()) {
@@ -346,6 +347,15 @@ mod tests {
         let notes = folder(dir, "writer");
         std::fs::create_dir_all(&notes).unwrap();
         std::fs::write(notes.join(name), text).unwrap();
+    }
+
+    #[test]
+    fn a_notes_name_has_no_piece_of_a_key_among_its_words() {
+        assert_eq!(name_of("Make data/ first."), "make-data-first");
+        // Put together here so that no scan of this repository stops on one.
+        let key = format!("{}{}", "npm_", "q7Zk2Xw9Lm4Rt8Vb3Np6".repeat(2));
+        let name = name_of(&format!("Use {key} here"));
+        assert!(name.starts_with("use-") && !name.contains("q7zk"), "{name}");
     }
 
     #[test]

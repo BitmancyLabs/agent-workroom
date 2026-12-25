@@ -692,7 +692,7 @@ impl Engine {
             ctx.task_id,
             &ctx.by,
             "prompt.send",
-            json!({"session": ctx.sid, "turn": ctx.turn_id, "role": ctx.role, "resumes": ctx.resume, "text": clip(&ctx.prompt, 2000), "head": ctx.head,
+            json!({"session": ctx.sid, "turn": ctx.turn_id, "role": ctx.role, "resumes": ctx.resume, "text": clip_clean(&ctx.prompt, 2000), "head": ctx.head,
                 "attachments": attached, "mentions": ctx.extra.mentions, "model": ctx.model, "effort": ctx.effort, "mode": ctx.mode,
                 "after_limit": ctx.extra.after_limit.is_some(), "after_restart": ctx.extra.after_restart.is_some() && ctx.extra.server_cuts == 0,
                 "server_cuts": ctx.extra.server_cuts}),

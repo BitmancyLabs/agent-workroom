@@ -19,7 +19,7 @@ import { logAction } from "@/components/workbench/log";
 import { useNarrowPlace } from "@/hooks/use-narrow";
 import { cn } from "@/lib/utils";
 import { Field, FormDialog, Refusal, TextInput } from "@/components/app/form";
-import { act, api } from "../lib/api";
+import { act, api, takenOut } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { CHAT_WORDS } from "../lib/chats";
 import { Choose } from "../lib/Choose";
@@ -364,7 +364,7 @@ function Say({ id, agents, phone }: { id: number; agents: Member[]; phone: boole
     logAction("team.say", { room: id, chars: t.length, files: held.files.length });
     const r = await act(() => api("POST", `/api/rooms/${id}/say`, { text: t, ...(held.files.length ? { attachments: held.wire() } : {}) }));
     setBusy(false);
-    if (r) { setText(""); held.clear(); void queryClient.invalidateQueries({ queryKey: ["room", id] }); }
+    if (r) { setText(""); held.clear(); void queryClient.invalidateQueries({ queryKey: ["room", id] }); } else { setText(takenOut()); held.mend(takenOut()); }
   };
   const mention = (handle: string) => {
     const at = `@${handle} `;

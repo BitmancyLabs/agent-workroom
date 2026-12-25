@@ -2198,6 +2198,36 @@ is told the task's text in a new conversation). At most six go with one message.
 The conversation and the record show each attachment's name, kind and size (and where a saved one is), never its
 contents.
 
+### A key in a message
+
+Before a new task, a quick chat, a message (also one that waits and is changed), a side question, an answer to an agent, a
+note with a move, a request to a goal, the sentences of a quick check in your own words, an agent's note or skill that you write or
+approve, or the reason of a hand-over are sent, Workroom looks for a key in them and in the text files attached. When it finds one, nothing is sent and the page says: "This looks like a key. If you send
+it, the agent and the model it works with read it, and it stays in this conversation."
+
+- **Take it out** leaves the rest in the box, for you to read over and send. In an attached file, only what goes with the
+  message changes, not your file. A button that sends words of its own, such as what the step after Finish printed,
+  stays, and sends them without the key when you press it again.
+- **Send it anyway** sends it as it is. The record then says that you chose it, and the beginning the key goes by
+  (`npm_`), never the key.
+- Escape leaves everything as it was, not sent. When the page loads again while the notice is up, a message is back in its
+  task's box, not sent.
+- For an agent program's own sign-in the notice links to Accounts, where programs are signed in.
+
+It goes by the known beginnings of keys (`crates/agent/src/keys.rs`): the sign-ins of Claude Code, Google and GitHub, the
+keys of OpenAI, GitHub, GitLab, Slack, Google, AWS, npm, Hugging Face and Stripe (`sk_live_`, `rk_live_`, `sk_test_` and
+`rk_test_`), signed texts (JWT), and private keys as PEM blocks. Not by length: a commit number, a checksum or a long file
+name brings no notice, nor does an ordinary name with such a beginning (`npm_package_name=myApp2go`,
+`hf_Qwen3-Coder-30B-A3B-Instruct`): behind most beginnings a key holds an unbroken run of 20 letters and digits or more.
+So a password, or a key with no known beginning, is not noticed. A certificate and a public key are no secret and bring
+none.
+
+"Try again", and "Ask again" on a side question, send the last message once more without asking again: the agent and the
+conversation have it already.
+
+A key you sent all the same is in the conversation and with the model. The task's title, which names its branch and its
+commits, has it blanked. [`workroom task`](task-command.md) says the same on the terminal.
+
 ## Messages written while the agent works
 
 They wait above the box, in an order the person can change, and can be changed in place, sent now or taken back.

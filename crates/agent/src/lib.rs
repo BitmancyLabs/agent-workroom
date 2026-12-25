@@ -5,6 +5,7 @@ pub mod accounts;
 pub mod entry;
 pub mod guards;
 pub mod hermes;
+pub mod keys;
 pub mod kinds;
 pub mod mcp;
 pub mod pi;

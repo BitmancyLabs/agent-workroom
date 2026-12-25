@@ -83,17 +83,31 @@ try {
     "Run it again runs the fixed command on the same merge, says so, and is offered no more", await b.text("#stream"));
 
   // Send it to the agent: what the step said goes to the agent as the person's message, which opens the task again.
-  await post(`/api/projects/${pid}/after-finish`, { command: "echo the tests failed: test_ship >&2; exit 2" });
+  // The key is put together here, so that no scan stops on it.
+  const KEY = "npm" + "_" + "q7Zk2Xw9Lm4Rt8Vb3Np6".repeat(2), UP = "#key-notice[open]", SEND = "#stream .after-again .after-send";
+  await post(`/api/projects/${pid}/after-finish`, { command: `echo refused for ${KEY}: too old >&2; echo the tests failed: test_ship >&2; exit 2` });
   const id3 = (await post("/api/tasks", { project_id: pid, title: "Ship a third", prompt: "writenow third.txt yes" })).id;
   await post(`/api/tasks/${id3}/start`);
   await waitFor(async () => (await get(`/api/tasks/${id3}`)).task.state === "idle", "the third task's turn to end");
   await post(`/api/tasks/${id3}/merge`, { head: (await get(`/api/tasks/${id3}/diff`)).head });
   await b.goto(`${w.url}#task-${id3}`);
   await b.wait(`#t-key[data-id="${id3}"]`, 20000);
-  await b.wait("#stream .after-again .after-send", 20000);
-  await b.click("#stream .after-again .after-send");
-  await waitFor(async () => (await get(`/api/tasks/${id3}`)).events.some((e) => e.kind === "prompt" && e.data.by === "person"), "the failure sent to the agent", 20000);
-  const sentText = (await get(`/api/tasks/${id3}`)).events.filter((e) => e.kind === "prompt" && e.data.by === "person").at(-1).data.text;
+  await b.wait(SEND, 20000);
+  // What it printed holds a key, and nobody has a box to take it out in: the button stays until the message was sent, and
+  // sends it without the key at the next press.
+  const sent = async () => (await get(`/api/tasks/${id3}`)).events.filter((e) => e.kind === "prompt" && e.data.by === "person").map((e) => e.data.text);
+  const had = (await sent()).length;
+  const stays = () => b.until(`!!document.querySelector("${SEND}:not(:disabled)") && !/you sent it to fix/.test(document.querySelector("#stream .after-again").textContent)`, "the button to stay", 5000).then(() => true, () => false);
+  await b.click(SEND); await b.wait(UP, 10000);
+  await b.key("Escape"); await b.gone(UP, 5000);
+  ok(await stays() && (await sent()).length === had, "a key in what the step printed is noticed; not sent, the button stays and nothing says that the agent has it", await b.text("#stream .after-again"));
+  await b.click(SEND); await b.wait(UP, 10000);
+  await b.click(`${UP} button[value=out]`); await b.gone(UP, 5000);
+  ok(await stays() && (await sent()).length === had, "so it does when the key was taken out", await b.text("#stream .after-again"));
+  await b.click(SEND);
+  await waitFor(async () => (await sent()).length === had + 1, "the failure sent to the agent", 20000);
+  const sentText = (await sent()).at(-1);
+  ok(!sentText.includes(KEY) && /refused for : too old/.test(sentText), "the next press sends the rest, without the key and without asking again", sentText.slice(0, 400));
   await b.until("/The agent has it: you sent it to fix/.test(document.querySelector('#stream .after-again')?.textContent ?? '')", "the block to say the agent has it", 10000);
   ok(/^The project's step after Finish failed\. Finish merged the work here/.test(sentText) && /the tests failed: test_ship/.test(sentText)
     && !(await b.evaluate("!!document.querySelector('#stream .after-again .after-send')")),

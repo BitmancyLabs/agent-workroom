@@ -703,7 +703,7 @@ impl Engine {
                 "person",
                 "prompt.queue",
                 &subject(w.task_id),
-                json!({"queued": queued, "text": clip(w.prompt, 2000), "attachments": w.extra.shown()}),
+                json!({"queued": queued, "text": clip_clean(w.prompt, 2000), "attachments": w.extra.shown()}),
             );
         }
         if message {

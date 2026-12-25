@@ -12,6 +12,8 @@ export type Ended = { password: boolean; why: string };
 
 /** The cover's element. */
 export const COVER = "signed-out";
+/** The notice of a key in a message (shell/KeyNotice.tsx), which lies over the page as the cover does. */
+export const KEY_NOTICE = "key-notice";
 const SIGNED_IN = "workroom.signed-in";
 
 let ended: Ended | null = null;
@@ -104,16 +106,16 @@ export async function changePassword(typedNow: string, typedNew: string): Promis
   return { ok: false, error: d.error || `failed (${r.status})`, field };
 }
 
-// What is pressed on the cover is not the page's: a dialog open under it would take a press outside it, Escape or the
-// focus leaving it as a reason to close, and lose what was typed. Heard first, as this runs before the page is drawn;
-// the browser's own part (typing, the form's submit) goes on.
+// What is pressed on the cover (or on the notice of a key) is not the page's: a dialog open under it would take a press
+// outside it, Escape or the focus leaving it as a reason to close, and lose what was typed. Heard first, as this runs
+// before the page is drawn; the browser's own part (typing, the form's submit) goes on.
 if (typeof window !== "undefined") {
-  const over = (t: EventTarget | null) => t instanceof Element && !!t.closest(`#${COVER}`);
+  const over = (t: EventTarget | null) => t instanceof Element && !!t.closest(`#${COVER}, #${KEY_NOTICE}`);
   for (const kind of ["keydown", "keyup", "pointerdown", "pointerup", "mousedown", "mouseup", "click", "touchstart", "touchend", "focusin", "focusout"]) {
     window.addEventListener(kind, (e) => {
-      if (!ended || !(over(e.target) || over((e as FocusEvent).relatedTarget ?? null))) return;
+      if (!(over(e.target) || over((e as FocusEvent).relatedTarget ?? null))) return;
       e.stopImmediatePropagation();
-      if (kind === "keydown" && (e as KeyboardEvent).key === "Escape") e.preventDefault();
+      if (ended && kind === "keydown" && (e as KeyboardEvent).key === "Escape") e.preventDefault();
     }, { capture: true, passive: false });
   }
 }

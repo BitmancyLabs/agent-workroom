@@ -61,7 +61,7 @@ impl Engine {
             "person",
             "task.comment",
             &subject(task_id),
-            json!({"step": task["step"], "text": clip(text, 2000), "attachments": extra.shown()}),
+            json!({"step": task["step"], "text": clip_clean(text, 2000), "attachments": extra.shown()}),
         )
         .map_err(|e| no(500, e))?;
         self.emit(

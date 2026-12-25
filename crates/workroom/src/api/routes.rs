@@ -62,7 +62,7 @@ pub(super) fn body_of(req: &Request) -> R<Value> {
 
 /// Carries a request out. `gone` says whether the one who sent it has ended the connection, for the request that may
 /// take minutes and is of no use then.
-pub(super) fn route(engine: &Arc<Engine>, req: &Request, gone: &dyn Fn() -> bool) -> R<Value> {
+pub(super) fn carry_out(engine: &Arc<Engine>, req: &Request, gone: &dyn Fn() -> bool) -> R<Value> {
     let body = body_of(req)?;
     let parts: Vec<&str> = req.path.trim_matches('/').split('/').collect();
     let driver = driver_of(req)?;

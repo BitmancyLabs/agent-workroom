@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "00:10",
+  "kind": "improved",
+  "title": "A key in a message is noticed before it is sent",
+  "body": "When a task, a message or an answer you write holds what looks like a key, nothing is sent yet. Workroom says who would read it, and you choose: take it out and keep the rest, or send it anyway.",
+  "open": "",
+  "moved": []
+}

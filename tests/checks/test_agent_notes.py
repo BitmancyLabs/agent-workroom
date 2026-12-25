@@ -81,6 +81,8 @@ NAMES_A_TABLE = {
     "api/place.rs",
     "api/apart.rs",
     "engine/placing.rs",
+    "api/key_notice.rs",
+    "engine/key_sent.rs",
     "engine/whose_move.rs",  # counts the state's list among what waits for the person, and asks the table nothing
 }
 
