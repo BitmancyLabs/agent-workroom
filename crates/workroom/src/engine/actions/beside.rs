@@ -186,6 +186,18 @@ impl Engine {
             ),
             json!({"word": word}),
         );
+        // A person who chose this step meant "look again": they are told why nothing was looked at, and what helps. Not
+        // where the workflow led here since, nor where the check passed.
+        if chain.cause.principal == "person" && chain.moves == 0 && word != COMMAND_OK {
+            let said = if word == COMMAND_FAILED {
+                "failed"
+            } else {
+                "gave no result"
+            };
+            let text = format!("The project's check {said} on this version before, so this step's agent was not started. If that was not the work's doing, run the check again (Run the check), then choose this again.");
+            // `warn`: a line of its own in the conversation, not folded away with the notes around it.
+            self.emit(at.task_id, 0, "note", json!({"text": text, "warn": true}));
+        }
         true
     }
 

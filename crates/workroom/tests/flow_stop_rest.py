@@ -23,7 +23,7 @@ def stop_rest(base, others):
             h.ok("POST", f"/api/projects/{p}/check-command", {"command": command, "when": "asked"})
             return p
 
-        def flow(id, reads, words="[failed, changes]", changes="build"):
+        def flow(id, reads, words="[failed, changes]", changes="build", **more):
             (root / "prompts" / f"{id}.md").write_text(reads)
             h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml(id, "todo",
                 step_yaml("todo", "To do", "backlog"),
@@ -31,7 +31,7 @@ def stop_rest(base, others):
                           on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "review"}),
                 step_yaml("review", "In review", "active", agent="reviewer", prompt=f"prompts/{id}.md", access="read", beside="[run_check]", stop_rest_on=words,
                           on={"enter": ["start_agent"], "turn_end": ["use_outcome"]},
-                          outcomes={"approve": "ready", "changes": changes, "failed": "build"}),
+                          outcomes={"approve": "ready", "changes": changes, "failed": "build", **more}),
                 step_yaml("proof", "Checked again", "active", on={"enter": ["run_check"]}, outcomes={"ok": "ready", "failed": "decide"}),
                 step_yaml("ready", "Ready", "waiting", on={"enter": ["wait_for_person"]}, outcomes={"done": "finished"}),
                 step_yaml("decide", "Needs a decision", "waiting", on={"enter": ["wait_for_person"]}, outcomes={"again": "review"}),
@@ -40,6 +40,7 @@ def stop_rest(base, others):
         flow("changes", "md The end is weak.\noutcome changes\n")
         flow("proof", "md Look at the end.\noutcome changes\n", changes="proof")
         flow("quick", "md Read.\noutcome approve\n")
+        flow("unsure", "sleep 40\nmd I read it all.\noutcome approve\n", words="[not-run]", **{"not-run": "decide"})
 
         def start(p, title, workflow, prompt="writenow page.txt draft"):
             task = h.new_task(p, prompt, title=title, workflow=workflow)
@@ -71,6 +72,26 @@ def stop_rest(base, others):
         # The second round changed nothing, so the check of that very commit is known: its agent is not started at all.
         check(len(ran(a)) == 1 and len(v["turns"]) == 3 and any(e["detail"].get("result") == "not needed" for e in h.entries("workflow.action", task=a)),
               "a commit whose check has failed already is not read again", json.dumps([ran(a), turns(v)]))
+
+        # The person sends the item there again: the old failure settles the step as before, and the item says what helps.
+        helps = lambda v: [(e["data"]["text"], e["data"].get("warn")) for e in v["events"] if e["kind"] == "note" and "(Run the check)" in e["data"].get("text", "")]
+        check(helps(v) == [], "a step an agent's outcome led to, settled by an old failure, says nothing new to the person", json.dumps(helps(v)))
+        h.ok("POST", f"/api/tasks/{a}/outcome", {"word": "again"})
+        v = h.wait(a, lambda v: len(way(a)) > 6 and yours(v), secs=60)
+        check(helps(v) == [("The project's check failed on this version before, so this step's agent was not started. If that was not the work's doing, run the check again (Run the check), then choose this again.", True)],
+              "a person's choice that an old failure settles says so once, with what helps", json.dumps([way(a), notes(v)])[:1500])
+        check(way(a)[5:] == ["review", "build", "review", "build", "review", "decide"] and len(ran(a)) == 1 and len(v["turns"]) == 5,
+              "the item goes on as before: only the builder is called, and the check is not run again by itself", json.dumps([way(a), ran(a), turns(v)]))
+
+        # A check that ended with no result is told as that, not as a failure.
+        unsure = project("repo-sr-unsure", "true & echo began")
+        u = start(unsure, "No result", "unsure")
+        v = end(u)
+        check(way(u) == ["build", "review", "decide"] and ran(u) == ["unsure"] and helps(v) == [], "a check without a result settles the step, and says nothing new where no person chose it", json.dumps([way(u), ran(u), notes(v)])[:900])
+        h.ok("POST", f"/api/tasks/{u}/outcome", {"word": "again"})
+        v = h.wait(u, lambda v: len(way(u)) > 4 and yours(v), secs=60)
+        check(way(u)[3:] == ["review", "decide"] and len(helps(v)) == 1 and helps(v)[0][0].startswith("The project's check gave no result on this version before, so"),
+              "a person's choice that a check without a result settles says that", json.dumps([way(u), helps(v)]))
 
         # The agent wants changes while the check runs: the check is stopped and the item goes back.
         endless = project("repo-sr-endless", "sleep 60")
