@@ -462,6 +462,10 @@ pub const ACTIONS: &[Action] = &[
     a("prompt.queue.edit", "changed a queued message: {text}"),
     a("prompt.queue.move", "moved a queued message"),
     a("prompt.unqueue", "took back a queued message"),
+    a(
+        "prompt.key_anyway",
+        "chose to send {what} that looks like it holds a key ({begins})",
+    ),
     a("turn.line", "waits in line for room, {ahead} ahead of it"),
     a("turn.line.first", "let the waiting task go first"),
     a(

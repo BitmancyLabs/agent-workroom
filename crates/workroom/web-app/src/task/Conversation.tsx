@@ -7,6 +7,7 @@ import { agentName } from "../lib/words";
 import { NOTE_MAX, stepText, sumSteps, type Block, type Item, type Step } from "./conversation";
 import { Markdown } from "../lib/Markdown";
 import { act, api } from "../lib/api";
+import { useKeptWords } from "../lib/keyNotice";
 import { openProjectSettings } from "../lib/openSettings";
 import { OWN_COMMAND } from "../lib/ownWords";
 import { toast } from "../lib/toast";
@@ -233,6 +234,7 @@ function AfterEnd({ b }: { b: Block & { t: "afterEnd" } }) {
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
   const [asked, setAsked] = useState(false);
+  const kept = useKeptWords();
   const go = async () => {
     setBusy(true);
     await act(() => api("POST", `/api/tasks/${b.task}/after-finish`, b.group ? { group: true } : {}));
@@ -244,9 +246,10 @@ function AfterEnd({ b }: { b: Block & { t: "afterEnd" } }) {
     setAsking(true);
     const tail = b.output.split("\n").slice(-40).join("\n");
     const text = `The project's step after Finish failed. ${b.summary}\n\nWhat it printed last:\n\`\`\`\n${tail}\n\`\`\`\n\nFix what made it fail. Workroom runs the project's check again on your work.`;
-    await act(() => api("POST", `/api/tasks/${b.task}/prompt`, { text }));
+    // What it printed may hold a key: the button stays until the message was sent.
+    const sent = await act(() => kept(text, (words) => api("POST", `/api/tasks/${b.task}/prompt`, { text: words })));
     setAsking(false);
-    setAsked(true);
+    if (sent) setAsked(true);
   };
   const sentAlready = asked || b.asked;
   return <div className={`event after-end${b.ok ? "" : " warn after-again"}`} data-kind="note">

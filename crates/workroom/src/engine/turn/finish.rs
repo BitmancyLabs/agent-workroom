@@ -228,7 +228,7 @@ impl Engine {
             "workroom",
             "turn.end",
             json!({
-                "session": sid, "turn": ctx.turn_id, "role": ctx.role, "state": state, "outcome": clip_ends(&outcome, 1500),
+                "session": sid, "turn": ctx.turn_id, "role": ctx.role, "state": state, "outcome": clip_ends_clean(&outcome, 1500),
                 // null with `no_cost` saying why, where the program reported no cost that Workroom keeps
                 "cost_usd": cost, "no_cost": reported.no_cost, "num_turns": result.map(|r| r["num_turns"].clone()), "commit": commit, "network": network,
                 // What the program itself reported for the turn, as the meter keeps it: null is "it did not say".
@@ -374,7 +374,7 @@ impl Engine {
             self.stays_finished(ctx);
             return TurnAfter::Done;
         }
-        self.set_task_for_sure(task_id, TaskState::Idle, &clip_ends(&outcome, 300));
+        self.set_task_for_sure(task_id, TaskState::Idle, &clip_ends_clean(&outcome, 300));
         TurnAfter::Done
     }
 

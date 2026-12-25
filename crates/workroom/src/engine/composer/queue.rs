@@ -155,7 +155,7 @@ impl Engine {
             "person",
             "prompt.queue.edit",
             &subject(task_id),
-            json!({"queued": id, "text": clip(&text, 2000)}),
+            json!({"queued": id, "text": clip_clean(&text, 2000)}),
         );
         self.emit(
             task_id,

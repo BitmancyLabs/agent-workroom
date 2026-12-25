@@ -1,8 +1,10 @@
 // The bare call to Workroom's API, below everything that reads or changes something there. What a person does goes
 // through `act` or `send` (api.ts), which also say what happened and read the page's state again.
+import { askAboutKey, nothingTaken } from "./keyNotice";
 import { signInEnded } from "./signin";
 
-/** A refusal: its words, its status, and what a caller can do about it apart from the words (the answer's `api`). */
+/** A refusal: its words, its status, and what a caller can do about it apart from the words (the answer's `api`). Its
+ *  status is 0 where the person chose, at the notice of a key, not to send. */
 export class ApiError extends Error { status = 0; api: Record<string, unknown> | null = null; }
 
 // How a call is refused when this browser's sign-in ended: 401, 403 once there is no password at all, and 413 for a body
@@ -32,12 +34,18 @@ const orgOf = (path: string) => {
 export async function api<T = any>(method: "GET" | "POST", path: string, body?: unknown, signal?: AbortSignal): Promise<T> { // eslint-disable-line @typescript-eslint/no-explicit-any
   const org = orgOf(path);
   const call = () => fetch(path, { method, signal, headers: { "content-type": "application/json", "workroom-org": org }, body: method === "GET" ? undefined : JSON.stringify(body ?? {}) });
+  if (method === "POST") nothingTaken();
   let res = await call();
   if (MAY_HAVE_ENDED.includes(res.status) && await signInEnded()) {
     if (method === "POST") { const e = new ApiError("Not done: your sign-in had ended. Do it again now that you are signed in."); e.status = 401; throw e; }
     res = await call();
   }
   const data = await res.json().catch(() => ({}));
+  if (data.api?.key) {
+    const said = await askAboutKey(data.error, data.api.key);
+    if (said === "anyway") return api(method, path, { ...(body as object), key_anyway: true }, signal);
+    throw new ApiError(said ? "Taken out. Nothing was sent yet." : "Not sent.");
+  }
   if (!res.ok) { const e = new ApiError(data.error ?? `${res.status}`); e.status = res.status; e.api = data.api ?? null; throw e; }
   return data as T;
 }

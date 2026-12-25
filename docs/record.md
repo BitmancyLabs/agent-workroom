@@ -247,6 +247,7 @@ prints it as it is. Another document that names an action names one of these.
 | `prompt.queue.edit` | changed a queued message: {text} | Workroom |
 | `prompt.queue.move` | moved a queued message | Workroom |
 | `prompt.unqueue` | took back a queued message | Workroom |
+| `prompt.key_anyway` | chose to send {what} that looks like it holds a key ({begins}) | Workroom |
 | `turn.line` | waits in line for room, {ahead} ahead of it | Workroom |
 | `turn.line.first` | let the waiting task go first | Workroom |
 | `turn.line.now` | started the waiting task without waiting for room | Workroom |

@@ -956,6 +956,17 @@ change of it says, refused or made, names who uses it here and only counts the o
 start, the requests that name none or were about another one, by their first word and by the program that sent them, and
 names no thing.
 
+A request that carries a person's words to an agent passes `api/key_notice.rs` before its route. When the words or an
+attached text file hold a key by its known beginning (`agent::keys`, the one rule: the page has none of its own), it
+is refused with 409 and nothing is made or sent. `api.key` holds what was found (`found`: each `key`, and the `file` it
+stands in) and `accounts`, whether one is an agent program's own sign-in. The same request with `"key_anyway": true`
+goes on, and the record gets `prompt.key_anyway` once it was carried out. The check makes no network call and keeps and
+logs nothing of the text; what it found is only in the answer to who sent it. The same rule blanks keys in every text that
+goes into the record, and in a task's title, which names branches and commits. Words that are cut short for the record
+have their keys taken out before the cut (`record_entry::clip_clean`): the piece a cut leaves of a key may not be known
+for one. It notices by shape: a key with no known
+beginning, or one written in another form, goes by, and what a webhook or a schedule brings is not looked at.
+
 Named agents are the one thing made with an id that is not refused when taken: their id is made from their name, so
 a second agent of one name gets `-2` ([agents.md](agents.md#named-agents)).
 

@@ -147,7 +147,7 @@ const TOKEN_HEADS: [&str; 13] = [
 /// `ghp_`, `gho_`, `ghu_` and `ghr_` are followed by at least 36 letters and digits, `github_pat_` by 22 and then 59,
 /// and `ghs_` by 36 or, since 2026, by the app's number and a signed text (JWT). The shortest first part of
 /// one, `{"alg":"RS256"}` as it is sent, has exactly 20: THIS NUMBER MUST NEVER GROW, or whole tokens pass.
-const LONGEST_WORD: usize = 19;
+pub(crate) const LONGEST_WORD: usize = 19;
 
 /// From how many characters after `sk-ant-` or `sk-proj-` on it is a key whatever it reads like: every key seen of
 /// either is longer.
@@ -155,7 +155,7 @@ const SHORTEST_SK_KEY: usize = 40;
 
 /// Is one part between two of `_ - .` a word or a number, as a person writes them in a name: `weighs`, `Test`, `API`,
 /// `itsTestFile`, `v2`, `2026`? Random letters and digits hardly ever are.
-fn is_word(part: &str) -> bool {
+pub(crate) fn is_word(part: &str) -> bool {
     let b = part.as_bytes();
     if b.len() > LONGEST_WORD {
         return false;
@@ -176,6 +176,12 @@ fn is_word(part: &str) -> bool {
         .all(|i| word.get(i + 1..i + 3).is_some_and(small))
 }
 
+/// Does `\n`, `\r` or `\t`, written out as a JSON file or a printf command has it, stand right before `start`? Its
+/// letter is no part of a word.
+pub(crate) fn after_written_break(text: &str, start: usize) -> bool {
+    matches!(&text.as_bytes()[..start], [.., b'\\', b'n' | b'r' | b't'])
+}
+
 /// Is what stands at `start..end` an ordinary name that only holds the beginning of a token, as `weighs_what_it_took`
 /// holds `ghs_` and `task-proj-board-names` holds `sk-proj-`? Only where that is sure; any doubt makes it a token:
 ///
@@ -187,7 +193,8 @@ fn is_word(part: &str) -> bool {
 ///   GitLab does, have one that is short and may hold `-` and `_` itself.
 fn is_a_name(text: &str, head: &str, start: usize, end: usize) -> bool {
     let rest = &text[start + head.len()..end];
-    let in_a_word = text[..start].ends_with(|c: char| c.is_ascii_alphabetic());
+    let in_a_word = text[..start].ends_with(|c: char| c.is_ascii_alphabetic())
+        && !after_written_break(text, start);
     let may_be = head.starts_with("gh")
         || head == "github_pat_"
         || (head.starts_with("sk-") && in_a_word && rest.len() < SHORTEST_SK_KEY);
@@ -197,7 +204,7 @@ fn is_a_name(text: &str, head: &str, start: usize, end: usize) -> bool {
 /// Where token-shaped text starts and ends, and with which of [`TOKEN_HEADS`]: that beginning and at least 20 more
 /// characters of the kind tokens are made of, unless it is an ordinary name ([`is_a_name`]). This program never reads
 /// a sign-in file, so this goes by the public shape of the vendors' tokens.
-fn token_spans(text: &str) -> Vec<(usize, usize, &'static str)> {
+pub(crate) fn token_spans(text: &str) -> Vec<(usize, usize, &'static str)> {
     let bytes = text.as_bytes();
     let mut out: Vec<(usize, usize, &'static str)> = Vec::new();
     for head in TOKEN_HEADS {
@@ -551,6 +558,7 @@ mod tests {
             format!("weighs_{}", "a".repeat(20)),
             // Not inside a longer word, or as long as a key.
             format!("sk-proj-{}", "my-side-project-notes"),
+            format!("a\\nsk-proj-{}", "my-side-project-notes"),
             format!("sk-ant-{}", "colony-search-example"),
             format!("task-proj-{}", "notes-for-the-winter-term-of-this-year-x"),
             format!("glpat-{}", "token-for-the-runner"),

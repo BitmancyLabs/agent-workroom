@@ -328,7 +328,7 @@ impl Engine {
             task_id,
             "person",
             "side.ask",
-            json!({"side": id, "text": clip(text, 2000)}),
+            json!({"side": id, "text": clip_clean(text, 2000)}),
         );
         self.sides_changed(task_id);
         Ok(json!({"side": id}))
