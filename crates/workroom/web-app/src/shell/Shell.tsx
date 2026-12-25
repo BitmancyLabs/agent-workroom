@@ -22,11 +22,11 @@ import { cn } from "@/lib/utils";
 import { reloadSoon, useAppState } from "../lib/appState";
 import { asksBeside, goOrBeside, openBeside } from "../lib/beside";
 import { NarrowPlace, PHONE_PX, useNarrow } from "@/hooks/use-narrow";
-import { needsCount, orgName, useBesideFits, useHere, useNewOrgs, useOrgOfPlace, type Here } from "../lib/here";
+import { needsCount, orgName, useBesideFits, useHere, useNewOrgs, useOrgOfPlace, useWorkspaceOfStep, type Here } from "../lib/here";
 import { useMe } from "../lib/me";
 import { useOrg } from "../lib/org";
 import { queryClient } from "../lib/query";
-import { go, place, setCovered, useBeside, useRoute, type View } from "../lib/route";
+import { along, go, place, setCovered, useBeside, useRoute, type View } from "../lib/route";
 import { otherTheme, setTheme, useDark } from "../lib/theme";
 import { isClosed, plural, stageOf } from "../lib/words";
 import { clockTime } from "../lib/time";
@@ -127,6 +127,7 @@ export function Shell() {
   // The page beside the open task (Beside.tsx), and whether it lies over the conversation: where both have no room.
   const [places, placesRef] = usePlace();
   const isOpen = isReady && placed;
+  useWorkspaceOfStep(isOpen);
   const beside = useBesideFits(asked) && isOpen ? asked : null;
   const tight = useNarrow(places);
   const [mainPlace, mainPlaceRef] = usePlace();
@@ -664,7 +665,7 @@ function TabBar({ here, view }: { here: Here | null; view: View }) {
   const { setOpenMobile, openMobile } = useSidebar();
   const needs = needsCount(here);
   const tab = (v: View, Ic: Icon, words: string, extra?: ReactNode) =>
-    <button className={v === view ? "on" : ""} data-view={v} type="button" onClick={() => { logAction("tab.open", { id: v }); go(v); }}><Ic className="size-5" />{words}{extra}</button>;
+    <button className={v === view ? "on" : ""} data-view={v} type="button" onClick={() => { logAction("tab.open", { id: v }); go(along(v)); }}><Ic className="size-5" />{words}{extra}</button>;
   return (
     <nav id="tabbar" className="legacy" aria-label="Workroom on a phone">
       {tab("needs", Inbox, "Needs you", <span id="tab-needs-n" className="count warn" hidden={!needs}>{String(needs)}</span>)}

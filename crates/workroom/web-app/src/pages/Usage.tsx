@@ -4,7 +4,8 @@ import { BarChart3, CircleAlert, CircleCheck, Gauge, Pencil, Plus, Trash2, Unloc
 import { Button } from "@/components/ui/button";
 import { DataTable, EmptyState, ErrorState, LoadingRows, Picker, StatGrid, useConfirm, type Column, type PickOption } from "@/components/workbench";
 import { api, at, send } from "@/lib/api";
-import { orgOfItem } from "@/lib/here";
+import { orgOfItem, useLookedAt, type LookedAt } from "@/lib/here";
+import { SHOW_ALL, ShowAllLine, WorkspaceChoice } from "@/components/app/workspace-choice";
 import { useOrg } from "@/lib/org";
 import { ScopeLine, useScope, type Scope } from "@/components/app/scope";
 import { useAccounts, useBudgets, type Budget, type BudgetStatus as Status } from "@/lib/queries";
@@ -71,14 +72,21 @@ const missingWords = (n: number, sum: number | null) =>
 export default function UsagePage() {
   const [period, setPeriod] = useState<Period>("7");
   const [chosen, setBy] = useState<By>("account");
-  const scope = useScope();
+  const [mine, look] = [useScope(), useLookedAt()];
+  // A workspace is the open organization's: every organization's figures are of none, and choosing one goes back to its own.
+  const scope = { ...mine, flip: () => { if (!mine.every) look.choose(""); mine.flip(); } };
+  const chooseWorkspace = (word: string) => { if (word && mine.every) mine.flip(); look.choose(word); };
+  const part = scope.every ? "" : look.word;
+  const asked = scope.query + (part ? `&workspace=${encodeURIComponent(part)}` : "");
+  // Not before the organization's workspaces are known, or the whole would show first in place of the part.
+  const enabled = !!look.whole;
   // Of one organization's part there is nothing to group by organization.
   const by = chosen === "org" && scope.many && !scope.all ? "account" : chosen;
   const days = useMemo(() => daysOf(period), [period]);
   const since = days[0];
   const zone = useMemo(zoneQuery, []);
-  const daily = useQuery<UsageAnswer>({ queryKey: ["usage", "day", since, zone, scope.query], refetchOnMount: "always", queryFn: () => api("GET", `/api/usage?by=day&since=${since}${zone}${scope.query}`) });
-  const grouped = useQuery<UsageAnswer>({ queryKey: ["usage", by, since, zone, scope.query], refetchOnMount: "always", queryFn: () => api("GET", `/api/usage?by=${by}&since=${since}${zone}${scope.query}`) });
+  const daily = useQuery<UsageAnswer>({ queryKey: ["usage", "day", since, zone, asked], enabled, refetchOnMount: "always", queryFn: () => api("GET", `/api/usage?by=day&since=${since}${zone}${asked}`) });
+  const grouped = useQuery<UsageAnswer>({ queryKey: ["usage", by, since, zone, asked], enabled, refetchOnMount: "always", queryFn: () => api("GET", `/api/usage?by=${by}&since=${since}${zone}${asked}`) });
   const rows = daily.data?.usage ?? [];
   const sum = (f: (r: Row) => number | null) => rows.reduce<number | null>((a, r) => { const v = f(r); return v === null ? a : (a ?? 0) + v; }, null);
   const cost = sum((r) => r.cost_usd), tokens = sum(tokensOf), turns = sum((r) => r.turns) ?? 0;
@@ -95,7 +103,9 @@ export default function UsagePage() {
       purpose="What your agents have spent, and the limits that stop them before they spend more."
       actions={<Segmented name="period" label="Period" value={period} onChange={setPeriod} options={PERIODS} />}
     >
+      <WorkspaceChoice look={{ ...look, word: part }} onChoose={chooseWorkspace} />
       <ScopeLine id="usage-scope" scope={scope} />
+      {part ? <ShowAllLine id="usage-part" look={look}>{`Showing only what was used ${look.at}. Budgets are not split by workspace.`}</ShowAllLine> : null}
       {/* The kit's cards go by the window's width; here by the place's, with smaller figures and in two columns or one, so
           that no figure is cut: a card has room for $12,345.67, and a longer one goes on in a second line. */}
       <div className="[&_.wb-num]:whitespace-normal [&_.wb-num]:wrap-anywhere @max-[56rem]/main:[&_.wb-num]:text-3xl @max-[48rem]/main:[&>div]:grid-cols-2 @max-[35rem]/main:[&>div]:grid-cols-1"><StatGrid stats={[
@@ -104,14 +114,14 @@ export default function UsagePage() {
         { label: "Tokens", loading, error, value: tokens === null ? undefined : compact(tokens), trend: period === "today" ? undefined : series(tokensOf),
           detail: turns === 0 ? `No turns ${periodWords}` : [tokens === null ? "" : parts, noTokens ? missingWords(noTokens, tokens) : ""].filter(Boolean).join(". ") },
         { label: "Turns", loading, error, value: turns === 0 && !loading ? undefined : whole(turns), trend: period === "today" ? undefined : series((r) => r.turns),
-          detail: turns === 0 ? "No agent has worked yet in this period" : `Of agents ${periodWords}` },
+          detail: turns === 0 ? `No agent has worked ${part ? `${look.at} ` : ""}yet in this period` : `Of agents ${periodWords}` },
       ]} /></div>
 
       {period !== "today" && (
-        <DayBars days={days} rows={rows} loading={loading} error={error} onRetry={() => void daily.refetch()} />
+        <DayBars days={days} rows={rows} loading={loading} error={error} onRetry={() => void daily.refetch()} look={part ? look : undefined} />
       )}
 
-      <Breakdown by={by} options={scope.many && !scope.all ? BY.filter((o) => o.value !== "org") : BY} setBy={setBy} q={grouped} periodWords={periodWords} />
+      <Breakdown by={by} options={scope.many && !scope.all ? BY.filter((o) => o.value !== "org") : BY} setBy={setBy} q={grouped} periodWords={part ? `${look.at} ${periodWords}` : periodWords} />
       <NotKnownList rows={daily.data?.not_known ?? []} />
       <BudgetList scope={scope} />
     </Page>
@@ -119,8 +129,8 @@ export default function UsagePage() {
 }
 
 /** One column per day: spend when any turn reported a cost, else tokens. Each column says its figures on hover and
- *  to a screen reader; the breakdown "By day" is the same numbers as a table. */
-function DayBars({ days, rows, loading, error, onRetry }: { days: string[]; rows: Row[]; loading: boolean; error?: string; onRetry: () => void }) {
+ *  to a screen reader; the breakdown "By day" is the same numbers as a table. `look`: the workspace the rows are of. */
+function DayBars({ days, rows, loading, error, onRetry, look }: { days: string[]; rows: Row[]; loading: boolean; error?: string; onRetry: () => void; look?: LookedAt }) {
   const [hover, setHover] = useState<number | null>(null);
   const byDay = days.map((d) => rows.find((r) => r.day === d));
   const useCost = rows.some((r) => r.cost_usd !== null);
@@ -138,6 +148,8 @@ function DayBars({ days, rows, loading, error, onRetry }: { days: string[]; rows
     <ListCard title={useCost ? "Spend by day" : "Tokens by day"}>
       {error ? <ErrorState name="usage-days" body={error} onRetry={onRetry} />
         : loading ? <LoadingRows rows={2} label="Loading the days" />
+        : turns === 0 && look ? <EmptyState icon={<BarChart3 className="size-5" />} title={`No usage ${look.at} yet`} body={`No agent has run a turn ${look.at} in these days.`}
+            action={<Button variant="outline" className="h-10 rounded-full" onClick={() => look.choose("")}>{SHOW_ALL}</Button>} />
         : turns === 0 ? <EmptyState icon={<BarChart3 className="size-5" />} title="No usage yet" body="Each day’s spend shows here once an agent has run a turn. Start a task, and what its program reports is counted." />
         : max === 0 ? <EmptyState icon={<CircleAlert className="size-5" />} title="Turns ran, with nothing to draw"
             body={`${whole(turns)} ${turns === 1 ? "turn ran" : "turns ran"} in these days. ${useCost ? `The cost their programs reported adds up to ${dollars(0)}` : "What they used is not known: their programs said no cost and no tokens"}, so there is no bar to draw; the turns are counted under Turns.`} />

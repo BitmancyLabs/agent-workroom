@@ -4,9 +4,28 @@ use super::*;
 
 // ---------------------------------------------------------------------------------------------- usage
 
-/// The turns of the meter `m` since ?1, of the organization ?2 alone when one is given.
+/// The turns of the meter `m` since ?1, of the organization ?2 alone when one is given, and of the tasks ?3 (or of all
+/// but those, when ?4 is 0) when they are given.
 const COUNTED: &str =
-    "m.started_ts >= ?1 AND (?2 IS NULL OR COALESCE(NULLIF(m.org, ''), 'default') = ?2)";
+    "m.started_ts >= ?1 AND (?2 IS NULL OR COALESCE(NULLIF(m.org, ''), 'default') = ?2) \
+     AND (?3 IS NULL OR (m.task_id IN (SELECT value FROM json_each(?3))) = ?4)";
+
+/// Which tasks' turns are counted alone.
+pub enum Only {
+    /// Those of these tasks.
+    These(Vec<i64>),
+    /// Those of every task but these.
+    AllBut(Vec<i64>),
+}
+
+/// `only` as the two values [`COUNTED`] takes.
+fn told(only: Option<&Only>) -> (Option<String>, bool) {
+    match only {
+        None => (None, true),
+        Some(Only::These(tasks)) => (Some(json!(tasks).to_string()), true),
+        Some(Only::AllBut(tasks)) => (Some(json!(tasks).to_string()), false),
+    }
+}
 
 /// What the meter holds since `since`, added up by account, organization, item, model or day (`by`). Each row says how
 /// many of its turns reported no cost and no tokens: a sum is of what was reported, and a row with nothing
@@ -17,6 +36,7 @@ pub fn usage(
     since: i64,
     tz: &TimeZone,
     org: Option<&str>,
+    only: Option<&Only>,
 ) -> Result<Vec<Value>, String> {
     if !["account", "org", "item", "model", "day"].contains(&by) {
         return Err(format!(
@@ -34,13 +54,14 @@ pub fn usage(
         title: String,
     }
     let mut sums: BTreeMap<String, Sum> = BTreeMap::new();
+    let (tasks, these) = told(only);
     let rows = db::rows(
         conn,
         &format!(
             "SELECT m.*, COALESCE(t.title, '') AS title FROM meter m LEFT JOIN tasks t ON t.id = m.task_id \
              WHERE {COUNTED} ORDER BY m.turn_id"
         ),
-        params![since, org],
+        params![since, org, tasks, these],
     )?;
     for r in rows {
         let text = |k: &str| r[k].as_str().unwrap_or("").to_string();
@@ -105,8 +126,14 @@ pub fn usage(
 
 /// Why what some turns since `since` used is not known, as their programs or Workroom said it, with how many turns of
 /// which account: those without tokens first, then those without a cost, the most turns first. Of one organization's
-/// turns alone when one is given, as [`usage`].
-pub fn not_known(conn: &Connection, since: i64, org: Option<&str>) -> Result<Vec<Value>, String> {
+/// turns or some tasks' alone when they are given, as [`usage`].
+pub fn not_known(
+    conn: &Connection,
+    since: i64,
+    org: Option<&str>,
+    only: Option<&Only>,
+) -> Result<Vec<Value>, String> {
+    let (tasks, these) = told(only);
     let mut all = Vec::new();
     for (what, number, why) in [
         ("tokens", "input_tokens", "no_tokens"),
@@ -119,7 +146,7 @@ pub fn not_known(conn: &Connection, since: i64, org: Option<&str>) -> Result<Vec
                  WHERE {COUNTED} AND {number} IS NULL AND state NOT IN ('running', '{NOT_STARTED}') \
                  GROUP BY account, {why} ORDER BY turns DESC, account, why"
             ),
-            params![since, org],
+            params![since, org, tasks, these],
         )?);
     }
     Ok(all)

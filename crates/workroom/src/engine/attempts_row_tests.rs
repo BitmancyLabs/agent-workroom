@@ -19,7 +19,7 @@ enum Reads {
 use Reads::{Asks, Each, Folded};
 
 #[rustfmt::skip]
-const READS: [(&str, Reads); 33] = [
+const READS: [(&str, Reads); 34] = [
     ("engine/account_users.rs", Each("what runs as an account: each attempt does by itself")),
     ("engine/actions/between.rs", Each("the workflow's own steps after a restart")),
     ("engine/actions/children.rs", Each("the items a task's workflow made")),
@@ -40,6 +40,7 @@ const READS: [(&str, Reads); 33] = [
     ("engine/leads.rs", Each("what a coordinator is told")),
     ("engine/maker.rs", Each("who made a task")),
     ("engine/messages/mod.rs", Each("whom an agent can write to")),
+    ("engine/placing.rs", Each("whose turns are a workspace's: each attempt used its own")),
     ("engine/probe.rs", Each("whether an account is in use")),
     ("engine/prompts.rs", Each("waiting messages that may start a turn")),
     ("engine/reach.rs", Each("what an agent may read")),

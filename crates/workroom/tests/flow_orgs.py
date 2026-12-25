@@ -290,6 +290,16 @@ def orgs(base, others):
         check(status == 400 and len(h.ok("GET", "/api/state")["projects"]) == before_n, "a folder is not added into a workspace that its organization does not have", str(said))
         pw = h.ok("POST", "/api/projects", {"path": str(more), "org": "newsroom", "workspace": "marketing"})["id"]
         check(next(p for p in h.ok("GET", "/api/state")["projects"] if p["id"] == pw).get("workspace") == "marketing", "one that is added into its workspace is in it from the start")
+        # What was used, of one workspace: its projects' tasks alone, the rest under "-", and none of another organization's.
+        poster = h.new_task(pw, "cost 0.25\nsay done", start=True, title="Poster")
+        until(lambda: idle(h.task(poster)), "the poster's turn", 40, 0.1)
+        used = lambda part: h.ok("GET", f"/api/usage?by=item&org=newsroom{part}")["usage"]
+        items = lambda part: {r["item"] for r in used(part)}
+        check(items("&workspace=marketing") == {poster} and used("&workspace=marketing")[0]["cost_usd"] == 0.25 and items("&workspace=-") and poster not in items("&workspace=-")
+              and items("&workspace=-") | {poster} == items("") == items("&workspace="), "usage can be asked for one workspace, and for the projects in none", str([used(p) for p in ("&workspace=marketing", "&workspace=-", "")])[:900])
+        wrong = [h.call("GET", f"/api/usage?by=item&{q}") for q in ("org=newsroom&workspace=tea", "org=newsroom&workspace=nobody", "workspace=marketing")]
+        check([s for s, _ in wrong] == [404, 404, 400] and wrong[0][1]["error"].replace("tea", "nobody") == wrong[1][1]["error"],
+              "another organization's workspace is refused as one that is not there, and one with no organization is not guessed", str(wrong))
         # The command line does it for a project, with the same refusals.
         run = lambda *a: subprocess.run([WORKROOM, "config", "project", str(more.resolve()), *a], env=h.env, capture_output=True, text=True)
         wrong, none, gone, right, got = run("set", "workspace", "tea"), run("unset", "workspace"), run("get", "workspace"), run("set", "workspace", "marketing"), run("get", "workspace")

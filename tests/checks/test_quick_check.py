@@ -136,10 +136,10 @@ class Picks(unittest.TestCase):
 
     def test_what_is_left_out_for_its_time_is_said_and_the_quickest_test_of_each_file_stays(self):
         got = qc.pick([ENGINE + "goals.rs", APP + "pages/Board.tsx"], [], failed=["flow:links"])
-        took = {"flow:goals": 400, "page:goals": 300, "page:board": 200, "flow:links": 600}
+        took = {"flow:goals": 400, "page:goals": 300, "page:board": 200, "page:one-workspace": 250, "flow:links": 600}
         run, out = qc.shorten(got, lambda t: took.get(t, 1))
         self.assertLessEqual({"page:goals", "page:board", "flow:links", "unit:workroom"}, set(run))
-        self.assertEqual(out, ["flow:goals"])
+        self.assertEqual(sorted(out), ["flow:goals", "page:one-workspace"])
         self.assertEqual(set(run) | set(out), set(got.why), "nothing picked goes missing without a word")
 
     def test_what_failed_last_time_runs_first_then_the_quickest(self):

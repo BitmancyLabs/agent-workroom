@@ -646,15 +646,28 @@ impl Engine {
     /// time zone database does not have (an older one, or none), so the page still shows the usage: the answer's
     /// `tz` says which zone was counted in, and `tz_unknown` the name that was not. `not_known` says why some turns
     /// have no tokens or no cost, by account.
-    /// `org` counts one organization's turns alone, as its budget does: those of tasks made in it.
+    /// `org` counts one organization's turns alone, as its budget does: those of tasks made in it. `workspace` counts of
+    /// those the ones of one of its workspaces alone ([`Engine::turns_of_workspace`]).
     pub fn usage_view(
         &self,
         by: Option<&str>,
         since: Option<&str>,
         tz: Option<&str>,
         org: Option<&str>,
+        workspace: Option<&str>,
     ) -> R<Value> {
         let placing = org.map(|org| self.placing(org)).transpose()?;
+        let only = match (workspace.filter(|w| !w.is_empty()), org, &placing) {
+            (None, ..) => None,
+            (Some(id), Some(org), Some(placing)) => {
+                Some(self.turns_of_workspace(placing, org, id)?)
+            }
+            _ => {
+                return Err(bad_input(
+                    "say which organization the workspace is in: org=ID",
+                ))
+            }
+        };
         let asked = tz.map(str::trim).filter(|t| !t.is_empty());
         let (tz, unknown) = match asked.map(|name| (name, budgets::zone(Some(name)))) {
             Some((_, Ok(zone))) => (zone, None),
@@ -673,8 +686,9 @@ impl Engine {
         let (mut rows, not_known) = {
             let conn = lock(&self.db);
             (
-                budgets::usage(&conn, by, since, &tz, org).map_err(|e| no(400, e))?,
-                budgets::not_known(&conn, since, org).map_err(|e| no(500, e))?,
+                budgets::usage(&conn, by, since, &tz, org, only.as_ref())
+                    .map_err(|e| no(400, e))?,
+                budgets::not_known(&conn, since, org, only.as_ref()).map_err(|e| no(500, e))?,
             )
         };
         // What an item used stays with the organization that paid for it. Its title goes where its project went.

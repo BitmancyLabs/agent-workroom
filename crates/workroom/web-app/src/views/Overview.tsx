@@ -2,7 +2,7 @@
 // that waits, oldest first) and Tasks (every task, and the projects' table under it, views/Projects.tsx).
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { placeName } from "../lib/chats";
-import { needsCount, taskTitle, useHere, type Here } from "../lib/here";
+import { needsCount, NO_WORKSPACE, taskTitle, useHere, useLookedAt, type Here, type LookedAt } from "../lib/here";
 import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { act, api } from "../lib/api";
@@ -15,7 +15,7 @@ const useOpens = () => {
   const { go } = useNav();
   return (id: number) => ({ role: "link", tabIndex: 0, onClick: () => go(`task-${id}`), onKeyDown: (e: { key: string }) => { if (e.key === "Enter") go(`task-${id}`); } });
 };
-import { attemptOf, atWork, canChoose, couldNotStart, isOpenAttempt, rowsFor, titleIn, tryWords } from "../lib/attempts";
+import { attemptOf, atWork, canChoose, couldNotStart, isOpenAttempt, rowsFor, taskIn, titleIn, tryWords } from "../lib/attempts";
 import { capital, checkWaits, choiceWaits, choiceWords, cutWords, failWords, finishBack, finishCombined, finishLabel, finishPlace, finishWaits, finishWords, flowOf, goesOn, goesOnline, isClosed, lineOf, local, notStarted, restWhy, restWords, STATE_WORDS, type TaskState, stageOf, turnCut, turnFailed } from "../lib/words";
 import { moveOf, othersOf, yoursOf } from "../lib/move";
 import { MoveLine } from "../task/MoveLine";
@@ -38,6 +38,7 @@ import { useOpenTask } from "../lib/openTask";
 import { openProjectDialog } from "./AddProject";
 import { useConfirm } from "@/components/workbench/confirm";
 import { NothingYet } from "@/components/app/nothing-yet";
+import { NothingThere, ShowAllLine, WorkspaceChoice } from "@/components/app/workspace-choice";
 import { EmptyState } from "@/components/workbench/empty-state";
 import { cn } from "@/lib/utils";
 import { CheckCheck, CircleAlert, CircleCheck, CircleStop, FilePen, FileText, FolderGit2, Globe, Hand, Inbox, ListChecks, ListTodo, MessageCircleQuestion, MessageSquareText, Terminal, Wrench } from "lucide-react";
@@ -240,20 +241,28 @@ const startOfToday = () => { const d = new Date(); d.setHours(0, 0, 0, 0); retur
 
 // The last few entries of the record that are the open organization's or this computer's own, in words, read again at
 // most once every few seconds while the state changes. The server leaves the other organizations' out.
-const HAPPENED = 8;
-function useHappened(st: any, here: Here | null) {
-  const org = here?.id;
-  const q = useQuery({ queryKey: ["happened", org], enabled: org !== undefined, queryFn: () => api("GET", `/api/record?limit=${HAPPENED}&org=${encodeURIComponent(org!)}`) });
+// The record knows no workspaces: for one, more of it is read, and the last few about a task or project of it are shown.
+// `all`: that was the whole record, and each thing in it is one the page can place (a discarded task is not), so what is
+// not shown did not happen.
+const HAPPENED = 8, LOOKED_THROUGH = 200;
+const isAbout = (here: Here | null, e: any) => !!taskIn(here?.st, taskSubject(e)) || !!here?.projects.some((p) => e.subject === `project/${p.id}`);
+function useHappened(st: any, { word, here, whole }: LookedAt): { entries?: any[]; all: boolean } {
+  const org = here?.id, limit = word ? LOOKED_THROUGH : HAPPENED;
+  const q = useQuery({ queryKey: ["happened", org, limit], enabled: org !== undefined, queryFn: () => api("GET", `/api/record?limit=${limit}&org=${encodeURIComponent(org!)}`) });
   const [again] = useState(() => later(reread([["happened"]]), { ms: 3000, min: 300, mode: "throttle" }));
   useEffect(() => { if (st) again.soon(); }, [st, again]);
   useEffect(() => again.cancel, [again]);
-  return q.data?.entries as any[] | undefined;
+  const entries = q.data?.entries as any[] | undefined;
+  if (!word || !entries) return { entries, all: true };
+  const chats = `project/${st?.chats_project}`;
+  const all = q.data.total === entries.length && entries.every((e) => !/^(task|project)\//.test(e.subject ?? "") || e.subject === chats || isAbout(whole, e));
+  return { entries: entries.filter((e) => isAbout(here, e)).slice(-HAPPENED), all };
 }
 const taskSubject = (e: any) => Number(/^task\/(\d+)$/.exec(e.subject ?? "")?.[1] ?? 0);
-function Happened({ st, here }: { st: any; here: Here | null }) {
+function Happened({ st, look }: { st: any; look: LookedAt }) {
   useSettingWords();
   useRecordActions();
-  const entries = useHappened(st, here);
+  const { entries, all } = useHappened(st, look);
   return (
     <div id="happened" className="happened">
       {!entries ? null : entries.length ? [...entries].reverse().map((e) => {
@@ -265,18 +274,20 @@ function Happened({ st, here }: { st: any; here: Here | null }) {
         return [<span key={`t${e.seq}`} className="ts">{clockTime(happenedAt(e))}</span>,
           <span key={`w${e.seq}`} className={`who ${you ? "you" : task ? "task" : ""} ${/problem|refus|deny/.test(e.action) ? "bad" : ""}`}>{who}</span>,
           <span key={`x${e.seq}`} className="what" title={words}>{task && title ? `${words} · ${title}` : words}</span>];
-      }) : <span className="empty-note">Nothing yet.</span>}
+      }) : <span className="empty-note">{!look.word ? "Nothing yet." : all ? `Nothing ${look.at} yet.` : `Nothing ${look.at} among the latest things that happened.`}</span>}
     </div>
   );
 }
 
 // Each active goal of the open organization, with where its work stands across projects: what waits on the person, what
 // runs, what is open and finished, in how many projects. A row opens the Goals page. None is shown until a goal is made.
-function GoalRows({ st, here }: { st: any; here: Here | null }) {
+// Of one workspace: the goals its projects have a task for, and only those tasks.
+function GoalRows({ st: all, look: { word, here } }: { st: any; look: LookedAt }) {
   const { go } = useNav();
-  const all = useAllGoals().data?.goals;
+  const goals = useAllGoals().data?.goals;
   useGoalsLive();
-  const active = (all ?? []).filter((g) => g.ok && g.status === "active" && g.org === here?.id);
+  const st = word ? here?.st : all;
+  const active = (goals ?? []).filter((g) => g.ok && g.status === "active" && g.org === here?.id && (!word || tasksOfGoal(st, g.org, g.id).length));
   if (!active.length) return null;
   return (
     <div id="overview-goals" className="box mt-[22px]">
@@ -310,7 +321,7 @@ export function waitsOn(st: any): Map<number, number[]> {
 }
 function Waiting({ st, here }: { st: any; here: Here | null }) {
   const { go } = useNav();
-  const waits = new Map([...waitsOn(st)].filter(([id]) => !here || here.holdsTask(id)));
+  const waits = new Map([...waitsOn(st)].filter(([id]) => !here || here.tasks.some((t) => t.id === id)));
   if (!waits.size) return null;
   const title = (id: number) => taskTitle(here, st, id) || `task ${id}`;
   const away = (id: number) => !!here && !here.holdsTask(id);
@@ -358,8 +369,9 @@ export function Overview({ el }: { el: HTMLElement }) {
   const opens = useOpens();
   const [mode, setMode] = useState<"summary" | "board">("summary");
   useEffect(() => { el.classList.toggle("board-only", mode === "board"); }, [el, mode]);
-  // The open organization's own work, and what waits on the person in it.
-  const here = useHere();
+  // The open organization's own work, or one workspace's of it, and what waits on the person in it.
+  const look = useLookedAt();
+  const here = look.here;
   const tasks: Task[] = here?.tasks ?? [];
   const own = here?.st;
   const needs = useMemo(() => needsOf(own), [own]);
@@ -389,12 +401,14 @@ export function Overview({ el }: { el: HTMLElement }) {
   return (
     <>
       <div className="view-head">
-        <div><h1 className="text-balance">Overview</h1><p id="overview-sum" className="dim">{here ? `${tasks.length} task${tasks.length === 1 ? "" : "s"} across ${projects} project${projects === 1 ? "" : "s"} · ${running.length} running · ${waiting} need${waiting === 1 ? "s" : ""} you${waitingElsewhere ? ` · ${waitingElsewhere} more in other organizations` : ""}` : ""}</p></div>
+        <div><h1 className="text-balance">Overview</h1><p id="overview-sum" className="dim">{here ? `${tasks.length} task${tasks.length === 1 ? "" : "s"} across ${projects} project${projects === 1 ? "" : "s"}${look.word ? ` ${look.at}` : ""} · ${running.length} running · ${waiting} need${waiting === 1 ? "s" : ""} you${waitingElsewhere ? ` · ${waitingElsewhere} more in other organizations` : ""}` : ""}</p></div>
         <div className="seg" id="overview-mode" role="tablist">
           <button data-mode="summary" className={mode === "summary" ? "on" : ""} type="button" onClick={() => setMode("summary")}>Summary</button>
           <button data-mode="board" className={mode === "board" ? "on" : ""} type="button" onClick={() => setMode("board")}>Board</button>
         </div>
       </div>
+      <WorkspaceChoice look={look} className="mb-4" />
+      {look.waitsInRest ? <ShowAllLine id="overview-rest" look={look} className="mb-4">{`${look.waitsInRest} more ${look.waitsInRest === 1 ? "waits" : "wait"} for you ${look.rest}.`}</ShowAllLine> : null}
       <OtherTasks id="overview-elsewhere" here={here} />
       <GettingStarted st={st} />
       <div id="empty" className="panel welcome" hidden={!st || hasProjects}>
@@ -408,19 +422,20 @@ export function Overview({ el }: { el: HTMLElement }) {
         <div className="row"><button id="empty-add" className="primary" type="button" onClick={() => openProjectDialog()}>Add your first project</button><button id="empty-chat" type="button" onClick={() => newTask(CHAT)}>Or just ask an agent: quick chat</button><button id="empty-setup" type="button" onClick={() => openSetup()}>Go through setup</button></div>
       </div>
       <div id="no-project-here" className="mb-4 max-w-[860px]" hidden={!hasProjects || !here || projects > 0}>
-        {here ? <NothingYet icon={FolderGit2} title={noProjectYet(here)} body={`A project is a folder agents work in, on copies of their own.${addedHere(here)}`} label="Add a project" run={openProjectDialog} /> : null}
+        {look.word ? <NothingThere icon={FolderGit2} look={look} what="project" /> : here ? <NothingYet icon={FolderGit2} title={noProjectYet(here)} body={`A project is a folder agents work in, on copies of their own.${addedHere(here)}`} label="Add a project" run={openProjectDialog} /> : null}
       </div>
       <div id="no-tasks" className="mb-4 max-w-[860px]" hidden={!projects || tasks.length > 0}>
-        <NothingYet icon={ListTodo} title="No tasks yet" body="A task is a prompt plus a project: the agent works on a copy, you decide." label="New task" run={() => newTask()} />
+        {look.word ? <NothingThere icon={ListTodo} look={look} what="tasks" />
+          : <NothingYet icon={ListTodo} title="No tasks yet" body="A task is a prompt plus a project: the agent works on a copy, you decide." label="New task" run={() => newTask()} />}
       </div>
       <div id="overview-summary" hidden={!!st && !hasProjects}>
         <div id="needs-section">
           {confirmDialog}
           <h4 className="sec warn">Needs you · <span id="needs-n">{String(waiting)}</span></h4>
-          <CardGrid id="needs-cards" n={waiting}>{waiting ? <><ShareAskCards st={own} /><ProposalCards st={own} /><SuggestionCards st={own} /><HeldMessages st={own} confirm={confirm} />{needs.map((t) => <NeedCard key={t.id} t={t} st={st} v={asks[t.id]} />)}</> : <Empty text="Nothing waits on you." />}</CardGrid>
+          <CardGrid id="needs-cards" n={waiting}>{waiting ? <><ShareAskCards st={own} /><ProposalCards st={own} /><SuggestionCards st={own} /><HeldMessages st={own} confirm={confirm} />{needs.map((t) => <NeedCard key={t.id} t={t} st={st} v={asks[t.id]} />)}</> : <Empty text={look.word ? `Nothing ${look.at} waits on you.` : "Nothing waits on you."} />}</CardGrid>
         </div>
         <OtherMoves st={own} id="overview-others" className="mt-[22px]" />
-        <GoalRows st={st} here={here} />
+        <GoalRows st={st} look={look} />
         <Waiting st={st} here={here} />
         <Requests st={st} here={here} />
         <div className="split">
@@ -432,11 +447,11 @@ export function Overview({ el }: { el: HTMLElement }) {
                 <div className="act">{activityWords(atWork(own, t).activity) || "starting…"}</div>
                 <div className="el">{ago(atWork(own, t).state_ts)}</div>
               </div>
-            )) : <Empty text="No agent is working." />}</div>
+            )) : <Empty text={look.word ? `No agent is working ${look.at}.` : "No agent is working."} />}</div>
           </div>
           <div className="box">
             <h4 className="sec">What just happened</h4>
-            <Happened st={st} here={here} />
+            <Happened st={st} look={look} />
           </div>
         </div>
       </div>
@@ -539,14 +554,16 @@ function taskParts(own: any): [string, string, Task[]][] {
 export function TasksView() {
   const opens = useOpens();
   const st = useAppState();
-  const here = useHere();
+  const look = useLookedAt();
+  const here = look.here;
   const tasks: Task[] = here?.tasks ?? [];
   return (
     <>
-      <div className="view-head"><div><h1 className="text-balance">Tasks</h1><p className="dim">{here?.many ? `Every task of ${here.name} that is not discarded, and your quick chats.` : "Every task that is not discarded."}</p></div></div>
+      <div className="view-head"><div><h1 className="text-balance">Tasks</h1><p className="dim">{look.word ? `Every task ${look.at} that is not discarded${look.word === NO_WORKSPACE ? ", and your quick chats" : ""}.` : here?.many ? `Every task of ${here.name} that is not discarded, and your quick chats.` : "Every task that is not discarded."}</p></div></div>
+      <WorkspaceChoice look={look} className="mb-4" />
       <OtherTasks id="tasks-elsewhere" here={here} />
       {/* Each table scrolls sideways in a box of its own where the page is narrower than it. */}
-      <div id="task-table" className="overflow-x-auto">{!here ? null : !tasks.length ? (here.projects.length ? <NothingYet icon={ListTodo} title="No tasks yet" body="A task is a prompt plus a project: the agent works on a copy, you decide." label="New task" run={() => newTask()} />
+      <div id="task-table" className="overflow-x-auto">{!here ? null : !tasks.length ? (look.word ? <NothingThere icon={ListTodo} look={look} what="tasks" /> : here.projects.length ? <NothingYet icon={ListTodo} title="No tasks yet" body="A task is a prompt plus a project: the agent works on a copy, you decide." label="New task" run={() => newTask()} />
         : <NothingYet icon={FolderGit2} title="No tasks yet" body={`A task needs a project first: the folder its agent works in.${addedHere(here)}`} label="Add a project" run={() => openProjectDialog()} />)
         : <table className="tasks">
           <thead><tr>{["task", "project", "state", "model", "check", "since"].map((x) => <th key={x}>{x}</th>)}</tr></thead>
@@ -561,7 +578,7 @@ export function TasksView() {
         </table>}</div>
       <h3 className="sec text-balance">Projects</h3>
       <p className="dim small">The check command is what Workroom runs itself on the files of a task's commit, in a sandbox with no network: any command that ends with 0 when the work is fine, such as tests, a linter or a build. It runs after each turn of the agent, unless the project's settings say another time. Set or change it there.</p>
-      <div id="project-table" className="overflow-x-auto"><ProjectTable here={here} /></div>
+      <div id="project-table" className="overflow-x-auto"><ProjectTable look={look} /></div>
     </>
   );
 }

@@ -647,6 +647,7 @@ fn answer(
             req.query.get("since").map(String::as_str),
             req.query.get("tz").map(String::as_str),
             org,
+            req.query.get("workspace").map(String::as_str),
         ),
         // Tools: what agents can do with Workroom's own, and the MCP servers of this machine, which a named agent's file names by their ids.
         ("GET", ["api", "abilities"]) => Ok(engine.abilities_view()),
