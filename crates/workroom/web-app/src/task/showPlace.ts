@@ -4,25 +4,33 @@
 /** How long it stays marked; page.css fades the tint over the same time. */
 export const SHOWN_MS = 3000;
 const MARK = "found-words";
+/** What the page adds to a text that is shown, and no reader takes for a part of it. */
+export const ADDED = ".ln, [aria-hidden=true]";
 
-/** Where `words` stand first in what `el` shows, in any letter case, also across bold or a link. Null where the message
- *  is written otherwise than it shows (Markdown's own signs between the words). */
-function rangeOf(el: HTMLElement, words: string): Range | null {
-  const q = words.trim().toLowerCase();
-  const nodes: Text[] = [];
-  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-  while (walk.nextNode()) nodes.push(walk.currentNode as Text);
-  const at = q ? nodes.map((n) => n.data).join("").toLowerCase().indexOf(q) : -1;
-  if (at < 0) return null;
-  const range = document.createRange();
-  let before = 0, begun = false;
-  for (const n of nodes) {
-    const end = before + n.data.length;
-    if (!begun && at < end) { range.setStart(n, at - before); begun = true; }
-    if (begun && at + q.length <= end) { range.setEnd(n, at + q.length - before); return range; }
-    before = end;
+/** Where `words` stand first in what `el` shows, or after it in `within`: in any letter case, also across bold or a link,
+ *  and across paragraphs and lines, however the words are spaced there. Null where the message is written otherwise than
+ *  it shows (Markdown's own signs between the words). */
+function rangeOf(el: HTMLElement, words: string, within: HTMLElement): Range | null {
+  const q = words.toLowerCase().replace(/\s+/g, "");
+  // Every character that shows, but for spaces, and where it stands. What the page adds (a line's number) is none of it.
+  let text = "";
+  const at: [Text, number][] = [];
+  const walk = document.createTreeWalker(within, NodeFilter.SHOW_TEXT);
+  walk.currentNode = el;
+  while (walk.nextNode()) {
+    const n = walk.currentNode as Text;
+    if (n.parentElement?.closest(ADDED)) continue;
+    for (let i = 0; i < n.data.length; i++) {
+      const c = n.data[i].toLowerCase();
+      if (c.length === 1 && c.trim()) { text += c; at.push([n, i]); }
+    }
   }
-  return null;
+  const from = q ? text.indexOf(q) : -1;
+  if (from < 0) return null;
+  const range = document.createRange(), [last, end] = at[from + q.length - 1];
+  range.setStart(...at[from]);
+  range.setEnd(last, end + 1);
+  return range;
 }
 
 /** Opens what is folded around `node`: a note stands in a group that folds, a long one's rest under "Details". */
@@ -40,9 +48,10 @@ function scrollerOf(el: HTMLElement): HTMLElement | null {
 
 let over: (() => void) | undefined;
 
-export function showPlace(el: HTMLElement, words: string) {
+/** `within`: what the words may go on in after `el`, where they are more than that shows. */
+export function showPlace(el: HTMLElement, words: string, within = el) {
   over?.();
-  const range = rangeOf(el, words);
+  const range = rangeOf(el, words, within);
   unfold(el);
   if (range) unfold(range.startContainer);
   // A long message is higher than the window: it is the words that come to the middle, not the message.

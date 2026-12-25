@@ -462,7 +462,9 @@ table.projects td { vertical-align:middle; }
 /* A place Ctrl K found in the conversation: marked, and the tint fades by itself (task/showPlace.ts). */
 [data-entry]:focus { outline:none; }
 .found-place { background:var(--wb-tint); border-radius:6px; box-shadow:0 0 0 6px var(--wb-tint); }
+::highlight(marked-words) { background-color:var(--wb-tint); text-decoration:underline 2px var(--wb-accent); }
 ::highlight(found-words) { background-color:var(--wb-accent); color:var(--primary-foreground); }
+#diff .ln::highlight(found-words) { background-color:transparent; color:inherit; }
 @media (prefers-reduced-motion: no-preference) { .found-place { animation:found-place 3s ease-in forwards; } }
 @keyframes found-place { 60% { background:var(--wb-tint); box-shadow:0 0 0 6px var(--wb-tint); } to { background:transparent; box-shadow:0 0 0 6px transparent; } }
 .cutnote { color:var(--wb-dim); font-style:italic; font-size:12.5px; }
@@ -503,6 +505,12 @@ table.projects td { vertical-align:middle; }
 .cm-chip.pic { padding:3px 4px 3px 3px; }
 .cm-chip .cm-thumb { border:0; background:none; padding:0; border-radius:6px; cursor:zoom-in; flex:none; display:block; line-height:0; }
 .cm-chip .cm-thumb:focus-visible { outline:2px solid var(--wb-accent); outline-offset:1px; }
+/* A place the message replies to: its words, then what is said about them. */
+.cm-chip.mark { max-width:min(100%, 420px); padding-left:2px; }
+.cm-chip .cm-mark { display:flex; align-items:center; gap:6px; min-width:0; padding:2px 4px; border-radius:6px; font-size:12.5px; line-height:1.4; color:var(--wb-ink); cursor:pointer; }
+.cm-chip .cm-mark .nm.words { flex:0 1 auto; min-width:4ch; max-width:26ch; font-style:italic; color:var(--wb-muted); }
+.cm-chip .cm-mark:focus-visible { outline:2px solid var(--wb-accent); outline-offset:1px; }
+@media (pointer: coarse) { .cm-chip.mark { min-height:36px; } .cm-chip.mark button { min-height:36px; min-width:32px; } }
 .cm-chip.pic img { width:44px; height:44px; object-fit:cover; border-radius:6px; }
 #task-attach { display:inline-flex; align-items:center; gap:6px; }
 #task-chips { margin:0; }
@@ -689,6 +697,10 @@ kbd:not(:where(.kit, .kit :not(.legacy, .legacy *), [data-slot])) { font-family:
 .rv-diff .diff { border:0; border-radius:0; max-height:70vh; overflow:auto; }
 .diff.numbered div { display:grid; grid-template-columns:40px 40px minmax(0, 1fr); padding:0; }
 .diff.numbered .ln { color:var(--wb-dim); text-align:right; padding-right:10px; user-select:none; }
+/* Lines that can be marked and replied to (task/MarkLines.tsx): by their number, with the arrow keys, or over their text. */
+.diff.lines:focus-visible { outline:2px solid var(--wb-accent); outline-offset:-2px; }
+.diff.lines [data-line] .ln { cursor:pointer; } .diff.lines [data-line]:hover .ln { color:var(--wb-ink); }
+.diff.lines .picked { box-shadow:inset 3px 0 0 var(--wb-accent); background-image:linear-gradient(var(--wb-tint), var(--wb-tint)); } .diff.lines .picked .ln { color:var(--wb-ink); }
 .diff.numbered .code { padding-right:12px; white-space:pre; }
 .diff.numbered .file { display:grid; } .diff.numbered .nolines { display:block; padding:6px 12px; }
 .rv-review { display:flex; flex-direction:column; gap:6px; }

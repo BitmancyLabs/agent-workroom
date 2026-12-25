@@ -6,6 +6,7 @@ import { getAppState } from "./appState";
 import { api } from "./call";
 import { loadedBuild } from "./pageBuild";
 import "./pageSource";
+import type { RemarkProps } from "./marks";
 import { signInEnded } from "./signin";
 
 export type Later<T> = {
@@ -71,6 +72,7 @@ export type Pages = {
   builtFrom: string;
   KIT_PAGES: Record<LaterPage, ComponentType>;
   Setup: ComponentType; SettingsDialog: ComponentType<{ openSetup: () => void }>; ProjectSettingsDialog: ComponentType;
+  RemarkBox: ComponentType<RemarkProps>;
 };
 
 /** They are in ui-pages.js. */

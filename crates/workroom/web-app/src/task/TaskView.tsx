@@ -45,7 +45,11 @@ import { ReviewPane } from "./Review";
 import { RecordPane } from "./RecordPane";
 import { MessagesPane, useMessages } from "./Messages";
 import { carry, progress, settle, toast } from "../lib/toast";
-import type { Place, Tab, Want } from "../lib/openTask";
+import { openPlace, type Place, type Tab, type Want } from "../lib/openTask";
+import { GoToMark, ONLY_MARKS, wireOfMark, type Mark } from "../lib/marks";
+import { useSelected, wordsMarked } from "./marking";
+import { ReplyTo } from "./ReplyTo";
+import { SaidMarks } from "./SaidMarks";
 import { SHOWN_MS, showPlace } from "./showPlace";
 import { ownWordsOf, ownWordsUsed } from "../lib/ownWords";
 import { useNav } from "../lib/route";
@@ -112,7 +116,7 @@ function useTask(id: number) {
           const roles = new Set((cached.sessions ?? []).map((s: any) => s.id));
           if (e.session_id && !roles.has(e.session_id)) soon();
         }
-        if (e.kind === "note" && e.data?.text_back) setTextBack({ n: e.id, text: e.data.text_back });
+        if (e.kind === "note" && e.data?.text_back) setTextBack({ n: e.id, text: e.data.text_back, marks: e.data.marks_back });
         if (STREAM_KINDS.has(e.kind)) setExtra((xs) => [...xs, e as Ev]);
         if (["ask", "answer", "state", "result", "note", "check", "workflow"].includes(e.kind)) soon();
       },
@@ -135,7 +139,7 @@ function useTask(id: number) {
 // A message the person sent that Workroom has not answered for yet: shown at once, where it will be (the conversation,
 // or the line of waiting messages while a turn runs), marked as being sent. It goes when the answer comes: the message
 // is then the server's own, from its event, in the same place; a refused one goes back into the box.
-export type Pending = { key: string; text: string; attachments: any[]; after: number; ts: number; queue: boolean };
+export type Pending = { key: string; text: string; attachments: any[]; marks: Mark[]; after: number; ts: number; queue: boolean };
 let pendingN = 0;
 
 /** The pending messages still to show: one goes as soon as the server's own copy of it is there (its prompt event in
@@ -218,6 +222,8 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
     if (narrow) setInfo((x) => !x); else setDocked((x) => !x);
   }, [narrow, detailsShown, setDocked]);
   const [looked, setLooked] = useState<string | null>(null);
+  // The lines of a mark that were asked for under Changes, until they are shown.
+  const [toLines, setToLines] = useState<Mark | null>(null);
   const task = v?.task;
   const diff = useDiff(id, task?.head_sha, !!task);
   const files = useMemo(() => (diff.data ? filesOfWork(diff.data) : []), [diff.data]);
@@ -248,8 +254,9 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
     if (tab === "session") return;
     if (narrow) setInfo(true); else setDocked(true);
   }, [tab]);
-  useEffect(() => { frame.classList.toggle("info-open", info && narrow); }, [frame, info, narrow]);
-  useEffect(() => { frame.classList.toggle("details-shut", !docked); }, [frame, docked]);
+  // Both before the effects of what stands in the panel: a mark's lines are brought into view there, which takes one that shows.
+  useLayoutEffect(() => { frame.classList.toggle("info-open", info && narrow); }, [frame, info, narrow]);
+  useLayoutEffect(() => { frame.classList.toggle("details-shut", !docked); }, [frame, docked]);
   // Opened over a narrow page, the details close when the page grows wide enough for them to sit beside it.
   useEffect(() => { if (!narrow) setInfo(false); }, [narrow]);
   useEffect(() => {
@@ -366,10 +373,19 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   // anything else is refused.
   const merge = () => finish(id, project.base_branch, looked || task.head_sha || undefined);
   const readAgain = () => void queryClient.invalidateQueries({ queryKey: ["task", id] });
+  // Where a mark's words stand: in the conversation, or in the file under Changes.
+  const goToMark = (mark: Mark) => {
+    logAction("mark.go", { kind: mark.at.kind });
+    if (mark.at.kind === "answer") return openPlace(id, { entry: mark.at.entry, words: mark.words }, go);
+    setToLines(mark);
+    setTab("changes");
+    if (narrow) setInfo(true); else setDocked(true);
+  };
   const retry = async () => {
     const last = [...(v.turns ?? [])].reverse().find((t: any) => roles[t.session_id] === "author");
     if (!last) return toast("There is no turn to try again. Send a follow-up instead.", true);
-    return begin(act(() => api("POST", `/api/tasks/${id}/prompt`, { text: last.prompt })), "The turn is tried again.", turnBusy);
+    const marks: Mark[] = events.find((e) => e.kind === "prompt" && e.data?.turn === last.id && e.data.by === "person")?.data.marks ?? [];
+    return begin(act(() => api("POST", `/api/tasks/${id}/prompt`, { text: last.prompt, attachments: marks.map(wireOfMark) })), "The turn is tried again.", turnBusy);
   };
   const actions = {
     start: () => begin(taskAct("start", {}, null), v.no_sandbox ? "The agent is starting." : "The agent is starting in its sandbox.", turnBusy),
@@ -461,8 +477,9 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
       // Shown now, before the server answers: starting a turn can take seconds (a sandbox made after a restart).
       const key = `p${++pendingN}`;
       const after = events.length ? events[events.length - 1].id : 0;
-      setPending((ps) => [...ps, { key, text, after, ts: Date.now() / 1000, queue: running,
-        attachments: attachments.map((a: any) => ({ name: a?.name ?? "attachment", type: a?.type ?? a?.contentType ?? "", size: a?.size ?? 0 })) }]);
+      const marks = attachments.flatMap((a: any) => a?.mark ?? []), files = attachments.filter((a: any) => !a?.mark);
+      setPending((ps) => [...ps, { key, text: text.trim() || files.length ? text : ONLY_MARKS, after, ts: Date.now() / 1000, queue: running, marks,
+        attachments: files.map((a: any) => ({ name: a?.name ?? "attachment", type: a?.type ?? a?.contentType ?? "", size: a?.size ?? 0 })) }]);
       let r: any = null;
       try {
         r = await taskAct("prompt", { text, attachments: attachments.length ? attachments : undefined }, null);
@@ -503,6 +520,8 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   };
   latest.current = impl;
 
+  // Marked words and lines can be replied to where a message can be sent.
+  const reply = chatView(st, v, textBack, agentMenu(v.chat ? here?.st ?? st : st, v)), takesReply = !reply.disabled && !isOpenAttempt(task);
   const tabBar = (
         <div className="tabs" id="tabs">
           <button data-tab="session" className={tab === "session" ? "on" : undefined} type="button" onClick={() => setTab("session")}>Overview</button>
@@ -513,12 +532,12 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   );
   const panes = (<>
         {tab === "changes" ? <ReviewPane id={id} v={v} diff={diff.data} diffError={diff.error as Error | null} files={files} setLooked={setLooked}
-          show={show} words={words} actions={actions} looked={looked} cut={!!cut} /> : <section id="pane-changes" className="review-screen" hidden />}
+          show={show} words={words} actions={actions} looked={looked} cut={!!cut} replies={takesReply} toLines={toLines} onWent={() => setToLines(null)} /> : <section id="pane-changes" className="review-screen" hidden />}
         {tab === "record" ? <RecordPane id={id} /> : <section id="pane-record" hidden />}
         {tab === "messages" && !chat ? <MessagesPane id={id} /> : <section id="pane-messages" hidden />}
   </>);
   return (
-    <>
+    <GoToMark value={goToMark}>
       {confirmDialog}
       {finishDialog}
       {keepDialog}
@@ -558,7 +577,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
         {!chat && v.quick_check ? <div id="t-quick" className="dim small">{capital(v.quick_check.words)}</div> : null}
         {chat ? null : <FlowBar id={id} task={task} flow={v.workflow} finish={toFinish && show.merge ? { words: words.merge, run: () => void actions.merge() } : undefined} />}
         <SessionPane hidden={false} v={v} st={st} events={events} blocks={blocks} early={early && { blocks: earlyBlocks, more: early.earlier }} place={asked} doing={doing} projectName={projectName}
-          view={withPendingQueue(chatView(st, v, textBack, agentMenu(v.chat ? here?.st ?? st : st, v)), stillPending(pending, events, v.queued ?? []), events)} bridge={bridge}
+          replies={takesReply} view={withPendingQueue(reply, stillPending(pending, events, v.queued ?? []), events)} bridge={bridge}
           pending={stillPending(pending, events, v.queued ?? []).filter((p) => !p.queue)} preparing={preparing} onStop={() => void actions.stop()} onFinish={show.merge ? () => void actions.merge() : undefined} now={now} />
       </div>
       <Details v={seen} st={st} now={now} files={files} diffPending={diff.isPending} fileCount={countOfWork(diff.data)} onClose={() => setInfo(false)}
@@ -583,7 +602,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
           {button("unkeep", "", "Undo keeping", "Take this task's work back out of your folder")}
           {button("discard", "danger", "Discard", "Give this task up: its work copy is removed; its work stays in the project, on its branch.")}
         </>} />
-    </>
+    </GoToMark>
   );
 }
 
@@ -625,20 +644,25 @@ function PendingMsg({ p, preparing }: { p: Pending; preparing: string }) {
     <div><div className="who">You<span className="sending">{" · Sending…"}</span></div>
       <div className="body"><div data-kind="prompt">
         {p.attachments.length ? <div className="sent-with">{p.attachments.map((a, i) => <AttachedChip key={`${i}-${a.name}`} a={a} />)}</div> : null}
-        <div className="say">{p.text}</div>
+        <SaidMarks marks={p.marks} />
+        {p.marks.length && p.text === ONLY_MARKS ? null : <div className="say">{p.text}</div>}
         {preparing ? <div className="dim small preparing" role="status">{preparing}</div> : null}
       </div></div></div>
   </div>;
 }
 
-function SessionPane({ hidden, v, st, events, blocks, early, place, doing, projectName, view, bridge, onStop, onFinish, now, pending, preparing }: {
+function SessionPane({ hidden, v, st, events, blocks, early, place, doing, projectName, view, bridge, onStop, onFinish, now, pending, preparing, replies }: {
   hidden: boolean; v: any; st: any; events: Ev[]; blocks: Block[]; early?: { blocks: Block[]; more: boolean }; place?: Place & { n: number }; doing: ReturnType<typeof nowDoing>; projectName: string;
-  view: View; bridge: Bridge; onStop: () => void; onFinish?: () => void; now: number; pending: Pending[]; preparing: string;
+  view: View; bridge: Bridge; onStop: () => void; onFinish?: () => void; now: number; pending: Pending[]; preparing: string; replies: boolean;
 }) {
   const { beside: inBeside } = useNav();
   const box = useRef<HTMLDivElement>(null);
   const asks = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
+  // Words of an answer that the person marks, to reply to them. Meanwhile nothing moves the conversation under them.
+  const marked = useSelected(box, replies, (range) => wordsMarked(box.current!, range));
+  const still = useRef(false);
+  const toEnd = () => { const el = box.current; if (el && atEnd.current && !still.current) el.scrollTop = el.scrollHeight; };
   const task = v.task;
   const perms: any[] = v.permissions ?? [];
   const working = task.state === "working" && !perms.length;
@@ -659,7 +683,7 @@ function SessionPane({ hidden, v, st, events, blocks, early, place, doing, proje
     };
     const onScroll = () => {
       if (Date.now() - byHand < 1000) atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-      else if (atEnd.current) el.scrollTop = el.scrollHeight;
+      else toEnd();
     };
     const hands = ["wheel", "touchstart", "touchmove", "pointerdown"] as const;
     for (const h of hands) el.addEventListener(h, hand, { passive: true });
@@ -667,18 +691,17 @@ function SessionPane({ hidden, v, st, events, blocks, early, place, doing, proje
     el.addEventListener("scroll", onScroll, { passive: true });
     // The box getting smaller, and what is in it getting taller without a new block (a reply's text laid out late, a
     // font arriving, the frame around it settling as the page starts) both keep it at its end.
-    const stick = () => { if (atEnd.current) el.scrollTop = el.scrollHeight; };
-    const ro = new ResizeObserver(stick);
+    const ro = new ResizeObserver(toEnd);
     const watch = () => { ro.observe(el); for (const c of el.children) ro.observe(c); };
     watch();
-    const mo = new MutationObserver(() => { watch(); stick(); });
+    const mo = new MutationObserver(() => { watch(); toEnd(); });
     mo.observe(el, { childList: true });
     return () => {
       el.removeEventListener("scroll", onScroll); ro.disconnect(); mo.disconnect();
       for (const h of hands) el.removeEventListener(h, hand); window.removeEventListener("keydown", key);
     };
   }, []);
-  useLayoutEffect(() => { const el = box.current; if (el && atEnd.current) el.scrollTop = el.scrollHeight; }, [blocks]);
+  useLayoutEffect(toEnd, [blocks]);
   // A message the person just sent is always brought into view, wherever the conversation was scrolled to.
   useLayoutEffect(() => { const el = box.current; if (el && pending.length) { el.scrollTop = el.scrollHeight; atEnd.current = true; } }, [pending.length]);
   useLayoutEffect(() => { if (!hidden && box.current) { box.current.scrollTop = box.current.scrollHeight; atEnd.current = true; } }, [hidden]);
@@ -742,6 +765,7 @@ function SessionPane({ hidden, v, st, events, blocks, early, place, doing, proje
         {blocks.map((b) => <BlockView key={b.key} b={b} />)}
         {pending.map((p, i) => <PendingMsg key={p.key} p={p} preparing={i === pending.length - 1 ? preparing : ""} />)}
       </div>
+      <ReplyTo task={task.id} found={marked} root={box} held={(on) => { still.current = on; }} />
       <div id="working" className="working" role="status" hidden={!working}>
         <span className="spin" aria-hidden="true" /><span className="w-what" title={what}>{what}</span>
         {stepS !== null && <span className="w-step mono" title="time on this step">{`this step ${spentWords(stepS)} ·`}</span>}

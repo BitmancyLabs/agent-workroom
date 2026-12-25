@@ -11,6 +11,8 @@ import { act, api } from "../lib/api";
 import { attemptOf } from "../lib/attempts";
 import { useKeptWords } from "../lib/keyNotice";
 import { openProjectSettings } from "../lib/openSettings";
+import { ONLY_MARKS } from "../lib/marks";
+import { SaidMarks } from "./SaidMarks";
 import { OWN_COMMAND } from "../lib/ownWords";
 import { readTask } from "../lib/queries";
 import { toast } from "../lib/toast";
@@ -73,7 +75,8 @@ function ItemView({ item }: { item: Item }) {
         ...item.mentions.map((m) => <Chip key={`m-${m}`} ic="@" name={m} title="Pointed at in the work copy" />)];
       return <div data-kind="prompt" data-entry={entry}>
         {sent.length ? <div className="sent-with">{sent}</div> : null}
-        <div className="say">{item.text}</div>
+        <SaidMarks marks={item.marks} />
+        {item.marks?.length && item.text === ONLY_MARKS ? null : <div className="say">{item.text}</div>}
         {item.steered ? <div className="dim small steered">Sent while it worked: it went in after a step</div> : null}
       </div>;
     }

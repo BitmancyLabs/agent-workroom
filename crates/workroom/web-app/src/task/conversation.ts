@@ -8,6 +8,7 @@
 import { ownToolWords, withoutMarks } from "../lib/ownTools";
 import { allowedWords, capital, local, lower1, plural, quoted, seconds, short } from "../lib/words";
 import { cost } from "../lib/figures";
+import type { Mark } from "../lib/marks";
 import { plainWhy } from "../lib/plain";
 
 export type Ev = { id: number; kind: string; ts?: number; session_id?: string | null; task_id?: number | null; data?: any };
@@ -21,7 +22,7 @@ export type Step = {
 };
 export type Item =
   | { t: "steps"; key: string; steps: Step[] }
-  | { t: "you"; key: string; text: string; attachments: any[]; mentions: string[]; steered: boolean }
+  | { t: "you"; key: string; text: string; attachments: any[]; marks?: Mark[]; mentions: string[]; steered: boolean }
   | { t: "say"; key: string; text: string; kind: string }
   | { t: "asked"; key: string; questions: string[] }
   | { t: "event"; key: string; kind: string; text: string };
@@ -347,7 +348,7 @@ function showPrompt(c: Building, e: Ev, d: any) {
   if (typeof d.agent === "string" && d.agent.trim()) c.answering = d.agent;
   if (d.role === "reviewer") return c.line(e, "An earlier version of Workroom asked a second agent to review this change (the full request is in the record).");
   if (d.by === "person") {
-    const said: Item = { t: "you", key: `e${e.id}`, text: d.text ?? "", attachments: d.attachments ?? [], mentions: d.mentions ?? [], steered: !!d.steered };
+    const said: Item = { t: "you", key: `e${e.id}`, text: d.text ?? "", attachments: d.attachments ?? [], marks: d.marks, mentions: d.mentions ?? [], steered: !!d.steered };
     c.message("you", e).items.push(said);
     return c.sayAccess(e, d.turn);
   }
@@ -710,6 +711,11 @@ const NOTES: { is: (d: any, where?: Where) => unknown; show: Show }[] = [
 ];
 
 function showNote(c: Building, e: Ev, d: any) {
+  // A message to a step of a workflow that replies to marked places shows as any other message that does.
+  if (d.comment && d.marks?.length) {
+    c.message("you", e).items.push({ t: "you", key: `e${e.id}`, text: String(d.text ?? "").replace(/^You wrote: /, ""), attachments: [], marks: d.marks, mentions: [], steered: false });
+    return;
+  }
   const kind = NOTES.find((n) => n.is(d, c.where));
   const show = kind?.show ?? (d.warn ? showWarning : showSetupNote);
   show(c, e, d);

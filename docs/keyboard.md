@@ -12,6 +12,7 @@ its own. On a Mac, Ctrl is Cmd and Alt is Option.
 | Ctrl K | The box at the top: tasks, pages, commands, what was said |
 | Ctrl B | Hides or shows the side column |
 | Ctrl Alt B | Hides or shows a task's details |
+| Ctrl F2 | Reply to the marked words: with words marked in an answer, or lines of a change, opens the box for what you say about them |
 | Up, in an empty reply box | Brings back your last message in this conversation. While a message waits to be sent, opens the last waiting one to change instead, so that none is sent twice |
 
 Enter, Shift Enter, Ctrl Enter, Escape, `/`, `@` and the arrow keys do in a box or a list what they do everywhere. They
@@ -35,7 +36,8 @@ of NVDA, JAWS, VoiceOver, Narrator and Orca. Ctrl with a letter is nearly all ta
 types characters on many keyboards, and starts programs on Windows (Ctrl Alt N starts NVDA). A single letter is a command
 of a screen reader. Of the function keys, F1, F3 to F7 and F9 to F12 belong to a browser, and F8 to JAWS. That leaves F2,
 which none of them uses without a modifier of its own; Control F2 is the menu bar on a Mac, where Workroom's Ctrl is Cmd.
-On many laptops the function keys need Fn.
+The keys around F2 are for what a person does with a task, so replying to marked words is Ctrl F2; some Linux desktops change to
+their second workspace with it, and a person there gives the row another key. On many laptops the function keys need Fn.
 
 Ctrl K, Ctrl B and Ctrl Alt B are older than this list and stay, though browsers have uses for them (a search in the
 address bar, the bookmarks): the page takes them while it has the keyboard.

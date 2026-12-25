@@ -2258,11 +2258,31 @@ text files are put in the folder too, beside what the message shows of them, so 
 The conversation and the record show each attachment's name, kind and size (and where a saved one is), never its
 contents.
 
+### Reply to the exact words
+
+Mark words in an agent's answer, or lines of a task's change under Changes, and press **Reply to this**: say what you
+think of them, and press **Add**. They stand above the reply box, in the order of the conversation or the file, until you send
+the message; with nothing else in the box they go alone. **Send** in the small box sends at once. At most 20 places go with one
+message, each with up to 4,000 characters.
+
+- Lines are marked with the mouse, by a press on a line's number (with Shift, up to that line), or with the arrow keys
+  once the lines have the keyboard: Shift takes more along, Enter replies. They always go whole, with lines taken out and
+  lines that did not change too. The [key](keyboard.md) Ctrl F2 opens the box for what is marked.
+- A press on a marked place, above the box or in the message you sent, brings its words back into view. Lines the agent has
+  changed since are not there any more, and the page says so.
+- What you marked is kept with the words you have not sent, in this browser's tab.
+- Every agent program gets the same text: each place is quoted, with `>` before every line of it, and says where it is from: an
+  answer in this conversation, or the file, its lines and the commit you read them at, and that the file has changed since
+  when it has. Your own remark follows each. Words that came from a file or an agent cannot end their own quotation, so
+  they are not taken for yours.
+- The conversation shows what you marked with your message. The record says only how many places went with it.
+- An attempt's own page has none of this: attempts of one task are told the same.
+
 ### A key in a message
 
 Before a new task, a quick chat, a message (also one that waits and is changed), a side question, an answer to an agent, a
 note with a move, a request to a goal, the sentences of a quick check in your own words, an agent's note or skill that you write or
-approve, or the reason of a hand-over are sent, Workroom looks for a key in them and in the text files attached. When it finds one, nothing is sent and the page says: "This looks like a key. If you send
+approve, or the reason of a hand-over are sent, Workroom looks for a key in them, in the text files attached, and in the words you marked and what you say about them. When it finds one, nothing is sent and the page says: "This looks like a key. If you send
 it, the agent and the model it works with read it, and it stays in this conversation."
 
 - **Take it out** leaves the rest in the box, for you to read over and send. In an attached file, only what goes with the

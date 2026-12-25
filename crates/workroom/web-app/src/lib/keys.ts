@@ -4,9 +4,9 @@
 //
 // A key is written as a person reads it: "Ctrl Alt B", "Shift F2". On a Mac, Ctrl is Cmd and Alt is Option.
 // docs/keyboard.md says why each default is what it is. None may do what cannot be undone.
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 
-export type KeyId = "next" | "reply" | "new" | "jump" | "side" | "details" | "last";
+export type KeyId = "next" | "reply" | "new" | "jump" | "side" | "details" | "mark" | "last";
 type Key = { words: string; help: string; keys: string };
 /** The keys a person can change or switch off, in the order Settings shows them. */
 export const KEYS: Record<KeyId, Key> = {
@@ -16,6 +16,7 @@ export const KEYS: Record<KeyId, Key> = {
   jump: { words: "Find or do anything", help: "Goes to the box at the top: tasks, pages, commands and what was said.", keys: "Ctrl K" },
   side: { words: "Side column", help: "Hides or shows the column on the left.", keys: "Ctrl B" },
   details: { words: "Task details", help: "Hides or shows the details of the open task.", keys: "Ctrl Alt B" },
+  mark: { words: "Reply to the marked words", help: "With words marked in an answer, or lines of a change: opens the box for what you say about them, as “Reply to this” does.", keys: "Ctrl F2" },
   last: { words: "Your last message again", help: "In an empty reply box: brings back what you sent last, to change or send again. While a message waits to be sent, opens that one to change instead.", keys: "ArrowUp" },
 };
 export const KEY_IDS = Object.keys(KEYS) as KeyId[];
@@ -150,7 +151,8 @@ const does = new Map<KeyId, Set<() => void>>();
 /** Does `fn` when the keys of `id` are pressed, while the part of the page that says so is drawn. */
 export function useKey(id: KeyId, fn: () => void) {
   const now = useRef(fn);
-  useEffect(() => { now.current = fn; });
+  // With what is drawn, not after it: a press right then does what the page shows.
+  useLayoutEffect(() => { now.current = fn; });
   useEffect(() => {
     const run = () => now.current(), all = does.get(id) ?? new Set();
     does.set(id, all.add(run));

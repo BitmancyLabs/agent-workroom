@@ -563,6 +563,7 @@ impl Engine {
         // Attached files that are neither text nor pictures go into the work copy the agent sees, now that the turn
         // is there: the message names where.
         let with_it = self.save_attached(task_id, asked.sid, live, extra);
+        self.marks_now(task_id, extra);
         if let Some(sw) = chosen.switch.as_mut() {
             sw.told_before(title, prompt, asked.text);
         }
@@ -712,23 +713,17 @@ impl Engine {
     /// Say that the turn begins: its prompt in the conversation and in the record, and the task working.
     fn say_begun(&self, ctx: &TurnCtx) {
         let attached = ctx.extra.shown();
-        self.emit(
-            ctx.task_id,
-            ctx.sid,
-            "prompt",
-            // Who answers it, as the person reads it: the conversation names the turn's words after it.
-            json!({"text": ctx.prompt, "by": ctx.by, "role": ctx.role, "turn": ctx.turn_id, "attachments": attached, "mentions": ctx.extra.mentions,
-                "agent": self.speaker(ctx.task_id)}),
-        );
-        self.note(
-            ctx.task_id,
-            &ctx.by,
-            "prompt.send",
-            json!({"session": ctx.sid, "turn": ctx.turn_id, "role": ctx.role, "resumes": ctx.resume, "text": clip_clean(&ctx.prompt, 2000), "head": ctx.head,
-                "attachments": attached, "mentions": ctx.extra.mentions, "model": ctx.model, "effort": ctx.effort, "mode": ctx.mode,
-                "after_limit": ctx.extra.after_limit.is_some(), "after_restart": ctx.extra.after_restart.is_some() && ctx.extra.server_cuts == 0,
-                "server_cuts": ctx.extra.server_cuts}),
-        );
+        // Who answers it, as the person reads it: the conversation names the turn's words after it.
+        let mut said = json!({"text": ctx.prompt, "by": ctx.by, "role": ctx.role, "turn": ctx.turn_id, "attachments": attached,
+            "mentions": ctx.extra.mentions, "agent": self.speaker(ctx.task_id)});
+        ctx.extra.show_marks(&mut said);
+        self.emit(ctx.task_id, ctx.sid, "prompt", said);
+        let mut entry = json!({"session": ctx.sid, "turn": ctx.turn_id, "role": ctx.role, "resumes": ctx.resume, "text": clip_clean(&ctx.prompt, 2000), "head": ctx.head,
+            "attachments": attached, "mentions": ctx.extra.mentions, "model": ctx.model, "effort": ctx.effort, "mode": ctx.mode,
+            "after_limit": ctx.extra.after_limit.is_some(), "after_restart": ctx.extra.after_restart.is_some() && ctx.extra.server_cuts == 0,
+            "server_cuts": ctx.extra.server_cuts});
+        ctx.extra.count_marks(&mut entry);
+        self.note(ctx.task_id, &ctx.by, "prompt.send", entry);
         // The task was set working with the turn (`begin_in_db`); pages hear it here, after the prompt.
         self.emit(
             ctx.task_id,

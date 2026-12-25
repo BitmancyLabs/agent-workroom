@@ -6,6 +6,7 @@ use super::*;
 mod attachments;
 mod choices;
 pub(super) mod item_files;
+mod marks;
 mod queue;
 
 use super::attached_folder::{saved_dir, SAVED_DIR};
@@ -38,6 +39,8 @@ pub(super) struct Extra {
     pub files: Vec<(String, String)>,
     /// Other files: saved in the work copy as the turn begins ([`attachments::save_docs_but`]), and named in the message.
     pub docs: Vec<Doc>,
+    /// Words of an answer, or lines of the change, that the person marked and replies to (`marks.rs`).
+    pub marks: Vec<super::marked_words::Mark>,
     /// Paths in the work copy the message points at with `@`.
     pub mentions: Vec<String>,
     /// What Workroom tells the agent before the person's words, and does not show as theirs: that the task was
@@ -145,6 +148,7 @@ impl Extra {
                 self.preface
             )
         };
+        text.push_str(&self.marks_told());
         let by = if self.by_lead {
             "the project's coordinator"
         } else {
@@ -337,15 +341,16 @@ impl Engine {
         let text = body["text"].as_str().unwrap_or("").trim().to_string();
         // A past task the person picked goes as its summary, which the server builds (`referred.rs`).
         let (body, referred) = self.with_referred(task_id, body)?;
+        let (body, mut marks) = marks::taken_from(body)?;
+        self.marks_of_task(task_id, &mut marks)?;
         let body = &body;
-        let extra = attachments_of(body)?;
-        if text.is_empty() && !extra.attached() {
-            return Err(no(400, "a follow-up needs text"));
-        }
-        let text = if text.is_empty() {
-            "Look at what I attached.".to_string()
-        } else {
-            text
+        let mut extra = attachments_of(body)?;
+        extra.marks = marks;
+        let text = match (text.is_empty(), extra.attached(), extra.marks.is_empty()) {
+            (false, ..) => text,
+            (true, true, _) => "Look at what I attached.".to_string(),
+            (true, false, false) => "Look at what I marked.".to_string(),
+            (true, false, true) => return Err(no(400, "a follow-up needs text")),
         };
         let (text, mut extra) = match first {
             Some(first) => actions::said_since(first, (text, extra)),
@@ -448,12 +453,10 @@ impl Engine {
         // With what the agent is told of a task this message reopened: the turn that takes it starts later.
         let stored = extra.stored_whole().to_string();
         let id = self.db(|c| queue_message(c, task_id, text, &stored, rest))?;
-        self.happened(
-            "person",
-            "prompt.queue",
-            &subject(task_id),
-            json!({"queued": id, "text": clip_clean(text, 2000), "attachments": extra.shown()}),
-        );
+        let mut entry =
+            json!({"queued": id, "text": clip_clean(text, 2000), "attachments": extra.shown()});
+        extra.count_marks(&mut entry);
+        self.happened("person", "prompt.queue", &subject(task_id), entry);
         self.emit(
             task_id,
             0,

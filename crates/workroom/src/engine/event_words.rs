@@ -23,8 +23,21 @@ pub(super) fn words_of(kind: &str, data: &Value) -> String {
             let picked: Vec<&str> = all.values().filter_map(Value::as_str).collect();
             picked.join(", ")
         }),
-        _ => data["text"].as_str().unwrap_or("").to_string(),
+        _ => with_marks(data["text"].as_str().unwrap_or("").to_string(), data),
     }
+}
+
+/// The person's words with the places they replied to, as the conversation shows them above the message: what they marked,
+/// and what they said about it. A mark that Workroom told an agent again (a step of a workflow) stands in no such event.
+fn with_marks(text: String, data: &Value) -> String {
+    let Some(marks) = data["marks"].as_array().filter(|_| data["by"] == "person") else {
+        return text;
+    };
+    let said = marks.iter().flat_map(|m| [&m["words"], &m["remark"]]);
+    let mut all: Vec<&str> = said.filter_map(Value::as_str).collect();
+    all.push(&text);
+    all.retain(|s| !s.is_empty());
+    all.join("\n")
 }
 
 /// The person's own words in a note: what they wrote to a step of a workflow (`flow_comment`), or with a move or a chosen
@@ -36,7 +49,7 @@ pub(super) fn persons_note(data: &Value) -> Option<String> {
     } else {
         data["moved"]["message"].as_str()?
     };
-    Some(said.to_string())
+    Some(with_marks(said.to_string(), data))
 }
 
 /// What the index holds of an event: every text a search may look at in it, whoever searches, each treated as the search
@@ -70,6 +83,18 @@ mod tests {
         let wrote =
             json!({"text": "You wrote: Shorter", "comment": true, "by": "person", "moved": null});
         assert_eq!(to_index("note", &wrote), "you wrote: shorter");
+        // The places a message replies to are found in that message, by what was marked and by what was said about it.
+        let marks = json!([{"at": {"kind": "answer", "entry": 1}, "words": "Two CUPS", "remark": "Make it four"}, {"words": "+x", "remark": ""}]);
+        let replied = json!({"text": "Please", "by": "person", "marks": marks});
+        assert_eq!(
+            to_index("prompt", &replied),
+            "two cups\nmake it four\n+x\nplease"
+        );
+        let step =
+            json!({"text": "You wrote: Please", "comment": true, "by": "person", "marks": marks});
+        assert!(to_index("note", &step).contains("make it four"));
+        let told_on = json!({"text": "Please", "by": "workroom", "marks": marks});
+        assert_eq!(to_index("prompt", &told_on), "please");
         let asked = json!({"question": "x", "input": {"questions": [{"question": "Which İ?"}, {"question": "What price?"}]}});
         assert_eq!(
             to_index("ask", &asked),

@@ -129,6 +129,7 @@ mod levels;
 mod links;
 mod made;
 mod maker;
+mod marked_words;
 mod mcp;
 mod mcp_server;
 mod me;

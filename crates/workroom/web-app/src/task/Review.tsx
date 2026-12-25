@@ -9,16 +9,21 @@ import { local } from "../lib/words";
 import { actionWords, useRecordActions } from "../lib/recordWords";
 import { Markdown } from "../lib/Markdown";
 import { useVerified } from "../lib/record";
+import { fileIdOf, MarkLines } from "./MarkLines";
+import type { Mark } from "../lib/marks";
+import { toast } from "../lib/toast";
 import { countOfWork, Diff, filesWord, partsOf, shownPath, type DiffFile, type Size } from "./Diff";
 import { FilePreview, previewOf } from "./Preview";
 import { saveWhole } from "./ChatFiles";
 import { FinishBar, stillThere, type Offered } from "./FinishBar";
 import { HowTested } from "./Tested";
 
-export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, words, actions, looked, cut = false }: Offered & {
+export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, words, actions, looked, cut = false, replies = false, toLines = null, onWent }: Offered & {
   id: number; v: any; diff: any; diffError: Error | null; files: DiffFile[]; setLooked: (head: string | null) => void; looked: string | null;
   // The last turn was cut by a restart or a Stop: its work is half done, and Finish is not the first thing offered.
   cut?: boolean;
+  // Its lines can be marked and replied to; and the lines of a mark to show, until they were (`onWent`).
+  replies?: boolean; toLines?: Mark | null; onWent: () => void;
 }) {
   // The one file read, by its path; null for all of them.
   const [picked, setFile] = useState<string | null>(null);
@@ -27,6 +32,13 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
   // What the person reads is what Finish takes.
   useEffect(() => { if (diff) setLooked(diff.head || null); }, [diff, setLooked]);
   useEffect(() => { if (picked && !files.some((f) => f.id === picked)) setFile(null); }, [files, picked]);
+  useEffect(() => {
+    if (toLines?.at.kind !== "lines" || !diff) return;
+    const its = fileIdOf(toLines.at);
+    if (files.some((f) => f.id === its)) return setFile(its);
+    toast(`${toLines.at.path} is no longer part of the change.`, true);
+    onWent();
+  }, [toLines, diff, files]); // eslint-disable-line react-hooks/exhaustive-deps
   const size: Size = {
     files: countOfWork(diff),
     add: files.reduce((n, f) => n + f.add, 0),
@@ -41,7 +53,7 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
       <FinishBar id={id} v={v} diff={diff} diffError={diffError} size={size} looked={looked} cut={cut} offered={{ show, words, actions }} />
       <div className="rv-grid">
         <FileList own={v.project.name} files={files} count={size.files} file={file} setFile={setFile} />
-        <ShownChange id={id} diff={diff} files={files} file={file} chat={!!v.chat} />
+        <ShownChange id={id} diff={diff} files={files} file={file} chat={!!v.chat} replies={replies} toLines={toLines} onWent={onWent} />
         <div className="box rv-review">
           {/* A quick chat has files to read, and no check of them. */}
           {v.chat ? null : <HowTested v={v} head={diff?.head} />}
@@ -105,8 +117,12 @@ function FileList({ own, files, count, file, setFile }: { own: string; files: Di
 
 /** The change itself. A file that has a preview (Markdown, a table, a picture) shows it first; its diff is one press
  *  away. Every file of a quick chat (`chat`) does. One that is there still can be saved. */
-function ShownChange({ id, diff, files, file, chat }: { id: number; diff: any; files: DiffFile[]; file: string | null; chat: boolean }) {
+function ShownChange({ id, diff, files, file, chat, replies, toLines, onWent }: {
+  id: number; diff: any; files: DiffFile[]; file: string | null; chat: boolean; replies: boolean; toLines: Mark | null; onWent: () => void;
+}) {
   const [raw, setRaw] = useState(false);
+  useEffect(() => { if (toLines) setRaw(true); }, [toLines]);
+  const headOf = (f: DiffFile): string => (f.of ? partsOf(diff).find((p) => p.project_id === f.of?.id)?.head : diff?.head) ?? "";
   const one = file ? files.find((f) => f.id === file) : undefined;
   // The diff of the project it is in: the task's own, or another that the task changes too.
   const its = one?.of ? partsOf(diff).find((p) => p.project_id === one.of?.id) : diff;
@@ -120,7 +136,7 @@ function ShownChange({ id, diff, files, file, chat }: { id: number; diff: any; f
         {saved ? <button id="rv-save" type="button" title="Save this file on the device you are at" onClick={() => void saveWhole(of, saved, its.head)}>Save</button> : null}
         <span id="rv-cut" className="dim small">{[diff, ...partsOf(diff)].some((d) => d?.cut) ? "the patch is cut for length" : ""}</span></div>
       {previewed && !raw ? <FilePreview of={of} path={previewed} head={its.head} />
-        : diff ? <Diff files={files} file={file} />
+        : diff ? (replies && files.length || toLines ? <MarkLines task={id} files={files} file={file} commitOf={headOf} replies={replies} toLines={toLines} onWent={onWent} /> : <Diff files={files} file={file} />)
         : <div id="diff" className="diff numbered" />}
     </div>
   );

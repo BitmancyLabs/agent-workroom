@@ -13,6 +13,7 @@ impl Extra {
             "images": self.images.iter().map(|(t, d, n)| json!({"type": t, "data": d, "name": n})).collect::<Vec<_>>(),
             "files": self.files.iter().map(|(n, t)| json!({"name": n, "text": t})).collect::<Vec<_>>(),
             "docs": self.docs.iter().filter(|d| d.at.is_empty()).map(|d| json!({"name": d.name, "type": d.kind, "data": d.data, "size": d.size, "of_item": d.of_item})).collect::<Vec<_>>(),
+            "marks": self.marks_stored(),
             "after_turn": self.after_turn,
         })
     }
@@ -80,6 +81,7 @@ impl Extra {
         self.images.extend(other.images);
         self.files.extend(other.files);
         self.docs.extend(other.docs);
+        self.marks.extend(other.marks);
         self.by_lead |= other.by_lead;
     }
 
@@ -120,6 +122,7 @@ impl Extra {
                     ..Doc::default()
                 })
                 .collect(),
+            marks: Extra::marks_from(&v["marks"]),
             mentions: Vec::new(),
             preface: String::new(),
             folders: String::new(),

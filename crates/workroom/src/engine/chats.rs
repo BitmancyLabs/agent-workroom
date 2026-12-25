@@ -240,18 +240,18 @@ impl Engine {
                 }
                 continue;
             }
-            let text = data["text"].as_str().unwrap_or("").trim();
+            let text = marked_words::said_with_marks(&data);
             if text.is_empty() {
                 continue;
             }
             // An agent's reply comes in parts (text between its tool calls): the parts of one reply are one message.
             match said.last_mut() {
-                _ if e["kind"] == "prompt" => said.push(Said::Me(text.to_string())),
+                _ if e["kind"] == "prompt" => said.push(Said::Me(text)),
                 Some(Said::Agent(reply)) => {
                     reply.push_str("\n\n");
-                    reply.push_str(text);
+                    reply.push_str(&text);
                 }
-                _ => said.push(Said::Agent(text.to_string())),
+                _ => said.push(Said::Agent(text)),
             }
         }
         let said: Vec<String> = said.iter().map(Said::words).collect();

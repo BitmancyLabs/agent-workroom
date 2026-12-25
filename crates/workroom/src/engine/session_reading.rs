@@ -27,6 +27,7 @@
 //! (`session.read`, by the reading agent, with the item, the part and the range).
 
 use super::find_said::{around, in_line, words_of, Look, Words};
+use super::marked_words::said_with_marks;
 use super::messages::{fresh_mark, without_mark};
 use super::*;
 
@@ -109,7 +110,10 @@ fn entry_line(
                 "workroom" => "Workroom sent".to_string(),
                 other => format!("{other} sent"),
             };
-            format!("{who}: {}", clip(&text("text"), MAX_ENTRY))
+            format!(
+                "{who}: {}",
+                clip(&redact(&said_with_marks(data)), MAX_ENTRY)
+            )
         }
         "say" => format!("the agent said: {}", clip(&text("text"), MAX_ENTRY)),
         "result" => {
