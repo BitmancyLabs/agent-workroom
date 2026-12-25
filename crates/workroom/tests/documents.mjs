@@ -26,9 +26,13 @@ const block = (p) => (typeof p === "string" ? `<w:p>${run(p)}</w:p>`
   : p.row ? `<w:tr>${p.row.map((c) => `<w:tc><w:p>${run(c)}</w:p></w:tc>`).join("")}</w:tr>` : `<w:p><w:pPr><w:outlineLvl w:val="${p.h - 1}"/></w:pPr>${run(p.text)}</w:p>`);
 export const docx = (paragraphs) => zipOf({ "[Content_Types].xml": "<Types/>", "word/document.xml":
   `<?xml version="1.0"?><w:document xmlns:w="w"><w:body>${paragraphs.map(block).join("").replace(/(<w:tr>.*<\/w:tr>)/, "<w:tbl>$1</w:tbl>")}</w:body></w:document>` });
-// A cell is a number, a text, or { day: 46392 } for a number shown as a day.
-export const xlsx = (rows) => zipOf({ "xl/workbook.xml": `<workbook><sheets><sheet name="Budget" sheetId="1" r:id="rId1"/></sheets></workbook>`,
-  "xl/_rels/workbook.xml.rels": `<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>`,
-  "xl/styles.xml": `<styleSheet><cellXfs><xf numFmtId="0"/><xf numFmtId="14"/></cellXfs></styleSheet>`,
-  "xl/worksheets/sheet1.xml": `<worksheet><sheetData>${rows.map((r, i) => `<row r="${i + 1}">${r.map((v, j) => v.day ? `<c r="${String.fromCharCode(65 + j)}${i + 1}" s="1"><v>${v.day}</v></c>` : typeof v === "number"
-    ? `<c r="${String.fromCharCode(65 + j)}${i + 1}"><v>${v}</v></c>` : `<c r="${String.fromCharCode(65 + j)}${i + 1}" t="inlineStr"><is><t>${esc(v)}</t></is></c>`).join("")}</row>`).join("")}</sheetData></worksheet>` });
+// A cell is a number, a text, or { day: 46392 } for a number shown as a day. `more`: further sheets, by their names.
+const cellOf = (v, at) => (v.day ? `<c r="${at}" s="1"><v>${v.day}</v></c>` : typeof v === "number" ? `<c r="${at}"><v>${v}</v></c>` : `<c r="${at}" t="inlineStr"><is><t>${esc(v)}</t></is></c>`);
+const sheetOf = (rows) => `<worksheet><sheetData>${rows.map((r, i) => `<row r="${i + 1}">${r.map((v, j) => cellOf(v, `${String.fromCharCode(65 + j)}${i + 1}`)).join("")}</row>`).join("")}</sheetData></worksheet>`;
+export const xlsx = (rows, more = {}) => {
+  const sheets = Object.entries({ Budget: rows, ...more });
+  return zipOf({ "xl/workbook.xml": `<workbook><sheets>${sheets.map(([name], i) => `<sheet name="${name}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("")}</sheets></workbook>`,
+    "xl/_rels/workbook.xml.rels": `<Relationships>${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Target="worksheets/sheet${i + 1}.xml"/>`).join("")}</Relationships>`,
+    "xl/styles.xml": `<styleSheet><cellXfs><xf numFmtId="0"/><xf numFmtId="14"/></cellXfs></styleSheet>`,
+    ...Object.fromEntries(sheets.map(([, its], i) => [`xl/worksheets/sheet${i + 1}.xml`, sheetOf(its)])) });
+};

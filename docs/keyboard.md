@@ -12,7 +12,7 @@ its own. On a Mac, Ctrl is Cmd and Alt is Option.
 | Ctrl K | The box at the top: tasks, pages, commands, what was said |
 | Ctrl B | Hides or shows the side column |
 | Ctrl Alt B | Hides or shows a task's details |
-| Ctrl F2 | Reply to the marked words: with words marked in an answer, or lines of a change, opens the box for what you say about them |
+| Ctrl F2 | Reply to the marked words: with words marked in an answer or a document, lines of a change, or cells of a table, opens the box for what you say about them |
 | Up, in an empty reply box | Brings back your last message in this conversation. While a message waits to be sent, opens the last waiting one to change instead, so that none is sent twice |
 
 Enter, Shift Enter, Ctrl Enter, Escape, `/`, `@` and the arrow keys do in a box or a list what they do everywhere. They

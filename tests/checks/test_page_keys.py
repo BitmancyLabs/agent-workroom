@@ -28,6 +28,8 @@ KNOWN = {
     "pages/CardPanel.tsx": "Ctrl Enter (FIXED): sends",
     "task/Sides.tsx": "Ctrl Enter (FIXED): sends",
     "task/MarkLines.tsx": "the arrows and Enter (FIXED), in the list of a change's lines; with Ctrl held they are the browser's own",
+    "task/MarkWords.tsx": "the arrows and Enter (FIXED), in a document that is drawn; with Ctrl held they are the browser's own",
+    "task/MarkCells.tsx": "the arrows and Enter (FIXED), in a table that is drawn; with Ctrl held they are the browser's own",
     "pages/Board.tsx": "a click with Ctrl held is the browser's own",
 }
 
