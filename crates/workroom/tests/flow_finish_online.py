@@ -40,12 +40,15 @@ def finish_online(base, others):
     h.ok("POST", f"/api/projects/{project}/finish-by", {"online": True})
     h.ok("POST", f"/api/projects/{project}/after-finish", {"command": f"cat letter.txt >> '{base}/fo-after'"})
 
+    standing = lambda t: h.ok("GET", f"/api/tasks/{t}/status")["standing"]
+
     def works(title, file):
         t = h.new_task(project, f"writenow {file} {title.lower()}", title=title, mode="accept-edits", start=True)
         h.wait(t, lambda v: idle(v) and v["turns"])
+        # What follows its turn may go on for a moment: until that is over the command line says that it is not ready.
+        until(lambda: standing(t) == "ready", f"{title} to be ready to finish")
         return t
 
-    standing = lambda t: h.ok("GET", f"/api/tasks/{t}/status")["standing"]
     letter, bill = works("Letter", "letter.txt"), works("Bill", "bill.txt")
     before = git(repo, "rev-parse", "main")
 

@@ -54,6 +54,8 @@ pub(super) struct Pull {
     /// GitHub merges it by itself once its rules are met; and where that stopped, the reason it gave last.
     pub by_itself: bool,
     pub stopped: String,
+    /// GitHub itself took it out of its merge queue last, as checks failed there; no person did, and no other program.
+    pub thrown_out: bool,
     /// Its checks have not all ended; somebody has to look at it first.
     pub checks_run: bool,
     pub asks_review: bool,
@@ -111,7 +113,7 @@ fn shown_link(url: &str) -> String {
 /// What is asked besides of those that GitHub is to merge by itself.
 const BY_ITSELF: &str = "id autoMergeRequest { enabledAt } \
     stopped: timelineItems(last: 1, itemTypes: [AUTO_MERGE_DISABLED_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { \
-    ... on AutoMergeDisabledEvent { reason } ... on RemovedFromMergeQueueEvent { reason } } }";
+    ... on AutoMergeDisabledEvent { reason } ... on RemovedFromMergeQueueEvent { reason actor { __typename login } } } }";
 
 /// The question about several, by number. `more` asks for what a sign-in with few rights may not see.
 fn question(repo: &Repo, numbers: &[i64], more: bool, rules: bool) -> String {
@@ -173,6 +175,12 @@ fn of_answer(p: &Value) -> Option<Pull> {
         id: word(&p["id"]),
         by_itself: is == Is::Open && p["autoMergeRequest"].is_object(),
         stopped: word(&p["stopped"]["nodes"][0]["reason"]),
+        thrown_out: {
+            let last = &p["stopped"]["nodes"][0];
+            last["actor"]["__typename"] == "Bot"
+                && word(&last["actor"]["login"]).starts_with("github-merge-queue")
+                && word(&last["reason"]).eq_ignore_ascii_case("failed_checks")
+        },
         checks_run: ["PENDING", "EXPECTED"].contains(&checks.as_str().unwrap_or("")),
         asks_review: ["REVIEW_REQUIRED", "CHANGES_REQUESTED"]
             .contains(&p["reviewDecision"].as_str().unwrap_or("")),

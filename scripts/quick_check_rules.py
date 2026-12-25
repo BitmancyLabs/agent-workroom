@@ -26,6 +26,7 @@ LAYOUT = "page:layout-phone page:layout-narrow page:layout-tablet page:layout-sm
 RULES = [
     # The engine: turns, tasks and what they run behind.
     (ENGINE + "turn/*", "flow:walk flow:quiet_turns flow:live_stream flow:cut_work"),
+    (ENGINE + "later*", "flow:put_aside flow:whose_move page:put-aside page:whose-move unit:workroom"),
     (ENGINE + "aside*", "flow:aside page:aside unit:workroom checks:side_copy"),
     (ENGINE + "own_servers.rs", "flow:server_off flow:account_fallback"),
     (ENGINE + "server_off.rs", "flow:server_off flow:turn_line flow:account_fallback page:server-off"),
