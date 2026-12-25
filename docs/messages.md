@@ -190,6 +190,10 @@ The setting `messages.reach` (`WORKROOM_MESSAGES_REACH`, or `workroom config set
 | `family` | Only the item that made this one, the items this one made, and the items made beside it |
 | `off` | None. No agent is given the message tools |
 
+An organization or a [workspace](agents.md#organizations) can keep its agents' messages closer (`messages.reach` in its
+file). That holds both ways between projects: with `project`, `family` or `off` there, no agent of another project sends it
+a new message either, whatever goal both items are in. One sent before still arrives.
+
 A project's coordinator ([coordinator.md](coordinator.md)) reaches the agent of each of its project's items,
 whatever the value but `off`, and each of those agents reaches it.
 
@@ -240,7 +244,8 @@ on the page under **Agents**, "Reading other sessions"):
 | `off` | None. No agent is given the tools |
 
 Its own item is always readable. Never an item of another organization or a quick chat (the person's own). A quick
-chat's agent is not given the tools.
+chat's agent is not given the tools. Nor an item of another project whose workspace keeps `sessions.reach` to `project` or
+closer: its agents read no other project, and no other project's agents read it.
 
 - **Read only.** The tools change nothing, start nothing and wake nobody; the other item is not told.
 - **Decided by Workroom.** The scope is worked out from the session the call came out of, through the sandbox's own

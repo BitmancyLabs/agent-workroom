@@ -232,7 +232,7 @@ fn lists(p: &Place, other: i64) -> Vec<(&'static str, Value)> {
         (
             "an agent's reach",
             json!(e
-                .within_reach(&row, "project", true)
+                .within_reach(&row, "sessions.reach", "project", true)
                 .unwrap()
                 .iter()
                 .map(|(t, _)| t["id"].clone())

@@ -585,7 +585,7 @@ impl Engine {
             return self.lead_peers(task_id, p["id"].as_i64().unwrap_or(0));
         }
         let mut out: Vec<Value> = self
-            .within_reach(&task, &reach, false)?
+            .within_reach(&task, crate::settings::MESSAGES_REACH, &reach, false)?
             .iter()
             .filter(|(t, _)| t["id"] != task["id"] && self.messaged(t))
             .map(|(t, how)| self.peer(t, how))
