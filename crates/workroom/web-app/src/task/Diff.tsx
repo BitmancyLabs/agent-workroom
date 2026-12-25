@@ -1,5 +1,5 @@
 // A change's patch, taken apart into its files, and those drawn with their line numbers.
-import type { ReactNode } from "react";
+import { useMemo, type HTMLAttributes, type ReactNode, type Ref } from "react";
 
 // `binary`: git has no lines to count for it (a picture, a Word document, a workbook): no +0 −0 is shown.
 // `of`: the other project it is in, of a task that changes several; `id` tells its files from those of the same name there.
@@ -34,27 +34,48 @@ export function parsePatch(patch?: string, of?: Other): DiffFile[] {
     else if (line.startsWith("+") && !line.startsWith("+++")) f.add++;
     else if (line.startsWith("-") && !line.startsWith("---")) f.del++;
   }
+  // The end of the patch's last line is no line of its own.
+  if (f?.lines.at(-1) === "") f.lines.pop();
   return files;
 }
 
-// One file's diff with its line numbers, old and new; or every file, one after another.
-// `file`: the `id` of the one to show. `elementId`: the drawn element's own, where a page shows several.
-export function Diff({ files, file, elementId = "diff" }: { files: DiffFile[]; file: string | null; elementId?: string }) {
-  if (!files.length) return <div id={elementId} className="diff numbered"><div className="dim nolines">No change on the task's branch yet.</div></div>;
-  const rows: ReactNode[] = [];
-  const row = (cls: string, a: ReactNode, b: ReactNode, code: string) => <div key={rows.length} className={cls || undefined}><span className="ln">{a}</span><span className="ln">{b}</span><span className="code">{code}</span></div>;
+/** One row of a drawn change: the line's number before (`a`) and after (`b`) the change, and its text with its sign.
+ *  `line`: it is a line of the file, not a heading or git's own note. */
+export type Row = { cls: string; a: number | null; b: number | null; code: string; line: boolean; file: DiffFile };
+/** The rows of one file, or of every file, one after another. `file`: the `id` of the one to show. */
+export function rowsOf(files: DiffFile[], file: string | null): Row[] {
+  const rows: Row[] = [];
   for (const f of file ? files.filter((x) => x.id === file) : files) {
-    if (!file) rows.push(row("file", null, null, shownPath(f)));
+    const row = (cls: string, a: number | null, b: number | null, code: string) => rows.push({ cls, a, b, code, file: f, line: a !== null || b !== null });
+    if (!file) row("file", null, null, shownPath(f));
     let o = 0, n = 0;
     for (const line of f.lines) {
       const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line);
-      if (hunk) { o = Number(hunk[1]); n = Number(hunk[2]); rows.push(row("hunk", null, null, line)); continue; }
+      if (hunk) { o = Number(hunk[1]); n = Number(hunk[2]); row("hunk", null, null, line); continue; }
       if (/^(index |--- |\+\+\+ |new file|deleted file|similarity|rename |old mode|new mode|Binary)/.test(line)) continue;
-      if (line.startsWith("+")) rows.push(row("add", null, n++, line));
-      else if (line.startsWith("-")) rows.push(row("del", o++, null, line));
-      else if (line.startsWith("\\")) rows.push(row("dim", null, null, line));
-      else if (line !== "" || o) rows.push(row("", o++, n++, line));
+      if (line.startsWith("+")) row("add", null, n++, line);
+      else if (line.startsWith("-")) row("del", o++, null, line);
+      else if (line.startsWith("\\")) row("dim", null, null, line);
+      else if (line !== "" || o) row("", o++, n++, line);
     }
   }
-  return <div id={elementId} className="diff numbered">{rows}</div>;
+  return rows;
 }
+
+// A change with its line numbers, old and new. `id`: the drawn element's own, where a page shows several. `lines`: its
+// lines can be marked (MarkLines.tsx), so each has an address, `data-line`, its place in `rows`.
+export function DiffRows({ rows, id, lines = false, box, ...rest }: { rows: Row[]; id: string; lines?: boolean; box?: Ref<HTMLDivElement> } & HTMLAttributes<HTMLDivElement>) {
+  const drawn = useMemo(() => rows.map((r, i) => (
+    <div key={i} className={r.cls || undefined} {...(!lines ? {} : r.line ? { "data-line": i, id: `${id}-line-${i}`, role: "option", "aria-selected": false } : { role: "presentation" })}>
+      <span className="ln">{r.a}</span><span className="ln">{r.b}</span><span className="code">{r.code}</span></div>
+  )), [rows, id, lines]);
+  return <div id={id} ref={box} className={`diff numbered${lines ? " lines" : ""}`} {...rest}>{drawn}</div>;
+}
+
+/** One file's change, or every file's (`rowsOf`). */
+export function Diff({ files, file, elementId = "diff" }: { files: DiffFile[]; file: string | null; elementId?: string }) {
+  const rows = useMemo(() => rowsOf(files, file), [files, file]);
+  if (!files.length) return <NoChange id={elementId} />;
+  return <DiffRows rows={rows} id={elementId} />;
+}
+export const NoChange = ({ id = "diff" }: { id?: string }) => <div id={id} className="diff numbered"><div className="dim nolines">No change on the task's branch yet.</div></div>;

@@ -699,12 +699,9 @@ impl Engine {
             self.set_task(w.task_id, TaskState::Idle, "");
         }
         if message && w.extra.queued.is_none() {
-            self.happened(
-                "person",
-                "prompt.queue",
-                &subject(w.task_id),
-                json!({"queued": queued, "text": clip_clean(w.prompt, 2000), "attachments": w.extra.shown()}),
-            );
+            let mut entry = json!({"queued": queued, "text": clip_clean(w.prompt, 2000), "attachments": w.extra.shown()});
+            w.extra.count_marks(&mut entry);
+            self.happened("person", "prompt.queue", &subject(w.task_id), entry);
         }
         if message {
             self.emit(

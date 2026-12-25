@@ -246,7 +246,8 @@ function whenItGoes(message: any, i: number, now: Standing): string {
 }
 function queuedLabel(message: any): string {
   const files = message.attachments?.length;
-  return `“${message.text}”${files ? ` + ${plural(files, "attachment")}` : ""}`;
+  const marks = message.marks?.length;
+  return `“${message.text}”${files ? ` + ${plural(files, "attachment")}` : ""}${marks ? ` + ${plural(marks, "marked place")}` : ""}`;
 }
 
 // ---- the commands under /: Workroom's own, and the agent's

@@ -255,6 +255,15 @@ impl Engine {
         people::by(whose, || self.send_now(&task, &next, from_line));
     }
 
+    /// A waiting message could not go: the page puts its words, and the places it replies to, back in the box.
+    fn message_back(&self, task_id: i64, why: &str, text: &str, extra: &Extra) {
+        let mut note = json!({"text": format!("A waiting message could not be sent: {why}. It is back in the box."), "error": true, "text_back": text});
+        if !extra.marks.is_empty() {
+            note["marks_back"] = extra.marks_stored();
+        }
+        self.emit(task_id, 0, "note", note);
+    }
+
     /// Send this message, that waits in a task at rest, as whoever wrote it.
     fn send_now(self: &Arc<Self>, task: &Value, next: &Value, from_line: Option<(i64, &str)>) {
         let task_id = task["id"].as_i64().unwrap_or(0);
@@ -280,7 +289,7 @@ impl Engine {
             let text = taken["text"].as_str().unwrap_or("").to_string();
             let extra = Extra::whole_in(&taken);
             if let Err(e) = self.flow_comment_held(claim, task, &text, &extra) {
-                self.emit(task_id, 0, "note", json!({"text": format!("A waiting message could not be sent: {}. It is back in the box.", e.text), "error": true, "text_back": text}));
+                self.message_back(task_id, &e.text, &text, &extra);
             }
             if let Ok(q) = self.queued(task_id) {
                 self.emit(task_id, 0, "queue", json!({"queued": q}));
@@ -314,7 +323,7 @@ impl Engine {
             // Given back to the person, as it is now, unless another turn took it or the person dropped it meanwhile.
             if let Ok(Some(taken)) = self.db(|c| take_queued(c, id)) {
                 let text = taken["text"].as_str().unwrap_or("");
-                self.emit(task_id, 0, "note", json!({"text": format!("A waiting message could not be sent: {}. It is back in the box.", e.text), "error": true, "text_back": text}));
+                self.message_back(task_id, &e.text, text, &Extra::whole_in(&taken));
             }
         }
         if let Ok(q) = self.queued(task_id) {
@@ -407,6 +416,7 @@ pub(in crate::engine) fn queued_in(c: &Connection, task_id: i64) -> Result<Vec<V
                 .map(|v| Extra::from_stored(&v))
                 .unwrap_or_default();
             r["attachments"] = extra.shown();
+            extra.show_marks(&mut r);
             if let Some(o) = r.as_object_mut() {
                 o.remove("extra");
             }

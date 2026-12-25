@@ -80,19 +80,13 @@ impl Engine {
         extra: &composer::Extra,
     ) -> R<()> {
         let task_id = claim.task_id;
-        self.rec(
-            "person",
-            "task.comment",
-            &subject(task_id),
-            json!({"step": task["step"], "text": clip_clean(text, 2000), "attachments": extra.shown()}),
-        )
-        .map_err(|e| no(500, e))?;
-        self.emit(
-            task_id,
-            0,
-            "note",
-            json!({"text": format!("You wrote: {}", clip(text, 2000)), "comment": true, "by": "person"}),
-        );
+        let mut entry = json!({"step": task["step"], "text": clip_clean(text, 2000), "attachments": extra.shown()});
+        extra.count_marks(&mut entry);
+        self.rec("person", "task.comment", &subject(task_id), entry)
+            .map_err(|e| no(500, e))?;
+        let mut said = json!({"text": format!("You wrote: {}", clip(text, 2000)), "comment": true, "by": "person"});
+        extra.show_marks(&mut said);
+        self.emit(task_id, 0, "note", said);
         // The message is newer than the words of an outcome or a move that no agent was told: a stop of a command's wait
         // keeps both in that order (`command_wait.rs`). A new choice comes without the mark.
         self.db(|c| {

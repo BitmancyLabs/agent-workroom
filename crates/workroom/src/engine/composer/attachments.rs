@@ -188,6 +188,10 @@ pub(in crate::engine) fn attachments_of(body: &Value) -> R<Extra> {
     }
     let mut extra = Extra::default();
     for a in list {
+        // `marks::taken_from` took them out of a message to a task; no other message has a place to reply to.
+        if !a["mark"].is_null() {
+            return Err(no(400, "marked words go with a message to their own task"));
+        }
         let name = clean_name(a["name"].as_str().unwrap_or(""));
         if let Some(text) = a["text"].as_str() {
             if text.len() > MAX_TEXT_FILE {

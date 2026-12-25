@@ -42,6 +42,7 @@ impl Engine {
             let mut extra = composer::Extra::stored_in(&row);
             extra.mentions = composer::mentions_in(&text, &ctx.worktree);
             self.save_attached(ctx.task_id, ctx.sid, live, &mut extra);
+            self.marks_now(ctx.task_id, &mut extra);
             let mut content =
                 vec![json!({"type": "text", "text": ctx.words(&extra.text_after(&text))})];
             content.extend(extra.images.iter().map(|(kind, data, _)| {
@@ -56,22 +57,16 @@ impl Engine {
             }
             sent += 1;
             let attached = extra.shown();
-            self.emit(
-                ctx.task_id,
-                ctx.sid,
-                "prompt",
-                json!({"text": text, "by": "person", "role": ctx.role, "turn": ctx.turn_id, "attachments": attached,
-                    "mentions": extra.mentions, "steered": true, "agent": self.speaker(ctx.task_id)}),
-            );
+            let mut said = json!({"text": text, "by": "person", "role": ctx.role, "turn": ctx.turn_id, "attachments": attached,
+                "mentions": extra.mentions, "steered": true, "agent": self.speaker(ctx.task_id)});
+            extra.show_marks(&mut said);
+            self.emit(ctx.task_id, ctx.sid, "prompt", said);
             let whose = people::of(&row);
+            let mut entry = json!({"session": ctx.sid, "turn": ctx.turn_id, "queued": id, "text": clip_clean(&text, 2000),
+                "attachments": attached, "mentions": extra.mentions});
+            extra.count_marks(&mut entry);
             people::by(whose, || {
-                self.note(
-                    ctx.task_id,
-                    "person",
-                    "prompt.steer",
-                    json!({"session": ctx.sid, "turn": ctx.turn_id, "queued": id, "text": clip_clean(&text, 2000),
-                        "attachments": attached, "mentions": extra.mentions}),
-                );
+                self.note(ctx.task_id, "person", "prompt.steer", entry);
             });
         }
         if sent > 0 {

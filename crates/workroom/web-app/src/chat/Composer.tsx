@@ -22,6 +22,9 @@ import { takenOut } from "../lib/keyNotice";
 import { chipLetters, filesIn, mended, readAttachment, wireOf, type Picked } from "./attach";
 import { Thumb } from "./AttachChips";
 import { canCapture, pasteKeys, shortcutWords, takeScreenshot } from "./screenshot";
+import { MarkChip } from "./MarkChip";
+import { fileOf, markOf, marksIn, mendedMark, setMark, useMarks } from "./marks";
+import { ONLY_MARKS, wireOfMark, type Mark } from "../lib/marks";
 import { below, giveBack, keepFiles, keepWords, onItsWay, openBox, readDraft, type Draft } from "./drafts";
 import { bringBack, type Sent } from "./lastMessage";
 import { joinSpoken, stopDictation } from "./dictation";
@@ -50,7 +53,7 @@ export type View = {
   slash: { ours: { name: string; desc: string }[]; theirs: { name: string; desc: string }[]; theirsHead: string };
   images: boolean; maxAttach: number;
   // Words that came back from a turn stopped before it began: put into an empty box once.
-  textBack: null | { n: number; text: string };
+  textBack: null | { n: number; text: string; marks?: Mark[] };
   // What the person sent last here, which the up arrow brings back into an empty box.
   last?: Sent | null;
 };
@@ -84,6 +87,8 @@ function attachments(bridge: Bridge): AttachmentAdapter {
     async add({ file }) {
       const task = summaries.get(file), had = picked.get(file);
       let p: Picked;
+      // A place the message replies to (marks.ts) is no file to read.
+      if (markOf(file)) return { id: newId(), type: "document", name: file.name, contentType: "", file, status: { type: "requires-action", reason: "composer-send" } } satisfies PendingAttachment;
       // Put back in the box (drafts.ts): as it was read the first time, whatever became of it on the disk since.
       if (had) p = had;
       else if (task != null) p = { name: file.name, text: await file.text(), size: file.size, task };
@@ -95,8 +100,8 @@ function attachments(bridge: Bridge): AttachmentAdapter {
     },
     async remove() {},
     async send(a: PendingAttachment): Promise<CompleteAttachment> {
-      const p = picked.get(a.file)!;
-      return { ...a, status: { type: "complete" }, content: p.url ? [{ type: "image", image: p.url }] : [{ type: "text", text: p.text ?? "" }] };
+      const p = picked.get(a.file);
+      return { ...a, status: { type: "complete" }, content: p?.url ? [{ type: "image", image: p.url }] : [{ type: "text", text: p?.text ?? "" }] };
     },
   };
 }
@@ -104,7 +109,8 @@ function attachments(bridge: Bridge): AttachmentAdapter {
 function body(m: AppendMessage): [string, unknown[]] {
   const text = m.content.map((p) => (p.type === "text" ? p.text : "")).join("");
   const files = (m.attachments ?? []).map((a) => {
-    const p = a.file ? picked.get(a.file) : undefined;
+    const p = a.file ? picked.get(a.file) : undefined, mark = markOf(a.file);
+    if (mark) return wireOfMark(mark);
     return p ? wireOf(p) : { name: a.name };
   });
   return [text, files];
@@ -178,6 +184,12 @@ function keepFocus(box: HTMLElement | null) {
   const off = () => { box.removeEventListener("focusin", handBack); box.removeEventListener("pointerdown", off, true); };
   box.addEventListener("focusin", handBack); box.addEventListener("pointerdown", off, true);
   setTimeout(off, 300);
+}
+
+/** Whether the box cannot be seen now: another part of the page lies over it. */
+function outOfSight(box: HTMLElement | null): boolean {
+  const r = box?.getBoundingClientRect();
+  return !!r && !box!.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
 }
 
 // The bar's menus: one look with every other menu of the page (shadcn/ui's, on Base UI), opening above the box, on the
@@ -319,13 +331,29 @@ function Box({ v, bridge }: { v: View; bridge: Bridge }) {
     };
     void fill(readDraft(task)).then(() => { back.current.files = true; });
     back.current.words = true;
-    return openBox(task, (d, more) => { if (more) { keepFocus(root.current); aui.composer().setText(below(aui.composer().getState().text, d.text)); } else if (aui.composer().getState().isEmpty) { keepFocus(root.current); void fill(d); } });
-  }, [task, aui]);
+    return openBox(task, (d, more, send) => {
+      if (more) {
+        if (d.text) { keepFocus(root.current); aui.composer().setText(below(aui.composer().getState().text, d.text)); }
+        if (d.files.length) void Promise.allSettled(d.files.map((f) => aui.composer().addAttachment(f))).then(() => { if (send) aui.composer().send(); else if (outOfSight(root.current)) bridge.toast("It is in your reply. Nothing is sent until you send it."); });
+      } else if (aui.composer().getState().isEmpty) { keepFocus(root.current); void fill(d); }
+    });
+  }, [task, aui, bridge]);
+  const putBack = (d: { text: string; marks?: Mark[] }) => {
+    // Words that only say that there are marks come with them.
+    aui.composer().setText(d.marks?.length && d.text === ONLY_MARKS ? "" : d.text);
+    for (const m of d.marks ?? []) void aui.composer().addAttachment(fileOf({ ...m }));
+  };
+  // The places it replies to, as they stand in the box now; a remark that is changed there is kept like a word typed.
+  useMarks();
+  const marked = marksIn(held.flatMap((a) => (a.file ? [a.file] : []))).length;
+  const hadMarks = useRef(false);
+  useEffect(() => { if (marked) hadMarks.current = true; }, [marked]);
+  const remarked = (file: File, mark: Mark) => { setMark(file, mark); keepFiles(task, held.flatMap((a) => (a.file ? [a.file] : []))); };
   const backed = useRef(0);
   useEffect(() => {
     if (!v.textBack || v.textBack.n === backed.current) return;
     backed.current = v.textBack.n;
-    if (aui.composer().getState().isEmpty) aui.composer().setText(v.textBack.text);
+    if (aui.composer().getState().isEmpty) putBack(v.textBack);
   }, [v.textBack, aui]);
   const [open, setOpen] = useState<string | null>(null);
   const empty = useAuiState((s) => s.composer.isEmpty);
@@ -440,7 +468,7 @@ function Box({ v, bridge }: { v: View; bridge: Bridge }) {
   const models = dflt ? [dflt, ...rest.filter((c) => favs.includes(c.value)), ...rest.filter((c) => !favs.includes(c.value))] : [];
   return (
     <ComposerPrimitive.Root ref={root} className="cm-root" onPasteCapture={pasted} onFocusCapture={() => setUsed(true)}
-      onKeyDownCapture={(e) => bringBack(e, v.last, !text && !attached, (t) => aui.composer().setText(t), bridge.toast)}>
+      onKeyDownCapture={(e) => bringBack(e, v.last, !text && !attached, putBack, bridge.toast)}>
       <input ref={picker} id="cm-file" type="file" multiple hidden tabIndex={-1} aria-label="Files or images to attach"
         onChange={(e) => { const files = [...(e.currentTarget.files ?? [])]; e.currentTarget.value = ""; take(files); }} />
       <ComposerPrimitive.AttachmentDropzone className="cm-drop">
@@ -448,9 +476,12 @@ function Box({ v, bridge }: { v: View; bridge: Bridge }) {
           {v.queue.items.length > 1 ? <div className="q-head dim small">{v.queue.head}</div> : null}
           {v.queue.items.map((x, i) => <QueueRow key={x.id} x={x} i={i} n={v.queue.items.length} v={v} bridge={bridge} />)}
         </div>
+        <span className="sr-only" role="status">{marked ? `${marked === 1 ? "One place you marked goes" : `${marked} places you marked go`} with this message` : hadMarks.current ? "No marked place goes with this message" : ""}</span>
         <div id="cm-chips" className="cm-chips" hidden={!attached}>
             <ComposerPrimitive.Attachments>
-              {({ attachment }) => (
+              {({ attachment }) => { const mark = markOf(attachment.file); return mark ? (
+                <MarkChip mark={mark} onRemark={(remark) => remarked(attachment.file!, { ...mark, remark })} />
+              ) : (
                 <AttachmentPrimitive.Root className={attachment.file && picked.get(attachment.file)?.url ? "cm-chip pic" : "cm-chip"} title={attachment.name} data-task={attachment.file ? summaries.get(attachment.file) : undefined}>
                   {attachment.file && picked.get(attachment.file)?.url ? <Thumb url={picked.get(attachment.file)!.url!} name={attachment.name} />
                     : attachment.file && summaries.has(attachment.file) ? <span className="ic" title="A task's summary"><ListTodo className="size-3.5" aria-hidden="true" /></span>
@@ -458,7 +489,7 @@ function Box({ v, bridge }: { v: View; bridge: Bridge }) {
                   <span className="nm"><AttachmentPrimitive.Name /></span>
                   <AttachmentPrimitive.Remove aria-label={`Take ${attachment.name} off the message`}>×</AttachmentPrimitive.Remove>
                 </AttachmentPrimitive.Root>
-              )}
+              ); }}
             </ComposerPrimitive.Attachments>
         </div>
         <ComposerPrimitive.TriggerPopoverRoot>
@@ -564,12 +595,13 @@ function App({ store, bridge }: { store: Store; bridge: Bridge }) {
   const send = async (m: AppendMessage) => {
     stopDictation();
     const [text, a] = body(m), task = vRef.current.taskId;
-    const over = onItsWay(task, text);
+    const files = (m.attachments ?? []).flatMap((x) => (x.file ? [x.file] : []));
+    const over = onItsWay(task, text, marksIn(files));
     let went = false;
     try { went = await bridge.send(text, a); } finally { over(); }
     if (went) return;
-    const out = takenOut(), files = (m.attachments ?? []).flatMap((x) => (x.file ? [x.file] : []));
-    for (const f of files) { const p = picked.get(f); if (p) picked.set(f, mended(p, out)); }
+    const out = takenOut();
+    for (const f of files) { const p = picked.get(f), mark = markOf(f); if (p) picked.set(f, mended(p, out)); if (mark) setMark(f, mendedMark(mark, out)); }
     giveBack(task, { text: out(text), files });
     throw new Error("not sent");
   };

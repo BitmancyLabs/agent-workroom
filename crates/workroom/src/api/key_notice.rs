@@ -161,6 +161,13 @@ fn found_in(body: &Value) -> Vec<Found> {
         if a["task"].is_i64() {
             continue;
         }
+        // A place the message replies to: what was marked there, and what the person says about it.
+        if a["mark"].is_object() {
+            for (part, name) in [("words", "the words you marked"), ("remark", "your remark")] {
+                look(a["mark"][part].as_str().unwrap_or(""), Some(name));
+            }
+            continue;
+        }
         let name = a["name"].as_str().unwrap_or("a file");
         if let Some(text) = a["text"].as_str() {
             look(text, Some(name));
@@ -224,6 +231,14 @@ mod tests {
             (
                 json!({"attachments": [{"name": "long.log", "type": "text/plain", "data": bytes}]}),
                 Some("long.log"),
+            ),
+            (
+                json!({"text": "", "attachments": [{"mark": {"words": said, "remark": "why?"}}]}),
+                Some("the words you marked"),
+            ),
+            (
+                json!({"text": "", "attachments": [{"mark": {"words": "Two", "remark": said}}]}),
+                Some("your remark"),
             ),
         ] {
             let found = found_in(&body);
