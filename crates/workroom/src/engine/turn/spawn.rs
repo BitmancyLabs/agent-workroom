@@ -192,8 +192,11 @@ impl Engine {
         }
         if !ctx.resume.is_empty() {
             add(&["--resume", &ctx.resume]);
-            // The first turn of a side question goes on in a copy, under a name of its own.
-            if self.is_copy(ctx.task_id, &ctx.resume) {
+            // The first turn of a side question, or of a task begun from an earlier message of another, goes on in a copy,
+            // under a name of its own.
+            if self.is_copy(ctx.task_id, &ctx.resume)
+                || self.begins_in_copy(ctx.task_id, &ctx.resume)
+            {
                 add(&["--fork-session"]);
             }
         }
@@ -342,7 +345,8 @@ impl Engine {
             let Some(base) = self
                 .task(ctx.task_id)
                 .ok()
-                .map(|t| t.base_sha)
+                // Never as another task's agent left them in a turn: what the person let into the project counts.
+                .map(|t| self.counted_in_project(t.id, &t.base_sha))
                 .filter(|b| !b.is_empty())
             else {
                 return String::new();

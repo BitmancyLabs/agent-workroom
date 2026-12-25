@@ -5,7 +5,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { act, api, takenOut } from "../lib/api";
-import { asked, askFns, CHAT, type Carry } from "../lib/newTask";
+import { asked, askFns, CHAT, type Before, type Carry } from "../lib/newTask";
 import { loadState } from "../lib/appState";
 import { byId, hide, useOpen } from "../lib/overlay";
 import { Camera, FolderGit2, MessageSquare, Paperclip, ShieldCheck, Target, Users } from "lucide-react";
@@ -94,6 +94,18 @@ export function promptMissing(prompt: string, carried?: string): string | null {
 const notAlong = (left: string[]) => (!left.length ? ""
   : ` ${left.length > 3 ? `${left.length} more files do` : `${left.join(", ")} ${left.length === 1 ? "does" : "do"}`} not go along: save ${left.length === 1 ? "it" : "them"} from the chat's Files tab.`);
 
+// What a task that begins from an earlier message is told, and what of it does not go along.
+function FromLines({ from, left, runs }: { from: Before; left: string[]; runs: { kind: string; agent: string } }) {
+  const c = from.conversation, who = c?.first_agent ?? runs;
+  const copy = c?.copy && c.copy.kind === who.kind && c.copy.agent === who.agent ? c.copy : null;
+  return <div id="task-from" className="mb-3 grid gap-1.5 [&>p]:m-0">
+    <p className="small"><b>{from.told.from}</b>{from.told.into ? ` ${from.told.into}` : ""}</p>
+    <p className="dim small">{from.told.outside}</p>
+    {c ? <p id="task-from-talk" className="dim small" data-as={copy ? "copy" : "text"}>{copy ? [copy.said, copy.again].filter(Boolean).join(" ") : c.text}</p> : null}
+    {left.length ? <p id="task-from-left" className="small">{`${left.join(", ")} ${left.length === 1 ? "is" : "are"} not kept any more, so attach ${left.length === 1 ? "it" : "them"} again if the agent needs ${left.length === 1 ? "it" : "them"}.`}</p> : null}
+  </div>;
+}
+
 export function NewTask({ el }: { el: HTMLElement }) {
   // The open organization's part: its projects, and what its quick chats can run as.
   const here = useHere();
@@ -121,15 +133,17 @@ export function NewTask({ el }: { el: HTMLElement }) {
   // A paused or archived project takes no new task: it is not offered (pages/ProjectControls.tsx).
   const projects: any[] = (here?.projects ?? [])
     .filter((p: any) => !(p.paused_ts > 0) && !(p.archived_ts > 0));
-  const listed: Option[] = [...(carry ? [] : [CHAT_OPTION]), ...projectOptions(projects, here?.nameOf)];
+  // A task that begins from an earlier message of another is in that one's project.
+  const from = carry?.before;
+  const listed: Option[] = [...(carry ? [] : [CHAT_OPTION]), ...projectOptions(from ? projects.filter((p) => String(p.id) === project) : projects, here?.nameOf)];
   // Nothing in a chat says which of several projects its task is for: the person does, and none is chosen for them. ""
   // until then.
-  const unsaid = carry !== null && projects.length > 1 && !listed.some(([v]) => v === project);
+  const unsaid = carry !== null && !from && projects.length > 1 && !listed.some(([v]) => v === project);
   const options: Option[] = unsaid ? [["", "Choose one"], ...listed] : listed;
   const chosen = options.some(([v]) => v === project) ? project : String(projects[0]?.id ?? CHAT);
   const chat = chosen === CHAT;
   // Other projects it changes too: only of those that this one's tasks may.
-  const others = alsoOf(projects, projects.find((p) => String(p.id) === chosen));
+  const others = from ? [] : alsoOf(projects, projects.find((p) => String(p.id) === chosen));
   const alsoNow = others.map((p) => p.id).filter((x) => also.includes(x));
   // Until then the form shows the agent the chat ran as, as a project that offers it does.
   const like = unsaid ? String((projects.find((p) => kindsOf(st, String(p.id)).some((k) => k.word === kind)) ?? projects[0]).id) : chosen;
@@ -195,15 +209,17 @@ export function NewTask({ el }: { el: HTMLElement }) {
     const take = () => {
       if (asked.project) setProject(asked.project);
       if (asked.n !== seen.current) {
-        seen.current = asked.n; setMode(""); setNamed(""); setGoal(asked.goal ?? ""); setAlso([]); setCarry(asked.carry?.from ? asked.carry : null); setMissing(null); setNoProject(false); setPending(asked.carry?.agent ?? ""); held.clear();
+        seen.current = asked.n; setMode(""); setNamed(""); setGoal(asked.goal ?? ""); setAlso([]); setCarry(asked.carry?.from || asked.carry?.before ? asked.carry : null); setMissing(null); setNoProject(false); setPending(asked.carry?.agent ?? ""); held.clear();
         if (!asked.project) setProject(asked.carry?.from ? "" : stood.current);
         mine.current = false;
         if (before.current) { now.current = { ...now.current, ...before.current }; setKind(before.current.kind); setModel(before.current.model); before.current = null; }
         putBack();
-        if (asked.carry) offer.current = { prompt: asked.carry.prompt, title: asked.carry.title, chat: !!asked.carry.from, was: now.current };
+        if (asked.carry) offer.current = { prompt: asked.carry.prompt, title: asked.carry.title, chat: !!(asked.carry.from || asked.carry.before), was: now.current };
         // A chat carried into a task keeps the agent it ran as, where the project offers it. A task Workroom offers is one
         // like any other from here on.
         if (asked.carry) { setPrompt(asked.carry.prompt); setTitle(asked.carry.title); setKind(asked.carry.kind ?? ""); }
+        // One from an earlier message runs as that task does until the person says otherwise, also with its model.
+        if (asked.carry?.before) { setModel(asked.carry.model ?? ""); mine.current = true; setPicks([]); }
         if (asked.carry?.files?.length) void held.take(asked.carry.files);
       }
       if (asked.agent) { setPending(asked.agent); setPicks([]); }
@@ -216,7 +232,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
   const fromBefore = before.current ?? { kind, model };
   const draft = !prompt && !title && !picks.length ? "" : JSON.stringify({ prompt, title, project, ...fromBefore, picks });
   useEffect(() => { if (!offer.current) keepNew(draft ? JSON.parse(draft) : null); }, [draft]);
-  const onlyOne = useOnlyOne(here?.id, projects.find((p) => String(p.id) === chosen), open, chat, carry !== null, alsoNow.length > 0);
+  const onlyOne = useOnlyOne(here?.id, projects.find((p) => String(p.id) === chosen), open, chat, carry !== null, alsoNow.length > 0, !!from);
   const several = picks.length > 1 && !onlyOne;
   const pickSeveral = (now: Pick[]) => {
     if (now.length > 1) return setPicks(now);
@@ -235,7 +251,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
     stopDictation();
     // Refused here, before anything is made: the field is focused at its end, where the words go.
     // Everything that is missing is said at once.
-    const why = promptMissing(prompt, carry?.prompt);
+    const why = promptMissing(prompt, from ? undefined : carry?.prompt);
     setNoProject(unsaid);
     if (why) {
       setMissing(why);
@@ -246,7 +262,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
     if (unsaid) { byId("task-project")?.querySelector("button")?.focus(); return; }
     // A quick chat is no project's, so it says which organization it is begun in: its notes, limits and list are that one's.
     const body = chat ? { title: title.trim(), prompt, ...(here ? { org: here.id } : {}), ...agentModelBody(st, chosen, kind, model), mode: modeNow, ...(namedNow ? { agent: namedNow.id, kind: namedNow.kind } : {}) }
-      : { ...taskBody(st, chosen, { prompt, title, kind, model, mode: modeNow }), mode: modeNow, from_chat: carry?.from, ...(namedNow ? { agent: namedNow.id, kind: namedNow.kind } : {}), ...(goalNow ? { goal: goalNow } : {}), ...(alsoNow.length ? { also: alsoNow } : {}) };
+      : { ...taskBody(st, chosen, { prompt, title, kind, model, mode: modeNow }), mode: modeNow, from_chat: carry?.from, ...(from ? { from: { task: from.task, message: from.message } } : {}), ...(namedNow ? { agent: namedNow.id, kind: namedNow.kind } : {}), ...(goalNow ? { goal: goalNow } : {}), ...(alsoNow.length ? { also: alsoNow } : {}) };
     const attachments = held.files.length ? { attachments: held.wire() } : {};
     const work = several ? await act(() => makeWork(st, chosen, agents, picks, { title: title.trim() || titleFrom(prompt), prompt, mode: modeNow, ...(goalNow ? { goal: goalNow } : {}), ...attachments }), null) : null;
     const t = several ? work : await act(() => api("POST", chat ? "/api/chats" : "/api/tasks", { ...body, ...attachments }), null);
@@ -265,15 +281,17 @@ export function NewTask({ el }: { el: HTMLElement }) {
   // An agent asked for is waited for while its file is read: the task would be made without it, and nothing would say so.
   // So is one that stands in the form and is not among those read, as in a draft after a load of the page.
   const unread = (several ? picks.map((p) => p.named) : [named]).some((id) => id && !agents.some((a) => a.id === id));
+  const runs = { kind: program(namedNow ? namedNow.account || namedNow.kind : kind), agent: namedNow?.id ?? "" };
   const off = !open || (carry !== null && !projects.length) || ((!!pending || unread) && reading);
   return (
     <div className="panel narrow" role="dialog" aria-modal="true" aria-labelledby="task-dialog-title">
-      <div className="row"><h2 className="text-balance" id="task-dialog-title">{carry ? "Make a task from this chat" : chat ? "New quick chat" : "New task"}</h2></div>
-      <p id="task-dialog-help" className="dim small">{carry ? `Pick the project. The prompt holds what was said in the chat: say what to do now at its end.${carry.files?.length ? " The files made in the chat are attached." : ""}${notAlong(carry.left ?? [])}`
+      <div className="row"><h2 className="text-balance" id="task-dialog-title">{from ? "New task from an earlier message" : carry ? "Make a task from this chat" : chat ? "New quick chat" : "New task"}</h2></div>
+      <p id="task-dialog-help" className="dim small">{from ? "The message is below as you sent it. Change it as you like, then start the task." : carry ? `Pick the project. The prompt holds what was said in the chat: say what to do now at its end.${carry.files?.length ? " The files made in the chat are attached." : ""}${notAlong(carry.left ?? [])}`
         : chat ? "Ask an agent anything, with no project. It works in a scratch folder of its own, in the sandbox. A chat that turns into work can become a task on a project later."
         : "A task is a prompt plus a project. You watch it, answer what it asks, then read the change."}</p>
+      {from ? <FromLines from={from} left={carry?.left ?? []} runs={runs} /> : null}
       <div id="task-form" className="stack" onDragOver={held.onDragOver} onDrop={held.onDrop}>
-        <label className="field">{chat ? "What do you want to ask?" : "What should the agent do?"}<textarea id="task-prompt" rows={carry ? 9 : undefined} placeholder={chat ? "Ask or describe anything" : "Describe the work"} value={prompt}
+        <label className="field">{chat ? "What do you want to ask?" : "What should the agent do?"}<textarea id="task-prompt" rows={carry && !from ? 9 : undefined} placeholder={chat ? "Ask or describe anything" : "Describe the work"} value={prompt}
           aria-invalid={missing ? true : undefined} aria-describedby={missing ? "task-prompt-missing" : undefined} onChange={(e) => { setPrompt(e.target.value); setMissing(null); }}
           onPaste={held.onPaste} /></label>
         {missing ? <p id="task-prompt-missing" role="alert" className="text-xs font-medium text-destructive">{missing}</p> : null}
@@ -288,7 +306,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
         <Chips id="task-chips" files={held.files} onRemove={held.remove} off="the prompt" />
         <label className="field">{chat ? "Title (optional)" : "Title"}<input id="task-title" type="text" placeholder="A few words for the list" autoComplete="off" value={title} onChange={(e) => setTitle(e.target.value)} /></label>
         <div className="row chips">
-          <Choose id="task-project" name="task-project" label="Project" icon={chat ? MessageSquare : FolderGit2} value={chosen} onChange={pickProject} options={options} />
+          <Choose id="task-project" name="task-project" label="Project" icon={chat ? MessageSquare : FolderGit2} value={chosen} disabled={!!from} onChange={pickProject} options={options} />
           {others.length && !chat ? <AlsoChange others={others} picked={alsoNow} onPick={setAlso} /> : null}
           {goals.length && !chat ? <Choose id="task-goal" name="task-goal" label="Goal" icon={Target} value={goalNow} onChange={setGoal} options={goals}
             title="A goal from the Goals page: the task counts toward it, and its agent is told the goal's notes" /> : null}

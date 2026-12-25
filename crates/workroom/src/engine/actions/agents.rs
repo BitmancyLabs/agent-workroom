@@ -519,7 +519,8 @@ impl Engine {
                 }
                 "diff" => {
                     let wt = Path::new(now_task["worktree"].as_str().unwrap_or(""));
-                    let base = now_task["base_sha"].as_str().unwrap_or("");
+                    let task = self.counted(now_task.clone());
+                    let base = task["base_sha"].as_str().unwrap_or("");
                     let d = worktree::diff(wt, base, MAX_SHOWN_PATCH).map_err(|e| {
                         format!("the step shows its agent the change on the item's branch, which could not be read: {e}")
                     })?;

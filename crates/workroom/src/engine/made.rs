@@ -876,6 +876,7 @@ impl Engine {
         let Ok(task) = self.row("tasks", task_id) else {
             return (commit, None);
         };
+        let task = self.counted(task);
         let due = Due::of(&task);
         if due.files.is_empty() || worktree::merge_head(&ctx.worktree).is_some() {
             return (commit, None);

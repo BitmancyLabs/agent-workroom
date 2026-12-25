@@ -246,7 +246,8 @@ impl Engine {
                 format!("the task's work could not be made one commit for the push: {e}"),
             )
         };
-        let on = worktree::stands_on(&dir, &tip, &task.base_sha, &from).map_err(not_made)?;
+        let was = self.counted_in_project(task_id, &task.base_sha);
+        let on = worktree::stands_on(&dir, &tip, &was, &from).map_err(not_made)?;
         let to = pushed_to(&dir, &remote);
         let place = place(&dir, &to);
         let last = place.as_deref();

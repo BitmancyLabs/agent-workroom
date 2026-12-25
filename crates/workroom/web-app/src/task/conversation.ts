@@ -22,7 +22,9 @@ export type Step = {
 };
 export type Item =
   | { t: "steps"; key: string; steps: Step[] }
-  | { t: "you"; key: string; text: string; attachments: any[]; marks?: Mark[]; mentions: string[]; steered: boolean }
+  | { t: "you"; key: string; text: string; attachments: any[]; marks?: Mark[]; mentions: string[]; steered: boolean;
+      // The message by its number, where a new task can begin before it: where Workroom knows the turn it went into.
+      from?: number }
   | { t: "say"; key: string; text: string; kind: string }
   | { t: "asked"; key: string; questions: string[] }
   | { t: "event"; key: string; kind: string; text: string };
@@ -61,6 +63,9 @@ export type Block =
   // The disk is short of room as a new task starts: the tasks that hold the most of what a build makes again, each with
   // a button that removes it there.
   | { t: "diskShort"; key: string; text: string; items: { task: number; title: string; project?: string; size: string }[] }
+  // A task begun from an earlier message of another: each of the two says where the other is. `older`: that is the one
+  // this task came from.
+  | { t: "begun"; key: string; text: string; task: number; older: boolean }
   // The end of the project's command after Finish that did not end well, with a button to run it again (until a run
   // after it started).
   | { t: "afterAgain"; key: string; text: string; task: number; group: boolean; done: boolean }
@@ -348,7 +353,7 @@ function showPrompt(c: Building, e: Ev, d: any) {
   if (typeof d.agent === "string" && d.agent.trim()) c.answering = d.agent;
   if (d.role === "reviewer") return c.line(e, "An earlier version of Workroom asked a second agent to review this change (the full request is in the record).");
   if (d.by === "person") {
-    const said: Item = { t: "you", key: `e${e.id}`, text: d.text ?? "", attachments: d.attachments ?? [], marks: d.marks, mentions: d.mentions ?? [], steered: !!d.steered };
+    const said: Item = { t: "you", key: `e${e.id}`, text: d.text ?? "", attachments: d.attachments ?? [], marks: d.marks, mentions: d.mentions ?? [], steered: !!d.steered, from: d.turn != null ? e.id : undefined };
     c.message("you", e).items.push(said);
     return c.sayAccess(e, d.turn);
   }
@@ -635,6 +640,8 @@ function showDiskShort(c: Building, e: Ev, d: any) {
     items: d.disk_short.map((x: any) => ({ task: Number(x.task), title: String(x.title ?? ""), project: String(x.project ?? ""), size: String(x.size ?? "") })) });
 }
 
+const showBegun = (from: string, older: boolean): Show => (c, e, d) => c.alone({ t: "begun", key: `e${e.id}`, text: d.text ?? "", task: Number(d[from].task), older });
+
 function showPutBack(c: Building, e: Ev, d: any) {
   for (const b of c.blocks) if (b.t === "setAside") for (const x of b.items) if (x.id === d.put_back) x.gone = true;
   c.line(e, d.text ?? "");
@@ -706,6 +713,8 @@ const NOTES: { is: (d: any, where?: Where) => unknown; show: Show }[] = [
   { is: (d) => Array.isArray(d.cleared), show: showCleared },
   { is: (d) => d.put_back, show: showPutBack },
   { is: (d) => Array.isArray(d.disk_short), show: showDiskShort },
+  { is: (d) => d.begun_from?.task, show: showBegun("begun_from", true) },
+  { is: (d) => d.begun?.task, show: showBegun("begun", false) },
   // What failed or was found, mostly by a check, moved the item: said in sight, not folded away with what the next turn
   // starts with.
   { is: (d) => d.moved?.by === "workflow" && ["found", "failed"].includes(d.moved.word), show: (c, e, d) => c.line(e, d.text ?? "") },

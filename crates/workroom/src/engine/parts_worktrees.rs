@@ -30,11 +30,12 @@ impl Engine {
                 branch,
                 shown,
                 base_sha,
+                head,
                 ..
             } = self
                 .make_worktree(&part, &project)
                 .map_err(|e| no(e.status, format!("in the project {name:?}: {}", e.text)))?;
-            self.db(|c| db::exec(c, WORKTREE_MADE, params![branch, shown, base_sha, id]))?;
+            self.db(|c| db::exec(c, WORKTREE_MADE, params![branch, shown, base_sha, head, id]))?;
             let base = project.base_branch();
             self.happened(
                 actor,

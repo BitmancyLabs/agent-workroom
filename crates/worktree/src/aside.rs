@@ -25,6 +25,64 @@ pub fn is_ancestor(repo: &Path, a: &str, b: &str) -> Result<bool, String> {
     }
 }
 
+/// The commit from which the change of work that begins at `commit` is counted, `commit` being one of an earlier task's:
+/// itself where the base has it already: then all of that task's work up to there is no change any more. So it is where
+/// that work is in the base under another commit, up to `was`, which has `commit` in it then. Else where the earlier
+/// task's own change is counted from (`was`), or, where that task was brought up to date after `commit`, the newest
+/// commit that the base and `commit` both have.
+pub fn counted_from(repo: &Path, commit: &str, was: &str, base: &str) -> Result<String, String> {
+    let tip = base_tip(repo, base)?;
+    if is_ancestor(repo, commit, &tip)?
+        || !was.is_empty() && is_ancestor(repo, commit, was).unwrap_or(false)
+    {
+        return Ok(commit.to_string());
+    }
+    if !was.is_empty() && is_ancestor(repo, was, commit).unwrap_or(false) {
+        return Ok(was.to_string());
+    }
+    one_line(repo, &["merge-base", commit, &tip])
+        .map_err(|_| format!("{base} has nothing in common with that version of the files"))
+}
+
+/// The newest commit of the base that `commit`, one of a task's, stands on. In a plain folder the base has the task's
+/// commits too once its work was kept: there it is looked for among the folder's own, each the first parent of the next.
+pub fn stands_on_base(repo: &Path, commit: &str, base: &str) -> Result<String, String> {
+    let tip = base_tip(repo, base)?;
+    if !is_ancestor(repo, commit, &tip)? {
+        return one_line(repo, &["merge-base", commit, &tip])
+            .map_err(|_| format!("{base} has nothing in common with that version of the files"));
+    }
+    let its = git(repo, &["rev-list", commit])?;
+    let its: std::collections::HashSet<&str> = its.lines().collect();
+    git(repo, &["rev-list", "--first-parent", &tip])?
+        .lines()
+        .find(|c| its.contains(c))
+        .map(str::to_string)
+        .ok_or_else(|| format!("{base} has nothing in common with that version of the files"))
+}
+
+/// The files of `commit` as one commit on `on`: for a plain folder whose history has `commit` itself, though its work was
+/// taken back out of the folder. Git would take that for the person's wish about whatever stands on `commit`.
+pub fn made_anew(repo: &Path, commit: &str, on: &str) -> Result<String, String> {
+    if one_line(repo, &["rev-parse", &format!("{commit}^{{tree}}")])?
+        == one_line(repo, &["rev-parse", &format!("{on}^{{tree}}")])?
+    {
+        return Ok(on.to_string());
+    }
+    loose_commit(repo, commit, &[on], "The files as they were then")
+}
+
+/// The files that both commits changed since their histories parted.
+pub fn changed_on_both(repo: &Path, a: &str, b: &str) -> Result<Vec<String>, String> {
+    let parted = one_line(repo, &["merge-base", a, b])?;
+    let (theirs, _) = files_to(repo, &parted, b)?;
+    let (files, _) = files_to(repo, &parted, a)?;
+    let both = files.into_iter().map(|(_, f)| f);
+    Ok(both
+        .filter(|f| theirs.iter().any(|(_, t)| t == f))
+        .collect())
+}
+
 /// A commit of Workroom's own, on no branch, with the files of `tree_of` and these parents.
 pub(crate) fn loose_commit(
     repo: &Path,

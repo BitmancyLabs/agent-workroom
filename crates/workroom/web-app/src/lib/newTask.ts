@@ -5,9 +5,17 @@ import { queryClient } from "./query";
 
 // The project picker's value for "no project": a quick chat.
 export const CHAT = "chat";
+// An earlier message of a task that a new one begins before, and what the person is told of that: where it goes on from, what
+// that means for a message that went in while the agent worked, what stays done outside, and how its agent knows the
+// conversation: in a copy as that account and named agent, else as text. `first_agent`: the one that the first step of the
+// project's workflow names, whatever the form says. No `conversation`: nothing was said before.
+export type Before = {
+  task: number; message: number; told: { from: string; into: string | null; outside: string };
+  conversation?: { text: string; first_agent: { agent: string; kind: string } | null; copy?: { kind: string; agent: string; said: string; again: string | null } };
+};
 // What the form is filled in with: what was said in the chat `from`, the named agent it was held with (`agent`), and the files made there (`left`: the names of
-// the ones that do not go along), or, with no chat, a task Workroom offers.
-export type Carry = { from?: number; title: string; prompt: string; kind?: string; agent?: string; files?: File[]; left?: string[] };
+// the ones that do not go along), what an earlier message of a task said (`before`), or, with neither, a task Workroom offers.
+export type Carry = { from?: number; before?: Before; title: string; prompt: string; kind?: string; model?: string; agent?: string; files?: File[]; left?: string[] };
 
 // Letting an agent edit without asking is chosen for one task: the form never carries it over to the next one.
 export let asked: { project?: string; carry?: Carry; agent?: string; goal?: string; n: number } = { n: 0 };

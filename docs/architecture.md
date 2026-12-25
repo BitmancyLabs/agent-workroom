@@ -755,6 +755,31 @@ has no event of any of it: open pages are told with one that is not kept.
 
 `crates/workroom/tests/flow_aside.py` tries each of these with an agent that writes, asks for tools and names its servers.
 
+A task begun from an earlier message of another ([agents.md](agents.md#starting-a-new-task-from-an-earlier-message),
+`engine/begun_from.rs`) is an ordinary task with a row in `begun_from`: that task and message, the turn the message went
+into, and the commit the turn began on (`turns.head_start`). Only the person's own request can make one (`from` in `POST
+/api/tasks`), in the same project and organization.
+
+- **Its work copy starts at that commit**, and its change is counted from where the first task's was
+  (`worktree::counted_from`), so what that one had made by then is part of it. Finish brings a task's work in as one new
+  commit, in which git finds nothing of the commits two such tasks share. So once one is in, the others are counted from
+  where they parted (`Engine::beginning_went_in`), and an Update merges the base as one that let go of that commit.
+  `common_work` keeps where it was counted from before and which commit brought the work in: once that one is not in the
+  base any more, the change is counted as before (`Engine::counted`), and an undone keep gives each its beginning back as a
+  commit of its own. A push stands on the project's commit (`Engine::counted_in_project`), never on that of a turn.
+- **Where a turn begins in the conversation is noted** as it begins (`cut_points`: account, named agent, conversation and
+  the length of its file), for programs that can go on in a copy. The copy is cut there (`engine/conversation_file.rs`,
+  which a side question's copy goes through too), or, where a program that was kept ready still wrote the end of the turn
+  before, at the next line that says a message came in. It is made only for the same account, held as the same named
+  agent: it has all that agent saw. Everyone else gets text (`engine/from_message.rs`), and so does the first agent of a
+  later conversation in the task.
+- **The copy keeps the words its agent was first told**, so what holds now is said with the first message: another task,
+  another folder, nothing after that point, and no permission given there. What holds it are the new task's own sandbox
+  and gate.
+
+`GET /api/tasks/N/from/M` is what the form opens with. `tests/checks/test_side_copy.py` holds the cut with the real Claude
+Code, where it is installed; `flow_start_from.py` and `flow_start_from_text.py` try the rest.
+
 A task that changes other projects too ([together.md](together.md)) has a part in each: a row of `tasks` in that project, with
 `part_of`, the task it belongs to (`engine/task_parts.rs`). So its work there has its own work copy, branch, commits and
 check, by that project's settings, through the same code as any task's. A part has no agent, conversation or turns of its

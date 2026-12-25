@@ -328,3 +328,58 @@ fn a_task_finished_without_an_update_does_not_bring_the_set_aside_work_back() {
     assert_eq!(read(&project, "a.txt"), "fixed there\n");
     assert_eq!(read(&project, "staged.txt"), "mine\n");
 }
+
+#[test]
+fn work_begun_from_an_earlier_commit_of_another_is_counted_from_where_that_one_is() {
+    let (t, project, wt) = repo("begun-from");
+    let base = head_of(&project, "main").unwrap();
+    worktree_add(&project, &wt, "task/one", "main").unwrap();
+    write(&wt, "one.txt", "first\n");
+    write(&wt, "same.txt", "first\n");
+    let early = save(&wt, "one");
+    write(&wt, "one.txt", "second\n");
+    let late = save(&wt, "two");
+    // Its own change starts where the first task's does.
+    assert_eq!(counted_from(&project, &early, &base, "main").unwrap(), base);
+    // The first one took the project's newer work in after that commit, so its own change is counted from there now.
+    write(&project, "newer.txt", "newer\n");
+    let newer = save(&project, "newer");
+    assert_eq!(
+        counted_from(&project, &early, &newer, "main").unwrap(),
+        base
+    );
+    // The first one's work is in the project up to its last commit, under another one: nothing of it is a change any more.
+    assert_eq!(
+        counted_from(&project, &early, &late, "main").unwrap(),
+        early
+    );
+    let both = loose_commit(&project, &late, &[&newer, &late], "both").unwrap();
+    git(&project, &["reset", "-q", "--hard", &both]).unwrap();
+    assert_eq!(counted_from(&project, &early, "", "main").unwrap(), early);
+    // The project's own commit under it, before and after its history has the task's commits too.
+    assert_eq!(stands_on_base(&project, &early, "main").unwrap(), base);
+    assert_eq!(stands_on_base(&project, &late, "task/one").unwrap(), late);
+    let anew = made_anew(&project, &early, &base).unwrap();
+    assert!(!is_ancestor(&project, &early, &anew).unwrap());
+    assert!(is_ancestor(&project, &base, &anew).unwrap());
+    assert_eq!(files_to(&project, &early, &anew).unwrap().0.len(), 0);
+    assert_eq!(made_anew(&project, &base, &base).unwrap(), base);
+
+    // Only what both changed after they parted is changed on both sides.
+    let other = t.join("other");
+    let at = other.to_str().unwrap();
+    git(
+        &project,
+        &["worktree", "add", "-q", "-b", "task/two", at, &early],
+    )
+    .unwrap();
+    write(&other, "own.txt", "own\n");
+    let own = save(&other, "own");
+    assert_eq!(changed_on_both(&project, &own, &late).unwrap(), [""; 0]);
+    write(&other, "one.txt", "third\n");
+    let third = save(&other, "third");
+    assert_eq!(
+        changed_on_both(&project, &third, &late).unwrap(),
+        ["one.txt"]
+    );
+}

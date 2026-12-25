@@ -20,9 +20,8 @@
 //!   why. One of a task runs at a time. A restart cuts it for good (`recover.rs`).
 //! - Discarding it, or its task, removes it (`aside_gone.rs`). After Finish the answers stay to be read.
 
+use super::conversation_file::{conversation_in, copy_conversation, last_read, plain_name, Upto};
 use super::*;
-use std::ffi::OsStr;
-use std::io::{Seek, SeekFrom};
 
 /// Why a side question is not begun while Workroom waits to restart, and while its model server is off.
 pub(super) const RESTARTS: &str =
@@ -71,138 +70,6 @@ fn cheap_again(ago: i64) -> String {
     }
 }
 
-/// A conversation's name as the program gave it, when it can be the name of a file.
-fn plain_name(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 100 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-}
-
-/// The file of the conversation `id` in the settings folder `from`, with the names of its folder and its own. The folder
-/// is open to an agent, so no link in it is followed.
-fn conversation_in(
-    from: &Path,
-    id: &str,
-) -> std::io::Result<Option<(std::os::fd::OwnedFd, String, String)>> {
-    use fence::sys::{self, Kind};
-    if !plain_name(id) {
-        return Ok(None);
-    }
-    let name = format!("{id}.jsonl");
-    let all = match session::login_folder(from, "projects", false) {
-        Ok(Some(all)) => all,
-        Ok(None) => return Ok(None),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e),
-    };
-    // One folder for each working folder the program was started in. The newest copy is the conversation.
-    let mut found: Option<((i64, u32), std::os::fd::OwnedFd, String)> = None;
-    for folder in sys::names_in(&all, 10_000)? {
-        let is = sys::meta_at(&all, &folder)?.map(|m| m.kind);
-        let (Some(Kind::Dir), Some(shown)) = (is, folder.to_str()) else {
-            continue;
-        };
-        let dir = sys::open_pinned_dir(&sys::pin_at(&all, &folder)?)?;
-        if !matches!(sys::meta_at(&dir, OsStr::new(&name))?, Some(m) if m.kind == Kind::File) {
-            continue;
-        }
-        let pin = sys::pin_at(&dir, OsStr::new(&name))?;
-        let meta = sys::meta_of(&pin)?;
-        if meta.kind == Kind::File && found.as_ref().is_none_or(|(at, _, _)| meta.mtime > *at) {
-            found = Some((meta.mtime, pin, shown.to_string()));
-        }
-    }
-    Ok(found.map(|(_, pin, folder)| (pin, folder, name)))
-}
-
-/// What Claude Code wrote down with the newest answers of a conversation.
-#[derive(Debug, Default, PartialEq)]
-pub(super) struct LastRead {
-    /// Whether the model provider keeps what it read for an hour: with a subscription it is asked for an hour, else for
-    /// five minutes. The last answer that says it counts.
-    pub(super) hour: bool,
-    /// How much the last answer had read, in tokens: what a copy made now reads first.
-    pub(super) tokens: Option<u64>,
-}
-
-pub(super) fn last_read(from: &Path, id: &str) -> std::io::Result<LastRead> {
-    const END: u64 = 2 << 20;
-    let Some((pin, _, _)) = conversation_in(from, id)? else {
-        return Ok(LastRead::default());
-    };
-    let mut file = fence::sys::open_pinned_file(&pin)?;
-    let size = fence::sys::meta_of(&pin)?.size;
-    file.seek(SeekFrom::Start(size.saturating_sub(END)))?;
-    let mut end = Vec::new();
-    file.take(END).read_to_end(&mut end)?;
-    let (mut hour, mut tokens) = (None, None);
-    for line in end.split(|b| *b == b'\n').rev() {
-        let Ok(line) = serde_json::from_slice::<Value>(line) else {
-            continue;
-        };
-        let usage = &line["message"]["usage"];
-        let of = |v: &Value| v.as_u64().unwrap_or(0);
-        let read = [
-            "input_tokens",
-            "cache_read_input_tokens",
-            "cache_creation_input_tokens",
-        ]
-        .map(|key| of(&usage[key]))
-        .iter()
-        .fold(0, |all: u64, n| all.saturating_add(*n));
-        // An agent that the task's agent started has read something else.
-        if tokens.is_none() && read > 0 && line["isSidechain"] != json!(true) {
-            tokens = Some(read);
-        }
-        let kept = &usage["cache_creation"];
-        let (long, short) = (
-            of(&kept["ephemeral_1h_input_tokens"]),
-            of(&kept["ephemeral_5m_input_tokens"]),
-        );
-        if hour.is_none() && (long > 0 || short > 0) {
-            hour = Some(long > 0);
-        }
-        if hour.is_some() && tokens.is_some() {
-            break;
-        }
-    }
-    Ok(LastRead {
-        hour: hour == Some(true),
-        tokens,
-    })
-}
-
-/// Copy the conversation `id` from the settings folder `from` to `to`, up to its last whole line: the program may be
-/// writing the next. Both folders are open to an agent, so no link in them is followed. Whether it was there.
-pub(super) fn copy_conversation(from: &Path, to: &Path, id: &str) -> std::io::Result<bool> {
-    use fence::sys;
-    let Some((pin, folder, name)) = conversation_in(from, id)? else {
-        return Ok(false);
-    };
-    let size = sys::meta_of(&pin)?.size;
-    let mut read = sys::open_pinned_file(&pin)?.take(size);
-    let Some((dir, last)) = session::login_place(to, &format!("projects/{folder}/{name}"), true)?
-    else {
-        return Ok(false);
-    };
-    if sys::meta_at(&dir, &last)?.is_some() {
-        sys::unlink_at(&dir, &last)?;
-    }
-    let mut file = sys::create_at(&dir, &last, 0o600)?;
-    let (mut buf, mut at, mut whole) = (vec![0u8; 1 << 16], 0u64, 0u64);
-    loop {
-        let n = read.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        file.write_all(&buf[..n])?;
-        if let Some(end) = buf[..n].iter().rposition(|b| *b == b'\n') {
-            whole = at + end as u64 + 1;
-        }
-        at += n as u64;
-    }
-    file.set_len(whole)?;
-    Ok(whole > 0)
-}
-
 impl Engine {
     /// Whether the conversation `resume` that a turn goes on in is the task's, which a side question continues in a copy.
     pub(super) fn is_copy(&self, task_id: i64, resume: &str) -> bool {
@@ -220,7 +87,7 @@ impl Engine {
     }
 
     /// Does this agent's program go on in a copy of the task's conversation, which must be there?
-    fn copies(agent: &AgentEntry, conversation: &str) -> bool {
+    pub(super) fn copies(agent: &AgentEntry, conversation: &str) -> bool {
         agent.protocol() == Protocol::ClaudeStream && plain_name(conversation)
     }
 
@@ -422,7 +289,7 @@ impl Engine {
         }
         if self.is_copy(side, conversation) {
             crate::fsutil::private_dir(&login(sid)).map_err(|e| no(500, e))?;
-            match copy_conversation(&login(theirs), &login(sid), conversation) {
+            match copy_conversation(&login(theirs), &login(sid), conversation, Upto::Now) {
                 Ok(true) => {}
                 Ok(false) => {
                     return Err(no(
@@ -507,7 +374,7 @@ impl Engine {
         }
         let task_id = task["id"].as_i64().unwrap_or(0);
         let said = |id: i64| -> R<String> {
-            let (kept, whole) = self.newest_said(id)?;
+            let (kept, whole) = self.newest_said(id, None)?;
             let cut = if whole {
                 ""
             } else {
@@ -585,13 +452,24 @@ impl Engine {
         told["cost"] = json!("The side agent reads this whole conversation first, so the first question costs more than the next ones.");
         let read = last_read(&login, &conversation).unwrap_or_default();
         told["tokens"] = json!(read.tokens);
-        // Where what was read is not kept for an hour (a key, a model server), nothing is said of time.
-        if agent.server.is_some() || !read.hour {
-            return;
+        if let Some(again) = self.cheap_to_read(task_id, &agent, read.hour) {
+            told["again"] = json!(again);
         }
-        if session["state"] == "running" {
-            told["again"] = json!(AT_WORK);
-            return;
+    }
+
+    /// What it costs to read the conversation of a task again, in words. Nothing where what was read is not kept for an
+    /// hour (a key, a model server): nothing is said of time then.
+    pub(super) fn cheap_to_read(
+        &self,
+        task_id: i64,
+        agent: &AgentEntry,
+        hour: bool,
+    ) -> Option<String> {
+        if agent.server.is_some() || !hour {
+            return None;
+        }
+        if self.author_session(task_id).ok()?["state"] == "running" {
+            return Some(AT_WORK.into());
         }
         let worked = self.db(|c| {
             db::one(
@@ -600,9 +478,8 @@ impl Engine {
                 params![task_id],
             )
         });
-        if let Some(ts) = worked.ok().flatten().and_then(|r| r["ts"].as_i64()) {
-            told["again"] = json!(cheap_again(now() - ts));
-        }
+        let ts = worked.ok().flatten()?["ts"].as_i64()?;
+        Some(cheap_again(now() - ts))
     }
 
     /// A side question on a line: what was asked first, whether it is being answered, and how its last answer ended.

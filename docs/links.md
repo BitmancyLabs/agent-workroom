@@ -92,7 +92,9 @@ starts no agent and sends no message.
 ## Making and removing links
 
 On a task's page, Details has **Links**: each link from that task's side (Waits on, Starts after, Blocks, Related to,
-Uses, Used by), the other task opening from its title, and × to take a link away. Two menus and **Link** make a new one, to any
+Uses, Used by), the other task opening from its title, and × to take a link away. A task you began from an earlier message
+of another ([agents.md](agents.md#starting-a-new-task-from-an-earlier-message)) has that one as **Goes on from**, which has
+it as **Gone on in**; nobody makes such a link by hand. Two menus and **Link** make a new one, to any
 task in any project.
 
 Refused: a task linked to itself, the same link twice (`relates` is one link whichever side makes it), a quick chat,
@@ -103,9 +105,9 @@ on itself through others. **Starts after** is also refused on a task that has st
 
 | Call | What it does |
 |---|---|
-| `GET /api/tasks/N/links` | The task's links, each from its side (`as`: `blocks`, `blocked_by`, `relates`, `uses`, `used_by`) with the other task (`task`: `id`, `title`, `state`, `step`, `project_id`, `project`, `ended`), and whether it also starts the task it blocks (`starts`); `blocked` is whether a task that blocks it has not ended |
+| `GET /api/tasks/N/links` | The task's links, each from its side (`as`: `blocks`, `blocked_by`, `relates`, `uses`, `used_by`, `goes_on`, `gone_on_in`) with the other task (`task`: `id`, `title`, `state`, `step`, `project_id`, `project`, `ended`), and whether it also starts the task it blocks (`starts`); `blocked` is whether a task that blocks it has not ended |
 | `POST /api/tasks/N/links` | Make one: `{"task": M, "as": "blocked_by"}`, from task N's side; `after` is `blocked_by` that also starts task N. Refused (409) where the two are in different organizations |
-| `POST /api/tasks` | With `"after": [M, ...]`, the new task starts by itself once those are finished. A `start` of it starts it at once. With `"start": false` they only block it. `"changes": ["prices.txt", "plans/"]` says which files or folders it is to change |
+| `POST /api/tasks` | With `"after": [M, ...]`, the new task starts by itself once those are finished. A `start` of it starts it at once. With `"start": false` they only block it. `"changes": ["prices.txt", "plans/"]` says which files or folders it is to change. `"from": {"task": M, "message": E}` begins it from before the person's message with event E in task M |
 | `GET /api/tasks/N` | Its `task` has `same_files`, the open tasks that changed the same files (`task`, `title`, `files`, `count`), and `changes`, what it is to change |
 | `POST /api/projects/N/same-files` | `{"on": false}`: nothing is said of tasks that change the same file |
 | `GET /api/tasks/N/clashes` | How many of an open task's files clash with the project's newest version now: `count`, the first of them (`files`), whether the project has anything `newer`, and `more` when there were too many to look at them all |
@@ -115,7 +117,7 @@ on itself through others. **Starts after** is also refused on a task that has st
 
 `GET /api/state` has `links`: every link between tasks that are not discarded (`id`, `from`, `to`, `kind`), each
 `blocks` link with whether its blocker has ended (`ended`). A link is stored as `from` blocks, relates to, or uses
-`to`.
+`to`, or as `begun`: `to` was begun from an earlier message of `from`.
 
 A task that waits to start after others has `line` in `/api/state` and in its own view, as one that waits for room has:
 `for` is `after`, and `words` and `why` say what it waits for.
@@ -123,7 +125,8 @@ A task that waits to start after others has `line` in `/api/state` and in its ow
 ## The record
 
 `project.same_files` when you turn the word on tasks that change the same file on or off, and `project.clash_quiet` when
-you don't want to hear of a file that tasks keep clashing in. `link.add` and `link.remove`, with the link's tasks and kind, and `starts` for one that starts a task. The start itself is
+you don't want to hear of a file that tasks keep clashing in. `task.create` has `from` for a task begun from an earlier
+message: that task, the message's event and the commit it begins at. `link.add` and `link.remove`, with the link's tasks and kind, and `starts` for one that starts a task. The start itself is
 `task.start`, by whoever asked for the wait, with `principal` `links`; `task.after_gone` says why a task will not start by
 itself any more. A workflow's `unblocked` list is recorded as every
 workflow action is, with `principal` `links`.

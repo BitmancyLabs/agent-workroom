@@ -2,6 +2,7 @@
 What the parts share is in flowlib.py."""
 # fits: crates/workroom/src/engine/note_origins.rs crates/workroom/src/engine/memory.rs crates/workroom/src/engine/web.rs crates/workroom/src/engine/turn/stream.rs
 import base64, hashlib, hmac, json, shutil, sqlite3, time, urllib.request
+from flow_start_from import begin, messages
 from flowlib import answer_all, check, FAKE_ACP, idle, new_repo, says, Workroom
 from weblib import FakeWeb
 
@@ -260,6 +261,11 @@ def outside(n, base):
     h.wait(hooked, idle)
     n.writes(hooked, "hooked.md", "x\n")
     check((after("hooked.md"), n.origin("hooked.md")["places"]) == (HOOK, ["the webhook inbox"]), "a note of an item that a webhook made has its mark", json.dumps(n.origin("hooked.md")))
+    # Its first words are the stranger's, also for a task begun anew from them.
+    again = begin(h, hooked, messages(h.task(hooked))[0], "say ready", title="Again")
+    answer_all(h, again)
+    n.writes(again, "again.md", "x\n")
+    check(after("again.md") == HOOK, "and so has one of a task begun anew from its first message", json.dumps(n.origin("again.md")))
 
     # A message from another project (of the same goal), once it was given to the agent; one from this project is none.
     there = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-outside-there"))})["id"]
@@ -278,6 +284,15 @@ def outside(n, base):
     check("repo-outside-there" not in n.listed("far.md") + json.dumps(n.origin("far.md")), "and it is not said which project", n.listed("far.md"))
     n.writes(here, "far.md", "y\n", "ownsearch both")
     check(after("far.md") == "written after reading the web and after a message from another project", "two kinds are both said", after("far.md"))
+
+    # A task begun from an earlier message of another knows that one's conversation; one begun from its first message does not.
+    said = messages(h.task(here))
+    for name, message in (("goes-on.md", said[-1]), ("anew.md", said[0])):
+        t = begin(h, here, message, "say ready", title=name)
+        answer_all(h, t)
+        n.writes(t, name, "x\n")
+    check(after("goes-on.md") == after("far.md") and "search for: both" in n.origin("goes-on.md")["places"] and after("anew.md") == "",
+          "what a task had read counts for one that goes on from it", json.dumps([n.origin("goes-on.md"), n.origin("anew.md")]))
 
     # One of several attempts writes nothing until it is kept; what it read before counts then.
     tries = f"/api/projects/{n.project}/tries"

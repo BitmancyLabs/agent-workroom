@@ -134,6 +134,45 @@ impl Engine {
         })
     }
 
+    /// The files the item keeps that can be the `attached` one a message shows (its name, its size, and where it is, for
+    /// one that did not go inside the message), each with its bytes as base64. More than one: files of the same name and
+    /// size, which can't be told apart by what the message says.
+    pub(in crate::engine) fn kept_for(
+        &self,
+        task_id: i64,
+        attached: &Value,
+    ) -> R<Vec<(String, String)>> {
+        let rows = self.db(|c| {
+            db::rows(
+                c,
+                "SELECT name, data FROM item_files WHERE task_id = ?1 ORDER BY rowid",
+                params![task_id],
+            )
+        })?;
+        let at = attached["path"].as_str().and_then(|p| p.rsplit('/').next());
+        let name = super::attachments::saved_name(attached["name"].as_str().unwrap_or(""));
+        let names: Vec<String> = match at {
+            Some(at) => vec![at.to_string()],
+            None => names_for(&name).collect(),
+        };
+        // A picture's size is said from its base64, with what fills up the end.
+        let size = attached["size"].as_u64();
+        let fits = |data: &str| {
+            let full = (data.len() / 4 * 3) as u64;
+            at.is_some() || size == Some(full) || size == doc_size(data).map(|n| n as u64)
+        };
+        Ok(rows
+            .iter()
+            .filter_map(|r| {
+                Some((
+                    r["name"].as_str()?.to_string(),
+                    r["data"].as_str()?.to_string(),
+                ))
+            })
+            .filter(|(name, data)| names.contains(name) && fits(data))
+            .collect())
+    }
+
     /// The name in the folder of the file the item has with these bytes that was saved as `name` (or `name-2` and on),
     /// where a file is there in the work copy now.
     pub(super) fn has_file(
