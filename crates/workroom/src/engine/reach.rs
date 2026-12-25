@@ -24,9 +24,14 @@ pub(super) fn kin(me: i64, my_parent: i64, other: i64, its_parent: i64) -> Optio
 impl Engine {
     /// The items within `reach` (`family`, `project` or `goal`) of `task`, oldest first, each with how it is reached; the
     /// task itself is one of them. With `closed`, merged and discarded ones too. Never a quick chat.
+    ///
+    /// `key` is the setting `reach` is the word of. What holds an item of another project counts too, not only what holds
+    /// `task`: an organization or a workspace that keeps its agents from reaching other projects is not reached from them
+    /// either.
     pub(super) fn within_reach(
         &self,
         task: &Value,
+        key: &str,
         reach: &str,
         closed: bool,
     ) -> R<Vec<(Value, &'static str)>> {
@@ -66,7 +71,8 @@ impl Engine {
                 let moved = |at: &placing::Placing| at.of_task(id) != at.of_task(me);
                 self.org_of_task(id) != org || at.as_ref().is_none_or(moved)
             };
-            if self.is_chat(id) || (elsewhere && apart()) {
+            let kept_apart = || self.reach_of_task(id, key, "goal") != "goal";
+            if self.is_chat(id) || (elsewhere && (apart() || kept_apart())) {
                 continue;
             }
             let how = match kin(me, number(task, "parent_id"), id, number(&t, "parent_id")) {

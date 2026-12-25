@@ -196,7 +196,8 @@ impl Engine {
         self.db(|c| {
             db::rows(
                 c,
-                "SELECT * FROM tasks WHERE part_of = ?1 AND state != 'discarded' ORDER BY project_id",
+                // `!= 0` names the index over parts alone, so that asking it of many tasks reads no whole table.
+                "SELECT * FROM tasks WHERE part_of = ?1 AND part_of != 0 AND state != 'discarded' ORDER BY project_id",
                 params![task_id],
             )
         })

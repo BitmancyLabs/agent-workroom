@@ -207,7 +207,8 @@ impl Engine {
         if reach == "off" || self.is_chat(task_id) {
             return Ok(Vec::new());
         }
-        let mut items = self.within_reach(&self.row("tasks", task_id)?, &reach, true)?;
+        let task = self.row("tasks", task_id)?;
+        let mut items = self.within_reach(&task, crate::settings::SESSIONS_REACH, &reach, true)?;
         items.reverse();
         Ok(items)
     }

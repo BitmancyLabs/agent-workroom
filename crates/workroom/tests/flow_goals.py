@@ -4,7 +4,43 @@ import json, sqlite3
 from flowlib import check, idle, new_repo, says, step_yaml, until, workflow_yaml, Workroom
 
 
-# seconds: 2
+def kept_apart(h, root, project, sender, receiver, peers):
+    """A workspace that keeps its agents' messages, or their conversations, to their project is not reached from another
+    project either, goal or not. Only what holds the receiver changes here: the sender's own reach is `goal` throughout."""
+    h.ok("POST", "/api/orgs/default/workspaces", {"name": "Quiet"})
+    h.ok("POST", f"/api/projects/{project}/settings", {"key": "workspace", "value": "quiet"})
+    limits = lambda text: (root / "workspaces" / "quiet" / "workspace.md").write_text(f"---\nschema_version: 1\nname: Quiet\n{text}---\n")
+    def tool(name, **args):
+        before = len(h.task(sender)["turns"])
+        h.prompt(sender, f"wr {name} {json.dumps(args)}")
+        return says(h.wait(sender, lambda v: idle(v) and len(v["turns"]) > before))[-1]
+    came = lambda: [m["text"] for m in h.ok("GET", f"/api/tasks/{receiver}/messages")["messages"] if m["dir"] == "in"]
+    lists = lambda: f'"item":{receiver},' in tool("list_sessions").replace(" ", "").replace("\\", "")
+
+    limits("")
+    check(receiver in peers(sender) and lists(), "a workspace with no limit is reached through the goal")
+    limits("messages.reach: goal\nsessions.reach: goal\n")
+    check(receiver in peers(sender) and lists(), "and so is one that says goal")
+    for word in ("project", "family", "off"):
+        limits(f"messages.reach: {word}\n")
+        seen, said = peers(sender), tool("send_message", to=receiver, text=f"Past {word}")
+        check(receiver not in seen and "is not one you can message" in said and came() == [],
+              f"one with messages.reach {word} is given no message from another project", f"{seen} {said}")
+    check(lists(), "each limit is its own: that one still lets its conversations be read")
+    limits("sessions.reach: project\n")
+    said = tool("read_session", item=receiver)
+    check(not lists() and "is not one you can read" in said and receiver in peers(sender),
+          "one with sessions.reach project has no conversation read from another project, and still gets messages", said)
+    (root / "workspaces" / "quiet" / "workspace.md").write_text("---\nname: Quiet\nnobody: knows\n---\n")
+    check(receiver not in peers(sender) and not lists(), "one that cannot be read is reached by neither")
+    limits("")
+    said = tool("send_message", to=receiver, text="Now it goes")
+    check(came() == ["Now it goes"], "with the limits gone a message goes again", said)
+    h.wait(receiver, idle)
+    h.ok("POST", f"/api/projects/{project}/settings", {"key": "workspace", "unset": True})
+
+
+# seconds: 6
 def goals(base, others):
     """Goals: files of an organization that group work across its projects. A task is put in one when it is made or
     later; its agent is told the goal's notes as they were then; an item another item made is in that item's goal;
@@ -119,7 +155,8 @@ def goals(base, others):
 
     seen = peers(a)
     check(b_in not in seen and b_out not in seen, "with messages.reach project no item of another project is reached, goal or not", str(seen))
-    h.ok("POST", "/api/settings", {"key": "messages.reach", "value": "goal"})
+    for key in ("messages.reach", "sessions.reach"):
+        h.ok("POST", "/api/settings", {"key": key, "value": "goal"})
     consent = h.ok("GET", "/api/consent")
     check("messages.reach = goal" in json.dumps(consent), "\"Before you start\" names the goal reach", json.dumps(consent)[:300])
     h.ok("POST", "/api/consent", {"hash": consent["hash"]})
@@ -128,6 +165,7 @@ def goals(base, others):
           "with messages.reach goal an agent reaches its project's items and its goal's items in other projects, and no other", str(seen))
     seen = peers(b_out)
     check(a not in seen and seen.get(b_in) == "in your project", "an item in no goal reaches no other project", str(seen))
+    kept_apart(h, root, pb, a, b_in, peers)
     # The items a project takes to another organization were made in this one, with this one's goal.
     h.ok("POST", "/api/orgs", {"id": "press", "name": "Press"})
     h.ok("POST", f"/api/projects/{pb}/settings", {"key": "org", "value": "press"})
@@ -135,7 +173,8 @@ def goals(base, others):
     check(b_in not in seen and a not in back and back.get(b_out) == "in your project",
           "a project that went to another organization is reached through the goal no more, from either side", f"{seen} {back}")
     h.ok("POST", f"/api/projects/{pb}/settings", {"key": "org", "unset": True})
-    h.ok("POST", "/api/settings", {"key": "messages.reach", "value": "project"})
+    for key in ("messages.reach", "sessions.reach"):
+        h.ok("POST", "/api/settings", {"key": key, "value": "project"})
     h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
 
     # The record: each goal change by the person, a task's goal on task.create and task.goal, and the chain holds.

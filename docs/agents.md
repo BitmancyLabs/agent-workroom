@@ -1190,6 +1190,9 @@ Name the source of every figure.
 - A limit only narrows. An agent has what the settings give it (the project's own value, or else this computer's), held to
   the organization's limit and to the workspace's, whichever is stricter. So an organization can let commands through and one
   of its workspaces ask before each. "Before you start" is not asked again.
+- `messages.reach` and `sessions.reach` hold both ways between projects: a workspace whose agents may not message, or read,
+  another project is not messaged, or read, from another project either, also where both items are in one goal. A message
+  sent before still arrives, and so does the answer to a [request](requests.md) that you started.
 - It holds from the next request on, also for a turn that runs: when you change the file, and when you put a project in the
   workspace. A task that changes other projects too is held by each one's workspace, and a project's coordinator by its
   project's.
