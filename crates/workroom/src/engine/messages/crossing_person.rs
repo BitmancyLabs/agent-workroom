@@ -52,10 +52,10 @@ fn meant(named: &str, projects: &[(i64, &str)]) -> Option<i64> {
 
 impl Engine {
     /// Why the agent that asked may not send this now, whatever the destination: in the person's words.
-    fn cannot_send(&self, ask: &Value, around: &Around) -> Option<String> {
+    fn cannot_send(&self, ask: &Value) -> Option<String> {
         let from = ask["from_task"].as_i64().unwrap_or(0);
         let (send, receive) = self.may(from);
-        let why = if let Some(why) = self.kept_in(from, &around.at) {
+        let why = if let Some(why) = self.kept_in(from) {
             why
         } else if !send {
             "its agent does not send messages (its file says so)"
@@ -67,8 +67,8 @@ impl Engine {
         Some(format!("No message goes from that task: {why}."))
     }
 
-    /// Why the task `to` cannot be given this ask of the task `from`. An organization's limit is not among the reasons:
-    /// both ends are of one organization, whose limit [`Engine::cannot_send`] has looked at.
+    /// Why the task `to` cannot be given this ask of the task `from`. Its limits are looked at as the sender's are
+    /// ([`Engine::cannot_send`]): both ends are of one organization, but each project may be in a workspace of its own.
     fn cannot_take(
         &self,
         around: &Around,
@@ -103,6 +103,9 @@ impl Engine {
             return Some(
                 "it is one of several attempts at the same work, or a part of another task",
             );
+        }
+        if let Some(why) = self.kept_by_a_limit(b) {
+            return Some(why);
         }
         let (send, receive) = self.may(b);
         if !receive {
@@ -230,7 +233,7 @@ impl Engine {
         ask["from_project_name"] = json!(home.map_or("", |p| around.name(p)));
         ask["from_ended"] = json!(self.ended(&from));
         ask["needs_reply"] = json!(needs_reply);
-        ask["why"] = json!(self.cannot_send(ask, around).unwrap_or_default());
+        ask["why"] = json!(self.cannot_send(ask).unwrap_or_default());
         ask["hint"] = json!(hint.trim());
         ask["project_id"] = json!(project);
         ask["to_task"] = json!(task);
@@ -280,7 +283,7 @@ impl Engine {
         let number = |key: &str| ask[key].as_i64().unwrap_or(0);
         let from = number("from_task");
         let around = self.around()?;
-        if let Some(why) = self.cannot_send(&ask, &around) {
+        if let Some(why) = self.cannot_send(&ask) {
             return Err(conflict(why));
         }
         let task = self.row("tasks", to).map_err(named_in_body)?;

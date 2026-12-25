@@ -3,7 +3,8 @@
 //!
 //! An agent names the project in its own words. What it hears back is the same whether there is such a project or not,
 //! so it learns nothing of the person's others: whatever stands in the way at the other end is said on the person's card
-//! alone. What it is told no for is its own: its organization's limit, its agent's file, how much it asked already.
+//! alone. What it is told no for is its own: a limit of its organization or its workspace, its agent's file, how much it
+//! asked already.
 //!
 //! An ask is no message. It waits in a table of its own (`crossings`), which nothing that gives messages reads, and only
 //! the person's yes makes a message of it.
@@ -105,32 +106,51 @@ impl Engine {
         })
     }
 
-    /// Why the messages of a task's agent stay in its project whatever the person says, if they do. An organization's
-    /// limit counts where the task was made and where it is now.
-    pub(super) fn kept_in(&self, task_id: i64, at: &placing::Placing) -> Option<&'static str> {
+    /// Why the messages of a task's agent stay in its project whatever the person says, if they do.
+    pub(super) fn kept_in(&self, task_id: i64) -> Option<&'static str> {
         if !self.messaging_for(task_id) || self.is_part(task_id) {
             return Some("its agent has no messages");
         }
         if matches!(self.agents().messages_reach, "off" | "family") {
             return Some("the setting messages.reach keeps them in the item's family");
         }
-        let now = at.of_task(task_id).unwrap_or_default();
-        [self.org_of_task(task_id).as_str(), now]
+        self.kept_by_a_limit(task_id)
+    }
+
+    /// The limit that keeps a task's messages inside its project, if one does: of everything that holds the task, and of
+    /// what holds the project it is in now, which may have gone to another organization since the task was made. The
+    /// setting's own word `project` is none: past it a message may go with the person's yes. What cannot be read keeps
+    /// them in.
+    pub(super) fn kept_by_a_limit(&self, task_id: i64) -> Option<&'static str> {
+        let held = self.task(task_id).and_then(|task| {
+            let project = match task.lead_of {
+                0 => task.project_id,
+                led => led,
+            };
+            let project = self.project(project)?;
+            let now = self.holds_project(&self.agents(), project.folder());
+            Ok([self.holds_task(&task)?, now])
+        });
+        let Ok(held) = held else {
+            return Some("what its agent may do could not be read");
+        };
+        if held
             .iter()
-            .any(|org| {
-                self.org_limits(org)
-                    .limit(MESSAGES_REACH)
-                    .is_some_and(|word| word != "goal")
-            })
-            .then_some("its organization keeps its agents' messages inside their project")
+            .all(|h| h.reach(MESSAGES_REACH, "goal") == "goal")
+        {
+            return None;
+        }
+        let by_org = |h: &holds::Holds| h.org.limit(MESSAGES_REACH).is_some_and(|w| w != "goal");
+        Some(if held.iter().any(by_org) {
+            "its organization keeps its agents' messages inside their project"
+        } else {
+            "its workspace keeps its agents' messages inside their project"
+        })
     }
 
     /// May the agent at work on a task ask to message another project at all?
     pub(in crate::engine) fn may_ask_across(&self, task_id: i64) -> bool {
-        self.may(task_id).0
-            && self
-                .placed()
-                .is_ok_and(|at| self.kept_in(task_id, &at).is_none())
+        self.may(task_id).0 && self.kept_in(task_id).is_none()
     }
 
     /// Where a call of `send_message` is to go. An answer (`reply_to`) goes to whoever sent the message it answers: an
@@ -213,7 +233,7 @@ impl Engine {
             ));
         }
         let around = self.around()?;
-        if let Some(why) = self.kept_in(me, &around.at) {
+        if let Some(why) = self.kept_in(me) {
             return Err(no(
                 403,
                 format!("no message goes from your item to another project: {why}"),

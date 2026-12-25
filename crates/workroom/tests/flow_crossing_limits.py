@@ -9,9 +9,9 @@ from flowlib import check, idle, says, until
 
 # seconds: 35
 def crossing_limits(base, others):
-    """What the person's yes to a message to another project does not go past: the settings, an agent's file, a project
-    that is paused or archived, a task that ended, who is no task's agent; looked at when the message is asked for and
-    again at Allow. And how much an agent may ask."""
+    """What the person's yes to a message to another project does not go past: the settings, a limit of the organization or
+    of either project's workspace, an agent's file, a project that is paused or archived, a task that ended, who is no
+    task's agent; looked at when the message is asked for and again at Allow. And how much an agent may ask."""
     a = Across(base, others, "crossing-limits", {"WORKROOM_TEST_TRIES": "1"})
     h = a.h
     site, printer = a.project("Site"), a.project("Printer")
@@ -53,6 +53,38 @@ def crossing_limits(base, others):
     status, said = error(a.allow(kept))
     check(status == 409 and "organization keeps" in said and not a.came(two), "also one that waited when the limit was set", said)
     a.setting("messages.reach", "project")
+
+    # A workspace's limit counts at either end: each project may be in one of its own.
+    def workspace(name, reach=""):
+        file = base / "orgs" / "press" / "workspaces" / name / "workspace.md"
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(f"---\nschema_version: 1\nname: {name}\n" + (f"messages.reach: {reach}\n" if reach else "") + "---\n")
+    h.ok("POST", "/api/orgs/press", {"limits": {"messages.reach": None}})
+    workspace("desk"), workspace("shelf")
+    for project, name in ((left, "desk"), (right, "shelf")):
+        h.ok("POST", f"/api/projects/{project}/settings", {"key": "workspace", "value": name})
+    card_now = lambda: again(kept)
+    check(card_now()["why"] == "" and goes(card_now()) == {two}, "two workspaces with no limit keep nothing", json.dumps(card_now()))
+    workspace("desk", "project")
+    status, said = error(a.allow(kept, right, two))
+    check(status == 409 and "workspace keeps" in said and card_now()["why"] == said and not a.came(two), "a limit the sender's workspace got while the card waited holds at Allow", said)
+    heard = a.turn(one, "wr list_peers {}", 'wr send_message {"project": "Right", "text": "Now?"}')
+    check("another project" not in heard[0] and "workspace keeps" in heard[1] and len(a.cards(one)) == 1, "and at the next ask, which its agent is told of no way for", str(heard))
+    workspace("desk")
+    for reach in ("project", "off"):
+        workspace("shelf", reach)
+        status, said = error(a.allow(kept, right, two))
+        check(status == 409 and "workspace keeps" in said and card_now()["why"] == "" and not goes(card_now()) and not a.came(two),
+              f"the other project's workspace alone, with {reach}, keeps its tasks from being given one", f"{said} {card_now()}")
+    asked = a.send(one, project="Right", text="Is it so?")
+    check('"asked"' in asked and "workspace" not in asked, "of which the asking agent hears nothing", asked)
+    a.refuse(a.cards(one)[-1])
+    workspace("shelf", "goal")
+    check(goes(card_now()) == {two}, "a limit that lets messages go as far as a goal keeps none", json.dumps(card_now()))
+    (base / "orgs" / "press" / "workspaces" / "shelf" / "workspace.md").write_text("odd words\n")
+    status, said = error(a.allow(kept, right, two))
+    check(status == 409 and not a.came(two), "a workspace whose file cannot be used lets none across", said)
+    workspace("shelf")
 
     # An agent's file: who is not messaged is not offered, nor one that cannot answer a question; who does not send, asks nothing.
     for name, word in (("Teller", "send"), ("Listener", "receive")):

@@ -219,8 +219,8 @@ The agent that asks hears the same words whether you have a project of that name
 other projects; what stands in the way at the other end is said on the card alone.
 
 No yes goes past these, looked at when the agent asks and again when you press Allow: `messages.reach` `off` or `family`;
-an organization's limit on it; an agent whose file says that it does not send, or is not messaged; a project that is
-paused or archived; a task that ended. And never to or from another organization (also when a project moved meanwhile), a
+a limit on it that the organization sets, or the workspace of either project; an agent whose file says that it does not
+send, or is not messaged; a project that is paused or archived; a task that ended. And never to or from another organization (also when a project moved meanwhile), a
 quick chat that is no coordinator, a side question, or one of several attempts at the same work. `wait_seconds` does
 nothing with it. An ask waits through a restart; one of a discarded task is closed; one of a finished task stays, and its
 card says that an answer cannot reach it.

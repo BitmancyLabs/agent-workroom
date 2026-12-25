@@ -2021,8 +2021,8 @@ every session has that server, for `read_web_page` ([below](#web-search-and-web-
     what stands in the way at the other end is said on the card alone, and from which task to which the message went is
     left out of the record that agents of either project read (`engine/session_reading.rs`). The other agent is told the name of the project it comes from,
     which the card says, and neither its task nor its title.
-  - **Limits are looked at twice,** at the ask and at Allow: `messages.reach` `off` or `family`, an organization's limit,
-    each agent's file, a paused or archived project, a task that ended, an attempt, a quick chat, a side question. Both
+  - **Limits are looked at twice,** at the ask and at Allow: `messages.reach` `off` or `family`, a limit of the
+    organization or of either project's workspace (`engine/holds.rs`; one that cannot be read lets nothing across), each agent's file, a paused or archived project, a task that ended, an attempt, a quick chat, a side question. Both
     tasks must have been made in one organization and be in one now; that is looked at once more when the message is given.
   - **The record goes first.** `message.allow` and `message.send` are written before anybody can be given the message; when
     the record cannot take them, nothing is sent. An ask is decided once, under one lock, and a copy of the database put
