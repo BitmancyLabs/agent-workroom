@@ -323,16 +323,18 @@ def orgs(base, others):
         # A link to somewhere else, such as another organization's: nothing over there is changed.
         h.ok("POST", "/api/orgs", {"name": "Lent"}); h.ok("POST", "/api/orgs/default/workspaces", {"name": "Garden"})
         lent, garden = root / "orgs" / "lent", root / "workspaces" / "garden" / "workspace.md"
-        text, n = garden.read_text(), len(h.entries())
+        # The person's own steps only: Workroom may write one of its own meanwhile, such as the day's backup.
+        steps = lambda: [e["action"] for e in h.entries() if e["actor"] == "person"]
+        text, before = garden.read_text(), steps()
         def untouched(what):
             asked = [h.call("POST", f"/api/orgs/lent/workspaces{p}", body) for p, body in (("/garden", {"name": "x"}), ("/garden/remove", {}))]
-            check(all(s == 409 and "is a link to somewhere else" in a["error"] for s, a in asked) and garden.read_text() == text and len(h.entries()) == n, what, str(asked))
+            check(all(s == 409 and "is a link to somewhere else" in a["error"] for s, a in asked) and garden.read_text() == text and steps() == before, what, f"{steps()[len(before):]} {asked}")
         (lent / "workspaces").mkdir(); (lent / "workspaces" / "garden").symlink_to(garden.parent)
         untouched("a workspace whose folder is a link is not changed or removed")
         (lent / "workspaces" / "garden").unlink(); (lent / "workspaces").rmdir(); (lent / "workspaces").symlink_to(root / "workspaces")
         untouched("nor is one in a folder of workspaces that is a link")
         status, said = h.call("POST", "/api/orgs/lent/workspaces", {"name": "Fresh"})
-        check(status == 409 and "is a link to somewhere else" in said["error"] and not (root / "workspaces" / "fresh").exists() and len(h.entries()) == n, "and none is added there", f"{status} {said}")
+        check(status == 409 and "is a link to somewhere else" in said["error"] and not (root / "workspaces" / "fresh").exists() and steps() == before, "and none is added there", f"{steps()[len(before):]} {status} {said}")
         h.ok("POST", "/api/orgs/lent/remove")
         check(garden.read_text() == text and "Garden" not in json.dumps(h.entries("org.remove")[-1]["detail"]), "and an organization that is removed takes nothing along from behind a link")
         (lent / "workspaces").unlink(); lent.rmdir()
