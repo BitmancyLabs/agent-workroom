@@ -403,8 +403,8 @@ fn the_limits_turns_wait_in_line_for_are_off_and_name_accounts_that_are_there() 
     }
 }
 
-/// The README's table of settings, made from [`SETTINGS`].
-fn readme_table() -> String {
+/// The table in docs/settings.md, made from [`SETTINGS`].
+fn docs_table() -> String {
     let mut out = String::from(
         "| Setting | Variable | What it is | A project may set it |\n|---|---|---|---|\n",
     );
@@ -423,28 +423,28 @@ fn readme_table() -> String {
     out
 }
 
-/// The README's table of settings is the one [`SETTINGS`] makes. `WORKROOM_WRITE_README=1 cargo test -p settings
-/// readme_says` writes it there.
+/// The table in docs/settings.md is the one [`SETTINGS`] makes. `WORKROOM_WRITE_SETTINGS=1 cargo test -p settings
+/// docs_say` writes it there.
 #[test]
-fn readme_says_every_setting_as_the_table_does() {
-    const START: &str = "<!-- settings: made from SETTINGS in crates/settings/src/table.rs; WORKROOM_WRITE_README=1 cargo test -p settings readme_says writes it -->\n";
+fn docs_say_every_setting_as_the_table_does() {
+    const START: &str = "<!-- settings: made from SETTINGS in crates/settings/src/table.rs; WORKROOM_WRITE_SETTINGS=1 cargo test -p settings docs_say writes it -->\n";
     const END: &str = "<!-- end of settings -->";
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../README.md");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/settings.md");
     let text = std::fs::read_to_string(&path).unwrap();
     let (Some(a), Some(b)) = (text.find(START), text.find(END)) else {
-        panic!("README.md has no settings table between {START:?} and {END:?}");
+        panic!("docs/settings.md has no table between {START:?} and {END:?}");
     };
     // Blank lines around it, so the comments are blocks of their own beside the table.
-    let made = format!("\n{}\n", readme_table());
+    let made = format!("\n{}\n", docs_table());
     let now = &text[a + START.len()..b];
-    if now != made && std::env::var_os("WORKROOM_WRITE_README").is_some() {
+    if now != made && std::env::var_os("WORKROOM_WRITE_SETTINGS").is_some() {
         let new = format!("{}{START}{made}{}", &text[..a], &text[b..]);
         std::fs::write(&path, new).unwrap();
         return;
     }
     assert_eq!(
         now, made,
-        "README.md's settings table is not the one SETTINGS makes: WORKROOM_WRITE_README=1 cargo test -p settings \
-         readme_says writes it"
+        "docs/settings.md's table is not the one SETTINGS makes: WORKROOM_WRITE_SETTINGS=1 cargo test -p settings \
+         docs_say writes it"
     );
 }

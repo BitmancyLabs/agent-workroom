@@ -29,7 +29,7 @@
 //! # Where it differs from Latchwise's rules
 //!
 //! The sign-in is checked against the rules of [Latchwise](https://github.com/Ait0u5hi/latchwise)
-//! (`crates/workroom/tests/sign_in_rules.rs`). What differs from them, and is known; the README has the same list. Those of
+//! (`crates/workroom/tests/sign_in_rules.rs`). What differs from them, and is known; docs/remote.md has the same list. Those of
 //! the server are named here too, so that all stand in one place:
 //! - Wrong guesses are limited for each address they come from, with a total for all addresses beside it
 //!   ([`TRIES_PER_MINUTE`], [`TRIES_PER_HOUR_ALL`]). The rules count them for the whole app (SI-7).

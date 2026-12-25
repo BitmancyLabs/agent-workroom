@@ -427,6 +427,8 @@ RULES = [
     (".cargo/*", "checks:cc_lld unit:workroom"),
     ("scripts/ci_still_wanted.sh", "checks:ci_speed"),
     ("scripts/merge_main.sh", "none"),
+    # The README's pictures: `make readme-shots` takes them, and a person looks at them.
+    ("scripts/readme_shots.mjs", "none"),
     ("scripts/vendored.sha256", "checks:vendored"),
     # Run by crates/workroom/tests/sign_in_rules.rs.
     ("scripts/known_services.py", "checks:known_services"),
@@ -435,6 +437,8 @@ RULES = [
     ("docs/changes/*", "checks:changelog"),
     ("CHANGELOG.md", "checks:changelog checks:version"),
     ("docs/record.md", "unit:workroom"),
+    ("docs/settings.md", "unit:settings"),
+    ("docs/assets/*", "none"),
     ("docs/workflow*", "unit:workroom"),
     ("docs/examples/*", "unit:workroom flow:review_example flow:workflow_examples"),
     ("docs/*.md", "checks:repo_address"),
