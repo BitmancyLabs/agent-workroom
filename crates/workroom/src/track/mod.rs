@@ -40,8 +40,8 @@ fn err(e: rusqlite::Error) -> String {
 }
 
 /// What of an agent's file can change how its work goes, as JSON; not whom it may message. Its instructions are kept by
-/// their digest: the record has them in full. So are its notes, where it has any: a version from before there were
-/// notes says the same as one of today without them.
+/// their digest: the record has them in full. So are its notes and its skills, where it has any: a version from before
+/// there were such says the same as one of today without them.
 fn said(a: &NamedAgent) -> Value {
     let mut v = json!({
         "kind": a.kind, "account": a.account, "model": a.model, "effort": a.effort, "mode": a.mode, "tools": a.tools.join(", "),
@@ -50,14 +50,19 @@ fn said(a: &NamedAgent) -> Value {
     if !a.learned.is_empty() {
         v["notes"] = json!(digest(&a.learned));
     }
+    // All that its skills say: the agent opens each as it is at the time.
+    if !a.skills.is_empty() {
+        v["skills"] = json!(digest(&json!(a.skills).to_string()));
+    }
     v
 }
 
-/// What a version says of the agent's own file, without its notes.
+/// What a version says of the agent's own file, without its notes and skills.
 fn own_file(said: &str) -> Value {
     let mut v: Value = serde_json::from_str(said).unwrap_or_default();
     if let Some(v) = v.as_object_mut() {
         v.remove("notes");
+        v.remove("skills");
     }
     v
 }

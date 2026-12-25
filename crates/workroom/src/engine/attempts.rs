@@ -27,12 +27,13 @@ pub(super) const UNDER_A_TRY: &str =
 
 /// Tools of Workroom's that change what others read or do: an attempt gets none of them before it is kept. (The message
 /// tools and `bring_in_newest` are not given to it either: `messaging_for`, `newest_for`.)
-const NOT_YET: [&str; 5] = [
+const NOT_YET: [&str; 6] = [
     "memory_write",
     "memory_delete",
     "project_file_save",
     "propose_task",
     "suggest_note",
+    "suggest_skill",
 ];
 
 /// One start notes the commit of a piece of work, and the others wait for it.

@@ -11,7 +11,8 @@
 //! - `asking`: `ask_user` (agents with no question tool of its own)
 //! - `proposals`: `propose_task`
 //! - `shares`: `ask_for_folder`
-//! - `suggestions`: `suggest_note` (a named agent), `agent_notes` (one that may suggest for others)
+//! - `suggestions`: `suggest_note` and `suggest_skill` (a named agent), `agent_notes` (one that may suggest for others),
+//!   `read_skill` (one that has skills, or may suggest for others)
 //! - `leads`: `project_status`, `task_summary`, `start_task` (a project's coordinator)
 //! - `memory`: `memory_list`, `memory_read`, `memory_write`, `memory_delete` (a project's memory)
 //! - `project_files`: `project_files`, `project_file_read`, `project_file_save` (a project's files)
@@ -120,8 +121,10 @@ pub(super) struct Given {
     /// Its project, when that has a check, a quick check or both.
     pub check: Option<Value>,
     pub web: Option<web::WebTools>,
-    /// Whose notes it may suggest a change of: a named agent the person has not set to suggest nothing.
+    /// Whose notes and skills it may suggest a change of: a named agent the person has not set to suggest nothing.
     pub suggests: Option<suggestions::May>,
+    /// Whose skills it may read, where there are any for it.
+    pub skills: Option<suggestions::May>,
     /// It has tools of a service, whose calls may take long.
     pub services: bool,
     /// The longest it may wait in one call, in seconds.
@@ -169,6 +172,9 @@ impl Given {
         }
         if let Some(may) = self.suggests {
             l.extend(suggestions::tools(may));
+        }
+        if let Some(may) = self.skills {
+            l.push(suggestions::read_tool(may));
         }
         let sends = self.messages == Some(true);
         let runs = self.check.is_some();
@@ -302,6 +308,7 @@ impl Engine {
             check: self.checked_project(task_id),
             web: self.web_for(task_id),
             suggests: self.may_suggest_for(task_id),
+            skills: self.may_read_skills(task_id),
             services: self.has_services(sid),
             wait_most: self.wait_most(task_id),
         };
@@ -456,7 +463,7 @@ impl Engine {
                     Err(e) => (said(e.text, true), proxy::Sent::default()),
                 }
             }
-            "suggest_note" | "agent_notes" => {
+            "suggest_note" | "suggest_skill" | "agent_notes" | "read_skill" => {
                 let done = self
                     .running_turn(sid)
                     .and_then(|turn_id| self.suggestions_call(task_id, turn_id, name, args));

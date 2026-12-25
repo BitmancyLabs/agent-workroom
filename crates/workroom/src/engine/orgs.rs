@@ -465,7 +465,7 @@ impl Engine {
             .collect();
         // And what each agent had learned.
         for a in &agents {
-            kept.extend(agent_files::notes::kept(&agents_dir, &a.id));
+            kept.extend(agent_files::learned::kept(&agents_dir, &a.id));
         }
         let detail = json!({
             "org": id,
@@ -485,7 +485,7 @@ impl Engine {
             let _ = std::fs::remove_dir(d);
         }
         for a in &agents {
-            agent_files::notes::remove_folders(&agents_dir, &a.id);
+            agent_files::learned::remove_folders(&agents_dir, &a.id);
         }
         self.org_was_removed(id);
         // What was suggested for its agents waits for nobody any more.

@@ -21,7 +21,9 @@ const WORDS: Record<string, [done: string, doing: string]> = {
   task_summary: ["Read a task's summary", "reading a task's summary"],
   propose_task: ["Suggested a task", "suggesting a task"],
   suggest_note: ["Made a suggestion about its notes", "making a suggestion about its notes"],
-  agent_notes: ["Looked at the notes of its organization's agents", "looking at the notes of its organization's agents"],
+  suggest_skill: ["Made a suggestion about its skills", "making a suggestion about its skills"],
+  read_skill: ["Opened a skill", "opening a skill"],
+  agent_notes: ["Looked at the notes and skills of its organization's agents", "looking at the notes and skills of its organization's agents"],
   start_task: ["Started a task", "starting a task"],
   end_task: ["Closed a task that changed no file", "closing a task that changed no file"],
   bring_in_newest: ["Brought in the newest work", "bringing in the newest work"],
@@ -40,6 +42,7 @@ const NAMED: Record<string, [input: string, done: string, doing: string]> = {
   make_word_file: ["path", "Made", "making"],
   make_excel_file: ["path", "Made", "making"],
   read_web_page: ["url", "Read", "reading"],
+  read_skill: ["name", "Opened the skill", "opening the skill"],
 };
 const CATS: Record<string, string> = { run_check: "run", web_search: "web", read_web_page: "web", make_word_file: "edit", make_excel_file: "edit", read_office_file: "read", project_file_read: "read" };
 

@@ -1,9 +1,11 @@
-"""Only the person's own request puts a change of an agent's notes in place.
+"""Only the person's own request puts a change of an agent's notes or skills in place.
 
-An agent suggests (`suggest_note`); the person approves, on the page. So the functions that write a note, or decide a
-suggestion, are called from the page's routes and from the two files they are in, and nowhere else: not from the server
-that answers an agent's tools, from messages, workflows, hooks or the coordinator. What a call can do is tested by
-`crates/workroom/tests/flow_agent_notes.py`; this reads the source, so that a new way in is seen when it is written.
+An agent suggests (`suggest_note`, `suggest_skill`); the person approves, on the page. A skill goes through the same
+functions as a note, so what is held here holds for both. So the functions that write a note, or decide a suggestion,
+are called from the page's routes and from the two files they are in, and nowhere else: not from the server that answers
+an agent's tools, from messages, workflows, hooks or the coordinator. What a call can do is tested by
+`crates/workroom/tests/flow_agent_notes.py` and `flow_agent_skills.py`; this reads the source, so that a new way in is
+seen when it is written.
 
 It looks at three ways: the functions that decide, by name; the SQL that writes the two tables, in every text of the
 source; and the files that both know where agents' files are and write or remove files at all, with what they do it with.
@@ -24,6 +26,8 @@ SRC = Path(__file__).resolve().parents[2] / "crates" / "workroom" / "src"
 
 ROUTES = "api/routes.rs"
 NOTES = "engine/agent_notes.rs"
+LEARNED = "agent_files/learned.rs"
+SKILL_FILES = "agent_files/skills.rs"
 SUGGESTIONS = "engine/suggestions.rs"
 AGENTS = "engine/agents_page.rs"
 ORGS = "engine/orgs.rs"
@@ -63,10 +67,13 @@ WRITES_ROWS = {
     (PUT_BACK, "delete", "suggestions"): 1,
     # And changes that were under way in the copy are not gone on with.
     (PUT_BACK, "delete", "note_changes"): 1,
+    # A copy from before agents had skills is given the column that says which changes are of one.
+    (PUT_BACK, "alter", "note_changes"): 1,
 }
 # A table's name alone, from which SQL can be made; or a key of an answer (the page's state, the settings).
 NAMES_A_TABLE = {
     PUT_BACK,
+    "db.rs",  # the list of columns that a database is given
     "engine/reading.rs",
     ROUTES,
     "uid.rs",  # gives each row the id it has everywhere, and writes no other column
@@ -77,12 +84,18 @@ NAMES_A_TABLE = {
     "engine/whose_move.rs",  # counts the state's list among what waits for the person, and asks the table nothing
 }
 
-# The files that name the folder of an agent's notes, by the functions that give it or act on it.
+# The files that name the folders of what an agent learned, by the functions that give them or act on them: those of both
+# kinds together, and under them each kind's own.
 FOLDER = {
-    "folder": {NOTES},
-    "beside": set(),
-    "remove_folders": {NOTES, AGENTS, ORGS},
-    "kept": {AGENTS, ORGS},
+    "learned": {
+        "place": {NOTES},
+        "file": {NOTES},
+        "remove_folders": {NOTES, AGENTS, ORGS},
+        "kept": {AGENTS, ORGS},
+    },
+    # A new note is given a name that is free in the folder.
+    "notes": {"folder": {LEARNED, NOTES}, "beside": {SKILL_FILES}, "remove_folders": {LEARNED}},
+    "skills": {"folder": set(), "place": {LEARNED}, "remove_folders": {LEARNED}},
 }
 
 # The files that know the folder of the agents and write or remove files, and with what.
@@ -90,6 +103,7 @@ WRITES_FILES = {
     NOTES: {"write_file", "record_written", "remove_recorded", "fs::remove_file"},
     "agent_files.rs": {"write_file", "write_atomic"},
     "agent_files/notes.rs": {"OpenOptions", "fs::remove_dir"},  # opened to read
+    SKILL_FILES: {"fs::remove_dir"},
     AGENTS: {"remove_recorded"},
     ORGS: {"record_written", "remove_recorded", "fs::remove_dir"},
     "engine/goals.rs": {"remove_org_file"},
@@ -142,10 +156,10 @@ def files_written(code: str) -> set[str]:
     return {re.sub(r"\s", "", w) for w in WRITES.findall(code)}
 
 
-def folder_used(code: str, name: str) -> bool:
-    """By `notes::NAME`, or by a `use` that takes it, or everything, out of `notes`."""
-    taken = "".join(re.findall(r"\bnotes\s*::\s*(\{[^;]*|\*)", code))
-    return bool(re.search(rf"\bnotes\s*::\s*{name}\b", code) or re.search(rf"\b{name}\b|\*", taken))
+def folder_used(code: str, name: str, of: str = "notes") -> bool:
+    """By `notes::NAME`, or by a `use` that takes it, or everything, out of `notes` (or another module, `of`)."""
+    taken = "".join(re.findall(rf"\b{of}\s*::\s*(\{{[^;]*|\*)", code))
+    return bool(re.search(rf"\b{of}\s*::\s*{name}\b", code) or re.search(rf"\b{name}\b|\*", taken))
 
 
 class AgentNotes(unittest.TestCase):
@@ -180,12 +194,14 @@ class AgentNotes(unittest.TestCase):
         self.assertEqual(alone, NAMES_A_TABLE)
 
     def test_the_folder_of_notes_is_written_in_one_place(self):
-        for name, may in FOLDER.items():
-            using = {f for f, code in self.code.items() if folder_used(code, name)}
-            self.assertEqual(using, may, f"notes::{name} is used here")
+        for module, names in FOLDER.items():
+            for name, may in names.items():
+                using = {f for f, code in self.code.items() if folder_used(code, name, module)}
+                self.assertEqual(using, may, f"{module}::{name} is used here")
         # The folder's own name in a path.
-        path = re.compile(r"""(?:join|push)\(\s*"notes["/]|"[^"\n]*/notes(?:/[^"\n]*)?\"""")
-        self.assertEqual({f for f, text in self.whole.items() if path.search(text)}, {"agent_files/notes.rs"})
+        for folder in ("notes", "skills"):
+            path = re.compile(rf"""(?:join|push)\(\s*"{folder}["/]|"[^"\n]*/{folder}(?:/[^"\n]*)?\"""")
+            self.assertEqual({f for f, text in self.whole.items() if path.search(text)}, {f"agent_files/{folder}.rs"})
 
     def test_who_knows_the_agents_folder_and_writes_files_is_known(self):
         found = {
@@ -194,9 +210,10 @@ class AgentNotes(unittest.TestCase):
             if files_written(code) and (KNOWS.search(code) or f.startswith("agent_files"))
         }
         self.assertEqual(found, WRITES_FILES)
-        # In the file of the notes: one that writes and one that takes a failed change back, and one removal.
+        # In the file of the notes: one function that writes (its name and the call in it), called by a change and by
+        # taking a failed one back, and one removal.
         count = Counter(re.sub(r"\s", "", w) for w in WRITES.findall(self.code[NOTES]))
-        self.assertEqual(count, {"write_file": 2, "record_written": 1, "remove_recorded": 1, "fs::remove_file": 1})
+        self.assertEqual(count, {"write_file": 4, "record_written": 1, "remove_recorded": 1, "fs::remove_file": 1})
 
     def test_each_way_around_would_be_seen(self):
         for sql in (

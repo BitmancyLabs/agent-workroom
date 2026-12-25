@@ -5,7 +5,7 @@
 //! The checks run in a fixed order, and the first thing that is wrong is what the maker is told.
 
 use super::*;
-use crate::agent_files::NamedAgent;
+use crate::agent_files::{self, NamedAgent};
 use crate::orgs::Org;
 
 /// What made a task, when a person did not make it by hand.
@@ -465,6 +465,11 @@ impl Engine {
         let agent_messages = new.named.as_ref().map_or("", |a| a.messages.as_str());
         // Its notes, as they are now: one approved later counts from the next task on.
         let agent_learned = new.named.as_ref().map_or("", |a| a.learned.as_str());
+        // And what each of its skills is for; what one says is read when the agent opens it.
+        let agent_skills = new
+            .named
+            .as_ref()
+            .map_or_else(String::new, |a| agent_files::skills::told(&a.skills));
         let agent_file = new
             .named
             .as_ref()
@@ -476,14 +481,14 @@ impl Engine {
             let id = db::insert(
                 &tx,
                 "INSERT INTO tasks (project_id, title, prompt, state, model, effort, mode, kind, named_agent, agent_name, agent_notes, org, org_name, org_notes, created_ts, \
-                 workflow, workflow_sha, step, visits, parent_id, source, agent_tools, agent_messages, goal, goal_name, goal_notes, runs_program, agent_file, changes, agent_learned, person_id, made_by_id) \
-                 VALUES (?1, ?2, ?3, 'new', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31)",
+                 workflow, workflow_sha, step, visits, parent_id, source, agent_tools, agent_messages, goal, goal_name, goal_notes, runs_program, agent_file, changes, agent_learned, person_id, made_by_id, agent_skills) \
+                 VALUES (?1, ?2, ?3, 'new', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32)",
                 params![new.project_id, new.title, new.prompt, choices.model, choices.effort, choices.mode, new.kind, named_id, agent_name, agent_notes, org.id, org.name, org.notes, now(),
                     placed.id, placed.sha, placed.step, placed.visits, made.map_or(0, |m| m.parent),
                     made.map_or("", |m| m.source), agent_tools, agent_messages, goal.id, goal.name, goal.notes,
                     who_runs::program_of(&new.agent), agent_file,
                     if new.changes.is_empty() { String::new() } else { json!(new.changes).to_string() },
-                    agent_learned, whose, made_by],
+                    agent_learned, whose, made_by, agent_skills],
             )?;
             if new.attached.attached() {
                 let stored = new.attached.stored().to_string();
@@ -566,6 +571,9 @@ impl Engine {
             }
             if !a.learned.is_empty() {
                 detail["named_agent"]["notes"] = json!(a.learned);
+            }
+            if !a.skills.is_empty() {
+                detail["named_agent"]["skills"] = json!(agent_files::skills::told(&a.skills));
             }
         }
         detail["org"] = json!(org.id);

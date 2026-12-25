@@ -57,15 +57,28 @@ pub struct Listed {
     pub note: Option<Note>,
     /// Why it is not used; empty when it is.
     pub problem: String,
+    /// What is in its folder or its header that Workroom keeps and does not use (`skills.rs`); a note has none.
+    pub unused: Vec<String>,
 }
 
 impl Listed {
+    /// One that cannot be used at all.
+    pub(super) fn broken(id: String, file: PathBuf, why: &str) -> Listed {
+        Listed {
+            id,
+            file,
+            note: None,
+            problem: why.into(),
+            unused: Vec::new(),
+        }
+    }
+
     pub fn used(&self) -> Option<&Note> {
         self.note.as_ref().filter(|_| self.problem.is_empty())
     }
 }
 
-/// The folder that holds what goes with an agent's file: its notes.
+/// The folder that holds what goes with an agent's file: its notes, and its skills.
 pub fn beside(agents: &Path, agent: &str) -> PathBuf {
     agents.join(agent)
 }
@@ -158,16 +171,23 @@ impl Note {
         } else {
             bare.to_string()
         };
-        if !note.date.is_empty() && note.date.parse::<jiff::civil::Date>().is_err() {
-            return Err(format!("date is a day as 2026-12-23 (got {:?})", note.date));
+        note.check_from()?;
+        note.text = words("the note", &body, MAX_NOTE)?;
+        Ok(note)
+    }
+
+    /// Whether the day and the task it came from are what they are to be.
+    pub(super) fn check_from(&self) -> Result<(), String> {
+        if !self.date.is_empty() && self.date.parse::<jiff::civil::Date>().is_err() {
+            return Err(format!("date is a day as 2026-12-23 (got {:?})", self.date));
         }
-        if note.task.chars().count() > MAX_FROM || hidden(&note.task).is_some() {
+        let task = &self.task;
+        if task.chars().count() > MAX_FROM || task.contains('\n') || hidden(task).is_some() {
             return Err(format!(
                 "task is one line of plain text of at most {MAX_FROM} characters"
             ));
         }
-        note.text = words("the note", &body, MAX_NOTE)?;
-        Ok(note)
+        Ok(())
     }
 
     pub fn render(&self) -> String {
@@ -204,12 +224,7 @@ pub fn list(agents: &Path, agent: &str) -> Vec<Listed> {
         return Vec::new();
     }
     if let Some(file) = linked(agents, agent) {
-        return vec![Listed {
-            id: String::new(),
-            file,
-            note: None,
-            problem: FOLDER_LINK.into(),
-        }];
+        return vec![Listed::broken(String::new(), file, FOLDER_LINK)];
     }
     let mut files: Vec<PathBuf> = std::fs::read_dir(folder(agents, agent))
         .into_iter()
@@ -229,12 +244,7 @@ pub fn list(agents: &Path, agent: &str) -> Vec<Listed> {
                 .file_stem()
                 .map(|s| s.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            let mut one = Listed {
-                note: None,
-                problem: String::new(),
-                id,
-                file,
-            };
+            let mut one = Listed::broken(id, file, "");
             if !id_ok(&one.id) {
                 one.problem = "its file name is not lower-case letters, digits and dashes".into();
                 return one;
@@ -260,8 +270,13 @@ pub fn list(agents: &Path, agent: &str) -> Vec<Listed> {
 
 /// A note's file as it is, for a change of it; or why it cannot be read.
 pub fn read(file: &Path) -> Result<String, String> {
+    read_as(file, "a note", MAX_BYTES)
+}
+
+/// The file of `what`, no longer than `most`.
+pub(super) fn read_as(file: &Path, what: &str, most: u64) -> Result<String, String> {
     if file.is_symlink() {
-        return Err("it is a link, and a note is not read through one".into());
+        return Err(format!("it is a link, and {what} is not read through one"));
     }
     let cannot = |e: std::io::Error| format!("it cannot be read: {e}");
     // A link put there since is not followed either, and nothing is waited for (a pipe).
@@ -277,26 +292,17 @@ pub fn read(file: &Path) -> Result<String, String> {
     }
     let mut bytes = Vec::new();
     opened
-        .take(MAX_BYTES + 1)
+        .take(most + 1)
         .read_to_end(&mut bytes)
         .map_err(cannot)?;
-    if bytes.len() as u64 > MAX_BYTES {
-        return Err("the file is too long to be a note".into());
+    if bytes.len() as u64 > most {
+        return Err(format!("the file is too long to be {what}"));
     }
     String::from_utf8(bytes).map_err(|_| "it cannot be read: it is not text".into())
 }
 
-/// The files that go with an agent when it is removed, each with its text: its notes, also those that are not used. One
-/// that is no text is none of them, and stays.
-pub fn kept(agents: &Path, agent: &str) -> Vec<(PathBuf, String)> {
-    list(agents, agent)
-        .into_iter()
-        .filter_map(|n| read(&n.file).ok().map(|text| (n.file, text)))
-        .collect()
-}
-
 /// Take the folders away that held them, where nothing else is in there.
-pub fn remove_folders(agents: &Path, agent: &str) {
+pub(super) fn remove_folders(agents: &Path, agent: &str) {
     let _ = std::fs::remove_dir(folder(agents, agent));
     let _ = std::fs::remove_dir(beside(agents, agent));
 }
@@ -454,6 +460,7 @@ mod tests {
             .collect();
         assert_eq!(bad, ["dir", "file", "lost"]);
         assert_eq!(told(&all), "- [good] Good words.");
+        let kept = crate::agent_files::learned::kept;
         let gone: Vec<PathBuf> = kept(&dir, "writer").into_iter().map(|k| k.0).collect();
         assert_eq!(gone, [notes.join("good.md")], "a link stays where it is");
         // The folder of the notes, and the agent's.
