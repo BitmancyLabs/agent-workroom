@@ -869,24 +869,30 @@ fn finished_work_that_went_online_since_the_copy_is_known_after_it_is_put_back()
     let t = TestDir::new("wr-database", "sr-online");
     let home = data(&t);
     raw(&home)
-        .execute_batch("UPDATE folders SET finish_by = 'pull_request' WHERE id = 1; UPDATE tasks SET state = 'idle' WHERE id IN (1, 2)")
+        .execute_batch("UPDATE folders SET finish_by = 'pull_request', finish_merge = 'rules' WHERE id = 1; UPDATE tasks SET state = 'idle' WHERE id IN (1, 2)")
         .unwrap();
     let copy = copies::make(&raw(&home), &home, db::VERSION, 1_800_000_000).unwrap();
     raw(&home)
         .execute_batch(
-            "UPDATE folders SET finish_by = '' WHERE id = 1; \
-             INSERT INTO pull_requests (task_id, project_id, state, repo, base, branch, number, url, seen, sent, since) \
-             VALUES (1, 1, 'open', 'acme/widget', 'main', 'workroom/t1', 7, 'u', 'a', 'b', 9)",
+            "UPDATE folders SET finish_by = '', finish_merge = '' WHERE id = 1; \
+             INSERT INTO pull_requests (task_id, project_id, state, repo, base, branch, number, url, seen, sent, since, rules, armed) \
+             VALUES (1, 1, 'open', 'acme/widget', 'main', 'workroom/t1', 7, 'u', 'a', 'b', 9, 'held', 'b')",
         )
         .unwrap();
     put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
     assert_eq!(
-        all(&home, "SELECT task_id, number, sent FROM pull_requests"),
-        [json!({"task_id": 1, "number": 7, "sent": "b"})]
+        all(
+            &home,
+            "SELECT task_id, number, sent, rules, armed FROM pull_requests"
+        ),
+        [json!({"task_id": 1, "number": 7, "sent": "b", "rules": "held", "armed": "b"})]
     );
     assert_eq!(
-        all(&home, "SELECT finish_by FROM project_rows WHERE id = 1"),
-        [json!({"finish_by": ""})]
+        all(
+            &home,
+            "SELECT finish_by, finish_merge FROM project_rows WHERE id = 1"
+        ),
+        [json!({"finish_by": "", "finish_merge": ""})]
     );
 }
 

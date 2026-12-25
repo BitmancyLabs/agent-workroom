@@ -11,6 +11,11 @@ A test acts as the people there with:
   DIR onto N BRANCH                         it is to go into this branch now, made from main where it is not there
   DIR back N COMMIT                         somebody sets its branch back to a commit
   DIR push FILE TEXT                        somebody else's work goes into main
+  DIR met N                                 the repository's rules are met: GitHub merges it, where it was told to
+  DIR off N WORDS                           GitHub does not merge it by itself any more, for this reason
+GitHub merges by itself (`gh pr merge --auto`) at once where mergeStateStatus is CLEAN, as it is until a test says other.
+A file DIR/state holds it for each one that is opened.
+With a file DIR/no-auto the repository does not allow that; DIR/rules holds the kinds of rules its branch has, as JSON.
 DIR/log holds each request; with a file DIR/down every request fails with its words, and a line `WORDS\\tPART` in it only
 those that contain PART. DIR/reader: the person may only read there."""
 import fcntl, json, os, re, subprocess, sys
@@ -64,8 +69,7 @@ def commit(branch, message, change):
 def write(file, text):
     return lambda at: open(os.path.join(at, file), "w").write(text + "\n")
 
-if what == "merge":
-    p, how = of(args[0]), args[1] if len(args) > 1 else "merge"
+def merge(p, how, by):
     head, base = tip(p), p["base"]
     title = f"{p['title']} (#{p['number']})"
     if how == "squash":
@@ -76,8 +80,17 @@ if what == "merge":
     else:
         sha = commit(base, "", lambda at: git("merge", "-q", "--no-ff", "-m", "Merge pull request #%d" % p["number"], head, cwd=at))
     git("update-ref", "-d", "refs/heads/" + p["branch"])
-    p.update(state="MERGED", merged_as=sha, by=args[2] if len(args) > 2 else "ann")
+    p.update(state="MERGED", merged_as=sha, by=by, auto=None)
+
+if what == "merge":
+    merge(of(args[0]), args[1] if len(args) > 1 else "merge", args[2] if len(args) > 2 else "ann"); save()
+elif what == "met":
+    p = of(args[0]); p["says"]["mergeStateStatus"] = "CLEAN"
+    if p.get("auto"):
+        merge(p, p["auto"], "me")
     save()
+elif what == "off":
+    of(args[0]).update(auto=None, stopped=args[1]); save()
 elif what == "close":
     p = of(args[0]); tip(p)
     p.update(state="CLOSED", by=args[1] if len(args) > 1 else "ann"); save()
@@ -106,7 +119,42 @@ elif what == "gh":
             sys.stderr.write(words + "\n"); sys.exit(1)
     given = dict(a.split("=", 1) for f, a in zip(args, args[1:]) if f == "-f")
     text = " ".join(args)
-    if "graphql" in args:
+    if "autoMergeAllowed" in given.get("query", ""):
+        rules = os.path.join(here, "rules")
+        kinds = json.load(open(rules)) if os.path.exists(rules) else []
+        assert (given["owner"], given["name"], given["ref"]) == ("acme", "widget", "refs/heads/" + given["base"]), given
+        print(json.dumps({"data": {"repository": {"autoMergeAllowed": not os.path.exists(os.path.join(here, "no-auto")), "mergeQueue": None,
+            "ref": {"refUpdateRule": None, "rules": {"nodes": [{"type": k, "parameters": {"requiredApprovingReviewCount": 1 if k == "PULL_REQUEST" else None}} for k in kinds]}}}}}))
+    elif "viewerDefaultMergeMethod" in given.get("query", ""):
+        print(json.dumps({"data": {"repository": {"viewerDefaultMergeMethod": "MERGE", "squashMergeAllowed": True,
+            "mergeCommitAllowed": False, "rebaseMergeAllowed": True}}}))
+    elif "mutation" in given.get("query", ""):
+        p = of(given["id"].removeprefix("PR_"))
+        if "disablePullRequestAutoMerge(" in given["query"]:
+            if not p.get("auto"):
+                sys.stderr.write("gh: Can't disable auto-merge for this pull request.\n"); sys.exit(1)
+            p["auto"] = None
+        elif "dequeuePullRequest(" in given["query"]:
+            p["says"]["isInMergeQueue"] = "no"
+        else:
+            sys.exit("the stand-in knows no such change")
+        print("{}")
+    elif args[:2] == ["pr", "merge"]:
+        p, state = of(args[2]), of(args[2])["says"].get("mergeStateStatus", "CLEAN")
+        assert args[3:6] == ["--repo", "acme/widget", "--auto"] and args[6] == "--squash" and args[7] == "--match-head-commit", args
+        if args[8] != tip(p) or os.path.exists(os.path.join(here, "no-auto")):
+            sys.stderr.write("GraphQL: Head branch was modified, or auto merge is not allowed for this repository\n"); sys.exit(1)
+        if state == "CLEAN":
+            merge(p, "squash", "me")
+        else:
+            p["auto"] = "squash"
+    elif "-X PUT" in text and "/update-branch" in text:
+        p = of(re.search(r"pulls/(\d+)/", text).group(1))
+        if given["expected_head_sha"] != tip(p):
+            sys.stderr.write("gh: expected head sha didn't match current head ref. (HTTP 422)\n"); sys.exit(1)
+        commit(p["branch"], "", lambda at: git("merge", "-q", "--no-ff", "-m", "Merge branch 'main'", p["base"], cwd=at))
+        p["says"]["mergeStateStatus"] = "BLOCKED"; print("Updating pull request branch.")
+    elif "graphql" in args:
         out = {}
         for n in re.findall(r"pullRequest\(number: (\d+)\)", given["query"]):
             p = of(n); says = p["says"]; head = tip(p)
@@ -119,6 +167,9 @@ elif what == "gh":
                 "timelineItems": {"nodes": [{"actor": {"login": p["by"]}}] if p["state"] == "CLOSED" else []}}
             if "statusCheckRollup" in given["query"]:
                 out["p" + n]["commits"] = {"nodes": [{"commit": {"statusCheckRollup": {"state": says["checks"]} if "checks" in says else None}}]}
+            if "autoMergeRequest" in given["query"]:
+                out["p" + n] |= {"id": "PR_" + n, "autoMergeRequest": {"enabledAt": "2026-01-01T00:00:00Z"} if p.get("auto") else None,
+                                 "stopped": {"nodes": [{"reason": p["stopped"]}] if p.get("stopped") else []}}
         print(json.dumps({"data": {"repository": out}}))
     elif "-X PATCH" in text:
         p = of(re.search(r"repos/acme/widget/pulls/(\d+)", text).group(1)); tip(p)
@@ -127,9 +178,9 @@ elif what == "gh":
         head = git("rev-parse", "--verify", "-q", "refs/heads/" + given["head"], ok=True)
         if not head or any(p["state"] == "OPEN" and p["branch"] == given["head"] for p in pulls):
             sys.stderr.write("gh: Validation Failed (HTTP 422)\n"); sys.exit(1)
-        n = 7 + len(pulls)
+        n, first = 7 + len(pulls), os.path.join(here, "state")
         p = {"number": n, "url": f"https://github.com/acme/widget/pull/{n}", "state": "OPEN", "branch": given["head"],
-             "base": given["base"], "title": given["title"], "body": given["body"], "head": "", "says": {}}
+             "base": given["base"], "title": given["title"], "body": given["body"], "head": "", "says": {"mergeStateStatus": open(first).read()} if os.path.exists(first) else {}}
         pulls.append(p); line(p)
     elif "-X GET repos/acme/widget/pulls" in text and given.get("state") == "all":
         for p in reversed(pulls):

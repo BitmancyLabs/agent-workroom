@@ -7,8 +7,8 @@ from flowlib import check, git, idle, new_repo, until, Workroom, WORKROOM
 STAND_IN = pathlib.Path(__file__).with_name("fake_gh_pulls.py")
 
 
-# fits: crates/workroom/src/engine/finish_pull.rs crates/workroom/src/engine/pull_follow.rs crates/workroom/src/task_cli/*
-# seconds: 20
+# fits: crates/workroom/src/engine/finish_pull.rs crates/workroom/src/engine/pull_rules.rs crates/workroom/src/engine/pull_follow.rs crates/workroom/src/task_cli/*
+# seconds: 25
 def finish_online(base, others):
     """A project whose finished work goes online as a pull request. From the command line a Finish first says what would
     be sent and where, and sends nothing. Sent, the project here stays as it is, the next task is not held up by it, and
@@ -36,7 +36,7 @@ def finish_online(base, others):
 
     project = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
     sees = h.ok("GET", f"/api/projects/{project}/finish-by")
-    check(sees == {"online": False, "can": "github", "repo": "acme/widget", "base": "main"}, "a project with a copy on GitHub can, and does not", str(sees))
+    check(sees == {"online": False, "rules": False, "can": "github", "repo": "acme/widget", "base": "main"}, "a project with a copy on GitHub can, and does not", str(sees))
     h.ok("POST", f"/api/projects/{project}/finish-by", {"online": True})
     h.ok("POST", f"/api/projects/{project}/after-finish", {"command": f"cat letter.txt >> '{base}/fo-after'"})
 
@@ -90,3 +90,24 @@ def finish_online(base, others):
     check(tips[0] == tips[1], "the project here is the version online, with nothing of its own", str(tips))
     sent = [e["actor"] for e in h.entries("task.pull_request")]
     check(sent == ["person", "person"] and len(h.entries("task.merge", task=letter)) == 1, "the record has who sent each, and one entry of each going in", str(sent))
+
+    # GitHub merges it once its rules are met: said before it is sent, and told to GitHub though Workroom was stopped.
+    h.ok("POST", f"/api/projects/{project}/finish-by", {"online": True, "rules": True})
+    note = works("Note", "note.txt")
+    code, said = run("finish", note)
+    head = h.ok("GET", f"/api/tasks/{note}/diff")["head"]
+    command = f"workroom task finish {note} --head {head} --online acme/widget:rules"
+    check(code == 3 and "GitHub merges it there by itself once" in said and command in said, "on the command line a Finish says that GitHub merges it by itself", f"{code} {said}")
+    status, said = h.finish(note, online="acme/widget")
+    check(status == 409 and "GitHub merges once its rules are met" in said["error"], "a request that says somebody merges it is refused", str(said))
+    (there / "state").write_text("BLOCKED")
+    (there / "down").write_text("no route to host\tpr merge")
+    code, said = run(*command.split()[2:])
+    until(lambda: standing(note) == "online", "the note to be online")
+    h.kill(); (there / "down").unlink(); h.start()
+    until(lambda: pulls()[-1].get("auto"), "GitHub to be told after the start")
+    asked = [json.loads(line) for line in (there / "log").read_text().splitlines()]
+    check(pulls()[-1]["auto"] == "squash" and not (repo / "note.txt").exists() and not any("--admin" in a for a in asked), "stopped before GitHub was told, it is told after the start, and never past a rule")
+    act("met", pulls()[-1]["number"])
+    code, said = run("wait", note, "--timeout", "60")
+    check(code == 0 and (repo / "note.txt").exists(), "its rules met, GitHub merges it, and the task is finished", f"{code} {said}")

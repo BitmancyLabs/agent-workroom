@@ -619,7 +619,17 @@ copy of your files. What it wrote comes back through one checked path, and you r
    for it follows what is on that branch, never by force, and what others added there has to be in the task first (Update
    brings it). Then the task leaves the line and has a row in `pull_requests`, so nobody waits behind it. A task that
    changed several projects (`engine/finish_parts.rs`) goes in nowhere while one of them sends its work online: its page
-   says so, and what to choose. Workroom merges nothing online. It asks GitHub how those it sent stand (`engine/pull_follow.rs`: each minute for an hour, then each
+   says so, and what to choose. Workroom merges nothing online itself. Where the person chose so beside that setting, a
+   Finish has GitHub merge the pull request once the repository's rules are met (`engine/pull_rules.rs`,
+   `projects.finish_merge`, `rules` in the same request; off by default, and refused where the repository does not allow
+   auto-merge). The person is told who merges before they send, and what they were told holds to the end: `online` in
+   the request, and the line's `goes`, name it too (`OWNER/NAME:rules`). GitHub is told with `gh pr merge --auto` for
+   exactly the commit that was sent (`--match-head-commit`), never `--admin`, so no rule of the repository is passed; one
+   with no rules merges at once, which the setting says before it is saved. What others added there and nobody read here
+   is not told to be merged. Writing to the task's agent takes it back (auto-merge off, out of GitHub's own line, read
+   back until GitHub says so); after that, and after somebody turned it off online, only the person's press
+   (`finish-line/online-rules`) or their next Finish turns it on again. A pull request that a rule wants up to date first
+   GitHub brings up to date, one at a time. Workroom asks GitHub how those it sent stand (`engine/pull_follow.rs`: each minute for an hour, then each
    five) and says it once when one needs the person: a failed check, asked changes, newer work in its way, closed. When
    somebody merged it, the project here moves forward to the version online. The task is finished only when what was
    merged has all of what was sent (`worktree::last_merged`): merged a moment before more came, or after its branch was set

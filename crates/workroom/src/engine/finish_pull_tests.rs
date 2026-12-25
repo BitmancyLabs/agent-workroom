@@ -8,8 +8,8 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 const URL: &str = "https://github.com/acme/widget.git";
 
-struct Online {
-    p: Place,
+pub(in crate::engine) struct Online {
+    pub p: Place,
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -59,27 +59,27 @@ impl Online {
         *lock(&self.p.e.pulls.stands_in) = Some(gh.to_string_lossy().into_owned());
     }
 
-    fn on(name: &str) -> Online {
+    pub fn on(name: &str) -> Online {
         let o = online(name);
         let on = o.p.e.set_finish_by(o.p.project, &json!({"online": true}));
         assert_eq!(on.unwrap()["finish_by"], "pull_request");
         o
     }
 
-    fn up(&self) -> PathBuf {
+    pub fn up(&self) -> PathBuf {
         self.p.dir.join("online.git")
     }
 
-    fn folder(&self) -> PathBuf {
+    pub fn folder(&self) -> PathBuf {
         self.p.dir.join("project")
     }
 
-    fn wt(&self, id: i64) -> PathBuf {
+    pub fn wt(&self, id: i64) -> PathBuf {
         self.p.dir.join(format!("home/worktrees/t{id}"))
     }
 
     /// What somebody does on GitHub.
-    fn there(&self, args: &[&str]) {
+    pub fn there(&self, args: &[&str]) {
         let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_gh_pulls.py");
         let out = Command::new("python3")
             .arg(fake)
@@ -95,13 +95,13 @@ impl Online {
     }
 
     /// The pull requests there, as the stand-in keeps them.
-    fn pulls(&self) -> Vec<Value> {
+    pub fn pulls(&self) -> Vec<Value> {
         let kept = std::fs::read(self.p.dir.join("pulls.json")).unwrap_or_default();
         serde_json::from_slice(&kept).unwrap_or_default()
     }
 
     /// The person's Finish, and the line's look at it.
-    fn finish(&self, id: i64) -> Value {
+    pub fn finish(&self, id: i64) -> Value {
         let done = self.p.finish(id).unwrap();
         assert_eq!(done["in_line"], true, "{done}");
         self.p.wait("it was sent or left", || {
@@ -113,24 +113,24 @@ impl Online {
         self.p.view(id)
     }
 
-    fn look(&self) {
+    pub fn look(&self) {
         self.p.wait("nobody is at the line", || {
             self.p.e.finish_is_free(self.p.project)
         });
         self.p.e.pulls_walk(self.p.project);
     }
 
-    fn said(&self, id: i64) -> String {
+    pub fn said(&self, id: i64) -> String {
         let sql = "SELECT group_concat(data, ' | ') AS said FROM events WHERE task_id = ?1";
         let row = self.p.e.db(|c| db::one(c, sql, params![id])).unwrap();
         text(&row.unwrap(), "said").to_string()
     }
 
-    fn tip(&self) -> String {
+    pub fn tip(&self) -> String {
         git(&self.folder(), &["rev-parse", "main"])
     }
 
-    fn row(&self, id: i64) -> Value {
+    pub fn row(&self, id: i64) -> Value {
         self.p.e.pull_row(id).unwrap_or(Value::Null)
     }
 }

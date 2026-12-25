@@ -206,6 +206,9 @@ prints it as it is. Another document that names an action names one of these.
 | `project.after_combine` | set whether combined work goes in without being shown first to {goes_in} | Workroom |
 | `project.finish_by` | set that finished work goes in {how} | Workroom |
 | `task.pull_request` | sent the finished work online as pull request #{number} of {repo}, into {into} | Workroom |
+| `task.pull_request_rules` | told GitHub to merge pull request #{number} of {repo} by itself once its rules are met | Workroom |
+| `task.pull_request_held` | GitHub does not merge pull request #{number} of {repo} by itself any more | Workroom |
+| `task.pull_request_again` | let GitHub merge pull request #{number} of {repo} by itself again | Workroom |
 | `task.pull_request_added` | brought what others added to pull request #{number} into the task | Workroom |
 | `task.pull_request_back` | took pull request #{number} back | Workroom |
 | `task.pull_request_ended` | pull request #{number} was {how} online, as GitHub says | Workroom |

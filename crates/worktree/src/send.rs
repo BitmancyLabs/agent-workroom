@@ -194,25 +194,11 @@ pub fn last_merged(
     Ok(Some(sent.len() - 1))
 }
 
-/// Whether the branch at `there` has something that neither `sent` nor the base before `merged_as` had: a commit, or a
+/// Whether the branch at `there` has something that neither `sent` nor the base at `before` had: a commit, or a
 /// change made in a merge. The base brought into it, as git puts the two together by itself, is none.
-pub fn has_more_than(
-    repo: &Path,
-    there: &str,
-    sent: &str,
-    merged_as: &str,
-) -> Result<bool, String> {
-    let before = format!("{merged_as}^1");
+pub fn has_more_than(repo: &Path, there: &str, sent: &str, before: &str) -> Result<bool, String> {
     let new = |which: &str| {
-        let args = [
-            "rev-list",
-            "--parents",
-            which,
-            there,
-            "--not",
-            sent,
-            &before,
-        ];
+        let args = ["rev-list", "--parents", which, there, "--not", sent, before];
         git(repo, &args)
     };
     if !new("--no-merges")?.trim().is_empty() {

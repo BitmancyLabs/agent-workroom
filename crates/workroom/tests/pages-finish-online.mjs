@@ -1,5 +1,5 @@
-// seconds: 25
-// fits: crates/workroom/web-app/src/task/FinishLine.tsx crates/workroom/web-app/src/views/settings/ProjectFinishBy.tsx crates/workroom/src/engine/finish_pull.rs crates/workroom/tests/fake_gh_pulls.py
+// seconds: 35
+// fits: crates/workroom/web-app/src/task/FinishLine.tsx crates/workroom/web-app/src/views/settings/ProjectFinishBy.tsx crates/workroom/src/engine/finish_pull.rs crates/workroom/src/engine/pull_rules.rs crates/workroom/tests/fake_gh_pulls.py
 // Finished work that goes online as a pull request, as a person sets and sees it: the choice is in the settings of a
 // project with a copy on GitHub and of no other; Finish names the repository, the title and the change before anything
 // is sent; the task says that it waits online, with the way there; what failed or was closed there is theirs again; and
@@ -56,7 +56,7 @@ try {
   await b.wait("#ps-by-online", 10000);
   const choices = await b.evaluate("[...document.querySelectorAll('#ps-by-online option')].map((o) => o.innerText)");
   const card = await b.text("#ps-by");
-  ok(JSON.stringify(choices) === '["It goes into the project","It goes online as a pull request"]' && (await b.evaluate("document.querySelector('#ps-by-online').value")) === ""
+  ok(JSON.stringify(choices) === '["It goes into the project","It goes online, and somebody merges it there","It goes online, and GitHub merges it once its rules are met"]' && (await b.evaluate("document.querySelector('#ps-by-online').value")) === ""
     && /acme\/widget/.test(card) && /Workroom never merges it/.test(card), "one with a copy on GitHub has it, off, and it says what it does and where", card);
   await b.type("#ps-by-online", "online");
   await b.click("#ps-by-save");
@@ -187,6 +187,46 @@ try {
   await b.gone(LINE, 15000);
   await b.until("/Finish: add to main/.test(document.querySelector('#act-merge')?.innerText)", "Finish to go into the project again");
   ok((await view(plan)).state === "idle", "let go of, the task has its work, and Finish goes into the project as the setting says");
+
+  // GitHub merges it by itself: the choice says what it waits for there, Finish says who merges, and a message to the
+  // task's agent stops it until the person lets it go on.
+  await settings();
+  await b.wait("#ps-by-online", 10000);
+  await b.type("#ps-by-online", "rules");
+  await b.until("/shows no rules for main/.test(document.querySelector('#ps-by-rules')?.innerText)", "the choice to say that there are no rules", 10000);
+  ok(/merged there at once, without waiting/.test(await b.text("#ps-by-rules")), "a branch with no rules on GitHub is merged at once, and the choice says so before it is saved", await b.text("#ps-by-rules"));
+  fs.writeFileSync(path.join(side, "rules"), '["REQUIRED_STATUS_CHECKS", "PULL_REQUEST"]');
+  await settings();
+  await b.wait("#ps-by-online", 10000);
+  await b.type("#ps-by-online", "rules");
+  await b.until("/the checks it asks for have passed, and somebody has approved it/.test(document.querySelector('#ps-by-rules')?.innerText)", "the choice to say what GitHub waits for", 10000);
+  await b.evaluate("document.querySelector('#ps-by').scrollIntoView({ block: 'center' })");
+  await w.shot("finish-online-rules.png");
+  await b.click("#ps-by-save");
+  await waitFor(async () => (await get("/api/state")).projects.find((x) => x.id === pid).finish_merge === "rules", "the choice to be saved", 20000);
+  await b.click("#ps-close");
+  const note = await make("Write the note", "note.txt", "hello");
+  await openTask(note);
+  await b.until("!document.querySelector('#act-merge').hidden", "Finish to be offered");
+  await b.click("#act-merge"); await b.wait(ASK, 10000);
+  ok(/GitHub merges it by itself once the rules of the repository are met, or at once where it has none/.test(await b.text(ASK)), "the question says that GitHub merges it by itself", await b.text(ASK));
+  await w.shot("finish-online-rules-ask.png");
+  fs.writeFileSync(path.join(side, "state"), "BLOCKED");
+  await press("Open the pull request", `${ASK} button`);
+  await lineSays("GitHub merges it once its rules are met");
+  await waitFor(async () => pulls().at(-1).auto === "squash", "GitHub to be told", 20000);
+  await post(`/api/tasks/${note}/prompt`, { text: "say what you wrote" });
+  await waitFor(async () => !pulls().at(-1).auto, "GitHub to be told not to", 20000);
+  await waitFor(async () => { const v = await get(`/api/tasks/${note}`); return v.task.state === "idle" && v.turns.length === 2; }, "the answer");
+  await lineSays("GitHub does not merge it by itself now");
+  ok(/you wrote to its agent/.test(await b.text(LINE)) && (await buttons()).includes("Have GitHub merge it"), "written to, it is not merged by itself any more, and the task says why", await b.text(LINE));
+  await w.shot("finish-online-held.png");
+  await b.click(`${LINE} [data-line="online-rules"]`);
+  await lineSays("GitHub merges it once its rules are met");
+  await waitFor(async () => pulls().at(-1).auto === "squash", "GitHub to be told again", 20000);
+  there("met", String(pulls().at(-1).number));
+  await waitFor(async () => (await view(note)).state === "merged", "it to be finished once the rules are met", 30000);
+  ok(fs.readFileSync(path.join(repo, "note.txt"), "utf8").trim() === "hello", "its rules met, GitHub merged it, and it is in the project");
   fs.rmSync(side, { recursive: true, force: true });
   await w.done();
 } catch (e) { fs.rmSync(side, { recursive: true, force: true }); await w.done(e); }

@@ -65,6 +65,16 @@ fn every(rows: &[Value]) -> Duration {
     {
         return NOT_IN_YET;
     }
+    // Told lately, or to be told: whether GitHub took it, and it may be merged at once.
+    let told = |r: &Value| {
+        let since = now() - int(r, "rules_at");
+        let wanted = text(r, "rules") == pull_rules::ON;
+        let open = text(r, "state") == "open" && !text(r, "rules").is_empty();
+        open && (since < 60 || since < LATELY && wanted != (text(r, "armed") == text(r, "sent")))
+    };
+    if rows.iter().any(told) {
+        return NOT_IN_YET;
+    }
     let lately = rows.iter().any(|r| now() - int(r, "since") < LATELY);
     Duration::from_secs(if lately { 60 } else { 300 })
 }
@@ -151,14 +161,22 @@ impl Engine {
         }
         for (repo, its) in of {
             let numbers: Vec<i64> = its.iter().map(|r| int(r, "number")).collect();
-            match self.pulls_look(Path::new(project.folder()), &repo, &numbers) {
+            let rules = its.iter().any(|r| !text(r, "rules").is_empty());
+            match self.pulls_look(Path::new(project.folder()), &repo, &numbers, rules) {
                 Ok(found) => {
+                    let mut stood = Vec::new();
                     for r in its {
                         match found.get(&int(r, "number")) {
-                            Some(p) => self.pull_known(r, p),
+                            Some(p) if text(r, "rules").is_empty() => self.pull_known(r, p),
+                            Some(p) => {
+                                let (now, p) = self.pull_rule(&project, &repo, r, p);
+                                self.pull_known(&now, &p);
+                                stood.extend(self.pull_row(int(r, "task_id")));
+                            }
                             None => self.pull_unknown(r, "GitHub does not find it any more"),
                         }
                     }
+                    self.pulls_bring_up(&project, &repo, &stood, &found);
                 }
                 Err(why) => its.iter().for_each(|r| self.pull_unknown(r, &why)),
             }
@@ -194,7 +212,7 @@ impl Engine {
             Is::Merged => "merged",
             Is::Closed => "closed",
         };
-        let way = if p.queued { "queued" } else { p.in_the_way };
+        let way = pull_rules::way_of(row, p);
         let same = text(row, "state") == state
             && text(row, "way") == way
             && text(row, "there") == p.head
@@ -230,11 +248,15 @@ impl Engine {
     }
 
     /// Say in the task, and to the person, that its pull request does not go on without them: once.
-    fn pull_says(&self, task_id: i64) {
+    pub(super) fn pull_says(&self, task_id: i64) {
         let Some(row) = self.pull_row(task_id) else {
             return;
         };
         if stands(&row) != Stands::Yours {
+            return;
+        }
+        // They wrote to its agent themselves: its place says what that did.
+        if text(&row, "way") == pull_rules::OFF_WAY && text(&row, "rules") == pull_rules::HELD {
             return;
         }
         let (short, why) = words(&row);
@@ -652,7 +674,21 @@ impl Engine {
         }
         let dir = Path::new(project.folder());
         self.pull_fetch(row, project).is_err()
-            || worktree::has_more_than(dir, there, sent, text(row, "merged_as")).unwrap_or(true)
+            || worktree::has_more_than(dir, there, sent, &format!("{}^1", text(row, "merged_as")))
+                .unwrap_or(true)
+    }
+
+    /// The same of one that is open, against its base online.
+    pub(super) fn pull_added(&self, row: &Value, project: &Value) -> bool {
+        let dir = Path::new(project.folder());
+        let Some(up) = worktree::upstream_of(dir, project.base_branch()) else {
+            return true;
+        };
+        let got =
+            worktree::fetch_upstream(dir, &up, FETCH).and_then(|()| self.pull_fetch(row, project));
+        got.is_err()
+            || worktree::has_more_than(dir, text(row, "there"), text(row, "sent"), &up.tracking)
+                .unwrap_or(true)
     }
 }
 

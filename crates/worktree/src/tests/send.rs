@@ -244,13 +244,13 @@ fn what_others_added_is_told_from_the_base_brought_in_with_githubs_button() {
     fetch_upstream(&dir, &up, long()).unwrap();
     let button = loose_commit(&dir, &theirs, &[&first, &theirs], "Merge branch 'main'").unwrap();
     let merged = loose_commit(&dir, &button, &[&theirs, &button], "Merge pull request #7").unwrap();
-    assert!(!has_more_than(&dir, &button, &first, &merged).unwrap());
+    assert!(!has_more_than(&dir, &button, &first, &format!("{merged}^1")).unwrap());
     let added = others(&temp, "task/t1", "d.txt", "four\n");
     let beside = beside_upstream(&up, "task/t1");
     fetch_upstream(&dir, &beside, long()).unwrap();
     assert_eq!(online_tip(&dir, &beside).unwrap(), added);
     let merged = loose_commit(&dir, &added, &[&theirs, &added], "Merge pull request #7").unwrap();
-    assert!(has_more_than(&dir, &added, &first, &merged).unwrap());
+    assert!(has_more_than(&dir, &added, &first, &format!("{merged}^1")).unwrap());
     // Brought into the task, it is read there with the rest.
     let now = bring_landed_in(&wt, &seen, &added, "Merge")
         .unwrap()
@@ -273,7 +273,10 @@ fn a_change_made_inside_a_merge_is_more_than_what_was_sent() {
     for (tree, more) in [(button, false), (hidden, true)] {
         let branch = loose_commit(&dir, &tree, &[&first, &theirs], "Merge branch 'main'").unwrap();
         let merged = loose_commit(&dir, &tree, &[&theirs], "The title (#7)").unwrap();
-        assert_eq!(has_more_than(&dir, &branch, &first, &merged), Ok(more));
+        assert_eq!(
+            has_more_than(&dir, &branch, &first, &format!("{merged}^1")),
+            Ok(more)
+        );
     }
 }
 

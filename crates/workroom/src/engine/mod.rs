@@ -171,6 +171,7 @@ mod proposals;
 mod publish;
 mod pull_follow;
 mod pull_host;
+mod pull_rules;
 mod pull_stands;
 mod push_refused;
 mod quick_after;

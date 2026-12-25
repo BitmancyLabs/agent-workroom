@@ -164,6 +164,7 @@ fn answer(
             engine.set_after_combine(id_of(id)?, &body)
         }
         ("GET", ["api", "projects", id, "finish-by"]) => engine.finish_by(id_of(id)?),
+        ("GET", ["api", "projects", id, "finish-rules"]) => engine.finish_rules(id_of(id)?),
         ("POST", ["api", "projects", id, "finish-by"]) => engine.set_finish_by(id_of(id)?, &body),
         ("POST", ["api", "projects", id, "made-files"]) => engine.set_made_files(id_of(id)?, &body),
         ("POST", ["api", "projects", id, "same-files"]) => engine.set_same_files(id_of(id)?, &body),
@@ -349,6 +350,9 @@ fn answer(
         ("POST", ["api", "tasks", id, "finish-line", "first"]) => engine.finish_first(id_of(id)?),
         ("POST", ["api", "tasks", id, "finish-line", "online-back"]) => {
             engine.pull_take_back(id_of(id)?)
+        }
+        ("POST", ["api", "tasks", id, "finish-line", "online-rules"]) => {
+            engine.pull_rules_again(id_of(id)?)
         }
         ("POST", ["api", "tasks", id, "finish-line", "out"]) => engine.finish_out(id_of(id)?),
         // What the line waits for, a command after Finish: go on without it, or run one that did not end well again.

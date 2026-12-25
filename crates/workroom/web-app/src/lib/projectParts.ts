@@ -17,7 +17,7 @@ export const PROJECT_PARTS: [id: string, name: string, what: string, more: strin
   ["same-files", "Tasks that change the same file", "Said early, to you and to their agents", "overlap both clash conflict together"],
   ["together", "Projects changed together", "Which other projects one task here may change in the same piece of work", "several more than one both other repository folder also"],
   ["shares", "Shared folders", "Folders every task of this project may read", "share read-only"],
-  ["finish-by", "How finished work goes in", "Straight into the project, or online as a pull request that somebody merges", "github pull request pr online review merge finish"],
+  ["finish-by", "How finished work goes in", "Straight into the project, or online as a pull request that somebody or GitHub merges", "github pull request pr online review merge auto-merge automatic rules finish"],
   ["after", "After Finish", "Commands run once a task is finished, or once for several", "deploy build publish group line"],
   ["combine", "After a clash is combined", "Whether you see work first that its agent put together with newer work", "finish line combine merge conflict same file show me first let it go in"],
   ["pause", "Pause or archive", "Stop new work, or put the project away", "delete remove hide"],

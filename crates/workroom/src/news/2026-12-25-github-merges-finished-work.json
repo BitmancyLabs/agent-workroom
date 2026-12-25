@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-25",
+  "time": "07:25",
+  "kind": "new",
+  "title": "GitHub can merge finished work by itself",
+  "body": "Where Finish opens a pull request, GitHub can now merge it once the repository's own rules are met, such as a check that has to pass or an approval. Writing to the task's agent stops that. Choose it in a project's settings, under How finished work goes in.",
+  "open": "",
+  "moved": []
+}

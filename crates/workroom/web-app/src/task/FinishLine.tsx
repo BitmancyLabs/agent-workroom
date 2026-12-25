@@ -9,7 +9,7 @@ import { PlaceInLine } from "./PlaceInLine";
 import { letAgentCombine } from "./versions";
 
 export function FinishLine({ id, place, combines, onFinish, onDone }: { id: number; place: FinishPlace; combines?: Combines | null; onFinish?: () => void; onDone?: () => void }) {
-  const say = (what: "first" | "out" | "online-back" | "take-back" | "go-on" | "run-again", done: string) =>
+  const say = (what: "first" | "out" | "online-back" | "online-rules" | "take-back" | "go-on" | "run-again", done: string) =>
     void act(() => api("POST", `/api/tasks/${id}/finish-line/${what}`, what === "go-on" || what === "run-again" ? { run: place.waits_run ?? undefined } : {}), done).then(() => onDone?.());
   if (place.state === "going") return <PlaceInLine words={place.words} why={place.why} />;
   if (place.state === "combines") return <PlaceInLine words={place.words} why={place.why} onOut={() => say("out", "Taken out of the line: its work does not go in by itself.")} />;
@@ -20,6 +20,7 @@ export function FinishLine({ id, place, combines, onFinish, onDone }: { id: numb
       onClick={() => say("go-on", "The line goes on.")}>{place.waits_for === "runs" ? "Go on without waiting" : "Go on anyway"}</Button>
   </> : null;
   if (place.state === "online") return <Online place={place} command={command} by={combines?.name} onFinish={onFinish} onBack={() => say("online-back", "Taken back. Its pull request is closed; the work stays in this task.")}
+    onRules={() => say("online-rules", "GitHub merges it by itself again, once its rules are met.")}
     onForget={() => say("online-back", "It is not waited for any more. The work stays in this task.")}
     onUpdate={() => void letAgentCombine(id, combines?.name).then(() => onDone?.())} />;
   if (place.kind === "combined") {
@@ -52,13 +53,14 @@ export function FinishLine({ id, place, combines, onFinish, onDone }: { id: numb
 }
 
 /** Finished work that is in a pull request online: how that stands, the way to it, and what the person can do here. */
-function Online({ place, command, by, onFinish, onBack, onForget, onUpdate }: { place: FinishPlace; command: ReactNode; by?: string; onFinish?: () => void; onBack: () => void; onForget: () => void; onUpdate: () => void }) {
+function Online({ place, command, by, onFinish, onBack, onForget, onRules, onUpdate }: { place: FinishPlace; command: ReactNode; by?: string; onFinish?: () => void; onBack: () => void; onForget: () => void; onRules: () => void; onUpdate: () => void }) {
   const elsewhere = place.kind === "elsewhere", over = place.kind === "closed" || elsewhere;
   return (
     <PlaceInLine words={place.words} why={place.why}>
       {place.url ? <a className="link" data-line="pull" href={place.url} target="_blank" rel="noopener noreferrer">{`Open pull request #${place.number}`}</a> : null}
       {!place.newer && ["clash", "behind"].includes(place.kind) && onFinish
         ? <Button size="sm" variant="outline" data-line="update" onClick={onUpdate}>{place.kind === "clash" ? `Let ${combiner(by)} combine them` : "Bring it up to date"}</Button> : null}
+      {!place.newer && place.kind === "off" ? <Button size="sm" variant="outline" data-line="online-rules" onClick={onRules}>Have GitHub merge it</Button> : null}
       {(place.newer || over) && onFinish ? <Button size="sm" variant="outline" data-line="finish" onClick={onFinish}>{over ? "Finish it again" : "Finish what came since"}</Button> : null}
       {command}
       {elsewhere ? <Button size="sm" variant="ghost" data-line="online-back" title="Nothing changes online. The work stays in this task." onClick={onForget}>Stop waiting for it</Button> : null}

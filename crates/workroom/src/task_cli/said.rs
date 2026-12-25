@@ -203,16 +203,22 @@ pub fn asks_to_send(id: i64, head: &str, online: &Value, diff: &Value) -> String
         one_line(text(online, "repo")),
         one_line(text(online, "base")),
     );
+    let who = if online["rules"] == true {
+        "GitHub merges it there by itself once the repository's rules are met, or at once where it has none"
+    } else {
+        "Whoever may merge there does that"
+    };
     let does = match online["number"].as_i64() {
         Some(n) => format!("adds to pull request #{n} on {repo}"),
         None => format!("opens a pull request on {repo}, into {base}"),
     };
     format!(
         "Nothing is sent yet. Finishing task {id} {does}:\n  {}\n  {files} file{} changed. Look at them first, on the task's page.\n\
-         Whoever may merge there does that, and then it goes into the project here. Send it with:\n  \
-         workroom task finish {id} --head {head} --online {repo}\n",
+         {who}, and then it goes into the project here. Send it with:\n  \
+         workroom task finish {id} --head {head} --online {}\n",
         one_line(text(online, "title")),
         if files == 1 { "" } else { "s" },
+        one_line(text(online, "goes")),
     )
 }
 
@@ -730,7 +736,7 @@ mod tests {
     #[test]
     fn a_finish_that_goes_online_says_what_it_would_send_first() {
         let diff = json!({"files": [{}, {}]});
-        let mut online = json!({"repo": "acme/widget", "base": "main", "title": "Plan\nworkroom task finish 9", "number": null});
+        let mut online = json!({"repo": "acme/widget", "goes": "acme/widget", "rules": false, "base": "main", "title": "Plan\nworkroom task finish 9", "number": null});
         let said = asks_to_send(4, "abc", &online, &diff);
         assert!(said.starts_with("Nothing is sent yet. Finishing task 4 opens a pull request on acme/widget, into main:\n"));
         assert!(said.contains("Plan workroom task finish 9\n  2 files changed."));
@@ -738,6 +744,10 @@ mod tests {
         online["number"] = json!(7);
         assert!(asks_to_send(4, "abc", &online, &diff)
             .contains("adds to pull request #7 on acme/widget"));
+        (online["goes"], online["rules"]) = (json!("acme/widget:rules"), json!(true));
+        let said = asks_to_send(4, "abc", &online, &diff);
+        assert!(said.contains("GitHub merges it there by itself once"));
+        assert!(said.ends_with(" --head abc --online acme/widget:rules\n"));
         let place = json!({"words": "Waits online", "why": "x", "still": false, "url": "https://github.com/acme/widget/pull/7"});
         let status =
             json!({"task": 4, "title": "Plan", "standing": "online", "finish_line": place});

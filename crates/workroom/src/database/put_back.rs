@@ -436,6 +436,14 @@ const MAY: &[May] = &[
         only_same: None,
         unknown: None,
     },
+    // Work is merged online with nobody's press there.
+    May {
+        table: "projects",
+        column: "finish_merge",
+        now: "n.finish_merge",
+        only_same: None,
+        unknown: Some("''"),
+    },
     // It runs by itself when the base branch moves; and how the last one went belongs to the build that is on the disk.
     May {
         table: "projects",

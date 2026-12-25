@@ -49,7 +49,8 @@ const NAMED: usize = 3;
 /// What a copy of the person's edit is called when they have a cut finish taken back over it.
 const COPY: &str = "as it was at the restart";
 /// What comes of one that waits in a project whose finished work goes in online.
-const ONLINE_WHY: &str = "It is sent by itself, as a pull request that somebody merges there";
+const ONLINE_WHY: &str =
+    "It is sent by itself, as a pull request, and comes in once it is merged there";
 /// How a merge the person's own work is in the way of ends its advice.
 const GOES_ON: &str = "the line goes on by itself";
 /// How long a task that did not go in for a fault of Workroom's own (its database) is left before the next try, and how
@@ -816,7 +817,7 @@ impl Engine {
     }
 
     /// The same but for a command after Finish, which work that is sent online does not wait for.
-    fn finish_halts(&self, project_id: i64) -> Option<String> {
+    pub(super) fn finish_halts(&self, project_id: i64) -> Option<String> {
         if self.starts_no_turns() {
             return Some("Workroom waits to restart, and the line goes on after it".into());
         }
@@ -1522,6 +1523,7 @@ impl Engine {
     /// The person wrote to the task's agent: what they finished is not what they want any more.
     pub(super) fn finish_written_to(&self, task_id: i64) {
         self.finish_let_go(task_id, "you wrote to it");
+        self.pull_hold(task_id);
     }
 
     /// The task is closed with nothing to bring in: what is kept of its being sent back goes. One that waits in the line

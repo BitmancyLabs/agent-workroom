@@ -49,6 +49,23 @@ pub(super) struct Pull {
     pub in_the_way: &'static str,
     /// It waits in the repository's own merge queue.
     pub queued: bool,
+    /// The host's own name for it, for what is told to it.
+    pub id: String,
+    /// GitHub merges it by itself once its rules are met; and where that stopped, the reason it gave last.
+    pub by_itself: bool,
+    pub stopped: String,
+    /// Its checks have not all ended; somebody has to look at it first.
+    pub checks_run: bool,
+    pub asks_review: bool,
+}
+
+/// What a repository says of merging by itself.
+#[derive(Debug, Default)]
+pub(super) struct Rules {
+    /// It can.
+    pub by_itself: bool,
+    /// What it waits for there: `checks`, `review`, `queue`.
+    pub waits_for: Vec<&'static str>,
 }
 
 /// One pull request a line: for [`Engine::pull_find`].
@@ -91,8 +108,14 @@ fn shown_link(url: &str) -> String {
     }
 }
 
+/// What is asked besides of those that GitHub is to merge by itself.
+const BY_ITSELF: &str = "id autoMergeRequest { enabledAt } \
+    stopped: timelineItems(last: 1, itemTypes: [AUTO_MERGE_DISABLED_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { \
+    ... on AutoMergeDisabledEvent { reason } ... on RemovedFromMergeQueueEvent { reason } } }";
+
 /// The question about several, by number. `more` asks for what a sign-in with few rights may not see.
-fn question(repo: &Repo, numbers: &[i64], more: bool) -> String {
+fn question(repo: &Repo, numbers: &[i64], more: bool, rules: bool) -> String {
+    let rules = if rules { BY_ITSELF } else { "" };
     let checks = if more {
         "commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }"
     } else {
@@ -105,7 +128,7 @@ fn question(repo: &Repo, numbers: &[i64], more: bool) -> String {
                 "p{n}: pullRequest(number: {n}) {{ number url state headRefOid mergeable mergeStateStatus \
                  reviewDecision isInMergeQueue mergeCommit {{ oid }} mergedBy {{ login }} \
                  timelineItems(last: 1, itemTypes: [CLOSED_EVENT]) {{ nodes {{ ... on ClosedEvent {{ actor {{ login }} }} }} }} \
-                 {checks} }} "
+                 {checks} {rules} }} "
             )
         })
         .collect();
@@ -147,6 +170,12 @@ fn of_answer(p: &Value) -> Option<Pull> {
         },
         in_the_way,
         queued: is == Is::Open && p["isInMergeQueue"] == true,
+        id: word(&p["id"]),
+        by_itself: is == Is::Open && p["autoMergeRequest"].is_object(),
+        stopped: word(&p["stopped"]["nodes"][0]["reason"]),
+        checks_run: ["PENDING", "EXPECTED"].contains(&checks.as_str().unwrap_or("")),
+        asks_review: ["REVIEW_REQUIRED", "CHANGES_REQUESTED"]
+            .contains(&p["reviewDecision"].as_str().unwrap_or("")),
     })
 }
 
@@ -229,17 +258,150 @@ impl Engine {
         .map(|_| ())
     }
 
-    /// How these stand, by number. One that GitHub said nothing of is not in the answer.
+    /// Whether the repository merges by itself, and what `base` waits for there.
+    pub(super) fn pull_repo_rules(
+        &self,
+        dir: &Path,
+        repo: &Repo,
+        base: &str,
+    ) -> Result<Rules, String> {
+        // The branch's name goes beside the question, never into it.
+        let query = "query=query($owner: String!, $name: String!, $ref: String!, $base: String!) { \
+            repository(owner: $owner, name: $name) { autoMergeAllowed mergeQueue(branch: $base) { id } \
+            ref(qualifiedName: $ref) { refUpdateRule { requiredApprovingReviewCount requiredStatusCheckContexts } \
+            rules(first: 100) { nodes { type parameters { ... on PullRequestParameters { requiredApprovingReviewCount } } } } } } }";
+        let given = [
+            format!("owner={}", repo.owner),
+            format!("name={}", repo.name),
+            format!("ref=refs/heads/{base}"),
+            format!("base={base}"),
+        ];
+        let mut args = vec!["graphql", "-f", query];
+        for g in &given {
+            args.extend(["-f", g]);
+        }
+        let said: Value = serde_json::from_str(&self.pull_ask(dir, &args)?)
+            .map_err(|_| "GitHub's answer could not be read".to_string())?;
+        let said = &said["data"]["repository"];
+        let by_itself = said["autoMergeAllowed"]
+            .as_bool()
+            .ok_or("GitHub's answer names no repository")?;
+        let (old, new) = (
+            &said["ref"]["refUpdateRule"],
+            &said["ref"]["rules"]["nodes"],
+        );
+        let has = |kind: &str| {
+            new.as_array()
+                .is_some_and(|all| all.iter().any(|r| r["type"] == kind))
+        };
+        let checks = old["requiredStatusCheckContexts"]
+            .as_array()
+            .is_some_and(|c| !c.is_empty());
+        let look = |r: &Value| r["requiredApprovingReviewCount"].as_i64().unwrap_or(0) > 0;
+        let reviews = look(old)
+            || new
+                .as_array()
+                .is_some_and(|all| all.iter().any(|r| look(&r["parameters"])));
+        let mut waits_for = Vec::new();
+        if checks || has("REQUIRED_STATUS_CHECKS") || has("WORKFLOWS") {
+            waits_for.push("checks");
+        }
+        if reviews {
+            waits_for.push("review");
+        }
+        if said["mergeQueue"].is_object() || has("MERGE_QUEUE") {
+            waits_for.push("queue");
+        }
+        Ok(Rules {
+            by_itself,
+            waits_for,
+        })
+    }
+
+    /// Have GitHub merge it by itself once its rules are met: this commit of it and no other, in the way that the person
+    /// merges there otherwise. Where nothing is in its way it is merged at once.
+    pub(super) fn pull_merge_by_itself(
+        &self,
+        dir: &Path,
+        repo: &Repo,
+        p: &Pull,
+    ) -> Result<(), String> {
+        let query = format!(
+            "query={{ repository(owner: \"{}\", name: \"{}\") {{ viewerDefaultMergeMethod squashMergeAllowed \
+             mergeCommitAllowed rebaseMergeAllowed }} }}",
+            repo.owner, repo.name
+        );
+        let said: Value = serde_json::from_str(&self.pull_ask(dir, &["graphql", "-f", &query])?)
+            .map_err(|_| "GitHub's answer could not be read".to_string())?;
+        let said = &said["data"]["repository"];
+        let ways = [
+            ("SQUASH", "squashMergeAllowed", "--squash"),
+            ("MERGE", "mergeCommitAllowed", "--merge"),
+            ("REBASE", "rebaseMergeAllowed", "--rebase"),
+        ];
+        let may = |w: &&(&str, &str, &str)| said[w.1] == true;
+        let how = ways
+            .iter()
+            .filter(may)
+            .find(|w| said["viewerDefaultMergeMethod"] == w.0)
+            .or_else(|| ways.iter().find(may))
+            .ok_or("the repository allows no way to merge")?
+            .2;
+        let (number, at) = (p.number.to_string(), repo.words());
+        let args = [
+            "pr",
+            "merge",
+            &number,
+            "--repo",
+            &at,
+            "--auto",
+            how,
+            "--match-head-commit",
+            &p.head,
+        ];
+        let gh = self.pulls.gh();
+        self.ci_run(dir, &gh, &args, crate::ask::MAX_ANSWER)
+            .map(|_| ())
+    }
+
+    /// Have GitHub not merge it by itself any more, nor in its own line.
+    pub(super) fn pull_merge_not(&self, dir: &Path, p: &Pull) -> Result<(), String> {
+        let id = format!("id={}", p.id);
+        let tell = |what: &str| {
+            let query = format!("query=mutation($id: ID!) {{ {what} {{ clientMutationId }} }}");
+            self.pull_ask(dir, &["graphql", "-f", &query, "-f", &id])
+                .map(|_| ())
+        };
+        if p.by_itself {
+            tell("disablePullRequestAutoMerge(input: {pullRequestId: $id})")?;
+        }
+        if p.queued {
+            tell("dequeuePullRequest(input: {id: $id})")?;
+        }
+        Ok(())
+    }
+
+    /// Have GitHub bring what is newer in its base into its branch, as its own button does.
+    pub(super) fn pull_bring_up(&self, dir: &Path, repo: &Repo, p: &Pull) -> Result<(), String> {
+        let at = format!("repos/{}/pulls/{}/update-branch", repo.words(), p.number);
+        let head = format!("expected_head_sha={}", p.head);
+        self.pull_ask(dir, &["-X", "PUT", &at, "-f", &head, "--jq", ".message"])
+            .map(|_| ())
+    }
+
+    /// How these stand, by number. One that GitHub said nothing of is not in the answer. `rules`: also what is asked of
+    /// one that it is to merge by itself.
     pub(super) fn pulls_look(
         &self,
         dir: &Path,
         repo: &Repo,
         numbers: &[i64],
+        rules: bool,
     ) -> Result<HashMap<i64, Pull>, String> {
         let mut found = HashMap::new();
         for some in numbers.chunks(AT_ONCE) {
             let ask = |more| {
-                let query = format!("query={}", question(repo, some, more));
+                let query = format!("query={}", question(repo, some, more, rules));
                 self.pull_ask(dir, &["graphql", "-f", &query])
             };
             // One part that the sign-in may not see fails the whole answer: the checks are the one that needs a right.

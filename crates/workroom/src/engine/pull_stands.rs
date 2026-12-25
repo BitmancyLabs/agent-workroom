@@ -29,6 +29,14 @@ pub(super) enum Stands {
 /// one, or was taken out again.
 pub(super) const ELSEWHERE: &str = "elsewhere";
 
+/// In `pull_requests.rules`: GitHub is to merge it by itself (`pull_rules.rs`). Empty: somebody does.
+pub(super) const ON: &str = "on";
+
+/// Whether it waits for others only because GitHub brings it up to date by itself.
+pub(super) fn is_brought_up(row: &Value) -> bool {
+    text(row, "way") == "behind" && text(row, "rules") == ON && text(row, "rules_why").is_empty()
+}
+
 /// Whether the task went on since its work was sent.
 fn moved_on(row: &Value) -> bool {
     !text(row, "at").is_empty() && row["at"] != row["seen"]
@@ -57,7 +65,9 @@ pub(super) fn stands(row: &Value) -> Stands {
     if moved_on(row) {
         return Stands::MovedOn;
     }
-    let yours = state == "closed" || !["", "queued"].contains(&text(row, "way")) || unknown(row);
+    let yours = state == "closed"
+        || !(["", "queued"].contains(&text(row, "way")) || is_brought_up(row))
+        || unknown(row);
     if yours {
         Stands::Yours
     } else {

@@ -87,9 +87,10 @@ export function finishAsk(diff: any, base: string): { title: string; body: strin
 // The project's finished work goes online as a pull request: which repository, which change and which title, before
 // anything is sent.
 function onlineAsk(diff: any, left: string): { title: string; body: string; yes: string } {
-  const { repo, base, title, number } = diff.online as { repo: string; base: string; title: string; number?: number | null };
+  const { repo, base, title, number, rules } = diff.online as { repo: string; base: string; title: string; number?: number | null; rules?: boolean };
   const change = `${plural(diff?.files?.length ?? 0, "file")} changed, as you read ${diff?.files?.length === 1 ? "it" : "them"} (${short(diff?.head).slice(0, 7)})`;
-  const then = " Your project folder stays as it is until somebody merges it there. Then the work comes into the project and this task is finished by itself.";
+  // Who merges it: what they press is that person's yes to it (`engine/pull_rules.rs`).
+  const then = (rules ? " GitHub merges it by itself once the rules of the repository are met, or at once where it has none. Your project folder stays as it is until then." : " Your project folder stays as it is until somebody merges it there.") + " Then the work comes into the project and this task is finished by itself.";
   return {
     title: number ? `Add this to pull request #${number}?` : `Send this task's work to ${repo}?`,
     body: (number ? `What the task did goes to pull request #${number} on ${repo}: ${change}.`
@@ -141,7 +142,7 @@ export function useFinish(): [ReactNode, (id: number, base: string, head?: strin
     if (!at) { toast("The task has no work to merge yet.", true); return false; }
     if (!(await confirm({ name: "task-finish", ...finishAsk({ ...diff, head: at }, base), no: "Not yet" }))) return false;
     const ok = partsOf(diff).length ? "Added to its projects." : diff?.kept ? "Kept in your folder." : `Added to ${base}.`;
-    const merge = (choices?: Record<string, Pick>) => api("POST", `/api/tasks/${id}/merge`, { head: at, choices, online: diff?.online?.repo });
+    const merge = (choices?: Record<string, Pick>) => api("POST", `/api/tasks/${id}/merge`, { head: at, choices, online: diff?.online?.goes });
     // Some files have two versions: the answer names them, and the person chooses before anything changes.
     const asked: { versions?: Versions; combine?: Combine } = {};
     const merged = await act(() => merge().catch((e: ApiError) => {

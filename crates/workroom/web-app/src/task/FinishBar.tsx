@@ -99,7 +99,7 @@ function CodeWords({ diff, diffError, size, words, branch, online }: WordsOf & {
       <div>Finishing takes <b>the version you read</b> (its commit), not whatever comes after it.</div>
       <div id="fin-what" className="small dim">
         <div><b>{words.update}</b>{`: brings what changed in ${branch} since this task started into the task's work copy. Your project folder is not changed.`}</div>
-        <div><b>Finish</b>{online ? ": sends the task's work online as a pull request. Your project folder stays as it is until somebody merges it there; then the task is done." : `: puts the task's work into ${branch} in your project folder (a git merge), and the task is done.`}</div>
+        <div><b>Finish</b>{online ? ": sends the task's work online as a pull request. Your project folder stays as it is until it is merged there; then the task is done." : `: puts the task's work into ${branch} in your project folder (a git merge), and the task is done.`}</div>
       </div>
       <div id="diff-head" className="mono small dim">{headLine(diff, diffError,
         () => `${diff.branch} @ ${short(diff.head).slice(0, 7)} → ${baseNow(diff, branch)} · ${filesWord(size.files)} +${size.add} −${size.del}`,

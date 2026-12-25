@@ -73,6 +73,11 @@ pub(super) fn goes_online(project: &Value) -> bool {
     project["finish_by"] == ONLINE
 }
 
+/// Does GitHub merge that by itself once its rules are met (`pull_rules.rs`)?
+pub(super) fn by_itself(project: &Value) -> bool {
+    goes_online(project) && project["finish_merge"] == pull_rules::RULES
+}
+
 /// Where a project's finished work goes online.
 pub(super) struct There {
     pub dir: PathBuf,
@@ -186,6 +191,9 @@ pub(super) fn words(row: &Value) -> (String, String) {
                     format!("GitHub could not be asked for more than a day: {}. Workroom asks again by itself", text(row, "why")),
                 );
             }
+            if let Some(own) = pull_rules::words(row) {
+                return own;
+            }
             let (short, why) = match text(row, "way") {
                 "clash" => (
                     "Clashes with newer work online",
@@ -238,7 +246,13 @@ pub(super) fn another_way(goes: &str) -> Refusal {
         "Not finished: finished work of this project goes straight into it now, not online. Look again, then finish."
             .to_string()
     } else {
-        format!("Not finished: finished work of this project goes online now, as a pull request on {goes}. Look at what would be sent, then finish.")
+        let (repo, rules) = pull_rules::goes_where(goes);
+        let who = if rules {
+            "GitHub merges once its rules are met"
+        } else {
+            "somebody merges there"
+        };
+        format!("Not finished: finished work of this project goes online now, as a pull request on {repo} that {who}. Look at what would be sent, then finish.")
     };
     no(409, words)
 }
@@ -248,13 +262,18 @@ pub(super) fn earlier(row: &Value) -> Vec<(String, String)> {
     serde_json::from_str(text(row, "earlier")).unwrap_or_default()
 }
 
+/// A refusal of the setting.
+fn not_set(why: impl std::fmt::Display) -> Refusal {
+    no(409, format!("Not turned on: {why}"))
+}
+
 /// A refusal of a Finish that would have gone online.
 fn not_sent(why: impl std::fmt::Display) -> Refusal {
     no(409, format!("Not sent, and nothing changed: {why}"))
 }
 
 /// What git or GitHub said, in one line a person can act on.
-fn said_no(said: &str) -> String {
+pub(super) fn said_no(said: &str) -> String {
     if let Some(plain) = push_refused::explain(said, "finish it again") {
         return plain;
     }
@@ -348,10 +367,22 @@ impl Engine {
             Err(NotThere::Elsewhere) => ("elsewhere", String::new(), String::new()),
             Err(NotThere::NoCopy) => ("", String::new(), String::new()),
         };
-        Ok(json!({"online": goes_online(&project), "can": can, "repo": repo, "base": base}))
+        Ok(
+            json!({"online": goes_online(&project), "rules": by_itself(&project), "can": can, "repo": repo, "base": base}),
+        )
     }
 
-    /// `POST /api/projects/ID/finish-by` with `{"online": true}` or false. It counts from the next Finish on; what is
+    /// `GET /api/projects/ID/finish-rules`: whether GitHub can merge by itself there, and what it waits for. Asked of
+    /// GitHub, so only when the person looks at that choice.
+    pub fn finish_rules(&self, project_id: i64) -> R<Value> {
+        self.persons_project(project_id, "finish work in")?;
+        let there = there_of(&self.row("projects", project_id)?)
+            .map_err(|_| no(409, "This project's copy online is not on github.com."))?;
+        self.pull_rules_there(&there)
+    }
+
+    /// `POST /api/projects/ID/finish-by` with `{"online": true}` or false, and `"rules": true` where GitHub is to merge by
+    /// itself once its rules are met. It counts from the next Finish on; what is
     /// online already is followed to its end. Turned on only where it can work: the project follows a branch on GitHub,
     /// the person is signed in and may send work there, and all that is finished here is online.
     pub fn set_finish_by(&self, project_id: i64, body: &Value) -> R<Value> {
@@ -360,18 +391,35 @@ impl Engine {
             .as_bool()
             .ok_or_else(|| no(400, "send {\"online\": true} or false"))?;
         let project = self.row("projects", project_id)?;
-        if wanted == goes_online(&project) {
+        let rules = wanted && body["rules"] == true;
+        if (wanted, rules) == (goes_online(&project), by_itself(&project)) {
             return Ok(project);
         }
-        if wanted {
+        if wanted && !goes_online(&project) {
             self.may_go_online(&project)?;
+        }
+        if rules {
+            let there = there_of(&project)
+                .map_err(|_| not_set("this project's copy online is not on github.com any more"))?;
+            let says = self.pull_rules_there(&there).map_err(|e| not_set(e.text))?;
+            if says["can"] != true {
+                return Err(not_set(text(&says, "why")));
+            }
         }
         self.save_project_setting(
             project_id,
-            &project_folder::set("finish_by = ?1", 2),
-            params![if wanted { ONLINE } else { "" }, project_id],
+            &project_folder::set("finish_by = ?1, finish_merge = ?3", 2),
+            params![
+                if wanted { ONLINE } else { "" },
+                project_id,
+                if rules { pull_rules::RULES } else { "" }
+            ],
             "project.finish_by",
-            json!({"project": project_id, "how": if wanted { "through a pull request online" } else { "straight into the project" }}),
+            json!({"project": project_id, "how": match (wanted, rules) {
+                (true, true) => "through a pull request online that GitHub merges by itself once its rules are met",
+                (true, false) => "through a pull request online",
+                (false, _) => "straight into the project",
+            }}),
         )
     }
 
@@ -460,12 +508,16 @@ impl Engine {
                 })
     }
 
-    /// The repository a Finish of the task goes to now; empty for the project here.
+    /// The repository a Finish of the task goes to now, and who merges it there (`pull_rules::goes`); empty for the project
+    /// here.
     pub(super) fn finish_goes_to(&self, task_id: i64, project: &Value) -> String {
         if !self.pull_goes(task_id, project) {
             return String::new();
         }
-        there_of(project).map_or_else(|_| "another host".into(), |t| t.repo.words())
+        there_of(project).map_or_else(
+            |_| "another host".into(),
+            |t| pull_rules::goes(&t.repo.words(), by_itself(project)),
+        )
     }
 
     /// What a Finish of the task does online, for its confirm: null where it goes into the project here.
@@ -484,16 +536,17 @@ impl Engine {
             .pull_row(int(task, "id"))
             .filter(|r| text(r, "state") == "open");
         json!({"repo": there.repo.words(), "base": there.base(), "title": title_of(task),
+            "goes": pull_rules::goes(&there.repo.words(), by_itself(project)), "rules": by_itself(project),
             "number": open.as_ref().map(|r| r["number"].clone()), "url": open.as_ref().map(|r| r["url"].clone())})
     }
 
-    /// Hold a Finish to where the person was told it goes: `online` in the request is the repository they were shown, and
-    /// is not there where the work goes into the project here.
+    /// Hold a Finish to where the person was told it goes: `online` in the request is what they were shown (`goes`: the
+    /// repository, and who merges there), and is not there where the work goes into the project here.
     pub fn finish_shown(&self, task_id: i64, body: &Value) -> R<()> {
         let task = self.row("tasks", task_id)?;
         let project = self.row("projects", int(&task, "project_id"))?;
         let ask = self.finish_online_ask(&task, &project);
-        let (goes, shown) = (text(&ask, "repo"), body["online"].as_str().unwrap_or(""));
+        let (goes, shown) = (text(&ask, "goes"), body["online"].as_str().unwrap_or(""));
         if !ask.is_null() && goes.is_empty() {
             return Err(not_sent(text(&ask, "why")));
         }
@@ -548,7 +601,8 @@ impl Engine {
             not_sent("this project's copy online is not on github.com any more. Look at how finished work goes in, in the project's settings")
         })?;
         let before = self.pull_row(task_id);
-        let sent = self.pull_send(&task, project, &there, seen);
+        let (_, rules) = pull_rules::goes_where(text(row, "goes"));
+        let sent = self.pull_send(&task, project, &there, seen, rules);
         if let Err(e) = &sent {
             self.pull_not_sent(task_id, before.as_ref())
                 .map_err(|_| no(e.status, e.text.clone()))?;
@@ -598,15 +652,17 @@ impl Engine {
                     "ended_by",
                     "merged_as",
                     "url",
+                    "rules",
+                    "rules_why",
                 ]
                 .map(|k| text(&b, k));
                 self.db(|c| {
                     db::exec(
                         c,
                         "UPDATE pull_requests SET state = ?1, seen = ?2, sent = ?3, earlier = ?4, branch = ?5, base = ?6, way = ?7, \
-                         why = ?8, ended_by = ?9, merged_as = ?10, url = ?11, number = ?12 WHERE task_id = ?13",
+                         why = ?8, ended_by = ?9, merged_as = ?10, url = ?11, number = ?12, rules = ?14, rules_why = ?15 WHERE task_id = ?13",
                         params![all[0], all[1], all[2], all[3], all[4], all[5], all[6], all[7], all[8], all[9], all[10],
-                            int(&b, "number"), task_id],
+                            int(&b, "number"), task_id, all[11], all[12]],
                     )
                 })?;
             }
@@ -615,7 +671,14 @@ impl Engine {
         Ok(())
     }
 
-    fn pull_send(&self, task: &Value, project: &Value, there: &There, seen: &str) -> R<Value> {
+    fn pull_send(
+        &self,
+        task: &Value,
+        project: &Value,
+        there: &There,
+        seen: &str,
+        rules: bool,
+    ) -> R<Value> {
         let task_id = int(task, "id");
         let (dir, base) = (there.dir.as_path(), project.base_branch());
         let asked = |e: String| not_sent(format!("GitHub could not be asked ({})", said_no(&e)));
@@ -707,17 +770,31 @@ impl Engine {
         }) {
             parts.push((text(r, "seen").into(), text(r, "sent").into()));
         }
+        // Somebody is to merge it from now on: GitHub does not do it by itself with what comes to it now.
+        if let Some(r) = row.as_ref().filter(|_| !rules) {
+            self.pull_disarmed(dir, &there.repo, r).map_err(|e| {
+                not_sent(format!(
+                    "GitHub was to merge {} by itself, and could not be told not to ({}). Finish it again later",
+                    named(r),
+                    said_no(&e)
+                ))
+            })?;
+        }
         self.db(|c| {
             db::exec(
                 c,
-                "INSERT INTO pull_requests (task_id, project_id, state, repo, base, branch, number, url, seen, sent, since, person_id, earlier) \
-                 VALUES (?1, ?2, 'sending', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) \
+                "INSERT INTO pull_requests (task_id, project_id, state, repo, base, branch, number, url, seen, sent, since, person_id, earlier, \
+                   rules, rules_at) \
+                 VALUES (?1, ?2, 'sending', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?10) \
                  ON CONFLICT (task_id) DO UPDATE SET state = 'sending', repo = excluded.repo, base = excluded.base, \
                    branch = excluded.branch, number = excluded.number, url = excluded.url, seen = excluded.seen, \
                    sent = excluded.sent, way = '', why = '', ended_by = '', unread = 0, landed = 0, \
-                   merged_as = '', there = '', since = excluded.since, person_id = excluded.person_id, earlier = excluded.earlier",
+                   merged_as = '', there = '', since = excluded.since, person_id = excluded.person_id, earlier = excluded.earlier, \
+                   rules = excluded.rules, rules_why = '', \
+                   armed = CASE excluded.number WHEN 0 THEN '' ELSE armed END, rules_at = excluded.rules_at",
                 params![task_id, int(project, "id"), there.repo.words(), there.base(), branch, number,
-                    row.as_ref().map_or("", |r| text(r, "url")), seen, sent, now(), people::at_hand(), json!(parts).to_string()],
+                    row.as_ref().map_or("", |r| text(r, "url")), seen, sent, now(), people::at_hand(), json!(parts).to_string(),
+                    if rules { pull_rules::ON } else { "" }],
             )
         })?;
         self.finish_cut_here("online-kept");
@@ -766,15 +843,16 @@ impl Engine {
             "task.pull_request",
             &subject(task_id),
             json!({"repo": there.repo.words(), "number": pull.number, "url": pull.url, "branch": branch, "into": there.base(),
-                "head": seen, "sent": sent, "again": number != 0}),
+                "head": seen, "sent": sent, "again": number != 0, "rules": rules}),
         );
         let text = if number == 0 {
             format!(
-                "Sent online as pull request #{} on {}: {}. The project here stays as it is until it is merged there; then \
+                "Sent online as pull request #{} on {}: {}. {}The project here stays as it is until it is merged there; then \
                  this task is finished by itself.",
                 pull.number,
                 there.repo.words(),
-                pull.url
+                pull.url,
+                if rules { "GitHub merges it by itself once its rules are met. " } else { "" }
             )
         } else {
             format!("Added to pull request #{}: {}.", pull.number, pull.url)
@@ -1088,4 +1166,4 @@ fn title_of(task: &Value) -> String {
 
 #[cfg(test)]
 #[path = "finish_pull_tests.rs"]
-mod tests;
+pub(super) mod tests;

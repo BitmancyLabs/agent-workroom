@@ -78,7 +78,7 @@ export const lineOf = (t: any): TaskLine | null => t?.line ?? null;
 // something only the person can put right; `cut`: what a restart left half done in their folder is theirs to judge;
 // `order`: the lower goes in first; `waits_for`: a command after Finish that the line waits for, which runs or has ended
 // and not well. `online`: its work goes in through a pull request online (finish_pull.rs), and as a `state`, it is in one
-// (`url`, `number`) that somebody merges there, or that waits for the person (`still`, and `kind`: why). `newer`: the task
+// (`url`, `number`) that somebody or GitHub merges there, or that waits for the person (`still`, and `kind`: why). `newer`: the task
 // has work that is not in that yet, so it can be finished again.
 export type FinishPlace = {
   state: "waits" | "going" | "combines" | "left" | "online"; ahead: number; order: number; words: string; why: string; still: boolean; cut: boolean; kind: string;
@@ -169,7 +169,7 @@ export const goesOnline = (project: any, task?: any): boolean =>
 // `several`: the task changes other projects too, and goes into all of them or into none.
 export const finishLabel = (base: string, online = false, several = false) => (online ? "Finish: send online" : several ? "Finish: add to its projects" : `Finish: add to ${base}`);
 export const finishTitle = (base: string, online = false, several = false) => online
-  ? "Sends the task's work online as a pull request, which somebody merges there. Your project folder stays as it is until then; you are asked first."
+  ? "Sends the task's work online as a pull request. Your project folder stays as it is until it is merged there; you are asked first."
   : several ? "Puts the work into each project it changes. Nothing goes in unless all of it fits; you are asked first."
   : `Adds the task's work to ${base} in your project folder. In git words: merges the task's branch into ${base}; you are asked first.`;
 export function stageOf(t: any) {
