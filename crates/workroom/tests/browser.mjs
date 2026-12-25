@@ -101,7 +101,7 @@ async function openBrowserOnce(profileParent, args) {
   const child = spawn(bin, ["--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-proxy-server", "--disable-background-networking", "--disable-component-update", "--disable-sync", "--disable-default-apps", "--disable-extensions", "--password-store=basic", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--window-size=1440,1000", ...args, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
   let port = 0, words = "", ended = "";
   child.on("error", (e) => { ended = e.message; });
-  child.on("close", (code, signal) => { ended = `it ended with ${signal ?? code}: ${words.trim().split("\n").slice(-3).join(" ")}`; });
+  child.on("close", (code, signal) => { ended ||= `it ended with ${signal ?? code}: ${words.trim().split("\n").slice(-3).join(" ")}`; });
   child.stderr.setEncoding("utf8");
   child.stderr.on("data", (d) => { words = (words + d).slice(-2000); const m = d.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//); if (m) port = Number(m[1]); });
   const cleanup = () => { try { child.kill("SIGKILL"); } catch { /* gone */ } try { fs.rmSync(profile, { recursive: true, force: true }); } catch { /* busy */ } };
