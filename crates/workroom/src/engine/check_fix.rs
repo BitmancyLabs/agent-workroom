@@ -24,6 +24,10 @@ pub(super) const DEFAULT_FIX_ROUNDS: i64 = 2;
 pub(super) const MAX_FIX_ROUNDS: i64 = 5;
 /// What a project may let its check use, by the word kept in `check_needs`.
 pub(super) const CHECK_NEEDS: [&str; 2] = ["nested", "browsers"];
+/// Why a task whose check failed at Finish leaves the line of finished work.
+pub(super) const DID_NOT_PASS: &str = "its check did not pass";
+/// The same for one that its agent had combined with newer work there.
+pub(super) const COMBINED_DID_NOT_PASS: &str = "combined, but its check did not pass then";
 /// Most tests and errors named.
 const MAX_NAMED: usize = 20;
 /// How much of the end of the check's output the agent is sent: its last lines, and no more than so many bytes.
@@ -1814,6 +1818,39 @@ impl Engine {
         };
         (ended["category"] == "stopped" && !finished())
             .then_some("the item's workflow ended it as stopped")
+    }
+
+    /// Whether the check `check` of the commit `head`, which failed, failed at Finish in an item whose step says where
+    /// `failed` leads: its workflow follows that (`actions/project_check.rs`), and Workroom does not send the failure
+    /// itself. At Finish: the item stands in the line of finished work with this commit, or with what combining made of
+    /// the one the person finished (`finish_combine.rs`), or was just sent back for this.
+    pub(super) fn failure_at_finish_leads(&self, task_id: i64, check: i64, head: &str) -> bool {
+        let Ok(task) = self.row("tasks", task_id) else {
+            return false;
+        };
+        let text = |k: &str| task[k].as_str().unwrap_or("");
+        Self::on_own_workflow(&task)
+            && !TaskState::is_closed(&task)
+            && self.version(text("workflow_sha")).is_ok_and(|parsed| {
+                task_facts::step_of(&parsed, text("step"))
+                    .is_some_and(|s| s["outcomes"][crate::workflows::COMMAND_FAILED].is_string())
+            })
+            // The step waits for this check itself, or its agent works: what follows is said there.
+            && !self.waits_for_check(task_id)
+            && !self.check_is_beside(task_id)
+            && matches!(self.running_session(task_id), Ok(None))
+            && worktree::head(Path::new(text("worktree"))).is_ok_and(|now| now == head)
+            && self
+                .db(|c| {
+                    db::one(
+                        c,
+                        "SELECT 1 AS n FROM finish_line WHERE task_id = ?1 AND checked < ?2 AND CASE WHEN seen = ?3 \
+                         THEN state = 'waits' OR (state = 'left' AND why = ?4) \
+                         ELSE state = 'combines' OR (state = 'left' AND why = ?5) END",
+                        params![task_id, check, head, DID_NOT_PASS, COMBINED_DID_NOT_PASS],
+                    )
+                })
+                .is_ok_and(|r| r.is_some())
     }
 
     /// How many times in a row Workroom sent the agent a failed check, or what its quick check found (`which`), since

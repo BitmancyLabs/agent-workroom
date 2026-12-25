@@ -153,8 +153,10 @@ While a task goes through a workflow of your own, that says what comes next, and
 what either check found; the task says so. For the workflow to act on what the quick check finds, let a step wait for it
 (`run_quick_check`, [workflows.md](workflows.md#the-quick-check-in-a-step)): it takes the run after the turn, and what was
 found goes to the agent of the step that `found` leads to. Once the workflow is over, both go back to the agent as in every other task;
-where its last step means it was stopped, only after you press Finish on it. With either of the two other choices of When
-it runs, what a check finds in a task on a workflow of your own always waits for you.
+where its last step means it was stopped, only after you press Finish on it. A last step that names an outcome `failed`
+has the workflow follow a check that fails at Finish instead ([workflows.md](workflows.md#the-projects-check-in-a-step)). With either of the two other choices of When
+it runs, what a check finds in a task on a workflow of your own waits for you, but where it fails after you pressed
+Finish and the step names `failed`.
 
 Everywhere a task is shown, in the lists, to other agents and on the command line, words of their own say which of the two
 it has had: "quick check found nothing; the full check runs when you press Finish". A step of a workflow that waits for

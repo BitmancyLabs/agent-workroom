@@ -349,7 +349,8 @@ copy of your files. What it wrote comes back through one checked path, and you r
    The check runs on a task's work only, never on a branch of your own, and nothing is merged because of its result.
    A project may have it hold work back: with the check at Finish (below), work goes in only once a check of that very
    commit has ended and you know what it said. In the other projects nothing is refused because of it, but for a check
-   that still runs when you press Finish and then fails: the task leaves the line, and you decide.
+   that still runs when you press Finish and then fails: the task leaves the line, and you decide, or its own
+   workflow does where the step it is in names an outcome `failed`.
    No check follows a turn of a task with no change of its own (it would be a check of the base), nor a turn that an
    update from the base follows at once: the check is then of what the update made.
    A check that fails after a turn goes back to the agent (`engine/check_fix.rs`): Workroom names the tests it failed

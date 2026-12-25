@@ -19,7 +19,7 @@ pub(super) fn is_so(turn: &Value) -> bool {
 
 impl Engine {
     /// The check of an item has ended: where its word settles the step the item is in, the agent at work beside it is
-    /// stopped. Then the item is looked at, which may wait for that check.
+    /// stopped. Then the item is looked at, which may wait for that check, or stand in the line of finished work with it.
     pub(super) fn check_has_ended(self: &Arc<Self>, task_id: i64) {
         if self.settled_by_check(task_id).is_some() {
             // A start that is under way comes to its end first: then there is a turn to end, or one that waits in line.
@@ -32,6 +32,7 @@ impl Engine {
             }
         }
         self.flow_check_look(task_id);
+        self.check_failed_at_finish(task_id);
     }
 
     /// End the turn of the step's agent, or take it out of the line it waits in. The caller holds the item, so what
