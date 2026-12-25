@@ -40,6 +40,9 @@ impl Engine {
         let (task_id, sid) = (ctx.task_id, ctx.sid);
         // The program has ended and its work is still to be brought back: a test holds the turn here.
         crate::test_hooks::wait(test_hook!("WORKROOM_TEST_KEEP_HOLD"));
+        if ended_well {
+            self.files_told(ctx);
+        }
         if ctx.access.keeps_nothing() {
             // A turn that only reads leaves nothing to bring back: its work copy was read-only where the agent
             // saw it. One that tries things leaves all it wrote in its copy, which was for that alone. Nothing is
@@ -401,6 +404,8 @@ impl Engine {
         wt: &Path,
         also: &[String],
     ) -> Result<Option<String>, String> {
+        // Every commit of the item's work comes by here first, and git is asked below what it would take.
+        composer::kept_out_of_commits(wt)?;
         let mut seen = worktree::Seen::default();
         let mut committed = worktree::changed(wt)?;
         committed.retain(|p| worktree::build_output_of(wt, p, &mut seen).is_none());

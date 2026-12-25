@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "21:31",
+  "kind": "fixed",
+  "title": "An attached file stays with its item",
+  "body": "A file you attach to a message is now there for every later step's agent, until you finish or discard the item. Before, it was lost when a step only read the work or tried things in a copy, or when a restart cut the turn.",
+  "open": "",
+  "moved": []
+}

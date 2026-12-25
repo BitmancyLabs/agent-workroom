@@ -132,6 +132,8 @@ What it does is written in the prompt, one command a line; other lines are ignor
                            many text parts, and the model, effort and permission mode it was started with
   attached                 say the files the message says were attached, and for each saved in the working folder
                            the path, whether it is there and how many bytes it has, as the real program would read it
+  itemfiles                say as JSON which of the item's files Workroom's own line named (`told`), and what is in the
+                           folder of attached files, each with its bytes as base64 (`there`)
 Before the message it answers an `initialize` control request, as the real program does, with a short list of models
 (Default, Opus, Sonnet, Haiku) and commands (compact, init, and a project's `fix-tests`), and nothing about an account.
 It keeps a count of its turns in its settings folder (CLAUDE_CONFIG_DIR), so `--resume ID` continues that count, and
@@ -965,6 +967,13 @@ while True:
                 else:
                     found.append(f"{name} in the message")
             last = "attached: " + ("; ".join(found) or "none"); say(last)
+        elif verb == "itemfiles":
+            import re
+            told = re.findall(r"`\.workroom/attachments/([^`]+)`", "\n".join(l for l in prompt.split("\n") if "Files the person attached to this item" in l))
+            folder = os.path.join(os.getcwd(), ".workroom", "attachments")
+            files = [n for n in (sorted(os.listdir(folder)) if os.path.isdir(folder) else []) if n != ".gitignore" and os.path.isfile(os.path.join(folder, n))]
+            held = {n: base64.b64encode(open(os.path.join(folder, n), "rb").read()).decode() for n in files}
+            last = "item files " + json.dumps({"told": told, "there": held}); say(last)
         elif verb == "argv":
             last = "args: " + " ".join(args); say(last)
         elif verb == "mcp":

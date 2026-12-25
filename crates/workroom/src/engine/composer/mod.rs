@@ -5,10 +5,11 @@ use super::*;
 
 mod attachments;
 mod choices;
+pub(super) mod item_files;
 mod queue;
 
-pub(super) use attachments::attachments_of;
 use attachments::doc_size;
+pub(super) use attachments::{attachments_of, kept_out_of_commits};
 pub(super) use queue::{queue_message, queued_back, queued_in, take_queued};
 
 /// At most this many files and images go with one message.
@@ -37,15 +38,16 @@ pub(super) struct Extra {
     pub images: Vec<(String, String, String)>,
     /// Text files: name and text.
     pub files: Vec<(String, String)>,
-    /// Other files: saved in the work copy as the turn begins ([`attachments::save_docs`]), and named in the message.
+    /// Other files: saved in the work copy as the turn begins ([`attachments::save_docs_but`]), and named in the message.
     pub docs: Vec<Doc>,
     /// Paths in the work copy the message points at with `@`.
     pub mentions: Vec<String>,
     /// What Workroom tells the agent before the person's words, and does not show as theirs: that the task was
     /// reopened, say.
     pub preface: String,
-    /// Which of the person's folders the agent of a team chat can read in this turn (`room_project.rs`): written as the
-    /// turn begins, after its sandbox was made, so it is kept with no message that waits.
+    /// Which of the person's folders the agent of a team chat can read in this turn (`room_project.rs`), and which files
+    /// the item has that the agent does not know of (`item_files.rs`): written as the turn begins, after its sandbox was
+    /// made, so it is kept with no message that waits.
     pub folders: String,
     /// Messages from other agents that are given with this turn (`messages/`), as the agent is told them. They
     /// come first, and are not shown as the person's.
@@ -106,6 +108,9 @@ pub(super) struct Doc {
     pub why: String,
     /// A picture the person attached that the agent's model cannot be given as a picture ([`Extra::images_as_files`]).
     pub picture: bool,
+    /// Attached to the item when it was made, and sent by Workroom with the item's text (`task_attached`): where the
+    /// item has the file already, that is the one meant, also when a step changed it since.
+    pub of_item: bool,
 }
 
 impl Extra {

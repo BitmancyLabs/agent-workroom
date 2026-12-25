@@ -537,9 +537,11 @@ impl Engine {
                 let item = actions::item_told(title, prompt, asked.text);
                 format!("{told}\n\n{item}")
             });
+        // The item's files from earlier messages are put back first, so that each has the name it had.
+        let there = self.files_back(task_id, asked.sid, live);
         // Attached files that are neither text nor pictures go into the work copy the agent sees, now that the turn
         // is there: the message names where.
-        self.save_attached(task_id, asked.sid, live, extra);
+        let with_it = self.save_attached(task_id, asked.sid, live, extra);
         if let Some(sw) = chosen.switch.as_mut() {
             sw.told_before(title, prompt, asked.text);
         }
@@ -555,11 +557,19 @@ impl Engine {
             extra.folders = String::new();
             return;
         }
-        extra.folders = self.folders_told(&chosen.task, &live.shares);
+        let conversation = goes_on_from(&chosen.session).conversation;
+        let cut = extra.after_limit.is_some() || extra.after_restart.is_some();
+        extra.folders = [
+            self.folders_told(&chosen.task, &live.shares),
+            composer::item_files::line_of(&there, &with_it, &conversation, cut),
+        ]
+        .into_iter()
+        .filter(|told| !told.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
         // Said again in each turn: an agent spoken to over the Agent Client Protocol is told where it runs only as its
         // conversation begins, which may have been in a step that writes. Claude Code's own prompt says the first of the
         // two each time (`spawn.rs`).
-        let conversation = goes_on_from(&chosen.session).conversation;
         let told = if chosen.access.tries() && chosen.agent.kind != AgentKind::Claude {
             access::TOLD_TRIES
         } else if !chosen.access.keeps_nothing() && self.tried_before(task_id, &conversation) {

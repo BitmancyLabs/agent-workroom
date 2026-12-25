@@ -73,12 +73,20 @@ fn numbered(name: &str, n: usize) -> String {
     }
 }
 
+/// The names a file called `name` may get, in the order they are tried.
+pub(super) fn names_for(name: &str) -> impl Iterator<Item = String> + '_ {
+    (1..=100).map(move |n| match n {
+        1 => name.to_string(),
+        n => numbered(name, n),
+    })
+}
+
 /// Save the attached files of a message in the work copy `work`, under [`SAVED_DIR`], each under a name of its own:
 /// one that is there already with other bytes is not written over, and one there with the same bytes is used again.
-/// The folder gets an ignore file that leaves it out of every commit. No link is followed on the way: the work copy
-/// is the agent's, and a link it put there would have Workroom write elsewhere. A file that cannot be saved says why,
-/// and the message says so; the turn goes on.
-fn save_docs(work: &Path, docs: &mut [Doc]) {
+/// None gets a name of `taken`, whatever is there. The folder gets an ignore file that leaves it out of every commit.
+/// No link is followed on the way: the work copy is the agent's, and a link it put there would have Workroom write
+/// elsewhere. A file that cannot be saved says why, and the message says so; the turn goes on.
+fn save_docs_but(work: &Path, docs: &mut [Doc], taken: &[String]) {
     let mut dir = None;
     for d in docs
         .iter_mut()
@@ -91,7 +99,7 @@ fn save_docs(work: &Path, docs: &mut [Doc]) {
                 Some(fd) => fd,
                 None => dir.insert(saved_dir(work)?),
             };
-            put_new(fd, &saved_name(&d.name), &bytes)
+            put_new(fd, &saved_name(&d.name), &bytes, taken)
         })();
         match saved {
             Ok(name) => {
@@ -103,8 +111,42 @@ fn save_docs(work: &Path, docs: &mut [Doc]) {
     }
 }
 
+#[cfg(test)]
+fn save_docs(work: &Path, docs: &mut [Doc]) {
+    save_docs_but(work, docs, &[]);
+}
+
+const IGNORE: &[u8] =
+    b"# Files attached to messages in Workroom, saved here for the agent: never committed.\n*\n";
+
+/// Before the work in `wt` is committed: the folder [`SAVED_DIR`] there has its ignore file as Workroom wrote it, also
+/// where the agent took it out or changed it. An error means that a commit could hold an attached file.
+pub(in crate::engine) fn kept_out_of_commits(wt: &Path) -> Result<(), String> {
+    use rustix::fs::{openat, unlinkat, AtFlags, Mode, OFlags};
+    use std::io::Read;
+    // Through a link on the way git takes nothing in.
+    let real = |at: &str| std::fs::symlink_metadata(wt.join(at)).is_ok_and(|m| m.is_dir());
+    if !real(SAVED_DIR[0]) || !real(&SAVED_DIR.join("/")) {
+        return Ok(());
+    }
+    for _ in 0..2 {
+        let dir = saved_dir(wt)?;
+        let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+        let mut had = Vec::new();
+        if let Ok(fd) = openat(&dir, ".gitignore", flags, Mode::empty()) {
+            let most = IGNORE.len() as u64 + 1;
+            let _ = std::fs::File::from(fd).take(most).read_to_end(&mut had);
+        }
+        if had == IGNORE {
+            return Ok(());
+        }
+        let _ = unlinkat(&dir, ".gitignore", AtFlags::empty());
+    }
+    Err("the ignore file of the attached files could not be put back".into())
+}
+
 /// The folder [`SAVED_DIR`] in `work`, made where it is not there, opened without following a link.
-fn saved_dir(work: &Path) -> Result<std::os::fd::OwnedFd, String> {
+pub(super) fn saved_dir(work: &Path) -> Result<std::os::fd::OwnedFd, String> {
     use rustix::fs::{mkdirat, openat, Mode, OFlags, CWD};
     let open = OFlags::DIRECTORY | OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let mut fd = openat(CWD, work, open, Mode::empty())
@@ -117,7 +159,7 @@ fn saved_dir(work: &Path) -> Result<std::os::fd::OwnedFd, String> {
         fd = openat(&fd, part, open, Mode::empty())
             .map_err(|e| format!("{part} is not a folder that can be written ({e})"))?;
     }
-    // Made once: the agent may change it, as it may change anything of its own work copy.
+    // Made where there is none: the agent may change it in its own copy, until `kept_out_of_commits`.
     if let Ok(ignore) = openat(
         &fd,
         ".gitignore",
@@ -125,24 +167,22 @@ fn saved_dir(work: &Path) -> Result<std::os::fd::OwnedFd, String> {
         Mode::from_raw_mode(0o644),
     ) {
         use std::io::Write;
-        let _ = std::fs::File::from(ignore).write_all(
-            b"# Files attached to messages in Workroom, saved here for the agent: never committed.\n*\n",
-        );
+        let _ = std::fs::File::from(ignore).write_all(IGNORE);
     }
     Ok(fd)
 }
 
 /// Write `bytes` as a new file in `dir`, as `name` or, where that is taken by another file, as `name-2` and on; a file
-/// there with the same bytes is used as it is. Returns the name used.
-fn put_new(dir: &std::os::fd::OwnedFd, name: &str, bytes: &[u8]) -> Result<String, String> {
-    use rustix::fs::{openat, Mode, OFlags};
+/// there with the same bytes is used as it is. The names of `taken` are passed over. Returns the name used.
+pub(super) fn put_new(
+    dir: &std::os::fd::OwnedFd,
+    name: &str,
+    bytes: &[u8],
+    taken: &[String],
+) -> Result<String, String> {
+    use rustix::fs::{openat, unlinkat, AtFlags, Mode, OFlags};
     use std::io::{Read, Write};
-    for n in 1..=100 {
-        let try_name = if n == 1 {
-            name.to_string()
-        } else {
-            numbered(name, n)
-        };
+    for try_name in names_for(name).filter(|n| !taken.contains(n)) {
         match openat(
             dir,
             try_name.as_str(),
@@ -150,9 +190,11 @@ fn put_new(dir: &std::os::fd::OwnedFd, name: &str, bytes: &[u8]) -> Result<Strin
             Mode::from_raw_mode(0o644),
         ) {
             Ok(fd) => {
-                std::fs::File::from(fd)
-                    .write_all(bytes)
-                    .map_err(|e| format!("it could not be written ({e})"))?;
+                std::fs::File::from(fd).write_all(bytes).map_err(|e| {
+                    // Half a file would be taken for the whole one at the next turn.
+                    let _ = unlinkat(dir, try_name.as_str(), AtFlags::empty());
+                    format!("it could not be written ({e})")
+                })?;
                 return Ok(try_name);
             }
             Err(rustix::io::Errno::EXIST) => {
@@ -187,7 +229,7 @@ fn put_new(dir: &std::os::fd::OwnedFd, name: &str, bytes: &[u8]) -> Result<Strin
 
 /// The attachments of a message as the page sent them: `[{name, type, data}]` for an image (base64), `[{name, text}]`
 /// for a text file, and `[{name, type, data}]` for any other file, whose bytes are saved in the work copy as the
-/// message's turn begins ([`save_docs`]).
+/// message's turn begins ([`save_docs_but`]).
 pub(in crate::engine) fn attachments_of(body: &Value) -> R<Extra> {
     let list = match &body["attachments"] {
         Value::Null => return Ok(Extra::default()),
@@ -264,41 +306,80 @@ pub(in crate::engine) fn attachments_of(body: &Value) -> R<Extra> {
 
 impl Engine {
     /// Save a message's attached files in the work copy of the session's sandbox (`live`), where its agent opens
-    /// them. One that could not be saved is said on the task and in the record, and the message tells the agent so.
+    /// them, and keep them for the item's later turns (`item_files.rs`). Its pictures and text files, which go inside
+    /// the message, are saved there too. One that could not be saved is said on the task and in the record, and the
+    /// message tells the agent so. Gives the names the message's files have in the folder.
     pub(in crate::engine) fn save_attached(
         &self,
         task_id: i64,
         sid: i64,
         live: &Live,
         extra: &mut Extra,
-    ) {
+    ) -> Vec<String> {
+        if !extra.attached() {
+            return Vec::new();
+        }
         if !extra.images.is_empty() && !self.takes_images(task_id) {
             self.pictures_as_files(task_id, sid, extra);
         }
-        if extra
-            .docs
-            .iter()
-            .all(|d| !d.at.is_empty() || !d.why.is_empty())
-        {
-            return;
-        }
+        let summaries = if extra.by_lead {
+            self.task_attached(task_id).files
+        } else {
+            Vec::new()
+        };
+        let mut copies = item_files::copies_of(extra, &summaries);
         let work = lock(&live.fence).work_copy().to_path_buf();
-        save_docs(&work, &mut extra.docs);
+        // What the item has already is not saved a second time beside a changed one.
+        for d in extra.docs.iter_mut().chain(&mut copies) {
+            if d.of_item && d.at.is_empty() {
+                if let Some(name) = self.has_file(task_id, &work, &saved_name(&d.name), &d.data) {
+                    d.at = format!("{}/{name}", SAVED_DIR.join("/"));
+                    d.data = String::new();
+                }
+            }
+        }
+        let mut saved = Vec::new();
+        for d in extra.docs.iter_mut().chain(&mut copies) {
+            // Its bytes, where it is saved now: they are let go of once it is.
+            let bytes = d.at.is_empty().then(|| d.data.clone());
+            let taken = bytes.as_ref().map(|b| self.names_taken(task_id, b));
+            let taken = taken.unwrap_or_default();
+            save_docs_but(&work, std::slice::from_mut(d), &taken);
+            let name = match d.at.rsplit('/').next().filter(|n| !n.is_empty()) {
+                Some(name) => {
+                    saved.push(name.to_string());
+                    name.to_string()
+                }
+                // Something is in its way in this copy: it is kept all the same, for a turn whose copy has room for it.
+                None => {
+                    let name = saved_name(&d.name);
+                    let free = names_for(&name).find(|n| !taken.contains(n));
+                    free.unwrap_or(name)
+                }
+            };
+            let kept = bytes.map_or(Ok(()), |b| self.keep_file(task_id, &name, &b));
+            if let Err(e) = kept {
+                self.tell_failed(
+                    task_id,
+                    sid,
+                    &format!(
+                        "{} could not be kept for this item's later turns: {}.",
+                        d.name, e.text
+                    ),
+                );
+            }
+        }
         let failed: Vec<Value> = extra
             .docs
             .iter()
+            .chain(&copies)
             .filter(|d| !d.why.is_empty())
             .map(|d| json!({"name": d.name, "why": d.why}))
             .collect();
         if failed.is_empty() {
-            return;
+            return saved;
         }
-        let names: Vec<&str> = extra
-            .docs
-            .iter()
-            .filter(|d| !d.why.is_empty())
-            .map(|d| d.name.as_str())
-            .collect();
+        let names: Vec<&str> = failed.iter().filter_map(|f| f["name"].as_str()).collect();
         self.tell_failed(
             task_id,
             sid,
@@ -313,6 +394,7 @@ impl Engine {
             "work.problem",
             json!({"session": sid, "what": "attachment", "files": failed}),
         );
+        saved
     }
 
     /// Whether the task's agent is given pictures as pictures. Not when its model server said its model reads none

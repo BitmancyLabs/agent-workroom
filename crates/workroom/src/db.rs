@@ -151,6 +151,11 @@ CREATE INDEX IF NOT EXISTS queued_task ON queued (task_id, id);
 -- the files and images attached to a task's own prompt when it was made, kept as a waiting message keeps its own
 -- (`extra`): they go with the prompt whenever an agent is told the task's text in a new conversation
 CREATE TABLE IF NOT EXISTS task_attachments (task_id INTEGER PRIMARY KEY, extra TEXT NOT NULL);
+-- the files a person attached to an item, kept for its later turns until it ends (`engine/composer/item_files.rs`): the
+-- `name` each has in the work copy's folder, its bytes as base64, the conversations that were told of it, each between
+-- two spaces, and whether the person was told that it could not be put back
+CREATE TABLE IF NOT EXISTS item_files (task_id INTEGER NOT NULL, name TEXT NOT NULL, data TEXT NOT NULL,
+  told TEXT NOT NULL DEFAULT ' ', said INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (task_id, name));
 CREATE TABLE IF NOT EXISTS workflow_versions (sha TEXT PRIMARY KEY, workflow TEXT NOT NULL, text TEXT NOT NULL,
   parsed TEXT NOT NULL, created_ts INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS workflow_files (org TEXT NOT NULL, id TEXT NOT NULL, sha TEXT NOT NULL, seen_ts INTEGER NOT NULL,
