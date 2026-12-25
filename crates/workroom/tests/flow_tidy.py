@@ -87,10 +87,13 @@ def tidy(base, others):
 
         # Once the file is gone, the look after the next start clears what the merge kept. A task merged before
         # Workroom kept its last commit (head_sha) still shows its change once its branch is deleted.
+        # Only what the second start writes counts: on a busy machine the first one tidies late, after tasks are merged,
+        # and has an entry of its own.
+        earlier = len(h.entries("workroom.tidy"))
+        h.kill(signal.SIGTERM)
         (wt_b / "by-hand.txt").unlink()
         (wt_b / ".drafts").mkdir()
         (wt_c / ".drafts").mkdir()
-        h.kill(signal.SIGTERM)
         # Lines of an agent's program from 31 days ago, and from now.
         con = sqlite3.connect(home / "workroom.db")
         old_ts = int(time.time()) - 31 * 24 * 3600
@@ -115,7 +118,7 @@ def tidy(base, others):
         (home / "git-views" / "s9999").mkdir(parents=True)
         h2 = Workroom(home).start(); others.append(h2)
         h.proc, h.url = h2.proc, h2.url
-        swept = until(lambda: [e["detail"] for e in h.entries("workroom.tidy")], "the tidy after a start", 60, 0.5)
+        swept = until(lambda: [e["detail"] for e in h.entries("workroom.tidy")][earlier:], "the tidy after a start", 60, 0.5)
         check(swept and swept[0]["tasks"] == [{"task": b, "worktree_removed": True, "branch_removed": True}] and not wt_b.exists() and not has_branch(br_b)
               and wt_a.is_dir() and (wt_c / ".env").exists(),
               "after a start, Workroom clears a merged task's worktree and branch that were left, and writes what it cleared; an open task keeps its own, and an ignored file still keeps one",

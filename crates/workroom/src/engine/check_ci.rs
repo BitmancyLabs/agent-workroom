@@ -175,7 +175,11 @@ pub(super) fn hosted_repo(url: &str) -> Option<(String, String, String)> {
 /// own pre-push check, in plain words; else git's last line. What was said in full is the check's output (Details).
 pub(super) fn push_refused_words(said: &str, remote: &str) -> String {
     if let Some(plain) = super::push_refused::explain(said, "run the check again") {
-        return format!("the work could not be sent to {remote} for the check: {plain}");
+        // A reason is a clause: whoever shows it ends the sentence.
+        return format!(
+            "the work could not be sent to {remote} for the check: {}",
+            plain.trim_end_matches('.')
+        );
     }
     if let Some(plain) = super::push_refused::hook_words(said) {
         return plain;
@@ -492,6 +496,64 @@ impl Again {
     }
 }
 
+/// What became of the checks that had not ended when one failed ([`Engine::ci_stop_rest`]): the names of those that
+/// were stopped, the ids and names of those that were not, and how each ask to cancel ended that did not go through.
+#[derive(Default)]
+struct Rest {
+    stopped: Vec<String>,
+    goes_on: Vec<(i64, String)>,
+    refused: Vec<String>,
+}
+
+impl Rest {
+    /// The lines for the check's output; nothing when every check had ended.
+    fn words(&self, at: (&str, &str)) -> String {
+        if self.stopped.is_empty() && self.goes_on.is_empty() {
+            return String::new();
+        }
+        let mut said = String::from("A check failed, so Workroom did not wait for the rest");
+        if !self.stopped.is_empty() {
+            said.push_str(&format!(
+                " and stopped what still ran: {}",
+                self.stopped.join(", ")
+            ));
+        }
+        said.push_str(".\n");
+        if !self.goes_on.is_empty() {
+            let names: Vec<&str> = self.goes_on.iter().map(|(_, n)| n.as_str()).collect();
+            said.push_str(&format!(
+                "Workroom could not stop {}. What was not stopped may go on in the project's CI, and Workroom does \
+                 not read it.\n",
+                names.join(", ")
+            ));
+            // Why not, where the ask said so: the permission in plain words, else the ask's own last line, without
+            // the name of the command Workroom ran for it.
+            let why = self
+                .refused
+                .iter()
+                .find_map(|e| key_lacks(e, at))
+                .or_else(|| {
+                    let last = self
+                        .refused
+                        .first()?
+                        .lines()
+                        .rev()
+                        .find(|l| !l.trim().is_empty())?;
+                    let last = last.split_once("` ended with ").map_or(last, |(_, rest)| {
+                        rest.split_once(": ").map_or("", |(_, said)| said)
+                    });
+                    let last = last.trim();
+                    (!last.is_empty())
+                        .then(|| format!("The ask to stop it ended so: {}", clip(last, 300)))
+                });
+            if let Some(why) = why {
+                said.push_str(&format!("{why}\n"));
+            }
+        }
+        said
+    }
+}
+
 /// Which permission gh's key lacks, in a sentence, when `said` (what gh printed as GitHub refused to start or stop a
 /// run of `owner/repo`) shows a refusal for lack of it; None for any other refusal. GitHub also answers 403 past its
 /// rate limit and for a run it cannot run again ("this workflow run ..."): no permission helps there.
@@ -664,13 +726,26 @@ impl Engine {
     }
 
     /// Stop the workflow runs of the commit that still run, once one of its checks failed: the CI's minutes and
-    /// runners go to the next check. Says the names of the checks that were still running; a run that cannot be
-    /// stopped (the sign-in may not allow it) runs on, and its end is not read.
-    fn ci_stop_rest(&self, dir: &Path, (owner, repo): (&str, &str), runs: &[Run]) -> Vec<String> {
+    /// runners go to the next check. Says which of the checks that had not ended were stopped, and which were not:
+    /// one whose run GitHub did not let it cancel (the key may not allow it; what gh said is kept), and one of
+    /// another CI, which it has no way to stop. Those may go on, and their end is not read.
+    fn ci_stop_rest(&self, dir: &Path, (owner, repo): (&str, &str), runs: &[Run]) -> Rest {
+        let mut rest = Rest::default();
+        let mut taken: Vec<String> = Vec::new();
         for id in unfinished_runs(runs) {
-            let _ = self.ci_cancel(dir, (owner, repo), &id);
+            match self.ci_cancel(dir, (owner, repo), &id) {
+                Ok(_) => taken.push(id),
+                Err(e) => rest.refused.push(e),
+            }
         }
-        runs.iter().filter(|r| !r.2).map(|r| r.1.clone()).collect()
+        for run in runs.iter().filter(|r| !r.2) {
+            if workflow_run(run).is_some_and(|id| taken.iter().any(|t| t == id)) {
+                rest.stopped.push(run.1.clone());
+            } else {
+                rest.goes_on.push((run.0, run.1.clone()));
+            }
+        }
+        rest
     }
 
     /// One command of git or gh in the project folder, as the person, asking nothing: its output (up to `max`
@@ -987,6 +1062,8 @@ impl Engine {
         let (mut noted, mut in_line, mut reset) = (false, false, false);
         let mut runs_refused = 0;
         let mut ended_bare = false;
+        // The checks that still ran when one failed and could not be stopped: they may go on in the project's CI.
+        let mut goes_on: Vec<i64> = Vec::new();
         let runs = loop {
             if stopped_within(stop, most.map_or(wait, |m: Duration| wait.min(m))) {
                 said.push_str(&self.ci_stop_all(dir, (owner, repo), commit));
@@ -1088,7 +1165,7 @@ impl Engine {
                             } else {
                                 "Workroom could not stop the run there, so it may still begin; it is not read"
                             },
-                            lacks.map_or(String::new(), |l| format!(". {l}"))
+                            lacks.map_or(String::new(), |l| format!(". {}", l.trim_end_matches('.')))
                         ),
                         &said,
                     );
@@ -1159,13 +1236,9 @@ impl Engine {
                 decides = named.is_some() || unread || failed.iter().any(|r| !read.contains(&r.0));
             }
             if decides {
-                let stopped = self.ci_stop_rest(dir, (owner, repo), &runs);
-                if !stopped.is_empty() {
-                    said.push_str(&format!(
-                        "A check failed, so Workroom did not wait for the rest and stopped what still ran: {}.\n",
-                        stopped.join(", ")
-                    ));
-                }
+                let rest = self.ci_stop_rest(dir, (owner, repo), &runs);
+                said.push_str(&rest.words((owner, repo)));
+                goes_on = rest.goes_on.into_iter().map(|(id, _)| id).collect();
                 break runs;
             }
             // A job that waits on another has no run until that one ends, so every suite must be complete too.
@@ -1251,7 +1324,9 @@ impl Engine {
                 .map(|r| format!(
                     "{} {}",
                     r.1,
-                    if !r.2 {
+                    if !r.2 && goes_on.contains(&r.0) {
+                        "not waited for"
+                    } else if !r.2 {
                         "stopped"
                     } else if r.3.is_empty() {
                         "ended"
@@ -1867,6 +1942,79 @@ mod tests {
         ] {
             assert_eq!(key_lacks(said, at), None, "{said}");
         }
+    }
+
+    /// "Stopped" is said only of a check whose run took the cancel: one that GitHub refused, and one of another CI,
+    /// may go on, and the output says so, with the permission the key lacks or else GitHub's own last line.
+    #[test]
+    fn the_rest_is_called_stopped_only_where_it_was() {
+        let at = ("acme", "widget");
+        let all = Rest {
+            stopped: vec!["page".into(), "flow".into()],
+            ..Rest::default()
+        };
+        assert_eq!(
+            all.words(at),
+            "A check failed, so Workroom did not wait for the rest and stopped what still ran: page, flow.\n"
+        );
+        assert_eq!(Rest::default().words(at), "");
+        let other_ci = Rest {
+            goes_on: vec![(7, "deploy preview".into())],
+            ..Rest::default()
+        };
+        assert_eq!(
+            other_ci.words(at),
+            "A check failed, so Workroom did not wait for the rest.\nWorkroom could not stop deploy preview. What was \
+             not stopped may go on in the project's CI, and Workroom does not read it.\n"
+        );
+        let mixed = Rest {
+            stopped: vec!["flow".into()],
+            goes_on: vec![(8, "page".into())],
+            refused: vec![
+                "`gh api` ended with 1: gh: Resource not accessible by personal access token (HTTP 403)".into(),
+            ],
+        };
+        let words = mixed.words(at);
+        assert!(
+            words.starts_with("A check failed, so Workroom did not wait for the rest and stopped what still ran: flow.\nWorkroom could not stop page. What was not stopped may go on ")
+                && words.ends_with("set in the key's settings on GitHub.\n")
+                && words.matches("Actions: Read and write").count() == 1,
+            "{words}"
+        );
+        let late = Rest {
+            goes_on: vec![(8, "page".into())],
+            refused: vec!["`gh api` ended with 1: gh: Cannot cancel a workflow run that is completed. (HTTP 409)\n".into()],
+            ..Rest::default()
+        };
+        let silent = Rest {
+            goes_on: vec![(8, "page".into())],
+            refused: vec!["`gh api` ended with 1: ".into()],
+            ..Rest::default()
+        };
+        assert!(
+            silent.words(at).ends_with("Workroom does not read it.\n"),
+            "{}",
+            silent.words(at)
+        );
+        let words = late.words(at);
+        assert!(
+            words.ends_with("\nThe ask to stop it ended so: gh: Cannot cancel a workflow run that is completed. (HTTP 409)\n")
+                && !words.contains("Actions: Read and write"),
+            "{words}"
+        );
+    }
+
+    /// A reason ends without a full stop: where it is put in a sentence, that sentence's own follows it.
+    #[test]
+    fn a_refused_push_ends_without_a_full_stop_of_its_own() {
+        let denied = "remote: Permission to acme/widget.git denied to someone.\n\
+                      fatal: unable to access 'https://github.com/acme/widget/': The requested URL returned error: 403\n";
+        let words = push_refused_words(denied, "origin");
+        assert!(
+            words.starts_with("the work could not be sent to origin for the check: ")
+                && words.ends_with("then run the check again"),
+            "{words}"
+        );
     }
 
     #[test]
