@@ -27,6 +27,13 @@ on:
 permissions:
   contents: read
 
+env:
+  # A fetch that stands still for a minute is given up, and the checkout action, which tries a failed one three times, tries
+  # again. Without these git waits for good: one such fetch once used up the five minutes of "private names" and threw a
+  # change whose every test had passed out of the merge queue.
+  GIT_HTTP_LOW_SPEED_LIMIT: 1000
+  GIT_HTTP_LOW_SPEED_TIME: 60
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/workroom-check/') }}
