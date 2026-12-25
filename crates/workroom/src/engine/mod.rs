@@ -1091,7 +1091,8 @@ struct TurnEnd {
 /// - `offers` may acquire `offered`, a leaf like those below, which is let go before anything is written.
 /// - `verified` may acquire `record_checked` (both under `ledger::record::read_lock`).
 /// - `seeding`, `ready`, `firing`, `flowing`, `checking`, `own_words_trials`, `following`, and `to_follow` are independent operation gates.
-///   `quick_after` is a leaf lock.
+///   `quick_after` is a leaf lock. `quick_begins` may acquire `quick_after`, `hub` and the leaf locks, and nobody who
+///   holds one of those waits for it.
 /// - A copy of a ready-made build (`ahead.rs`) has locks of its own. Its `work` is taken before `ready` and `db`, as it is
 ///   decided whether the copy is made, so nobody who holds one of those waits for a piece of it. `ahead` may be taken under
 ///   `ready`, and acquires only a copy's `stands` and `source` and the lock of the runs' lines in `check_line`, which
@@ -1163,6 +1164,8 @@ pub struct Engine {
     check_stops: Mutex<HashMap<i64, check::Stop>>,
     /// Tasks whose quick check Workroom runs after a turn now (`quick_after.rs`). Never in `checking`: it is no check.
     quick_after: Mutex<HashMap<i64, quick_after::Runs>>,
+    /// Held while one of these is looked for and begun, so that one work never gets two.
+    quick_begins: Mutex<()>,
     /// The trials that are made of quick checks from a person's sentences: the task, and whether how it goes on hangs on
     /// it (`own_words.rs`).
     own_words_trials: Mutex<Vec<(i64, bool)>>,

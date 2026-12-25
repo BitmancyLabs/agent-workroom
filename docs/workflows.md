@@ -263,7 +263,7 @@ A step's keys:
 | `stall_after` | | the longest an item may stay in this step with nothing running: a whole number of minutes, hours or days, `45m`, `2h`, `3d`, from 1m to 30d. Goes with `on_stall`. See [A step's time limit](#a-steps-time-limit) |
 | `on_stall` | | the step an item goes to when it has stayed here longer than `stall_after`. Not the step itself, and not on a final step |
 | `show` | | a list of `diff`, `last_message`, `command_output`, `check`, `notes` and `since_last`, each at most once: what is added to what the step's agent is told. Nothing when not said. See [What a step shows its agent](#what-a-step-shows-its-agent) |
-| `beside` | | `[run_check]`: the project's check runs at the same time as the step's agent, which only reads. Nothing when not said. See [The check beside a reader](#the-check-beside-a-reader) |
+| `beside` | | `[run_check]` or `[run_quick_check]`: the project's check, or its quick check, runs at the same time as the step's agent, which only reads. Nothing when not said. See [The check beside a reader](#the-check-beside-a-reader) and [The quick check in a step](#the-quick-check-in-a-step) |
 | `stop_rest_on` | | a list of this step's outcomes, only with `beside`: whichever of the two says one of them first, the other is stopped. Nothing is stopped when not said. See [Stop the rest](#stop-the-rest) |
 | `independent_of` | | a list of steps of this workflow whose agent may not take a turn here, not the step itself. See [A step someone else must do](#a-step-someone-else-must-do) |
 | `max_items` | | how many items the workflow itself puts into this step at once: 1 to 100. No limit when not said. Not on a final step. See [How much is under way](#how-much-is-under-way) |
@@ -282,7 +282,7 @@ written in it, so it cannot disagree with what the step does. The page shows it 
 |---|---|
 | `nobody` | the step is final (`done` or `stopped`) |
 | `agent` | the first thing its `enter` list does is `start_agent`: the step's agent, or the item's own |
-| `workroom` | the first thing its `enter` list does is `run_command`, `run_check`, `move_to` or `create_items` |
+| `workroom` | the first thing its `enter` list does is `run_command`, `run_check`, `run_quick_check`, `move_to` or `create_items` |
 | `person` | the first thing its `enter` list does is `wait_for_person`, or `enter` does none of these: the item stays until someone moves it, writes to it or chooses an outcome |
 
 What sets actions off (`on`): `enter` (an item comes into the step), `turn_end` (its agent's turn ended), `comment`
@@ -299,6 +299,7 @@ The actions, each list carried out in the order written:
 | `move_to: STEP` | go on to a step |
 | `run_command: {run: [...], timeout: N}` | run a program. `run` is a list of words, the program first; never one line for a shell. `timeout` is in seconds, at most 3600, 600 when not said. With `run_again_after_restart: true` it runs again when a restart of Workroom cut it, and only then; see below |
 | `run_check` | wait for the project's own check of the item's work, and follow what it says: `ok`, `failed` or `not-run`. See [The project's check in a step](#the-projects-check-in-a-step) |
+| `run_quick_check` | wait for the project's quick check of the item's work, and follow what it says: `nothing-found`, `found` or `not-run`. It never stands for the project's check. See [The quick check in a step](#the-quick-check-in-a-step) |
 | `create_items: [{title, prompt, workflow}]` | make new items under this one, each on a workflow of the same organization |
 
 Rules of the format:
@@ -502,6 +503,71 @@ that settle it, and whichever of the two says one of them first ends the other:
   work back. A word that lets work through, such as `approve`, is better left out: the check would then not be waited for.
 - **Your own Stop still means stop.** An item whose turn you stopped waits for you, also when the check fails at that moment.
 
+<a id="the-quick-check-in-a-step"></a>**The quick check in a step.** A project can have a [quick check](quick-check.md) beside
+its check: one command that looks at what a task has changed. `run_quick_check` lets a workflow wait for that one, alone in a
+step (`enter: [run_quick_check]`) or beside an agent that only reads. Its words are its own:
+
+| Outcome | The quick check |
+|---|---|
+| `nothing-found` | found nothing in what it looked at |
+| `found` | found something |
+| `not-run` | could not run, was stopped, or is not known to have looked at everything; or the project has none |
+
+For a project whose full check waits for Finish: an agent builds, another reads while the quick check looks at the same work,
+and what neither objects to is ready for you.
+
+```yaml
+schema: 1
+id: build-read-ready
+name: Build, read, ready
+start: build
+steps:
+  - id: build
+    name: Building
+    category: active
+    max_visits: 3
+    on_cap: needs-me
+    on:
+      enter: [start_agent]
+      turn_end: [use_outcome]
+    outcomes:
+      done: read
+  - id: read
+    name: Reading
+    category: active
+    access: read
+    conversation: new
+    beside: [run_quick_check]
+    stop_rest_on: [found, changes]
+    on:
+      enter: [start_agent]
+      turn_end: [use_outcome]
+    outcomes:
+      approve: ready               # it found nothing, and the agent said approve
+      changes: build
+      found: build                 # the builder is told what it found
+      not-run: needs-me            # may be left out: the item then waits here
+  - id: needs-me
+    name: Needs me
+    category: waiting
+    on:
+      enter: [wait_for_person]
+    outcomes:
+      again: build
+      ready: ready
+  - id: ready
+    name: Ready to finish          # Finish runs the project's check
+    category: done
+```
+
+- **It is never the project's check.** That one runs when the project's settings say. Where they say At Finish, Finish
+  needs it whatever the quick check said, also where `nothing-found` leads to the last step. The next agent is told that it was the quick one.
+- **One work gets one run.** Where Workroom runs the quick check by itself after each turn, the step waits for that run, or
+  takes what it said if it has ended on this very work. Otherwise the step starts one, whatever is chosen under When it runs.
+- **In all else it is as `run_check`**: newer work is looked at anew, and a restart, a pause, Stop waiting, `stop_rest_on`, the
+  tries and the line of heavy commands work the same. Beside an agent `nothing-found` is no outcome, as `ok` is none there.
+- **A step has one of the two beside its agent.** To wait for both, give the other a step of its own.
+
 <a id="who-gets-your-message"></a>**Who gets your message.** An agent belongs to a step, not to the item it
 worked on last. A message you write to an item goes to **the agent of the step the item is in**: the step's
 `agent` when it names one, else the item's own agent, which is the one the item was made to run as (its
@@ -590,7 +656,7 @@ Workroom looks at the clock, never at what an agent says of itself: the time cou
 the step, or from the end of its last turn there when that is later. Past it, the workflow moves the item to
 `on_stall` as a move of its own (in the record first as `workflow.stalled`, with what the last turn came to, then
 `task.move`; counted against `on_stall`'s `max_visits`), runs that step's `enter` list, and the item says why. A
-turn or an action that is running is never cut, and a check the step waits for (`run_check`) counts as running while it
+turn or an action that is running is never cut, and a check the step waits for (`run_check`, `run_quick_check`) counts as running while it
 runs; an item from outside that waits to be let in, and the items of a
 paused project, are not moved. When the move cannot be made, the item waits for you with why, and that stay is not
 tried again. It suits a wait nobody answered, an agent's turn that failed and left the item where it was, or a
@@ -989,8 +1055,9 @@ goes for a workflow whose agent's file was removed, or whose prompt is gone.
 
 Six things are said and do not refuse the file: a workflow in which no `done` or `stopped` step can be reached, a
 step that nothing leads to and nobody may move an item into, an action written after `start_agent`,
-`wait_for_person`, `run_check` or `move_to` in the same list, which is never carried out, a step with `run_check` whose
-`outcomes` leave out `ok` or `failed` (beside an agent, `failed`), a project that uses a workflow with `run_check` and has no check, and a step that is not final, names an
+`wait_for_person`, `run_check`, `run_quick_check` or `move_to` in the same list, which is never carried out, a step with
+`run_check` whose `outcomes` leave out `ok` or `failed` (beside an agent, `failed`), or one with `run_quick_check` that leaves
+out `nothing-found` or `found` (beside an agent, `found`), a project that uses a workflow with one of the two and has no such check, and a step that is not final, names an
 `agent` or a `prompt` and has no `start_agent` in any list, so that an item that comes in waits there until you write
 to it. The page's Save asks before it writes a workflow with such a step.
 

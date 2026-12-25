@@ -2,7 +2,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { canChoose, couldNotStart, tryWords } from "../lib/attempts";
 import { hasAnswer, isMakers, moveOf } from "../lib/move";
-import { atRest, atRestWords, CHAT_IDLE, CHECK_WAIT, CHECK_WORDS, choiceWaits, choiceWords, finishBack, finishClosed, finishPlace, finishWaits, INTERRUPTED, STOPPED, isHeld, isResting, lineOf, QUICK_WORDS, restWhy, restWords, STATE_WORDS, turnCut, turnFailed, type TaskState, waitsForCheck, waitsForCommand, COMMAND_WAIT, finishCombined } from "../lib/words";
+import { atRest, atRestWords, CHAT_IDLE, CHECK_WORDS, checkWait, choiceWaits, choiceWords, finishBack, finishClosed, finishPlace, finishWaits, INTERRUPTED, STOPPED, isHeld, isResting, lineOf, QUICK_WORDS, restWhy, restWords, STATE_WORDS, turnCut, turnFailed, type TaskState, waitsForCheck, waitsForCommand, COMMAND_WAIT, finishCombined } from "../lib/words";
 
 export function StatePill({ task, id }: { task: any; id?: string }) {
   if (task.pending > 0) return <span id={id} className="pill bad">needs your answer</span>;
@@ -16,7 +16,7 @@ export function StatePill({ task, id }: { task: any; id?: string }) {
   if (finishClosed(task) && finishBack(task) && !turnFailed(task)) return <span id={id} className="pill warn" title={place!.why}>{place!.words}</span>;
   if (finishBack(task) && !turnFailed(task)) return <span id={id} className="pill warn" title={place!.words}>left the line</span>;
   if (isResting(task)) return <span id={id} className="pill info" title={restWhy(task)}>{restWords(task)}</span>;
-  if (waitsForCheck(task)) return <span id={id} className="pill info" title="Its workflow goes on by what the project's check says">{CHECK_WAIT}</span>;
+  if (waitsForCheck(task)) return <span id={id} className="pill info" title="Its workflow goes on by what this check says">{checkWait(task)}</span>;
   if (waitsForCommand(task)) return <span id={id} className="pill info" title="Its workflow's command waits for its place on this machine, and starts by itself">{COMMAND_WAIT}</span>;
   if (turnFailed(task)) return <span id={id} className="pill bad" title={task.last_turn.outcome ?? ""}>turn failed</span>;
   if (choiceWaits(task)) return <span id={id} className="pill warn" title={choiceWords(task)}>waits for your choice</span>;

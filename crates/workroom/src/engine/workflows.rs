@@ -17,7 +17,7 @@ use super::agents_page::SAVING_ORG_FILES;
 use super::orgs::{root, usable};
 use super::task_facts::step_of;
 use super::*;
-use crate::workflows::{self, Listed, Said, BUILTIN};
+use crate::workflows::{self, Listed, Said, BUILTIN, CHECK_NOT_RUN};
 
 fn said_json(said: &[Said]) -> Value {
     said.iter().map(Said::json).collect()
@@ -352,10 +352,36 @@ impl Engine {
             .collect())
     }
 
-    /// The steps of a workflow that wait for the project's check, for each project whose new tasks get it and that has
-    /// none: an item there waits for the person, who is told where they look at the workflow.
+    /// The steps of a workflow that wait for the project's check or its quick check, for each project whose new tasks
+    /// get it and that has none: an item there waits for the person, or goes where the step leads it without one. The
+    /// person is told where they look at the workflow.
     fn no_check_said(&self, org: &str, id: &str, w: &workflows::Workflow) -> Vec<Said> {
-        let steps: Vec<_> = w.steps.iter().filter(|s| s.runs_check()).collect();
+        let full = w.steps.iter().filter(|s| s.runs_check()).collect();
+        let quick = w.steps.iter().filter(|s| s.runs_quick_check()).collect();
+        let mut said = self.lacks_said((org, id), full, "check_command", |_| {
+            "so an item there waits for you here".to_string()
+        });
+        said.extend(self.lacks_said((org, id), quick, "quick_check", |s| {
+            let leads = s.outcomes.iter().find(|(word, _)| word == CHECK_NOT_RUN);
+            match leads {
+                Some((_, to)) => {
+                    format!("so its word there is {CHECK_NOT_RUN:?}, which leads to {to:?}")
+                }
+                None => "so an item there waits for you here".to_string(),
+            }
+        }));
+        said
+    }
+
+    /// What is said of `steps`, which wait for the check that a project keeps in `column`. `then`: what an item in the
+    /// step does in a project without one.
+    fn lacks_said(
+        &self,
+        (org, id): (&str, &str),
+        steps: Vec<&workflows::Step>,
+        column: &str,
+        then: impl Fn(&workflows::Step) -> String,
+    ) -> Vec<Said> {
         if steps.is_empty() {
             return Vec::new();
         }
@@ -365,7 +391,7 @@ impl Engine {
             .iter()
             .filter(|p| {
                 p["kind"] != chats::CHATS
-                    && p["check_command"].as_str().unwrap_or("").is_empty()
+                    && p[column].as_str().unwrap_or("").is_empty()
                     && self.org_of_project(p) == org
                     && self.default_workflow(p, org) == id
             })
@@ -391,8 +417,10 @@ impl Engine {
                 line: 0,
                 step: s.id.clone(),
                 text: format!(
-                    "this step waits for the project's check, and {who} {} none, so an item there waits for you here: set one in the project's settings",
-                    if one { "has" } else { "have" }
+                    "this step waits for the {}, and {who} {} none, {}: set one in the project's settings",
+                    if column == "quick_check" { "project's quick check" } else { "project's check" },
+                    if one { "has" } else { "have" },
+                    then(s)
                 ),
             })
             .collect()

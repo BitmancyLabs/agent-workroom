@@ -13,7 +13,7 @@ import { Picker } from "@/components/workbench/picker";
 import { cn } from "@/lib/utils";
 import { Said } from "@/components/app/said";
 import { act, api, takenOut } from "../lib/api";
-import { checkWaits, commandWaits, isClosed, type CommandWaits } from "../lib/words";
+import { checkWaits, commandWaits, isClosed, quickWaits, type CommandWaits } from "../lib/words";
 import { awaited, CATEGORY_DOT, commandAwaited, workflowPlace } from "../lib/workflows";
 
 type FlowStep = { id: string; name: string; category: string; manual: boolean; final: boolean; agent?: string | null; starts?: boolean };
@@ -21,18 +21,23 @@ type FlowStep = { id: string; name: string; category: string; manual: boolean; f
 const RUNNING_WORDS: Record<string, string> = {
   start_agent: "its agent is working", run_command: "it runs a command", actions: "it carries out the step's actions",
   run_check: "it waits for the project's check, and goes on by what that says",
+  run_quick_check: "it waits for the project's quick check, and goes on by what that says",
 };
 
-// What the workflow does on an item now. The project's check can run beside the step's agent: the item goes on once both have ended.
+// Which of the project's two checks the step waits for, alone or beside its agent.
+const isQuick = (flow: any) => [flow.running?.action, flow.running?.beside?.check].includes("run_quick_check");
+
+// What the workflow does on an item now. A check can run beside the step's agent: the item goes on once both have ended.
 // `room`: the check has not begun, it waits until the machine has room.
 function runningWords(flow: any, room: boolean): string {
   const { action, beside, said } = flow.running ?? {};
-  const inLine = "the project's check waits for room on this machine";
+  const check = isQuick(flow) ? "the project's quick check" : "the project's check";
+  const inLine = `${check} waits for room on this machine`;
   if (action === "start_agent" && beside) {
     if (room) return `its agent is working, and ${inLine}`;
-    return flow.can_stop_check ? "its agent is working, and the project's check runs at the same time" : "its agent is working; the item goes on once it and the project's check have ended";
+    return flow.can_stop_check ? `its agent is working, and ${check} runs at the same time` : `its agent is working; the item goes on once it and ${check} have ended`;
   }
-  if (action === "run_check" && said) return `its agent has reported ${said.word}, and ${room ? inLine : "it waits for the project's check"}`;
+  if (awaited(flow) && said) return `its agent has reported ${said.word}, and ${room ? inLine : `it waits for ${check}`}`;
   return RUNNING_WORDS[action] ?? "the workflow is acting";
 }
 
@@ -124,11 +129,12 @@ export function FlowBar({ id, task, flow, finish }: { id: number; task: any; flo
   const release = () => run(() => api("POST", `/api/tasks/${id}/release`), "Let in: its first step runs.");
 
   let status: { tone: "live" | "warn" | "bad" | "quiet"; text: string } | null = null;
+  const quick = isQuick(flow), room = quick ? quickWaits(task) : checkWaits(task);
   // The agent goes on while the check beside it waits, but not while the project's setup does, which comes before its turn.
-  const goesOn = !!flow.running?.said || (!!flow.running?.beside && checkWaits(task));
+  const goesOn = !!flow.running?.said || (!!flow.running?.beside && room);
   if (command) status = { tone: "quiet", text: `In this step ${placeWords(commandWaits(task))}, and starts by itself.` };
   else if (flow.busy && commandWaits(task) && !goesOn) status = { tone: "quiet", text: "In this step a command waits for room on this machine." };
-  else if (flow.busy) status = { tone: "live", text: `In this step ${runningWords(flow, checkWaits(task))}.` };
+  else if (flow.busy) status = { tone: "live", text: `In this step ${runningWords(flow, room)}.` };
   else if (flow.held) status = { tone: "warn", text: flow.why || "It came from outside and waits for you to let it in." };
   else if (flow.needs_person) status = { tone: "bad", text: flow.why || "The workflow could not go on by itself." };
   else if (asked) status = { tone: "warn", text: flow.why || "The step waits for you: choose an outcome or move it." };
@@ -187,8 +193,8 @@ export function FlowBar({ id, task, flow, finish }: { id: number; task: any; flo
           )}
           {flow.can_stop_check && (
             <Button id="t-flow-stop-check" size="sm" variant="outline" className="wb-press h-8 rounded-full" disabled={busyHere}
-              title="Ends the project's check alone: an agent at work goes on, and the item then waits for you" onClick={() => void stopCheck()}>
-              <CircleStop />Stop the check
+              title={`Ends the project's ${quick ? "quick check" : "check"} alone: an agent at work goes on, and the item then waits for you`} onClick={() => void stopCheck()}>
+              <CircleStop />Stop the {quick ? "quick check" : "check"}
             </Button>
           )}
           {!flow.held && idle && moveTo.length > 0 && (

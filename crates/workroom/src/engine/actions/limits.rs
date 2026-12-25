@@ -129,8 +129,13 @@ fn check_wrong(step: &str, check: &Value) -> String {
     } else {
         format!(" The end of what it wrote: {}", quoted_end(output))
     };
+    let said = if check["result"] == QUICK_FOUND {
+        "quick check found something"
+    } else {
+        "check failed"
+    };
     format!(
-        "The last time, the project's check failed in the step “{step}”: {}.{wrote}",
+        "The last time, the project's {said} in the step “{step}”: {}.{wrote}",
         check["why"].as_str().unwrap_or("it did not pass")
     )
 }
@@ -206,7 +211,10 @@ impl Engine {
             return Some(command_wrong(&step, &command));
         }
         let check = self.flow_kept(at.task_id, "check");
-        if word == COMMAND_FAILED && check["step"] == from.as_str() && check["result"] == word {
+        if matches!(word.as_str(), COMMAND_FAILED | QUICK_FOUND)
+            && check["step"] == from.as_str()
+            && check["result"] == word
+        {
             return Some(check_wrong(&step, &check));
         }
         let note = self.flow_kept(at.task_id, &format!("note:{from}"));

@@ -449,6 +449,21 @@ def open_gate(h, run="*", where="checks"):
     (at_gate(h, run, where) / "go").write_text("")
 
 
+def open_gates_until(h, done, what):
+    """Let every command go on that comes to GATE, until `done`. For a run that takes the place of one that was ended at
+    its gate (newer work, a restart): the ended one leaves its file in the same folder, and one opening could go to that."""
+    def look():
+        if done():
+            return True
+        for gate in (pathlib.Path(h.home) / "checks").glob("*/work/at-gate"):
+            try:
+                (gate.parent / "go").write_text("")
+            except OSError:
+                pass  # the folder of the ended run was taken away meanwhile
+        return False
+    until(look, what)
+
+
 def answer_all(h, tid, decision="allow"):
     """Answer every request of a task until it is at rest; return the view."""
     end = time.time() + 60

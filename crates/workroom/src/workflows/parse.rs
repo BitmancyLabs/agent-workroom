@@ -125,7 +125,8 @@ impl Reader {
                     "start_agent" => Some(Action::StartAgent),
                     "use_outcome" => Some(Action::UseOutcome),
                     "wait_for_person" => Some(Action::WaitForPerson),
-                    "run_check" => Some(Action::RunCheck),
+                    RUN_CHECK => Some(Action::RunCheck),
+                    RUN_QUICK_CHECK => Some(Action::RunQuickCheck),
                     w if VALUE_ACTIONS.contains(&w) => {
                         self.no(item.line, format!("{w} needs a value ({w}: ...)"));
                         None
@@ -995,7 +996,7 @@ fn check_stop_rest_on(w: &Workflow, wrong: &mut Vec<Said>) {
         if s.beside.is_empty() {
             wrong.push(of_step(
                 s,
-                "stop_rest_on needs beside: [run_check]: nothing else runs in this step that could be stopped",
+                "stop_rest_on needs beside: [run_check] or [run_quick_check]: nothing else runs in this step that could be stopped",
             ));
         }
         for word in &s.stop_rest_on {
@@ -1016,34 +1017,57 @@ fn check_beside(w: &Workflow, wrong: &mut Vec<Said>) {
         let used =
             s.on.iter()
                 .any(|(t, acts)| t == "turn_end" && acts.contains(&Action::UseOutcome));
+        let beside = s.beside[0].as_str();
+        let (the, words) = (check_name(beside), check_words(beside));
+        let [fine, wrong_word, not_run] = words;
+        let in_a_list = [
+            (RUN_CHECK, Action::RunCheck),
+            (RUN_QUICK_CHECK, Action::RunQuickCheck),
+        ]
+        .into_iter()
+        .find(|(_, action)| s.acts(action))
+        .map(|(name, _)| name);
+        let finds_nothing_wrong = if beside == RUN_CHECK {
+            "passes"
+        } else {
+            "finds nothing"
+        };
         for (lacks, why) in [
             (
                 s.access != ACCESS_READ,
-                "beside needs a step whose agent only reads the work (access: read): one that changes it would change what is being checked",
+                "beside needs a step whose agent only reads the work (access: read): one that changes it would change what is being checked".to_string(),
             ),
             (
                 !s.acts(&Action::StartAgent) || !used,
-                "beside needs a step that starts its agent (start_agent) and follows the word it reports (turn_end: [use_outcome])",
+                "beside needs a step that starts its agent (start_agent) and follows the word it reports (turn_end: [use_outcome])".to_string(),
             ),
             (
-                s.acts(&Action::RunCheck),
-                "the step has run_check in a list and beside its agent: keep one of the two",
+                s.beside.len() > 1,
+                "beside names both checks: keep run_check or run_quick_check, and give the other one a step of its own".to_string(),
+            ),
+            (
+                in_a_list.is_some_and(|name| name == beside),
+                format!("the step has {beside} in a list and beside its agent: keep one of the two"),
+            ),
+            (
+                in_a_list.is_some_and(|name| name != beside),
+                format!("the step has {} in a list and {beside} beside its agent: give one of the two a step of its own", in_a_list.unwrap_or_default()),
             ),
             (
                 s.on.iter().any(|(t, acts)| {
                     t == "turn_end" && acts.iter().any(|a| matches!(a, Action::RunCommand { .. }))
                 }),
-                "the project's check runs beside the agent here, so a run_command under turn_end would speak in the agent's place: give the command a step of its own",
+                format!("the {the} runs beside the agent here, so a run_command under turn_end would speak in the agent's place: give the command a step of its own"),
             ),
             (
-                s.outcomes.iter().any(|(word, _)| word == COMMAND_OK),
-                "the project's check runs beside the agent here, and where it passes the agent's own word is followed: leave out the outcome ok",
+                s.outcomes.iter().any(|(word, _)| word == fine),
+                format!("the {the} runs beside the agent here, and where it {finds_nothing_wrong} the agent's own word is followed: leave out the outcome {fine}"),
             ),
             (
                 !s.outcomes
                     .iter()
-                    .any(|(word, _)| !CHECK_WORDS.contains(&word.as_str())),
-                "the project's check runs beside the agent here, and the step has no outcome the agent can report (failed and not-run are the check's own)",
+                    .any(|(word, _)| !words.contains(&word.as_str())),
+                format!("the {the} runs beside the agent here, and the step has no outcome the agent can report ({wrong_word} and {not_run} are the check's own)"),
             ),
         ] {
             if lacks {

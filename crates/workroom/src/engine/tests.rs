@@ -1383,7 +1383,7 @@ fn a_check_that_ends_before_its_item_waits_for_it_is_followed_all_the_same() {
     let (_lead, task) = lead_and_its_task(&eng, one);
     let at_once = |why: &str| {
         let begun = std::time::Instant::now();
-        assert!(!eng.check_is_followed(task), "{why}");
+        assert!(!eng.check_is_followed(task, false), "{why}");
         assert!(begun.elapsed().as_secs() < 2, "said without a wait: {why}");
     };
     super::lock(&eng.flowing).insert(task);
@@ -1417,8 +1417,12 @@ fn a_check_that_ends_before_its_item_waits_for_it_is_followed_all_the_same() {
             .unwrap();
             super::lock(&eng.flowing).remove(&task);
         });
-        assert!(eng.check_is_followed(task), "it gets there");
+        assert!(eng.check_is_followed(task, false), "it gets there");
     });
+    assert!(
+        !eng.check_is_followed(task, true),
+        "its step waits for the full check, not for the quick one"
+    );
 }
 
 #[test]

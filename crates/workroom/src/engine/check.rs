@@ -671,7 +671,17 @@ impl Engine {
                 params![run.row],
             )
         });
-        if let Ok(Some(row)) = row {
+        // Where a step of its workflow waits for it, or has followed it already, the workflow decides what follows; and
+        // one that a person ended says nothing.
+        let row = row.ok().flatten().filter(|row| row["why"] != STOPPED);
+        let followed = row.is_some()
+            && (self.check_is_followed(task_id, true) || self.quick_was_followed(task_id, run.row));
+        if followed && row.as_ref().is_some_and(|r| r["state"] == "found") {
+            let text = "Not sent to the agent: the item's workflow waited for it, and decides what follows.";
+            let held = json!({"text": text, "quick_held": "step", "send": true});
+            self.emit(task_id, 0, "note", held);
+        }
+        if let Some(row) = row.filter(|_| !followed) {
             let text = |k: &str| row[k].as_str().unwrap_or("");
             let person = self.person_for("workroom", "", task_id);
             people::by(&person, || {
@@ -687,6 +697,9 @@ impl Engine {
         self.quick_after_over(task_id, run);
         // The lists and the task's page read how it stands now.
         self.line_changed();
+        if self.step_waits_for(task_id, true) {
+            self.check_has_ended(task_id);
+        }
     }
 
     /// Start a check in its own thread. A check asked for while one runs in the task runs when that one ends, as
@@ -724,8 +737,10 @@ impl Engine {
             }
             checking.insert(task_id, None);
         }
-        // It looks at all of the work, so what a quick check says of it is not waited for.
-        self.drop_quick_after(task_id);
+        // It looks at all of the work, so what a quick check says of it is not waited for, but by a step that asks for it.
+        if self.quick_for_a_step(task_id).is_none() {
+            self.drop_quick_after(task_id);
+        }
         let me = self.clone();
         let started = std::thread::Builder::new()
             .name(format!("check-{task_id}"))
@@ -779,7 +794,8 @@ impl Engine {
     /// Whether an item's workflow waits for the check of it that has just ended. The check of a turn's work runs beside
     /// what the workflow does after that turn, and a quick one ends before the item is in the step that waits for it: so
     /// while the workflow acts on the item, or is about to as its turn has just ended, this gives it a moment to get there.
-    pub(super) fn check_is_followed(&self, task_id: i64) -> bool {
+    /// `quick`: the same of the project's quick check.
+    pub(super) fn check_is_followed(&self, task_id: i64, quick: bool) -> bool {
         if !self
             .row("tasks", task_id)
             .is_ok_and(|t| Self::on_own_workflow(&t))
@@ -795,7 +811,7 @@ impl Engine {
             let acts = turn_ended
                 || lock(&self.flowing).contains(&task_id)
                 || self.waits_for_command(task_id);
-            if self.waits_for_check(task_id) || self.check_is_beside(task_id) {
+            if self.step_waits_for(task_id, quick) {
                 return true;
             }
             if !acts || std::time::Instant::now() >= until {
@@ -946,7 +962,7 @@ impl Engine {
         crate::test_hooks::wait(test_hook!("WORKROOM_TEST_CHECK_END_HOLD"));
         // Its workflow waits for it: what follows is the workflow's, and the page offers nothing beside it. Asked before
         // the end is written: whoever reads that end may move the item on at once, and it waits no more.
-        let followed = end.state == NOT_NEEDED || self.check_is_followed(task_id);
+        let followed = end.state == NOT_NEEDED || self.check_is_followed(task_id, false);
         let output = tail(&redact(&end.output), MAX_CHECK_OUTPUT);
         let _ = self.db(|c| {
             db::exec(

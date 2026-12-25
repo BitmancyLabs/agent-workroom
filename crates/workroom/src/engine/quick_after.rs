@@ -67,7 +67,9 @@ impl Engine {
         head: &str,
     ) -> Option<i64> {
         let task_id = task["id"].as_i64().unwrap_or(0);
-        let command = quick_check::command_of(&project)?.to_string();
+        quick_check::command_of(&project)?;
+        // A step of the task's workflow may begin one of this same work at this moment (`actions/quick_step.rs`).
+        let _one_at_a_time = lock(&self.quick_begins);
         let full = self.last_check(task_id);
         let checked =
             full["head"] == head && full["state"] != "error" && full["state"] != check::NOT_NEEDED;
@@ -79,21 +81,32 @@ impl Engine {
         {
             return None;
         }
+        self.begin_quick((task, project), head).ok()
+    }
+
+    /// Have the quick check look at the task's work, which is at `head`, in the place of one that looks at older work.
+    /// The caller holds `quick_begins`. Its row in `quick_checks`.
+    pub(super) fn begin_quick(
+        self: &Arc<Self>,
+        (task, project): (Value, Value),
+        head: &str,
+    ) -> R<i64> {
+        let task_id = task["id"].as_i64().unwrap_or(0);
+        let command = quick_check::command_of(&project)
+            .unwrap_or_default()
+            .to_string();
         self.drop_quick_after(task_id);
-        let n = self.join_run(task_id, &command, true).ok()?;
-        let row = self
-            .db(|c| {
-                db::insert(
-                    c,
-                    "INSERT INTO quick_checks (task_id, head, command, run, state, started_ts) VALUES (?1, ?2, ?3, ?4, 'running', ?5)",
-                    params![task_id, head, command, n, now()],
-                )
-            })
-            .ok();
-        let Some(row) = row else {
+        let n = self.join_run(task_id, &command, true)?;
+        let row = self.db(|c| {
+            db::insert(
+                c,
+                "INSERT INTO quick_checks (task_id, head, command, run, state, started_ts) VALUES (?1, ?2, ?3, ?4, 'running', ?5)",
+                params![task_id, head, command, n, now()],
+            )
+        });
+        let row = row.inspect_err(|_| {
             self.check_line.drop_run(task_id, n);
-            return None;
-        };
+        })?;
         lock(&self.quick_after).insert(task_id, Runs { n, row });
         // The one before it of these, just ended above, is no run of the agent's, and gone in a moment.
         if self.check_line.stands_behind(task_id, n) {
@@ -112,11 +125,49 @@ impl Engine {
                 me.make_quick_after((task, project), n, row);
                 me.quick_after_ended(task_id, Runs { n, row });
             });
-        if made.is_err() {
+        if let Err(e) = made {
             self.drop_quick_after(task_id);
-            return None;
+            return Err(no(500, format!("it could not be started: {e}")));
         }
-        Some(row)
+        Ok(row)
+    }
+
+    /// The number in the task's line of the quick check that a step of its workflow waits for, alone or beside the
+    /// step's agent, while it runs: no end of a turn ends that one.
+    pub(super) fn quick_for_a_step(&self, task_id: i64) -> Option<i64> {
+        let run = lock(&self.quick_after).get(&task_id).copied()?;
+        self.step_waits_for(task_id, true).then_some(run.n)
+    }
+
+    /// Whether a step of the task's workflow has followed what the quick check of this row said (what the workflow keeps
+    /// of the last check it followed, `actions/project_check.rs`).
+    pub(super) fn quick_was_followed(&self, task_id: i64, row: i64) -> bool {
+        self.db(|c| {
+            db::one(
+                c,
+                "SELECT 1 AS n FROM workflow_kept WHERE task_id = ?1 AND kind = 'check' AND json_extract(data, '$.quick') = ?2",
+                params![task_id, row],
+            )
+        })
+        .is_ok_and(|r| r.is_some())
+    }
+
+    /// A person ends the quick check of a step that waits for it: it says nothing of the work then. What follows its end
+    /// follows it all the same.
+    pub(super) fn stop_quick_by_person(&self, task_id: i64) {
+        let Some(run) = lock(&self.quick_after).get(&task_id).copied() else {
+            return;
+        };
+        let end = CheckEnd {
+            state: "error",
+            exit_code: None,
+            output: String::new(),
+            why: check::STOPPED.into(),
+        };
+        self.quick_after_kept(run.row, &end, "", 0);
+        if self.check_line.drop_run(task_id, run.n) {
+            self.quick_after_not_made(task_id, run.n, "");
+        }
     }
 
     /// Whether Workroom runs a quick check of the task's work now, after a turn.
@@ -163,14 +214,19 @@ impl Engine {
     /// The quick check that Workroom runs of a task's work now is not needed any more: newer work came, or all of the
     /// work is checked. No other run of the task is touched.
     pub(super) fn drop_quick_after(&self, task_id: i64) {
+        self.drop_quick_because(task_id, "");
+    }
+
+    /// The same, with why where it is another reason than newer work or a check of all of it.
+    pub(super) fn drop_quick_because(&self, task_id: i64, why: &str) {
         let Some(run) = lock(&self.quick_after).remove(&task_id) else {
             return;
         };
         let _ = self.db(|c| {
             db::exec(
                 c,
-                "UPDATE quick_checks SET state = 'dropped', ended_ts = ?1 WHERE id = ?2 AND state = 'running'",
-                params![now(), run.row],
+                "UPDATE quick_checks SET state = 'dropped', ended_ts = ?1, why = ?3 WHERE id = ?2 AND state = 'running'",
+                params![now(), run.row, why],
             )
         });
         if self.check_line.drop_run(task_id, run.n) {
@@ -180,11 +236,23 @@ impl Engine {
 
     /// Say that a run of these came to no end of its own.
     pub(super) fn quick_after_not_made(&self, task_id: i64, n: i64, command: &str) {
+        let why = self.db(|c| {
+            db::one(
+                c,
+                "SELECT why FROM quick_checks WHERE task_id = ?1 AND run = ?2 ORDER BY id DESC LIMIT 1",
+                params![task_id, n],
+            )
+        });
+        let why = why.ok().flatten().unwrap_or_default();
+        let why = why["why"]
+            .as_str()
+            .filter(|w| !w.is_empty())
+            .unwrap_or("there is newer work, or the full check looks at it");
         self.emit(
             task_id,
             0,
             "note",
-            json!({"text": "The quick check of this work was ended: there is newer work, or the full check looks at it.",
+            json!({"text": format!("The quick check of this work was ended: {why}."),
                 "check_quick": "dropped", "run": n, "command": command, "after_turn": true}),
         );
     }

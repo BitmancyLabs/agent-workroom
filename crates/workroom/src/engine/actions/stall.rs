@@ -61,8 +61,13 @@ impl Engine {
         {
             return None;
         }
-        // Waiting for the project's check, which runs: something does run. It has a time limit of its own.
-        if flow.waits_for_check() && lock(&self.checking).contains_key(&task_id) {
+        // Waiting for one of the project's checks, which runs: something does run. It has a time limit of its own.
+        let runs = if task_facts::is_quick(&flow.0["running"]) {
+            self.quick_after_runs(task_id)
+        } else {
+            lock(&self.checking).contains_key(&task_id)
+        };
+        if flow.waits_for_check() && runs {
             return None;
         }
         // Its command waits for a place on this machine: that is no time the item took.

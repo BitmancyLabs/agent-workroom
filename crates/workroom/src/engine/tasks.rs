@@ -536,7 +536,7 @@ impl Engine {
             live.stop_asked.store(true, Ordering::SeqCst);
         }
         *lock(&live.steerable) = None;
-        self.stop_runs(task_id);
+        self.stop_turns_runs(task_id);
         // The program is ended through its own handle. Its input is not touched here: a write to a program that
         // does not read may be holding the input's lock, and ending the program is what frees that write.
         let handle = lock(&live.turn)

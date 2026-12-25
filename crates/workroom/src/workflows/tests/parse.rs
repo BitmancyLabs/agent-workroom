@@ -130,6 +130,79 @@ fn the_check_runs_beside_an_agent_that_only_reads_and_whose_word_is_followed() {
 }
 
 #[test]
+fn a_step_waits_for_the_quick_check_by_its_own_name_and_its_own_words() {
+    let step = |lines: &str, enter: &str, outcomes: &str| {
+        let text = PLAIN.replace(
+            "    category: active\n",
+            &format!("    category: active\n{lines}    on:\n      enter: [{enter}]\n      turn_end: [use_outcome]\n    outcomes:\n{outcomes}"),
+        );
+        parse("plain", &text).map_err(|said| super::super::first(&said))
+    };
+    let alone = |outcomes: &str| step("", "run_quick_check", outcomes).unwrap();
+    let fine = alone("      nothing-found: done\n      found: todo\n");
+    assert!(fine.warnings.is_empty(), "{:?}", fine.warnings);
+    let doing = fine.workflow.step("doing").unwrap();
+    // It is the quick check's step and never the full one's.
+    assert!(doing.runs_quick_check() && !doing.runs_check());
+    assert_eq!(doing.next_move(), "workroom");
+    assert_eq!(
+        fine.workflow.json()["steps"][1]["on"]["enter"],
+        json!(["run_quick_check"])
+    );
+    // The full check's words say nothing here.
+    let silent = alone("      ok: done\n      failed: todo\n").warnings;
+    assert!(
+        silent
+            .iter()
+            .any(|w| w.text.contains("nothing-found") && w.text.contains("found lead")),
+        "{silent:?}"
+    );
+
+    let beside = "    access: read\n    beside: [run_quick_check]\n";
+    let stops = format!("{beside}    stop_rest_on: [found, changes]\n");
+    let ways = "      approve: done\n      changes: todo\n      found: todo\n";
+    let fine = step(&stops, "start_agent", ways).unwrap();
+    assert!(fine.warnings.is_empty(), "{:?}", fine.warnings);
+    let doing = fine.workflow.step("doing").unwrap();
+    assert!(doing.runs_quick_check() && !doing.runs_check());
+    for (lines, enter, outcomes, said) in [
+        (
+            beside,
+            "start_agent",
+            "      approve: done\n      nothing-found: done\n",
+            "leave out the outcome nothing-found",
+        ),
+        (
+            beside,
+            "start_agent",
+            "      found: todo\n",
+            "no outcome the agent can report",
+        ),
+        (
+            beside,
+            "start_agent, run_quick_check",
+            ways,
+            "keep one of the two",
+        ),
+        (
+            beside,
+            "start_agent, run_check",
+            ways,
+            "give one of the two a step of its own",
+        ),
+        (
+            "    access: read\n    beside: [run_check, run_quick_check]\n",
+            "start_agent",
+            ways,
+            "beside names both checks",
+        ),
+    ] {
+        let why = step(lines, enter, outcomes).unwrap_err();
+        assert!(why.contains(said), "{why}");
+    }
+}
+
+#[test]
 fn only_outcomes_of_a_step_where_two_things_run_at_once_may_stop_the_rest() {
     let with = |lines: &str| {
         let text = PLAIN.replace(
@@ -1008,7 +1081,7 @@ fn a_refusal_is_said_word_for_word_on_its_line_and_for_its_step() {
         // What goes on beside the step's agent.
         (
             doing("    beside: [start_agent, run_check, run_check]\n"),
-            "line 9, step doing: beside needs a step whose agent only reads the work (access: read): one that changes it would change what is being checked | line 9, step doing: beside needs a step that starts its agent (start_agent) and follows the word it reports (turn_end: [use_outcome]) | line 9, step doing: the project's check runs beside the agent here, and the step has no outcome the agent can report (failed and not-run are the check's own) | line 12, step doing: beside \"start_agent\" is not one of run_check | line 12, step doing: beside has \"run_check\" twice",
+            "line 9, step doing: beside needs a step whose agent only reads the work (access: read): one that changes it would change what is being checked | line 9, step doing: beside needs a step that starts its agent (start_agent) and follows the word it reports (turn_end: [use_outcome]) | line 9, step doing: the project's check runs beside the agent here, and the step has no outcome the agent can report (failed and not-run are the check's own) | line 12, step doing: beside \"start_agent\" is not one of run_check, run_quick_check | line 12, step doing: beside has \"run_check\" twice",
         ),
         // The steps whose agent may not take a turn here.
         (
@@ -1144,7 +1217,7 @@ fn what_is_wrong_on_one_line_is_said_in_the_order_it_is_looked_at() {
             ("a", "\"more\" is not a key a step has (id, name, about, category, agent, prompt, access, conversation, show, beside, stop_rest_on, independent_of, max_items, max_visits, on_cap, stall_after, on_stall, ask_again, manual, on, outcomes)"),
             ("a", "the outcome word \"No\" must be a lower-case letter, then lower-case letters, digits and dashes"),
             ("a", "\"push\" is not a trigger (enter, turn_end, comment, children_done, unblocked)"),
-            ("a", "\"merge\" is not an action (start_agent, use_outcome, wait_for_person, run_check, move_to, run_command, create_items)"),
+            ("a", "\"merge\" is not an action (start_agent, use_outcome, wait_for_person, run_check, run_quick_check, move_to, run_command, create_items)"),
             ("a", "manual must be true or false"),
             ("a", "ask_again must be a whole number from 0 to 3"),
             ("a", "stall_after \"soon\" must be a whole number of minutes, hours or days, such as 45m, 2h or 3d, from 1m to 30d"),

@@ -405,7 +405,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    A project with both can have its quick check after each turn and its check at Finish (`check_when` is `finish`,
    `engine/quick_after.rs`). The program then runs the quick check itself, in the same line and sandbox, and keeps how it
    ended in a table of its own (`quick_checks`): whatever asks whether the check passed reads `checks`, and finds nothing
-   there. When the quick check is taken away, or goes with the task that made it, the check stays at Finish and nothing
+   there. A step of a workflow can wait for that run (`run_quick_check`, `engine/actions/quick_step.rs`), or start one where
+   there is none for the work: its answer is read from `quick_checks` alone, so wherever the step leads, Finish still asks
+   for the check. When the quick check is taken away, or goes with the task that made it, the check stays at Finish and nothing
    runs after a turn.
    A person who writes no command can ask for one from their own sentences (`engine/own_words.rs`). The agent of an
    ordinary task writes it into the project's files. So that it has no reason to run a command, the program first puts

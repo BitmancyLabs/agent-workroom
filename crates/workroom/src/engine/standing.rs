@@ -364,8 +364,13 @@ impl Engine {
             Value::Null => Value::Null,
             q => json!({"state": q["state"], "current": q["current"], "words": q["words"]}),
         };
+        // Which of the project's two checks its step waits for, null for neither.
+        let step_waits = match standing {
+            "working" => actions::Flow::of(&task).check_waited_for(),
+            _ => Value::Null,
+        };
         json!({
-            "quick_check": quick,
+            "quick_check": quick, "step_waits": step_waits,
             "id": task["id"], "title": task["title"], "project": project["name"], "project_id": task["project_id"],
             "state": task["state"], "standing": standing, "needs_you": next["who"] == "you", "move": next,
             "runs_as": task["runs_as"], "runs_as_name": task["runs_as_name"], "agent": actions::own_agent_of(&task)["agent_name"],

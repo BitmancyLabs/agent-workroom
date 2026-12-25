@@ -165,7 +165,10 @@ impl Chain {
                 None => None,
                 Some(a) => Some((
                     text(&a["head"])?,
-                    one_of(&[BY_AGENT, BY_COMMAND, BY_CHECK], &a["looked"])?,
+                    one_of(
+                        &[BY_AGENT, BY_COMMAND, BY_CHECK, BY_QUICK_CHECK],
+                        &a["looked"],
+                    )?,
                 )),
             },
             stale: text(&v["stale"]),

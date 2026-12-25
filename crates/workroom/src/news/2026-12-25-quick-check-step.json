@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-25",
+  "time": "09:26",
+  "kind": "new",
+  "title": "A workflow step can wait for the quick check",
+  "body": "Open a workflow and pick a step whose agent only reads: a second switch runs the project's quick check at the same time. If it finds something, the item goes back instead of on. It does not stand for the project's check, which runs when the project's settings say.",
+  "open": "workflows",
+  "moved": []
+}

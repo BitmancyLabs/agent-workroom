@@ -5,11 +5,22 @@
 //! runs at this moment) is asked of the part that knows it.
 
 use super::*;
-use crate::workflows::BUILTIN;
+use crate::workflows::{BUILTIN, CHECK_ACTIONS, RUN_QUICK_CHECK};
 
 /// The step of a stored workflow version by its id.
 pub(super) fn step_of<'a>(parsed: &'a Value, id: &str) -> Option<&'a Value> {
     parsed["steps"].as_array()?.iter().find(|s| s["id"] == id)
+}
+
+/// Is this action of an item's workflow, as its row keeps it, a wait for one of the project's two checks?
+pub(super) fn is_check(action: &Value) -> bool {
+    action.as_str().is_some_and(|a| CHECK_ACTIONS.contains(&a))
+}
+
+/// Is what an item's row keeps of such a wait one for the quick check? The wait of a step says so by its action, that
+/// beside an agent (`actions/beside.rs`) by its `check`; one that says nothing is of an older Workroom, and for the check.
+pub(super) fn is_quick(waits: &Value) -> bool {
+    waits["action"] == RUN_QUICK_CHECK || waits["check"] == RUN_QUICK_CHECK
 }
 
 /// "2 ahead of it", as every line says it, and the page too.
@@ -211,12 +222,30 @@ impl Engine {
         .is_ok_and(|r| r.is_some())
     }
 
-    /// Whether an item waits in a step of its workflow for the project's check (`run_check`, `actions/project_check.rs`).
+    /// Whether an item waits in a step of its workflow for the project's check (`run_check`, `actions/project_check.rs`)
+    /// or its quick check (`run_quick_check`, `actions/quick_step.rs`).
     pub(super) fn waits_for_check(&self, task_id: i64) -> bool {
         self.row("tasks", task_id).is_ok_and(|t| {
             let flow = t["flow"].as_str().unwrap_or("");
             let flow: Value = serde_json::from_str(flow).unwrap_or_default();
-            flow["running"]["action"] == "run_check" && !TaskState::is_closed(&t)
+            is_check(&flow["running"]["action"]) && !TaskState::is_closed(&t)
+        })
+    }
+
+    /// Whether a step of an item's workflow waits for this one of the project's two checks, alone or beside its agent.
+    pub(super) fn step_waits_for(&self, task_id: i64, quick: bool) -> bool {
+        self.row("tasks", task_id).is_ok_and(|t| {
+            let flow = t["flow"].as_str().unwrap_or("");
+            let flow: Value = serde_json::from_str(flow).unwrap_or_default();
+            let runs = &flow["running"];
+            let waits = if runs["beside"].is_object() {
+                &runs["beside"]
+            } else if is_check(&runs["action"]) {
+                runs
+            } else {
+                return false;
+            };
+            is_quick(waits) == quick && !TaskState::is_closed(&t)
         })
     }
 

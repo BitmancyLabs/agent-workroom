@@ -25,7 +25,7 @@ const ACCESS_ID: Record<Access, string> = { write: "wf-writes", read: "wf-reads"
 
 function actionWords(a: unknown, nameOf: (id: string) => string): string {
   if (typeof a === "string") {
-    return ({ start_agent: "start the step's agent", use_outcome: "follow the outcome that was reported", wait_for_person: "wait for you", run_check: "wait for the project's check, and follow what it says" } as Record<string, string>)[a] ?? a;
+    return ({ start_agent: "start the step's agent", use_outcome: "follow the outcome that was reported", wait_for_person: "wait for you", run_check: "wait for the project's check, and follow what it says", run_quick_check: "wait for the project's quick check, and follow what it says" } as Record<string, string>)[a] ?? a;
   }
   if (a && typeof a === "object") {
     const o = a as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -91,6 +91,7 @@ export function StepPanel({ org, workflow, step, steps, start, agents, readOnly,
   const idle = idleSteps([step]).length > 0;
   // What its agent may do, and the check beside it, are asked where an agent is started.
   const works = !final(step) && startsAgent(step), access = accessOf(step.access), reads = access === "read", beside = !!step.beside?.length;
+  const quick = !!step.beside?.includes("run_quick_check"), full = beside && !quick;
   const anew = step.conversation === "new", settles = step.stop_rest_on ?? [];
   const settle = (word: string) => {
     const next = settles.includes(word) ? settles.filter((w) => w !== word) : [...settles, word];
@@ -200,11 +201,16 @@ export function StepPanel({ org, workflow, step, steps, start, agents, readOnly,
             <div className="grid gap-1">
               <div className="flex items-center justify-between gap-3">
                 <Label htmlFor="wf-beside" className="text-sm">Run the project's check at the same time</Label>
-                <Switch id="wf-beside" checked={beside} disabled={readOnly} onCheckedChange={(c: boolean) => onKey("beside", c ? ["run_check"] : undefined)} />
+                <Switch id="wf-beside" checked={full} disabled={readOnly} onCheckedChange={(c: boolean) => onKey("beside", c ? ["run_check"] : undefined)} />
               </div>
-              <p className="text-xs text-muted-foreground">{beside
-                ? `The item goes on once both have ended${settles.length ? ", or at a word picked below" : ""}. If the check failed, it goes where the outcome “failed” leads; if it passed, where the agent's outcome leads.`
-                : "Off: only its agent works here."}</p>
+              <div className="flex items-center justify-between gap-3">
+                <Label htmlFor="wf-beside-quick" className="text-sm">Run the project's quick check at the same time</Label>
+                <Switch id="wf-beside-quick" checked={quick} disabled={readOnly} onCheckedChange={(c: boolean) => onKey("beside", c ? ["run_quick_check"] : undefined)} />
+              </div>
+              <p className="text-xs text-muted-foreground">{!beside ? "Off: only its agent works here."
+                : `The item goes on once both have ended${settles.length ? ", or at a word picked below" : ""}. ${quick
+                  ? "If the quick check found something, it goes where the outcome “found” leads; if it found nothing, where the agent's outcome leads. It does not stand for the project's check, which runs when the project's settings say."
+                  : "If the check failed, it goes where the outcome “failed” leads; if it passed, where the agent's outcome leads."}`}</p>
             </div>
           )}
           {beside && outcomes.length > 0 && (
@@ -220,7 +226,7 @@ export function StepPanel({ org, workflow, step, steps, start, agents, readOnly,
               </div>
               <p className="text-xs text-muted-foreground">{settles.length
                 ? "As soon as the check or the agent says one of these, the item goes on. The other one is stopped, and what it would have said is not known."
-                : "None picked: both always run to their end. Pick a word that decides alone, such as “failed”, to save the rest of the time and its cost."}</p>
+                : `None picked: both always run to their end. Pick a word that decides alone, such as “${quick ? "found" : "failed"}”, to save the rest of the time and its cost.`}</p>
             </div>
           )}
         </section>

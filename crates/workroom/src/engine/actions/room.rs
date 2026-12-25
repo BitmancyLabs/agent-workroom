@@ -851,7 +851,7 @@ impl Engine {
         chain.over = over;
         // The outcome that moves it is about one commit: what was changed while it waited was never looked at.
         chain.about = wait["about"][0].as_str().map(|head| {
-            let looked = [BY_COMMAND, BY_CHECK]
+            let looked = [BY_COMMAND, BY_CHECK, BY_QUICK_CHECK]
                 .into_iter()
                 .find(|l| wait["about"][1] == *l);
             (head.to_string(), looked.unwrap_or(BY_AGENT))

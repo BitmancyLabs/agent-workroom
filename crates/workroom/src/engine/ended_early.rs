@@ -7,7 +7,7 @@
 //!
 //! Area: Turns.
 
-use super::actions::{check_says_it, ENDED_EARLY};
+use super::actions::ENDED_EARLY;
 use super::*;
 
 /// Was this turn, a row of `turns`, ended because its step had no need of it?
@@ -25,8 +25,8 @@ impl Engine {
             // A start that is under way comes to its end first: then there is a turn to end, or one that waits in line.
             drop(self.starting.of(task_id));
             if let Some(claim) = self.flow_claim_wait(task_id) {
-                if let Some(word) = self.settled_by_check(task_id) {
-                    self.end_early(task_id, word);
+                if let Some(said) = self.settled_by_check(task_id) {
+                    self.end_early(task_id, &said);
                 }
                 self.flow_done(claim);
             }
@@ -36,9 +36,9 @@ impl Engine {
 
     /// End the turn of the step's agent, or take it out of the line it waits in. The caller holds the item, so what
     /// follows the turn's end comes after this. A turn that is somewhere else (it waits for its account's limit, or for
-    /// Workroom to restart) is left, and the item then goes on once it has ended, as with no such word.
-    fn end_early(&self, task_id: i64, word: &str) {
-        let said = check_says_it(word);
+    /// Workroom to restart) is left, and the item then goes on once it has ended, as with no such word. `said`: which
+    /// check, and how it ended.
+    fn end_early(&self, task_id: i64, said: &str) {
         let running = {
             let _no_start = self.starting.of(task_id);
             let Ok(running) = self.running_session(task_id) else {
@@ -59,10 +59,10 @@ impl Engine {
         }
         self.end_turn(
             (task_id, sid, &live),
-            Some(format!("{ENDED_EARLY}the project's check {said}")),
+            Some(format!("{ENDED_EARLY}the {said}")),
             (
-                &format!("The project's check {said}, so the agent's turn was ended: this step does not wait for it then."),
-                &format!("The project's check {said}, so the agent is not started: this step does not wait for it then."),
+                &format!("The {said}, so the agent's turn was ended: this step does not wait for it then."),
+                &format!("The {said}, so the agent is not started: this step does not wait for it then."),
             ),
         );
     }
@@ -71,7 +71,8 @@ impl Engine {
         if self.in_line_for_a_message(task_id) || !self.leave_line(task_id) {
             return;
         }
-        let text = format!("The project's check {said}, so the agent's turn, which waited in line, is not started.");
+        let text =
+            format!("The {said}, so the agent's turn, which waited in line, is not started.");
         self.emit(
             task_id,
             0,
