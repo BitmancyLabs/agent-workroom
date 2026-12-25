@@ -203,6 +203,7 @@ mod starting;
 mod starts_after;
 mod stopping;
 mod suggestions;
+mod taking_back;
 mod task_agent;
 mod task_facts;
 use access::Access;
@@ -1138,6 +1139,8 @@ pub struct Engine {
     /// The agents as the settings file says now, the file as it was when they were read, and why the file as it is
     /// now could not be used, when it could not (the agents before it stay).
     agents: Mutex<(Seen, Arc<crate::settings::Agents>, Option<String>)>,
+    /// Held while what a changed settings file no longer allows is taken back ([`Engine::agents`]).
+    taking_back: taking_back::TakingBack,
     /// Tasks whose workflow is acting now (`actions/`): one chain of actions at a time for each.
     flowing: Mutex<HashSet<i64>>,
     /// How often a task was put into `flowing` or taken out of it, counted while `flowing` is held: a read that

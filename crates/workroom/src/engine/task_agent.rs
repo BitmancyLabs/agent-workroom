@@ -51,13 +51,21 @@ impl Engine {
     /// settings), and any call may be the first to see a change. So it takes no lock but the agents', the database's
     /// and the record's, which nobody holds while calling it. What else a change sets off goes to a thread of its own
     /// (`settle_soon`), never here.
+    ///
+    /// What a change takes back (`tools_changed_by_hand`, `projects_moved`) is gone before anyone has the changed
+    /// agents: whoever asks meanwhile waits for the one that does it ([`taking_back`]), who needs no other locks than
+    /// those named here.
     pub(crate) fn agents(&self) -> Arc<crate::settings::Agents> {
         let file: Vec<PathBuf> = crate::settings::file_path().into_iter().collect();
         let seen = Seen::of(&file);
         {
             let now = lock(&self.agents);
             if now.0 == seen {
-                return now.1.clone();
+                let agents = now.1.clone();
+                // The agents' lock first: the one that takes back asks for the agents too.
+                drop(now);
+                self.taking_back.wait();
+                return agents;
             }
         }
         // Read before the agents are locked: the database has a lock of its own. When it cannot be read, the file is
@@ -71,10 +79,18 @@ impl Engine {
                      keep the settings from before for now: {}",
                     e.text
                 );
-                return lock(&self.agents).1.clone();
+                let agents = lock(&self.agents).1.clone();
+                self.taking_back.wait();
+                return agents;
             }
         };
-        let mut now = lock(&self.agents);
+        let (mut now, taking) = loop {
+            self.taking_back.wait();
+            let now = lock(&self.agents);
+            if let Some(taking) = self.taking_back.begin() {
+                break (now, taking);
+            }
+        };
         if now.0 == seen {
             return now.1.clone();
         }
@@ -130,6 +146,7 @@ impl Engine {
             self.tools_changed_by_hand(&changed_tools);
             self.projects_moved(&moved);
         });
+        drop(taking);
         if read_anew {
             self.settle_soon();
         }
