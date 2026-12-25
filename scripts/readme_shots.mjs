@@ -178,6 +178,6 @@ try {
     }
   }
   if (b.errors.length) throw new Error(`the page said: ${b.errors.join(" | ")}`);
-} catch (e) { console.error(e, w?.out().slice(-1500)); process.exitCode = 1; }
+} catch (e) { console.error("%s\n%s", e?.stack ?? e, w?.out().slice(-1500) ?? ""); process.exitCode = 1; }
 await b?.close(); await w?.stop(); modelServer.close();
 process.exit();
