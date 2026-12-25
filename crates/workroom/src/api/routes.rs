@@ -299,7 +299,7 @@ fn answer(
             };
             engine.task_status(id_of(id)?, wait)
         }
-        ("GET", ["api", "tasks", id, "diff"]) => engine.diff(id_of(id)?),
+        ("GET", ["api", "tasks", id, "diff"]) => engine.diff_to_finish(id_of(id)?),
         // How many of its files clash with the newest version now, before an update (`engine::clash_count`).
         ("GET", ["api", "tasks", id, "clashes"]) => engine.clash_count(id_of(id)?),
         // One changed file as it was and as it is, for the Changes view's previews.

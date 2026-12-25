@@ -410,7 +410,8 @@ typo) leaves agents with the settings from before, and the panel says why.
 4. **Read the diff** in the Changes tab. You can send a follow-up. If you gave the project a check command (in its
    settings, under Check after each turn), such as `make test`, the task also shows whether it passed on that commit: the
    program runs it after each turn on the commit's files alone, in a sandbox with no network (or, when its settings say
-   so, only when you ask with Run the check). Workroom has no review of its own: a second agent that
+   so, only when you ask with Run the check, or once, when you finish the task, with a
+   [quick check](docs/quick-check.md) after each turn). Workroom has no review of its own: a second agent that
    reviews the work is a step of a workflow you write
    ([an example](docs/examples/workflows/build-and-review.yaml)).
 5. **Merge it or discard it.** The merge is a local `git merge` into the branch that is checked out in your project

@@ -1271,7 +1271,7 @@ fn a_check_that_could_not_run_at_all_wakes_the_coordinator() {
     let (lead, task) = lead_and_its_task(&eng, one);
     // A check that could not run (state `error`) is news for the coordinator, as a failed one left to it is.
     eng.after_failed_check(
-        task,
+        (task, check_fix::Which::Full),
         ("workroom", "abc"),
         ("error", "the sandbox would not build"),
         "make test",
@@ -1284,6 +1284,96 @@ fn a_check_that_could_not_run_at_all_wakes_the_coordinator() {
         text.contains(&format!("Task {task} \u{201c}build\u{201d}: its check could not run: the sandbox would not build")),
         "the news says which task and why: {text}"
     );
+}
+
+/// An item on a workflow of the person's own that is over: Workroom starts no turn on it for a check that fails then,
+/// but where the project's check waits for Finish; and there not on one that was ended as stopped, unless the person
+/// finished it.
+#[test]
+fn what_a_check_finds_in_an_item_whose_workflow_is_over_goes_to_its_agent_only_at_finish() {
+    let dir = testdir::TestDir::new("wr", "check-after-own-flow");
+    let (eng, one, _two) = engine_with_two_projects(&dir);
+    let (_lead, task) = lead_and_its_task(&eng, one);
+    let parsed = json!({"steps": [{"id": "doing"}, {"id": "done", "final": true, "category": "done"},
+        {"id": "given-up", "final": true, "category": "stopped"}]});
+    let run = |sql: &str, with: &[&dyn rusqlite::ToSql]| {
+        eng.db(|c| db::exec(c, sql, with)).unwrap();
+    };
+    run(
+        "INSERT INTO workflow_versions (sha, workflow, text, parsed, created_ts) VALUES ('w1', 'own', '', ?1, 1)",
+        &[&parsed.to_string()],
+    );
+    let old = Some("the item's workflow says what comes next");
+    for (when, step, finished, held) in [
+        ("turn", "doing", false, old),
+        ("turn", "done", false, old),
+        ("turn", "given-up", true, old),
+        ("asked", "done", false, old),
+        (
+            "finish",
+            "doing",
+            false,
+            Some("the item's workflow is not over, and says what comes next"),
+        ),
+        ("finish", "done", false, None),
+        (
+            "finish",
+            "given-up",
+            false,
+            Some("the item's workflow ended it as stopped"),
+        ),
+        ("finish", "given-up", true, None),
+    ] {
+        run(
+            &project_folder::set("check_command = 'x', check_when = ?1", 2),
+            &[&when, &one],
+        );
+        run(
+            "UPDATE tasks SET workflow = 'own', workflow_sha = 'w1', step = ?1 WHERE id = ?2",
+            &[&step, &task],
+        );
+        run("DELETE FROM finish_line", &[]);
+        if finished {
+            run(
+                "INSERT INTO finish_line (task_id, project_id, pos, since, run, state, seen, choices, checked, rounds) \
+                 VALUES (?1, ?2, 1, 1, 1, 'left', 'abc', '', 0, 0)",
+                &[&task, &one],
+            );
+        }
+        run("DELETE FROM events", &[]);
+        // Its work copy is not there, so what is not held by its workflow is by the next thing asked (`moved`).
+        eng.after_failed_check(
+            (task, check_fix::Which::Full),
+            ("workroom", "abc"),
+            ("failed", "it ended with 1"),
+            "x",
+            "",
+        );
+        let said = eng
+            .db(|c| {
+                db::one(
+                    c,
+                    "SELECT json_extract(data, '$.check_held') AS held, json_extract(data, '$.text') AS text, \
+                     json_extract(data, '$.send') AS send FROM events WHERE kind = 'note' AND task_id = ?1",
+                    params![task],
+                )
+            })
+            .unwrap()
+            .unwrap_or_default();
+        let case = format!("{when} {step} {finished}: {said}");
+        match held {
+            Some(why) => {
+                assert_eq!(said["held"], "workflow", "{case}");
+                assert_eq!(
+                    said["text"],
+                    format!("Not sent to the agent: {why}."),
+                    "{case}"
+                );
+                assert_eq!(said["send"], 1, "{case}");
+            }
+            None => assert_eq!(said["held"], "moved", "{case}"),
+        }
+    }
 }
 
 #[test]

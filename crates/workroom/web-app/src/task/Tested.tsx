@@ -1,7 +1,7 @@
 // "How it was tested", in Review & finish: the command a step of the task's workflow ran, and the project's check.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { plainWhy } from "../lib/plain";
-import { seconds, short } from "../lib/words";
+import { capital, seconds, short } from "../lib/words";
 import { CheckPill } from "./pills";
 
 /** `head` is the commit the person reads here: a test of any other one is said to be of that other one. */
@@ -15,6 +15,8 @@ export function HowTested({ v, head }: { v: any; head?: string }) {
       <div id="rv-tested" className="small">
         {ran && <WorkflowCommand ran={ran} step={stepName(v.workflow, ran.step)} head={head} />}
         {v.check ? <ProjectCheck c={v.check} head={head} /> : command ? <NotCheckedYet command={command} /> : ran ? null : <NothingTests />}
+        {/* Not a test of the whole, and said as what it is: the server sends it where no check has looked at the work. */}
+        {v.quick_check ? <div id="rv-quick" className="dim">{`${capital(v.quick_check.words)}.`}</div> : null}
       </div>
     </>
   );

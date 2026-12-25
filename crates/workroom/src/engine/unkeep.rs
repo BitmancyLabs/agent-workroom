@@ -86,6 +86,11 @@ impl Engine {
                 c,
                 "UPDATE checks SET head = ?1 WHERE task_id = ?2 AND head = ?3",
                 params![now_at, task_id, kept.work],
+            )?;
+            db::exec(
+                c,
+                "UPDATE quick_checks SET head = ?1 WHERE task_id = ?2 AND head = ?3",
+                params![now_at, task_id, kept.work],
             )
         })?;
         self.happened(

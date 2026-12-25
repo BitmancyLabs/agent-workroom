@@ -498,7 +498,7 @@ impl Engine {
         });
         // One after another: no two of these locks are held at once.
         let follows = lock(&self.following).contains_key(&task_id);
-        let checked = lock(&self.checking).contains_key(&task_id);
+        let checked = lock(&self.checking).contains_key(&task_id) || self.quick_after_runs(task_id);
         let acts = lock(&self.flowing).contains(&task_id);
         matches!(self.running_session(task_id), Ok(None))
             && matches!(waits, Ok(None))

@@ -139,6 +139,12 @@ CREATE TABLE IF NOT EXISTS checks (id INTEGER PRIMARY KEY, task_id INTEGER NOT N
   by TEXT NOT NULL DEFAULT 'workroom', state TEXT NOT NULL, exit_code INTEGER, output TEXT NOT NULL DEFAULT '', why TEXT NOT NULL DEFAULT '',
   started_ts INTEGER NOT NULL, ended_ts INTEGER NOT NULL DEFAULT 0, duration_ms INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS checks_task ON checks (task_id, id);
+-- the quick checks Workroom ran by itself after a turn (`engine/quick_after.rs`): never among `checks`, which say whether
+-- the project's check passed. `run` is its number in the task's line of runs
+CREATE TABLE IF NOT EXISTS quick_checks (id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, head TEXT NOT NULL, command TEXT NOT NULL,
+  run INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL, exit_code INTEGER, output TEXT NOT NULL DEFAULT '', why TEXT NOT NULL DEFAULT '',
+  started_ts INTEGER NOT NULL, ended_ts INTEGER NOT NULL DEFAULT 0, duration_ms INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS quick_checks_task ON quick_checks (task_id, id);
 CREATE TABLE IF NOT EXISTS queued (id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, text TEXT NOT NULL,
   extra TEXT NOT NULL DEFAULT '', now INTEGER NOT NULL DEFAULT 0, created_ts INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS queued_task ON queued (task_id, id);
@@ -531,7 +537,7 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         // a command the check runs first (an install, a build): when it fails the work was not checked
         ("projects", "check_prepare"),
         // when the check runs by itself: empty or `turn`, after each turn that moved the task's commit; `asked`, only
-        // when the person asks for it
+        // when the person asks for it; `finish`, when the work is finished, with the quick check after each turn
         ("projects", "check_when"),
         // how many times in a row Workroom sends a failed check back to the agent by itself: empty is 2, 0 never
         // (`engine/check_fix.rs`)

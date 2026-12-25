@@ -22,7 +22,7 @@ import { mayBeCut } from "../lib/restart";
 import { restEnds, spentWords, timeSpent, useNow } from "../lib/time";
 import { moveOf } from "../lib/move";
 import { CLOSE_TITLE, closeTask } from "./done";
-import { agentName, checkWaits, choiceWaits, choiceWords, CLOSE_WORDS, combiner, combinesOf, commandWaits, isClosed, CUT_FINISH, cutWords, failWords, finishClash, finishLabel, finishLeft, finishPlace, finishTitle, finishWaits, finishWords, isResting, lineOf, restWhy, short, seconds, stageOf, turnCut, turnFailed } from "../lib/words";
+import { agentName, capital, checkWaits, choiceWaits, choiceWords, CLOSE_WORDS, combiner, combinesOf, commandWaits, isClosed, CUT_FINISH, cutWords, failWords, finishClash, finishLabel, finishLeft, finishPlace, finishTitle, finishWaits, finishWords, isResting, lineOf, restWhy, short, seconds, stageOf, turnCut, turnFailed } from "../lib/words";
 import { CheckPill } from "./pills";
 import { TaskStatePill, useFinish } from "./finish";
 import { cost } from "../lib/figures";
@@ -535,6 +535,8 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
         {restart ? <div id="t-restart" className="dim small">{restart}</div> : null}
         <div id="t-check" className="dim small">{!check ? null : <>
           <CheckPill c={check} finished={task.state === "merged"} waits={checkWaits({ command_waits: heavy })} title={`${check.command} on ${short(check.head).slice(0, 7)}`} />{check.state === "running" ? "" : ` · ${seconds(check.duration_ms)}`}{check.why ? `: ${plainWhy(check.why).head}` : ""}</>}</div>
+        {/* Which of the project's two checks the work has had, in words and with no pill: it is not the check. */}
+        {!chat && v.quick_check ? <div id="t-quick" className="dim small">{capital(v.quick_check.words)}</div> : null}
         {chat ? null : <FlowBar id={id} task={task} flow={v.workflow} finish={toFinish && show.merge ? { words: words.merge, run: () => void actions.merge() } : undefined} />}
         <SessionPane hidden={false} v={v} st={st} events={events} blocks={blocks} early={early && { blocks: earlyBlocks, more: early.earlier }} place={asked} doing={doing} projectName={projectName}
           view={withPendingQueue(chatView(st, v, textBack, agentMenu(v.chat ? here?.st ?? st : st, v)), stillPending(pending, events, v.queued ?? []), events)} bridge={bridge}

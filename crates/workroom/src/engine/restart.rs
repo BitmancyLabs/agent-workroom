@@ -411,6 +411,7 @@ impl Engine {
             })
             .collect();
         let checking: Vec<i64> = lock(&self.checking).keys().copied().collect();
+        let quick: Vec<i64> = lock(&self.quick_after).keys().copied().collect();
         let commands: Vec<i64> = lock(&self.commands).keys().copied().collect();
         let flowing: Vec<i64> = lock(&self.flowing).iter().copied().collect();
         let following: Vec<i64> = lock(&self.following).keys().copied().collect();
@@ -424,7 +425,11 @@ impl Engine {
                 ..AtWork::of("turn", true)
             });
         }
-        for (ids, what) in [(checking, "check"), (commands, "workflow")] {
+        for (ids, what) in [
+            (checking, "check"),
+            (quick, "quick"),
+            (commands, "workflow"),
+        ] {
             for id in ids {
                 // A check or a workflow's command of the task, beside a turn of it or alone. It is waited for, unless
                 // it only stands in line for its place, which it does not get before the restart, or is a check that

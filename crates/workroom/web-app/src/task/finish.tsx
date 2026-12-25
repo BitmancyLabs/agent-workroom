@@ -20,6 +20,10 @@ const commandsAfter = (diff: any, folder: string) =>
   (diff?.after_finish ? ` Then Workroom runs this project's command for after Finish in ${folder}, outside the sandbox: ${diff.after_finish}` : "")
   + (diff?.after_group ? `${diff.after_finish ? ". And once" : " Then, once"} for all that is finished together, it runs there: ${diff.after_group}` : "");
 
+// In a project whose check waits for Finish: it runs first, and nothing goes in before it has passed.
+const checkFirst = (diff: any) =>
+  (diff?.check_first ? " First the project's full check runs on exactly this work, and the task waits in line for it. Once it has passed, the work goes in by itself; if it fails, nothing goes in." : "");
+
 /** The projects a task's work goes into: how many files change in each, and where they go there. */
 export const changesByProject = (diff: any, base: string): { name: string; count: number; where: string }[] =>
   [{ name: diff?.project ?? "", base, d: diff }, ...partsOf(diff).map((p) => ({ name: p.project, base: p.into, d: p }))]
@@ -34,6 +38,7 @@ function finishSeveralAsk(diff: any, base: string): { title: string; body: strin
     title: all.length > 1 ? `Add this task's work to ${all.length} projects?` : `Add this task's work to ${all[0]?.name ?? diff.project}?`,
     body: `The task's work as you read it goes into ${all.map((x) => `${x.name} (${x.where}, ${plural(x.count, "file")})`).join(", ") || diff.project}. `
       + "Workroom tries all of it first: where one of them has newer work that doesn't fit, nothing goes in anywhere."
+      + checkFirst(diff)
       + (left ? ` ${plural(left, "file")} in the work copies ${left === 1 ? "is" : "are"} not committed and not part of this: send a follow-up first, or they stay behind.` : "")
       + (commands.length ? ` Then Workroom runs the commands for after Finish of ${commands.join(" and ")}, outside the sandbox.` : ""),
     yes: all.length > 1 ? "Add to all of them" : "Add the work",
@@ -51,7 +56,7 @@ export function finishAsk(diff: any, base: string): { title: string; body: strin
     return {
       title: "Keep this task's work?",
       body: `The agent's work as you read it goes into your folder: ${plural(files, "file")} changed. Files you changed meanwhile stay as you left them.`
-        + commandsAfter(diff, "your folder"),
+        + checkFirst(diff) + commandsAfter(diff, "your folder"),
       yes: "Keep the work",
     };
   }
@@ -63,6 +68,7 @@ export function finishAsk(diff: any, base: string): { title: string; body: strin
       // Edited in the work copy by hand since the agent's last turn: not in any commit, so not in the finish.
       + (diff?.uncommitted ? ` ${plural(diff.uncommitted, "file")} in its work copy ${diff.uncommitted === 1 ? "is" : "are"} not committed and ${diff.uncommitted === 1 ? "is" : "are"} not part of this: `
         + "send a follow-up first (the end of the agent's turn commits them), or they stay behind in the work copy." : "")
+      + checkFirst(diff)
       // The project's own command after Finish runs once the work is in: named here, before anything happens.
       + commandsAfter(diff, "the project folder"),
     yes: `Add to ${base}`,
@@ -118,7 +124,10 @@ export function useFinish(): [ReactNode, (id: number, base: string, head?: strin
       throw e;
     }), null);
     // Others are ahead, or its check still runs: it has its place, and nothing went in yet.
-    const said = (done: any) => toast(done.closed ? CLOSED : done.in_line ? `${finishPlace(done)?.words ?? "In line to finish"}. It goes in by itself.`
+    // Or it was sent back at once (its check could not be started), or its agent combines it first: neither goes in by itself.
+    const place = (done: any) => finishPlace(done)?.state ?? "";
+    const said = (done: any) => place(done) === "left" ? toast(`${finishPlace(done)?.words}.`, true)
+      : toast(done.closed ? CLOSED : done.in_line ? `${finishPlace(done)?.words ?? "In line to finish"}.${place(done) === "combines" ? "" : " It goes in by itself."}`
       : done.changed === false ? "Finished. There was nothing new to add." : ok);
     if (merged) said(merged);
     // The base has newer work on the same files: the agent combines the two in the task, when the person says so.
@@ -126,7 +135,7 @@ export function useFinish(): [ReactNode, (id: number, base: string, head?: strin
       if (await confirm({ name: "task-combine", ...combineAsk(asked.combine), no: "Not now" })) await letAgentCombine(id, asked.combine.by);
       return false;
     }
-    if (merged || !asked.versions) return !!merged;
+    if (merged || !asked.versions) return !!merged && place(merged) !== "left";
     const picks = await choose(asked.versions);
     if (picks === "agent" || picks === "look") await letAgentCombine(id, null, picks === "look");
     if (!picks || typeof picks === "string") return false;
@@ -134,7 +143,7 @@ export function useFinish(): [ReactNode, (id: number, base: string, head?: strin
     if (asked.versions.under_way) { await keepChoice(id, picks); return false; }
     const chosen = await act(() => merge(picks), null);
     if (chosen) said(chosen);
-    return !!chosen;
+    return !!chosen && place(chosen) !== "left";
   }, [confirm, choose]);
   return [<>{dialog}{chooser}</>, finish];
 }

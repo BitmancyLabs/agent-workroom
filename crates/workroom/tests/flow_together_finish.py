@@ -164,6 +164,17 @@ def together_finish(base, others):
     h.prompt(t, "writenow ../more/login/src/later.txt later"); h.wait(t, checked); s, said = h.finish(t)
     check(s == 200 and state(t) == "merged" and file("login", "src/later.txt") == "later", "written to again, it works there anew and is finished", json.dumps(said)[:300])
 
+    # The other project's check waits for Finish: none runs after the turn, and the work goes in once it has passed.
+    needs = "test -f made/ready.txt && echo login looks && grep -q good src/b.txt"
+    h.ok("POST", f"/api/projects/{login}/check-command", {"command": needs, "quick": "echo looked", "carry": ["made"], "when": "finish"})
+    t = h.new_task(app, "writenow ../more/login/src/late.txt late", title="Checked last", mode="accept-edits", also=[login], start=True)
+    v = h.wait(t, idle); s, said = h.finish(t)
+    check(v["check"] is None and h.ok("GET", f"/api/tasks/{t}/diff")["check_first"] and s == 200 and said.get("in_line") and file("login", "src/b.txt") != "",
+          "where the other project's check waits for Finish, nothing goes in before it has run", json.dumps([v["check"], said])[:400])
+    v = h.wait(t, lambda v: v["task"]["state"] == "merged")
+    check(v["check"]["state"] == "passed" and "login looks" in v["check"]["output"] and file("login", "src/late.txt") == "late", "it runs then, and the work goes in by itself", json.dumps(v["check"])[:300])
+    h.ok("POST", f"/api/projects/{login}/check-command", {"command": needs, "quick": "", "carry": ["made"], "when": "turn"})
+
     # Clashing in line, its agent combines the two, and a person sees that first.
     t = h.new_task(app, "onclash ../more/login/src/b.txt good all three\nwritenow ../more/login/src/b.txt good line", title="In line", mode="accept-edits", also=[login], start=True)
     h.wait(t, checked); h.ok("POST", f"/api/projects/{login}/pause", {"paused": True}); h.finish(t); by_hand("login", "src/b.txt", "good meanwhile")

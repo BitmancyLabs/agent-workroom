@@ -117,6 +117,29 @@ impl Engine {
         Ok(all)
     }
 
+    /// Whether the check of the task's work runs `when` (`check::CHECK_WHEN`), by what its project says. Of a task that
+    /// changes several, whether one of those it changed says so: what is to be checked before it goes in anywhere is
+    /// checked, and a check that somebody wants to be asked for does not start by itself.
+    pub(super) fn check_is(&self, task: &Value, project: &Value, when: &str) -> bool {
+        let task_id = task["id"].as_i64().unwrap_or(0);
+        if self.parts_of(task_id).is_ok_and(|parts| parts.is_empty()) {
+            return check::check_when(project) == when;
+        }
+        match self.checks_of(task) {
+            Ok(all) => all.iter().any(|c| check::check_when(&c.project) == when),
+            Err(_) => check::check_when(project) == when,
+        }
+    }
+
+    /// Whether `command` is what a check of the task's work runs now, by the settings of each project it changes.
+    pub(super) fn is_check_now(&self, task_id: i64, project: &Value, command: &str) -> bool {
+        let of_all = || {
+            let task = self.row("tasks", task_id)?;
+            Ok::<_, Refusal>(command_words(&self.checks_of(&task)?))
+        };
+        project["check_command"] == command || of_all().is_ok_and(|now| now == command)
+    }
+
     /// Whether the task's project or one that it changes too has a check.
     pub(super) fn any_check(&self, task_id: i64) -> R<bool> {
         let mut projects = vec![self.task(task_id)?.project_id];

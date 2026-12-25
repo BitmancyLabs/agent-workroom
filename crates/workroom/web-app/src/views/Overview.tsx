@@ -30,7 +30,7 @@ import { Markdown } from "../lib/Markdown";
 import { Page } from "../pages/Page";
 import { taskAgentName } from "../task/chatView";
 import { stepWords } from "../task/conversation";
-import { CheckPill } from "../task/pills";
+import { CheckPill, QuickPill } from "../task/pills";
 import { TaskStatePill, useFinish } from "../task/finish";
 import { toast } from "../lib/toast";
 import { useOpenTask } from "../lib/openTask";
@@ -548,12 +548,12 @@ export function TasksView() {
             {part.map((t) => (
             <tr key={t.id} className="click" data-task={t.id} {...opens(t.id)}>
               <td className="t-title">{t.title}</td><td className="t-project">{projectNameOf(st, t.project_id)}</td><td className="t-state">{stageOf(t) === "maker" && !turnFailed(t) ? null : <TaskStatePill task={t} base={baseOf(st, t.project_id)} />}<MoveLine task={t} /></td>
-              <td className="t-model" data-label="model">{[t.kind ? taskAgentName(st, t) : "", t.model || "default"].filter(Boolean).join(" · ")}</td><td className="t-check"><CheckPill c={t.check} finished={t.state === "merged"} waits={checkWaits(t)} /></td><td className="dim t-since">{ago(t.state_ts)}</td>
+              <td className="t-model" data-label="model">{[t.kind ? taskAgentName(st, t) : "", t.model || "default"].filter(Boolean).join(" · ")}</td><td className="t-check">{t.quick_check ? <QuickPill q={t.quick_check} /> : <CheckPill c={t.check} finished={t.state === "merged"} waits={checkWaits(t)} />}</td><td className="dim t-since">{ago(t.state_ts)}</td>
             </tr>
           ))}</tbody>)}
         </table>}</div>
       <h3 className="sec text-balance">Projects</h3>
-      <p className="dim small">The check command is what Workroom runs itself on the files of a task's commit after each turn of the agent, in a sandbox with no network: any command that ends with 0 when the work is fine, such as tests, a linter or a build. Set or change it in the project's settings.</p>
+      <p className="dim small">The check command is what Workroom runs itself on the files of a task's commit, in a sandbox with no network: any command that ends with 0 when the work is fine, such as tests, a linter or a build. It runs after each turn of the agent, unless the project's settings say another time. Set or change it there.</p>
       <div id="project-table" className="overflow-x-auto"><ProjectTable here={here} /></div>
     </>
   );
