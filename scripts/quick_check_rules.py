@@ -438,6 +438,7 @@ RULES = [
     ("CHANGELOG.md", "checks:changelog checks:version"),
     ("docs/record.md", "unit:workroom"),
     ("docs/settings.md", "unit:settings"),
+    ("docs/remote.md", "unit:signin"),
     ("docs/assets/*", "none"),
     ("docs/workflow*", "unit:workroom"),
     ("docs/examples/*", "unit:workroom flow:review_example flow:workflow_examples"),
