@@ -533,6 +533,20 @@ fn a_database_that_is_open_or_a_copy_of_a_newer_one_is_refused() {
     put_back::put_back(&home, &copy, 1).unwrap();
 }
 
+/// A program that is being started has a copy of every open file until its own begins.
+#[test]
+fn a_program_that_is_being_started_does_not_go_on_holding_the_database() {
+    let t = TestDir::new("wr-database", "held-by-a-start");
+    for put_back in [true, false] {
+        let held = copies::hold(&t, put_back).unwrap().unwrap();
+        let of_the_new_program = held.0.try_clone().unwrap();
+        assert!(copies::hold(&t, true).unwrap().is_none(), "it is held");
+        drop(held);
+        assert!(copies::hold(&t, true).unwrap().is_some(), "it is let go");
+        drop(of_the_new_program);
+    }
+}
+
 #[test]
 fn a_copy_takes_the_place_of_a_damaged_database_and_what_cannot_be_known_is_strict() {
     let t = TestDir::new("wr-database", "damaged");
