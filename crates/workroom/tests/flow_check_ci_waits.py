@@ -119,3 +119,10 @@ def check_ci_waits(base, others):
           "a run that GitHub does not begin within the whole wait ends the check with an error that says what it waited for",
           json.dumps([end["state"], end.get("why"), notes(v)]))
     check(len(cancelled) == 1, "and the run is cancelled, so that it holds no later check of the branch", json.dumps(cancelled))
+    (state / "refuse-cancel").write_text("")
+    t = h.new_task(project, "writenow calc.txt waits", title="May not be cancelled", mode="accept-edits", start=True)
+    until(lambda: (h.task(t)["check"] or {}).get("state") in ("passed", "failed", "error"), "the check to give up", 90, 0.05)
+    end = h.task(t)["check"]
+    check(end["state"] == "error" and "could not stop the run there" in end["why"]
+          and end["why"].count('needs the permission "Actions: Read and write" for acme/widget') == 1,
+          "where the key gh uses may not cancel it, the error names the permission that the key lacks", json.dumps(end)[:1500])

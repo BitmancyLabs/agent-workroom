@@ -60,6 +60,9 @@ if re.match(r"repos/acme/widget/actions/runs\?head_sha=[0-9a-f]+&per_page=100$",
     print(["", "88\tqueued", "87\tcompleted\n88\tin_progress\n89\tqueued"][looks])
     sys.exit(0)
 if args[:3] == ["api", "-X", "POST"] and re.match(r"repos/acme/widget/actions/runs/8[89]/cancel$", args[3]):
+    if os.path.exists(os.path.join(state, "refuse-cancel")):
+        sys.stderr.write("gh: Resource not accessible by personal access token (HTTP 403)\n")
+        sys.exit(1)
     print("{}")
     sys.exit(0)
 if path == "repos/acme/widget/actions/jobs/21/logs":
@@ -311,6 +314,13 @@ def check_ci(base, others):
     v, end, since = stopped("The person stops it", "ci-look", lambda v: (v["workflow"]["running"] or {}).get("said") and v["workflow"]["can_stop_check"])
     check(end["state"] == "error" and end["why"] == "a person stopped it" and cancels(since) == ["88", "89"] and branches() == "",
           "Stop the check ends one in the project's CI", json.dumps([end, cancels(since), branches()])[:900])
+    (state / "refuse-cancel").write_text("")
+    v, end, since = stopped("The key may not stop it", "ci-look", lambda v: (v["workflow"]["running"] or {}).get("said") and v["workflow"]["can_stop_check"])
+    (state / "refuse-cancel").unlink()
+    check(cancels(since) == ["88", "89"] and "did not let Workroom stop 2 of its runs" in end["output"]
+          and end["output"].count('needs the permission "Actions: Read and write" for acme/widget') == 1,
+          "where the key gh uses may not stop the runs, the output names the permission it lacks, once for both",
+          json.dumps([end, cancels(since)])[:1500])
 
     # Stopped right after the push, when the commit's runs are not all there yet: the one that shows up later is
     # cancelled too.
