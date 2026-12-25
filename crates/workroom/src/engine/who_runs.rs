@@ -307,7 +307,7 @@ impl Engine {
         who.retain(|k, _| ["kind", "runs_program", "model", "effort"].contains(k));
         set.extend(changed(row, &who));
         if let Some(mode) = mode {
-            set.push(("mode", mode.to_string()));
+            set.push(("mode", asks_more(&text(row, "mode"), mode).to_string()));
         }
         if other {
             set.push(("agent_report", String::new()));
@@ -1023,9 +1023,16 @@ mod tests {
         // move takes nothing of it along, and a stricter mode picked for the item is taken though the row has it already.
         set("plan");
         on("", "accept-edits");
-        eng.run_task_as(&row(), &b, (true, true), Some("accept-edits"))
-            .unwrap();
+        eng.run_task_as(&row(), &b, (true, true), None).unwrap();
         assert_eq!(modes(), "accept-edits plan plan");
+        eng.run_task_as(&row(), &b, (true, true), Some("ask"))
+            .unwrap();
+        assert_eq!(
+            modes(),
+            "ask plan plan",
+            "to an account that may change no file"
+        );
+
         set("accept-edits");
         on("", "ask");
         set("ask");

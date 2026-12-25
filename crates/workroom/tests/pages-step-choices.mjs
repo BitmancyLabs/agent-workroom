@@ -26,7 +26,7 @@ steps:
     category: done
 `;
 const item = (id) => get(`/api/tasks/${id}`);
-const ended = (id, n) => waitFor(async () => { const v = await item(id); return v.task.state === "idle" && v.turns.length === n && v; }, `turn ${n} to end`, 60000);
+const ended = (id, n) => waitFor(async () => { const v = await item(id); return v.task.state === "idle" && !v.workflow?.busy && v.turns.length === n && v; }, `turn ${n} to end`, 60000);
 const words = (at) => b.text(at);
 const pick = async (menu, at) => {
   await b.click(`#cm-${menu}`);
