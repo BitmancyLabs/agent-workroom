@@ -428,6 +428,22 @@ const MAY: &[May] = &[
         only_same: None,
         unknown: Some("''"),
     },
+    // Work goes online, or into the project here at once.
+    May {
+        table: "projects",
+        column: "finish_by",
+        now: "n.finish_by",
+        only_same: None,
+        unknown: None,
+    },
+    // Work is merged online with nobody's press there.
+    May {
+        table: "projects",
+        column: "finish_merge",
+        now: "n.finish_merge",
+        only_same: None,
+        unknown: Some("''"),
+    },
     // It runs by itself when the base branch moves; and how the last one went belongs to the build that is on the disk.
     May {
         table: "projects",
@@ -674,7 +690,25 @@ fn keep_counts(conn: &Connection, then: &str) -> Result<(), String> {
         uid::as_now(conn, then, of)?;
     }
     db::tries::as_now(conn, then)?;
+    sent_online(conn, then)?;
     cut_finishes(conn, then)
+}
+
+/// What was sent online stays there, whatever age the copy is of: the pull requests are those of now, of the tasks that
+/// are open in the copy, or Workroom would open a second one for the same work, and miss that the first was merged.
+fn sent_online(conn: &Connection, then: &str) -> Result<(), String> {
+    if columns(conn, "main", "pull_requests")?.is_empty()
+        || columns(conn, then, "pull_requests")?.is_empty()
+    {
+        return Ok(());
+    }
+    let all = shared(conn, then, "pull_requests")?.join(", ");
+    conn.execute_batch(&format!(
+        "DELETE FROM {then}.pull_requests; \
+         INSERT INTO {then}.pull_requests ({all}) SELECT {all} FROM main.pull_requests WHERE task_id IN \
+         (SELECT id FROM {then}.tasks WHERE state NOT IN ('merged', 'done', 'discarded'));"
+    ))
+    .map_err(err)
 }
 
 /// The people are who they are now, whatever age the copy is of: the record that goes on names them by their ids, and the

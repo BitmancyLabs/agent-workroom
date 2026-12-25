@@ -59,10 +59,41 @@ impl Engine {
     }
 
     /// Refuse a Finish whose work goes into a project that this one's tasks may not change any more: what a person
-    /// allowed when the task was made is asked again at the last moment. What is in already stays.
+    /// allowed when the task was made is asked again at the last moment. What is in already stays. And one that would go
+    /// into a project past what was chosen for it ([`Engine::parts_not_online`]).
     pub(super) fn parts_still_allowed(&self, task_id: i64, project_id: i64) -> R<()> {
         let along = self.along(task_id)?;
-        self.still_allowed(project_id, along.iter().map(|a| &a.other), "Not finished")
+        self.still_allowed(project_id, along.iter().map(|a| &a.other), "Not finished")?;
+        let project = self.row("projects", project_id)?;
+        match self.parts_not_online(task_id, &project)? {
+            Some(why) => Err(no(409, format!("Not finished: {why}"))),
+            None => Ok(()),
+        }
+    }
+
+    /// Why the work of a task that changed several projects cannot go in: the finished work of one of them goes online,
+    /// as a pull request (`finish_pull.rs`). Several cannot be merged as one there, so it goes in nowhere until the
+    /// person says how. `project` is the task's own.
+    pub(super) fn parts_not_online(&self, task_id: i64, project: &Value) -> R<Option<String>> {
+        let along = self.along(task_id)?;
+        let Some(first) = along.first() else {
+            return Ok(None);
+        };
+        let all = || std::iter::once(project).chain(along.iter().map(|a| &a.other));
+        let to_do = match all().find(|p| finish_pull::goes_online(p)) {
+            Some(p) => format!(
+                "In the settings of {:?}, under \"How finished work goes in\", choose \"It goes into the project\"",
+                p["name"].as_str().unwrap_or("")
+            ),
+            // Its own pull request is still open, from before it changed another project.
+            None if self.pull_goes(task_id, project) => "Take its pull request back".to_string(),
+            None => return Ok(None),
+        };
+        Ok(Some(format!(
+            "this task also changed the project {:?}, and work in several projects can't go in through a pull request \
+             yet. {to_do}, then finish it again.",
+            first.name()
+        )))
     }
 
     /// Whose conversation something about this row of `tasks` is said in: a part's is its task's.

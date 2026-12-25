@@ -675,7 +675,13 @@ impl Engine {
 
     /// One command of git or gh in the project folder, as the person, asking nothing: its output (up to `max`
     /// bytes), or why not.
-    fn ci_run(&self, dir: &Path, program: &str, args: &[&str], max: u64) -> Result<String, String> {
+    pub(super) fn ci_run(
+        &self,
+        dir: &Path,
+        program: &str,
+        args: &[&str],
+        max: u64,
+    ) -> Result<String, String> {
         let env = [
             ("GIT_TERMINAL_PROMPT", "0".to_string()),
             ("GCM_INTERACTIVE", "never".to_string()),

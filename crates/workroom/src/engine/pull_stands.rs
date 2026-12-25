@@ -1,0 +1,87 @@
+//! How the pull request of a task's finished work stands, from its row in `pull_requests` (`finish_pull.rs` sends it,
+//! `pull_follow.rs` keeps the row up to date): whether somebody else has it, or the person.
+//!
+//! Area: Base.
+
+use super::*;
+
+/// How long GitHub may not have been reached before the person is told that nothing is known.
+const LONG_UNKNOWN: i64 = 24 * 60 * 60;
+
+fn text<'a>(row: &'a Value, key: &str) -> &'a str {
+    row[key].as_str().unwrap_or("")
+}
+
+/// How a task's pull request stands, for whoever asks what the task waits for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Stands {
+    /// It has none, or one that its Finish is about to open.
+    None,
+    /// It is online, and nobody here has to do anything.
+    Waits,
+    /// It does not go on without the person.
+    Yours,
+    /// The task has newer work than its pull request: it is looked at and finished as any other.
+    MovedOn,
+}
+
+/// What is in the `way` of one that was merged, and whose work is not in the branch it was sent for: it went into another
+/// one, or was taken out again.
+pub(super) const ELSEWHERE: &str = "elsewhere";
+
+/// In `pull_requests.rules`: GitHub is to merge it by itself (`pull_rules.rs`). Empty: somebody does.
+pub(super) const ON: &str = "on";
+
+/// Whether it waits for others only because GitHub brings it up to date by itself.
+pub(super) fn is_brought_up(row: &Value) -> bool {
+    text(row, "way") == "behind" && text(row, "rules") == ON && text(row, "rules_why").is_empty()
+}
+
+/// Whether the task went on since its work was sent.
+fn moved_on(row: &Value) -> bool {
+    !text(row, "at").is_empty() && row["at"] != row["seen"]
+}
+
+/// Whether it is over online, and nothing of it comes here by itself: closed there, or merged elsewhere.
+pub(super) fn over(row: &Value) -> bool {
+    text(row, "state") == "closed"
+        || (text(row, "state") == "merged" && text(row, "way") == ELSEWHERE)
+}
+
+/// The same from a row of `pull_requests`, with the commit the task is `at`.
+pub(super) fn stands(row: &Value) -> Stands {
+    let state = text(row, "state");
+    if row.is_null() || state == "sending" {
+        return Stands::None;
+    }
+    if state == "merged" {
+        return match text(row, "way") {
+            "folder" | "line" => Stands::Yours,
+            ELSEWHERE if moved_on(row) => Stands::MovedOn,
+            ELSEWHERE => Stands::Yours,
+            _ => Stands::Waits,
+        };
+    }
+    if moved_on(row) {
+        return Stands::MovedOn;
+    }
+    let yours = state == "closed"
+        || !(["", "queued"].contains(&text(row, "way")) || is_brought_up(row))
+        || unknown(row);
+    if yours {
+        Stands::Yours
+    } else {
+        Stands::Waits
+    }
+}
+
+/// The rows of `pull_requests`, each with the commit its task is `at`. `of` says which.
+pub(super) fn rows_sql(of: &str) -> String {
+    format!("SELECT p.*, t.head_sha AS at FROM pull_requests p JOIN tasks t ON t.id = p.task_id WHERE {of}")
+}
+
+/// GitHub could not be asked about it for so long that nobody knows how it stands.
+pub(super) fn unknown(row: &Value) -> bool {
+    let since = row["unread"].as_i64().unwrap_or(0);
+    since > 0 && now() - since > LONG_UNKNOWN
+}

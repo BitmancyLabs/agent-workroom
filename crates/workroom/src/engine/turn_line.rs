@@ -808,6 +808,7 @@ impl Engine {
     pub(super) fn line_soon(&self) {
         // The other line, of finished work, is looked at at the same moments.
         self.finish_soon();
+        self.pulls_soon();
         if self.starts_no_turns() {
             return;
         }

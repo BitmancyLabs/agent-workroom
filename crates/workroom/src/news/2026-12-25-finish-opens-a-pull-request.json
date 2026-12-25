@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-25",
+  "time": "05:30",
+  "kind": "new",
+  "title": "Finish can open a pull request",
+  "body": "Finish can send work to GitHub for others to look at. Your project folder stays as it is until somebody merges it there; then the work comes in and the task is finished by itself. Turn it on in a project's settings, under How finished work goes in.",
+  "open": "",
+  "moved": []
+}

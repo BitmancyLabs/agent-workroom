@@ -416,6 +416,11 @@ impl Engine {
                 c,
                 "UPDATE finish_line SET still = '' WHERE project_id = ?1 AND state = 'waits' AND unread = 0",
                 params![project_id],
+            )?;
+            db::exec(
+                c,
+                "UPDATE pull_requests SET way = '', why = '' WHERE project_id = ?1 AND state = 'merged' AND way = 'line'",
+                params![project_id],
             )
         })?;
         Ok(())
@@ -562,7 +567,12 @@ impl Engine {
     /// What the project of a task that waits in the line waits for. `body` names the run the person was shown
     /// (`{"run": ...}`, the view's `waits_run`): where that is over by now, another is not meant.
     fn finish_waited_for(&self, task_id: i64, body: &Value) -> R<Out> {
-        let row = self.finish_waits_or_not(task_id)?;
+        // One that was merged online waits for the same, and has no place in the line.
+        let merged = self.pull_row(task_id).filter(|r| r["state"] == "merged");
+        let row = match merged {
+            Some(row) => row,
+            None => self.finish_waits_or_not(task_id)?,
+        };
         let out = self
             .finish_command(row["project_id"].as_i64().unwrap_or(0))?
             .ok_or_else(|| conflict("the line does not wait for a step after Finish any more"))?;
@@ -594,6 +604,7 @@ impl Engine {
         );
         self.line_changed();
         self.finish_soon();
+        self.pull_look_now(out.project_id);
         self.task_view(task_id)
     }
 

@@ -27,8 +27,10 @@ whether all is well.
    For a project whose remote takes work by pull request, Push branch and Open draft PR hand the branch on there
    instead: each shows its exact command (`git push`, `gh pr create --draft`) before it runs with your own sign-in,
    and the record keeps what ran. The work goes out as one commit in your name, so what the agent wrote and took out
-   again on the way stays on your computer. A task's details show its work copy's folder, to open in an editor or a
-   terminal.
+   again on the way stays on your computer. If all finished work of a project on GitHub is to go in that way, set it in
+   the project's settings, under How finished work goes in: Finish then opens the pull request, and the task is finished
+   once it is merged there: by somebody, or, if you choose so, by GitHub itself once the repository's rules are met.
+   A task's details show its work copy's folder, to open in an editor or a terminal.
    When the project is Workroom's own source and the running program was built in it, the finish says the running
    program is unchanged: build it again your way, then Restart Workroom in Settings.
 

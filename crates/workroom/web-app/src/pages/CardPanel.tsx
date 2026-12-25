@@ -17,7 +17,7 @@ import { useLiveReread } from "../lib/soon";
 import { readTask } from "../lib/queries";
 import { useNav } from "../lib/route";
 import { ago, hm } from "../lib/time";
-import { agentName, combinesOf, doneNothingLeft, finishBack, finishLabel, finishLeft, finishPlace, finishTitle, finishWaits, finishWords, isClosed, lineOf, turnFailed } from "../lib/words";
+import { agentName, combinesOf, doneNothingLeft, finishBack, finishLabel, finishLeft, finishPlace, finishTitle, finishWaits, finishWords, goesOnline, isClosed, lineOf, turnFailed } from "../lib/words";
 import { isMakers, isYours, moveOf } from "../lib/move";
 import { MakerBadge } from "../task/MoveLine";
 import { cost, NOT_KNOWN, taskCost } from "../lib/figures";
@@ -180,9 +180,9 @@ export function CardPanel({ card: boardCard, state: boardState, agent, steps, bu
               )}
               <div className="flex flex-wrap gap-2">
                 {state === "finish" && v && (
-                  <Button id="cp-finish" className="wb-press wb-glow h-9 rounded-full" title={finishTitle(base, !!v?.task?.also?.length)}
+                  <Button id="cp-finish" className="wb-press wb-glow h-9 rounded-full" title={finishTitle(base, goesOnline(v.project, v.task), !!v.task.also?.length)}
                     onClick={() => void finish(card.id, base).then((done) => { if (done) reread(); })}>
-                    <GitMerge />{finishLabel(base, !!v?.task?.also?.length)}
+                    <GitMerge />{finishLabel(base, goesOnline(v.project, v.task), !!v.task.also?.length)}
                   </Button>
                 )}
                 <Button id="cp-open" variant="outline" className="wb-press h-9 rounded-full" onClick={() => { onClose(); go(`task-${card.id}`); }}>

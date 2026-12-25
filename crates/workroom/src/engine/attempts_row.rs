@@ -50,11 +50,13 @@ impl Stands {
     fn named(word: &str, attempt: &Value) -> Option<Stands> {
         Some(match word {
             "asks" => Asks,
-            "before_you_start" | "held" | "decide" | "choice" | "line_stands" => WaitsForYou,
+            "before_you_start" | "held" | "decide" | "choice" | "line_stands" | "online_back" => {
+                WaitsForYou
+            }
             "failed" => Failed,
             "interrupted" => Interrupted,
             "resting" | "restarting" | "starts_later" | "in_line" | "waits_for_room"
-            | "waits_for_tasks" | "waits_for_items" => Waits,
+            | "waits_for_tasks" | "waits_for_items" | "online" => Waits,
             "working" | "line_to_finish" | "finishing" => Works,
             "ready" | "answer" | "answered" | "ended" | "sent_back" | "finished" | "done" => Done,
             // Not that its check did not pass: the check of all the work has not run.

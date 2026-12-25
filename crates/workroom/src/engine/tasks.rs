@@ -743,6 +743,8 @@ impl Engine {
         let (branch, base) = (task["branch"].as_str().unwrap_or(""), project.base_branch());
         let folder = Path::new(project.folder());
         let plain = kept::is_kept(project);
+        // Its pull request, where it was merged online.
+        let online = self.pull_row(task_id).unwrap_or(Value::Null);
         // Of a task's part in another project the task's conversation tells.
         let told_in = self.told_in(task_id);
         let part = told_in != task_id;
@@ -789,6 +791,9 @@ impl Engine {
         if again.is_none() || !self.merge_is_recorded(task_id, sha)? {
             let mut detail = json!({"branch": branch, "into": base, "merge_commit": sha, "head": head,
                 "worktree_removed": tidied.worktree_removed, "branch_removed": tidied.branch_removed});
+            if !online.is_null() {
+                detail["pull_request"] = online["number"].clone();
+            }
             if part {
                 detail["part_of"] = json!(told_in);
             }
@@ -821,6 +826,8 @@ impl Engine {
                     "The task is finished. Nothing in your folder changed: none of this task's changes were left to add.".to_string()
                 } else if plain {
                     "The task's work is in your folder now.".to_string()
+                } else if let Some(merged) = finish_pull::merged_words(&online) {
+                    format!("{merged} The project here has it: {}.{}{own_source}", &sha[..sha.len().min(10)], tidied.words(branch, base))
                 } else {
                     format!("Merged {branch} into {base} in the project folder: {}.{}{own_source}", &sha[..sha.len().min(10)], tidied.words(branch, base))
                 }}),
@@ -993,8 +1000,10 @@ impl Engine {
                 (base.to_string(), left, true)
             } else {
                 // Anything Workroom brought back and could not commit goes onto the branch first.
-                self.commit_rest(task_id, 0, wt, "work not yet committed, before an update")
+                self.save_rest(task_id, wt, "work not yet committed, before an update")
                     .map_err(|e| no(409, e))?;
+                // What others added to its pull request comes first: the person looks at both together.
+                let added = self.pull_added_in(&task, &project)?;
                 // With base.check_remote = "update", the base is brought up to date with its remote branch first.
                 let first = self.base_up_first(task_id, &project, base_remote::Look::Update);
                 // A plain folder: the person's newest files are what the task is brought up to.
@@ -1066,6 +1075,22 @@ impl Engine {
                     worktree::Updated::UpToDate if unmade.is_some() => {
                         ask_instead = unmade;
                         (base.to_string(), due.files, false)
+                    }
+                    worktree::Updated::UpToDate if added => {
+                        // What others built on may have been newer than what the task started from.
+                        self.db(|c| {
+                            db::exec(
+                                c,
+                                "UPDATE tasks SET base_sha = ?1 WHERE id = ?2",
+                                params![base_tip, task_id],
+                            )
+                        })?;
+                        if !parts.clashes.is_empty() {
+                            break 'merged (base.to_string(), Vec::new(), false);
+                        }
+                        self.name_parts(task_id, wt)?;
+                        self.check_after_turn(task_id);
+                        return self.task_view(task_id);
                     }
                     worktree::Updated::UpToDate => {
                         self.emit(task_id, 0, "note", json!({"text": if kept::is_kept(&project) {
@@ -1472,6 +1497,16 @@ impl Engine {
         Ok(done)
     }
 
+    /// Commit what is in a task's copy and is not committed yet, an edit made there by hand say, as a turn's end would.
+    pub(super) fn save_rest(
+        &self,
+        task_id: i64,
+        wt: &Path,
+        what: &str,
+    ) -> Result<Option<String>, String> {
+        self.commit_rest(task_id, 0, wt, what)
+    }
+
     /// Remove a task's worktree from its project, with what was not committed yet kept on the branch. Whether there was
     /// one.
     pub(super) fn take_worktree(&self, task: &Value) -> R<bool> {
@@ -1483,7 +1518,7 @@ impl Engine {
         if worktree::merge_head(wt).is_none() {
             // What Workroom brought back and could not commit is kept on the branch.
             let id = task["id"].as_i64().unwrap_or(0);
-            let _ = self.commit_rest(id, 0, wt, "work not yet committed, at discard");
+            let _ = self.save_rest(id, wt, "work not yet committed, at discard");
         }
         self.remove_worktree(Path::new(project.folder()), wt)
             .map_err(|e| no(409, format!("the worktree could not be removed: {e}")))?;
@@ -1517,6 +1552,7 @@ impl Engine {
         }
         self.not_while_flowing(task_id)?;
         self.finish_not_owed(task_id)?;
+        self.pull_let_go(task_id)?;
         self.stop_runs(task_id);
         self.drop_task_lives(task_id);
         let (branch, worktree) = (

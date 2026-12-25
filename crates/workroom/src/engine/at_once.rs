@@ -45,6 +45,8 @@ pub(super) struct AtOnce {
     pub(super) unfetched: HashSet<i64>,
     /// Their place in the line of finished work.
     finish: HashMap<i64, Value>,
+    /// Their pull request online, where their finished work went into one.
+    pulls: HashMap<i64, Value>,
     /// Those with a turn kept to start by itself.
     kept: HashSet<i64>,
     /// When their last turn ended, or began when it still runs.
@@ -142,6 +144,7 @@ impl AtOnce {
             of("task_id")
         ))?;
         let finish = rows(format!("SELECT * FROM finish_line WHERE {}", of("task_id")))?;
+        let pulls = rows(pull_stands::rows_sql(&of("p.task_id")))?;
         let kept = rows(format!(
             "SELECT task_id FROM resume_after_limit WHERE {}",
             of("task_id")
@@ -191,6 +194,7 @@ impl AtOnce {
             in_line: ids(in_line),
             unfetched: ids(unfetched),
             finish: by_task(finish),
+            pulls: by_task(pulls),
             kept: ids(kept),
             last_ts: last
                 .iter()
@@ -231,6 +235,18 @@ impl AtOnce {
     /// The task's place in the line of finished work, or null.
     pub(super) fn finish(&self, task_id: i64) -> &Value {
         self.finish.get(&task_id).unwrap_or(&NONE)
+    }
+
+    /// How the task's pull request stands.
+    pub(super) fn online(&self, task_id: i64) -> pull_stands::Stands {
+        pull_stands::stands(self.pulls.get(&task_id).unwrap_or(&NONE))
+    }
+
+    /// Whether its pull request was merged there, and its work is not in the project here yet.
+    pub(super) fn merged_online(&self, task_id: i64) -> bool {
+        self.pulls
+            .get(&task_id)
+            .is_some_and(|r| r["state"] == "merged" && !pull_stands::over(r))
     }
 
     /// What the quick check said of the task's work, and whether of the work as it is now: only where the check of all

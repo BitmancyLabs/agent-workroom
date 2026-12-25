@@ -24,7 +24,7 @@ import { mayBeCut } from "../lib/restart";
 import { restEnds, spentWords, timeSpent, useNow } from "../lib/time";
 import { moveOf } from "../lib/move";
 import { CLOSE_TITLE, closeTask } from "./done";
-import { agentName, capital, checkWaits, choiceWaits, choiceWords, CLOSE_WORDS, combiner, combinesOf, commandWaits, isClosed, CUT_FINISH, cutWords, failWords, finishClash, finishLabel, finishLeft, finishPlace, finishTitle, finishWaits, finishWords, isResting, lineOf, restWhy, short, seconds, stageOf, turnCut, turnFailed } from "../lib/words";
+import { agentName, capital, checkWaits, choiceWaits, choiceWords, CLOSE_WORDS, combiner, combinesOf, commandWaits, isClosed, CUT_FINISH, cutWords, failWords, finishClash, finishLabel, finishLeft, finishPlace, finishTitle, finishWaits, finishWords, goesOnline, isResting, lineOf, restWhy, short, seconds, stageOf, turnCut, turnFailed } from "../lib/words";
 import { CheckPill } from "./pills";
 import { TaskStatePill, useFinish } from "./finish";
 import { cost } from "../lib/figures";
@@ -349,7 +349,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const kept = !!project.history;
   const updateWords = several ? "Bring in what is new" : kept ? "Bring in my newest files" : `Update from ${project.base_branch}`;
   const words = {
-    merge: kept && !several ? "Keep the work" : finishLabel(project.base_branch, several),
+    merge: kept && !several ? "Keep the work" : finishLabel(project.base_branch, goesOnline(project, task), several),
     update: !running ? updateWords
       : task.update_after ? `${updateWords} waits for this turn` : `${updateWords} after this turn`,
     carry: "Make it a task",
@@ -418,7 +418,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const NEXT = {
     start: ["Start the agent", "Start the agent on this task's text"],
     retry: ["Retry the turn", RETRY_TITLE],
-    merge: [words.merge, cut ? CUT_FINISH : kept && !several ? KEEP_TITLE : finishTitle(project.base_branch, several)],
+    merge: [words.merge, cut ? CUT_FINISH : kept && !several ? KEEP_TITLE : finishTitle(project.base_branch, goesOnline(project, task), several)],
     carry: [words.carry, CARRY_TITLE],
   };
   const nextStep = next ? <Button id="t-next" data-next={next} size="sm" variant={next === "carry" || (next === "merge" && (cut || show.combine)) ? "outline" : "default"}
@@ -557,7 +557,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
           {button("here", "", "Run the agent here", "Run the agent of the step the item is in on the item's own text, where it is: the step's prompt is not given. To start the workflow's work, move the item to a step that starts its agent.")}
           {button("done", "", CLOSE_WORDS, CLOSE_TITLE)}
           {button("combine", "primary", `Let ${combiner(combines?.name)} combine them`, `Brings the newer work into the task, and ${combines?.name ?? "its agent"} brings the two together. Finish it again after that.`)}
-          {button("merge", cut || show.combine ? "" : "primary", words.merge, cut ? CUT_FINISH : kept && !several ? KEEP_TITLE : finishTitle(project.base_branch, several))}
+          {button("merge", cut || show.combine ? "" : "primary", words.merge, cut ? CUT_FINISH : kept && !several ? KEEP_TITLE : finishTitle(project.base_branch, goesOnline(project, task), several))}
           {button("retry", "primary", "Retry the turn", RETRY_TITLE)}
           {button("stop", "", "Stop")}
           {button("carry", "", words.carry, CARRY_TITLE)}

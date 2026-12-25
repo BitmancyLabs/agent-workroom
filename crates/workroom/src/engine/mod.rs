@@ -106,6 +106,7 @@ mod finish_command;
 mod finish_line;
 mod finish_online;
 mod finish_parts;
+mod finish_pull;
 mod gate;
 mod git_view;
 mod glance;
@@ -170,6 +171,10 @@ mod project_files;
 mod prompts;
 mod proposals;
 mod publish;
+mod pull_follow;
+mod pull_host;
+mod pull_rules;
+mod pull_stands;
 mod push_refused;
 mod quick_after;
 mod quick_check;
@@ -489,6 +494,13 @@ fn task_state(c: &Connection, task_id: i64, state: TaskState, note: &str) -> Res
         )?;
     }
     // Nor does a discarded one wait to go into the project; and one taken up again is not in it with what comes now.
+    if state == TaskState::Discarded {
+        db::exec(
+            c,
+            "DELETE FROM pull_requests WHERE task_id = ?1",
+            params![task_id],
+        )?;
+    }
     let gone = match state {
         TaskState::Merged => "",
         TaskState::Discarded => "DELETE FROM finish_line WHERE task_id = ?1",
@@ -1120,6 +1132,8 @@ pub struct Engine {
     servers_off: own_servers::ServersOff,
     /// The order in which finished work goes into its project (`finish_line.rs`).
     finish_line: finish_line::Line,
+    /// The pull requests that finished work went online in (`pull_follow.rs`).
+    pulls: finish_pull::Pulls,
     /// The restart that was asked for and waits for the commands that run to end; no turn starts meanwhile
     /// (`restart.rs`).
     restarting: Mutex<restart::Restarting>,

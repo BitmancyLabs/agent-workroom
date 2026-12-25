@@ -41,10 +41,18 @@ pub mod tries;
 /// read (`seen`), the versions they chose (`choices`), the last check that had ended then (`checked`), the project's
 /// commit just before the work goes in (`tip`), why the line stands `still` for it (of one that is `going`: what of its
 /// finish is still to be done, its work being in), whether it could not be read if it is in (`unread`), and `why` it left
-/// and what `kind` of reason that is.
+/// and what `kind` of reason that is. `goes`: the repository online that the person was shown it goes to, empty for the
+/// project here.
 /// `finish_command` holds the runs of a command after Finish that a project waits for before more goes in
 /// (`engine::finish_command`): the `kind` (`task`, `group`), the `tasks` it is for, its folder (`run`), and its `state`:
 /// `runs`, or how it ended where that was not well.
+/// `pull_requests` holds each task whose finished work is in a pull request online, or on its way into one
+/// (`engine::finish_pull`): how that stands (`state`: `sending`, `open`, `merged`, `closed`), the repository, the branch it
+/// is to go into (`base`) and its own, its `number` and `url`, the commit the person read (`seen`), the one that was sent
+/// (`sent`), the same two of each Finish that was sent to it before (`earlier`, as JSON), and the last one seen `there`, what is in its `way` and `why`, who merged or closed it (`ended_by`) and as
+/// which commit (`merged_as`), since when nothing could be read of it (`unread`), when its work began to go into the
+/// project here (`landed`), who sent it (`person_id`), and whether GitHub merges it by itself (`rules`, `rules_why`,
+/// `armed`, `rules_at`: `engine::pull_rules`).
 /// `finish_half` holds what a finish that was cut half way left staged in a project, until it is gone from there: whose
 /// it was (`task_id`, the commit `seen`, counted from `was`), the project's commit then (`tip`), and the `files` in which
 /// it cannot be told from an edit of the person's (empty while that was not looked at). It is the project's, whatever
@@ -202,6 +210,13 @@ CREATE TABLE IF NOT EXISTS finish_command (run TEXT PRIMARY KEY, project_id INTE
   tasks TEXT NOT NULL, state TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS finish_half (project_id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, seen TEXT NOT NULL,
   was TEXT NOT NULL, tip TEXT NOT NULL, files TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS pull_requests (task_id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, state TEXT NOT NULL,
+  repo TEXT NOT NULL, base TEXT NOT NULL, branch TEXT NOT NULL, number INTEGER NOT NULL DEFAULT 0,
+  url TEXT NOT NULL DEFAULT '', seen TEXT NOT NULL, sent TEXT NOT NULL, there TEXT NOT NULL DEFAULT '',
+  earlier TEXT NOT NULL DEFAULT '[]', way TEXT NOT NULL DEFAULT '', why TEXT NOT NULL DEFAULT '',
+  ended_by TEXT NOT NULL DEFAULT '',
+  merged_as TEXT NOT NULL DEFAULT '', unread INTEGER NOT NULL DEFAULT 0, landed INTEGER NOT NULL DEFAULT 0,
+  since INTEGER NOT NULL, person_id TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS agent_offers (agent TEXT NOT NULL, program TEXT NOT NULL, args TEXT NOT NULL,
   report TEXT NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY (agent, program, args));
 CREATE TABLE IF NOT EXISTS links (id INTEGER PRIMARY KEY, from_task INTEGER NOT NULL, to_task INTEGER NOT NULL,
@@ -581,6 +596,12 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         // whether finished work that its agent combined with newer work goes in by itself (`goes_in`) or is shown to the
         // person first; empty is shown (`engine/finish_combine.rs`)
         ("projects", "after_combine"),
+        // how finished work goes in: straight into the project here (empty), or through a pull request online that
+        // somebody merges there (`pull_request`, `engine/finish_pull.rs`)
+        ("projects", "finish_by"),
+        // who merges that pull request: somebody (empty), or GitHub by itself once the repository's rules are met (`rules`,
+        // `engine/pull_rules.rs`)
+        ("projects", "finish_merge"),
         // a command of the person's that Workroom runs on a task's work copy, in a sandbox of its own, before the agent
         // starts in a new sandbox (an install of the project's packages); empty is none (`engine/setup.rs`)
         ("projects", "task_setup"),
@@ -856,6 +877,14 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         // who asked for the check, and who pressed Finish
         ("checks", "person_id", "TEXT NOT NULL DEFAULT ''"),
         ("finish_line", "person_id", "TEXT NOT NULL DEFAULT ''"),
+        // where the person was shown that it goes: a repository online, or empty for the project here
+        ("finish_line", "goes", "TEXT NOT NULL DEFAULT ''"),
+        // whether GitHub is to merge a pull request by itself, why it does not any more, the commit it was told so for, and
+        // when that was said or wanted last (`engine/pull_rules.rs`)
+        ("pull_requests", "rules", "TEXT NOT NULL DEFAULT ''"),
+        ("pull_requests", "rules_why", "TEXT NOT NULL DEFAULT ''"),
+        ("pull_requests", "armed", "TEXT NOT NULL DEFAULT ''"),
+        ("pull_requests", "rules_at", "INTEGER NOT NULL DEFAULT 0"),
     ] {
         if !has_col(tx, table, column)? {
             tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"))

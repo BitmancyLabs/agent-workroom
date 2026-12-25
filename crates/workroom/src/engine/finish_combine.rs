@@ -49,7 +49,9 @@ pub(super) fn not_combined_yet(row: &Value) -> bool {
 
 /// Whether combined work goes in by itself in this project.
 fn goes_in(project: &Value) -> bool {
-    project["after_combine"] == GOES_IN && after_finish::commands(project).is_empty()
+    project["after_combine"] == GOES_IN
+        && after_finish::commands(project).is_empty()
+        && !finish_pull::goes_online(project)
 }
 
 impl Engine {
@@ -67,6 +69,13 @@ impl Engine {
             return Err(no(
                 409,
                 "This project runs a command after Finish, and that runs only on work you have seen: combined work is \
+                 shown to you first.",
+            ));
+        }
+        if wanted && finish_pull::goes_online(&project) {
+            return Err(no(
+                409,
+                "Finished work of this project goes online, and only work you have seen is sent there: combined work is \
                  shown to you first.",
             ));
         }
@@ -164,16 +173,21 @@ impl Engine {
         self.tell(
             task_id,
             0,
-            &format!("{words} {}.", self.finish_then(project)),
+            &format!("{words} {}.", self.finish_then(task_id, project)),
         );
         self.finish_combine_begins(task_id);
         self.line_changed();
         true
     }
 
+    /// Whether this task's combined work goes in by itself: none that goes online does.
+    fn combined_goes_in(&self, task_id: i64, project: &Value) -> bool {
+        goes_in(project) && !self.pull_goes(task_id, project)
+    }
+
     /// What comes when it is combined.
-    fn finish_then(&self, project: &Value) -> &'static str {
-        if goes_in(project) {
+    fn finish_then(&self, task_id: i64, project: &Value) -> &'static str {
+        if self.combined_goes_in(task_id, project) {
             "It goes in by itself when that is done"
         } else {
             "You see the result before it goes in"
@@ -262,7 +276,8 @@ impl Engine {
             )
         });
         // Not known whether somebody read it is not that they did.
-        matches!(unseen, Ok(None)) || (goes_in(project) && !self.asks_the_person(task_id))
+        matches!(unseen, Ok(None))
+            || (self.combined_goes_in(task_id, project) && !self.asks_the_person(task_id))
     }
 
     /// Whether what the task got since it was finished is what combining made of it, and what the repair of its own
@@ -363,9 +378,11 @@ impl Engine {
         if self.quick_after_runs(task_id) {
             return;
         }
-        let alone = goes_in(project) && self.only_combined(row, &own) && !self.asks_the_person(task_id)
-                // Of several projects somebody looks at the whole.
-                && matches!(self.parts_of(task_id), Ok(parts) if parts.is_empty());
+        let alone = self.combined_goes_in(task_id, project)
+            && self.only_combined(row, &own)
+            && !self.asks_the_person(task_id)
+            // Of several projects somebody looks at the whole.
+            && matches!(self.parts_of(task_id), Ok(parts) if parts.is_empty());
         // Work that nobody looks at goes in only checked, also where the project's check runs only when asked for.
         let unchecked = !checked
             || text(&last, "state") == check::NOT_NEEDED
@@ -508,7 +525,7 @@ impl Engine {
         };
         (
             format!("In line to finish: {at}"),
-            self.finish_then(project).into(),
+            self.finish_then(int(row, "task_id"), project).into(),
         )
     }
 }
