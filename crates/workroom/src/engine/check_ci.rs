@@ -32,8 +32,14 @@
 //! - **It can be stopped** as a local check can, by the person or by the step it runs in: the workflow runs of the
 //!   commit are cancelled, and the branch goes. So the next check of the task does not wait for one nobody needs.
 //!
-//! The person's CI must run on pushes to `workroom-check/*` branches; when no check starts within [`CI_START`], the
-//! check could not run, and says so. GitHub (github.com) only.
+//! The person's CI must run on pushes to `workroom-check/*` branches; when no check starts within [`CI_START`] and
+//! GitHub has made no run of the commit either, the check could not run, and says so. A run that GitHub has made and
+//! not begun (its machines are all taken, or an earlier run of the branch goes first) has no check yet: that is
+//! waited for, [`CI_WAIT`] at most, the task says so, and [`CI_WAIT`] for the run itself counts from when its first
+//! check is there. A wait in GitHub's line that runs out ends with an error, and GitHub is asked to cancel the run.
+//! Two more ends are errors of their own, and cancel nothing: a run that ended without a check (cancelled before it
+//! began), and a question about the commit's runs that GitHub does not answer [`GH_TRIES`] times in a row (a run
+//! that waits then stays in GitHub's line). GitHub (github.com) only.
 
 use super::check::{tail, CheckEnd};
 use super::*;
@@ -41,9 +47,11 @@ use std::collections::BTreeSet;
 
 /// The branch a task's commit is pushed to for its check, before the task's name (`workroom-check/t7`).
 pub(super) const CI_BRANCH: &str = "workroom-check/";
-/// The longest Workroom waits for the remote's checks to end.
+/// The longest Workroom waits for the remote's checks to end, and the longest it waits before that for GitHub to
+/// begin a run it has made: each has this time, so a check can take twice as long in all.
 const CI_WAIT: Duration = Duration::from_secs(45 * 60);
-/// How long a commit may have no check run before Workroom says the CI does not run on the branch.
+/// How long a commit may have no check run before Workroom asks which runs GitHub has made of it: with none, the CI
+/// does not run on the branch.
 const CI_START: Duration = Duration::from_secs(4 * 60);
 /// How long a push or one gh call may take.
 const CI_CALL: Duration = Duration::from_secs(300);
@@ -92,6 +100,34 @@ pub(super) enum CiTold {
     /// When the CI's verdict was there, in seconds since 1970: the end of the last of the commit's runs where every
     /// one of them has ended, or of the last failed one where a failure decided while others still ran.
     RunsEnded(i64),
+    /// GitHub has made the commit's workflow run and has not begun it: it waits there for a free machine, or behind
+    /// an earlier run of the same branch. Told once, when the time for a start ([`CI_START`]) is over.
+    NotBegun,
+}
+
+/// Why a check could not run when every run of its commit ended and none left a check.
+const ENDED_BARE: &str = "the project's CI ended the commit's run without a check: the run was cancelled before it began (a newer run of the same branch can do that, or a person), or it could not start";
+
+/// What a check's output says when GitHub has made the commit's run and has not begun it.
+const NOT_BEGUN: &str = "[Workroom] GitHub has this commit's run and has not begun it: it waits there for a free machine, or behind an earlier run of the same branch. Workroom waits with it.\n";
+
+/// The workflow runs in gh's lines ([`WORKFLOW_RUNS_JQ`]: a number and how far the run is): each one's number, and
+/// whether it has ended.
+fn runs_made(lines: &str) -> Vec<(String, bool)> {
+    lines
+        .lines()
+        .filter_map(|l| l.split_once('\t'))
+        .filter(|(id, _)| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+        .map(|(id, status)| (id.to_string(), status == "completed"))
+        .collect()
+}
+
+/// A wait in whole minutes, as words.
+fn minutes(wait: Duration) -> String {
+    match wait.as_secs() / 60 {
+        1 => "1 minute".into(),
+        n => format!("{n} minutes"),
+    }
 }
 
 /// Does the project run its check in its CI?
@@ -586,6 +622,20 @@ impl Engine {
         }
     }
 
+    /// The workflow runs that GitHub has made of `commit`: each one's number, and whether it has ended (one that is
+    /// queued, waits for a machine or goes has not). Why not, where GitHub could not be asked.
+    fn ci_runs_made(
+        &self,
+        dir: &Path,
+        (owner, repo): (&str, &str),
+        commit: &str,
+    ) -> Result<Vec<(String, bool)>, String> {
+        let path = format!("repos/{owner}/{repo}/actions/runs?head_sha={commit}&per_page=100");
+        let args = ["api", &path, "--jq", WORKFLOW_RUNS_JQ];
+        let lines = self.ci_run(dir, "gh", &args, crate::ask::MAX_ANSWER)?;
+        Ok(runs_made(&lines))
+    }
+
     /// Stop the workflow runs of the commit that still run, once one of its checks failed: the CI's minutes and
     /// runners go to the next check. Says the names of the checks that were still running; a run that cannot be
     /// stopped (the sign-in may not allow it) runs on, and its end is not read.
@@ -880,7 +930,7 @@ impl Engine {
                 crate::ask::MAX_ANSWER,
             )
         };
-        let started = std::time::Instant::now();
+        let mut started = std::time::Instant::now();
         let mut wait = Duration::from_secs(3);
         let mut refused = 0;
         // With `again`: the failed checks whose logs are in `said` already and where those begin and end, the
@@ -891,9 +941,19 @@ impl Engine {
         let mut named: Option<String> = None;
         let mut once: Option<Again> = None;
         let mut earlier = false;
-        // A test looks more often than every 3 to 20 seconds.
+        // A test looks more often than every 3 to 20 seconds, and takes a shorter time for a start.
         let most = crate::test_hooks::number(test_hook!("WORKROOM_TEST_CI_LOOK_MS"))
             .map(Duration::from_millis);
+        let start = crate::test_hooks::number(test_hook!("WORKROOM_TEST_CI_START_MS"))
+            .map_or(CI_START, Duration::from_millis);
+        let whole = crate::test_hooks::number(test_hook!("WORKROOM_TEST_CI_WAIT_MS"))
+            .map_or(CI_WAIT, Duration::from_millis);
+        // A run that GitHub has made and not begun: whether that was said (once), whether the reading waits for one
+        // now, whether the clock was set anew when it began (once), how often gh could not say which runs there
+        // are, and whether the runs were found ended with no check at the look before.
+        let (mut noted, mut in_line, mut reset) = (false, false, false);
+        let mut runs_refused = 0;
+        let mut ended_bare = false;
         let runs = loop {
             if stopped_within(stop, most.map_or(wait, |m: Duration| wait.min(m))) {
                 said.push_str(&self.ci_stop_all(dir, (owner, repo), commit));
@@ -929,15 +989,85 @@ impl Engine {
                 // What failed the first time is read no more, should GitHub's list still hold it.
                 runs.retain(|r| !a.old.contains(&r.0));
             }
-            if runs.is_empty() && once.is_none() && started.elapsed() > CI_START {
-                return ended(
-                    "error",
-                    format!(
-                        "{NO_START} within {} minutes: its CI must run on pushes to {CI_BRANCH}* branches",
-                        CI_START.as_secs() / 60
-                    ),
-                    &said,
-                );
+            if runs.is_empty() && once.is_none() && started.elapsed() > start {
+                // No check yet. A workflow run that GitHub has made and not begun has none: its machines are all
+                // taken, or an earlier run of the branch goes first. That is waited for, as a run that goes is.
+                let made = match self.ci_runs_made(dir, (owner, repo), commit) {
+                    Ok(made) => {
+                        runs_refused = 0;
+                        made
+                    }
+                    // Not known is not "none": asked again at the next look, a few times.
+                    Err(e) => {
+                        runs_refused += 1;
+                        if runs_refused >= GH_TRIES {
+                            return ended("error", format!("the commit's runs could not be read from {owner}/{repo} ({runs_refused} tries)"), &format!("{said}{e}\n"));
+                        }
+                        continue;
+                    }
+                };
+                if made.is_empty() {
+                    return ended(
+                        "error",
+                        format!(
+                            "{NO_START} within {}: its CI must run on pushes to {CI_BRANCH}* branches",
+                            minutes(start)
+                        ),
+                        &said,
+                    );
+                }
+                let waiting: Vec<&str> = made
+                    .iter()
+                    .filter(|(_, ended)| !ended)
+                    .map(|(id, _)| id.as_str())
+                    .collect();
+                if waiting.is_empty() {
+                    // Every run of the commit has ended and none left a check. One more look first: the list of
+                    // checks can be behind the run.
+                    if !ended_bare {
+                        ended_bare = true;
+                        continue;
+                    }
+                    return ended("error", ENDED_BARE.into(), &said);
+                }
+                ended_bare = false;
+                in_line = true;
+                if !noted {
+                    noted = true;
+                    said.push_str(NOT_BEGUN);
+                    told(CiTold::NotBegun);
+                    continue;
+                }
+                if started.elapsed() > whole {
+                    // Given up: the run goes too, so that it holds no later check of the branch.
+                    let stopped = waiting
+                        .iter()
+                        .filter(|id| self.ci_cancel(dir, (owner, repo), id))
+                        .count();
+                    return ended(
+                        "error",
+                        format!(
+                            "the project's CI had not begun the commit's run after {}: it waited there for a free machine, or behind an earlier run of the same branch. {}",
+                            minutes(whole),
+                            if stopped == waiting.len() {
+                                "Workroom stopped the run there"
+                            } else {
+                                "Workroom could not stop the run there, so it may still begin; it is not read"
+                            }
+                        ),
+                        &said,
+                    );
+                }
+                continue;
+            }
+            if in_line && !runs.is_empty() {
+                // Begun at last. The time it stood in GitHub's line is not the run's: its own time counts from here,
+                // the first time (a list that is empty again later gives no new time).
+                in_line = false;
+                if !reset {
+                    reset = true;
+                    started = std::time::Instant::now();
+                }
             }
             // One run that failed decides the check: the agent hears now, not once the slowest job has ended too,
             // and what still runs of that commit is stopped.
@@ -1062,13 +1192,13 @@ impl Engine {
                     }
                 }
             }
-            if started.elapsed() > CI_WAIT {
+            if started.elapsed() > whole {
                 let left: Vec<&str> = runs.iter().filter(|r| !r.2).map(|r| r.1.as_str()).collect();
                 return ended(
                     "error",
                     format!(
-                        "the project's CI had not ended after {} minutes ({}still running)",
-                        CI_WAIT.as_secs() / 60,
+                        "the project's CI had not ended after {} ({}still running)",
+                        minutes(whole),
                         if left.is_empty() {
                             String::new()
                         } else {
@@ -1169,6 +1299,20 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_run_that_github_has_not_begun_is_one_that_has_not_ended() {
+        // gh's lines: a run's number and how far it is. Whatever is not "completed" is still to come.
+        let lines = "51\tcompleted\n52\tpending\n53\tqueued\n54\tin_progress\n\tqueued\nnot a line\nx9\tqueued\n";
+        let made: Vec<(String, bool)> = [("51", true), ("52", false), ("53", false), ("54", false)]
+            .map(|(id, ended)| (id.to_string(), ended))
+            .into();
+        assert_eq!(runs_made(lines), made);
+        assert_eq!(runs_made("51\tcompleted\n"), made[..1]);
+        assert!(runs_made("").is_empty());
+        assert_eq!(minutes(CI_START), "4 minutes");
+        assert_eq!(minutes(Duration::from_secs(60)), "1 minute");
+    }
 
     #[test]
     fn a_jobs_log_is_read_for_what_failed_without_its_times() {
