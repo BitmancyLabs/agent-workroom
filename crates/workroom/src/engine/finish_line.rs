@@ -81,6 +81,9 @@ pub(super) struct Line {
     /// Where a test ends the finish half way.
     #[cfg(test)]
     pub(super) cut: Mutex<&'static str>,
+    /// A test has the line looked along the moment a task stands in it.
+    #[cfg(test)]
+    looked_at: Mutex<bool>,
     /// What a test has in place of [`UNREAD_HOLDS`].
     #[cfg(test)]
     unread_holds: Mutex<Option<Duration>>,
@@ -372,15 +375,23 @@ impl Engine {
             self.finish_soon();
             return self.finish_waits(task_id);
         }
-        let project = {
+        let (project, moving) = {
             let _gate = self.starting.of(task_id);
             let (_, project) = self.ready_to_finish(task_id, seen)?;
             self.finish_is_online(task_id, seen)?;
+            // The line is taken before the task stands in it: a look of the clock or of a turn's end would find the task
+            // there first, take it in itself, and leave the person with "in line" though nothing is ahead.
+            let moving = self.finish_begin(int(&project, "id"));
             self.finish_put(task_id, &project, seen, choices, says)?;
-            project
+            #[cfg(test)]
+            if *lock(&self.finish_line.looked_at) {
+                self.finish_soon();
+            }
+            (project, moving)
         };
         let project_id = int(&project, "id");
-        let moving = self.finish_begin(project_id);
+        // Who was at the line then may be done by now, or looks once more and finds the task.
+        let moving = moving.or_else(|| self.finish_begin(project_id));
         // Also while the line stands still, or others go in: it may be done by the time its turn comes.
         if let Some(row) = self.finish_row(task_id) {
             if self.finish_check(&row) == Check::Needed {

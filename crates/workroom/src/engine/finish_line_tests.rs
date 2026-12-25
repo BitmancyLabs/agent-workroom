@@ -273,6 +273,30 @@ fn with_nothing_ahead_a_finish_goes_in_at_once_and_leaves_nothing_in_the_line() 
     });
 }
 
+/// The clock and the end of every turn look along the line. One of them just as the person finishes a task does not take it
+/// from them: its work is in when Finish is answered, and not "in line" with nothing ahead.
+#[test]
+fn a_look_at_the_line_as_a_task_is_finished_leaves_it_to_the_person() {
+    in_both("fl-looked-at", |p| {
+        *lock(&p.e.finish_line.looked_at) = true;
+        for text in ["two\n", "three\n"] {
+            let t = p.task("a.txt", text);
+            let done = p.finish(t).unwrap();
+            assert!(done["merge_commit"].is_string(), "{done}");
+            assert_eq!(
+                (p.state(t).as_str(), p.read("a.txt")),
+                ("merged", text.into())
+            );
+        }
+        // While another one is at the line it waits, and goes in from there.
+        let t = p.task("b.txt", "two\n");
+        let moving = p.e.finish_begin(p.project).unwrap();
+        assert_eq!(p.finish(t).unwrap()["in_line"], true);
+        drop(moving);
+        p.wait("it is in", || p.state(t) == "merged");
+    });
+}
+
 /// Whoever waits for the line does not keep the one at it there: each look that was asked for meanwhile is one more.
 #[test]
 fn a_slow_look_is_over_also_while_somebody_waits_for_the_line() {
