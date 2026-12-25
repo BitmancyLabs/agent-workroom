@@ -312,7 +312,7 @@ function Quick({ b }: { b: Block & { t: "quick" } }) {
   const how = b.state === "waiting" ? `${what}: it waits until the run before it is done`
     : b.state === "room" ? `${what}: it waits for ${b.copy ? "this task’s copy of the ready-made build" : "room on this machine"}`
     : b.state === "running" ? `${what}: looking at ${b.thrown ? "what the agent tries in its copy" : "what this task has changed"}…`
-    : b.state === "dropped" ? `${what}: ${b.after ? "ended before it was done" : "not run, as the agent finished before it could begin"}`
+    : b.state === "dropped" ? `${what}: ${b.after ? `ended before it was done${b.endedWhy ? `: ${b.endedWhy}` : ""}` : "not run, as the agent finished before it could begin"}`
     : b.state === "cut" ? `${what}: ${b.began ? "it did not end, as Workroom restarted before it was done" : "not run, as Workroom restarted before it could begin"}`
     : b.state === "nothing" ? `${what}: it found nothing in ${b.thrown ? "what the agent tried in its copy" : "what it looked at"}`
     : b.state === "found" ? `${what}: it found something${b.thrown ? " in what the agent tried in its copy" : ""}`
@@ -322,7 +322,7 @@ function Quick({ b }: { b: Block & { t: "quick" } }) {
     open={!["waiting", "room", "dropped", "cut", "nothing"].includes(b.state)}>
     <summary>{`${how}${b.secs != null ? ` · ${spentWords(Math.round(b.secs))}` : ""}`}</summary>
     {(b.state === "found" || b.state === "unsure") && b.why && !own ? <p className="check-why small">{b.why}</p> : null}
-    {b.ended ? <p className="quick-ended small">{b.ended}</p> : null}
+    {b.ended && !b.endedWhy ? <p className="quick-ended small">{b.ended}</p> : null}
     {own ? <p className="own-said small whitespace-pre-wrap wrap-anywhere">{b.output}</p>
       : <pre className="step-out mono small">{`$ ${b.command}${b.output ? `\n\n${b.output}` : ""}`}</pre>}
     {sent || b.who ? <p className="quick-who small dim">{sent ? "The agent has it: you sent it to put right." : b.who}</p> : null}
