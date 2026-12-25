@@ -447,8 +447,15 @@ impl Engine {
                 .pull_row(task_id)
                 .is_some_and(|r| match text(&r, "state") {
                     "open" => true,
-                    // On its way, or cut there.
-                    "sending" => int(&r, "number") > 0 || self.in_finish_line(task_id),
+                    // On its way, or cut there. One that never got as far as a pull request, and is finished anew, goes where
+                    // its project's work goes now.
+                    "sending" => {
+                        int(&r, "number") > 0
+                            || (self.in_finish_line(task_id)
+                                && self
+                                    .finish_row(task_id)
+                                    .is_some_and(|l| !text(&l, "goes").is_empty()))
+                    }
                     _ => false,
                 })
     }

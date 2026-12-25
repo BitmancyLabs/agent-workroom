@@ -1216,10 +1216,11 @@ impl Engine {
         if online(row) {
             return self.finish_sends(row, project);
         }
-        // Of a Finish that was to go online and never got as far as a pull request nothing is followed any more.
+        // Nothing is followed online any more: of a Finish that never got as far as a pull request, or of one that ended there
+        // without its work coming in.
         if self
             .pull_row(task_id)
-            .is_some_and(|r| text(&r, "state") == "sending")
+            .is_some_and(|r| text(&r, "state") == "sending" || pull_stands::over(&r))
         {
             self.pull_forget(task_id)?;
         }

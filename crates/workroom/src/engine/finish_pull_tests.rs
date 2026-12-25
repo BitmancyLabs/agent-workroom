@@ -1140,3 +1140,44 @@ fn one_that_changed_another_project_after_it_went_online_is_taken_back_first() {
     o.p.wait("it is in both", || o.p.state(t) == "merged");
     assert!(o.p.dir.join("docs/d.txt").exists());
 }
+
+#[test]
+fn what_ended_online_without_coming_in_does_not_hold_a_finish_into_the_project() {
+    // Its branch went there, and no pull request could be opened for it.
+    let o = Online::on("fp-not-opened");
+    let t = o.p.task("a.txt", "two\n");
+    let down = o.p.dir.join("down");
+    std::fs::write(&down, "gh: Validation Failed\t-X POST").unwrap();
+    o.finish(t);
+    assert_eq!(
+        (&o.row(t)["state"], &o.row(t)["number"]),
+        (&json!("sending"), &json!(0))
+    );
+    // And one that was closed there.
+    std::fs::remove_file(&down).unwrap();
+    let closed = o.p.task("b.txt", "two\n");
+    o.finish(closed);
+    let number = o.row(closed)["number"].to_string();
+    o.there(&["close", &number, "bob"]);
+    o.look();
+    assert_eq!(o.row(closed)["state"], "closed");
+
+    let off = json!({"online": false});
+    o.p.e.set_finish_by(o.p.project, &off).unwrap();
+    for id in [t, closed] {
+        assert!(o.p.e.finish_shown(id, &json!({})).is_ok());
+        o.p.finish(id).unwrap();
+        o.p.wait("it is in the project", || o.p.state(id) == "merged");
+        o.look();
+        assert_eq!(o.row(id), Value::Null, "nothing is followed online");
+        assert!(o.p.view(id).is_null(), "nor said of it");
+        let said =
+            o.p.e
+                .record_entries(Some(id), Some("task.merge"), 9)
+                .unwrap();
+        assert!(
+            !said.to_string().contains("pull_request"),
+            "it did not come by one"
+        );
+    }
+}
