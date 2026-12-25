@@ -858,7 +858,7 @@ impl Engine {
                    branch = excluded.branch, number = excluded.number, url = excluded.url, seen = excluded.seen, \
                    sent = excluded.sent, way = '', why = '', ended_by = '', unread = 0, landed = 0, \
                    merged_as = '', there = '', since = excluded.since, person_id = excluded.person_id, earlier = excluded.earlier, \
-                   rules = excluded.rules, rules_why = '', \
+                   rules = excluded.rules, rules_why = '', again = 0, \
                    armed = CASE excluded.number WHEN 0 THEN '' ELSE armed END, rules_at = excluded.rules_at",
                 params![task_id, int(project, "id"), there.repo.words(), there.base(), branch, number,
                     row.as_ref().map_or("", |r| text(r, "url")), seen, sent, now(), people::at_hand(), json!(parts).to_string(),

@@ -15,7 +15,9 @@
 //! - **Writing to the task's agent holds it** ([`HELD`]): GitHub is told at once not to merge by itself, and that is read
 //!   back. Merged in that moment all the same, it is as any that was merged while its task went on.
 //! - **Turned off online**, or thrown out of GitHub's line: the person is told with GitHub's reason ([`OFF`]), and
-//!   nothing is turned on again before they say so ([`Engine::pull_rules_again`]).
+//!   nothing is turned on again before they say so ([`Engine::pull_rules_again`]). But for one time: where GitHub itself
+//!   took it out of its line, whose checks run on several changes together, it joins again by itself (`again`), the same
+//!   commit by the same rules. Mostly the failure is another change's. A second time it is the person's.
 //! - **Newer work online**: where a rule wants the branch up to date, GitHub brings it up to date, one pull request at a
 //!   time. All at once, each merge would have the checks of all the others run again.
 //!
@@ -132,6 +134,12 @@ pub(super) fn words(row: &Value) -> Option<(String, String)> {
                 "GitHub could not bring it up to date by itself ({why}). Bring it up to date, then finish it again: that \
                  adds to the same pull request"
             ),
+        )),
+        "" | "queued" if on && int(row, "again") > 0 => Some((
+            "Waits online".into(),
+            "GitHub took it out of its line for merging once, as it does when checks fail there. Often another change is at \
+             fault, so it went in line once more by itself. The project here stays as it is until it is merged"
+                .into(),
         )),
         "" if on => Some((
             "Waits online".into(),
@@ -269,9 +277,18 @@ impl Engine {
         let (dir, sent) = (Path::new(project.folder()), text(row, "sent"));
         let told = p.by_itself || p.queued;
         let lately = now() - int(row, "rules_at") < A_WHILE;
-        if text(row, "armed") == sent {
+        let armed = text(row, "armed") == sent;
+        let first = int(row, "again") == 0 && p.thrown_out && p.in_the_way.is_empty();
+        // By itself only while the project still has GitHub merge such work.
+        let joins_again =
+            armed && !told && !lately && first && self.github_merges(int(row, "task_id"), project);
+        if armed && !joins_again {
             if !told && !lately {
                 let why = match p.stopped.as_str() {
+                    _ if p.thrown_out && int(row, "again") > 0 => {
+                        "it joined GitHub's line for merging once more by itself, and is not in it any more, as when checks fail there again"
+                    }
+                    _ if p.thrown_out => "checks failed while it waited its turn there",
                     "" => {
                         "it was turned off there, or a check failed while it waited its turn there"
                     }
@@ -305,8 +322,9 @@ impl Engine {
         let wanted = self.db(|c| {
             db::exec(
                 c,
-                "UPDATE pull_requests SET armed = ?1 WHERE task_id = ?2 AND number = ?3 AND rules = ?4 AND sent = ?5 AND state = 'open'",
-                params![ASKED, int(row, "task_id"), int(row, "number"), ON, sent],
+                "UPDATE pull_requests SET armed = ?1, again = again + ?6, rules_at = CASE ?6 WHEN 0 THEN rules_at ELSE ?7 END \
+                 WHERE task_id = ?2 AND number = ?3 AND rules = ?4 AND sent = ?5 AND state = 'open'",
+                params![ASKED, int(row, "task_id"), int(row, "number"), ON, sent, i64::from(joins_again), now()],
             )
         });
         if !wanted.is_ok_and(|n| n > 0) {
@@ -326,8 +344,8 @@ impl Engine {
                     json!({"number": p.number, "repo": repo.words(), "commit": p.head}),
                 );
             }
-            // It may not know yet itself whether the rules are met.
-            Err(_) if lately => {}
+            // It may not know yet itself whether the rules are met, or could not be reached: asked again with the next look.
+            Err(_) if lately || joins_again => {}
             Err(why) => self.pull_rules_set(
                 row,
                 OFF,
@@ -478,7 +496,8 @@ impl Engine {
             self.db(|c| {
                 db::exec(
                     c,
-                    "UPDATE pull_requests SET rules = ?1, rules_why = '', way = '', rules_at = ?2, person_id = ?3 WHERE task_id = ?4",
+                    "UPDATE pull_requests SET rules = ?1, rules_why = '', way = '', rules_at = ?2, person_id = ?3, again = 0 \
+                     WHERE task_id = ?4",
                     params![ON, now(), people::at_hand(), task_id],
                 )
             })?;
