@@ -117,7 +117,12 @@ fn only_what_was_sent_to_the_same_address_from_here_counts_as_sent() {
     assert_eq!(last_sent(&dir, "here", "task/t1"), Some(sent));
     forget_sent(&dir, None, "task/t1").unwrap();
     assert_eq!(last_sent(&dir, "here", "task/t1"), None);
-    assert_eq!(last_sent(&dir, "here", "task/t10"), Some(base));
+    assert_eq!(last_sent(&dir, "here", "task/t10"), Some(base.clone()));
+
+    // Other work that gets the name later does not follow what this one sent.
+    let other = wt.with_file_name("other");
+    worktree_add_at(&dir, &other, "task/t10", &base).unwrap();
+    assert_eq!(last_sent(&dir, "here", "task/t10"), None);
 }
 
 #[test]

@@ -378,8 +378,6 @@ impl Engine {
             ))
         })?;
         worktree::worktree_add_at(repo, &worktree, &branch, &base_sha).map_err(|e| no(409, e))?;
-        // Another task may have had the name and pushed it: this one's work is not built on that.
-        worktree::forget_sent(repo, None, &branch).map_err(|e| no(409, e))?;
         let shown = worktree.to_string_lossy().into_owned();
         let agent_id = self.agent_id(task_id);
         let sid = self.db(|c| {
