@@ -62,6 +62,11 @@ try {
   ok(both.length === 2 && /Chrome on Linux This browser Signed in today, last used today Sign out/.test(both[0]) && /^Safari on iPhone Signed in today/.test(both[1]) && !/This browser/.test(both[1]),
     "both sign-ins are there, in plain words, and this browser is marked", both.join(" | "));
   ok(!/\b(session|token|revoke)/i.test(await b.text("#settings-body")), "no word of a program's insides", await b.text("#settings-body"));
+  await b.type("#settings-find", (await b.text("#sign-out-others")).toLowerCase());
+  ok(await b.until("/^1 found/.test(document.querySelector('#settings-find-found').textContent.trim())", "the count", 5000).then(() => b.visible("#sign-out-others"), () => false),
+    "the search finds this part by the words on its button", await b.text("#settings-find-found"));
+  await b.type("#settings-find", "");
+  await count(b, 2);
   await b.click("[data-sign-in]:nth-of-type(2) button");
   await covered(second, "ended from the first browser, the second one's open page asks for the password");
   await count(b, 1);

@@ -17,7 +17,7 @@ import { BACKUP_CODE, BackupCode } from "./BackupCode";
 export const SIGNING_IN: [string, string] = ["signing-in", "Signing in"];
 const WHERE = "Where you are signed in", CHANGE = "Change the password", EVERYWHERE = "Sign out everywhere";
 /** What Settings' search finds this part by. */
-export const SIGNING_IN_WORDS = [SIGNING_IN[1], WHERE, CHANGE, EVERYWHERE, BACKUP_CODE, "page password devices browsers log out forgot recovery"];
+export const SIGNING_IN_WORDS = [SIGNING_IN[1], WHERE, CHANGE, EVERYWHERE, BACKUP_CODE, "page password devices browsers log out else forgot recovery"];
 
 // As `password::MIN_LEN` in crates/signin has it, which decides.
 const LEAST = 15;
@@ -169,7 +169,7 @@ function ChangePassword({ here, hasCode, onCode }: { here: boolean; hasCode: boo
         </div>
         <Refusal id="password-wrong" text={wrong.all} />
         <p role="status" id="password-said" className="text-sm font-medium">{said}</p>
-        <p className="text-xs text-muted-foreground">Forgot it? {hasCode && !here ? "Sign out, and the sign-in page takes your backup code. Or on the computer that runs Workroom" : here ? "On this computer" : "On the computer that runs Workroom"}, type <code>workroom password set</code> in a terminal to choose a new one.</p>
+        <p className="text-xs text-muted-foreground">Forgot it? {hasCode && !here ? "With your backup code at hand, sign out: the sign-in page takes it. Or on the computer that runs Workroom" : here ? "On this computer" : "On the computer that runs Workroom"}, type <code>workroom password set</code> in a terminal to choose a new one.</p>
       </form>
     </>
   );
