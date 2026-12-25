@@ -113,9 +113,16 @@ impl Online {
         self.p.view(id)
     }
 
+    /// A look at them of the test's own. The engine's looks go on beside it: one that asked GitHub before the test did
+    /// something there is waited for, or it would keep what it heard over what this one hears.
     pub fn look(&self) {
         self.p.wait("nobody is at the line", || {
             self.p.e.finish_is_free(self.p.project)
+        });
+        let looking = std::cell::RefCell::new(None);
+        self.p.wait("no other look goes on", || {
+            *looking.borrow_mut() = self.p.e.pulls_looking(self.p.project);
+            looking.borrow().is_some()
         });
         self.p.e.pulls_walk(self.p.project);
     }
