@@ -83,6 +83,9 @@ def budget_places(base, others):
     refused = [h.call("POST", f"/api/tasks/{t}/prompt", {"text": "say more"}) for t in (anew, c)]
     side = h.call("POST", f"/api/tasks/{a}/sides", {"text": "what is this?"})
     check(all(st == 409 and "the budget desk" in x["error"] and "the budget own" in x["error"] for st, x in refused), "past them neither the coordinator nor a task starts", str(refused))
+    said = h.call("POST", "/api/budgets/own", {"limit": 40}), h.call("POST", "/api/budgets/own/remove")
+    gone = h.entries("settings.budget.remove")[-1]["detail"]["scope"]
+    check([st for st, _ in said] == [200, 200] and gone == f"project:{desk}", "one written with a slash at the end of its folder is changed and removed as any other", str((said, gone)))
     check(side[0] == 200, "and a task of another workspace can still be asked beside", str(side))
 
     # Seen from one organization: its own. And on the command line.

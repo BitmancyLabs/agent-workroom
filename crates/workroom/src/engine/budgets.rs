@@ -862,7 +862,9 @@ impl Engine {
             .ok_or_else(|| not_found("budget", id))?;
         let mut after = before.clone();
         after.put_budget(id, None);
-        let detail = json!({"id": id, "scope": was.scope, "measure": was.measure, "limit": was.limit,
+        // As its other entries say it, so that the entry is where the budget was.
+        let scope = budgets::Scope::parse(&was.scope).map_or(was.scope, |s| s.text());
+        let detail = json!({"id": id, "scope": scope, "measure": was.measure, "limit": was.limit,
             "period": was.period, "tz": was.tz, "warn_at": was.warn_at});
         let file = self.save_budgets(&before, &after, "settings.budget.remove", detail)?;
         Ok(json!({
@@ -969,7 +971,9 @@ fn places_of(agents: &settings::Agents) -> budgets::Places<'_> {
 /// The two scopes that only read so far. An earlier Workroom refuses a settings file that names one, and does not start:
 /// they are not written before the version that a person goes back to can read them.
 fn not_yet_set(scope: &budgets::Scope, was: Option<&str>) -> R<()> {
-    if !asks_where(scope) || was == Some(scope.text().as_str()) {
+    // Read as the file's is: it may have the same folder with a slash at the end.
+    let same = was.is_some_and(|was| budgets::Scope::parse(was).as_ref() == Ok(scope));
+    if !asks_where(scope) || same {
         return Ok(());
     }
     Err(no(
