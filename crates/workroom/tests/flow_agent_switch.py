@@ -101,6 +101,19 @@ def agent_switch(base, others):
                 modes.append((v["task"]["mode"], v["task"]["agent_on"]))
                 h.move(c, "work")
                 h.wait(c, rested)
+        # Chosen before any step put an agent on the item: neither is that the step's agent's.
+        h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("own-first", "own",
+            step_yaml("own", "Own", "active"),
+            step_yaml("work", "Work", "active", agent="plain"))})
+        d = h.new_task(project, "heard", title="Chosen first", workflow="own-first", mode="ask", start=True)
+        h.wait(d, lambda v: idle(v) and len(v["turns"]) == 1)
+        h.move(d, "work")
+        h.wait(d, rested)
+        h.ok("POST", f"/api/tasks/{d}/config", {"mode": "accept-edits"})
+        h.ok("POST", f"/api/tasks/{d}/prompt", {"text": "heard"})
+        v = h.wait(d, lambda v: idle(v) and len(v["turns"]) == 2)
+        check(v["task"]["agent_on"] is not None and v["task"]["mode"] == "ask", "a freer mode chosen before a step's agent ever worked on the item is not that agent's either",
+              json.dumps([v["task"]["agent_on"], v["task"]["mode"]]))
         check(modes == [("ask", "ask"), ("accept-edits", None), ("plan", "plan")],
               "a freer mode chosen for the item is its own agent's alone, and a stricter one the step's agent's too", json.dumps(modes))
     except Exception as e:

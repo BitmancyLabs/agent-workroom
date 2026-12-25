@@ -22,12 +22,8 @@ impl Engine {
         let other_program = own
             .as_ref()
             .is_some_and(|o| task["runs_program"].as_str() != o.get("runs_program").map(|p| &**p));
-        let chosen_for = || match own.as_ref().and_then(|own| own.get("kind")) {
-            Some(kind) => self
-                .agent_of_kind(&self.dir_of_row(&task)?, kind)
-                .ok_or_else(|| no(409, "the item's own agent is not offered here any more")),
-            None => self.agent_of_task(task_id),
-        };
+        let kind = own.as_ref().and_then(|own| own.get("kind"));
+        let chosen_for = || self.agent_of_task_as(task_id, kind.map(String::as_str));
         let report: Value = task["agent_report"]
             .as_str()
             .filter(|_| !other_program)
@@ -45,6 +41,7 @@ impl Engine {
                 .unwrap_or(value)
                 .to_string()
         };
+        let mut kept_first = false;
         let mut said = Vec::new();
         let mut changed = serde_json::Map::new();
         for key in ["model", "effort", "mode"] {
@@ -60,8 +57,9 @@ impl Engine {
                 if !MODES.contains(&value.as_str()) {
                     return Err(no(400, "mode is ask, accept-edits or plan"));
                 }
-                let rule = chosen_for()?.rules.edits;
-                if value == "accept-edits" && rule == agent::rules::Answer::Deny {
+                if value == "accept-edits"
+                    && chosen_for()?.rules.edits == agent::rules::Answer::Deny
+                {
                     return Err(no(
                         409,
                         "your rules do not let an agent change files (rules.edits is deny)",
@@ -69,6 +67,12 @@ impl Engine {
                 }
             } else if !valid_choice(&value) {
                 return Err(no(400, format!("{key} is a name the agent offered")));
+            }
+            // On a workflow whose steps may put other agents on it, what it was made with is kept first: a step's agent
+            // that names no mode works in that one, however the person changes the item's own.
+            if Self::on_own_workflow(&task) && who_runs::own_in(&task).is_none() && !kept_first {
+                self.keep_own_agent(&self.row("tasks", task_id)?)?;
+                kept_first = true;
             }
             let before = match own.as_ref().and_then(|own| own.get(key)) {
                 Some(kept) => kept.clone(),

@@ -106,9 +106,8 @@ fn own_kept(row: &Value) -> Option<serde_json::Map<String, Value>> {
     }
 }
 
-/// Beside the agent the task was made to run as: the mode it had before the person chose another one while steps put
-/// their own agents on the task. A step's agent whose page names no mode works in the task's, and not more freely than
-/// this one (`mode_for_a_step`).
+/// Beside the agent the task was made to run as: the mode the task was made with, once the person chose another one. A
+/// step's agent whose page names no mode works in the task's, and not more freely than this one (`mode_for_a_step`).
 const STEPS_MODE: &str = "steps_mode";
 
 /// The mode of the two that lets an agent do less by itself.
@@ -125,8 +124,8 @@ fn asks_more<'a>(a: &'a str, b: &'a str) -> &'a str {
     }
 }
 
-/// The mode of a step's agent whose own page names none: the task's as it was when a step first put an agent on it, or
-/// the one a person chose since, whichever lets it do less.
+/// The mode of a step's agent whose own page names none: the one the task was made with, or the one a person chose since,
+/// whichever lets it do less.
 pub(super) fn mode_for_a_step(row: &Value) -> String {
     let Some(own) = own_kept(row) else {
         return text(row, "mode");
@@ -270,6 +269,10 @@ impl Engine {
             let ran = self.program_ran(&dir, &who);
             own_other = put_on(&mut who, to, ran.as_deref());
             kept.extend(who.into_iter().map(|(k, v)| (k.to_string(), json!(v))));
+            // A move that takes the mode along (to an account that may change no file) is of the agent it moves.
+            if let Some(mode) = mode.filter(|_| !another_is_on(row)) {
+                kept.insert("mode".into(), json!(mode));
+            }
             set.push(("own_agent", Value::Object(kept).to_string()));
         }
         let id = row["id"].as_i64().unwrap_or(0);
@@ -319,10 +322,14 @@ impl Engine {
     pub(in crate::engine) fn agent_back(&self, task: &Value, session: Option<&Value>) {
         let id = task["id"].as_i64().unwrap_or(0);
         let had = own_in(task).unwrap_or_else(|| who_in(task));
-        let has = self.row("tasks", id).ok().and_then(|now| own_in(&now));
+        let now = self.row("tasks", id).unwrap_or(Value::Null);
+        // With one agent alone the row says it. The start itself may have taken a model away there, for another program.
+        let kept = own_in(&now);
+        let has = kept.clone().unwrap_or_else(|| who_in(&now));
         let chosen: Vec<(&str, String)> = ["model", "effort", "mode"]
             .iter()
-            .filter_map(|k| Some((*k, has.as_ref()?.get(k)?.clone())))
+            .filter(|k| !now.is_null() && (kept.is_some() || !has[**k].is_empty()))
+            .map(|k| (*k, has[k].clone()))
             .filter(|(k, v)| had.get(k) != Some(v))
             .collect();
         let set: Vec<(&str, String)> = WHO
@@ -331,6 +338,9 @@ impl Engine {
             .map(|k| (*k, text(task, k)))
             .collect();
         let _ = self.write_who(id, &set, None);
+        if !chosen.is_empty() && kept.is_some() && own_in(task).is_none() {
+            let _ = self.keep_own_agent(task);
+        }
         for (key, value) in &chosen {
             let _ = self.put_choice(id, key, value);
         }
@@ -427,10 +437,17 @@ impl Engine {
     /// The person approved the plan of the agent that is on the task, which leaves plan mode. Where a step put it
     /// there, that says nothing of the mode the task's own agent has.
     pub(super) fn put_out_of_plan(&self, task_id: i64) -> R<()> {
-        if another_is_on(&self.row("tasks", task_id)?) {
-            return self.write_who(task_id, &[("mode", "ask".into())], None);
+        let row = self.row("tasks", task_id)?;
+        let mut set = vec![("mode", "ask".to_string())];
+        if let Some(mut own) = own_kept(&row).filter(|_| !another_is_on(&row)) {
+            for k in ["mode", STEPS_MODE] {
+                if own.get(k).is_some_and(|mode| mode == "plan") {
+                    own.insert(k.into(), json!("ask"));
+                }
+            }
+            set.push(("own_agent", Value::Object(own).to_string()));
         }
-        self.put_choice(task_id, "mode", "ask")
+        self.write_who(task_id, &set, None)
     }
 
     /// What the task's agent says it offers.
@@ -977,6 +994,13 @@ mod tests {
         let b = RunsAs::of("b", &eng.agent_of_kind("/tmp/no-such-proj", "b").unwrap());
         eng.run_task_as(&row(), &b, (true, true), None).unwrap();
         assert_eq!(modes(), "accept-edits ask accept-edits");
+        // Its plan approved, a task made to plan first is out of plan mode for its steps' agents too.
+        let t3 = talked(&eng, project, "a", "claude");
+        eng.put_choice(t3, "mode", "plan").unwrap();
+        eng.keep_own_agent(&eng.row("tasks", t3).unwrap()).unwrap();
+        eng.put_choice(t3, "mode", "plan").unwrap();
+        eng.put_out_of_plan(t3).unwrap();
+        assert_eq!(mode_for_a_step(&eng.row("tasks", t3).unwrap()), "ask");
         // One that may edit freely from the start: its step's agents may too, until a person says less.
         let t2 = talked(&eng, project, "a", "claude");
         let row2 = || eng.row("tasks", t2).unwrap();
@@ -1021,6 +1045,38 @@ mod tests {
                 ["", "plan", before]
             );
         }
+        // The first start that a step's agent takes: what the item was made with is still known, so a freer mode chosen
+        // meanwhile is not that agent's.
+        let t = talked(&eng, project, "a", "claude");
+        let row = || eng.row("tasks", t).unwrap();
+        eng.put_choice(t, "mode", "ask").unwrap();
+        let was = row();
+        eng.keep_own_agent(&was).unwrap();
+        eng.put_choice(t, "mode", "accept-edits").unwrap();
+        eng.agent_back(&was, None);
+        assert_eq!(
+            (text(&row(), "mode"), mode_for_a_step(&row())),
+            ("accept-edits".into(), "ask".into())
+        );
+        // An item with one agent alone, whose start moved it to an account that has another program.
+        let t = talked(&eng, project, "a", "claude");
+        let row = || eng.row("tasks", t).unwrap();
+        let was = row();
+        let cop = RunsAs::of(
+            "cop",
+            &eng.agent_of_kind("/tmp/no-such-proj", "cop").unwrap(),
+        );
+        eng.run_task_as(&was, &cop, (true, false), None).unwrap();
+        eng.put_choice(t, "mode", "plan").unwrap();
+        eng.agent_back(&was, None);
+        assert_eq!(
+            [
+                text(&row(), "kind"),
+                text(&row(), "model"),
+                text(&row(), "mode")
+            ],
+            ["a", "opus", "plan"]
+        );
         // With nothing chosen meanwhile, it is as it was.
         let was = row();
         eng.agent_back(&was, None);

@@ -216,9 +216,14 @@ impl Engine {
     }
 
     pub(crate) fn agent_of_task(&self, task_id: i64) -> R<AgentEntry> {
+        self.agent_of_task_as(task_id, None)
+    }
+
+    /// The same, were it to run as `kind`: the agent it was made to run as, while a step has put another on it.
+    pub(super) fn agent_of_task_as(&self, task_id: i64, kind: Option<&str>) -> R<AgentEntry> {
         let task = self.task(task_id)?;
         let project = self.project(task.project_id)?;
-        let kind = task.kind.as_str();
+        let kind = kind.unwrap_or(task.kind.as_str());
         let mut agent = self
             .agent_of_kind(project.folder(), kind)
             .ok_or_else(|| no(409, self.turned_off_words(kind)))?;
