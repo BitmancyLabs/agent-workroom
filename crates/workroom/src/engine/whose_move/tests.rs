@@ -1,6 +1,6 @@
 use super::*;
 
-fn engine(name: &str, settings: &str) -> (testdir::TestDir, Arc<Engine>) {
+pub(in crate::engine) fn engine(name: &str, settings: &str) -> (testdir::TestDir, Arc<Engine>) {
     let dir = testdir::TestDir::new("wr", name);
     let file = dir.join("settings.toml");
     std::fs::write(
@@ -26,11 +26,11 @@ fn engine(name: &str, settings: &str) -> (testdir::TestDir, Arc<Engine>) {
     (dir, engine)
 }
 
-fn sql(e: &Engine, text: &str, id: i64) {
+pub(in crate::engine) fn sql(e: &Engine, text: &str, id: i64) {
     e.db(|c| db::exec(c, text, params![id])).unwrap();
 }
 
-fn project(e: &Engine) -> i64 {
+pub(in crate::engine) fn project(e: &Engine) -> i64 {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let folder = format!("/nonexistent/{}", NEXT.fetch_add(1, Ordering::SeqCst));
     e.db(|c| crate::project_folder::for_a_test(c, "p", &folder))
@@ -38,7 +38,7 @@ fn project(e: &Engine) -> i64 {
 }
 
 /// A task at rest just now, its last turn done; `more` sets columns of its row.
-fn at_rest(e: &Engine, project: i64, more: &str) -> i64 {
+pub(in crate::engine) fn at_rest(e: &Engine, project: i64, more: &str) -> i64 {
     let id = e
         .db(|c| {
             let t = db::insert(
@@ -66,7 +66,7 @@ fn at_rest(e: &Engine, project: i64, more: &str) -> i64 {
 }
 
 /// Whose move it is, read for the task alone, and the same read for all tasks in one go, as the state is.
-fn said(e: &Engine, id: i64) -> Value {
+pub(in crate::engine) fn said(e: &Engine, id: i64) -> Value {
     let holds = waits::HoldsAll::default();
     let mut row = e.row("tasks", id).unwrap();
     row["pending"] = json!(0);
@@ -77,7 +77,12 @@ fn said(e: &Engine, id: i64) -> Value {
 }
 
 /// [`Engine::add_moves`] with the rows as they are now.
-fn moves(e: &Engine, tasks: &mut [Value], besides: usize, shares: &[Value]) -> Value {
+pub(in crate::engine) fn moves(
+    e: &Engine,
+    tasks: &mut [Value],
+    besides: usize,
+    shares: &[Value],
+) -> Value {
     let (_, rows) = e.at_once(None, |_| Ok(())).unwrap();
     e.add_moves(tasks, besides, shares, &rows).0
 }

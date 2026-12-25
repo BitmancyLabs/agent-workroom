@@ -216,7 +216,7 @@ impl Engine {
                     .db(|c| {
                         db::rows(
                             c,
-                            "UPDATE tasks SET archived_ts = ?1 WHERE project_id = ?2 AND archived_ts = 0 \
+                            "UPDATE tasks SET archived_ts = ?1, later = '' WHERE project_id = ?2 AND archived_ts = 0 \
                              AND state != 'discarded' RETURNING id",
                             params![ts, project_id],
                         )

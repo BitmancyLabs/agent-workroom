@@ -114,8 +114,16 @@ pub fn stands(status: &Value) -> String {
         };
         return format!("{at}. {}", attempt.trim_end_matches('.'));
     }
-    let at = standing(status);
     let next = &status["move"];
+    // The person has put it aside: it stands where it stands, and says so.
+    if next["later"].is_object() {
+        let until = match next["later"]["until"].as_i64() {
+            Some(ts) if ts > 0 => crate::budgets::shown(ts, &jiff::tz::TimeZone::system()),
+            _ => "something happens on it".into(),
+        };
+        return format!("{}, put aside until {until}", standing(status));
+    }
+    let at = standing(status);
     let words = plain(text(next, "words"));
     if words.is_empty() {
         return at.to_string();
@@ -666,6 +674,25 @@ fn quick_words(quick: &Value) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_task_put_aside_says_so_beside_where_it_stands() {
+        let said = |until: i64| {
+            stands(
+                &json!({"id": 5, "title": "T", "standing": "ready", "move": {"who": "", "later": {"since": 1, "until": until}}}),
+            )
+        };
+        assert!(
+            said(0).ends_with(", put aside until something happens on it"),
+            "{}",
+            said(0)
+        );
+        assert!(
+            said(1_700_000_000).contains(", put aside until 2023-11-1"),
+            "{}",
+            said(1_700_000_000)
+        );
+    }
 
     #[test]
     fn a_quick_check_does_not_read_like_a_check() {

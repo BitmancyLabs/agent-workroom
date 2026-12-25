@@ -243,6 +243,7 @@ pub(super) fn say_choice(pieces: &[Piece], task_id: i64, said: &mut Value) {
     if mine {
         said["why"] = json!("choose");
         said["words"] = json!(piece.words);
+        said["not_later"] = json!(later::ATTEMPTS);
     }
 }
 

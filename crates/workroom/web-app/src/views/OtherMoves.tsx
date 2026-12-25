@@ -40,7 +40,7 @@ export function OtherMoves({ st, id, className }: { st: any; id: string; classNa
 }
 
 /** A task that changed no file has an answer to read: nothing waits on it, so none of its buttons is the main one. */
-export function AnswerCard({ t, at, said, open }: { t: any; at: { "data-task": number; project: string; ts: number; title: string }; said: ReactNode; open: (label: string) => ReactNode }) {
+export function AnswerCard({ t, at, said, open }: { t: any; at: { "data-task": number; project: string; ts: number; title: string; from?: string; later: ReactNode }; said: ReactNode; open: (label: string) => ReactNode }) {
   return (
     <WaitCard {...at} data-answer="" tone="grey" icon={MessageSquareText} kind="Answer ready to read"
       actions={<>{open("Read it")}<CardButton className="need-close" title={CLOSE_TITLE} onClick={() => void closeTask(t.id)}>{CLOSE_WORDS}</CardButton></>}>

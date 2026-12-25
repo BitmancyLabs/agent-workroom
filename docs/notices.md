@@ -26,11 +26,34 @@ another item drives tells you nothing when its turn ends or fails, for they look
 ([task-command.md](task-command.md#whose-move-it-is)). It tells you once when it becomes yours: they gave it to you, or
 have been quiet for too long. An ask always reaches you.
 
+An item you put aside (below) tells you nothing until it is back. When its time has come, one notification says so.
+
 Each is written once, where it happens, so a restart tells nothing again. One that tells of what is settled since
 counts as read by itself: an ask answered, or cancelled when its turn was stopped or cut, and an item told ready,
 failed, interrupted or made that has since been merged, discarded or set to work again. A turn you stopped yourself tells you
 nothing. A notification about what you have open in front of you (the item's page, the team chat) counts as read
 at once. Workroom keeps the newest 500.
+
+## Put aside until later
+
+**Later**, on the cards of Needs you and with the other buttons of an item's own page, puts aside what an item waits
+for: for 3 hours, until tomorrow morning or next week, until a time you pick, or until something happens. The menu says
+which day and time each choice means where you are, and that moment is kept, whatever clock or device you look from later.
+
+- **What changes:** the item leaves Needs you, its number, and the bell. It goes on standing where it stands: its
+  agent works, or waits for your answer, as before. Its own page says that it is put aside and until when, and so does
+  `workroom task list`.
+- **It comes back** at its time, before the others of its kind, and says when you put it aside. It is back earlier
+  when something new on it needs you: a new question, a turn that ended or failed, a check that failed, being sent back
+  or being given to you. What it waited for already does not bring it back. Where its workflow would move it on by
+  itself at a known time, it is back before that, up to an hour ahead.
+- **It ends** when you do something on the item that is an answer to it: write to it, answer its agent, finish or
+  archive it. "2 put aside", at the end of Needs you, lists such items, each with **Bring back now**.
+- **What can't be put aside** is what holds others up: "Before you start", and an item on which the line of finished
+  work stands still. Nor can one of several attempts at the same work. The menu says why.
+
+It is for the whole Workroom, as the archive is, and the record says who did it; a list for each person comes with
+sharing a Workroom.
 
 ## What's new
 
@@ -62,4 +85,5 @@ open in a tab you are not looking at.
 | `GET /api/notices` | The notifications not cleared, newest first (at most 100): `kind`, `title`, `body`, `ts`, `read`, `open` (the page address it opens), `waiting` (for an ask or a held message: whether it still waits; otherwise null), `now` (for a ready item: `merged`, `done` (closed with nothing to bring in), `discarded`, or `finish` with `into`, the base branch, when its workflow ended with Finish left; otherwise null); and `unread`, the count |
 | `POST /api/notices/read` | Mark read: `{"ids": [N, ...]}` or `{"all": true}`. With `?org=ID`, as the page asks, `all` is that [organization](agents.md#organizations-on-the-page)'s and this computer's own, as is the list of `GET`, which then says how many are unread in the others (`elsewhere`) |
 | `POST /api/notices/clear` | Clear: the same body |
+| `POST /api/tasks/N/later` | Put an item aside: `{"until": SECONDS}` since 1970, at most a year ahead, or `{}` until something happens. With `waits_for`, the names an item's `move` gives for what waits on it, it is refused when something came since you looked. `{"later": false}` brings it back. An item's `move` has `later` (`since`, `until`, 0 for no time) while it is put aside, `put_aside` (since when it was) once it is back at its time, and `not_later` (why it can't be) |
 | `GET /api/news` | What's new: `entries`, newest first, each with `id`, `date`, `time` (UTC), `title`, `body`, `open` (a page address, or empty), `moved` (`was`, `now`), `kind` (`new`, `improved` or `fixed`), `highlight` (whether it is one of the few big ones), `version` (empty when it is in none yet) and `unseen` (whether a What's new notification that you have neither read nor cleared tells of it); and `versions`, newest first by number, each with `version`, `date` and `time` (UTC) |

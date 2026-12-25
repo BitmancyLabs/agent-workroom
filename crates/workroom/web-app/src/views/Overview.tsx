@@ -19,6 +19,8 @@ import { attemptOf, atWork, canChoose, couldNotStart, isOpenAttempt, placeOfRow,
 import { capital, checkWaits, choiceWaits, choiceWords, cutWords, failWords, finishBack, finishCombined, finishLabel, finishPlace, finishWaits, finishWords, flowOf, goesOn, goesOnline, isClosed, lineOf, local, notStarted, restWhy, restWords, STATE_WORDS, type TaskState, stageOf, turnCut, turnFailed } from "../lib/words";
 import { moveOf, othersOf, yoursOf } from "../lib/move";
 import { MoveLine } from "../task/MoveLine";
+import { LaterMenu, PutAside } from "../task/Later";
+import { backWords } from "../lib/putAside";
 import { AnswerCard, OtherMoves } from "./OtherMoves";
 import { ago, clockTime } from "../lib/time";
 import { plainWhy } from "../lib/plain";
@@ -64,8 +66,10 @@ const taskTitleOf = titleIn;
 // What waits on the person, as the server says (lib/move.ts): what stops work first, then their turn, then answers to
 // read; oldest wait first in each.
 function needsOf(st: any): Task[] {
-  const at = (t: Task) => (LEVEL[moveOf(t).level] ?? 1) * 10 + (ORDER[stageOf(t)] ?? 5);
-  return yoursOf(st).sort((a: Task, b: Task) => at(a) - at(b) || (a.state_ts ?? 0) - (b.state_ts ?? 0));
+  const at = (t: Task) => ORDER[stageOf(t)] ?? 5;
+  // One that is back after it was put aside stands before the others of its group.
+  const back = (t: Task) => (moveOf(t).put_aside ? 0 : 1), level = (t: Task) => LEVEL[moveOf(t).level] ?? 1;
+  return yoursOf(st).sort((a: Task, b: Task) => level(a) - level(b) || back(a) - back(b) || at(a) - at(b) || (a.state_ts ?? 0) - (b.state_ts ?? 0));
 }
 
 // What each waiting task asks, read once per set of open requests: the Overview shows the command or the question
@@ -128,7 +132,7 @@ function NeedCard({ t, st, v }: { t: Task; st: any; v?: any }) {
   // What every card of this task says: the task, its project and since when.
   const project = here?.nameOf(t.project_id) ?? projectNameOf(st, t.project_id);
   // One of several attempts at the same work says which it is.
-  const at = { "data-task": t.id, project: attemptOf(t) ? `${project} · ${attemptOf(t)!.words}` : project, ts: t.state_ts, title: t.title };
+  const at = { "data-task": t.id, project: attemptOf(t) ? `${project} · ${attemptOf(t)!.words}` : project, ts: t.state_ts, title: t.title, from: backWords(t) || undefined, later: <LaterMenu task={t} /> };
   const open = (label: string, main = false, tab?: "changes") => <CardButton main={main} className="need-open" onClick={() => openTask(t.id, tab)}>{label}</CardButton>;
   // The card's heading says that the person can choose, which the server's words end with: the line says how they stand.
   if (canChoose(t)) return <WaitCard {...at} data-choose tone="amber" icon={ListChecks} kind="You can choose now" actions={<CardButton main className="need-open" onClick={() => go(placeOfRow(t))}>Compare and choose</CardButton>}><What>{`${tryWords(t).split(";")[0]}.`}</What></WaitCard>;
@@ -188,7 +192,7 @@ function NeedCard({ t, st, v }: { t: Task; st: any; v?: any }) {
     </WaitCard>
   );
 }
-type At = { "data-task": number; project: string; ts: number; title: string };
+type At = { "data-task": number; project: string; ts: number; title: string; from?: string; later: ReactNode };
 type Open = (label: string, main?: boolean, tab?: "changes") => ReactNode;
 // An item whose own workflow ended in a final step, its work not merged: Finish is left, and it is offered here, asked
 // first as everywhere.
@@ -526,6 +530,7 @@ export function NeedsView() {
             <EmptyState icon={<CheckCheck className="size-5" />} title="Nothing waits on you" body="When an agent asks you something, ends its turn or suggests something, it shows here." />
           </div>}
           <OtherMoves st={own} id="needs-others" className="w-full" />
+          <PutAside st={own} />
         </div>
         <aside aria-label="Running now" className="wb-lift min-w-0 rounded-2xl border border-border bg-card p-4">
           <h2 className="flex items-center gap-2 px-2 font-display text-base font-semibold tracking-tight">Running now

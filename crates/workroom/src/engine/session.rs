@@ -183,6 +183,9 @@ impl Engine {
             // So that the flow check sees an agent that ends its turn before the rest of the answer is kept.
             crate::test_hooks::wait(test_hook!("WORKROOM_TEST_ANSWER_SENT_PAUSE_MS"));
         }
+        if rule.is_none() {
+            self.later_is_over(task_id, "answer");
+        }
         let line = sent.map(|(line, _)| line);
         // An "always allow" for a project holds until taken back, or for the days `rules.project_allow_days` says.
         let lasts = self.agents().project_allow_secs;

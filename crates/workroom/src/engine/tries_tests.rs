@@ -145,11 +145,12 @@ fn a_failed_check_of_an_attempt_says_that_it_can_be_sent_once_it_is_kept() {
         })
         .unwrap();
         let account = said(task);
-        assert!(account.contains("is not signed in"), "{account}");
+        // What was said is not printed here: it names an account.
+        assert!(account.contains("is not signed in"), "why it was not sent");
         assert_eq!(
             (account.contains(once), no_way(&account)),
             (task != own, task == own),
-            "{account}"
+            "what the person can do, for an attempt and for a task of its own"
         );
         // Its turn ended well after all, and the check failed as often as the project sends it back.
         p.e.db(|c| {

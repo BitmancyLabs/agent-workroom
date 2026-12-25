@@ -3,7 +3,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { placeOfRow } from "./attempts";
 import type { Here } from "./here";
-import { yoursOf } from "./move";
+import { sharesNow, yoursOf } from "./move";
 import { openTask, type Tab } from "./openTask";
 import { addressOf, getRoute, go } from "./route";
 import { toast } from "./toast";
@@ -16,7 +16,7 @@ export function whatWaits(st: any): Waits[] {
     // The choice between several attempts is made on their page.
     ...yoursOf(st).map((t: any) => (t.try ? { where: placeOfRow(t), since: t.state_ts ?? 0 } : at(t.id, t.state_ts))),
     ...(st.held_messages ?? []).map((m: any) => at(m.to_task, m.created_ts, "messages")),
-    ...(st.shares ?? []).map((s: any) => at(s.task_id, s.ts)),
+    ...sharesNow(st).map((s: any) => at(s.task_id, s.ts)),
   // The times are whole seconds: of two in one second, the older task first.
   ].sort((a, b) => a.since - b.since || (a.task ?? 0) - (b.task ?? 0));
   // Nobody is held up by a suggested task or note, so these come last. They are answered on Needs you, and only there.

@@ -17,6 +17,9 @@
 //! waits in the line of finished work drives it too: when it is sent back, it is theirs to look at. A message from the
 //! coordinator or the task that made it takes the task back.
 //!
+//! **What the person has put aside** until later is nobody's move until then, or until something new waits for them on the
+//! task (`later.rs`).
+//!
 //! **When a maker still holds a task.** The coordinator, while news of its project waits for it or it works; the task
 //! that made it, while that works or waits for its items to end; a driver of `workroom task`, until it has been quiet
 //! for longer than the setting `tasks.maker_quiet_hours` allows (0: it never moves). Any `workroom task` command under
@@ -101,9 +104,19 @@ impl Engine {
     /// - `seen` and `quiet`: when the maker was last heard of, and whether that is too long ago
     /// - `since`: when the task came to rest, so when it began to wait for that maker
     /// - `words`: what to say of the maker, to be followed by the time `seen` when `quiet`
+    /// - `later`, `put_aside`, `not_later` and `goes_on`: what the person has put aside, or can't ([`Engine::say_later`])
     ///
     /// `rows`: those the word was made of ([`Engine::at_once`]).
     pub(super) fn whose_move(&self, task: &Value, word: &str, rows: &AtOnce) -> Value {
+        let mut said = self.next_move(task, word, rows);
+        if said["who"] == "you" {
+            self.say_later(&mut said, task, rows);
+        }
+        said
+    }
+
+    /// The same, whether the person has put it aside or not.
+    fn next_move(&self, task: &Value, word: &str, rows: &AtOnce) -> Value {
         let id = task["id"].as_i64().unwrap_or(0);
         // The last turn left two versions of a file for the person to choose from: it is told as a failed turn.
         let versions_to_choose = || {
@@ -262,6 +275,10 @@ impl Engine {
         if let Value::Array(mut tasks) = state["tasks"].take() {
             let (needs, pieces) = self.add_moves(&mut tasks, besides, &shares, &rows);
             state["needs_you"] = needs;
+            // The page lists a folder an agent asked for by itself, so it is said there too.
+            for share in state["shares"].as_array_mut().into_iter().flatten() {
+                share["put_aside"] = json!(is_put_aside(&tasks, share));
+            }
             Self::say_attempts(&mut state, tasks, &rows.tried, &pieces);
         }
         Ok(state)
@@ -284,7 +301,7 @@ impl Engine {
     /// Put on each task whose move it is (`move`), and give what the page counts and lists: `count`, all that waits for
     /// the person; `tasks`, those of it that are tasks; `others`, the tasks that wait for somebody else. `besides` is
     /// what waits for the person and is no task: messages held, tasks proposed, notes suggested. A folder an agent asked
-    /// for is counted as its request, and its task not once more. `rows`: those read with the tasks. With it the pieces of
+    /// for is counted as its request, and its task not once more; one that is put aside with its task is not. `rows`: those read with the tasks. With it the pieces of
     /// work whose attempts are still to be chosen from: each attempt that asks counts, and an open choice counts once.
     pub(super) fn add_moves(
         &self,
@@ -324,7 +341,8 @@ impl Engine {
             }
             task["move"] = said;
         }
-        let count = mine.len() + besides + shares.len();
+        let asked_now = shares.iter().filter(|s| !is_put_aside(tasks, s)).count();
+        let count = mine.len() + besides + asked_now;
         (
             json!({"count": count, "tasks": mine, "others": others}),
             pieces,
@@ -520,19 +538,22 @@ impl Engine {
         self.tell_what_is_theirs(&waits::HoldsAll::default());
         self.keep_same_work();
         let read = self.at_once(None, |c| {
-            db::rows(
+            let driven = db::rows(
                 c,
                 "SELECT * FROM seen_tasks WHERE state = 'idle' AND driver != 'person' \
                  AND (driver != '' OR parent_id != 0 OR source LIKE 'lead:%') ORDER BY id",
                 [],
-            )
+            )?;
+            let sql = "SELECT * FROM seen_tasks WHERE later != '' ORDER BY id";
+            Ok((driven, db::rows(c, sql, [])?))
         });
-        let Ok((tasks, rows)) = read else {
+        let Ok(((tasks, put_aside), rows)) = read else {
             return;
         };
         self.tell_of_choices(&rows.tried);
         let mut now_said: HashMap<i64, String> = HashMap::new();
         let all = waits::HoldsAll::default();
+        self.look_at_later(&put_aside, &all, &rows);
         for task in &tasks {
             let id = task["id"].as_i64().unwrap_or(0);
             let said = self.move_of(task, &all, Some(&rows));
@@ -594,6 +615,12 @@ impl Engine {
     }
 }
 
+/// Whether the task that asked for this folder is put aside until later, and its request with it.
+fn is_put_aside(tasks: &[Value], share: &Value) -> bool {
+    let of = tasks.iter().find(|t| t["id"] == share["task_id"]);
+    of.is_some_and(|t| t["move"]["later"].is_object())
+}
+
 /// A maker's kind, its task's number (0 for none), and what it is called in a sentence.
 fn maker_said(maker: &Maker, rows: &AtOnce) -> (&'static str, i64, String) {
     match maker {
@@ -644,4 +671,4 @@ fn capital(name: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

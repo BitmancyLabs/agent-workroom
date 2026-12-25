@@ -444,6 +444,8 @@ fn answer(
         ("POST", ["api", "tasks", id, "publish"]) => engine.publish(id_of(id)?, &body),
         ("POST", ["api", "tasks", id, "discard"]) => engine.discard(id_of(id)?),
         ("POST", ["api", "tasks", id, "archive"]) => engine.archive(id_of(id)?, &body),
+        // Put aside until later what the task waits for (`engine::later`).
+        ("POST", ["api", "tasks", id, "later"]) => engine.put_later(id_of(id)?, &body),
         ("POST", ["api", "tasks", id, "check"]) => engine.run_check(id_of(id)?),
         ("POST", ["api", "tasks", id, "check", "stop"]) => engine.stop_check(id_of(id)?),
         ("POST", ["api", "tasks", id, "check-fix"]) => engine.send_check_to_agent(id_of(id)?),
