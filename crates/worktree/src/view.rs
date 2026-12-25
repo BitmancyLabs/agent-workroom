@@ -293,9 +293,12 @@ fn refresh(view: &Path) {
 }
 
 /// The names over which the agent program's command sandbox (Claude Code's) puts an empty read-only file while a
-/// command runs, in the folder it runs in: a `git status` in that command lists each as new, and an agent then warns
-/// the person not to commit files that are not there. The view leaves them out, as the repository's own exclude
-/// does; only files git does not track are left out, so a tracked `.gitmodules` or `.vscode` stays as it is.
+/// command runs, in the folder it runs in (on Linux with a device like `/dev/null` mounted over it; git still lists
+/// it). A `git status` in that command lists each as new, and an agent then warns the person not to commit files
+/// that are not there. The view leaves them out, as the repository's own exclude does; only files git does not
+/// track are left out, so a tracked `.gitmodules` stays as it is, and so do the tracked files of a `.vscode`.
+/// A folder's name has no closing slash here: where the project has no such folder, what the sandbox puts at the
+/// name is a file, and a pattern that ends in a slash matches folders only.
 pub const PLACEHOLDER_NAMES: [&str; 12] = [
     "/.bashrc",
     "/.bash_profile",
@@ -306,9 +309,9 @@ pub const PLACEHOLDER_NAMES: [&str; 12] = [
     "/.gitmodules",
     "/.mcp.json",
     "/.ripgreprc",
-    "/.claude/",
-    "/.idea/",
-    "/.vscode/",
+    "/.claude",
+    "/.idea",
+    "/.vscode",
 ];
 
 /// Where the view keeps the repository's exclude file as it is, without those names, for

@@ -204,6 +204,25 @@ fn a_new_file_under_a_name_the_agent_program_covers_is_listed_and_its_placeholde
     );
 }
 
+/// At a folder's name that the agent program covers, in a project without that folder, its placeholder is a file:
+/// it is no change of the task. A file with something in it at such a name is.
+#[test]
+fn a_placeholder_at_a_folders_name_is_no_change_and_a_file_with_words_there_is() {
+    use std::os::unix::fs::PermissionsExt;
+    let (temp, dir, wt) = repo("changed-at-a-folders-name");
+    let base = worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+    let work = temp.join("work");
+    copy_of(&wt, &base, &work);
+    let made = view(&temp.join("view"), &wt, &work, "task/t1", &base, &[]).unwrap();
+    std::fs::write(work.join(".idea"), "").unwrap();
+    std::fs::set_permissions(work.join(".idea"), std::fs::Permissions::from_mode(0o444)).unwrap();
+    std::fs::write(work.join(".vscode"), "mine").unwrap();
+    assert_eq!(
+        changed_in_view(&made.dir, &work, &base).unwrap().there,
+        [".vscode"]
+    );
+}
+
 /// In the view, git tells the agent's change from the commit it started on, the history and the base branch are
 /// there, and nothing of the repository's own settings is.
 #[test]
@@ -241,7 +260,8 @@ fn a_view_shows_status_diff_log_and_branches_of_the_work_copy() {
     std::fs::create_dir_all(work.join("out")).unwrap();
     std::fs::write(work.join("out/x"), "x").unwrap();
     // What the agent program's command sandbox puts over names in the folder a command runs in: not the agent's.
-    for name in [".bashrc", ".gitconfig", ".mcp.json"] {
+    // `.idea` and `.vscode` are folders' names, and this project has no such folder: what stands there is a file.
+    for name in [".bashrc", ".gitconfig", ".mcp.json", ".idea", ".vscode"] {
         std::fs::write(work.join(name), "").unwrap();
     }
     std::fs::create_dir_all(work.join(".claude")).unwrap();
