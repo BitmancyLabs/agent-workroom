@@ -130,10 +130,21 @@ pub(super) fn free(dir: &Path) -> Option<u64> {
     crate::disk::free_bytes(dir)
 }
 
+/// What [`hold`] gives: held until it is dropped. It is let go by name, as closing the file is not enough: a program that is
+/// being started at that moment has the file open too, until its own begins, and would hold it that much longer.
+#[derive(Debug)]
+pub(super) struct Held(pub(super) File);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = rustix::fs::flock(&self.0, rustix::fs::FlockOperation::Unlock);
+    }
+}
+
 /// Held by a start while it opens the database (`put_back` false: any number of them), and by a put-back until the
 /// database is exchanged: a start that had the old file open and waited for it would go on with the one put aside. A
 /// start waits for a put-back; a put-back finds a start at work and gives None.
-pub(super) fn hold(home: &Path, put_back: bool) -> Result<Option<File>, String> {
+pub(super) fn hold(home: &Path, put_back: bool) -> Result<Option<Held>, String> {
     use rustix::fs::{flock, FlockOperation};
     let dir = folder(home);
     private_dir(&dir)?;
@@ -152,7 +163,7 @@ pub(super) fn hold(home: &Path, put_back: bool) -> Result<Option<File>, String> 
     };
     loop {
         match flock(&file, how) {
-            Ok(()) => return Ok(Some(file)),
+            Ok(()) => return Ok(Some(Held(file))),
             Err(rustix::io::Errno::INTR) => {}
             Err(rustix::io::Errno::WOULDBLOCK) => return Ok(None),
             Err(e) => return Err(words(e.into())),
