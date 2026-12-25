@@ -192,6 +192,11 @@ mod tests {
             .envs(vars.iter().copied())
             .output()
             .unwrap();
+        let out = String::from_utf8_lossy(&ran.stdout);
+        assert!(
+            out.contains("running 1 test"),
+            "no test is named {name}: {out}"
+        );
         let said = String::from_utf8_lossy(&ran.stderr).into_owned();
         (ran.status.success(), said)
     }

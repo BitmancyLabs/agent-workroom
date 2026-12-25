@@ -1092,7 +1092,7 @@ mod tests {
     use super::*;
     use rusqlite::params;
 
-    /// Every way in to the settings, the database and the record says so when a unit test gives it the real folder. In
+    /// The ways in to the settings, the database and the record say so when a unit test gives them the real folder. In
     /// a process of its own, whose folders are said to be real ones.
     #[cfg(debug_assertions)]
     #[test]
@@ -1108,8 +1108,13 @@ mod tests {
                 .env("WORKROOM_TEST_AGAIN", "1")
                 .output()
                 .unwrap();
+            let out = String::from_utf8_lossy(&ran.stdout);
             let said = String::from_utf8_lossy(&ran.stderr);
             assert!(ran.status.success(), "{said}");
+            assert!(
+                out.contains("1 passed"),
+                "this test has another name now: {out}"
+            );
             return;
         }
         let home = Path::new(HOME);
