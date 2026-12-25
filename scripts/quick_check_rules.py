@@ -410,7 +410,7 @@ RULES = [
     (TESTS + "no_bubblewrap.py", "flow:no_sandbox"),
     (TESTS + "fake_acp.py", "flow:acp_flow flow:hermes_flow flow:pi_flow"),
     (TESTS + "fake_mcp.py", "flow:mcp_tools flow:own_login"),
-    (TESTS + "fake_gh_again.py", "flow:check_ci_again page:check-ci-again"),
+    (TESTS + "fake_gh_again.py", "flow:check_ci_again flow:check_ci_reads_on page:check-ci-again"),
     (TESTS + "fake_gh_pulls.py", "flow:finish_online page:finish-online unit:workroom"),
     (TESTS + "weblib.py", "flow:same_tools flow:api_keys"),
     (TESTS + "documents.mjs", "page:folders page:versions"),

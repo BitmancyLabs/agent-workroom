@@ -23,6 +23,13 @@ use std::time::Instant;
 const CHECK_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// Why a check that a stop of Workroom ended has no result: it runs again (`checks_after_restart`).
 pub(super) const CUT_BY_A_STOP: &str = "Workroom ended while it ran";
+/// What a task says when a check that Workroom's end cut begins again.
+const RESTARTED_RUNS_AGAIN: &str =
+    "Workroom was restarted before the check had ended: it runs again.";
+/// And when it runs in the project's CI, where what the cut check pushed is still there.
+const RESTARTED_READS_ON: &str =
+    "Workroom was restarted before the check had ended. The check runs in the project's CI, which does not stop when \
+     Workroom does: Workroom reads on what is there, and does not start the check a second time.";
 /// Why a check that a person ended has no result ([`Engine::stop_check`]).
 pub(super) const STOPPED: &str = "a person stopped it";
 /// The state of a check that its step stopped, as the agent it ran beside had settled where the item goes
@@ -847,6 +854,26 @@ impl Engine {
             );
         }
         let clock = std::time::Instant::now();
+        // A check in the project's CI after one that Workroom's end cut: it reads on what that one pushed where that
+        // is still there, and pushes again where it is not. Its task says which as soon as the check knows
+        // ([`check_ci::CiTold`]). One that reads on has the whole run's time: see `whole_time`.
+        let cut = !here && self.cut_before(task_id, cid);
+        // Not told yet; pushed by this check (None); or reads on a commit made then.
+        let reads_on = std::cell::Cell::new(None::<Option<i64>>);
+        let runs_ended = std::cell::Cell::new(0_i64);
+        let told = |said: check_ci::CiTold| match said {
+            check_ci::CiTold::ReadsOn(since) => {
+                reads_on.set(Some(since));
+                if cut {
+                    let text = match since {
+                        Some(_) => RESTARTED_READS_ON,
+                        None => RESTARTED_RUNS_AGAIN,
+                    };
+                    self.emit(task_id, 0, "note", json!({"text": text}));
+                }
+            }
+            check_ci::CiTold::RunsEnded(when) => runs_ended.set(when),
+        };
         let not_run = |why: String| CheckEnd {
             state: "error",
             exit_code: None,
@@ -864,6 +891,7 @@ impl Engine {
                 &worktree,
                 &head,
                 open.as_ref(),
+                &told,
             ),
             Err(refused) => not_run(refused.text),
         };
@@ -879,6 +907,15 @@ impl Engine {
             None => end,
         };
         let ms = clock.elapsed().as_millis() as i64;
+        // A check in the project's CI that ended before it came to push or to read (no gh, a refused push) has said
+        // nothing yet of the one that was cut. One that was stopped is not said to run.
+        if cut && reads_on.get().is_none() && !stop.asked() {
+            self.emit(task_id, 0, "note", json!({"text": RESTARTED_RUNS_AGAIN}));
+        }
+        let shown_ms = match (reads_on.get().flatten(), runs_ended.get()) {
+            (Some(since), ended) if since > 0 && ended > 0 => whole_time(ms, since, ended, now()),
+            _ => ms,
+        };
         drop(place);
         // For a test: the place is given back and the end is not written yet.
         crate::test_hooks::wait(test_hook!("WORKROOM_TEST_CHECK_END_HOLD"));
@@ -890,10 +927,11 @@ impl Engine {
             db::exec(
                 c,
                 "UPDATE checks SET state = ?1, exit_code = ?2, output = ?3, why = ?4, ended_ts = ?5, duration_ms = ?6 WHERE id = ?7",
-                params![end.state, end.exit_code, output, end.why, now(), ms, cid],
+                params![end.state, end.exit_code, output, end.why, now(), shown_ms, cid],
             )
         });
-        // Kept and recorded before the closing event, so whoever acts on the event finds both.
+        // Kept and recorded before the closing event, so whoever acts on the event finds both. The record keeps what
+        // this check itself took; the task shows the whole run's time where the check read on.
         self.note(
             task_id,
             "workroom",
@@ -908,7 +946,7 @@ impl Engine {
             "check",
             json!({"check": cid, "state": end.state, "command": command, "head": head, "exit_code": end.exit_code,
                    "no_sandbox": open.is_some() && here,
-                   "duration_ms": ms, "why": end.why, "output": tail(&output, 4000), "by": by, "workflow": followed,
+                   "duration_ms": shown_ms, "why": end.why, "output": tail(&output, 4000), "by": by, "workflow": followed,
                    "failing": failed.tests, "errors": failed.errors, "project": project["id"]}),
         );
         if !followed && !stopped {
@@ -932,6 +970,7 @@ impl Engine {
         repo: &Path,
         head: &str,
         open: Option<&NoSandbox>,
+        told: &dyn Fn(check_ci::CiTold),
     ) -> CheckEnd {
         let agent = self.project_agent(project);
         let carry = carry_paths(project["check_carry"].as_str().unwrap_or("")).unwrap_or_default();
@@ -940,7 +979,7 @@ impl Engine {
         let needs = check_fix::check_needs(project);
         // The person's choice: the project's own CI checks the commit, not this machine.
         if check_ci::in_ci(project) {
-            return self.check_in_ci(project, head, key, stop);
+            return self.check_in_ci(project, head, key, stop, told);
         }
         // The check runs on the commit, not on the worktree: see `check_copy`.
         let run = |seeded: bool| match self.check_copy(key, repo, head, seeded) {
@@ -1822,6 +1861,30 @@ impl Engine {
             .collect()
     }
 
+    /// Whether the task's check runs in its project's CI. After a restart such a check says itself what it does
+    /// (`check_once`).
+    fn checked_in_ci(&self, task_id: i64) -> bool {
+        let project = |task: Value| self.row("projects", task["project_id"].as_i64()?).ok();
+        self.row("tasks", task_id)
+            .ok()
+            .and_then(project)
+            .is_some_and(|p| check_ci::in_ci(&p))
+    }
+
+    /// Whether Workroom's end cut the task's check before its check `cid`.
+    fn cut_before(&self, task_id: i64, cid: i64) -> bool {
+        self.db(|c| {
+            db::one(
+                c,
+                "SELECT state, why FROM checks WHERE task_id = ?1 AND id < ?2 ORDER BY id DESC LIMIT 1",
+                params![task_id, cid],
+            )
+        })
+        .ok()
+        .flatten()
+        .is_some_and(|r| r["state"] == "error" && r["why"] == CUT_BY_A_STOP)
+    }
+
     /// At a start: each check the last Workroom ended while it ran runs again, for whoever asked for it, on the
     /// task's branch as it is now, so what follows a check (its result to the agent, the workflow) still follows.
     /// Not on an item that is finished, nor on one whose cut turn goes on (its end checks the work, `recover.rs`).
@@ -1837,20 +1900,16 @@ impl Engine {
                 continue;
             }
             let again = people::by(&by.person, || self.start_check(task_id, &by.actor));
-            let _ = match again {
-                Ok(()) => self.emit(
-                    task_id,
-                    0,
-                    "note",
-                    json!({"text": "Workroom was restarted before the check had ended: it runs again."}),
-                ),
-                Err(e) => self.emit(
-                    task_id,
-                    0,
-                    "note",
-                    json!({"text": format!("Workroom was restarted before the check had ended, and it could not run again: {}. Run the check to go on.", e.text), "error": true}),
-                ),
+            // One in the project's CI says itself what it does, once it knows whether the runs it began are still
+            // there to read (`check_once`).
+            let text = match again {
+                Ok(()) if self.checked_in_ci(task_id) => continue,
+                Ok(()) => json!({"text": RESTARTED_RUNS_AGAIN}),
+                Err(e) => {
+                    json!({"text": format!("Workroom was restarted before the check had ended, and it could not run again: {}. Run the check to go on.", e.text), "error": true})
+                }
             };
+            self.emit(task_id, 0, "note", text);
         }
     }
 
@@ -1876,6 +1935,15 @@ impl Engine {
             }
         }
     }
+}
+
+/// The time shown for a check in the project's CI that read on what an earlier check pushed: from when that check
+/// made the commit (`since`) to when the CI's verdict was there (`runs_ended`), and to `now` at the latest, all in
+/// seconds since 1970. Not less than the check's own time, `own_ms`. Workroom can have been away for longer than the
+/// runs took, so the time it reads them at says nothing.
+fn whole_time(own_ms: i64, since: i64, runs_ended: i64, now: i64) -> i64 {
+    let whole = runs_ended.min(now).saturating_sub(since);
+    own_ms.max(whole.saturating_mul(1000))
 }
 
 /// The SHA-256 of a text, in hex: the record keeps the output's hash, not the output.
@@ -2099,6 +2167,19 @@ fn why_no_check(task: &R<Value>) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_check_that_read_on_has_the_time_from_its_commit_to_the_end_of_the_runs() {
+        // The commit was made at 1000; the CI's runs ended at 1600; Workroom read them at 1605, the last check
+        // taking 5 s.
+        assert_eq!(whole_time(5_000, 1000, 1600, 1605), 600_000);
+        // Workroom was away for a night: the runs' end counts, not the time it read them at.
+        assert_eq!(whole_time(5_000, 1000, 1600, 50_000), 600_000);
+        // An end that GitHub gives later than this machine's clock counts up to now.
+        assert_eq!(whole_time(5_000, 1000, 1700, 1605), 605_000);
+        // Never less than the check's own time: runs that ended before the commit was made, by this machine's clock.
+        assert_eq!(whole_time(5_000, 1000, 900, 1605), 5_000);
+    }
 
     #[test]
     fn a_program_is_quiet_from_its_last_words_on_and_not_while_it_is_paused() {
