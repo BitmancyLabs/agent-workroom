@@ -131,7 +131,7 @@ def workspace_rules(base, others):
     h.ok("POST", "/api/orgs/press", {"about": "Prints things"}); h.ok("POST", "/api/orgs/press/workspaces/lab", {"about": "Tries things"})
     check("rules.commands: only ask\n" in (press / "org.md").read_text() and "rules.commands: deny\n" in lab.read_text(), "a change on the page leaves what a person wrote in both files", lab.read_text())
     status, said = h.call("POST", "/api/orgs/press", {"limits": {"rules.commands": "only deny"}})
-    check(status == 400 and "rules.commands" in said["error"], "and the API does not write that word", str(said))
+    check(status == 400 and "rules.commands" in said["error"], "and the API takes no such word: whether it is for everyone is said apart (flow_workspace_set.py)", str(said))
 
     # Model only is told no standing notes, so its task's Details do not say that it is.
     put(lab, "The bench", notes="lab-note-two\n")

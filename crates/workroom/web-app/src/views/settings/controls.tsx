@@ -31,8 +31,9 @@ const nothing = (key: string) => (key === "agent.egress" ? "Nothing: agents reac
 //   inherited the value in force when nothing is set here
 //   save(v)   v null takes the value out
 // `source`: the level the value in use comes from, for its chip (lib/levels.ts). `limit`: an organization's limit over a
-// rule, whose looser words are locked here, with `limitBy` naming the organization.
-export type Scope = { id: string; own: string | null; inherited: string | null; readonly?: boolean; from: string; source?: string; resetWords: string; unsetWords: string;
+// rule, whose looser words are locked here, with `limitBy` naming the organization. `everyone`: the organization sets it for
+// everyone, said in place of the choice; a value set here can then only be taken out.
+export type Scope = { everyone?: string; id: string; own: string | null; inherited: string | null; readonly?: boolean; from: string; source?: string; resetWords: string; unsetWords: string;
   means?: string; note?: string | null; limit?: string | null; limitBy?: string; save: (v: string | null) => void };
 type Marks = { busy: string | null; saved: Record<string, number>; errors: Record<string, string | null> };
 
@@ -146,7 +147,9 @@ export function SettingRow({ r, scope, marks }: { r: any; scope: Scope; marks: M
   const error = marks.errors[key];
   const fid = (part: string) => `${key}:${part}`;
   let control: React.ReactNode;
-  if (scope.readonly) {
+  if (scope.everyone) {
+    control = <div className="setting-everyone flex items-start gap-1.5 text-sm"><Lock className="mt-0.5 size-3.5 flex-none text-muted-foreground" aria-hidden /><span className="min-w-0 wrap-anywhere">{scope.everyone}</span></div>;
+  } else if (scope.readonly) {
     control = <div className="setting-fixed mono small">{shown ?? ""}</div>;
   } else if (r.choices && r.key.startsWith("rules.")) {
     // A rule: its words side by side, the one in force pressed.

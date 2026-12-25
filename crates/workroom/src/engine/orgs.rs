@@ -41,9 +41,14 @@ pub(super) fn usable(id: &str) -> R<Org> {
 
 use super::org_files::{cannot_remove, inside, FileEntry};
 
-/// An organization's limits as a request changes them: `{"rules.commands": "ask", "sessions.reach": ""}`, each key one
-/// of [`orgs::LIMIT_KEYS`], an empty word or null taking that limit away, and a key left out staying as `was` has it.
-fn limits_of(body: &Value, was: &[(String, String)]) -> R<Vec<(String, String)>> {
+/// The limits of `what` ("an organization") as a request changes them: `{"rules.commands": "ask", "sessions.reach": ""}`,
+/// each key one of `keys`, an empty word or null taking that limit away, and a key left out staying as `was` has it.
+pub(super) fn limits_of(
+    body: &Value,
+    was: &[(String, String)],
+    keys: &[&str],
+    what: &str,
+) -> R<Vec<(String, String)>> {
     let mut out: Vec<(String, String)> = was.to_vec();
     let Some(asked) = body.as_object() else {
         return match body {
@@ -52,12 +57,12 @@ fn limits_of(body: &Value, was: &[(String, String)]) -> R<Vec<(String, String)>>
         };
     };
     for (key, word) in asked {
-        if !orgs::LIMIT_KEYS.contains(&key.as_str()) {
+        if !keys.contains(&key.as_str()) {
             return Err(no(
                 400,
                 format!(
-                    "{key} is not a limit an organization has (it has {})",
-                    orgs::LIMIT_KEYS.join(", ")
+                    "{key} is not a limit {what} has (it has {})",
+                    keys.join(", ")
                 ),
             ));
         }
@@ -72,6 +77,48 @@ fn limits_of(body: &Value, was: &[(String, String)]) -> R<Vec<(String, String)>>
         }
     }
     out.sort_by_key(|(k, _)| orgs::LIMIT_KEYS.iter().position(|l| l == k));
+    Ok(out)
+}
+
+/// Which of an organization's `limits` are the same for everyone in it, as a request changes that:
+/// `{"rules.commands": true}`. A key left out stays as `was` has it, also when the limit's word changes, and one whose limit
+/// is gone goes with it.
+fn only_of(body: &Value, was: &[String], limits: &[(String, String)]) -> R<Vec<String>> {
+    let mut out: Vec<String> = was.to_vec();
+    let limited = |key: &str| limits.iter().any(|(k, _)| k == key);
+    let none = serde_json::Map::new();
+    let asked = match body {
+        Value::Null => &none,
+        Value::Object(asked) => asked,
+        _ => {
+            return Err(bad_input(
+                "only is an object of a limit's key and true or false",
+            ))
+        }
+    };
+    for (key, same) in asked {
+        // `sandbox.off`, which a workspace has not, holds for this whole computer already.
+        if !workspaces::LIMIT_KEYS.contains(&key.as_str()) {
+            return Err(bad_input(format!(
+                "{key} is not a limit that can be the same for everyone ({} can)",
+                workspaces::LIMIT_KEYS.join(", ")
+            )));
+        }
+        let Some(same) = same.as_bool() else {
+            return Err(bad_input(format!("only: {key} is true or false")));
+        };
+        out.retain(|k| k != key);
+        if same {
+            if !limited(key) {
+                return Err(bad_input(format!(
+                    "{key} has no limit to be the same for everyone: set one with it"
+                )));
+            }
+            out.push(key.clone());
+        }
+    }
+    out.retain(|key| limited(key));
+    out.sort_by_key(|k| orgs::LIMIT_KEYS.iter().position(|l| l == k));
     Ok(out)
 }
 
@@ -235,13 +282,14 @@ impl Engine {
             id if id.is_empty() => agent_files::id_from(&text("name")),
             id => id,
         };
+        let limits = limits_of(&body["limits"], &[], &orgs::LIMIT_KEYS, "an organization")?;
         let org = Org {
             id: id.clone(),
             name: text("name"),
             about: text("about"),
             notes: text("notes").replace("\r\n", "\n"),
-            limits: limits_of(&body["limits"], &[])?,
-            only: Vec::new(),
+            only: only_of(&body["only"], &[], &limits)?,
+            limits,
         };
         org.check().map_err(|why| no(400, why))?;
         let picked = picked_accounts(&body["accounts"])?;
@@ -370,17 +418,19 @@ impl Engine {
             Some(v) => v.as_str().unwrap_or("").trim().replace("\r\n", "\n"),
             None => was.to_string(),
         };
-        let limits = limits_of(&body["limits"], &was.limits)?;
-        // What the person wrote there as set for everyone stays so, while there is a limit to be.
-        let mut only = was.only.clone();
-        only.retain(|key| limits.iter().any(|(k, _)| k == key));
+        let limits = limits_of(
+            &body["limits"],
+            &was.limits,
+            &orgs::LIMIT_KEYS,
+            "an organization",
+        )?;
         let org = Org {
             id: id.to_string(),
             name: pick("name", &was.name),
             about: pick("about", &was.about),
             notes: pick("notes", &was.notes),
+            only: only_of(&body["only"], &was.only, &limits)?,
             limits,
-            only,
         };
         org.check().map_err(|why| no(400, why))?;
         if org == was {
@@ -390,6 +440,8 @@ impl Engine {
         let before = std::fs::read_to_string(&file).ok();
         orgs::save(&root, &org).map_err(|why| no(500, why))?;
         let mut detail = org.json();
+        // Said also when there is none now, so that the entry which took the last one out shows it.
+        detail["only"] = json!(org.only);
         detail["org"] = json!(id);
         detail["file"] = json!(inside(&root, &file));
         self.record_written(
@@ -550,5 +602,42 @@ impl Engine {
         ));
         view["still_shown"] = json!(self.still_shown(&dir));
         Ok(view)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A limit stays the same for everyone, or not, until a request says otherwise, also when its word changes.
+    #[test]
+    fn which_limits_are_the_same_for_everyone_changes_only_where_it_is_said() {
+        const COMMANDS: &str = "rules.commands";
+        const EDITS: &str = "rules.edits";
+        let limits = [(EDITS, "ask"), (COMMANDS, "deny")].map(|(k, w)| (k.to_string(), w.into()));
+        let was = [COMMANDS.to_string()];
+        let after = |body: Value| only_of(&body, &was, &limits).map_err(|no| no.status);
+        for (body, only) in [
+            (Value::Null, vec![COMMANDS]),
+            (json!({}), vec![COMMANDS]),
+            (json!({EDITS: true}), vec![EDITS, COMMANDS]),
+            (json!({EDITS: false, COMMANDS: true}), vec![COMMANDS]),
+            (json!({COMMANDS: false}), vec![]),
+        ] {
+            let only = only.iter().map(|k| k.to_string()).collect();
+            assert_eq!(after(body.clone()), Ok(only), "{body}");
+        }
+        for wrong in [
+            json!([EDITS]),
+            json!({EDITS: "yes"}),
+            json!({"sandbox.off": true}),
+            json!({"rules.network": true}),
+            // It has no limit.
+            json!({"rules.other_tools": true}),
+        ] {
+            assert_eq!(after(wrong.clone()), Err(400), "{wrong}");
+        }
+        // It goes with its limit.
+        assert_eq!(only_of(&Value::Null, &was, &limits[..1]).ok(), Some(vec![]));
     }
 }

@@ -5,9 +5,10 @@ import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, Settings2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api } from "../lib/api";
-import { useHere } from "../lib/here";
+import { hasWorkspaces, useHere } from "../lib/here";
 import { PROJECT_PARTS } from "../lib/projectParts";
 import { place, useNav } from "../lib/route";
+import { workspaceForm } from "../lib/workspaces";
 import { openProjectSettings, openSettings } from "../lib/openSettings";
 import { finishByShown, useFinishBy } from "../views/settings/ProjectFinishBy";
 import { ProjectPackages } from "../views/settings/ProjectPackages";
@@ -22,7 +23,7 @@ export function ProjectSettingsTab({ p }: { p: any }) {
   const by = useFinishBy(p.id);
   // A workspace is one only where the organization has some, and projects changed together only where there are some to choose.
   const here = useHere();
-  const parts = PROJECT_PARTS.filter(([id]) => id === "packages" ? pk.data?.lists?.length : id === "finish-by" ? finishByShown(by.data) : id === "workspace" ? here?.workspaces.length : id !== "together" || p.together);
+  const parts = PROJECT_PARTS.filter(([id]) => id === "packages" ? pk.data?.lists?.length : id === "finish-by" ? finishByShown(by.data) : id === "workspace" ? hasWorkspaces(here) : id !== "together" || p.together);
   return (
     <div id="pp-settings-tab" className="flex min-w-0 flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -31,7 +32,8 @@ export function ProjectSettingsTab({ p }: { p: any }) {
       </div>
       {q.data ? <WhereFrom lv={q.data.levels} prefix="pp" open={(level, row) => {
         if (level === "computer") void openSettings(row?.section ?? "agent");
-        else if (level === "org" || level === "workspace") go(place("orgs"));
+        else if (level === "org") go(place("orgs"));
+        else if (level === "workspace") go(workspaceForm(q.data.levels));
         else void openProjectSettings(p.id, row ? undefined : "new-tasks", row?.key);
       }} /> : null}
       <ul id="pp-settings-parts" className="grid gap-2 @2xl/main:grid-cols-2">

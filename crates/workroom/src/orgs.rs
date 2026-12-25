@@ -93,6 +93,11 @@ pub fn limit_words(key: &str) -> &'static [&'static str] {
     }
 }
 
+/// A limit as a person reads it: its setting's own label.
+pub(crate) fn label_of(key: &str) -> &str {
+    crate::settings::setting(key).map_or(key, |s| s.label)
+}
+
 /// The word of a limit that lets the least through: what an organization's limits are taken as while its file cannot be
 /// used.
 pub fn strictest(key: &str) -> &'static str {
@@ -188,8 +193,8 @@ pub struct Org {
     /// Its limits, each `(key, word)` of [`LIMIT_KEYS`], in that order. None: no limit, the settings decide.
     pub limits: Vec<(String, String)>,
     /// The limits its file says are set for everyone (`rules.commands: only ask`), by their keys. Each holds as its plain
-    /// word does, and a stricter word of a workspace or a project still counts. The file is the one place it is said:
-    /// neither the page nor the API sets it yet.
+    /// word does, and a stricter word that a workspace or a project has already still counts; no new one is set there
+    /// ([`Org::set_for_everyone`]).
     pub only: Vec<String>,
 }
 
@@ -258,6 +263,19 @@ impl Org {
             .map(|(_, w)| w.as_str())
     }
 
+    /// Why none of its workspaces and projects may set a word of their own for `key`, where it sets that limit for everyone.
+    /// One they have already is only ever taken out.
+    pub fn set_for_everyone(&self, key: &str) -> Option<String> {
+        let word = self
+            .limit(key)
+            .filter(|_| self.only.iter().any(|k| k == key))?;
+        Some(format!(
+            "{} sets {:?} for everyone in it ({word}), so no workspace or project of it can set it",
+            self.name,
+            label_of(key)
+        ))
+    }
+
     /// The most its agents' rules may let through: each rule it limits, and "allow" (no limit) for the rest. Taken
     /// with [`agent::rules::Rules::stricter`] over the rules the settings give, so it only narrows them.
     pub fn rules_cap(&self) -> agent::rules::Rules {
@@ -318,6 +336,8 @@ impl Org {
         }
         org.limits
             .sort_by_key(|(k, _)| LIMIT_KEYS.iter().position(|l| l == k));
+        org.only
+            .sort_by_key(|k| LIMIT_KEYS.iter().position(|l| l == k));
         match version.as_deref() {
             Some(SCHEMA_VERSION) => {}
             Some(other) => {
@@ -405,6 +425,12 @@ pub fn load(root: &Path, id: &str) -> Result<Org, String> {
         )),
         Err(why) => Err(cannot_use(id, &why)),
     }
+}
+
+/// Why a project of the organization `id` may not be given a word of its own for `key` ([`Org::set_for_everyone`]). None too
+/// where the organization's file cannot be read: its projects are then held as strictly as a limit goes, whatever they say.
+pub fn project_may_not_set(root: Option<&Path>, id: &str, key: &str) -> Option<String> {
+    read(root?, id).ok()??.set_for_everyone(key)
 }
 
 /// Why an organization that is there cannot be used, in words.

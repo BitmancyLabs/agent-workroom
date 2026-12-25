@@ -4,4 +4,4 @@
   things stricter, and a project's settings show which one holds a value back. If a project names a workspace that is not
   there, cannot be used or is reached through a link, the strictest limits hold until that is mended: every rule is at least
   "Ask", and its agents reach no other item. An `org.md` may mark a limit as set for everyone (`rules.commands: only ask`).
-  For now you write all of this in a text editor: the page does not set it yet.
+  The Organizations page sets all of this.

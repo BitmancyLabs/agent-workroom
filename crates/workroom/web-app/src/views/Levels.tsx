@@ -88,8 +88,7 @@ function Stop({ r, level, names, open }: { r: LevelRow; level: Level; names: Nam
   // A value the organization held back is crossed out where it was set.
   const crossed = r.held && level === wouldWin;
   const env = level === "computer" && v !== null && r.computer_by === "environment";
-  // A workspace's limits are changed in its file only: no place on the page has them.
-  const can = level !== "builtin" && level !== "workspace" && !env && !!open;
+  const can = level !== "builtin" && !env && !!open;
   const Icon = LEVEL_ICON[level];
   const title = env ? `From ${r.variable}: change it where Workroom is started` : can ? `Change it in ${levelName(level, names)}` : words || undefined;
   const body = <>
@@ -114,8 +113,8 @@ function Chain({ lv, r, names, open }: { lv: Levels; r: LevelRow; names: Names; 
   const levels = lv.order.filter((l) => (l !== "org" || r.org_can) && (l !== "workspace" || r.levels.workspace !== undefined) && (l !== "project" || r.project_can));
   const notes: [LucideIcon, string][] = [];
   if (r.not_as_set) notes.push([Lock, r.not_as_set]);
-  else if (r.held) notes.push([Lock, `${heldWords(lv, r)} ${r.from !== "workspace" ? "Its limits are changed on Organizations." : "Its limits are in its own file, workspace.md."}`]);
-  if (r.for_everyone) notes.push([Info, `${names.org} sets this for everyone: a workspace or a project can only be stricter.`]);
+  else if (r.held) notes.push([Lock, `${heldWords(lv, r)} Its limits are changed on Organizations.`]);
+  if (r.for_everyone) notes.push([Info, `${names.org} sets this for everyone: no workspace or project can set it. A stricter word that one of them has already still holds.`]);
   if (r.list && r.project_can) notes.push([Info, r.levels.project !== null
     ? "This project's list takes the place of this computer's list: it does not add to it."
     : "Uses this computer's list. A list set for this project would take its place, not add to it."]);

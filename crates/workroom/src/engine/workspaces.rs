@@ -1,8 +1,8 @@
 //! Workspaces, from the page's side: added to an organization, changed and removed, and which one a project is in.
 //!
 //! The files are the workspaces (`crate::workspaces`), and `GET /api/orgs` lists them (`orgs.rs`). A workspace sorts an
-//! organization's projects. Its file may also hold them to limits and tell their agents its notes (`holds.rs`); nothing here
-//! writes those yet, and what a person wrote there by hand stays when the name is changed.
+//! organization's projects, may hold them to limits and tells their agents its notes (`holds.rs`). A change writes only what
+//! the request names, so two pages that save at once each keep what the other saved.
 //!
 //! Area: Project setup.
 
@@ -10,9 +10,10 @@ use serde_json::{json, Value};
 
 use super::agents_page::SAVING_ORG_FILES;
 use super::org_files::{cannot_remove, inside, FileEntry};
-use super::orgs::{root, usable};
+use super::orgs::{limits_of, root, usable};
 use super::*;
 use crate::agent_files;
+use crate::orgs::{self, Org};
 use crate::workspaces::{self, Listed, Workspace, FILE, MAX_WORKSPACES};
 
 /// A workspace of an organization that a request's body puts a project in: it is there and can be used.
@@ -56,11 +57,30 @@ fn id_for(name: &str, taken: &[Listed]) -> String {
 }
 
 fn detail_of(org: &str, w: &Workspace, root: &Path, file: &Path) -> Value {
-    json!({"id": w.id, "name": w.name, "about": w.about, "file": inside(root, file), "org": org})
+    let mut detail = w.json();
+    detail["file"] = json!(inside(root, file));
+    detail["org"] = json!(org);
+    detail
 }
 
 fn answer(w: &Workspace) -> Value {
-    json!({"ok": true, "workspace": {"id": w.id, "name": w.name, "about": w.about}})
+    json!({"ok": true, "workspace": w.json()})
+}
+
+/// A workspace's limits as a request changes them. A word it has already may stay whatever `org` says now, and may always be
+/// taken out; a new one is set only where the organization leaves it to its workspaces.
+fn limits_within(org: &Org, body: &Value, was: &[(String, String)]) -> R<Vec<(String, String)>> {
+    let limits = limits_of(body, was, &workspaces::LIMIT_KEYS, "a workspace")?;
+    // A word that is none is said to be that first.
+    orgs::check_limits(&limits, &workspaces::LIMIT_KEYS, "a workspace").map_err(bad_input)?;
+    let new = limits.iter().filter(|limit| !was.contains(limit));
+    match new
+        .filter_map(|(k, w)| workspaces::may_not_limit(org, k, w))
+        .next()
+    {
+        Some(why) => Err(conflict(why)),
+        None => Ok(limits),
+    }
 }
 
 impl Engine {
@@ -69,7 +89,7 @@ impl Engine {
         let root = root()?;
         let text = |k: &str| body[k].as_str().unwrap_or("").trim().to_string();
         let _one = lock(&SAVING_ORG_FILES);
-        usable(org)?;
+        let limits = limits_within(&usable(org)?, &body["limits"], &[])?;
         no_link(&[&workspaces::folder_of(&root, org)])?;
         let there = workspaces::list(&root, org);
         let id = match text("id") {
@@ -80,7 +100,8 @@ impl Engine {
             id,
             name: text("name"),
             about: text("about"),
-            ..Workspace::default()
+            notes: text("notes").replace("\r\n", "\n"),
+            limits,
         };
         new.check().map_err(bad_input)?;
         let dir = workspaces::folder_of(&root, org).join(&new.id);
@@ -118,11 +139,13 @@ impl Engine {
         Ok(answer(&new))
     }
 
-    /// A workspace's name, or the line about it, changed. A key left out stays as it is, and so does its id.
+    /// A workspace's name, the line about it, its standing notes or its limits changed. A key left out stays as it is, and so
+    /// does its id. A stricter limit holds from the next request on, also of a turn that runs; a rule made looser counts
+    /// from the next turn.
     pub fn change_workspace(&self, org: &str, id: &str, body: &Value) -> R<Value> {
         let root = root()?;
         let _one = lock(&SAVING_ORG_FILES);
-        usable(org)?;
+        let its_org = usable(org)?;
         let Listed {
             workspace, file, ..
         } = listed(&root, org, id)?;
@@ -131,14 +154,15 @@ impl Engine {
         let was = workspace
             .map_err(|why| conflict(format!("the workspace {id:?} cannot be used: {why}")))?;
         let pick = |k: &str, was: &str| match body.get(k) {
-            Some(v) => v.as_str().unwrap_or("").trim().to_string(),
+            Some(v) => v.as_str().unwrap_or("").trim().replace("\r\n", "\n"),
             None => was.to_string(),
         };
         let new = Workspace {
             id: was.id.clone(),
             name: pick("name", &was.name),
             about: pick("about", &was.about),
-            ..was.clone()
+            notes: pick("notes", &was.notes),
+            limits: limits_within(&its_org, &body["limits"], &was.limits)?,
         };
         new.check().map_err(bad_input)?;
         if new == was {
@@ -275,6 +299,42 @@ mod tests {
             "If you change its `org` in the settings file by hand, take its `workspace` line out too",
         ] {
             assert!(text.contains(said), "docs/agents.md does not say: {said}");
+        }
+    }
+
+    /// A word it has already stays, whatever its organization says now, until it is changed or taken out.
+    #[test]
+    fn only_a_new_word_of_a_workspace_is_held_against_its_organization() {
+        const KEY: &str = "rules.commands";
+        let one = |word: &str| vec![(KEY.to_string(), word.to_string())];
+        let mut org = Org {
+            limits: one("ask"),
+            ..Org::builtin()
+        };
+        for everyone in [false, true] {
+            if everyone {
+                org.only = vec![KEY.into()];
+            }
+            for had in ["", "allow", "ask", "deny"] {
+                let was = if had.is_empty() { vec![] } else { one(had) };
+                let after = |body: Value| {
+                    limits_within(&org, &body, &was).map_err(|no| (no.status, no.text))
+                };
+                assert_eq!(after(Value::Null), Ok(was.clone()));
+                assert_eq!(after(json!({ KEY: "" })), Ok(vec![]), "taken out: {had}");
+                for word in ["allow", "ask", "deny"] {
+                    let free = word == had || (!everyone && word != "allow");
+                    match after(json!({ KEY: word })) {
+                        Ok(limits) => assert!(free && limits == one(word), "{had}, {word}"),
+                        Err((status, why)) => {
+                            assert!(!free && status == 409 && why.starts_with("Default "));
+                            assert_eq!(why.contains("for everyone"), everyone, "{why}");
+                        }
+                    }
+                }
+                assert_eq!(after(json!({ KEY: "maybe" })).unwrap_err().0, 400);
+                assert_eq!(after(json!({"sandbox.off": "never"})).unwrap_err().0, 400);
+            }
         }
     }
 

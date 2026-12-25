@@ -13,6 +13,7 @@ import { useConfirm } from "@/components/workbench/confirm";
 import { logAction } from "@/components/workbench/log";
 import { cn } from "@/lib/utils";
 import { Field, FormDialog, NAME_FIRST, TextInput } from "@/components/app/form";
+import { limitChanges, limitLabel, limitWords, NO_LIMITS, OrgLimits, type Limits } from "@/components/app/limits-field";
 import { act, api, at } from "../lib/api";
 import { LoginsField, useLogins } from "./org-logins";
 import { brokenWorkspace, OrgWorkspaces } from "./org-workspaces";
@@ -20,28 +21,20 @@ import { reloadSoon, useAppState, useStateOfAll } from "../lib/appState";
 import { isChatProject } from "../lib/chats";
 import { setOrg, useEveryOrg, useOrg, type Org } from "../lib/org";
 import { queryClient } from "../lib/query";
-import { go, place } from "../lib/route";
+import { go, place, useRoute } from "../lib/route";
 import { againWorkflows, useWorkflowExamples, type Listed } from "../lib/workflows";
 import { toast } from "../lib/toast";
-import { usableWorkspaces } from "../lib/here";
+import { unusableWorkspaces, usableWorkspaces } from "../lib/here";
 import { workspaceOptions } from "../lib/workspaces";
-import { Choose } from "../lib/Choose";
-import { LIMIT_KEYS, valueWords } from "../lib/levels";
-import { RULE_WORDS, settingWords, useSettingWords } from "../lib/settingWords";
+import { LIMIT_KEYS } from "../lib/levels";
+import { useSettingWords } from "../lib/settingWords";
 import { openProjectDialog } from "../views/AddProject";
 import { Page } from "./Page";
 
 type Problem = { file: string; problem: string };
 type OrgRow = Omit<Org, "problems" | "agents" | "name"> & { name: string | null; problem?: string; problems: Problem[]; agents: { ok: boolean }[] };
-type Draft = { id?: string; name: string; about: string; notes: string; limits?: Record<string, string> };
-
-// What each limit may hold a value to: the words stricter than no limit at all (docs/agents.md, "Limits only narrow").
-const LIMIT_WORDS: Record<string, string[]> = {
-  "rules.edits": ["ask", "deny"], "rules.commands": ["ask", "deny"], "rules.read_commands": ["ask"], "rules.other_tools": ["ask", "deny"],
-  "messages.reach": ["project", "family", "off"], "sessions.reach": ["project", "family", "off"], "sandbox.off": ["never", "attended"],
-};
-const limitLabel = (key: string) => RULE_WORDS[key]?.[0] ?? settingWords(key)?.label ?? key;
-const limitWords = (key: string, w: string) => key === "rules.read_commands" && w === "ask" ? "Asks as other commands do" : valueWords(settingWords(key), w);
+type Draft = Limits & { id?: string; name: string; about: string; notes: string };
+const EMPTY: Draft = { name: "", about: "", notes: "", ...NO_LIMITS };
 
 const again = () => {
   void queryClient.invalidateQueries({ queryKey: ["orgs"] });
@@ -67,7 +60,7 @@ function Count({ icon: Ic, n, words }: { icon: typeof Bot; n: number | string; w
   );
 }
 
-function OrgCard({ o, current, nameOf, onEdit, onRemove, delay }: { o: OrgRow; current: boolean; nameOf: (project: number) => string; onEdit: () => void; onRemove: () => void; delay: number }) {
+function OrgCard({ o, current, nameOf, onEdit, onRemove, delay, asked }: { o: OrgRow; current: boolean; nameOf: (project: number) => string; onEdit: () => void; onRemove: () => void; delay: number; asked?: string }) {
   const wf = useWorkflowCount(o);
   const name = o.name ?? o.id;
   const agents = o.agents.filter((a) => a.ok).length;
@@ -103,7 +96,7 @@ function OrgCard({ o, current, nameOf, onEdit, onRemove, delay }: { o: OrgRow; c
       {o.ok && Object.keys(o.limits ?? {}).length ? (
         <ul className="org-limits space-y-0.5 text-sm" aria-label="Limits for every project in it">
           {LIMIT_KEYS.filter((k) => o.limits?.[k]).map((k) => (
-            <li key={k} data-limit={k} className="min-w-0 break-words"><span className="text-muted-foreground">{limitLabel(k)}: </span>at most {limitWords(k, o.limits![k])}</li>
+            <li key={k} data-limit={k} className="min-w-0 break-words"><span className="text-muted-foreground">{limitLabel(k)}: </span>at most {limitWords(k, o.limits![k])}{o.only?.includes(k) ? ", the same for everyone" : ""}</li>
           ))}
         </ul>
       ) : null}
@@ -117,7 +110,7 @@ function OrgCard({ o, current, nameOf, onEdit, onRemove, delay }: { o: OrgRow; c
           </ul>
         </div>
       ) : null}
-      {o.ok ? <OrgWorkspaces org={{ id: o.id, name }} list={o.workspaces ?? []} nameOf={nameOf} onChanged={again} /> : null}
+      {o.ok ? <OrgWorkspaces org={{ id: o.id, name, limits: o.limits ?? {}, only: o.only ?? [] }} asked={asked} list={o.workspaces ?? []} nameOf={nameOf} onChanged={again} /> : null}
       <div className="mt-auto flex flex-wrap items-center gap-2 pt-1">
         {o.ok ? (
           <Button className={cn("org-open wb-press h-9 rounded-full px-4", !current && "wb-glow")} variant={current ? "outline" : "default"} onClick={open}>
@@ -134,7 +127,7 @@ function OrgCard({ o, current, nameOf, onEdit, onRemove, delay }: { o: OrgRow; c
 }
 
 function OrgDialog({ draft, onClose }: { draft: Draft | null; onClose: () => void }) {
-  const [d, setD] = useState<Draft>(draft ?? { name: "", about: "", notes: "" });
+  const [d, setD] = useState<Draft>(draft ?? EMPTY);
   const [busy, setBusy] = useState(false);
   const [missing, setMissing] = useState(false);
   const [seen, setSeen] = useState(draft);
@@ -143,7 +136,7 @@ function OrgDialog({ draft, onClose }: { draft: Draft | null; onClose: () => voi
   const starts = useWorkflowExamples().data?.orgs ?? [];
   // The logins a new one may use, picked here rather than all of them.
   const logins = useLogins(draft !== null && !draft.id);
-  if (draft !== seen) { setSeen(draft); setD(draft ?? { name: "", about: "", notes: "" }); setMissing(false); setExample(""); }
+  if (draft !== seen) { setSeen(draft); setD(draft ?? EMPTY); setMissing(false); setExample(""); }
   const startFrom = (id: string) => {
     const x = starts.find((e) => e.id === id);
     setExample(id); setMissing(false);
@@ -153,9 +146,7 @@ function OrgDialog({ draft, onClose }: { draft: Draft | null; onClose: () => voi
     if (busy) return;
     if (!d.name.trim()) { setMissing(true); document.getElementById("org-name")?.focus(); return; }
     setBusy(true);
-    // Every limit goes, an empty word taking one out, so the file says what the form shows.
-    const limits = Object.fromEntries(LIMIT_KEYS.map((k) => [k, d.limits?.[k] ?? ""]));
-    const body = { name: d.name.trim(), about: d.about.trim(), notes: d.notes, limits, ...(example && !d.id ? { example } : {}), ...logins.body };
+    const body = { name: d.name.trim(), about: d.about.trim(), notes: d.notes, ...limitChanges(draft ?? EMPTY, d), ...(example && !d.id ? { example } : {}), ...logins.body };
     const r = await act(() => api("POST", d.id ? `/api/orgs/${d.id}` : "/api/orgs", body),
       d.id ? `Saved ${body.name}.` : example ? `Made ${body.name}, with example workflows to start from.` : `Made ${body.name}.`);
     setBusy(false);
@@ -188,18 +179,7 @@ function OrgDialog({ draft, onClose }: { draft: Draft | null; onClose: () => voi
           placeholder="Told to every agent at work in it, before its own instructions. Your rules still decide what any agent may do." />}
       </Field>
       <LoginsField logins={logins} />
-      <fieldset id="org-limits" className="flex flex-col gap-2">
-        <legend className="text-sm font-medium">Limits for every project in it</legend>
-        <p className="text-xs text-muted-foreground">The most its agents may do, whatever a project or this computer allows. A limit only makes things stricter: a project set to ask stays at ask.</p>
-        {LIMIT_KEYS.map((k) => (
-          <div key={k} className="flex min-w-0 flex-wrap items-center justify-between gap-2" data-limit={k}>
-            <span className="min-w-0 text-sm">{limitLabel(k)}{k === "sandbox.off" ? <span className="block text-xs text-muted-foreground">Holds for this whole computer, not only for this organization: what runs without a sandbox can reach everything on it.</span> : null}</span>
-            <Choose id={`org-limit-${k.replace(".", "-")}`} name={`org-limit-${k}`} variant="field" className="w-56" label={limitLabel(k)}
-              options={[["", "No limit"], ...LIMIT_WORDS[k].map((w): [string, string] => [w, `At most: ${limitWords(k, w)}`])]}
-              value={d.limits?.[k] ?? ""} onChange={(w) => setD({ ...d, limits: { ...(d.limits ?? {}), [k]: w } })} />
-          </div>
-        ))}
-      </fieldset>
+      <OrgLimits value={d} onChange={(v) => setD({ ...d, ...v })} />
     </FormDialog>
   );
 }
@@ -313,7 +293,7 @@ function ProjectsIn({ orgs, st }: { orgs: OrgRow[]; st: ReturnType<typeof useSta
                   {/* Its workspace, where its organization has one; a word that names one that cannot be used can be taken out here. */}
                   {o?.ok && (o.workspaces?.length || p.workspace) ? (
                     <span className="project-workspace w-full min-[641px]:w-56">
-                      <Picker name="project-workspace" label={`Workspace of ${p.name} in ${o.name ?? o.id}`} options={workspaceOptions(usableWorkspaces(o), p.workspace, "No workspace").map(([value, label, description]) => ({ value, label, description, icon: Layers }))}
+                      <Picker name="project-workspace" label={`Workspace of ${p.name} in ${o.name ?? o.id}`} options={workspaceOptions(usableWorkspaces(o), p.workspace, "No workspace", unusableWorkspaces(o)).map(([value, label, description]) => ({ value, label, description, icon: Layers }))}
                         value={p.workspace ?? ""} onChange={(v) => { if (v !== (p.workspace ?? "")) void into(p, o, v); }} />
                     </span>
                   ) : null}
@@ -331,6 +311,9 @@ export default function OrgsPage() {
   const app = useAppState();
   const q = useEveryOrg();
   const st = useStateOfAll(true);
+  // The workspace an address asks for (`workspaceForm`), once the list is read anew: its form then shows what is saved now.
+  const route = useRoute();
+  const asked = route.view === "orgs" && !q.isFetching ? route.query : {};
   const nameOf = (id: number): string => (st?.projects ?? []).find((p: { id: number }) => p.id === id)?.name ?? `project ${id}`;
   const { id: currentId } = useOrg();
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -356,7 +339,7 @@ export default function OrgsPage() {
   return (
     <Page title="Organizations"
       purpose="An organization is a folder of agents and the notes they all work by: a studio, a newsroom, a research desk. Put each project in one. How the work goes is yours to decide; an organization only keeps its agents and notes together."
-      actions={<Button id="org-new" className="wb-glow wb-press h-9 rounded-full px-4" onClick={() => { logAction("org.new"); setDraft({ name: "", about: "", notes: "" }); }}><Plus />New organization</Button>}>
+      actions={<Button id="org-new" className="wb-glow wb-press h-9 rounded-full px-4" onClick={() => { logAction("org.new"); setDraft({ ...EMPTY }); }}><Plus />New organization</Button>}>
       {app?.agent?.some_open ? <p id="orgs-open" role="note" className="rounded-2xl bg-wb-s-amber/10 px-4 py-3 text-sm">The sandbox is off for some work on this computer. Its agents run as you, so they can read and change the files of every organization here. An organization's limit on working without a sandbox turns it back on for the whole computer.</p> : null}
       {q.isError ? (
         <div className="rounded-2xl border bg-card"><ErrorState name="orgs" title="Your organizations didn’t load" body={(q.error as Error).message} onRetry={() => void q.refetch()} /></div>
@@ -366,13 +349,14 @@ export default function OrgsPage() {
         <div className="rounded-2xl border bg-card">
           <EmptyState icon={<Building2 className="size-5" />} title="No organizations yet"
             body="Make one for each set of agents that works by its own notes. Every project is in the built-in one until you move it."
-            action={<Button className="wb-press h-9 rounded-full" onClick={() => setDraft({ name: "", about: "", notes: "" })}><Plus />New organization</Button>} />
+            action={<Button className="wb-press h-9 rounded-full" onClick={() => setDraft({ ...EMPTY })}><Plus />New organization</Button>} />
         </div>
       ) : (
         <div id="org-list" className="grid gap-4 grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))]">
           {orgs.map((o, i) => (
             <OrgCard key={o.id} o={o} current={o.id === currentId} nameOf={nameOf} delay={Math.min(i, 6) * 40}
-              onEdit={() => setDraft({ id: o.id, name: o.name ?? "", about: o.about ?? "", notes: o.notes ?? "", limits: { ...(o.limits ?? {}) } })}
+              onEdit={() => setDraft({ id: o.id, name: o.name ?? "", about: o.about ?? "", notes: o.notes ?? "", limits: { ...(o.limits ?? {}) }, only: o.only ?? [] })}
+              asked={asked.org === o.id ? asked.workspace : undefined}
               onRemove={() => void remove(o)} />
           ))}
         </div>

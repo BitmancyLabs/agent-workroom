@@ -199,8 +199,17 @@ fn project_main(settings: &mut Settings, dir: &str, words: &[&str]) -> ExitCode 
                 None => println!("{PROJECT_WORKFLOW}   (not set: its organization's default)"),
             }
             for key in PROJECT_KEYS {
+                let everyone = for_everyone(settings, &dir, key);
                 match settings.project_value(&dir, key) {
+                    Some(v) if everyone.is_some() => println!(
+                        "{key} = {}   ({}; unset takes this one out)",
+                        shown(&v),
+                        everyone.unwrap_or_default()
+                    ),
                     Some(v) => println!("{key} = {}", shown(&v)),
+                    None if everyone.is_some() => {
+                        println!("{key}   (not set: {})", everyone.unwrap_or_default())
+                    }
                     None => {
                         let every = settings.get(key).map(|(v, _)| shown(&v));
                         println!(
@@ -609,7 +618,11 @@ fn orgs_main(settings: &Settings) -> ExitCode {
             Ok(org) => {
                 println!("{}   {}   {}", l.id, org.name, l.folder.display());
                 for (key, word) in &org.limits {
-                    println!("  limit {key} = {word}   (no project of it goes further)");
+                    let how = match org.only.contains(key) {
+                        true => "the same for everyone in it",
+                        false => "no project of it goes further",
+                    };
+                    println!("  limit {key} = {word}   ({how})");
                 }
             }
             Err(why) => {
@@ -667,7 +680,20 @@ fn workspaces_of(settings: &Settings, root: &Path, org: &str) -> usize {
     wrong
 }
 
+/// Why the project in `dir` may not set `key`, where its organization sets it for everyone.
+fn for_everyone(settings: &Settings, dir: &str, key: &str) -> Option<String> {
+    let root = crate::orgs::root();
+    crate::orgs::project_may_not_set(root.as_deref(), &settings.project_org(dir), key)
+}
+
 fn change_project(settings: &mut Settings, dir: &str, key: &str, new: Option<&str>) -> ExitCode {
+    // One it has already is only taken out.
+    if new.is_some() && settings.project_value(dir, key).as_deref() != new {
+        if let Some(why) = for_everyone(settings, dir, key) {
+            eprintln!("workroom config: not saved: {why}");
+            return ExitCode::FAILURE;
+        }
+    }
     settings.put_project(dir, key, new);
     if let Err(why) = check_all(settings, None) {
         eprintln!("workroom config: not saved: {why}");

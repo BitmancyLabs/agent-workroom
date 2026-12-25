@@ -219,9 +219,9 @@ RULES = [
     (SRC + "tools_bridge.rs", "flow:same_tools"),
     (SRC + "agent_files.rs", "flow:orgs flow:step_options"),
     (SRC + "orgs.rs", "flow:org_edges page:orgs"),
-    (SRC + "workspaces.rs", "unit:workroom flow:orgs flow:workspace_rules"),
+    (SRC + "workspaces.rs", "unit:workroom flow:orgs flow:workspace_rules flow:workspace_set"),
     (ENGINE + "holds.rs", "unit:workroom flow:workspace_rules flow:orgs"),
-    (ENGINE + "workspaces.rs", "unit:workroom flow:orgs page:workspaces"),
+    (ENGINE + "workspaces.rs", "unit:workroom flow:orgs flow:workspace_set page:workspaces page:workspace-form"),
     (SRC + "workflows/*", "flow:workflow_edges flow:workflow_actions flow:step_options"),
     (SRC + "yaml.rs", "flow:workflows flow:workflow_examples"),
     (SRC + "cron.rs", "flow:intake"),
@@ -313,6 +313,7 @@ RULES = [
     (APP + "components/app/list-control.tsx", "page:network"),
     (APP + "components/app/consent.tsx", "page:setup"),
     (APP + "components/app/workspace-choice.tsx", "page:one-workspace"),
+    (APP + "components/app/limits-field.tsx", "page:workspace-form page:orgs"),
     (APP + "hooks/*", "page:panels page:frame"),
     # What every place of the page uses, and no test of its own looks at.
     *[(APP + "lib/" + name, "page:frame page:words") for name in (

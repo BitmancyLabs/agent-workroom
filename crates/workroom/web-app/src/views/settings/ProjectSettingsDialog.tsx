@@ -5,10 +5,11 @@ import { ConsentNote } from "@/components/app/consent";
 import { WaitingDialog } from "@/components/app/fetched";
 import { api } from "../../lib/api";
 import { useAppState } from "../../lib/appState";
-import { useHere } from "../../lib/here";
+import { hasWorkspaces, useHere } from "../../lib/here";
+import { workspaceForm } from "../../lib/workspaces";
 import { byId, hide } from "../../lib/overlay";
 import { CHOICE_WORDS, RULE_WORDS } from "../../lib/settingWords";
-import { heldWords, limitOn, valueWords, type LevelRow } from "../../lib/levels";
+import { everyoneWords, heldWords, limitOn, ownBesideEveryone, valueWords, type LevelRow } from "../../lib/levels";
 import { WhereFrom } from "../Levels";
 import { openSettings, projectFns, projectQueued } from "../../lib/openSettings";
 import { SharedFolders } from "../../task/Shares";
@@ -63,7 +64,7 @@ export function ProjectSettingsDialog() {
   const look = wordsOf(typed), finding = look.length > 0;
   const partFound = (id: string, ...more: string[]) => finds(look, ...(PROJECT_PARTS.find(([k]) => k === id)?.slice(1) ?? []), ...more);
   const parts: Record<string, boolean> = {
-    workspace: !!here?.workspaces.length && partFound("workspace", ...here.workspaces.map((w) => w.name ?? "")),
+    workspace: hasWorkspaces(here) && partFound("workspace", ...[...here.workspaces, ...here.unusable].map((w) => w.name ?? w.id)),
     instructions: !!project && partFound("instructions"), "new-tasks": !!project && partFound("new-tasks"), coordinator: !!project && partFound("coordinator"),
     setup: !!project && partFound("setup"), packages: !!project && !!pk.data?.lists?.length && partFound("packages"), check: !!project && partFound("check"),
     together: !!project?.together && partFound("together"), shares: partFound("shares"), "finish-by": !!project && finishByShown(by.data) && partFound("finish-by"), after: !!project && partFound("after"), combine: !!project && partFound("combine"), intake: partFound("intake", "Schedules timers items hooks intake"),
@@ -86,13 +87,13 @@ export function ProjectSettingsDialog() {
         <div hidden={finding}><WhereFrom lv={v.levels} bare open={(level, row) => {
           // Each level opens where its value is changed: Settings for this computer, Organizations, or the row below.
           if (level === "computer") { hide("project-settings"); void openSettings(row?.section ?? "agent"); }
-          else if (level === "org" || level === "workspace") { hide("project-settings"); go(place("orgs")); }
+          else if (level === "org" || level === "workspace") { hide("project-settings"); go(level === "org" ? place("orgs") : workspaceForm(v.levels)); }
           else {
             const at = row ? document.querySelector<HTMLElement>(`#ps-body .setting[data-key="${row.key}"]`) : byId("ps-new-tasks");
             at?.scrollIntoView({ block: "center" }); at?.querySelector<HTMLElement>("button, input")?.focus();
           }
         }} /></div>
-        {here?.workspaces.length ? <div hidden={!parts.workspace}><ProjectWorkspace v={v} here={here} onSaved={(nv) => { setV(nv); afterSave(); }} /></div> : null}
+        {hasWorkspaces(here) ? <div hidden={!parts.workspace}><ProjectWorkspace v={v} here={here} onSaved={(nv) => { setV(nv); afterSave(); }} /></div> : null}
         {project ? <div hidden={!parts.instructions}><ProjectInstructions key={project.id} p={project} /></div> : null}
         {project ? <div hidden={!parts["new-tasks"]}><ProjectNewTasks key={`nt${project.id}`} p={project} st={st} /></div> : null}
         {project ? <div hidden={!parts.coordinator}><ProjectCoordinator key={`${project.id}\n${project.lead_on}\n${project.lead_agent}\n${project.lead_may}\n${project.lead_wakes}`} p={project} st={st} /></div> : null}
@@ -101,16 +102,20 @@ export function ProjectSettingsDialog() {
             {found(k).map((r: any) => {
               const every = r.every_project ?? defaultOf(r);
               const rule = RULE_WORDS[r.key]?.[1];
-              const shown = r.value ?? every;
               const lr: LevelRow | undefined = v.levels?.rows?.find((x: LevelRow) => x.key === r.key);
+              const everyone = lr?.for_everyone ? everyoneWords(v.levels, lr) : undefined;
+              const shown = everyone ? lr?.in_use : r.value ?? every;
               const scope: Scope = {
                 id: `p${v.project}`, own: r.value, inherited: every,
-                from: r.value === null ? `inherits every project's: ${words(every)}` : "this project's own",
+                everyone,
+                from: everyone && r.value === null ? `set by ${v.levels.org.name}` : r.value === null ? `inherits every project's: ${words(every)}` : "this project's own",
                 source: r.value === null ? (lr?.levels.computer !== null && lr?.levels.computer !== undefined ? "computer" : "builtin") : "project",
                 limit: limitOn(v.levels, lr).word, limitBy: limitOn(v.levels, lr).by,
-                note: lr?.not_as_set ? lr.not_as_set : lr?.held ? `${heldWords(v.levels, lr).slice(0, -1)}, so ${valueWords(lr, r.value ?? every)} is not used here.`
+                note: lr?.not_as_set ? lr.not_as_set
+                  : everyone ? (r.value !== null ? ownBesideEveryone(lr!, r.value) : lr!.from === "workspace" ? heldWords(v.levels, lr!) : null)
+                  : lr?.held ? `${heldWords(v.levels, lr).slice(0, -1)}, so ${valueWords(lr, r.value ?? every)} is not used here.`
                   : lr?.list ? (r.value !== null ? "This list takes the place of this computer's list: it does not add to it." : "Uses this computer's list. A list set here takes its place, not adds to it.") : null,
-                resetWords: "Use every project's", unsetWords: `As every project (${words(every)})`,
+                resetWords: everyone ? "Take it out" : "Use every project's", unsetWords: `As every project (${words(every)})`,
                 means: rule && shown && rule[shown] ? `${CHOICE_WORDS[shown] ?? shown}: ${rule[shown]}.` : "",
                 save: (value) => void save(`p${v.project}:${r.key}`, async () => { setV(await api("POST", `/api/projects/${v.project}/settings`, value === null ? { key: r.key, unset: true } : { key: r.key, value })); afterSave(); }),
               };

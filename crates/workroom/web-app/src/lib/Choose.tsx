@@ -1,4 +1,4 @@
-import type { ComponentType, ReactNode } from "react";
+import type { ComponentType, FocusEvent, ReactNode } from "react";
 import { Picker } from "@/components/workbench/picker";
 import { cn } from "@/lib/utils";
 
@@ -17,8 +17,11 @@ export function Choose({ id, name, label, options, value, onChange, disabled, ic
 }) {
   const cur = options.find(([v]) => v === value);
   const Ico = icon;
+  // A short menu has no search box to take the focus, so it stops at the menu's frame, where the arrows and Enter reach
+  // no choice: the list inside takes it. (The kit's Picker is a copy; it belongs there once its source has it.)
+  const toList = (e: FocusEvent) => { if (e.target.matches("[data-slot=popover-content]")) e.target.querySelector<HTMLElement>("[data-slot=command]")?.focus(); };
   return (
-    <span id={id} className={cn("inline-flex min-w-0 max-w-full", className)} data-value={value} data-disabled={disabled ? "" : undefined} title={title}>
+    <span id={id} className={cn("inline-flex min-w-0 max-w-full", className)} data-value={value} data-disabled={disabled ? "" : undefined} title={title} onFocus={toList}>
       {disabled ? (
         <span className={cn("inline-flex min-w-0 items-center gap-2 text-sm",
           variant === "chip" ? "h-8 rounded-full bg-muted/60 px-3" : "h-9 w-full rounded-md border px-3")}>
