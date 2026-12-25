@@ -654,7 +654,10 @@ copy of your files. What it wrote comes back through one checked path, and you r
    is not merged by itself: looked for each minute, it has GitHub told not to merge. Between two looks it can go in, as
    GitHub merges whatever is in the branch then; the command after Finish does not run by itself in that case. Writing to the task's agent takes it back (auto-merge off, out of GitHub's own line, read
    back until GitHub says so); after that, and after somebody turned it off online, only the person's press
-   (`finish-line/online-rules`) or their next Finish turns it on again. A pull request that a rule wants up to date first
+   (`finish-line/online-rules`) or their next Finish turns it on again. One that GitHub itself took out of its merge
+   queue, whose checks run on several changes together, joins it once more by itself (`again`): the same commit, by the
+   same rules, and only while its own checks have not failed and the project still has GitHub merge such work. Taken
+   out for another reason, by a person or another program, or a second time, it waits for the person. A pull request that a rule wants up to date first
    GitHub brings up to date, one at a time. Workroom asks GitHub how those it sent stand (`engine/pull_follow.rs`: each minute for an hour, then each
    five) and says it once when one needs the person: a failed check, asked changes, newer work in its way, closed. When
    somebody merged it, the project here moves forward to the version online. The task is finished only when what was

@@ -13,6 +13,7 @@ A test acts as the people there with:
   DIR push FILE TEXT                        somebody else's work goes into main
   DIR met N                                 the repository's rules are met: GitHub merges it, where it was told to
   DIR off N WORDS                           GitHub does not merge it by itself any more, for this reason
+  DIR out N WORDS                           GitHub takes it out of its line for merging, for this reason
 GitHub merges by itself (`gh pr merge --auto`) at once where mergeStateStatus is CLEAN, as it is until a test says other.
 A file DIR/state holds it for each one that is opened.
 With a file DIR/no-auto the repository does not allow that; DIR/rules holds the kinds of rules its branch has, as JSON.
@@ -102,7 +103,9 @@ elif what == "met":
         merge(p, p["auto"], "me")
     save()
 elif what == "off":
-    of(args[0]).update(auto=None, stopped=args[1]); save()
+    of(args[0]).update(auto=None, stopped=args[1], bot=False); save()
+elif what == "out":
+    of(args[0]).update(auto=None, stopped=args[1], bot=True); save()
 elif what == "close":
     p = of(args[0]); tip(p)
     p.update(state="CLOSED", by=args[1] if len(args) > 1 else "ann"); save()
@@ -181,7 +184,7 @@ elif what == "gh":
                 out["p" + n]["commits"] = {"nodes": [{"commit": {"statusCheckRollup": {"state": says["checks"]} if "checks" in says else None}}]}
             if "autoMergeRequest" in given["query"]:
                 out["p" + n] |= {"id": "PR_" + n, "autoMergeRequest": {"enabledAt": "2026-01-01T00:00:00Z"} if p.get("auto") else None,
-                                 "stopped": {"nodes": [{"reason": p["stopped"]}] if p.get("stopped") else []}}
+                                 "stopped": {"nodes": [{"reason": p["stopped"], "actor": {"__typename": "Bot", "login": "github-merge-queue"} if p.get("bot") else {"__typename": "User", "login": "ann"}}] if p.get("stopped") else []}}
         print(json.dumps({"data": {"repository": out}}))
     elif "-X PATCH" in text:
         p = of(re.search(r"repos/acme/widget/pulls/(\d+)", text).group(1)); tip(p)

@@ -415,6 +415,64 @@ fn one_that_github_stopped_merging_says_so_only_where_nothing_else_is_in_its_way
     assert_eq!(way_of(&json!({"rules": ON}), &open), "");
 }
 
+#[test]
+fn one_that_github_took_out_of_its_line_joins_it_once_more_by_itself() {
+    let o = by_rules("pr-out");
+    let t = o.p.task("a.txt", "two\n");
+    let n = sent(&o, t).to_string();
+    o.look();
+    let again = || int(&o.row(t), "again");
+    // In the first minute GitHub may only be slow to show what it was told.
+    o.there(&["out", &n, "failed_checks"]);
+    o.look();
+    assert_eq!((told(&o, "pr merge"), again()), (1, 0));
+    older(&o, A_WHILE);
+    o.look();
+    assert_eq!((told(&o, "pr merge"), again()), (2, 1));
+    assert_eq!(rules(&o, t), (ON.into(), String::new()));
+    let place = o.p.view(t);
+    assert!(text(&place, "why").contains("in line once more"), "{place}");
+    assert_eq!(place["still"], false);
+    // The same commit, by the same rules.
+    let at = text(&o.row(t), "sent").to_string();
+    let command =
+        format!("pr merge {n} --repo acme/widget --auto --squash --match-head-commit {at}");
+    assert_eq!((told(&o, &command), told(&o, "--admin")), (2, 0));
+    // A second time it is the person's, and their press counts from the start.
+    o.there(&["out", &n, "failed_checks"]);
+    older(&o, A_WHILE);
+    o.look();
+    assert_eq!(told(&o, "pr merge"), 2);
+    assert_eq!(rules(&o, t), (OFF.into(), OFF_WAY.into()));
+    assert!(text(&o.p.view(t), "why").contains("once more by itself, and is not in it any more"));
+    o.p.e.pull_rules_again(t).unwrap();
+    o.look();
+    assert_eq!((told(&o, "pr merge"), again()), (3, 0));
+    o.there(&["met", &n]);
+    o.look();
+    assert_eq!(o.p.state(t), "merged");
+}
+
+#[test]
+fn one_that_a_person_took_out_or_whose_own_check_failed_does_not_join_again() {
+    let o = by_rules("pr-out-by");
+    let t = o.p.task("a.txt", "two\n");
+    let n = sent(&o, t).to_string();
+    o.look();
+    o.there(&["off", &n, "taken out"]);
+    older(&o, A_WHILE);
+    o.look();
+    assert_eq!(rules(&o, t).0, OFF);
+    o.p.e.pull_rules_again(t).unwrap();
+    o.look();
+    o.there(&["say", &n, "checks", "FAILURE"]);
+    o.there(&["out", &n, "failed_checks"]);
+    older(&o, A_WHILE);
+    o.look();
+    assert_eq!(rules(&o, t), (OFF.into(), "check".into()));
+    assert_eq!((told(&o, "pr merge"), int(&o.row(t), "again")), (2, 0));
+}
+
 /// `gh` as a slow or lost answer has it: what holds `of` is done, then waits for the file `go`, and ends with an error.
 fn lost_answer(o: &Online, of: &str) {
     let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_gh_pulls.py");
@@ -720,4 +778,45 @@ fn a_file_named_after_it_was_held_keeps_the_button_from_turning_it_on() {
         "{}",
         no.text
     );
+}
+
+#[test]
+fn joining_again_waits_for_an_answer_and_goes_by_the_setting_of_now() {
+    let out = |name: &str| {
+        let o = by_rules(name);
+        let t = o.p.task("a.txt", "two\n");
+        let n = sent(&o, t).to_string();
+        o.look();
+        o.there(&["out", &n, "failed_checks"]);
+        older(&o, A_WHILE);
+        (o, t)
+    };
+    // GitHub cannot be reached in that moment: it is asked again with the next look.
+    let (o, t) = out("pr-out-down");
+    let down = o.p.dir.join("down");
+    std::fs::write(&down, "HTTP 502\tpr merge\n").unwrap();
+    o.look();
+    assert_eq!(rules(&o, t), (ON.into(), String::new()));
+    std::fs::remove_file(down).unwrap();
+    o.look();
+    let row = o.row(t);
+    assert_eq!((&row["armed"], int(&row, "again")), (&row["sent"], 1));
+    assert_eq!(o.pulls()[0]["auto"], "squash");
+    // The person has somebody merge such work since.
+    let (o, t) = out("pr-out-hold");
+    let set = json!({"online": true, "rules": true, "hold": "*.txt"});
+    o.p.e.set_finish_by(o.p.project, &set).unwrap();
+    o.look();
+    assert_eq!((rules(&o, t).0.as_str(), told(&o, "pr merge")), (OFF, 1));
+    let why = text(&o.p.view(t), "why").to_string();
+    assert!(why.contains("checks failed while it waited"), "{why}");
+    // Taken out for another reason than checks, it is the person's.
+    let (o, t) = out("pr-out-else");
+    o.there(&[
+        "out",
+        &int(&o.row(t), "number").to_string(),
+        "queue_cleared",
+    ]);
+    o.look();
+    assert_eq!((rules(&o, t).0.as_str(), told(&o, "pr merge")), (OFF, 1));
 }
