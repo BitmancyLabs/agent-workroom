@@ -7,9 +7,10 @@
 //!   one the ignore rules leave out of every commit, such as a `.env` copied in) or a merge is in progress in it:
 //!   then it stays, and the task says why. Build output that a task's commits leave out (`worktree::BUILD_OUTPUT`:
 //!   the `__pycache__` a test run wrote, say) is nobody's work and does not keep it, nor do the folders the project's
-//!   check carries in (installed packages), nor an ignored folder with no file in it, nor a file the person named
-//!   in the project's settings as one a command writes (`made.rs`: a built page, say, that the ignore rules leave
-//!   out; the command writes it again). The worktree is taken out of the repository at once and its folder
+//!   check carries in (installed packages), nor an ignored folder with no file in it, nor a file or folder the
+//!   person named in the project's settings as written by a command (`made.rs`: a built page, say, that the ignore
+//!   rules leave out; the command writes it again, and the settings page says that such files are not kept). The
+//!   worktree is taken out of the repository at once and its folder
 //!   moved aside (`worktree::worktree_set_aside`); its files, gigabytes of build output maybe, are deleted after, on
 //!   a thread of their own, so nothing else waits for that (`delete_aside`);
 //! - the task's branch is deleted, but only when the base branch holds its last commit and no worktree has it
@@ -252,9 +253,10 @@ impl Engine {
     }
 
     /// What the ignore rules leave out and still does not keep a merged task's worktree: what Workroom keeps out
-    /// itself (`kept_out_by_workroom`), and the files and folders the person said a command writes (`made.rs`). Nobody
-    /// wrote those: the command writes them again from the sources, which the base branch holds. A project with the
-    /// files named and no command has none.
+    /// itself (`kept_out_by_workroom`), and the files and folders the person said a command writes (`made.rs`), with
+    /// all that is in such a folder. That is the person's word, not something looked into here: the command writes
+    /// them again from the sources, which the base branch holds, and the settings page says they are not kept. A
+    /// project with the files named and no command has none.
     fn keeps_no_worktree(&self, task: &Value) -> Vec<String> {
         let mut paths = self.kept_out_by_workroom(task);
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0));

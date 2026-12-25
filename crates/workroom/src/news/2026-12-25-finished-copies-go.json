@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-25",
+  "time": "15:19",
+  "kind": "fixed",
+  "title": "Finished tasks no longer keep their copy for built files",
+  "body": "A finished task kept its whole copy of the project on disk when it held a file that a command writes and git ignores, such as a built page. Files named under Files a command writes in a project's settings no longer keep it.",
+  "open": "",
+  "moved": []
+}

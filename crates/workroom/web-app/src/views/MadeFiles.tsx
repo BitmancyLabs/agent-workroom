@@ -33,6 +33,7 @@ export function ProjectMadeFiles({ p, found }: { p: any; found: boolean }) {
       <details id="ps-made-more" className="small"><summary className="cursor-pointer">More about this</summary>
         <p className="dim small">Such files are a built page, a lock file, or a picture made from a drawing. Mixing two versions of one gives a file that is right for neither, so when you finish or update a task, Workroom combines everything else and has the command write these again.</p>
         <p className="dim small">The command runs on a copy, in a sandbox with no network and no sign-in, after the project's setup if it has one. If it changes other files, they are left out and the conversation says so. If it does not work, nothing is half done: the agent combines the files as before, and you are told why.</p>
+        <p id="ps-made-not-kept" className="dim small">Once a task is finished, Workroom does not keep its copy of the project for these files alone, because the command can write them again. So name a folder only when everything in it is written by the command.</p>
       </details>
       <CardRow name="made_files" label="Files" htmlFor="ps-made-files" help="One on each line, from the project's top folder. A folder means every file in it.">
         <Textarea id="ps-made-files" className="mono w-80 max-w-full" rows={3} value={files} placeholder={"e.g. package-lock.json\nweb/built"} autoComplete="off" spellCheck={false}
