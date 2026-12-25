@@ -351,6 +351,8 @@ impl Engine {
             order.entry(said.task).or_insert(i);
         }
         found.sort_by_key(|s| order[&s.task]);
+        // Every attempt at a piece of work is searched, and its hit says which it is.
+        let tried = self.db(|c| attempts::tried_rows(c, 0))?;
         let mut hits = Vec::new();
         for said in &found {
             let task = &tasks[&said.task];
@@ -360,7 +362,7 @@ impl Engine {
             let by_task = said.kind == OWN_TEXT && task["persons"] != 1;
             hits.push(json!({
                 "task": said.task,
-                "title": task["title"],
+                "title": attempts::name_in(&tried, said.task).map_or(task["title"].clone(), Value::from),
                 "project_id": task["project_id"],
                 "entry": said.entry,
                 "ts": said.ts,

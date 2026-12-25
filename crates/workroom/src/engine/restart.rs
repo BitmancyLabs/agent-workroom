@@ -462,6 +462,7 @@ impl Engine {
             .filter(|(id, _)| !self.is_side(*id))
             .map(|(id, w)| {
                 let title = self.task(id).map(|t| t.title).unwrap_or_default();
+                let title = self.title_with_attempt(id, &title);
                 // `runs`: the command of its that has its place and runs, in words. `again`: false where
                 // its workflow runs a command that is not run again after a restart that cut it, as its step does not say so.
                 let own = runs.get(&id);

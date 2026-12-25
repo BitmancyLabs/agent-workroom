@@ -598,8 +598,10 @@ try {
     for (const far of [now + 5 * 86400, now - 60]) assert.equal(time.resetWords(iso(far), now), time.dateTime(far));
     assert.equal(time.resetWords("next week", now), "next week");
   });
-  await load("move", { "./time": 'export * from "./time.mjs";' });
-  const words = await load("words", { "./appState": "export const getAppState = () => null;", "./time": "export const restEnds = () => '';", "./move": 'export * from "./move.mjs";' });
+  await load("attempts");
+  const attempts = 'export * from "./attempts.mjs";';
+  await load("move", { "./time": 'export * from "./time.mjs";', "./attempts": attempts });
+  const words = await load("words", { "./appState": "export const getAppState = () => null;", "./time": "export const restEnds = () => '';", "./move": 'export * from "./move.mjs";', "./attempts": attempts });
   const figures = await load("figures", {});
   check("a cost says what it is, and why a turn's is not known", () => {
     assert.match(figures.costWords("$0.17", [""]), /reported, not a bill\. With a plan/);
@@ -634,6 +636,15 @@ try {
     assert.equal(words.atRestWords(at("", "waits_for_items")), "waits for the tasks it made");
     assert.equal(words.atRestWords(at("", "ready")), "at rest");
     assert.equal(words.stageOf(at("", "working")), "busy");
+  });
+  check("attempts whose choice is open are the person's as one row, and one of them by itself is done", () => {
+    const move = (who, why) => ({ who, why, words: "" }), attempt = { state: "open" };
+    assert.equal(words.stageOf({ state: "idle", move: move("you", "choose"), try: { choose: true } }), "yours");
+    assert.equal(words.stageOf({ state: "new", move: move("you", "not_started"), attempt }), "yours", "a start that was refused");
+    const failed = { state: "idle", last_turn: { state: "failed" }, move: move("you", "failed") };
+    assert.deepEqual([true, false].map((works) => words.goesOn({ ...failed, try: { works } })), [true, false], "another of them works");
+    assert.equal(words.atRestWords({ state: "idle", move: move("", "ready"), attempt }), "done");
+    assert.match(words.cutWords({ state: "idle", last_turn: { state: "stopped" }, attempt }), /Stopped by you\. It can go on once you have kept it\./);
   });
   check("the button is called Discard, so what it leaves is called discarded", () => {
     assert.equal(words.STATE_WORDS.discarded[0], "discarded");

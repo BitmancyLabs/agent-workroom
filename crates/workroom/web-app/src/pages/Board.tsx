@@ -30,6 +30,8 @@ import { Page } from "./Page";
 type Card = {
   id: number; title: string; state: string; step: string; current: boolean; created_ts: number; step_ts?: number; agent_name: string; named_agent: string;
   agent_on?: { name?: string } | null; step_name?: string;
+  // The card of all attempts at one piece of work, and one that was not kept (lib/attempts.ts).
+  try?: { words: string; choose: boolean }; attempt?: { words: string };
   status: {
     step: { id: string; name: string; category?: string; final?: boolean }; waiting: boolean; needs_person: boolean; held: boolean; why: string | null; busy: boolean;
     running: { action: string; since: number } | null; offered: { word: string; to: string }[];
@@ -182,7 +184,8 @@ function Lanes({ board, queryKey, tasks, projectId, onShow, opened, openCard }: 
   // A card is picked up by a pointer: a mouse once it moves a little, a finger after it rests on the card a moment,
   // so a swipe still scrolls the board. Where it is let go is the lane under the pointer.
   const down = (e: ReactPointerEvent<HTMLElement>, card: Card, from: string) => {
-    if (e.button !== 0 || (e.target as HTMLElement).closest("[data-no-drag]")) return;
+    // Attempts stay in their step until one is kept.
+    if (card.try || e.button !== 0 || (e.target as HTMLElement).closest("[data-no-drag]")) return;
     const el = e.currentTarget as HTMLElement;
     const r = el.getBoundingClientRect();
     const sx = e.clientX, sy = e.clientY, touch = e.pointerType !== "mouse";
@@ -355,11 +358,13 @@ function CardView({ card, app, now, lanes, dragging, open, onDown, onOpen, onMov
       )}
     >
       {/* A link to the item, opened beside the board; with Ctrl, Cmd or the middle button, the whole item as usual. */}
-      <a href={`#task-${card.id}`} aria-haspopup="dialog" aria-expanded={open} draggable={false}
-        onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); onOpen(); }}
+      {/* The card of several attempts opens the one that needs the person: the panel's message and moves are for one task. */}
+      <a href={`#task-${card.id}`} aria-haspopup={card.try ? undefined : "dialog"} aria-expanded={card.try ? undefined : open} draggable={false}
+        onClick={(e) => { if (card.try || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); onOpen(); }}
         className="block w-full rounded-md text-left text-sm font-medium leading-snug text-foreground no-underline [-webkit-touch-callout:none] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <span className="line-clamp-3 break-words pr-7">{card.title}</span>
       </a>
+      {card.try || card.attempt ? <p data-attempts className="mt-1.5 text-xs text-muted-foreground">{(card.try ?? card.attempt)!.words}</p> : null}
       {(card.status.needs_person || card.status.held) && card.status.why && (
         <p className="mt-1.5 line-clamp-2 text-xs text-muted-foreground">{card.status.why}</p>
       )}
@@ -385,7 +390,7 @@ function CardView({ card, app, now, lanes, dragging, open, onDown, onOpen, onMov
           <Play />Let go
         </Button>
       )}
-      <DropdownMenu>
+      {card.try ? null : <DropdownMenu>
         <DropdownMenuTrigger data-no-drag render={<Button variant="ghost" size="icon-sm" className="absolute right-1.5 top-1.5 opacity-60 hover:opacity-100 focus-visible:opacity-100" aria-label={`Move ${card.title}`} />}>
           <MoreHorizontal />
         </DropdownMenuTrigger>
@@ -400,7 +405,7 @@ function CardView({ card, app, now, lanes, dragging, open, onDown, onOpen, onMov
             ))}
           </DropdownMenuGroup>
         </DropdownMenuContent>
-      </DropdownMenu>
+      </DropdownMenu>}
     </li>
   );
 }

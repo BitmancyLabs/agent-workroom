@@ -118,8 +118,8 @@ are. A failed check is not sent to an agent whose account can do no more.
 
 ### One task for several agents
 
-**This can't be used yet.** The page shows nothing of it, and every request for it answers that it can't be used yet. What
-follows is what is in place for it.
+**This can't be used yet.** The page has no way to start one or to choose, and every request for it answers that it can't
+be used yet. What follows is what is in place for it.
 
 One task can be given to two or three agents (`POST /api/projects/N/tries`, with `attempts`: for each its `agent` or
 `kind`, `model` and `effort`). Each attempt is a task of its own: its own copy of the project, conversation, account and
@@ -135,6 +135,17 @@ workflow.
   model, and it waits when its account rests instead of going on with another. Its questions are asked and answered as
   any task's. It is told of no other attempt; Workroom's tools show it none, nor it to other agents; and it cannot write
   to the project's memory or files, message other agents, propose tasks or suggest notes.
+- **You see one piece of work.** Until the choice every list of tasks, on the page, in `workroom task list` and in the
+  API's answers, has one row for all attempts, by the title you gave it, with how they stand: "3 attempts: 1 asks you,
+  1 working, 1 done". It is the row of the attempt that needs you most: one that asks or was cut goes before one that
+  works, then one that waits, then one that is done. When all have ended it says that you can choose now, and the bell says
+  so once, and again only after another turn of an attempt. Archive all of them, and the choice waits for you no more, as
+  with any archived task. The row opens that attempt, whose page names the others by number and state. A question, a
+  request, a failed turn or a budget that stops one is told at once, with the attempt's number. The work counts once as
+  open work; each attempt's turns, cost, memory and disk count by themselves. In the API a row has `try` (the words,
+  `choose` when you can, and `works` while one of them works) and `attempts` (for each its `task`, `n`, `state`, how it
+  stands and what it waits for). `GET /api/state` has each attempt whole, beside the tasks, in `attempts`. After the
+  choice the others are where discarded tasks are, and each says which one was kept.
 - **Git keeps the attempts apart too**, until the choice: no agent's git and no check's shows an open attempt's branch,
   here or as a remote's, but the attempt's own. Every other task's git is without it from the next turn that task starts;
   a coordinator has no git of the project to read. After the choice the kept attempt's branch is seen like any task's,

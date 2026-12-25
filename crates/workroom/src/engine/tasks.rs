@@ -317,6 +317,7 @@ impl Engine {
                 clip(&e.text, 300)
             ),
         );
+        self.notice_not_started(task_id, &e.text);
     }
 
     /// The files and images attached to the task's own prompt when it was made: they go with that prompt, at the

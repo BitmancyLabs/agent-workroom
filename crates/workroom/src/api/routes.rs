@@ -551,7 +551,7 @@ fn answer(
         ("GET", ["api", "orgs", org, "workflows", id]) => engine.workflow_view(org, id),
         // The items under way in it, for its picture on the page.
         ("GET", ["api", "orgs", org, "workflows", id, "items"]) => {
-            reading(|| engine.workflow_items(org, id))
+            reading(|| engine.with_one_row_each(engine.workflow_items(org, id)?))
         }
         ("POST", ["api", "orgs", org, "workflows", id]) => engine.change_workflow(org, id, &body),
         ("POST", ["api", "orgs", org, "workflows", id, "layout"]) => {
@@ -585,10 +585,10 @@ fn answer(
                 .query
                 .get("project")
                 .ok_or_else(|| no(400, "say which project: /api/board?project=N"))?;
-            engine.board(
+            engine.with_one_row_each(engine.board(
                 id_of(project)?,
                 req.query.get("workflow").map(String::as_str),
-            )
+            )?)
         }
         ("GET", ["api", "accounts"]) => engine.accounts_view(Afresh::from_query(
             req.query.get("fresh").map(String::as_str),

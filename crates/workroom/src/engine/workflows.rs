@@ -1181,8 +1181,11 @@ impl Engine {
             self.db(|c| {
                 db::rows(
                     c,
-                    "SELECT id, title, state, note, org, workflow, workflow_sha, step, visits, named_agent, agent_name, created_ts, \
-                     step_ts, flow, parent_id, own_agent FROM seen_tasks WHERE project_id = ?1 ORDER BY id",
+                    &format!(
+                        "SELECT id, title, state, note, org, workflow, workflow_sha, step, visits, named_agent, agent_name, created_ts, \
+                         step_ts, flow, parent_id, own_agent, {} AS counts FROM seen_tasks WHERE project_id = ?1 ORDER BY id",
+                        attempts::counts_as_work("id")
+                    ),
                     params![project_id],
                 )
             })
@@ -1235,11 +1238,15 @@ impl Engine {
         let mut elsewhere: BTreeMap<(String, String), i64> = BTreeMap::new();
         for t in &tasks {
             if !here(t) {
+                if t["counts"] == json!(0) {
+                    continue;
+                }
                 *elsewhere
                     .entry((org_of(t), t["workflow"].as_str().unwrap_or("").to_string()))
                     .or_default() += 1;
                 continue;
             }
+            // The attempts at one piece of work are made into one card after this (`attempts_row.rs`).
             let mut card = t.clone();
             card["visits"] = visits_of(t);
             card["current"] = json!(t["workflow_sha"] == sha.as_str());
@@ -1254,6 +1261,7 @@ impl Engine {
             if let Some(o) = card.as_object_mut() {
                 o.remove("flow");
                 o.remove("own_agent");
+                o.remove("counts");
             }
             match columns.iter_mut().find(|c| c["id"] == t["step"]) {
                 Some(column) => {

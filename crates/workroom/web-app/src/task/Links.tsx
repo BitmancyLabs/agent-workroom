@@ -52,7 +52,8 @@ export function Links({ taskId, st }: { taskId: number; st: any }) {
   // A link made before the two were in different organizations: that it is there, not what it leads to.
   const away = (id: number) => !!org && !org.holdsTask(id);
   const candidates: Option[] = (org?.tasks ?? [])
-    .filter((t: any) => t.id !== taskId && t.state !== "discarded" && !isChatProject(st, t.project_id)
+    // An attempt is linked once it was kept.
+    .filter((t: any) => t.id !== taskId && !t.try && t.state !== "discarded" && !isChatProject(st, t.project_id)
       && (asNow !== "after" || (t.project_id === here?.project_id && !isClosed(t))))
     .sort((a: any, b: any) => (b.state_ts ?? 0) - (a.state_ts ?? 0))
     .map((t: any): Option => [String(t.id), t.title, nameOf(t.project_id)]);

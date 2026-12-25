@@ -4,6 +4,7 @@ import type { ComponentType } from "react";
 import {
   Bot, Building2, Columns3, FolderGit2, Gauge, Inbox, KeyRound, LayoutDashboard, ListChecks, MessagesCircle, MessageSquare, ScrollText, ShieldCheck, Target, Timer, Users, Workflow, Wrench,
 } from "lucide-react";
+import { titleIn } from "../lib/attempts";
 import type { Here } from "../lib/here";
 import type { Route, View } from "../lib/route";
 
@@ -35,7 +36,7 @@ const PAGES: Record<PageView, Page> = {
 
 /** What the place a route names is called, and its icon: a page by its name, a task by its title. */
 export function nameOfPlace(route: Route, here: Here | null): { icon: Icon; words: string } {
-  if (route.view === "task") return { icon: MessageSquare, words: here?.tasks.find((t) => t.id === route.task)?.title ?? `Task ${route.task}` };
+  if (route.view === "task") return { icon: MessageSquare, words: titleIn(here?.st, route.task!) || `Task ${route.task}` };
   if (route.view === "project") return { icon: FolderGit2, words: here?.nameOf(Number(route.path[0])) || "Project" };
   if (route.view === "side") return { icon: MessagesCircle, words: "Side questions" };
   return PAGES[route.view];

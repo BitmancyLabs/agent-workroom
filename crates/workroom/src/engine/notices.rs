@@ -35,6 +35,11 @@ pub(super) struct Notice<'a> {
     pub body: String,
 }
 
+/// How the keys begin of the notices that a piece of work given to several agents can be chosen from.
+pub(super) fn choice_key(try_id: i64) -> String {
+    format!("choose-{try_id}-")
+}
+
 impl Engine {
     /// Put a notice into the table, once for its key: its number, or 0 when it is there already.
     fn keep_notice(&self, n: &Notice) -> R<i64> {
@@ -180,12 +185,42 @@ impl Engine {
         }
     }
 
-    /// The title an item goes by in a notice.
+    /// The title an item goes by in a notice: an attempt's says which it is.
     fn notice_title(&self, task_id: i64) -> String {
-        self.row("tasks", task_id)
+        let title = self
+            .row("tasks", task_id)
             .ok()
             .and_then(|t| t["title"].as_str().map(str::to_string))
-            .unwrap_or_else(|| format!("Item {task_id}"))
+            .unwrap_or_else(|| format!("Item {task_id}"));
+        self.title_with_attempt(task_id, &title)
+    }
+
+    /// An attempt's start was refused, by a budget for example, while the others may go on. A task of its own has no
+    /// notice for that: whoever pressed Start reads it there.
+    pub(super) fn notice_not_started(&self, task_id: i64, why: &str) {
+        if !self.is_unkept_attempt(task_id) {
+            return;
+        }
+        self.notice(Notice {
+            key: format!("not-started-{task_id}-{}", now()),
+            kind: "failed",
+            task_id,
+            room_id: 0,
+            title: format!("{}: it could not start", self.notice_title(task_id)),
+            body: why.to_string(),
+        });
+    }
+
+    /// The choice between the attempts at a piece of work is made: the bell does not ask for it any more.
+    pub(super) fn read_choice_notices(&self, try_id: i64) {
+        let _ = self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE notices SET read_ts = ?1 WHERE read_ts = 0 AND key LIKE ?2 || '%'",
+                params![now(), choice_key(try_id)],
+            )
+        });
+        self.emit(0, 0, "notice", json!({"marked": "settled"}));
     }
 
     /// An agent asks the person something: a permission, or a question.
@@ -222,7 +257,7 @@ impl Engine {
             return;
         }
         let turn = self.turn(turn_id).ok();
-        let title = task["title"].as_str().unwrap_or("An item").to_string();
+        let title = self.title_with_attempt(task_id, task["title"].as_str().unwrap_or("An item"));
         match &turn {
             Some(turn) if turn.state == "failed" => self.notice(Notice {
                 key: format!("failed-{turn_id}"),
@@ -243,9 +278,13 @@ impl Engine {
         }
     }
 
-    /// The item is at rest and waits for the person, who is told once for each `key`.
+    /// The item is at rest and waits for the person, who is told once for each `key`. An attempt waits for the others
+    /// first: that the person can choose is told once for all of them (`tell_of_choices`).
     pub(super) fn notice_ready(&self, task: &Value, key: String, said: &str) {
         let task_id = task["id"].as_i64().unwrap_or(0);
+        if self.is_unkept_attempt(task_id) {
+            return;
+        }
         let title = task["title"].as_str().unwrap_or("An item");
         let chat = self.is_chat(task_id);
         // A step that waits for the person says why; that is what they need to read first.
@@ -320,7 +359,15 @@ impl Engine {
         if !task.room.is_empty() {
             return;
         }
-        let title = task.title;
+        // An attempt takes no follow-up before it is kept (`not_an_attempt`).
+        let (title, next) = if self.is_unkept_attempt(task_id) {
+            (
+                self.title_with_attempt(task_id, &task.title),
+                "It can go on once you have kept it.",
+            )
+        } else {
+            (task.title, "Send a follow-up to go on.")
+        };
         let stopped = if given_up {
             "Workroom stopped at least three times while it worked, and nobody had asked it to."
         } else {
@@ -337,7 +384,7 @@ impl Engine {
             task_id,
             room_id: 0,
             title: format!("{title} needs you: it does not go on by itself"),
-            body: format!("{stopped} {work} Send a follow-up to go on."),
+            body: format!("{stopped} {work} {next}"),
         });
     }
 

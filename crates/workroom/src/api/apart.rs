@@ -148,6 +148,15 @@ impl Seen<'_> {
             |t| self.at.of_task(t["id"].as_i64()?),
             bare_task,
         );
+        // The attempts at pieces of work, whole beside the one row of each: there only while there are any.
+        if state["attempts"].is_array() {
+            self.rows(
+                state,
+                "attempts",
+                |t| self.at.of_task(t["id"].as_i64()?),
+                bare_task,
+            );
+        }
         for (list, task, project) in [
             ("waiting", "task_id", ""),
             ("held_messages", "to_task", ""),
