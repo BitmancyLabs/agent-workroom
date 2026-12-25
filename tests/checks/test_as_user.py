@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# seconds: 6
 """`scripts/as_user.sh`: the tests' command runs as an ordinary user where the shell is root, and in place where not."""
 # fits: scripts/as_user.sh
 

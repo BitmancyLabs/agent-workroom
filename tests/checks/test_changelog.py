@@ -1,3 +1,4 @@
+# seconds: 15
 """Tests for scripts/changelog.py: changelog notes one file per change, folded into CHANGELOG.md before a release."""
 import importlib.util
 import io
