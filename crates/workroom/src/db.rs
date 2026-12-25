@@ -52,7 +52,7 @@ pub mod tries;
 /// (`sent`), the same two of each Finish that was sent to it before (`earlier`, as JSON), and the last one seen `there`, what is in its `way` and `why`, who merged or closed it (`ended_by`) and as
 /// which commit (`merged_as`), since when nothing could be read of it (`unread`), when its work began to go into the
 /// project here (`landed`), who sent it (`person_id`), and whether GitHub merges it by itself (`rules`, `rules_why`,
-/// `armed`, `rules_at`: `engine::pull_rules`).
+/// `armed`, `rules_at`, `again`: `engine::pull_rules`).
 /// `pull_texts` holds the title and the text of a pull request that is not open yet (`engine::pull_text`): `by` the task's
 /// `agent`, as a draft, or as the `person` sent them, and the last turn there was then (`turn_id`).
 /// `finish_half` holds what a finish that was cut half way left staged in a project, until it is gone from there: whose
@@ -893,6 +893,8 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         ("pull_requests", "rules_why", "TEXT NOT NULL DEFAULT ''"),
         ("pull_requests", "armed", "TEXT NOT NULL DEFAULT ''"),
         ("pull_requests", "rules_at", "INTEGER NOT NULL DEFAULT 0"),
+        // how often it joined GitHub's line for merging again by itself, after GitHub took it out
+        ("pull_requests", "again", "INTEGER NOT NULL DEFAULT 0"),
     ] {
         if !has_col(tx, table, column)? {
             tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"))
