@@ -1113,7 +1113,7 @@ struct TurnEnd {
 /// - The locks of `finish_line` are leaf locks. A project that is marked in it moves its line: whoever marked it may
 ///   acquire `starting` and all below, and nobody waits for a mark.
 /// - `db`, `live`, `retried`, `refusal_told`, `cut_off_told`, `consent_word`, `agents`, `commands`, `making`, `intake`,
-///   `backup_next`, `changed_files`, `clash_counts`, `restarting`, `servers_off`, `tidied`, `lead_settling`, those in
+///   `backup_next`, `changed_files`, `clash_counts`, `restarting`, `servers_off`, `tidied`, `lead_settling`, `room_goes`, those in
 ///   `disk_room` and in `moves`, and the marks in `starting` are leaf locks.
 /// - `plan_looks` acquires `db` and nothing else. The line takes it under `room` (`kept_found`).
 /// - `recorder` has locks of its own (`recorder.rs`), which are leaves too: it calls nothing of `Engine` under them.
@@ -1224,6 +1224,8 @@ pub struct Engine {
     flow_changes: AtomicUsize,
     /// Held while it is decided whether a workflow has room for an item, until the item is there (`actions/room.rs`).
     step_room: Mutex<()>,
+    /// Items that are let go into a step now, and are not there yet: their place is taken (`actions/room.rs`).
+    room_goes: Mutex<HashSet<i64>>,
     /// Tasks whose workflow runs a command now, each with the flag that stops it.
     commands: Mutex<HashMap<i64, Arc<AtomicBool>>>,
     /// Tasks whose workflow's command waits for its place, each with the number of the wait that a thread asks for

@@ -111,6 +111,7 @@ impl Engine {
             flowing: Mutex::new(HashSet::new()),
             flow_changes: AtomicUsize::new(0),
             step_room: Mutex::new(()),
+            room_goes: Mutex::default(),
             commands: Mutex::new(HashMap::new()),
             command_waiters: Mutex::default(),
             making: Mutex::new(HashSet::new()),
