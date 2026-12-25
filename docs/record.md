@@ -240,6 +240,7 @@ prints it as it is. Another document that names an action names one of these.
 | `try.make` | gave one task to {count} agents | Workroom |
 | `try.keep` | kept task {kept}, one of {count} attempts at the same work | Workroom |
 | `try.none` | kept none of {count} attempts at the same work | Workroom |
+| `try.show` | had it shown who did what, before choosing between attempts | Workroom |
 | `task.archive` | archived (it left the sidebar's list) | Workroom |
 | `task.unarchive` | brought back from the archive | Workroom |
 | `task.later` | put aside until later | Workroom |

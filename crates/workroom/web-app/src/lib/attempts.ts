@@ -9,7 +9,9 @@ export type Attempt = { task: number; n: number; state: string; stands: string; 
 /** Which attempt a task is: `state` is `open` while the choice is, then `kept` or `none`. */
 export type AttemptOf = { try: number; n: number; of: number; state: string; kept: number; kept_n: number | null; words: string; page: string;
   /** It only tries a suggestion for an agent ("Try it first"), so it is never kept; and what it is called then, "With the note". */
-  trial?: boolean; name?: string | null };
+  trial?: boolean; name?: string | null;
+  /** Who does it is hidden until the person has chosen. Its row in the state has it all the same; no list shows it. */
+  hidden?: boolean };
 
 export const attemptOf = (t: any): AttemptOf | null => t?.attempt ?? null;
 export const attemptsOf = (t: any): Attempt[] => t?.attempts ?? [];
@@ -26,6 +28,12 @@ export const canChoose = (t: any): boolean => !!t?.try?.choose;
 export const anyWorks = (t: any): boolean => !!t?.try?.works;
 /** One attempt of several whose choice is open. */
 export const isOpenAttempt = (t: any): boolean => attemptOf(t)?.state === "open";
+/** An attempt, or the one row of several, of which it is hidden who does it until the person has chosen. */
+export const isHidden = (t: any): boolean => !!t?.hidden || !!attemptOf(t)?.hidden;
+/** What stands in the place of an agent, a model or a use that is hidden. */
+export const SHOWN_LATER = "Shown after you choose";
+/** An attempt on the page of its work, where one is shown at a time that one. */
+export const placeOfAttempt = (t: any): string => (attemptOf(t) ? `${attemptOf(t)!.page}?attempt=${attemptOf(t)!.n}` : placeOfRow(t));
 /** One of the two of a trial: none of them is ever kept. */
 export const isTrial = (t: any): boolean => !!attemptOf(t)?.trial;
 /** What an attempt is called: "Attempt 2", or in a trial "With the note". `inside`: in the middle of a sentence. */
@@ -41,6 +49,12 @@ export const canStart = (a: { state: string; says: string }): boolean => a.state
 /** A task by its number, also an attempt that has no row of its own. */
 export const taskIn = (st: any, id: number): any =>
   st?.attempts?.find((t: any) => t.id === id) ?? st?.tasks?.find((t: any) => t.id === id);
+/** The attempt by its number while it is hidden who does it. One that was discarded by itself is in no list any more: for
+ *  it the row of its work, which still names it. None for any other task. */
+export const hiddenIn = (st: any, id: number): any => {
+  const t = taskIn(st, id);
+  return isHidden(t) ? t : st?.tasks?.find((r: any) => r.hidden && attemptsOf(r).some((a) => a.task === id));
+};
 /** What a task is called where one line has to say which it is. */
 export const titleIn = (st: any, id: number): string => {
   const t = taskIn(st, id), a = attemptOf(t);

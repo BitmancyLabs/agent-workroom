@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { ELSEWHERE, type Here } from "../lib/here";
 import { go } from "../lib/route";
-import { anyWorks, attemptOf, canChoose, couldNotStart, isOpenAttempt, placeOfRow, taskIn, titleIn, tryWords } from "../lib/attempts";
+import { anyWorks, attemptOf, canChoose, couldNotStart, isHidden, isOpenAttempt, placeOfAttempt, placeOfRow, taskIn, titleIn, tryWords } from "../lib/attempts";
 import { READY_STATE, cutWords, failWords, finishLeft } from "../lib/words";
 import { hasAnswer, isAside, isYours, moveOf, moveWords, needsEverywhere } from "../lib/move";
 import { toast } from "../lib/toast";
@@ -100,7 +100,8 @@ export function useNoticeWaiting(st: any, here: Here | null, open: string) { // 
     if (seen.asks && seen.ready) {
       for (const w of waiting) {
         if (seen.asks.has(w.permission_id)) continue;
-        const at = `task-${w.task_id}`;
+        // The own page of an attempt whose doer is hidden names it: the page of the work has its question too.
+        const asker = taskIn(st, w.task_id), at = isHidden(asker) ? placeOfAttempt(asker) : `task-${w.task_id}`;
         if (away(w.task_id)) { notify(`An agent in ${ELSEWHERE} waits on you`, there, at, `ask-${w.permission_id}`, open); continue; }
         const what = w.tool === "AskUserQuestion" ? "asks you a question" : w.tool === "ExitPlanMode" ? "wants to start work on its plan" : `asks to use ${w.tool}`;
         // The page of all attempts at the same work shows what one of them asks too.
@@ -108,7 +109,7 @@ export function useNoticeWaiting(st: any, here: Here | null, open: string) { // 
       }
       for (const [key, { t, now, choice }] of may) {
         if (now && (seen.ready.get(key) === false || early(t)) && (choice || !waiting.some((w) => w.task_id === t.id))) {
-          const at = placeOfRow(t);
+          const at = isHidden(t) ? placeOfAttempt(t) : placeOfRow(t);
           const say = (text: string, body: string) => notify(text, body, at, `ready-${key}`, open, attemptOf(t)?.page);
           if (away(t.id)) say(`Work in ${ELSEWHERE} is ready for you`, there);
           else if (choice) say(`${t.title}: you can choose which attempt to keep`, `${tryWords(t)}.`);

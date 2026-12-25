@@ -448,6 +448,9 @@ pub fn show(status: &Value, page: &str) -> String {
     if !text(status, "model").is_empty() {
         who.push_str(&format!(", model {}", plain(text(status, "model"))));
     }
+    if status["hidden"] == true {
+        who = "shown after you choose".into();
+    }
     out.push_str(&format!(
         "  Project: {}\n  Agent:   {who}\n  Page:    {page}\n",
         plain(text(status, "project"))

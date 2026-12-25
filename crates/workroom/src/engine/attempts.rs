@@ -50,7 +50,7 @@ pub(super) fn tried_rows(c: &Connection, only: i64) -> Result<Vec<Value>, String
     db::rows(
         c,
         &format!(
-            "SELECT a.task_id, a.try_id, a.place, t.title, t.state AS try_state, t.kept_task, k.state AS task_state, k.note, \
+            "SELECT a.task_id, a.try_id, a.place, t.title, t.state AS try_state, t.kept_task, t.hidden, k.state AS task_state, k.note, \
                k.archived_ts, k.project_id, (SELECT r.kind FROM trials r WHERE r.try_id = t.id) AS trial_kind, \
                (SELECT r.action FROM trials r WHERE r.try_id = t.id) AS trial_action, \
                (SELECT e.ts FROM events e WHERE e.task_id = k.id AND e.kind = 'state' ORDER BY e.id DESC LIMIT 1) AS state_ts, \
@@ -274,6 +274,7 @@ impl Engine {
 
     /// What a task is called where one line says which it is, `title` for any other than an attempt still to be chosen from.
     pub(super) fn title_with_attempt(&self, task_id: i64, title: &str) -> String {
+        // Its number is of the mixed order where who does it is hidden: nothing of that is asked here.
         let tried = self.db(|c| tried_rows(c, task_id)).unwrap_or_default();
         name_in(&tried, task_id).unwrap_or_else(|| title.to_string())
     }

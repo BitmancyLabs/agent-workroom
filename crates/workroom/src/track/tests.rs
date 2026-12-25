@@ -19,6 +19,7 @@ impl Made {
         let c = Connection::open_in_memory().unwrap();
         c.execute_batch(db::SCHEMA).unwrap();
         db::migrate(&c).unwrap();
+        db::tries::bring_up(&c).unwrap();
         c.execute_batch(
             "INSERT INTO folders (id, name, path, base_branch, check_command) VALUES (1, 'a', '/a', 'main', 'make test'), (2, 'b', '/b', 'main', ''), (3, 'c', '/c', 'main', '');
              INSERT INTO projects (id, name, main_folder, created_ts, kind) VALUES (1, 'Shop', 1, 1, ''), (2, 'Plans', 2, 1, ''), (3, 'Chats', 3, 1, 'chats');",
@@ -242,6 +243,43 @@ impl Made {
     fn of(&self, who: &Subject, by: By, since: i64) -> Value {
         self.read();
         record(&load(&self.c, since).unwrap(), "default", by, who, since)
+    }
+
+    /// Tasks given to several agents as one piece of work: `state` and the kept one as the table `tries` has them, or, with
+    /// `trial`, the two that tried a suggestion.
+    fn given(&self, id: i64, tasks: &[i64], state: &str, kept: i64, trial: bool) {
+        self.c
+            .execute(
+                "INSERT INTO tries (id, project_id, title, state, kept_task, created_ts) VALUES (?1, 1, 't', ?2, ?3, 1)",
+                params![id, state, kept],
+            )
+            .unwrap();
+        for (place, task) in (1i64..).zip(tasks) {
+            self.c
+                .execute(
+                    "INSERT INTO attempts (task_id, try_id, place) VALUES (?1, ?2, ?3)",
+                    params![task, id, place],
+                )
+                .unwrap();
+        }
+        if trial {
+            self.c
+                .execute(
+                    "INSERT INTO trials (try_id, suggestion, org, agent, agent_name, kind, action, note, was, text, from_task) \
+                     VALUES (?1, 1, 'default', 'ann', 'ann', 'note', 'add', '', '', 'w', 1)",
+                    params![id],
+                )
+                .unwrap();
+        }
+    }
+
+    /// A task of one turn that cost a dollar, worked on by `agent`; at rest, or closed as `state`.
+    fn one(&mut self, id: i64, agent: &str, state: &str) {
+        self.task(id, 1, agent, "");
+        self.turn(id, agent, "doing", "person", "done", Some(1.0));
+        if !state.is_empty() {
+            self.close(id, state);
+        }
     }
 
     fn agents(&self, id: &str) -> Value {
@@ -614,6 +652,107 @@ fn a_period_takes_the_tasks_worked_on_in_it_whole() {
     assert_eq!(r["numbers"]["tasks"], json!(1));
     assert!(near(&r["numbers"]["cost"]["usd"], 2.0));
     assert_eq!(r["tasks"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn an_attempt_that_was_not_kept_is_no_dropped_task_and_its_cost_is_said_by_itself() {
+    let mut m = Made::new();
+    // A task of its own that was finished and one that was dropped; then two works where one was kept, one where none was,
+    // one still open, one still open with an attempt discarded by itself, and a trial of a suggestion.
+    m.one(1, "ann", "merged");
+    m.one(2, "ann", "discarded");
+    m.one(3, "ann", "merged");
+    m.one(4, "bo", "discarded");
+    m.given(1, &[3, 4], "kept", 3, false);
+    m.one(5, "ann", "discarded");
+    m.one(6, "bo", "merged");
+    m.given(2, &[5, 6], "kept", 6, false);
+    m.one(7, "ann", "discarded");
+    m.one(8, "bo", "discarded");
+    m.given(3, &[7, 8], "none", 0, false);
+    m.one(9, "ann", "");
+    m.one(10, "bo", "");
+    m.given(4, &[9, 10], "open", 0, false);
+    m.one(11, "ann", "discarded");
+    m.one(12, "bo", "");
+    m.given(5, &[11, 12], "open", 0, false);
+    m.one(13, "ann", "discarded");
+    m.one(14, "ann", "discarded");
+    m.given(6, &[13, 14], "none", 0, true);
+    let ann = m.agents("ann");
+    let became = ["tasks", "finished", "dropped", "open"].map(|k| ann[k].as_i64().unwrap());
+    assert_eq!(became, [4, 2, 1, 1], "{ann}");
+    assert_eq!(ann["given"], json!({"times": 2, "kept": 1, "none": 1}));
+    let cost = &ann["cost"];
+    assert!(near(&cost["usd"], 9.0), "the total stays the total: {cost}");
+    // Three dollars were spent on two finished tasks and a dropped one.
+    assert!(near(&cost["each_finished"], 1.5), "{cost}");
+    assert_eq!(cost["each_finished_of"]["dropped"], json!(1));
+    assert!(near(&cost["not_kept"]["usd"], 5.0), "{cost}");
+    assert_eq!(
+        [&cost["not_kept"]["attempts"], &cost["not_kept"]["trials"]],
+        [&json!(3), &json!(2)]
+    );
+    // The list under the numbers holds the same tasks, and a program and model the same numbers.
+    let r = m.of(&agent("ann", 1), By::Agent, 0);
+    let mut ids: Vec<i64> = r["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["id"].as_i64().unwrap())
+        .collect();
+    ids.sort_unstable();
+    assert_eq!(ids, [1, 2, 3, 9], "{}", r["tasks"]);
+    assert_eq!(r["by_model"][0]["numbers"]["given"], ann["given"]);
+    assert_eq!(r["by_model"][0]["numbers"]["dropped"], json!(1));
+}
+
+#[test]
+fn an_agent_with_two_attempts_at_one_work_was_given_it_once_and_one_without_any_says_nothing() {
+    let mut m = Made::new();
+    m.one(1, "ann", "merged");
+    m.one(2, "ann", "discarded");
+    m.given(1, &[1, 2], "kept", 1, false);
+    m.one(3, "bo", "merged");
+    let (ann, bo) = (m.agents("ann"), m.agents("bo"));
+    assert_eq!(ann["given"], json!({"times": 1, "kept": 1, "none": 0}));
+    assert_eq!([&ann["tasks"], &ann["dropped"]], [&json!(1), &json!(0)]);
+    assert_eq!(bo["given"], json!({"times": 0, "kept": 0, "none": 0}));
+    assert_eq!(bo["cost"]["not_kept"], Value::Null);
+}
+
+#[test]
+fn before_and_after_a_change_and_the_last_days_go_by_the_same_rule() {
+    let mut m = Made::new();
+    m.agent("ann", |_| (), true);
+    m.one(1, "ann", "merged");
+    m.one(2, "ann", "discarded");
+    m.given(1, &[1, 2], "kept", 1, false);
+    m.ts += 40 * DAY;
+    m.agent("ann", |a| a.model = "two".into(), false);
+    m.one(3, "ann", "merged");
+    m.one(4, "ann", "discarded");
+    m.given(2, &[3, 4], "kept", 3, false);
+    m.one(5, "ann", "discarded");
+    m.one(6, "ann", "discarded");
+    m.given(3, &[5, 6], "none", 0, true);
+    m.read();
+    let ch = changes(&m.c, &load(&m.c, 0).unwrap(), "default", "ann", 1).unwrap();
+    for side in ["before", "after"] {
+        let n = &ch["latest"][side];
+        assert_eq!(
+            [&n["tasks"], &n["dropped"], &n["given"]["kept"]],
+            [&json!(1), &json!(0), &json!(1)],
+            "{side}: {ch}"
+        );
+    }
+    let last = m.of(&agent("ann", 1), By::Agent, m.ts - 30 * DAY)["numbers"].clone();
+    let trials = &last["cost"]["not_kept"]["trials"];
+    assert_eq!(
+        [&last["tasks"], &last["given"]["times"], trials],
+        [&json!(1), &json!(1), &json!(2)],
+        "{last}"
+    );
 }
 
 #[test]

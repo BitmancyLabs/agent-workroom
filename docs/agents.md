@@ -125,11 +125,13 @@ best. It helps when you have several accounts or models and want to know which s
 1. **Start.** In New task, press "Try with more than one agent" beside the agent menu. Choose agent, model and thinking
    level for each attempt; "Add a third" adds one more. The same choice may stand twice. The words, files and goal are
    shared. "Start 2 attempts" begins them all. Each one does the whole task and uses its own plan or budget, so two
-   attempts use about twice as much.
+   attempts use about twice as much. A name you like, or pay much for, can colour your choice: turn on "Hide who did
+   what until I choose", and the page [names nobody](#hidden-until-you-choose) before you have chosen.
 2. **Compare.** The work has a page of its own, which its row in every list opens. It shows for each attempt, in the same
    order: how it stands, what it asks, what it said last, what it changed, what the project's check said, how long it
-   worked and what it used. In a narrow window you see one at a time and switch at the top. You can answer an attempt's
-   question right there. Workroom gives no score and marks none as the best.
+   worked and what it used. "Worked" leaves out the time an attempt waited for your answer. In a narrow window you see
+   one at a time and switch at the top. You can answer an attempt's question right there. Workroom
+   gives no score and marks none as the best.
 3. **Choose.** "Keep this one" goes on with that attempt; "Keep none" drops them all. Workroom asks once, since it can't
    be taken back: the others are stopped, if they still work, and discarded. You can still look at them. The one you kept
    is then a task like any other: write to it, and finish it.
@@ -180,6 +182,30 @@ What holds before you choose:
 
 An earlier Workroom, if you go back to one, shows the attempts as ordinary tasks. It can finish one of them, and the
 database refuses a second.
+
+#### Hidden until you choose
+
+With "Hide who did what until I choose" on, Workroom draws an order for the attempts once, at random, and calls them
+"Attempt 1" and "Attempt 2" by it everywhere.
+
+- **What is hidden**: the agent, its account or program, the model and the thinking level, and what an attempt used, as
+  dollars and tokens give the model away. The page says "Shown after you choose" in their place. The lists, "Needs you",
+  the bell, the search and `workroom task` name nobody either. How long it worked is shown.
+- **After the choice** all of it is shown, and the page says at the top who it was: "Attempt 2 was kept: NAME, MODEL."
+  "Show who did what" shows it before, for good: it can't be hidden again.
+- **An attempt's own page** names its agent in many places, so it asks first: "Open it anyway" or "Cancel". You can
+  answer an attempt's question on the page of the work without opening it.
+- **When something goes wrong** the page says "its account" or "its program" instead of the name. Where you have to do
+  something about an account (sign in, allow more money, turn it on), it is named, so that no work stands still for this.
+  A budget for each item warns without the amount an attempt has used; once it is used up, it says the amount.
+- **It keeps you from seeing it by the way; it is no secret.** An agent that names itself in its answer is shown as it
+  wrote. The full tasks under `attempts` in `GET /api/state` go on having it, as other parts of the page need it, and so
+  do an attempt's own page, the record, and the pages of your accounts and of what was used.
+
+For scripts, `POST /api/projects/N/tries` takes `hide`: true or false. While it is hidden, the work's answer, its row in the
+lists and what the bell tells say `hidden: true`, and `agent` and `used` of each attempt are null. After the choice the
+answer says `was_hidden: true`. `POST /api/projects/N/tries/ID/show` shows it. The two attempts of a
+[trial of a suggestion](#try-it-first) are the same agent, so there is nothing to hide.
 
 ## Accounts
 
@@ -967,6 +993,12 @@ grade: the kind of work moves these numbers more than the agent does, so nothing
 - **Tasks**: those it had a turn on, and how many of them are finished, dropped or still open. A task several agents
   worked on counts for each. Quick chats and team chats are not tasks. With the last 30 days chosen, a task with a turn
   of it in that time counts, whole.
+- **Given beside others**: how often it had an attempt at [work you gave to several agents](#one-task-for-several-agents)
+  and kept one of, and how often the kept one was its own: "Given beside others: 6 times, kept 4". Work of which you kept
+  none is said beside it: "none was kept 1 time". The kept attempt counts as any task does. One that was not kept was
+  compared, not dropped: it is none of the tasks above, and is not in "sent back" or "follow-ups" either. While the choice
+  is open, an attempt is an open task; one you discard by itself before it counts as not kept at once. The two of a
+  [trial of a suggestion](#try-it-first) are never tasks, and never count as given beside others.
 - **Sent back**, each reason by itself: a later step of the workflow returned the work (an agent, the person, or the
   workflow by its own rule), the project's check failed on it, or the person had a finished task go on and it changed
   something. It counts for the agent whose work it was: that of the last turn that came to its own end. A turn that was
@@ -976,7 +1008,9 @@ grade: the kind of work moves these numbers more than the agent does, so nothing
 - **Follow-ups**: the person's later messages. They are never part of "sent back": many are new wishes. What Workroom
   sends again itself, after a cut or a move to another login, is none.
 - **Cost**: what the programs reported, with how many turns reported nothing, and for each finished task: the cost of
-  its finished and dropped tasks, divided by the finished ones. With nothing reported it is not known, never 0.
+  its finished and dropped tasks, divided by the finished ones. With nothing reported it is not known, never 0. What the
+  attempts that were not kept cost is said by itself, together with that of trials: it is in the total, and in no finished
+  task's cost.
 - The same for each program and model it ran as, and before and after the latest change of its instructions,
   [notes](#notes), program, model, thinking level, login, tools or mode (what it may do without asking). Whom it may
   message, and whose notes it may suggest, are not among them. A task worked on both before and after is in neither.
@@ -1014,7 +1048,11 @@ What is not known is said, not guessed:
 The list has `agents`, `logins`, `unknown`, `workflows` and `steps`, each row with `tasks`, `finished`, `dropped`,
 `open`, `sent_back` (tasks) and `follow_ups`. A whole record has `numbers` (`sent_back.times` with each reason, `cost`
 with `each_finished`, and `cost.earlier` for what was not counted whole), `by_model`, `tasks`, and for an agent
-`changes`. `counting: true` says that older events are still being read, as after the first start with this record, and
+`changes`. `numbers.given` has `times` (one was kept), `kept` (its own was) and `none` (none was). `cost.not_kept` is null,
+or has `usd`, `turns`, `turns_without_cost`, `attempts` and `trials`: the attempts that were not kept and the ones of trials,
+a part of `cost.usd`. Until December 2026 these counted as tasks, mostly as dropped ones, and in `each_finished`; now
+`tasks`, `finished`, `dropped`, `open`, `sent_back`, `follow_ups`, `each_finished` and the list `tasks` are without them.
+`counting: true` says that older events are still being read, as after the first start with this record, and
 that the numbers will grow.
 
 ## Organizations
@@ -1502,8 +1540,9 @@ A lesson that sounds right can still make an agent worse. So before you say yes 
 you can see what it does: the agent does one task twice, once with it and once without.
 
 1. **Start.** Press "Try it first" on the card. The task the suggestion came from is chosen already, and you can pick
-   another one of that agent. If you are editing the words, yours are the ones that are tried. "Start" begins both
-   attempts. Each uses the agent's plan or budget as any task does, so it costs twice.
+   another one of that agent. If you are editing the words, yours are the ones that are tried. The card says which model
+   both attempts will run on: the agent's own as it is now, also where the task first ran on another one, which it then
+   names. "Start" begins both attempts. Each uses the agent's plan or budget as any task does, so it costs twice.
 2. **While it runs** the card says how the two stand and links to their page, which is the one for
    [several agents](#one-task-for-several-agents). There they are called "Without the note" and "With the note", and the
    words that are tried are at the top. An attempt may ask you something: what you allowed in the first run is not

@@ -438,18 +438,32 @@ impl Engine {
         for (b, s) in &pass.warned {
             if self.budget_mark(b, s.start, "warn", &key(b)) {
                 self.note(task_id, "workroom", "budget.warn", pass.detail(b, s));
+                // What one attempt has used gives away who does it, so while that is hidden no amount is told.
+                let hidden =
+                    b.scope == budgets::Scope::Item && self.hidden_attempt(task_id).is_some();
+                let (title, body) = if hidden {
+                    (
+                        format!("Budget {} has reached its warning", b.id),
+                        "At the limit no turn it counts starts.".to_string(),
+                    )
+                } else {
+                    (
+                        format!("Budget {} is {:.0}% used", b.id, s.percent(b)),
+                        format!(
+                            "{} of {} ({}). At the limit no turn it counts starts.",
+                            b.measure.amount(s.spent),
+                            b.measure.amount(b.limit),
+                            b.in_words()
+                        ),
+                    )
+                };
                 self.notice(notices::Notice {
                     key: format!("budget-{}-{}-{}", b.id, s.start, key(b)),
                     kind: "budget",
                     task_id,
                     room_id: 0,
-                    title: format!("Budget {} is {:.0}% used", b.id, s.percent(b)),
-                    body: format!(
-                        "{} of {} ({}). At the limit no turn it counts starts.",
-                        b.measure.amount(s.spent),
-                        b.measure.amount(b.limit),
-                        b.in_words()
-                    ),
+                    title,
+                    body,
                 });
                 self.emit(
                     pass.said_on,

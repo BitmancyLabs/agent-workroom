@@ -8,6 +8,7 @@ import { useId, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { act, api, takenOut } from "../lib/api";
 import type { Suggestion, Trial } from "../lib/agentNotes";
+import { useAppState } from "../lib/appState";
 import { inTokens, usedWords } from "../lib/attemptUse";
 import { Choose } from "../lib/Choose";
 import { useNav } from "../lib/route";
@@ -16,6 +17,7 @@ import { useLiveReread } from "../lib/soon";
 import { spentWords } from "../lib/time";
 import { capital, CHECK_WORDS, QUICK_WORDS } from "../lib/words";
 import { filesWord } from "./Diff";
+import { modelWords, type RunsAs } from "./ranAs";
 import { CardButton } from "./WaitCard";
 
 const enc = encodeURIComponent;
@@ -29,7 +31,8 @@ function Box({ name, title, children }: { name: string; title: string; children:
   </section>;
 }
 
-type Offer = { from: number; why: string; tasks: { id: number; title: string; stepless: boolean }[] };
+/** `now`: what the agent runs as today, as both attempts will; `ran`: what the task ran on, where that was another model. */
+type Offer = { from: number; why: string; tasks: { id: number; title: string; stepless: boolean; ran: RunsAs | null }[]; now: RunsAs | null };
 const STEPLESS = "This task follows a workflow of your own. It is done here without the steps of its workflow.";
 
 /** Which task to do again, and Start. `body`: what the card shows, the person's own words where they changed them;
@@ -37,11 +40,13 @@ const STEPLESS = "This task follows a workflow of your own. It is done here with
 export function TryFirst({ s, body, close, onWords }: { s: Suggestion; body: { text?: string; was?: string }; close: () => void; onWords: (words: string) => void }) {
   const [picked, setPicked] = useState("");
   const [busy, setBusy] = useState(false);
+  const st = useAppState();
   const id = useId();
   const what = s.kind === "skill" ? "skill" : "note";
   const q = useQuery<Offer>({ queryKey: ["trial-tasks", s.id], queryFn: () => api("GET", `/api/suggestions/${s.id}/trial`), refetchOnMount: "always", gcTime: 0 });
   const tasks = q.data?.tasks ?? [];
   const task = tasks.find((t) => String(t.id) === picked) ?? tasks[0];
+  const now = q.data?.now, model = (of: RunsAs) => modelWords(st, of, "");
   const start = async () => {
     if (!task) return;
     setBusy(true);
@@ -67,6 +72,7 @@ export function TryFirst({ s, body, close, onWords }: { s: Suggestion; body: { t
           {task.stepless ? <Quiet data-slot="stepless">{STEPLESS}</Quiet> : null}
           <p className="m-0 text-sm leading-5">{s.action === "add" ? `The agent does this task twice, once with the ${what} and once without. That uses its plan or budget twice. Nothing of it goes into your project.`
             : `The agent does this task twice, once with the ${s.action === "change" ? "change" : what} and once without. That uses its plan or budget twice. Nothing of it goes into your project.`}</p>
+          {now ? <p data-slot="runs-as" className="m-0 text-sm leading-5 wrap-anywhere">{`Both run as ${s.agent_name} does now: ${model(now)}${now.effort ? `, thinking: ${now.effort}` : ""}.${task.ran ? ` The first time it ran on ${model(task.ran)}.` : ""}`}</p> : null}
         </>}
       <div className="flex flex-wrap gap-1.5">
         {task ? <CardButton className="trial-start" disabled={busy} onClick={() => void start()}>{busy ? "Starting…" : "Start"}</CardButton> : null}

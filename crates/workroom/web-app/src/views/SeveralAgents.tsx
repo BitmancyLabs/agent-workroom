@@ -3,6 +3,7 @@
 // one agent are a fair question too. All else of the form is shared by the attempts.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { Brain, Plus, Users, X } from "lucide-react";
+import { Switch } from "@/components/ui/switch";
 import { api } from "../lib/api";
 import { Choose, type Option } from "../lib/Choose";
 import { place } from "../lib/route";
@@ -48,7 +49,9 @@ export async function makeWork(st: any, projectId: string, agents: any[], picks:
   return { page: place("attempts", [projectId, String(made.id)]), path: `/api/projects/${encodeURIComponent(projectId)}/tries/${made.id}` };
 }
 
-export function SeveralAgents({ st, projectId, agents, picks, onPicks }: { st: any; projectId: string; agents: any[]; picks: Pick[]; onPicks: (now: Pick[]) => void }) {
+export function SeveralAgents({ st, projectId, agents, picks, onPicks, hide, onHide }: {
+  st: any; projectId: string; agents: any[]; picks: Pick[]; onPicks: (now: Pick[]) => void; hide: boolean; onHide: (hide: boolean) => void;
+}) {
   const set = (i: number, now: Partial<Pick>) => onPicks(picks.map((p, at) => (at === i ? { ...p, ...now } : p)));
   const open = [...new Set(picks.map((p) => kindOf(st, projectId, p.kind)).filter((k) => k?.no_sandbox).map((k) => k!.name))];
   return (
@@ -79,6 +82,13 @@ export function SeveralAgents({ st, projectId, agents, picks, onPicks }: { st: a
           className="wb-press inline-flex min-h-10 items-center gap-1.5 rounded-full text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring"><Plus className="size-4" aria-hidden />Add a third</button> : null}
         <button id="task-one" type="button" data-slot="one" onClick={() => onPicks(picks.slice(0, 1))}
           className="wb-press inline-flex min-h-10 items-center rounded-full text-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">Back to one agent</button>
+      </div>
+      <div className="flex min-w-0 items-start gap-3">
+        <Switch id="task-hide" className="mt-0.5 flex-none" checked={hide} onCheckedChange={onHide} aria-labelledby="task-hide-label" aria-describedby="task-hide-help" />
+        <div className="min-w-0">
+          <label id="task-hide-label" htmlFor="task-hide" className="m-0 block text-sm font-medium">Hide who did what until I choose</label>
+          <p id="task-hide-help" className="m-0 text-sm text-muted-foreground">The page mixes their order and names them once you have chosen.</p>
+        </div>
       </div>
       <p id="task-attempts-help" className={open.length ? "m-0 text-sm text-wb-s-amber" : "m-0 text-sm text-muted-foreground"}>{open.length
         ? `${open.join(" and ")} ${open.length === 1 ? "runs" : "run"} with no sandbox and can read whatever you can, also what the other attempts write. Each one uses its own plan or budget.`

@@ -43,11 +43,17 @@ pub(super) fn choice_key(try_id: i64) -> String {
 impl Engine {
     /// Put a notice into the table, once for its key: its number, or 0 when it is there already.
     fn keep_notice(&self, n: &Notice) -> R<i64> {
+        // What an agent asks is told as it asked it; what went wrong, of an attempt whose doer is hidden, with no name.
+        let body = match n.kind {
+            "asks" => n.body.clone(),
+            _ if n.task_id == 0 => n.body.clone(),
+            _ => self.said_of(n.task_id, &n.body),
+        };
         self.db(|c| {
             let written = db::exec(
                 c,
                 "INSERT OR IGNORE INTO notices (key, kind, task_id, room_id, title, body, ts) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![n.key, n.kind, n.task_id, n.room_id, glance::shorten(&n.title, 200), glance::shorten(&n.body, MAX_BODY), now()],
+                params![n.key, n.kind, n.task_id, n.room_id, glance::shorten(&n.title, 200), glance::shorten(&body, MAX_BODY), now()],
             )?;
             if written == 0 {
                 return Ok(0);
@@ -442,17 +448,28 @@ impl Engine {
         }
         let unread = new(&rows);
         rows.truncate(MAX_SHOWN);
+        // Where who does an attempt is hidden, its notices lead to the page of the work: its own page names it.
+        let mut hidden = self.db(|c| attempts::tried_rows(c, 0))?;
+        hidden.retain(attempts_hidden::is_hidden);
         let notices: Vec<Value> = rows
             .into_iter()
             .map(|mut n| {
                 let task = n["task_id"].as_i64().unwrap_or(0);
                 let room = n["room_id"].as_i64().unwrap_or(0);
+                let hidden = hidden.iter().find(|a| a["task_id"] == n["task_id"]);
+                if hidden.is_some() {
+                    n["hidden"] = json!(true);
+                }
                 n["open"] = json!(if n["kind"] == "news" {
                     "news".to_string()
                 } else if room != 0 {
                     format!("team/{room}")
                 } else if let Some(work) = self.chosen_on(&n) {
                     work
+                } else if let Some(a) = hidden {
+                    let int = |key: &str| a[key].as_i64().unwrap_or(0);
+                    let page = attempts::page_of(int("project_id"), int("try_id"));
+                    format!("{page}?attempt={}", int("place"))
                 } else if task != 0 {
                     format!("task-{task}")
                 } else {

@@ -464,6 +464,10 @@ pub const ACTIONS: &[Action] = &[
     a("try.make", "gave one task to {count} agents"),
     a("try.keep", "kept task {kept}, one of {count} attempts at the same work"),
     a("try.none", "kept none of {count} attempts at the same work"),
+    a(
+        "try.show",
+        "had it shown who did what, before choosing between attempts",
+    ),
     a("task.archive", "archived (it left the sidebar's list)"),
     a("task.unarchive", "brought back from the archive"),
     a("task.later", "put aside until later"),

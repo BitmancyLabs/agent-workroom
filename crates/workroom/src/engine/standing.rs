@@ -136,6 +136,7 @@ impl Engine {
             )?;
             Ok((rows, attempts::tried_rows(c, 0)?))
         })?;
+        self.with_names(&mut tried);
         let all_held = waits::HoldsAll::default();
         let mut tasks: Vec<Value> = rows
             .iter()
@@ -429,6 +430,9 @@ impl Engine {
             out.extend(short);
         }
         self.say_attempt(&mut out, "move");
+        if let Some(a) = self.hidden_attempt(id) {
+            attempts_hidden::leave_out(&mut out, &a);
+        }
         out["needs_you"] = json!(out["move"]["who"] == "you");
         // Never in `check`, which says whether the project's check passed.
         let quick = self.quick_standing(id);

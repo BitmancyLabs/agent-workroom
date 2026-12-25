@@ -863,6 +863,9 @@ Another organization is told of an attempt what it is told of any task: that it 
 it (`api/apart.rs`). The person's choice is one write that only one request can make; its entry in the record and the discards
 follow from it, also after a restart. That only one attempt ever goes into the project is held twice: the engine refuses
 the others in words, and a trigger on `finish_line` refuses them also to an earlier Workroom, which knows no attempts.
+Where the person asked not to see who does what until then (`tries.hidden`), `engine/attempts_hidden.rs` alone says what is
+left out of an attempt's row, of its page's answer and of what is told of it; that keeps the person from seeing it by the
+way and is no secret, as the state's `attempts` and the attempt's own page go on having it.
 The rows go with their tasks and their project, by triggers. Attempts are kept from each other by Workroom's tools, by
 what they are told, and by the view their git reads, which has no other open attempt's branch. It is not a wall: all of a
 project's commits lie in its one object folder, which every sandbox is shown, so an agent that lists all objects there
