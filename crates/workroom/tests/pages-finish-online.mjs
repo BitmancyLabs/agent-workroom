@@ -224,9 +224,20 @@ try {
   await b.click(`${LINE} [data-line="online-rules"]`);
   await lineSays("GitHub merges it once its rules are met");
   await waitFor(async () => pulls().at(-1).auto === "squash", "GitHub to be told again", 20000);
-  there("met", String(pulls().at(-1).number));
+  // Somebody adds to it there: it is not merged by itself until that is in the task and was finished here.
+  const its = String(pulls().at(-1).number);
+  there("add", its, "theirs.txt", "from bob");
+  await lineSays("Somebody added to it online");
+  ok(!pulls().at(-1).auto && JSON.stringify(await buttons()) === JSON.stringify([`Open pull request #${its}`, "Bring it up to date", "Take it back"]), "what others added stops it, and the task offers to bring that in", JSON.stringify(await buttons()));
+  await w.shot("finish-online-added.png");
+  await b.click(`${LINE} [data-line=update]`);
+  await b.until(`!!document.querySelector('${LINE} [data-line=finish]')`, "what they added to be in the task", 20000);
+  await b.click(`${LINE} [data-line=finish]`); await b.wait(ASK, 10000); await press("Add to it", `${ASK} button`);
+  await waitFor(async () => pulls().at(-1).auto === "squash", "GitHub to be told of all of it", 20000);
+  there("met", its);
   await waitFor(async () => (await view(note)).state === "merged", "it to be finished once the rules are met", 30000);
   ok(fs.readFileSync(path.join(repo, "note.txt"), "utf8").trim() === "hello", "its rules met, GitHub merged it, and it is in the project");
+  ok(fs.existsSync(path.join(repo, "theirs.txt")), "with what was added there and read here");
   fs.rmSync(side, { recursive: true, force: true });
   await w.done();
 } catch (e) { fs.rmSync(side, { recursive: true, force: true }); await w.done(e); }

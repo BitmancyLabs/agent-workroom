@@ -626,7 +626,8 @@ copy of your files. What it wrote comes back through one checked path, and you r
    the request, and the line's `goes`, name it too (`OWNER/NAME:rules`). GitHub is told with `gh pr merge --auto` for
    exactly the commit that was sent (`--match-head-commit`), never `--admin`, so no rule of the repository is passed; one
    with no rules merges at once, which the setting says before it is saved. What others added there and nobody read here
-   is not told to be merged. Writing to the task's agent takes it back (auto-merge off, out of GitHub's own line, read
+   is not merged by itself: looked for each minute, it has GitHub told not to merge. Between two looks it can go in, as
+   GitHub merges whatever is in the branch then; the command after Finish does not run by itself in that case. Writing to the task's agent takes it back (auto-merge off, out of GitHub's own line, read
    back until GitHub says so); after that, and after somebody turned it off online, only the person's press
    (`finish-line/online-rules`) or their next Finish turns it on again. A pull request that a rule wants up to date first
    GitHub brings up to date, one at a time. Workroom asks GitHub how those it sent stand (`engine/pull_follow.rs`: each minute for an hour, then each

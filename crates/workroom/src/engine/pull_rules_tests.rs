@@ -244,9 +244,12 @@ fn what_somebody_added_and_nobody_read_here_is_not_merged_by_itself() {
     o.p.e.db(|c| db::exec(c, sql, params![t])).unwrap();
     o.look();
     assert_eq!(told(&o, "pr merge"), 0);
-    assert_eq!(rules(&o, t), (OFF.into(), OFF_WAY.into()));
+    assert_eq!(rules(&o, t), (OFF.into(), ADDED_WAY.into()));
     let why = text(&o.p.view(t), "why").to_string();
-    assert!(why.contains("somebody added to it online"), "{why}");
+    assert!(
+        why.contains("you have not read here what was added"),
+        "{why}"
+    );
 }
 
 #[test]
@@ -325,7 +328,11 @@ fn github_brings_those_that_are_behind_up_to_date_one_at_a_time() {
     );
     // One that GitHub cannot bring up to date is the person's.
     o.there(&["say", &a, "mergeStateStatus", "BEHIND"]);
-    std::fs::write(o.p.dir.join("down"), "merge conflict\tupdate-branch").unwrap();
+    std::fs::write(
+        o.p.dir.join("down"),
+        "gh: merge conflict between base and head (HTTP 422)\tupdate-branch",
+    )
+    .unwrap();
     o.look();
     let place = o.p.view(one).clone();
     assert_eq!(place["still"], true);
@@ -406,4 +413,211 @@ fn one_that_github_stopped_merging_says_so_only_where_nothing_else_is_in_its_way
         OFF_WAY
     );
     assert_eq!(way_of(&json!({"rules": ON}), &open), "");
+}
+
+/// `gh` as a slow or lost answer has it: what holds `of` is done, then waits for the file `go`, and ends with an error.
+fn lost_answer(o: &Online, of: &str) {
+    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_gh_pulls.py");
+    let d = o.p.dir.display();
+    let words = format!(
+        "#!/bin/sh\npython3 '{fake}' '{d}' gh \"$@\"\nr=$?\ncase \"$*\" in *'{of}'*) touch '{d}/took'; \
+         while [ ! -e '{d}/go' ]; do sleep 0.05; done; echo 'timed out' >&2; exit 1;; esac\nexit $r\n"
+    );
+    std::fs::write(o.p.dir.join("gh"), words).unwrap();
+}
+
+fn go(o: &Online) {
+    std::fs::write(o.p.dir.join("go"), "").unwrap();
+}
+
+fn older(o: &Online, by: i64) {
+    let sql = "UPDATE pull_requests SET rules_at = rules_at - ?1, since = since - ?1";
+    o.p.e.db(|c| db::exec(c, sql, params![by])).unwrap();
+}
+
+#[test]
+fn what_is_added_after_github_was_told_stops_it_until_that_was_read_here() {
+    let o = by_rules("pr-added-later");
+    let t = o.p.task("a.txt", "two\n");
+    let n = sent(&o, t).to_string();
+    o.look();
+    // The newest work of the project, brought in there with GitHub's button, is nothing new.
+    o.there(&["push", "newer.txt", "x"]);
+    o.there(&["update", &n]);
+    o.look();
+    assert_eq!(
+        (rules(&o, t).0.as_str(), &o.pulls()[0]["auto"]),
+        (ON, &json!("squash"))
+    );
+    // What cannot be read is not said to be somebody's.
+    o.there(&["add", &n, "theirs.txt", "x"]);
+    let away = o.p.dir.join("away.git");
+    std::fs::rename(o.up(), &away).unwrap();
+    let head = o.pulls()[0]["head"].clone();
+    let read = o.p.e.pull_added(
+        &json!({"number": 7, "there": head, "sent": head}),
+        &o.p.e.row("projects", o.p.project).unwrap(),
+    );
+    assert_eq!(read, None);
+    std::fs::rename(&away, o.up()).unwrap();
+    o.look();
+    assert_eq!(rules(&o, t), (OFF.into(), ADDED_WAY.into()));
+    assert_eq!(o.pulls()[0]["auto"], Value::Null);
+    o.there(&["met", &n]);
+    o.look();
+    assert_ne!(o.p.state(t), "merged");
+    assert!(!o.folder().join("theirs.txt").exists());
+    let no = o.p.e.pull_rules_again(t).unwrap_err();
+    assert!(no.text.contains("somebody added to it online"));
+}
+
+#[test]
+fn written_to_while_github_takes_it_with_no_answer_it_is_told_not_to() {
+    let o = by_rules("pr-lost");
+    let t = o.p.task("a.txt", "two\n");
+    let n = sent(&o, t).to_string();
+    lost_answer(&o, "pr merge");
+    let (e, project) = (o.p.e.clone(), o.p.project);
+    let walk = std::thread::spawn(move || e.pulls_walk(project));
+    o.p.wait("it is taken", || o.p.dir.join("took").exists());
+    o.p.e.pull_hold(t);
+    let words = text(&o.p.view(t), "words").to_string();
+    assert!(words.contains("may still merge"), "{words}");
+    go(&o);
+    walk.join().unwrap();
+    o.p.wait("GitHub to be told", || rules(&o, t).0 == HELD);
+    assert_eq!(o.pulls()[0]["auto"], Value::Null);
+    o.there(&["met", &n]);
+    o.look();
+    assert_ne!(o.p.state(t), "merged");
+}
+
+#[test]
+fn after_a_lost_answer_a_finish_that_somebody_merges_is_not_merged_by_github() {
+    let o = by_rules("pr-lost-more");
+    let t = o.p.task("a.txt", "two\n");
+    let n = sent(&o, t).to_string();
+    lost_answer(&o, "pr merge");
+    go(&o);
+    o.look();
+    assert_eq!(
+        (&o.row(t)["armed"], &o.pulls()[0]["auto"]),
+        (&json!(ASKED), &json!("squash"))
+    );
+    let set = json!({"online": true, "rules": false});
+    o.p.e.set_finish_by(o.p.project, &set).unwrap();
+    o.p.works(t, "c.txt", "four\n");
+    o.finish(t);
+    assert_eq!(
+        (&o.row(t)["armed"], &o.pulls()[0]["auto"]),
+        (&json!(""), &Value::Null)
+    );
+    o.there(&["met", &n]);
+    o.look();
+    assert_ne!(o.p.state(t), "merged");
+}
+
+#[test]
+fn a_lost_answer_is_looked_for_and_not_asked_for_twice() {
+    let o = by_rules("pr-lost-on");
+    let t = o.p.task("a.txt", "two\n");
+    sent(&o, t);
+    lost_answer(&o, "pr merge");
+    go(&o);
+    o.look();
+    o.look();
+    let row = o.row(t);
+    assert_eq!((&row["armed"], &row["rules"]), (&row["sent"], &json!(ON)));
+    assert_eq!(told(&o, "pr merge"), 1);
+}
+
+#[test]
+fn written_to_while_more_of_it_fails_to_go_the_earlier_part_is_held_too() {
+    let o = by_rules("pr-held-more");
+    let t = o.p.task("a.txt", "two\n");
+    let n = sent(&o, t).to_string();
+    o.look();
+    let hook = o.up().join("hooks/pre-receive");
+    std::fs::create_dir_all(o.up().join("hooks")).unwrap();
+    let d = o.p.dir.display();
+    let waits = format!(
+        "#!/bin/sh\ntouch '{d}/took'; while [ ! -e '{d}/go' ]; do sleep 0.05; done; exit 1\n"
+    );
+    std::fs::write(&hook, waits).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    o.p.works(t, "b.txt", "three\n");
+    o.p.finish(t).unwrap();
+    o.p.wait("it is pushed", || o.p.dir.join("took").exists());
+    o.p.e.finish_written_to(t);
+    go(&o);
+    o.p.wait("it left the line", || {
+        let row = o.p.e.finish_row(t);
+        row.is_none_or(|r| text(&r, "state") == "left")
+    });
+    std::fs::remove_file(&hook).unwrap();
+    o.look();
+    assert_eq!(rules(&o, t).0, HELD);
+    assert_eq!(o.pulls()[0]["auto"], Value::Null);
+    o.there(&["met", &n]);
+    o.look();
+    assert_ne!(o.p.state(t), "merged");
+}
+
+#[test]
+fn a_check_that_never_ends_holds_up_the_others_for_two_hours_only() {
+    let o = by_rules("pr-stuck");
+    let (one, two) = (o.p.task("a.txt", "two\n"), o.p.task("b.txt", "two\n"));
+    let (a, b) = (sent(&o, one).to_string(), sent(&o, two).to_string());
+    o.look();
+    o.there(&["push", "newer.txt", "x"]);
+    for n in [&a, &b] {
+        o.there(&["say", n, "mergeStateStatus", "BEHIND"]);
+    }
+    o.look();
+    o.there(&["say", &a, "checks", "PENDING"]);
+    let updates = |n: &str| told(&o, &format!("pulls/{n}/update"));
+    older(&o, 3600);
+    o.look();
+    assert_eq!((updates(&a), updates(&b)), (1, 0));
+    older(&o, CHECKS);
+    // An answer that did not come is asked for again.
+    let down = o.p.dir.join("down");
+    std::fs::write(&down, "connection reset by peer\tupdate-branch").unwrap();
+    o.look();
+    assert_eq!(o.p.view(two)["still"], false);
+    std::fs::remove_file(&down).unwrap();
+    o.look();
+    assert_eq!((updates(&a), updates(&b)), (1, 2));
+    assert_eq!(o.pulls()[1]["says"]["mergeStateStatus"], "BLOCKED");
+}
+
+#[test]
+fn held_while_workroom_waits_to_restart_github_is_told_all_the_same() {
+    let o = by_rules("pr-restart");
+    let t = o.p.task("a.txt", "two\n");
+    sent(&o, t);
+    o.look();
+    lock(&o.p.e.pulls.looking).insert(o.p.project);
+    o.p.e.pull_hold(t);
+    o.p.wait("GitHub to be told", || o.pulls()[0]["auto"].is_null());
+}
+
+#[test]
+fn what_github_did_not_answer_is_said_in_plain_words() {
+    let said = said_no("`/usr/bin/gh api` ended with 1: error connecting to api.github.com");
+    assert_eq!(said, "GitHub did not answer");
+    let said = said_no("`/usr/bin/gh pr` ended with 1: GraphQL: Auto merge is not allowed");
+    assert_eq!(said, "GraphQL: Auto merge is not allowed");
+    for (why, no) in [
+        ("gh: merge conflict between base and head (HTTP 422)", true),
+        (
+            "gh: expected head sha didn\u{2019}t match current head ref. (HTTP 422)",
+            false,
+        ),
+        ("gh: API rate limit exceeded (HTTP 403)", false),
+        ("connection reset by peer", false),
+    ] {
+        assert_eq!(says_no(why), no, "{why}");
+    }
 }

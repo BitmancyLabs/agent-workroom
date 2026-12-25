@@ -75,7 +75,11 @@ fn every(rows: &[Value]) -> Duration {
     if rows.iter().any(told) {
         return NOT_IN_YET;
     }
-    let lately = rows.iter().any(|r| now() - int(r, "since") < LATELY);
+    // What others add to one that GitHub merges by itself has to be seen soon.
+    let lately = rows.iter().any(|r| {
+        now() - int(r, "since") < LATELY
+            || text(r, "state") == "open" && text(r, "rules") == pull_rules::ON
+    });
     Duration::from_secs(if lately { 60 } else { 300 })
 }
 
@@ -161,13 +165,13 @@ impl Engine {
         }
         for (repo, its) in of {
             let numbers: Vec<i64> = its.iter().map(|r| int(r, "number")).collect();
-            let rules = its.iter().any(|r| !text(r, "rules").is_empty());
+            let rules = its.iter().any(|r| pull_rules::is_told(r));
             match self.pulls_look(Path::new(project.folder()), &repo, &numbers, rules) {
                 Ok(found) => {
                     let mut stood = Vec::new();
                     for r in its {
                         match found.get(&int(r, "number")) {
-                            Some(p) if text(r, "rules").is_empty() => self.pull_known(r, p),
+                            Some(p) if !pull_rules::is_told(r) => self.pull_known(r, p),
                             Some(p) => {
                                 let (now, p) = self.pull_rule(&project, &repo, r, p);
                                 self.pull_known(&now, &p);
@@ -678,17 +682,13 @@ impl Engine {
                 .unwrap_or(true)
     }
 
-    /// The same of one that is open, against its base online.
-    pub(super) fn pull_added(&self, row: &Value, project: &Value) -> bool {
+    /// The same of one that is open, against its base online. Nothing where that cannot be read now.
+    pub(super) fn pull_added(&self, row: &Value, project: &Value) -> Option<bool> {
         let dir = Path::new(project.folder());
-        let Some(up) = worktree::upstream_of(dir, project.base_branch()) else {
-            return true;
-        };
-        let got =
-            worktree::fetch_upstream(dir, &up, FETCH).and_then(|()| self.pull_fetch(row, project));
-        got.is_err()
-            || worktree::has_more_than(dir, text(row, "there"), text(row, "sent"), &up.tracking)
-                .unwrap_or(true)
+        let up = worktree::upstream_of(dir, project.base_branch())?;
+        worktree::fetch_upstream(dir, &up, FETCH).ok()?;
+        self.pull_fetch(row, project).ok()?;
+        worktree::has_more_than(dir, text(row, "there"), text(row, "sent"), &up.tracking).ok()
     }
 }
 

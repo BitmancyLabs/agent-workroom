@@ -38,6 +38,18 @@ const TITLE: usize = 200;
 const NAMED: usize = 3;
 /// How many names are tried for a branch that is not there yet.
 const NAMES: usize = 50;
+/// What gh and git say, in small letters, where GitHub could not be reached.
+pub(super) const NO_ANSWER: [&str; 9] = [
+    "error connecting to",
+    "could not resolve host",
+    "no such host",
+    "no route to host",
+    "network is unreachable",
+    "connection reset",
+    "connection refused",
+    "timed out",
+    "timeout",
+];
 
 /// What this Workroom keeps in memory of the pull requests it follows.
 #[derive(Default)]
@@ -45,12 +57,20 @@ pub(super) struct Pulls {
     /// When a project's are looked at next, and which are looked at now.
     pub(super) next: Mutex<HashMap<i64, Instant>>,
     pub(super) looking: Mutex<HashSet<i64>>,
+    /// Held while GitHub is told whether to merge a task's by itself: what it was told last is what holds.
+    telling: Mutex<HashMap<i64, Arc<Mutex<()>>>>,
+    /// Commits seen in a pull request that have nothing but what the person sent, each with what that was.
+    pub(super) read: Mutex<HashSet<(String, String)>>,
     /// The program that stands in for `gh` in a test.
     #[cfg(test)]
     pub(super) stands_in: Mutex<Option<String>>,
 }
 
 impl Pulls {
+    pub(super) fn telling(&self, task_id: i64) -> Arc<Mutex<()>> {
+        lock(&self.telling).entry(task_id).or_default().clone()
+    }
+
     pub(super) fn gh(&self) -> String {
         #[cfg(test)]
         if let Some(program) = lock(&self.stands_in).clone() {
@@ -281,9 +301,19 @@ pub(super) fn said_no(said: &str) -> String {
         return plain;
     }
     let last = said.lines().map(str::trim).rfind(|l| !l.is_empty());
-    clip(last.unwrap_or("it gave no reason"), 300)
-        .trim_end_matches('.')
-        .to_string()
+    let last = last.unwrap_or("it gave no reason");
+    // Which program Workroom asked, and how that ended, says nothing to the person (`Engine::ci_run`).
+    let last = match last.split_once("` ended with ") {
+        Some((program, rest)) if program.starts_with('`') => {
+            rest.split_once(": ").map_or(last, |(_, why)| why)
+        }
+        _ => last,
+    };
+    let small = last.to_lowercase();
+    if NO_ANSWER.iter().any(|w| small.contains(w)) {
+        return "GitHub did not answer".into();
+    }
+    clip(last, 300).trim_end_matches('.').to_string()
 }
 
 fn some(titles: &[String]) -> String {
@@ -632,6 +662,11 @@ impl Engine {
             _ if pushed => {}
             Some(b) if int(b, "number") > 0 => {
                 let mut b = b.clone();
+                // They wrote to its agent while it was on its way: that holds what is there already too.
+                let held = [pull_rules::HELD, pull_rules::STILL].contains(&text(&now, "rules"));
+                if held && text(&b, "rules") == pull_rules::ON {
+                    (b["rules"], b["rules_why"]) = (now["rules"].clone(), now["rules_why"].clone());
+                }
                 if text(&b, "state") == "sending" {
                     let mut parts = earlier(&b);
                     if let Some((seen, sent)) = parts.pop() {
@@ -771,11 +806,13 @@ impl Engine {
             parts.push((text(r, "seen").into(), text(r, "sent").into()));
         }
         // Somebody is to merge it from now on: GitHub does not do it by itself with what comes to it now.
-        if let Some(r) = row.as_ref().filter(|_| !rules) {
-            self.pull_disarmed(dir, &there.repo, r).map_err(|e| {
+        let telling = self.pulls.telling(task_id);
+        let told = lock(&telling);
+        if let Some(r) = self.pull_row(task_id).filter(|_| !rules && row.is_some()) {
+            self.pull_disarmed(dir, &there.repo, &r).map_err(|e| {
                 not_sent(format!(
                     "GitHub was to merge {} by itself, and could not be told not to ({}). Finish it again later",
-                    named(r),
+                    named(&r),
                     said_no(&e)
                 ))
             })?;
@@ -797,6 +834,7 @@ impl Engine {
                     if rules { pull_rules::ON } else { "" }],
             )
         })?;
+        drop(told);
         self.finish_cut_here("online-kept");
         if at.as_deref() != Some(sent.as_str()) {
             let to = format!("{sent}:refs/heads/{branch}");

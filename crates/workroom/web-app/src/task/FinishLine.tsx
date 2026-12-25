@@ -58,7 +58,7 @@ function Online({ place, command, by, onFinish, onBack, onForget, onRules, onUpd
   return (
     <PlaceInLine words={place.words} why={place.why}>
       {place.url ? <a className="link" data-line="pull" href={place.url} target="_blank" rel="noopener noreferrer">{`Open pull request #${place.number}`}</a> : null}
-      {!place.newer && ["clash", "behind"].includes(place.kind) && onFinish
+      {!place.newer && ["clash", "behind", "added"].includes(place.kind) && onFinish
         ? <Button size="sm" variant="outline" data-line="update" onClick={onUpdate}>{place.kind === "clash" ? `Let ${combiner(by)} combine them` : "Bring it up to date"}</Button> : null}
       {!place.newer && place.kind === "off" ? <Button size="sm" variant="outline" data-line="online-rules" onClick={onRules}>Have GitHub merge it</Button> : null}
       {(place.newer || over) && onFinish ? <Button size="sm" variant="outline" data-line="finish" onClick={onFinish}>{over ? "Finish it again" : "Finish what came since"}</Button> : null}

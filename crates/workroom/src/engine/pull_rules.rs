@@ -5,7 +5,10 @@
 //! - **The person's Finish is the approval**, and it says who merges: what they were shown ([`goes`]) is held to the end. A
 //!   changed setting counts from the next Finish on. No tool of an agent's and no step of a workflow comes here.
 //! - **Only what they sent**: GitHub is asked to merge exactly that commit (`--match-head-commit`), never past a rule
-//!   (`--admin` is nowhere). What somebody added online meanwhile, and nobody read here, is not asked to be merged.
+//!   (`--admin` is nowhere). That holds for the moment it is asked: whoever may write to the repository can add a commit
+//!   after it, and GitHub would merge that too. So each look asks for it, each minute, and GitHub is told not to merge
+//!   what nobody read here ([`ADDED`]). Between two looks it can still go in; the project's command after Finish does not
+//!   run by itself then (`pull_follow.rs`).
 //! - **What they want is in the row** (`pull_requests.rules`, [`ON`]), and what GitHub was told is beside it (`armed`, the
 //!   commit). The walk (`pull_follow.rs`) brings the two together, so a stop of Workroom in between, or a GitHub that
 //!   cannot be reached, leaves nothing half said.
@@ -29,15 +32,24 @@ pub(super) const RULES: &str = "rules";
 /// It was to, until the person wrote to the task's agent.
 pub(super) const HELD: &str = "held";
 /// The same, and GitHub could not be told so yet.
-const STILL: &str = "still";
+pub(super) const STILL: &str = "still";
 /// It was to, and does not any more: `rules_why` has why.
 pub(super) const OFF: &str = "off";
 /// What is in the `way` of one that GitHub does not merge by itself any more.
 pub(super) const OFF_WAY: &str = "off";
+/// The same, for what others added there: that has to come into the task first.
+const ADDED_WAY: &str = "added";
 /// What stands behind the repository in where a Finish goes: a repository's name has no colon.
 const BY_ITSELF: &str = ":rules";
 /// How long GitHub may take to show what it was told, and to be ready to be told.
 const A_WHILE: i64 = 60;
+/// In `armed` while GitHub is being told: it may have taken it, whatever comes back.
+const ASKED: &str = "asked";
+/// Why one does not go in by itself any more: they wrote, or somebody else added to it.
+const WROTE: &str = "you wrote to its agent";
+const ADDED: &str = "somebody added to it online, and you have not read that here";
+/// How long the checks of one that was brought up to date hold up the others.
+const CHECKS: i64 = 2 * 60 * 60;
 /// How long before it is asked a last time whether it has heard.
 const A_MOMENT: Duration = Duration::from_secs(1);
 
@@ -62,13 +74,24 @@ pub(super) fn goes_where(goes: &str) -> (&str, bool) {
     }
 }
 
+/// Whether GitHub was told something of it, or is to be.
+pub(super) fn is_told(row: &Value) -> bool {
+    !text(row, "rules").is_empty() || !text(row, "armed").is_empty()
+}
+
 /// The way that an open one stands in, from its row and what GitHub says.
 pub(super) fn way_of(row: &Value, p: &Pull) -> &'static str {
     let stopped = [OFF, HELD, STILL].contains(&text(row, "rules"));
     // Turned on there by somebody else since, it is merged by itself again.
     let theirs = text(row, "armed").is_empty() && p.by_itself;
     match (p.is, p.in_the_way) {
-        (Is::Open, "") if stopped && !p.queued && !theirs => OFF_WAY,
+        (Is::Open, "") if stopped && !p.queued && !theirs => {
+            let added = text(row, "rules_why") == ADDED && p.head != text(row, "sent");
+            match added && text(row, "rules") != STILL {
+                true => ADDED_WAY,
+                false => OFF_WAY,
+            }
+        }
         _ if p.queued => "queued",
         (_, way) => way,
     }
@@ -82,13 +105,19 @@ pub(super) fn words(row: &Value) -> Option<(String, String)> {
         OFF_WAY if text(row, "rules") != STILL => Some((
             "GitHub does not merge it by itself now".into(),
             format!(
-                "The reason: {why}. Have GitHub merge it after all, or somebody merges it there. What its agent does since \
+                "The reason: {why}. Have GitHub merge it after all, or somebody merges it there. What its agent has done since \
                  goes along when you finish it again"
             ),
         )),
         OFF_WAY => Some((
             "GitHub may still merge it by itself".into(),
-            format!("It is not to any more ({why}), but could not be told so yet. Workroom tries it again by itself. To be sure at once, turn it off there"),
+            format!("It is not to any more ({why}), but could not be told so yet. Workroom tries it again by itself. To be sure at once, open the pull request and press Disable auto-merge there"),
+        )),
+        ADDED_WAY => Some((
+            "Somebody added to it online".into(),
+            "GitHub was to merge it by itself, and does not now, as you have not read here what was added. Bring it up to \
+             date, which brings that into this task. Look at it, then finish it again. Or somebody merges it there"
+                .into(),
         )),
         "behind" if is_brought_up(row) => Some((
             "Waits online".into(),
@@ -109,6 +138,16 @@ pub(super) fn words(row: &Value) -> Option<(String, String)> {
         )),
         _ => None,
     }
+}
+
+/// Whether GitHub refused to bring one up to date, so that asking again changes nothing: not where it could not be asked,
+/// asks for patience, or the branch had moved on meanwhile.
+fn says_no(why: &str) -> bool {
+    let small = why.to_lowercase();
+    small.contains("(http 4")
+        && !["http 429", "rate limit", "expected head"]
+            .iter()
+            .any(|w| small.contains(w))
 }
 
 impl Engine {
@@ -177,34 +216,52 @@ impl Engine {
         p: &Pull,
     ) -> (Value, Pull) {
         let mut p = p.clone();
+        let its = || {
+            self.pull_row(int(row, "task_id"))
+                .unwrap_or_else(|| row.clone())
+        };
         if p.is == Is::Open {
             if text(row, "rules") == ON {
                 self.pull_arms(project, repo, row, &p);
-            } else if self.pull_holds(project, repo, row) {
-                (p.by_itself, p.queued) = (false, false);
+            }
+            if text(&its(), "rules") != ON {
+                // Told so here, or by whoever held it since `p` was asked for.
+                let told = self.pull_holds(project, repo, row) || !text(row, "armed").is_empty();
+                if told && text(&its(), "armed").is_empty() {
+                    (p.by_itself, p.queued) = (false, false);
+                }
             }
         }
-        let now = self.pull_row(int(row, "task_id"));
-        (now.unwrap_or_else(|| row.clone()), p)
+        (its(), p)
     }
 
     /// One that GitHub is not to merge any more: whether it was told so just now, and has said so.
     fn pull_holds(&self, project: &Value, repo: &Repo, row: &Value) -> bool {
-        if text(row, "armed").is_empty() {
+        let telling = self.pulls.telling(int(row, "task_id"));
+        let _one_at_a_time = lock(&telling);
+        let Some(row) = self.pull_row(int(row, "task_id")) else {
+            return false;
+        };
+        let (rules, why) = (text(&row, "rules"), text(&row, "rules_why"));
+        if rules == ON || text(&row, "state") != "open" {
             return false;
         }
-        match self.pull_disarmed(Path::new(project.folder()), repo, row) {
-            Ok(()) => {
-                if text(row, "rules") == STILL {
-                    self.pull_rules_set(row, HELD, text(row, "rules_why"));
-                }
-                true
+        let clear = text(&row, "armed").is_empty();
+        if !clear
+            && self
+                .pull_disarmed(Path::new(project.folder()), repo, &row)
+                .is_err()
+        {
+            if !rules.is_empty() {
+                self.pull_rules_set(&row, STILL, why);
             }
-            Err(_) => {
-                self.pull_rules_set(row, STILL, text(row, "rules_why"));
-                false
-            }
+            return false;
         }
+        if rules == STILL {
+            let now = if why == WROTE { HELD } else { OFF };
+            self.pull_rules_set(&row, now, why);
+        }
+        !clear
     }
 
     fn pull_arms(&self, project: &Value, repo: &Repo, row: &Value, p: &Pull) {
@@ -214,11 +271,18 @@ impl Engine {
         if text(row, "armed") == sent {
             if !told && !lately {
                 let why = match p.stopped.as_str() {
-                    "" => "it was turned off there, or did not pass in GitHub's own line",
+                    "" => {
+                        "it was turned off there, or a check failed while it waited its turn there"
+                    }
                     why => why,
                 };
                 self.pull_armed(row, "");
                 self.pull_rules_set(row, OFF, why);
+            } else if told && self.pull_read_not(project, row, p) == Some(true) {
+                // GitHub merges whatever is in the branch once its rules are met, also what came after it was told.
+                self.pull_rules_set(row, STILL, ADDED);
+            } else if p.in_the_way != "behind" && !text(row, "rules_why").is_empty() {
+                self.pull_rules_set(row, ON, "");
             }
             return;
         }
@@ -226,23 +290,25 @@ impl Engine {
         if self.finish_halts(int(project, "id")).is_some() || p.in_the_way == "clash" {
             return;
         }
-        if p.head != sent && self.pull_read_not(project, row, p) {
+        match self.pull_read_not(project, row, p) {
+            Some(false) => {}
             // GitHub may show the commit before it for a moment.
-            if !lately {
-                self.pull_rules_set(
-                    row,
-                    OFF,
-                    "somebody added to it online, and you have not read that here",
-                );
-            }
-            return;
+            Some(true) if !lately => return self.pull_rules_set(row, OFF, ADDED),
+            // What cannot be read now is looked at again with the next look.
+            _ => return,
         }
-        // They may have written to its agent in the meantime.
-        let wanted = || {
-            self.pull_row(int(row, "task_id"))
-                .is_some_and(|r| text(&r, "rules") == ON && text(&r, "sent") == sent)
-        };
-        if !wanted() {
+        let telling = self.pulls.telling(int(row, "task_id"));
+        let _one_at_a_time = lock(&telling);
+        // Not where they have written to its agent or finished more in the meantime. And kept before GitHub is told: it may
+        // take it, and the answer never come.
+        let wanted = self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE pull_requests SET armed = ?1 WHERE task_id = ?2 AND number = ?3 AND rules = ?4 AND sent = ?5 AND state = 'open'",
+                params![ASKED, int(row, "task_id"), int(row, "number"), ON, sent],
+            )
+        });
+        if !wanted.is_ok_and(|n| n > 0) {
             return;
         }
         let done = match told {
@@ -258,11 +324,6 @@ impl Engine {
                     &subject(int(row, "task_id")),
                     json!({"number": p.number, "repo": repo.words(), "commit": p.head}),
                 );
-                if !wanted() {
-                    if let Some(now) = self.pull_row(int(row, "task_id")) {
-                        self.pull_holds(project, repo, &now);
-                    }
-                }
             }
             // It may not know yet itself whether the rules are met.
             Err(_) if lately => {}
@@ -274,59 +335,101 @@ impl Engine {
         }
     }
 
-    /// Whether what is there now has something of others that is not in what the person sent.
-    fn pull_read_not(&self, project: &Value, row: &Value, p: &Pull) -> bool {
+    /// Whether what is there now has something of others that is not in what the person sent; nothing where that cannot be
+    /// read now.
+    fn pull_read_not(&self, project: &Value, row: &Value, p: &Pull) -> Option<bool> {
+        let sent = text(row, "sent");
+        let both = (sent.to_string(), p.head.clone());
+        if p.head == sent || lock(&self.pulls.read).contains(&both) {
+            return Some(false);
+        }
         let mut there = row.clone();
         there["there"] = json!(p.head);
-        self.pull_added(&there, project)
+        let added = self.pull_added(&there, project)?;
+        if !added {
+            lock(&self.pulls.read).insert(both);
+        }
+        Some(added)
     }
 
-    /// Tell GitHub not to merge it by itself, out of its own line too, and look that it says so.
+    /// Tell GitHub not to merge it by itself, out of its own line too, and look that it says so. The caller holds
+    /// [`finish_pull::Pulls::telling`].
     pub(super) fn pull_disarmed(&self, dir: &Path, repo: &Repo, row: &Value) -> Result<(), String> {
-        if text(row, "armed").is_empty() {
+        let armed = text(row, "armed");
+        if armed.is_empty() {
             return Ok(());
         }
-        for told in 0..3 {
-            if told == 2 {
+        // Told a moment ago with no answer, it may take that yet.
+        let mut again = armed == ASKED;
+        for told in 0..4 {
+            if told == 3 {
                 std::thread::sleep(A_MOMENT);
             }
             let found = self.pulls_look(dir, repo, &[int(row, "number")], true)?;
             let p = found
                 .get(&int(row, "number"))
                 .ok_or("GitHub does not find it any more")?;
-            if !p.by_itself && !p.queued {
-                self.pull_armed(row, "");
-                self.happened(
-                    "workroom",
-                    "task.pull_request_held",
-                    &subject(int(row, "task_id")),
-                    json!({"number": p.number, "repo": repo.words()}),
-                );
-                return Ok(());
+            if p.by_itself || p.queued {
+                self.pull_merge_not(dir, p)?;
+                continue;
             }
-            self.pull_merge_not(dir, p)?;
+            if std::mem::take(&mut again) {
+                std::thread::sleep(A_MOMENT);
+                continue;
+            }
+            self.pull_armed(row, "");
+            self.happened(
+                "workroom",
+                "task.pull_request_held",
+                &subject(int(row, "task_id")),
+                json!({"number": p.number, "repo": repo.words()}),
+            );
+            return Ok(());
         }
         Err("GitHub still merges it by itself".into())
     }
 
-    /// The person wrote to the task's agent: what they sent is not to go in by itself any more.
+    /// The person wrote to the task's agent: what they sent is not to go in by itself any more. GitHub is told so at
+    /// once, also while Workroom waits to restart, as that begins nothing.
     pub(super) fn pull_hold(&self, task_id: i64) {
         let held = self.db(|c| {
             db::exec(
                 c,
-                "UPDATE pull_requests SET rules = ?1, rules_why = 'you wrote to its agent' \
-                 WHERE task_id = ?2 AND rules = ?3 AND state IN ('sending', 'open')",
-                params![HELD, task_id, ON],
+                "UPDATE pull_requests SET rules = CASE armed WHEN '' THEN ?1 ELSE ?2 END, rules_why = ?3, rules_at = ?4, \
+                   way = CASE WHEN way IN ('', 'queued') THEN ?5 ELSE way END \
+                 WHERE task_id = ?6 AND rules = ?7 AND state = 'open'",
+                params![HELD, STILL, WROTE, now(), OFF_WAY, task_id, ON],
+            )?;
+            // On its way, it has no place of its own yet.
+            db::exec(
+                c,
+                "UPDATE pull_requests SET rules = CASE armed WHEN '' THEN ?1 ELSE ?2 END, rules_why = ?3, rules_at = ?4 \
+                 WHERE task_id = ?5 AND rules = ?6 AND state = 'sending'",
+                params![HELD, STILL, WROTE, now(), task_id, ON],
             )
         });
-        if !held.is_ok_and(|n| n > 0) {
+        let row = self
+            .pull_row(task_id)
+            .filter(|r| text(r, "rules_why") == WROTE);
+        let (Ok(_), Some(row)) = (held, row) else {
             return;
-        }
-        if let Some(row) = self.pull_row(task_id) {
-            self.pull_look_now(int(&row, "project_id"));
-            self.pulls_soon();
-        }
+        };
         self.line_changed();
+        let project_id = int(&row, "project_id");
+        self.pull_look_now(project_id);
+        let me = self.me.get().and_then(std::sync::Weak::upgrade);
+        let (Some(me), Some(repo)) = (me, finish_pull::repo_of(&row)) else {
+            return;
+        };
+        let _ = std::thread::Builder::new()
+            .name("pull-request-held".into())
+            .spawn(move || {
+                if let Ok(project) = me.row("projects", project_id) {
+                    if me.pull_holds(&project, &repo, &row) {
+                        me.line_changed();
+                    }
+                }
+            });
     }
 
     /// `POST /api/tasks/ID/finish-line/online-rules`: the person has GitHub merge by itself again what they sent.
@@ -339,6 +442,13 @@ impl Engine {
             let row = row.ok_or_else(|| {
                 conflict("this task has no pull request that GitHub stopped merging by itself")
             })?;
+            // It would stop again at once: only what is in the task was read.
+            if text(&row, "way") == ADDED_WAY {
+                return Err(conflict(
+                    "somebody added to it online, and you have not read that here. Bring it up to date, look at it, then \
+                     finish it again",
+                ));
+            }
             let task = self.task(task_id)?;
             if pull_stands::stands(&row) == pull_stands::Stands::MovedOn
                 || task.state != TaskState::Idle
@@ -373,7 +483,7 @@ impl Engine {
     }
 
     /// Have GitHub bring one that is behind up to date: of each branch online the first that waits for nothing else, and
-    /// none while the checks of one that was brought up to date run.
+    /// none while the checks of one that was brought up to date run, for two hours at most.
     pub(super) fn pulls_bring_up(
         &self,
         project: &Value,
@@ -388,7 +498,8 @@ impl Engine {
         let of = |r: &Value| found.get(&int(r, "number")).cloned().unwrap_or_default();
         let on = |r: &&Value| text(r, "state") == "open" && text(r, "rules") == ON;
         for r in rows.iter().filter(on) {
-            if of(r).checks_run && of(r).head != text(r, "sent") {
+            let lately = now() - int(r, "rules_at") < CHECKS;
+            if of(r).checks_run && of(r).head != text(r, "sent") && lately {
                 seen.insert(text(r, "base"));
             }
         }
@@ -398,10 +509,15 @@ impl Engine {
             if !ready || text(r, "armed") != text(r, "sent") || !seen.insert(text(r, "base")) {
                 continue;
             }
-            if let Err(why) = self.pull_bring_up(Path::new(project.folder()), repo, &p) {
-                self.pull_rules_set(r, ON, &said_no(&why));
-                self.pull_says(int(r, "task_id"));
-                self.line_changed();
+            match self.pull_bring_up(Path::new(project.folder()), repo, &p) {
+                Ok(()) => self.pull_armed(r, text(r, "sent")),
+                // An answer, and it says no. Anything else is tried again with the next look.
+                Err(why) if says_no(&why) => {
+                    self.pull_rules_set(r, ON, &said_no(&why));
+                    self.pull_says(int(r, "task_id"));
+                    self.line_changed();
+                }
+                Err(_) => {}
             }
         }
     }
