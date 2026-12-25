@@ -1685,6 +1685,18 @@ impl Engine {
                 of_its_own
             }
         };
+        // Sent this, an agent whose turn Workroom ended itself would start again by itself. Once somebody has written to
+        // it, its last turn is another one.
+        if self.workroom_ended_last_turn(task_id) {
+            return held(
+                "ended",
+                &format!(
+                    "Not sent to the agent: Workroom ended its last turn, and does not start it again by itself. {}",
+                    can("Tell the agent what to do next, or press Send it to the agent.")
+                ),
+                true,
+            );
+        }
         // An agent whose account can do no more would only fail on it again.
         // While its model server is off its turn waits for that.
         let stop = self.account_stop(task_id);
@@ -1784,6 +1796,19 @@ impl Engine {
                 ));
             }
         }
+    }
+
+    /// Is the newest turn of the task's agent one that failed because Workroom ended it itself (`end_by_workroom`)?
+    fn workroom_ended_last_turn(&self, task_id: i64) -> bool {
+        let last = self.db(|c| {
+            db::one(
+                c,
+                "SELECT t.state, t.ended_why FROM turns t JOIN sessions s ON s.id = t.session_id \
+                 WHERE s.task_id = ?1 AND s.role = 'author' ORDER BY t.id DESC LIMIT 1",
+                params![task_id],
+            )
+        });
+        matches!(last, Ok(Some(t)) if t["state"] == "failed" && t["ended_why"] != "")
     }
 
     /// Why what a check found in an item on a workflow of the person's own is not sent to its agent, if it is not: the

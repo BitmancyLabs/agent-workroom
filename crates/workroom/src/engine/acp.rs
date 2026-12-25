@@ -341,7 +341,7 @@ const CUT_OFF_FOLLOW_UP: &str =
 const PRINTED_KEPT: usize = 16_000;
 
 /// A tool call's update laid over what was known of the call: the fields it sends replace those it was sent with.
-fn merge_call(call: &mut Value, update: &Value) {
+pub(super) fn merge_call(call: &mut Value, update: &Value) {
     for key in ["title", "kind", "rawInput", "locations", "status"] {
         if !update[key].is_null() {
             call[key] = update[key].clone();
@@ -596,7 +596,20 @@ impl Engine {
             }
             (Some("session/update"), false) => {
                 if !end.acp.replaying {
-                    self.on_acp_update(live, ctx, &v["params"]["update"], end);
+                    let update = &v["params"]["update"];
+                    let is_call = matches!(
+                        update["sessionUpdate"].as_str(),
+                        Some("tool_call" | "tool_call_update")
+                    );
+                    // What a program kept ready says before the prompt is none of this turn's.
+                    let step = (is_call && end.acp.prompted).then(|| {
+                        let went_in = live.messages_in.load(Ordering::SeqCst);
+                        end.rounds.acp(update, went_in, std::time::Instant::now())
+                    });
+                    self.on_acp_update(live, ctx, update, end);
+                    if let Some(step) = step {
+                        self.after_round(live, ctx, step, end);
+                    }
                 }
             }
             (Some(_), false) => {}

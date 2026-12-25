@@ -82,12 +82,21 @@ impl Engine {
             && matches!(end.outcome, Some(Outcome::Fence(_)));
         let stopped_by = || {
             let early = lock(&live.ended_early).clone();
-            early.unwrap_or_else(|| "stopped by a person".into())
+            early.unwrap_or_else(|| STOPPED_BY_PERSON.into())
         };
+        let ended_why = self.ended_why(ctx.turn_id);
+        stopped |= ended_why == STOPPED_BY_PERSON;
         let (mut state, mut outcome) = ended_as(ctx, &end, stopped.then(stopped_by), lingered);
+        // Workroom ended it itself: that is why it failed, whatever its program still said. The words may name what the
+        // agent did, so nothing below reads them for a reason to start the turn again.
+        let by_workroom = !stopped && !ended_why.is_empty();
+        if by_workroom {
+            (state, outcome) = ("failed", ended_why);
+        }
+        let failed = state == "failed" && !by_workroom;
         // Said plainly, with the program's own words under Details.
         let mut details = None;
-        if state == "failed" && pi_part_missing(ctx, &end, &outcome) {
+        if failed && pi_part_missing(ctx, &end, &outcome) {
             details = Some(std::mem::replace(&mut outcome, pi_part_missing_words()));
         }
         // Where the conversation's own total stands now, for its next turn.
@@ -98,11 +107,11 @@ impl Engine {
         let reported = super::budgets::reported_of(ctx, &end);
         let cost = reported.cost_usd;
         // The sign-in was lost in this turn: once, Workroom starts the turn again by itself.
-        let sign_in_lost = state == "failed" && SIGN_IN_LOST.iter().any(|w| outcome.contains(w));
+        let sign_in_lost = failed && SIGN_IN_LOST.iter().any(|w| outcome.contains(w));
         let retry = sign_in_lost && lock(&self.retried).insert(sid);
         // The account's usage limit refused the turn: said by an event, else in the program's last words (Claude
         // Code's only).
-        let limit = if state == "failed" && !stopped && !sign_in_lost {
+        let limit = if failed && !stopped && !sign_in_lost {
             end.limit.clone().or_else(|| {
                 super::rest::limit_in_words(ctx.kind, &outcome).then(|| super::rest::Limit {
                     kind: String::new(),
@@ -115,13 +124,13 @@ impl Engine {
         if !retry {
             lock(&self.retried).remove(&sid);
         }
-        let lost = state == "failed"
+        let lost = failed
             && (end.stderr.contains("No conversation found")
                 || outcome.contains("No conversation found"));
         // The model server of the person's own failed the turn: asked here, while the turn still runs for everybody
         // else, as the answer can take a while. A stop is then a stop, a message waits, and a start of Workroom finds
         // a turn that was cut.
-        let may_be_off = state == "failed"
+        let may_be_off = failed
             && !(stopped || sign_in_lost || lost)
             && limit.is_none()
             && details.is_none()

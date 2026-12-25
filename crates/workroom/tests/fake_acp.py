@@ -19,6 +19,10 @@ What it does is written in the prompt, one command a line; other lines are ignor
   pibash COMMAND           run COMMAND without asking, sent as Pi's adapter (pi-acp 0.0.36) sends it: the call first
                            named `bash` with no input and a terminal, the command only in its title in later updates,
                            and what it printed only in the updates' `_meta.terminal_output`, ending with no text
+  again N COMMAND          run COMMAND N times, one after another, without asking, each a call with its input, as an agent
+                           that goes round does; `piagain N COMMAND` sends each as `pibash` does
+  waitfor NAME             wait until the check that runs this puts a file NAME in the working folder (flowlib's
+                           Workroom.go), and take it away
   piask                    ask the model server one thing as Pi does, by the model list and the settings Workroom wrote
                            and at the conversation's thinking level (`pi_model`), and say what it answered
   pilevel                  say the conversation's thinking level, and the ones that were set in it
@@ -469,10 +473,27 @@ def run_prompt(msg):
     # A quick check made of a person's sentences: as in fake_claude.py.
     if "quick-check/rules.py" in prompt and os.path.exists(".stand-in-turns.json"):
         prompt += "".join("\n" + line for line in dict(enumerate(json.load(open(".stand-in-turns.json")), 1)).get(conversation["turns"], []))
+    lines = []
     for raw in prompt.split("\n"):
+        verb, _, rest = raw.strip().partition(" ")
+        times, _, command = rest.partition(" ")
+        lines += [f"pibash {command}"] * int(times) if verb == "piagain" else [raw]
+    for raw in lines:
         line = raw.strip()
         verb, _, rest = line.partition(" ")
-        if verb == "say":
+        if verb == "again":
+            times, _, command = rest.partition(" ")
+            for _ in range(int(times)):
+                tid = "call_" + uuid.uuid4().hex[:10]
+                update(sid, {"sessionUpdate": "tool_call", "toolCallId": tid, "title": command, "kind": "execute", "status": "in_progress", "rawInput": {"command": command}})
+                r = subprocess.run(["/bin/sh", "-c", command], capture_output=True, text=True)
+                done(sid, tid, r.stdout + r.stderr, r.returncode != 0)
+            last = f"asked {times} times"; say(sid, last)
+        elif verb == "waitfor":
+            while not os.path.exists(rest):
+                time.sleep(0.05)
+            os.remove(rest)
+        elif verb == "say":
             last = rest; say(sid, rest)
         elif verb == "pisay":
             half = len(rest) // 2

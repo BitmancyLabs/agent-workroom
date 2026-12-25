@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-25",
+  "time": "18:55",
+  "kind": "new",
+  "title": "An agent that goes round is stopped",
+  "body": "When an agent asks for the very same thing 100 times in a row and gets the same quick answer each time, Workroom ends its turn and says why. Claude Code is told after 20, so it can go another way.",
+  "open": "",
+  "moved": []
+}

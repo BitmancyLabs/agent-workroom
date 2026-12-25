@@ -105,6 +105,16 @@ pub(super) struct CutTurn {
     author: bool,
     /// The questions it had asked the person, which wait for an answer no more.
     asked: Vec<String>,
+    /// Workroom was ending the turn itself, for this reason, or the person was stopping it then (`end_by_workroom`):
+    /// it was over but for its end being saved. Empty for any other.
+    ended_why: String,
+}
+
+impl CutTurn {
+    /// The person had stopped it.
+    fn was_stopped(&self) -> bool {
+        self.ended_why == turn::STOPPED_BY_PERSON
+    }
 }
 
 /// A task whose cut turns are being brought back.
@@ -142,7 +152,7 @@ impl Engine {
             .db(|c| {
                 db::rows(
                     c,
-                    "SELECT t.id AS turn, t.unit, t.session_id, t.read_only, t.tries, s.task_id, s.role FROM turns t JOIN sessions s ON s.id = t.session_id WHERE t.state = 'running' ORDER BY t.id",
+                    "SELECT t.id AS turn, t.unit, t.session_id, t.read_only, t.tries, t.ended_why, s.task_id, s.role FROM turns t JOIN sessions s ON s.id = t.session_id WHERE t.state = 'running' ORDER BY t.id",
                     [],
                 )
             })
@@ -170,6 +180,7 @@ impl Engine {
                 unit: r["unit"].as_str().unwrap_or("").to_string(),
                 access: Access::of_row(&r),
                 author: r["role"] == "author",
+                ended_why: r["ended_why"].as_str().unwrap_or("").to_string(),
             };
             match cut.iter_mut().find(|(t, _)| *t == task_id) {
                 Some((_, turns)) => turns.push(one),
@@ -348,6 +359,12 @@ impl Engine {
         for t in &job.turns {
             self.bring_back_turn(task_id, t);
         }
+        // What follows a turn that was over follows it now, as if its end had been saved in time.
+        let side = self.is_side(task_id);
+        let over = |t: &&CutTurn| t.author && !side && !t.ended_why.is_empty();
+        for t in job.turns.iter().filter(over) {
+            self.flow_turn_end(task_id, t.turn, "", crate::workflows::Silence::default());
+        }
         // Before the task is free: a workflow's own note of what it was doing is about the cut turn, not about one
         // that starts from here on.
         self.flow_recover(Some(task_id));
@@ -364,7 +381,7 @@ impl Engine {
             .remove(&task_id)
             .is_some_and(|b| b.stopped);
         if !stopped {
-            for t in &job.turns {
+            for t in job.turns.iter().filter(|t| t.ended_why.is_empty()) {
                 self.room_asks_again(t.turn);
             }
         }
@@ -376,6 +393,9 @@ impl Engine {
         self.quick_checks_after_restart(&|t| t == task_id);
         self.check_waits_again(Some(task_id));
         self.own_words_after_cut(task_id);
+        for t in job.turns.iter().filter(over) {
+            self.notice_after_turn(task_id, t.turn, "");
+        }
     }
 
     /// One turn that was running when the last Workroom ended: end what is left of it, bring back what the agent had
@@ -389,6 +409,7 @@ impl Engine {
             access,
             author,
             ref asked,
+            ref ended_why,
         } = *cut;
         let mut unit_stopped = false;
         if !unit.is_empty() {
@@ -438,6 +459,9 @@ impl Engine {
             b.settled = true;
             b.stopped
         };
+        if !ended_why.is_empty() {
+            return self.bring_back_ended(task_id, cut, &commit);
+        }
         // The cut turn starts again by itself, unless the person stopped it meanwhile, ends nobody asked for cut this
         // conversation too often in a row, or it is a team chat's (its room says what follows, `rooms.rs`).
         let on_purpose = !self.cut_why(turn).is_empty();
@@ -527,6 +551,42 @@ impl Engine {
         if author && !again && !stopped && !side {
             self.notice_interrupted(task_id, turn, given_up, access);
         }
+    }
+
+    /// A cut turn that Workroom had ended itself, its work being back: it ends as it was about to, and nothing starts
+    /// it again.
+    fn bring_back_ended(&self, task_id: i64, cut: &CutTurn, commit: &str) {
+        let (turn, sid, why) = (cut.turn, cut.sid, cut.ended_why.as_str());
+        let state = if cut.was_stopped() {
+            "stopped"
+        } else {
+            "failed"
+        };
+        self.save("the end of a turn that Workroom had ended", |c| {
+            db::exec(
+                c,
+                "UPDATE turns SET state = ?1, outcome = ?2 WHERE id = ?3",
+                params![state, why, turn],
+            )
+            .map(|_| ())
+        });
+        if cut.was_stopped() {
+            self.tell(
+                task_id,
+                sid,
+                "Workroom was restarted just after a person stopped this turn. Send a follow-up to go on.",
+            );
+        } else {
+            self.tell_failed(task_id, sid, &format!("The turn failed: {why}"));
+        }
+        self.note(
+            task_id,
+            "workroom",
+            "workroom.recover",
+            json!({"session": sid, "turn": turn, "recovered_commit": commit, "read_only": cut.access.read_only(),
+                "tries": cut.access.tries(), "starts_again": false, "ended_why": why}),
+        );
+        self.set_task(task_id, TaskState::Idle, &clip_ends_clean(why, 300));
     }
 
     /// Write the start again of a turn a restart cut, at once, with what it asked first, for whoever started it and

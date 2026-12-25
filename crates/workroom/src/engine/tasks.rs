@@ -552,6 +552,17 @@ impl Engine {
             *outcome = early;
             // The flag first: a turn whose program does not exist yet reads it before and after starting the program.
             live.stop_asked.store(true, Ordering::SeqCst);
+            // The same after a restart, where Workroom had just ended the turn itself.
+            if by_person {
+                self.save_once("that a person stopped the turn", |c| {
+                    db::exec(
+                        c,
+                        "UPDATE turns SET ended_why = ?1 WHERE session_id = ?2 AND state = 'running' AND ended_why != ''",
+                        params![turn::STOPPED_BY_PERSON, sid],
+                    )
+                    .map(|_| ())
+                });
+            }
         }
         *lock(&live.steerable) = None;
         self.stop_turns_runs(task_id);

@@ -270,6 +270,7 @@ prints it as it is. Another document that names an action names one of these.
 | `turn.line.now` | started the waiting task without waiting for room | Workroom |
 | `turn.line.out` | took the waiting task out of the line | Workroom |
 | `turn.end` | turn ended | Workroom |
+| `turn.ended_by_workroom` | ended the turn: {why} | Workroom |
 | `turn.server_off` | the model server of the account {account} was off when the turn failed | Workroom |
 | `session.sandbox` | sandbox up | Workroom |
 | `session.stop` | stopped | Workroom |
@@ -281,6 +282,7 @@ prints it as it is. Another document that names an action names one of these.
 | `wall.unsure` | the wall may be weaker: the account's own settings outrank it | Workroom |
 | `agent.acp` | started {agent} over the Agent Client Protocol | Workroom |
 | `agent.mode_refused` | stopped the turn: the agent changed its own mode to {mode} | Workroom |
+| `agent.goes_round` | told the agent that the same thing was asked for {times} times in a row, with the same answer: {what} | Workroom |
 | `agent.reply_error` | the agent's reply was an error: {text} | Workroom |
 | `agent.no_reply` | the agent ended its turn without a reply | Workroom |
 | `agent.step_limit` | the agent stopped at the most steps it takes in one turn | Workroom |

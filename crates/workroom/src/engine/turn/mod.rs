@@ -18,6 +18,9 @@ mod stream;
 
 pub(super) use count::Asking;
 
+/// The outcome of a turn that a person stopped; on a turn's `ended_why`, that they did while Workroom ended it too.
+pub(super) const STOPPED_BY_PERSON: &str = "stopped by a person";
+
 /// How often a running turn is looked at for `agent.quiet_minutes`.
 const QUIET_LOOK_MS: u64 = 2000;
 
@@ -338,6 +341,52 @@ impl Engine {
         // What waited for this turn to end (`children_done`, which does not run over a turn) looks again: no turn's end
         // (`flow_turn_end`) will.
         self.children_soon(ctx.task_id);
+    }
+
+    /// Workroom ends the turn that runs, for a reason of its own (`why`, in words for the person). The turn then failed,
+    /// and nothing starts it again by itself. The reason is on the turn's row (`turns.ended_why`) before the program is
+    /// ended, so a Workroom that ends before the turn's end is saved finds it there (`recover.rs`). Says whether it was
+    /// ended for this: one that a person stopped, or its step (`ended_early.rs`), is ended already.
+    pub(super) fn end_by_workroom(&self, live: &Arc<Live>, turn_id: i64, why: &str) -> bool {
+        let why = &*redact(why);
+        let stopped = {
+            // As in `end_turn`: where the person stops it too, whoever comes first or last, the stop is theirs.
+            let early = lock(&live.ended_early);
+            let stopped = live.stop_asked.load(Ordering::SeqCst);
+            if stopped && early.is_some() {
+                return false;
+            }
+            let kept = if stopped { STOPPED_BY_PERSON } else { why };
+            self.save("why Workroom ended a turn", |c| {
+                db::exec(
+                    c,
+                    "UPDATE turns SET ended_why = ?1 WHERE id = ?2 AND state = 'running'",
+                    params![kept, turn_id],
+                )
+                .map(|_| ())
+            });
+            stopped
+        };
+        if !stopped {
+            // What is written to it from here on waits for the next turn.
+            *lock(&live.steerable) = None;
+            *lock(&live.ended_for) = Some(why.to_string());
+            self.note(
+                live.task_id,
+                "workroom",
+                "turn.ended_by_workroom",
+                json!({"session": live.sid, "turn": turn_id, "why": why}),
+            );
+            end_at_once(live);
+        }
+        // The program is being ended and the turn's end is not saved: a test holds it here.
+        crate::test_hooks::wait(test_hook!("WORKROOM_TEST_ENDING_HOLD"));
+        !stopped
+    }
+
+    /// Why Workroom ended the turn itself ([`Engine::end_by_workroom`]); empty where it did not.
+    fn ended_why(&self, turn_id: i64) -> String {
+        self.turn(turn_id).map(|t| t.ended_why).unwrap_or_default()
     }
 }
 

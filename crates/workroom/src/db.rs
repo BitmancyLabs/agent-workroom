@@ -802,6 +802,9 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         // of a turn cut by an end that Workroom knew of (an update, Restart Workroom on the page, its service stopped):
         // why, in words; empty for one a crash or a kill cut, and for one that was not cut (`engine::cuts`)
         ("turns", "cut_why"),
+        // of a turn that Workroom ended itself: why, in words, kept before its program is ended; or that a person
+        // stopped it in the same moment (`engine::turn`, `end_by_workroom`). Empty for every other turn
+        ("turns", "ended_why"),
         // of a change of a tool (MCP server): `every` when the tool is, or was before it, one every agent gets, so
         // that the change is every task's (`engine::mcp`); empty when it is only for the named agents that name it
         ("mcp_changes", "who"),

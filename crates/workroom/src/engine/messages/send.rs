@@ -292,7 +292,7 @@ impl Engine {
                         .cloned()
                 })
             {
-                self.steer_messages(&live);
+                live.went_in(self.steer_messages(&live));
             }
         }
         out
