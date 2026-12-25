@@ -18,7 +18,7 @@ A file DIR/state holds it for each one that is opened.
 With a file DIR/no-auto the repository does not allow that; DIR/rules holds the kinds of rules its branch has, as JSON.
 DIR/log holds each request; with a file DIR/down every request fails with its words, and a line `WORDS\\tPART` in it only
 those that contain PART. DIR/reader: the person may only read there."""
-import fcntl, json, os, re, subprocess, sys
+import fcntl, json, os, re, subprocess, sys, tempfile
 
 here, what, args = sys.argv[1], sys.argv[2], sys.argv[3:]
 online, kept = os.path.join(here, "online.git"), os.path.join(here, "pulls.json")
@@ -65,6 +65,18 @@ def commit(branch, message, change):
     sha = git("rev-parse", "HEAD", cwd=at)
     git("worktree", "remove", "--force", at); git("update-ref", "refs/heads/" + branch, sha)
     return sha
+
+def clashes(p, head):
+    """Whether its branch and the one it goes into changed the same lines: tried in a folder of its own, as `git merge-tree`
+    merges only since git 2.38 and Ubuntu 22.04 has 2.34. Kept with it until one of the two moves."""
+    both = [git("rev-parse", "refs/heads/" + p["base"]), head]
+    if p.get("tried", [])[:2] != both:
+        with tempfile.TemporaryDirectory(dir=here, ignore_cleanup_errors=True) as at:
+            git("worktree", "add", "-q", "--detach", at, both[0])
+            git("merge", "-q", "--no-commit", "--no-ff", head, ok=True, cwd=at)
+            p["tried"] = [*both, bool(git("ls-files", "--unmerged", cwd=at))]
+            git("worktree", "remove", "--force", at)
+    return p["tried"][2]
 
 def write(file, text):
     return lambda at: open(os.path.join(at, file), "w").write(text + "\n")
@@ -158,7 +170,7 @@ elif what == "gh":
         out = {}
         for n in re.findall(r"pullRequest\(number: (\d+)\)", given["query"]):
             p = of(n); says = p["says"]; head = tip(p)
-            clash = p["state"] == "OPEN" and subprocess.run(["git", "-C", online, "merge-tree", "--write-tree", p["base"], head], capture_output=True).returncode == 1
+            clash = p["state"] == "OPEN" and clashes(p, head)
             out["p" + n] = {"number": p["number"], "url": p["url"], "state": p["state"], "headRefOid": head,
                 "mergeable": "CONFLICTING" if clash else "MERGEABLE", "mergeStateStatus": says.get("mergeStateStatus", "CLEAN"),
                 "reviewDecision": says.get("reviewDecision"), "isInMergeQueue": says.get("isInMergeQueue") == "yes",
