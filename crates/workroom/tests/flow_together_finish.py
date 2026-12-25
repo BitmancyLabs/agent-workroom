@@ -203,6 +203,8 @@ def together_finish(base, others):
         is_in = [git(repos[x], "log", "--format=%s").count(f"Merge task T{t}:") for x in repos]
         check(is_in == [1, 1] and (papers / f"cut-{n}.txt").read_text() == "papers\n" and file("app", f"cut-{n}.txt") == "app" and file("login", f"cut-{n}.txt") == "login",
               f"stopped at {at or 'the next project'!r}, it is in each project once", f"{is_in} {notes(h.task(t))[-6:]}")
+        # Its place in the line is given up a moment after the task says that it is in.
         with sqlite3.connect(f"file:{pathlib.Path(h.home) / 'workroom.db'}?mode=ro", uri=True) as db:
-            left = db.execute("SELECT task_id, state, still FROM finish_line WHERE state != 'in'").fetchall()
-        check(left == [], "and nothing of it waits any more", str(left))
+            left = lambda: db.execute("SELECT task_id, state, still FROM finish_line WHERE state != 'in'").fetchall()
+            until(lambda: not left(), "its place in the line to be given up", 10)
+            check(left() == [], "and nothing of it waits any more", str(left()))
