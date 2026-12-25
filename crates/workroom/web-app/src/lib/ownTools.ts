@@ -50,6 +50,9 @@ const CATS: Record<string, string> = { run_check: "run", web_search: "web", read
 export function ownToolWords(name: string | undefined, input: any): { done: string; doing: string; cat: string; same?: string } | null {
   // Antigravity CLI says "MCP Tool run_check".
   const tool = name?.match(/^(?:mcp__workroom__|MCP Tool (?=(?:run_check|wait_for)$))(\w+)$/)?.[1] ?? "";
+  // To another project: it is asked for, and goes only when the person allows it.
+  if (tool === "send_message" && typeof input?.project === "string" && input.project.trim() && !input.to) return { done: `Asked to send a message to another project, “${input.project.trim()}”`, doing: "asking to send a message to another project", cat: "other" };
+  if (tool === "send_message" && !input?.to && input?.reply_to) return { done: `Answered message ${input.reply_to}`, doing: "answering a message", cat: "other" };
   if (tool === "send_message") return { done: `Sent a message to item ${input?.to ?? "?"}${input?.needs_reply ? ", asking for an answer" : ""}`, doing: "sending a message", cat: "other" };
   if (tool === "run_check" && input?.quick === true) return { done: "Ran the project's quick check", doing: "running the project's quick check", cat: "run" };
   const words = Object.hasOwn(WORDS, tool) ? WORDS[tool] : null;

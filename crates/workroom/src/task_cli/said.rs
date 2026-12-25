@@ -508,6 +508,21 @@ pub fn show(status: &Value, page: &str) -> String {
             plain(text(p, "title"))
         ));
     }
+    for c in status["crossings"].as_array().into_iter().flatten() {
+        let named = text(c, "project_named");
+        let what = if named.is_empty() {
+            "It asks to answer an agent of another project".to_string()
+        } else {
+            format!(
+                "It asks to pass a message to another project, “{}”",
+                plain(named)
+            )
+        };
+        out.push_str(&format!(
+            "\n{what} (allow it or not on the page):\n{}",
+            indented(text(c, "text"), "  ")
+        ));
+    }
     let reply = text(&status["last_reply"], "text");
     if !reply.is_empty() {
         out.push_str(&format!("\nIts last reply:\n{}", indented(reply, "  ")));

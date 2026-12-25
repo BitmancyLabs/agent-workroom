@@ -44,6 +44,7 @@ import { NothingThere, ShowAllLine, WorkspaceChoice } from "@/components/app/wor
 import { EmptyState } from "@/components/workbench/empty-state";
 import { cn } from "@/lib/utils";
 import { CheckCheck, CircleAlert, CircleCheck, CircleStop, FilePen, FileText, FolderGit2, Globe, Hand, Inbox, ListChecks, ListTodo, MessageCircleQuestion, MessageSquareText, Terminal, Wrench } from "lucide-react";
+import { CrossingCards, crossingsOf } from "../task/Crossings";
 import { HeldCard } from "../task/Messages";
 import { ProposalCards, proposalsOf } from "../task/Proposals";
 import { ShareAskCards, shareAsksOf } from "../task/Shares";
@@ -438,7 +439,7 @@ export function Overview({ el }: { el: HTMLElement }) {
         <div id="needs-section">
           {confirmDialog}
           <h4 className="sec warn">Needs you · <span id="needs-n">{String(waiting)}</span></h4>
-          <CardGrid id="needs-cards" n={waiting}>{waiting ? <><ShareAskCards st={own} /><ProposalCards st={own} /><SuggestionCards st={own} /><HeldMessages st={own} confirm={confirm} />{needs.map((t) => <NeedCard key={t.id} t={t} st={st} v={asks[t.id]} />)}</> : <Empty text={look.word ? `Nothing ${look.at} waits on you.` : "Nothing waits on you."} />}</CardGrid>
+          <CardGrid id="needs-cards" n={waiting}>{waiting ? <><ShareAskCards st={own} /><ProposalCards st={own} /><SuggestionCards st={own} /><HeldMessages st={own} confirm={confirm} /><CrossingCards st={own} />{needs.map((t) => <NeedCard key={t.id} t={t} st={st} v={asks[t.id]} />)}</> : <Empty text={look.word ? `Nothing ${look.at} waits on you.` : "Nothing waits on you."} />}</CardGrid>
         </div>
         <OtherMoves st={own} id="overview-others" className="mt-[22px]" />
         <GoalRows st={st} look={look} />
@@ -518,8 +519,8 @@ export function NeedsView() {
       {here ? <OtherOrgs id="needs-elsewhere" org={here.id} orgs={here.orgs} count={(o) => here.others.find((x) => x.org.id === o.id)?.waiting} more={(n) => (n === 1 ? "waits" : "wait")} /> : null}
       <div className="grid min-w-0 items-start gap-6 @min-[75rem]/main:grid-cols-[minmax(0,1fr)_20rem]">
         <div id="needs-list" className="flex min-w-0 flex-wrap items-start gap-x-6 gap-y-8">
-          <NeedGroup name="answer" title="Waiting for your answer" hint="this work stands still until you reply" n={shareAsksOf(own).length + (own?.held_messages?.length ?? 0) + answers.length}>
-            <ShareAskCards st={own} /><HeldMessages st={own} confirm={confirm} />{cards(answers)}
+          <NeedGroup name="answer" title="Waiting for your answer" hint="this work stands still until you reply" n={shareAsksOf(own).length + (own?.held_messages?.length ?? 0) + crossingsOf(own).length + answers.length}>
+            <ShareAskCards st={own} /><HeldMessages st={own} confirm={confirm} /><CrossingCards st={own} />{cards(answers)}
           </NeedGroup>
           <NeedGroup name="turn" title="Your turn" hint="you say what comes next" n={turns.length}>{cards(turns)}</NeedGroup>
           <NeedGroup name="suggested" title="Suggested tasks" hint="nothing starts until you say so" n={proposalsOf(own).length}><ProposalCards st={own} /></NeedGroup>

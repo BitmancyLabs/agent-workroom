@@ -770,6 +770,49 @@ fn numbers_go_on_far_away_where_those_given_cannot_be_read() {
     ids_are_given(&conn);
 }
 
+/// A message that waited for the person's yes to go to another project when the copy was made.
+#[test]
+fn a_message_to_another_project_that_was_decided_since_does_not_wait_again() {
+    for damaged in [false, true] {
+        let t = TestDir::new("wr-database", "crossings");
+        let home = data(&t);
+        let c = raw(&home);
+        let ask = |id: i64, task: i64| {
+            c.execute(
+                "INSERT INTO crossings (id, from_task, from_turn, from_actor, from_name, project_named, text, needs_reply, \
+                 reply_to, chain, hop, ts) VALUES (?1, ?2, 1, 'agent:a', 'a', 'Garden', 't', 0, 0, 0, 0, 1)",
+                [id, task],
+            )
+            .unwrap();
+        };
+        ask(1, 1);
+        ask(2, 1);
+        ask(3, 1);
+        let copy = went_on(&home);
+        c.execute_batch(
+            "UPDATE crossings SET state = 'refused' WHERE id = 1; UPDATE crossings SET state = 'allowed' WHERE id = 2;",
+        )
+        .unwrap();
+        // One asked for since, by a task the copy does not have.
+        ask(4, 7);
+        drop(c);
+        if damaged {
+            let whole = bytes(&home);
+            std::fs::write(crate::paths::db_file(&home), vec![7u8; whole.len()]).unwrap();
+        }
+        put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
+        let open = all(&home, "SELECT id FROM crossings WHERE state = 'open'");
+        if damaged {
+            assert!(
+                open.is_empty(),
+                "what was decided is not known, so none waits"
+            );
+        } else {
+            assert_eq!(open, [json!({"id": 3})]);
+        }
+    }
+}
+
 #[test]
 fn a_change_of_a_note_that_was_under_way_in_the_copy_is_not_gone_on_with() {
     for damaged in [false, true] {

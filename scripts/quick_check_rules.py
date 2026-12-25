@@ -146,6 +146,8 @@ RULES = [
     (ENGINE + "chat_files.rs", "flow:team_files page:team-files"),
     (ENGINE + "work_file.rs", "flow:team_files page:team-files flow:documents"),
     (ENGINE + "messages/*", "flow:same_tools"),
+    (ENGINE + "messages/crossing.rs", "unit:workroom flow:crossing flow:crossing_limits flow:crossing_kinds flow:places page:crossing"),
+    (ENGINE + "messages/crossing_person.rs", "unit:workroom flow:crossing flow:crossing_limits flow:places page:crossing"),
     (ENGINE + "starts_after.rs", "flow:starts_after page:links"),
     (ENGINE + "taking_back.rs", "unit:workroom flow:places"),
     (ENGINE + "together.rs", "unit:workroom flow:places flow:together page:together"),

@@ -6,11 +6,11 @@
 //! reads the work, where the task's workflow has one), and the files it changed. That is what the task's page shows
 //! the person already; nothing else goes in: no sign-in, no environment, no folder of Workroom's, nothing of the record.
 //!
-//! Agents stay within their project: no agent reads another project's task, and messages between agents never cross
-//! projects (docs/messages.md). Crossing happens only by the person's own pick; a project's coordinator hands a summary
-//! on within its project alone (`lead_choices.rs`). So the message names the task by its
-//! number, and the server builds the summary again as the message is taken, whatever text the page sent with it: the
-//! agent is given what Workroom built from the task, and the record says the person referred to it (`task.referred`).
+//! Agents stay within their project: no agent reads another project's task, and a message between agents crosses projects
+//! only when the person allowed that one (docs/messages.md). A summary crosses only by the person's own pick; a project's
+//! coordinator hands one on within its project alone (`lead_choices.rs`). So the message names the task by its number,
+//! and the server builds the summary again as the message is taken, whatever text the page sent with it: the agent is
+//! given what Workroom built from the task, and the record says the person referred to it (`task.referred`).
 
 use super::task_facts::step_of;
 use super::*;

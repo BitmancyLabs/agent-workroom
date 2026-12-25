@@ -1033,23 +1033,34 @@ while True:
             last = wr("run_check", {"command": f"{rest} 2>&1 | tail -60"}); say(last)
         elif verb == "wrs":
             last = wrs(json.loads(rest)); say(last)
+        elif verb == "tellproject":
+            # As a real agent does when it is to tell another project something: it looks at whom it can message, finds
+            # its own project's items alone, and gives up unless an answer or the tool says how a message gets there.
+            name, _, text = rest.partition(" | ")
+            peers = wr("list_peers", {})
+            if "to another project" in peers and "(project)" in peers:
+                last = wr("send_message", {"project": name, "text": text})
+            else:
+                last = "there is no cross-project send: how shall I go on?"
+            say(last)
         elif verb == "answer":
             import re
-            asked = re.findall(r"use send_message with to=(\d+) and reply_to=(\d+)", prompt)
+            # A message from another project names no item to send the answer to.
+            asked = re.findall(r"use send_message with (?:to=(\d+) and )?reply_to=(\d+)", prompt)
             if not asked:
                 last = "nothing to answer"
             else:
                 to, answered = asked[-1]
-                last = wr("send_message", {"to": int(to), "reply_to": int(answered), "text": rest})
+                last = wr("send_message", {**({"to": int(to)} if to else {}), "reply_to": int(answered), "text": rest})
             say(last)
         elif verb == "bounce":
             import re
-            asked = re.findall(r"use send_message with to=(\d+) and reply_to=(\d+)", prompt)
+            asked = re.findall(r"use send_message with (?:to=(\d+) and )?reply_to=(\d+)", prompt)
             if not asked:
                 last = "nothing to answer"
             else:
                 to, answered = asked[-1]
-                last = wr("send_message", {"to": int(to), "reply_to": int(answered), "needs_reply": True, "text": f"bounce\n(answer to **{answered}**)"})
+                last = wr("send_message", {**({"to": int(to)} if to else {}), "reply_to": int(answered), "needs_reply": True, "text": f"bounce\n(answer to **{answered}**)"})
             say(last)
         elif verb == "signinwait":
             secs, _, want = rest.partition(" ")

@@ -110,19 +110,36 @@ fn unseen(c: char) -> bool {
             | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
 }
 
-/// The first character of a text that a reader would not see. The joiners that some scripts are written with, and the
-/// one that makes a sign a picture, are part of the character before them: one of them after a letter that is not
+/// Each character of a text, with whether a reader would not see it. The joiners that some scripts are written with, and
+/// the one that makes a sign a picture, are part of the character before them: one of them after a letter that is not
 /// ASCII is no hidden word.
-pub fn hidden(text: &str) -> Option<char> {
+fn each(text: &str) -> impl Iterator<Item = (char, bool)> + '_ {
     let mut before = ' ';
-    for c in text.chars() {
+    text.chars().map(move |c| {
         let joins = matches!(c, '\u{200c}' | '\u{200d}' | '\u{fe0f}');
-        if unseen(c) && !(joins && !before.is_ascii() && !unseen(before)) {
-            return Some(c);
-        }
+        let hidden = unseen(c) && !(joins && !before.is_ascii() && !unseen(before));
         before = c;
+        (c, hidden)
+    })
+}
+
+/// The first character of a text that a reader would not see.
+pub fn hidden(text: &str) -> Option<char> {
+    each(text).find(|(_, hidden)| *hidden).map(|(c, _)| c)
+}
+
+/// A text with every character a reader would not see written out (`<U+200B>`), and line ends as one character: for
+/// words that are not refused for one, and that a person reads before somebody else is given them.
+pub fn written_out(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for (c, hidden) in each(&text.replace("\r\n", "\n")) {
+        if hidden {
+            out.push_str(&format!("<U+{:04X}>", c as u32));
+        } else {
+            out.push(c);
+        }
     }
-    None
+    out
 }
 
 /// Words as they are kept: line ends as one character, nothing around them; or why they cannot be. What this gives is
@@ -347,6 +364,26 @@ mod tests {
         let notes = folder(dir, "writer");
         std::fs::create_dir_all(&notes).unwrap();
         std::fs::write(notes.join(name), text).unwrap();
+    }
+
+    #[test]
+    fn what_a_reader_would_not_see_is_written_out() {
+        for (text, written) in [
+            ("one\r\n\ttwo", "one\n\ttwo"),
+            (
+                "a\u{200b}b\u{202e}c\u{0}\rd",
+                "a<U+200B>b<U+202E>c<U+0000><U+000D>d",
+            ),
+            // A joiner that makes one sign of two is seen as part of them; after a plain letter it is not.
+            (
+                "\u{1f469}\u{200d}\u{1f4bb} a\u{200d}",
+                "\u{1f469}\u{200d}\u{1f4bb} a<U+200D>",
+            ),
+        ] {
+            let out = written_out(text);
+            assert_eq!(out, written);
+            assert_eq!(hidden(&out), None);
+        }
     }
 
     #[test]

@@ -38,6 +38,18 @@ impl Engine {
         }))
     }
 
+    /// An entry of the record about message `m`, with `more`. One that crossed projects names its ask (`ask`): agents that
+    /// read the entry are not shown its two ends then (`session_reading.rs`).
+    fn entry_of(m: &Value, mut more: Value) -> Value {
+        more["message"] = m["id"].clone();
+        more["from"] = m["from_task"].clone();
+        more["to"] = m["to_task"].clone();
+        if m["crossing"] != json!(0) {
+            more["ask"] = m["crossing"].clone();
+        }
+        more
+    }
+
     /// What became of message `m` to item `to`, on both items' pages.
     pub(super) fn tell_state(&self, to: i64, m: &Value, state: Value) {
         for item in [to, m["from_task"].as_i64().unwrap_or(0)] {
@@ -76,7 +88,7 @@ impl Engine {
             "person",
             "message.release",
             &subject(to),
-            json!({"message": id, "from": m["from_task"], "to": to}),
+            Self::entry_of(&m, json!({})),
         );
         self.tell_state(
             to,
@@ -93,6 +105,8 @@ impl Engine {
     /// and both items' pages are told. Otherwise a sender that asked for an answer would wait for one that never
     /// comes, and the message would count against the item for good.
     pub(in crate::engine) fn messages_to_ended(&self, task_id: i64) {
+        // What a discarded item asked to send to another project is closed with it (`crossing.rs`).
+        self.close_asks(task_id);
         let open = self
             .db(|c| {
                 db::rows(
@@ -124,7 +138,7 @@ impl Engine {
                 "workroom",
                 "message.drop",
                 &subject(task_id),
-                json!({"message": id, "from": m["from_task"], "to": task_id, "was": m["state"], "why": why}),
+                Self::entry_of(&m, json!({"was": m["state"], "why": why})),
             );
             self.tell_state(
                 task_id,
@@ -158,7 +172,7 @@ impl Engine {
             "person",
             "message.drop",
             &subject(to),
-            json!({"message": id, "from": m["from_task"], "to": to, "was": m["state"]}),
+            Self::entry_of(&m, json!({"was": m["state"]})),
         );
         self.tell_state(
             to,

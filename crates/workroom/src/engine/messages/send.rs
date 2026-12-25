@@ -10,9 +10,6 @@ impl Engine {
         caller: &Caller,
         args: &Value,
     ) -> R<(String, Option<Value>)> {
-        let to = args["to"]
-            .as_i64()
-            .ok_or_else(|| no(400, "to: the item's number, from list_peers"))?;
         // A token in it goes no further: not to the database, the record or the other agent. A message comes over
         // the MCP call, not the agent's output, which is where its program's words are taken out of.
         let text = agent::guards::redact(args["text"].as_str().unwrap_or("").trim()).into_owned();
@@ -40,6 +37,14 @@ impl Engine {
                 "no agent messages yours (its file says messages: send), so it cannot ask for an answer; say it as a note",
             ));
         }
+        // To another project only the person lets it (`crossing.rs`).
+        let to = match self.goes(caller, args)? {
+            Goes::Item(to) => to,
+            Goes::Across => {
+                let said = self.ask_across(caller, &text, needs_reply, args)?;
+                return Ok((said, None));
+            }
+        };
         let wait = match &args["wait_seconds"] {
             Value::Null => 0,
             v => v
@@ -92,41 +97,18 @@ impl Engine {
                 ));
             }
         }
-        // The chain this turn is on, when it was given a message, and how far along.
-        let (chain, hop) = self
-            .db(|c| {
-                db::one(
-                    c,
-                    "SELECT chain, hop FROM message_turns WHERE turn_id = ?1",
-                    params![caller.turn_id],
-                )
-            })?
-            .map_or((0, 0), |r| {
-                (
-                    r["chain"].as_i64().unwrap_or(0),
-                    r["hop"].as_i64().unwrap_or(0) + 1,
-                )
-            });
-        let since = now() - PAIR_WINDOW;
+        let (chain, hop) = self.chain_after(caller.turn_id)?;
         let counts = self.db(|c| {
             let n = |sql: &str, p: &[&dyn rusqlite::ToSql]| -> Result<i64, String> {
                 Ok(db::one(c, sql, p)?
                     .and_then(|r| r["n"].as_i64())
                     .unwrap_or(0))
             };
+            let (pair, unread) = pair_and_unread(c, caller.task_id, to)?;
             Ok((
-                n(
-                    "SELECT COUNT(*) AS n FROM messages WHERE from_turn = ?1",
-                    &[&caller.turn_id],
-                )?,
-                n(
-                    "SELECT COUNT(*) AS n FROM messages WHERE from_task = ?1 AND to_task = ?2 AND created_ts >= ?3 AND state != 'dropped'",
-                    &[&caller.task_id, &to, &since],
-                )?,
-                n(
-                    "SELECT COUNT(*) AS n FROM messages WHERE to_task = ?1 AND state IN ('waiting', 'held')",
-                    &[&to],
-                )?,
+                sent_in_turn(c, caller.turn_id)?,
+                pair,
+                unread,
                 n(
                     "SELECT COUNT(*) AS n FROM messages WHERE from_task = ?1 AND to_task = ?2 AND text = ?3 AND (chain = ?4 AND ?4 != 0 OR from_turn = ?5)",
                     &[&caller.task_id, &to, &text, &chain, &caller.turn_id],
@@ -135,10 +117,7 @@ impl Engine {
         })?;
         let (this_turn, pair, unread, same) = counts;
         if this_turn >= MAX_PER_TURN {
-            return Err(no(
-                429,
-                format!("this turn has sent {MAX_PER_TURN} messages, the most one turn sends; say the rest in your reply"),
-            ));
+            return Err(too_many_sent());
         }
         if same > 0 {
             return Err(no(409, format!("you sent item {to} this text already")));
@@ -262,6 +241,23 @@ impl Engine {
         ))
     }
 
+    /// The chain a turn is on, when it was given a message, and how far along what it sends is.
+    pub(super) fn chain_after(&self, turn_id: i64) -> R<(i64, i64)> {
+        let row = self.db(|c| {
+            db::one(
+                c,
+                "SELECT chain, hop FROM message_turns WHERE turn_id = ?1",
+                params![turn_id],
+            )
+        })?;
+        Ok(row.map_or((0, 0), |r| {
+            (
+                r["chain"].as_i64().unwrap_or(0),
+                r["hop"].as_i64().unwrap_or(0) + 1,
+            )
+        }))
+    }
+
     /// `send_message` with `wait_seconds`, and `wait_for` with a message: wait for the recipient's answer to message `id`, and give it to the caller
     /// as the call's result. Comes back sooner when the recipient waits for the person, has ended, or ended its turn
     /// with the message given and no answer, or when the recipient itself waits for an answer from the caller (each
@@ -331,4 +327,17 @@ impl Engine {
                     && asked["to_task"] == m["from_task"]
             })
     }
+}
+
+/// How many messages one item sent another in the last [`PAIR_WINDOW`], and how many wait or are held for that other.
+pub(super) fn pair_and_unread(c: &Connection, from: i64, to: i64) -> Result<(i64, i64), String> {
+    let row = db::one(
+        c,
+        "SELECT (SELECT COUNT(*) FROM messages WHERE from_task = ?1 AND to_task = ?2 AND created_ts >= ?3 AND state != 'dropped') AS pair, \
+         (SELECT COUNT(*) FROM messages WHERE to_task = ?2 AND state IN ('waiting', 'held')) AS unread",
+        params![from, to, now() - PAIR_WINDOW],
+    )?
+    .unwrap_or_default();
+    let n = |key: &str| row[key].as_i64().unwrap_or(0);
+    Ok((n("pair"), n("unread")))
 }

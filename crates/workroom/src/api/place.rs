@@ -128,6 +128,8 @@ pub(super) fn about(
         ("POST", ["shares", id, _]) => numbered(id, Thing::Share),
         ("GET" | "POST", ["suggestions", id, _]) => numbered(id, Thing::Suggestion),
         ("POST", ["messages", id, _]) => numbered(id, Thing::Message),
+        // Where it goes is in the body, a project and a task: both have to be the open organization's too.
+        ("POST", ["crossings", id, _]) => numbered(id, Thing::Crossing),
         ("POST", ["permissions", id, _]) => numbered(id, Thing::Permission),
         ("POST", ["links", id, _]) => numbered(id, Thing::Link),
         ("POST", ["hooks", id, ..]) => with(Some(Thing::Hook((*id).into()))),
@@ -261,6 +263,7 @@ fn not_here(thing: &Thing, parts: &[&str]) -> Refusal {
         Thing::Share(id) => ("share", id),
         Thing::Suggestion(id) => ("suggestion", id),
         Thing::Message(id) => ("message", id),
+        Thing::Crossing(id) => ("crossing", id),
         Thing::Permission(id) => ("permission", id),
         Thing::Link(id) => ("link", id),
         Thing::Notice(id) => ("notice", id),

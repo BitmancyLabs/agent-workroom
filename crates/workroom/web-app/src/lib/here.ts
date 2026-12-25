@@ -27,7 +27,7 @@ export type Here = {
   // Whether there is more than one organization: with one, the page does not speak of organizations.
   many: boolean;
   // Workroom's state with only what the open organization holds: `projects`, `tasks`, `attempts`, what waits (`waiting`,
-  // `held_messages`, `proposals`, `shares`, `suggestions`), `links`, `requests` and what its quick chats can run as
+  // `held_messages`, `crossings`, `proposals`, `shares`, `suggestions`), `links`, `requests` and what its quick chats can run as
   // (`chat_kinds`). The rest of it is this computer's, as it is.
   st: any;
   // Its workspaces that can be used, by name; and the one a project is in. None: the page does not speak of workspaces.
@@ -92,7 +92,7 @@ export const projectsIn = (st: any, org: string): any[] => {
 };
 
 // What waits on the person, of a state or of one organization's part of it. Which tasks do is the server's word.
-const waitsIn = (st: any): any[] => [...yoursOf(st), ...(st.held_messages ?? []), ...(st.proposals ?? []), ...sharesNow(st), ...(st.suggestions ?? [])];
+const waitsIn = (st: any): any[] => [...yoursOf(st), ...(st.held_messages ?? []), ...(st.crossings ?? []), ...(st.proposals ?? []), ...sharesNow(st), ...(st.suggestions ?? [])];
 /** How many cards Needs you has. */
 export const needsCount = (here: Here | null): number => (here ? waitsIn(here.st).length : 0);
 
@@ -100,7 +100,7 @@ export const needsCount = (here: Here | null): number => (here ? waitsIn(here.st
 type Of = (id: number) => string | null;
 const PLACED: Record<string, (x: any, task: Of, project: Of) => string | null> = {
   projects: (p, _, project) => project(p.id), tasks: (t, task) => task(t.id), attempts: (t, task) => task(t.id), waiting: (w, task) => task(w.task_id),
-  held_messages: (m, task) => task(m.to_task), proposals: (p, task, project) => task(p.from_task) ?? project(p.project_id),
+  held_messages: (m, task) => task(m.to_task), crossings: (c, task) => task(c.from_task), proposals: (p, task, project) => task(p.from_task) ?? project(p.project_id),
   shares: (s, task, project) => task(s.task_id) ?? project(s.project_id), requests: (r, _, project) => project(r.to_project ?? r.from_project),
 };
 const partBy = (keep: (key: string, place: (typeof PLACED)[string]) => any[]): Record<string, any[]> =>

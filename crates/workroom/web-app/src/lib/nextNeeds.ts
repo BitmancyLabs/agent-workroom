@@ -16,6 +16,7 @@ export function whatWaits(st: any): Waits[] {
     // The choice between several attempts is made on their page.
     ...yoursOf(st).map((t: any) => (t.try ? { where: placeOfRow(t), since: t.state_ts ?? 0 } : at(t.id, t.state_ts))),
     ...(st.held_messages ?? []).map((m: any) => at(m.to_task, m.created_ts, "messages")),
+    ...(st.crossings ?? []).map((c: any) => at(c.from_task, c.ts)),
     ...sharesNow(st).map((s: any) => at(s.task_id, s.ts)),
   // The times are whole seconds: of two in one second, the older task first.
   ].sort((a, b) => a.since - b.since || (a.task ?? 0) - (b.task ?? 0));

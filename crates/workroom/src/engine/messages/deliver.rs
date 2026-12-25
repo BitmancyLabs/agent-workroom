@@ -151,6 +151,10 @@ impl Engine {
                 ) {
                     return "Workroom, with news of the project".to_string();
                 }
+                if m["crossing"] != json!(0) {
+                    let project = self.project_it_came_from(m);
+                    return format!("an agent of another project, “{}”", in_header(&project, ""));
+                }
                 format!(
                     "{} (item {})",
                     m["from_name"].as_str().unwrap_or(""),
@@ -186,16 +190,25 @@ impl Engine {
         }
     }
 
-    /// The messages that wait for an item, oldest first.
+    /// The messages that wait for an item, oldest first. One from another project waits on, given to nobody, while its two
+    /// ends are not in one organization: a project may have moved since the person allowed it.
     pub(super) fn waiting_for(&self, task_id: i64) -> Vec<Value> {
-        self.db(|c| {
-            db::rows(
-                c,
-                "SELECT * FROM messages WHERE to_task = ?1 AND state = 'waiting' ORDER BY id",
-                params![task_id],
-            )
-        })
-        .unwrap_or_default()
+        let mut waiting = self
+            .db(|c| {
+                db::rows(
+                    c,
+                    "SELECT * FROM messages WHERE to_task = ?1 AND state = 'waiting' ORDER BY id",
+                    params![task_id],
+                )
+            })
+            .unwrap_or_default();
+        waiting.retain(|m| {
+            m["crossing"] == json!(0)
+                || self
+                    .same_org(m["from_task"].as_i64().unwrap_or(0), task_id)
+                    .unwrap_or(false)
+        });
+        waiting
     }
 
     /// Whether a message that waits for the item starts its agent, once nothing keeps it (`wake`).
@@ -208,6 +221,9 @@ impl Engine {
         messages
             .iter()
             .map(|m| {
+                if m["crossing"] != json!(0) {
+                    return self.told_across(m);
+                }
                 let title = self
                     .row("tasks", m["from_task"].as_i64().unwrap_or(0))
                     .map(|t| t["title"].as_str().unwrap_or("").to_string())
@@ -310,6 +326,13 @@ impl Engine {
             };
             handed.extend(waiting.into_iter().map(|m| (m, "turn_start")));
         }
+        if let Some(told) = self.not_allowed_for_turn(task_id, turn_id) {
+            extra.messages = if extra.messages.is_empty() {
+                told
+            } else {
+                format!("{told}\n\n{}", extra.messages)
+            };
+        }
         let all: Vec<&Value> = handed.iter().map(|(m, _)| m).collect();
         self.taken_by_turn(turn_id, &all);
         handed
@@ -330,6 +353,7 @@ impl Engine {
     /// The turn [`Engine::messages_for_turn`] gave messages to did not start: they wait again, for the next turn,
     /// and the turn's chain is gone with it. Nothing was said of them.
     pub(in crate::engine) fn messages_back(&self, turn_id: i64, handed: &[(Value, &'static str)]) {
+        self.not_allowed_back(turn_id);
         for (m, _) in handed {
             let _ = self.db(|c| {
                 db::exec(

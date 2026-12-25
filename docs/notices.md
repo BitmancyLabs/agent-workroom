@@ -15,7 +15,7 @@ one changes nothing else.
 | Asks you | An agent asks a permission or a question. The notification says whether it still waits. | The item |
 | Failed | An item's turn failed, with why. | The item |
 | Interrupted | Workroom was stopped (or killed) while an item's turn ran, the third turn of its conversation in a row that a stop cut. Its work so far is kept; a follow-up goes on. A turn cut once or twice goes on by itself and tells nothing. | The item |
-| Held for you | A message between agents is held for you ([messages.md](messages.md)). The notification says whether it is still held. | The item it was sent to |
+| Held for you | A message between agents is held for you, or one to another project waits for your yes ([messages.md](messages.md)). The notification says whether it still waits. | The item it was sent to; for one to another project, the item that asks |
 | Budget | A budget passed its warning mark (once per budget and period, [budgets.md](budgets.md)). | The item whose turn passed it |
 | New item | A schedule or a webhook made an item ([intake.md](intake.md)). | The item |
 | What's new | Workroom was updated and has changes you will notice (see below). | The What's new window |

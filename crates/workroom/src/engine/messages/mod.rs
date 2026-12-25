@@ -11,8 +11,8 @@
 //! **Who can be reached** (`messages.reach`): the agent of every other item of the same project (`project`, the
 //! default), those and the items of the same goal in the organization's other projects (`goal`), of the item's
 //! family only (`family`: the item that made it, the items it made, and those made beside it), or none (`off`, and
-//! then no agent is given the tools). Never an item of another project outside its goal, a quick chat, or an item
-//! that has ended (merged, discarded, or in a final step).
+//! then no agent is given the tools). Never a quick chat, or an item that has ended (merged, discarded, or in a final
+//! step). An item of another project outside its goal only by the person's yes to that one message (`crossing.rs`).
 //!
 //! **What a message does.** It goes to the agent of the step the recipient item is in, as a person's message does.
 //!
@@ -38,7 +38,8 @@
 //! sending item and turn, the recipient, `needs_reply`, `reply_to`, `chain`, `hop`, what became of it and why, its
 //! text and its SHA-256. Each giving of one to a turn as `message.deliver` (`how`: `steer`, `wake`, `turn_start` or
 //! `read`). The person's own acts: `message.release`, `message.drop`. A wake's turn is a turn like any other
-//! (`prompt.send`, by `workroom`, with the message as `principal`).
+//! (`prompt.send`, by `workroom`, with the message as `principal`). One to another project is `message.ask` first, then
+//! the person's `message.allow` or `message.refuse`, or `message.ask_close` when its item was discarded.
 //!
 //! What this is not: a check of what agents say. An agent can tell another anything it read, and an agent told a
 //! thing by another may act on it within its own rules. The agent is told that a message is another agent's words,
@@ -48,10 +49,14 @@ use super::check_line::HELD;
 use super::*;
 
 // The parts of the module, whose items are named as the module's own.
+mod crossing;
+mod crossing_person;
 mod deliver;
 mod person;
 mod send;
 mod wait;
+use crossing::*;
+use send::pair_and_unread;
 use wait::*;
 
 /// The longest chain of messages, each sent in a turn the one before was given, before the next is held.
@@ -178,8 +183,9 @@ struct Caller {
 }
 
 /// The tools, as `tools/list` gives them: `send_message` only to an agent that may send (`send`), and with a wait of
-/// at most `wait` seconds for an answer, none when `wait` is 0.
-pub(super) fn message_tools(send: bool, wait: i64) -> Value {
+/// at most `wait` seconds for an answer, none when `wait` is 0. `across`: its messages may go to another project, by the
+/// person's yes to each.
+pub(super) fn message_tools(send: bool, wait: i64, across: bool) -> Value {
     let mut out = vec![json!({
         "name": "list_peers",
         "description": "List the other items whose agents you can message: each item's number, title, step, the agent on it, whether that agent is working now, whether it waits for the person, and whether it can answer (answers: false is an agent that sends nothing; send it notes only). For those of your project also the files each is to change (will_change) and has changed so far (changed, the first few).",
@@ -200,13 +206,19 @@ pub(super) fn message_tools(send: bool, wait: i64) -> Value {
                 "description": format!("with needs_reply: you want to wait up to this many seconds (at most {wait}) for the answer")});
             description.push_str(&format!(" With needs_reply and wait_seconds, an answer that comes within {} seconds is this call's result. A later one does not keep the call open: do other work meanwhile, and wait for the answer with wait_for; without that it comes to you by itself, as a message. The wait ends sooner when that agent waits for the person or ends its turn without answering.", HELD.as_secs()));
         }
+        let mut required = json!(["to", "text"]);
+        if across {
+            properties["project"] = json!({"type": "string", "description": "another project's name, in place of `to`"});
+            description.push_str(" A message can also go to another project, by its name (project): the person sees it first and decides.");
+            required = json!(["text"]);
+        }
         out.push(json!({
             "name": "send_message",
             "description": description,
             "inputSchema": {
                 "type": "object",
                 "properties": properties,
-                "required": ["to", "text"],
+                "required": required,
                 "additionalProperties": false,
             },
         }));
@@ -429,7 +441,11 @@ impl Engine {
             "list_peers" => {
                 let mut peers = self.peers(caller.task_id)?;
                 self.peers_changes(caller.task_id, &mut peers);
-                json!({ "peers": peers }).to_string()
+                let mut answer = json!({ "peers": peers });
+                if self.may_ask_across(caller.task_id) {
+                    answer["other_projects"] = json!(OTHER_PROJECTS);
+                }
+                answer.to_string()
             }
             "send_message" => {
                 let (text, reply) = self.send_message(&caller, args)?;
@@ -457,6 +473,8 @@ impl Engine {
             .row("messages", id)
             .ok()
             .filter(|m| m["from_task"] == json!(task_id) && m["needs_reply"] == json!(1))
+            // No call waits for one to another project, and what is said of its wait would name the item there.
+            .filter(|m| m["crossing"] == json!(0))
             .ok_or_else(|| {
                 no(
                     404,
@@ -690,10 +708,10 @@ pub(in crate::engine) fn write_message(c: &Connection, m: &Value) -> Result<(i64
     let id = db::insert(
         c,
         "INSERT INTO messages (from_task, from_turn, from_actor, from_name, to_task, text, needs_reply, reply_to, \
-         chain, hop, state, why, created_ts, person_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, \
+         chain, hop, state, why, created_ts, crossing, person_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, \
          COALESCE((SELECT person_id FROM tasks WHERE id = ?1), (SELECT person_id FROM tasks WHERE id = ?5), ''))",
         params![i("from_task"), i("from_turn"), s("from_actor"), s("from_name"), i("to_task"), s("text"),
-            i("needs_reply"), i("reply_to"), i("chain"), i("hop"), s("state"), s("why"), now()],
+            i("needs_reply"), i("reply_to"), i("chain"), i("hop"), s("state"), s("why"), now(), i("crossing")],
     )?;
     // A message that starts a chain is its first link.
     if i("chain") == 0 {

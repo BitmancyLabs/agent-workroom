@@ -214,6 +214,9 @@ fn answer(
         }
         ("POST", ["api", "proposals", id, "accept"]) => engine.accept_proposal(id_of(id)?, &body),
         ("POST", ["api", "proposals", id, "dismiss"]) => engine.dismiss_proposal(id_of(id)?),
+        // A message an agent asked to send to another project: nothing but these two decides it.
+        ("POST", ["api", "crossings", id, "allow"]) => engine.allow_crossing(id_of(id)?, &body),
+        ("POST", ["api", "crossings", id, "refuse"]) => engine.refuse_crossing(id_of(id)?),
         // What an agent suggested for an agent's notes or skills: only the person decides, here.
         ("POST", ["api", "suggestions", id, "approve"]) => {
             let done = engine.approve_suggestion(id_of(id)?, &body)?;

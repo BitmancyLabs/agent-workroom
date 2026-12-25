@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-25",
+  "time": "14:05",
+  "kind": "new",
+  "title": "An agent can ask to message another project",
+  "body": "When an agent has something another project should know, a card in Needs you shows the whole message and where it goes. You can change that, and choose Allow or Don't allow for that one message. Nobody gets it before.",
+  "open": "needs",
+  "moved": []
+}

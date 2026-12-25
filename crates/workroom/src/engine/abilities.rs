@@ -378,6 +378,7 @@ mod tests {
     fn everything() -> Given {
         Given {
             messages: Some(true),
+            across: true,
             reads: true,
             asks: true,
             server: true,
@@ -402,6 +403,7 @@ mod tests {
     fn in_a_chat(claude: bool) -> Given {
         Given {
             messages: None,
+            across: false,
             reads: false,
             asks: !claude,
             newest: None,

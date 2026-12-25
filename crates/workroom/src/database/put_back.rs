@@ -13,7 +13,8 @@
 //!   confirmed, which is true. The record's file is not touched, nor the steps that wait to go into it.
 //! - **Permissions and limits.** An "always allow" or a shared folder that the person took back since the copy was made
 //!   does not come back, and neither does a task's or a coordinator's wider leave. What agents used since still counts
-//!   against the budgets, and a webhook taken in since is not taken in again.
+//!   against the budgets, and a webhook taken in since is not taken in again. A message an agent asked to pass to another
+//!   project does not wait again once the person answered; where that cannot be known, none waits.
 //! - **Agents.** Their files stay as they are, and with them which agent has a name now (`agent_versions`): one made
 //!   again under an old name is not the one before, whose suggestions and numbers it would otherwise be given.
 //! - **People.** Who is kept as a person now stays one, under the same id: the record names them by it. Also when another
@@ -613,7 +614,8 @@ fn permissions_as_now(conn: &Connection, then: &str, present: bool) -> Result<()
 /// server was changed (an answer given for the tool before it does not hold for the one after); and what each service
 /// says of its tools now, with what the person chooses for them now. And what the person said to agents' suggestions,
 /// with each change of an agent's notes: the notes are files, which stay as they are, so a suggestion that was dismissed
-/// or approved since does not wait for them again.
+/// or approved since does not wait for them again. The same goes for the messages they were asked to let pass to another
+/// project (`crossings`).
 const COUNTS: &[&str] = &[
     "meter",
     "budget_marks",
@@ -622,6 +624,7 @@ const COUNTS: &[&str] = &[
     "suggestions",
     "note_changes",
     "service_tools",
+    "crossings",
 ];
 
 /// What is not about the work but about the projects' own folders, which going back does not touch: there it says what
@@ -654,6 +657,26 @@ fn agents_as_now(conn: &Connection, then: &str, present: bool) -> Result<(), Str
         ))?;
     }
     Ok(())
+}
+
+/// Which messages still wait for the person's yes to go to another project: those that wait in the present database, taken
+/// over with [`COUNTS`], of the tasks the copy has. Where the present one cannot say it, none does.
+fn asks_as_now(conn: &Connection, then: &str, present: bool) -> Result<(), String> {
+    if columns(conn, then, "crossings")?.is_empty() {
+        return Ok(());
+    }
+    let known = present && !columns(conn, "main", "crossings")?.is_empty();
+    let which = if known {
+        format!(" AND from_task NOT IN (SELECT id FROM {then}.tasks)")
+    } else {
+        String::new()
+    };
+    conn.execute(
+        &format!("UPDATE {then}.crossings SET state = 'closed' WHERE state = 'open'{which}"),
+        [],
+    )
+    .map(|_| ())
+    .map_err(err)
 }
 
 /// Forget the changes of agents' notes that were under way when the copy was made: the files did not go back, so there is
@@ -954,6 +977,7 @@ fn fill(
             keep_counts(conn, then)?;
         }
         agents_as_now(conn, then, present)?;
+        asks_as_now(conn, then, present)?;
         // After all that is taken over by what the copy has a place for.
         keep_numbers(conn, then, newer_tables(conn, then)?, home, present)?;
         nothing_goes_on(conn, then, now)?;

@@ -66,6 +66,8 @@ pub(crate) enum Thing {
     /// What an agent suggests for an agent's notes or skills.
     Suggestion(i64),
     Message(i64),
+    /// A message an agent asked to send to another project.
+    Crossing(i64),
     Permission(i64),
     Link(i64),
     Notice(i64),
@@ -513,6 +515,7 @@ impl Engine {
             }
             Thing::Proposal(id) => task(of("proposals", *id, "from_task")?),
             Thing::Message(id) => task(of("messages", *id, "to_task")?),
+            Thing::Crossing(id) => task(of("crossings", *id, "from_task")?),
             Thing::Permission(id) => task(of("permissions", *id, "task_id")?),
             Thing::Share(id) => match of("shares", *id, "task_id") {
                 Some(id) => task(id),

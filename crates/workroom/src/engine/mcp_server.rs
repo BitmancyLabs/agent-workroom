@@ -108,6 +108,8 @@ fn instructions_for(
 pub(super) struct Given {
     /// The message tools, and whether it may send.
     pub messages: Option<bool>,
+    /// A message of it may go to another project, by the person's yes to each.
+    pub across: bool,
     pub reads: bool,
     pub asks: bool,
     /// What every agent with the server has: `propose_task`, `ask_for_folder`, `read_office_file`, `make_word_file`,
@@ -139,7 +141,8 @@ impl Given {
     pub fn tools(&self) -> Vec<Value> {
         let mut l = Vec::new();
         if let Some(send) = self.messages {
-            if let Value::Array(tools) = messages::message_tools(send, self.wait_most) {
+            if let Value::Array(tools) = messages::message_tools(send, self.wait_most, self.across)
+            {
                 l.extend(tools);
             }
         }
@@ -304,6 +307,7 @@ impl Engine {
         let server = self.workroom_server_for(task_id);
         let given = Given {
             messages: self.messaging_for(task_id).then(|| self.may(task_id).0),
+            across: self.may_ask_across(task_id),
             reads: self.reading_for(task_id),
             asks: self.asks_here(task_id),
             server,

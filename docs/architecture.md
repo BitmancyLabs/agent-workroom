@@ -2004,9 +2004,31 @@ every session has that server, for `read_web_page` ([below](#web-search-and-web-
   recorded as such, since a message gives its recipient nothing it may do. A tool of another server whose name only
   begins like Workroom's is asked about as before.
 - **Every message is in the record**: `message.send` by the sending agent, with its text and SHA-256;
-  `message.deliver` for each giving; `message.release` and `message.drop` by the person; and a turn a message
+  `message.deliver` for each giving; `message.release` and `message.drop` by the person; for one to another project
+  `message.ask` by the agent, then `message.allow` or `message.refuse` by the person; and a turn a message
   started as `prompt.send` by `workroom`, with the message as `principal`.
-- **Another project only through a goal.** With `messages.reach` `goal`, an agent's peers are the items of its own
+- **Another project only with what the person allowed, message by message.** Until December 2026 the rule was that no
+  agent reaches another project outside a goal (next point). Now an agent may ask to pass one message on
+  (`send_message` with `project`), and the person's Allow sends that one. There is no standing yes. Why that is safe:
+  - **An ask is no message.** It waits in a table of its own (`crossings`, `engine/messages/crossing.rs`), which nothing
+    that gives messages reads. Only `POST /api/crossings/N/allow` makes a message of it, from the row and not from what
+    the page sends: the words the person read are the words given. They are shown as plain text, and a character that would
+    not be seen is written out (`<U+200B>`) before the card is made.
+  - **The asking agent learns nothing.** The tool's answer is the same whether there is a project of that name or not,
+    what stands in the way at the other end is said on the card alone, and from which task to which the message went is
+    left out of the record that agents of either project read (`engine/session_reading.rs`). The other agent is told the name of the project it comes from,
+    which the card says, and neither its task nor its title.
+  - **Limits are looked at twice,** at the ask and at Allow: `messages.reach` `off` or `family`, an organization's limit,
+    each agent's file, a paused or archived project, a task that ended, an attempt, a quick chat, a side question. Both
+    tasks must have been made in one organization and be in one now; that is looked at once more when the message is given.
+  - **The record goes first.** `message.allow` and `message.send` are written before anybody can be given the message; when
+    the record cannot take them, nothing is sent. An ask is decided once, under one lock, and a copy of the database put
+    back does not bring back one that was decided.
+
+  It gives the other agent no more than any message does: another agent's words, which approve nothing. The person can
+  still allow words that mislead the other agent; that is what the card is for. `flow_crossing.py`,
+  `flow_crossing_limits.py`, `flow_crossing_kinds.py`, `flow_places.py` and `pages-crossing.mjs` hold this.
+- **With no yes for each, only through a goal.** With `messages.reach` `goal`, an agent's peers are the items of its own
   project and those of its task's goal in the organization's other projects; an item of another project in no goal,
   in another goal or in another organization is never one, and a message to it is refused as to any item that is
   not a peer. The goal is the one the task keeps in its row, put there by the person (or inherited from the item

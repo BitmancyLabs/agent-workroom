@@ -2305,7 +2305,7 @@ where it stands, so a long list of files never hides them; a word after `@` look
 title (`@find-where` finds "Find where…"). One picked goes with the
 message as a text file, `task-N-its-title.md`: its summary, which Workroom builds from the task. That is how what one
 task found reaches another, of any project, by your own pick and never by an agent's; what goes in it, and what the
-record keeps, is in [messages.md](messages.md#what-crosses-projects-only-your-own-pick).
+record keeps, is in [messages.md](messages.md#what-crosses-projects-only-what-you-allowed-message-by-message).
 
 ### Attached files
 
