@@ -173,15 +173,17 @@ fn quiet() -> [(&'static str, String); 4] {
     ]
 }
 
-/// Why a push did not go when the branch online has something else than what was sent from here last.
-fn has_others(said: &str, again: &str) -> Option<String> {
-    let refused = |l: &str| {
+/// What the conversation says when the branch online has something else than what was sent from here last.
+fn others_words(again: &str) -> String {
+    format!("the branch online has something this task did not send there last, and it would be lost. Nothing was sent. If nobody needs it, delete the branch online, then {again}.")
+}
+
+/// Whether git refused a push because the branch online has something the one that was sent does not.
+fn has_others(said: &str) -> bool {
+    said.lines().any(|l| {
         l.trim_start().starts_with("! [rejected]")
             && (l.contains("(fetch first)") || l.contains("(non-fast-forward)"))
-    };
-    said.lines().any(refused).then(|| format!(
-        "the branch online has something this task did not send there last, and it would be lost. Nothing was sent. If nobody needs it, delete the branch online, then {again}."
-    ))
+    })
 }
 
 /// The words of a draft pull request's body: where it came from.
@@ -385,32 +387,48 @@ impl Engine {
         Ok(json!({"started": true, "commands": lines}))
     }
 
-    /// Whether the branch that was sent before is still where it was sent; an error where it is not, with what git
-    /// printed. A branch somebody deleted online may have had something in it that was not to be there: a commit that
-    /// follows it would bring it back. It is forgotten then, and the next push sends the work as one commit anew.
-    fn not_there_any_more(&self, p: &Plan) -> Result<(), (String, String)> {
-        let (Some(_), Some(place)) = (&p.last, &p.place) else {
+    /// Whether the branch online is still what was sent before; an error where it is not, with what git printed. Somebody
+    /// who deleted it online or set it back may have done so for something in it that was not to be there: a commit that
+    /// follows the one sent last would bring it back, and git would take that push. What is there now is kept as what
+    /// was sent then, so the next push follows that.
+    fn still_as_sent(&self, p: &Plan, again: &str) -> Result<(), (String, String)> {
+        let (Some(last), Some(place)) = (&p.last, &p.place) else {
             return Ok(());
         };
+        let only = |why: String| (why, String::new());
         let not_asked = "the remote could not be asked for the branch";
         let git = entry::find_program("git")
-            .ok_or_else(|| (format!("{not_asked}: git is not here."), String::new()))?;
+            .ok_or_else(|| only(format!("{not_asked}: git is not here.")))?;
         for url in &p.to {
             let name = format!("refs/heads/{}", p.branch);
             let args = ["ls-remote", "--", url, &name];
             let out = crate::ask::ask(&git, &args, RUN_TIME, &quiet(), Some(&p.dir))
-                .map_err(|e| (format!("{not_asked}: {e}"), String::new()))?;
+                .map_err(|e| only(format!("{not_asked}: {e}")))?;
             if !out.status.success() {
                 return Err((not_asked.to_string(), out.stderr));
             }
-            if out.stdout.trim().is_empty() {
-                let forgot = worktree::forget_sent(&p.dir, Some(place), &p.branch);
-                forgot.map_err(|e| (e, String::new()))?;
-                return Err((
-                    "the branch was deleted online since the last push. Nothing was sent. Press again: the work goes out as one new commit, without what was sent before.".to_string(),
-                    String::new(),
-                ));
-            }
+            // `COMMIT<tab>NAME`; another name that ends the same is not it.
+            let there = out.stdout.lines().find_map(|l| {
+                let (commit, of) = l.split_once('\t')?;
+                (of == name).then_some(commit)
+            });
+            let (kept, what) = match there {
+                // Its own commit is there already where a push went through and could not be noted.
+                Some(there) if there == last || *there == p.sent => continue,
+                Some(there) if worktree::is_ancestor(&p.dir, there, last).unwrap_or(false) => (
+                    worktree::keep_sent(&p.dir, place, &p.branch, there),
+                    "set back to an earlier commit online",
+                ),
+                Some(_) => return Err(only(others_words(again))),
+                None => (
+                    worktree::forget_sent(&p.dir, Some(place), &p.branch),
+                    "deleted online",
+                ),
+            };
+            kept.map_err(only)?;
+            return Err(only(format!(
+                "the branch was {what} since the last push. Nothing was sent. To send the work without what was taken away there, {again}."
+            )));
         }
         Ok(())
     }
@@ -420,12 +438,17 @@ impl Engine {
         let mut ended: Option<i32> = Some(0);
         let mut why = String::new();
         let mut ran = Vec::new();
-        let gone = self.not_there_any_more(p);
-        if let Err((e, printed)) = &gone {
+        let again = if action == "push" {
+            "press Push branch again"
+        } else {
+            "press Open draft PR again"
+        };
+        let as_sent = self.still_as_sent(p, again);
+        if let Err((e, printed)) = &as_sent {
             (ended, why) = (None, e.clone());
             said.push_str(printed);
         }
-        for c in commands.iter().filter(|_| gone.is_ok()) {
+        for c in commands.iter().filter(|_| as_sent.is_ok()) {
             ran.push(line(c));
             let args: Vec<&str> = c[1..].iter().map(String::as_str).collect();
             match crate::ask::ask(Path::new(&c[0]), &args, RUN_TIME, &quiet(), Some(&p.dir)) {
@@ -485,13 +508,9 @@ impl Engine {
                 p.branch, p.base
             ),
             (false, _) => {
-                let again = if action == "push" {
-                    "press Push branch again"
-                } else {
-                    "press Open draft PR again"
-                };
                 // One plain line; what the commands printed is the note's output, under Details.
-                let told = push_refused::explain(&said, again).or_else(|| has_others(&said, again));
+                let told = push_refused::explain(&said, again)
+                    .or_else(|| has_others(&said).then(|| others_words(again)));
                 match told {
                     Some(h) => format!("Not done: {h}"),
                     None if ran.is_empty() && said.is_empty() => format!("Not done: {why}"),

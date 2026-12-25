@@ -186,6 +186,33 @@ fn a_branch_deleted_online_does_not_come_back_with_what_it_had() {
 }
 
 #[test]
+fn a_branch_set_back_online_does_not_get_back_what_was_taken_away() {
+    let _one = lock(&ONE);
+    let (p, _, there) = online("push-set-back");
+    let id = p.task("b.txt", "two\n");
+    let branch = format!("task/t{id}");
+    assert!(push(&p, id).starts_with("Pushed "));
+    let first = git(&there, &["rev-parse", &branch]);
+    p.works(id, "notes.txt", TAKEN_OUT);
+    assert!(push(&p, id).starts_with("Pushed "));
+    git(
+        &there,
+        &["update-ref", &format!("refs/heads/{branch}"), &first],
+    );
+    p.works(id, "notes.txt", "only this\n");
+    let said = push(&p, id);
+    assert!(said.contains("set back to an earlier commit"), "{said}");
+    assert_eq!(git(&there, &["rev-parse", &branch]), first);
+    assert!(push(&p, id).starts_with("Pushed "), "pressed again");
+    assert_eq!(git(&there, &["log", "-1", "--format=%P", &branch]), first);
+    let sent = git(&there, &["log", "-p", &format!("main..{branch}")]);
+    assert!(
+        sent.contains("only this") && !sent.contains(TAKEN_OUT),
+        "{sent}"
+    );
+}
+
+#[test]
 fn the_message_says_the_title_and_the_item() {
     assert_eq!(
         commit_words(7, "Add a page"),
