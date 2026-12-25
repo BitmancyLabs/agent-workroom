@@ -1,6 +1,7 @@
 """The flow check's `together_work` part, in a Workroom of its own: `flow.py WORKROOM --only together_work` runs it alone.
 What the parts share is in flowlib.py."""
 import pathlib
+import re
 import sqlite3
 
 from flowlib import check, git, idle, new_repo, rested, says, step_yaml, until, workflow_yaml, Workroom
@@ -52,7 +53,7 @@ def together_work(base, others):
     check("../more/login-keys: the project" in told and "login-rule-one" in told and "--add-dir ../more/login-keys" in told and "--add-dir ../more/papers" in told,
           "its agent is told where each is and what each project says of itself", told[-900:])
     check('"Login & keys", checked with `test -f src/b.txt`' in told and '"papers"\n' in told.replace("\\n", "\n"), "it is told how each of them is checked", told[:900])
-    check("example.org" in told and "example.com" not in told, "it reaches only what every one of these projects lets its agents reach", told[:900])
+    check(set(re.findall(r"\bexample\.\w+", told)) == {"example.org"}, "it reaches only what every one of these projects lets its agents reach", told[:900])
     helped = next(x for x in says(v) if x.startswith("a helper said: "))
     check("rules" in helped and "src/" in helped, "git there shows that project's history and what changed", helped)
     entries = [e for e in h.entries("work.commit") if e["detail"].get("part_of") == t]

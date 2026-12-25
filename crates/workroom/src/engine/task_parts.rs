@@ -217,8 +217,9 @@ mod tests {
 
     fn refused<T>(said: R<T>, status: u16, with: &str) {
         let e = said.err().unwrap_or_else(|| panic!("not refused: {with}"));
-        assert_eq!(e.status, status, "{}", e.text);
-        assert!(e.text.contains(with), "{}", e.text);
+        // The text can hold an account's name, so what was looked for is named, and not the text.
+        assert_eq!(e.status, status, "the refusal with {with:?}");
+        assert!(e.text.contains(with), "no {with:?} in the refusal");
     }
 
     fn part_rows(p: &Place) -> Vec<Value> {
