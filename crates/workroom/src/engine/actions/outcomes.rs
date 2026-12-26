@@ -20,30 +20,40 @@ pub(super) fn choice_told(choice: &Value) -> Option<String> {
     })
 }
 
+/// Whether words begin as those do, so that nobody has to say whose they are.
+pub(in crate::engine) fn is_choice_told(said: &str) -> bool {
+    let how = ["ran the step ", "moved the item ", "chose "];
+    said.strip_prefix("The person ")
+        .is_some_and(|said| how.iter().any(|how| said.starts_with(how)))
+}
+
 impl Engine {
-    /// Keep what the person said with an outcome or a move (null for nothing) until an agent is told it. It replaces what
-    /// they said with an earlier one, unless a command's wait kept that from an agent: one that waits now in `task`, or one
-    /// they stopped. Those words then stay, or go before the new ones, as `earlier`. New words are newer than the message
-    /// `waited` that goes along: it is taken here, and kept with its files to be told before them, and before all that
-    /// follows until an agent is told.
+    /// Keep what the person said with an outcome or a move into the step `to` (null for nothing) until an agent is told it.
+    /// It replaces what they said with an earlier one, unless a wait kept that from an agent: a command's that waits now in
+    /// `task`, or that they stopped, or a turn's in the line, whose words are kept already (`keep_said`). Those words then
+    /// stay, or go before the new ones, as `earlier`. The message `waited` goes along, with new words or without: it is
+    /// taken here, and kept with its files to be told before them, and before all that follows until an agent is told. One
+    /// that waits for room in a step does so into that step, and where the item stays in the one it is in: not into a third.
     pub(in crate::engine) fn choice_made(
         &self,
         task: &Value,
         mut new: Value,
+        to: &str,
         waited: &mut Option<Waited>,
     ) {
         let task_id = task["id"].as_i64().unwrap_or(0);
         let mut old = self.flow_kept(task_id, "choice");
         let stays = Flow::of(task).waits_for_command() || old["with_message"] == json!(true);
-        let along = waited.as_ref().filter(|(step, _)| {
-            !new.is_null() && step.as_ref().is_none_or(|s| new["to"] == json!(s))
-        });
+        let along = waited
+            .as_ref()
+            .filter(|(step, _)| step.as_ref().is_none_or(|s| s == to) || task["step"] == to);
         if along.is_some_and(|(_, said)| self.said_before_note(task_id, said, stays)) {
             *waited = None;
             self.room_message_over(task_id);
             old = Value::Null;
         }
         let before = self.said_before_waits(task_id);
+        self.older_than_note(task_id, choice_told(&old).filter(|_| stays || before));
         if before && !new.is_null() {
             new["with_message"] = json!(true);
         }
@@ -115,6 +125,10 @@ impl Engine {
     /// What the person said with an outcome or a move goes with the turn of their next message, where that message took
     /// the place of a command that waited ([`Self::message_comes_first`]): the list that was to tell it is over.
     pub(in crate::engine) fn choice_with_message(&self, task_id: i64, extra: &mut composer::Extra) {
+        // A message older than they are is told between them and what came before it (`begin_in`), which is told there alone.
+        if let Some(ahead) = extra.ahead.as_ref().filter(|a| !a.is_empty()) {
+            extra.preface = extra.preface.replace(ahead, "").trim().to_string();
+        }
         let choice = self.flow_kept(task_id, "choice");
         let Some(told) = choice_told(&choice).filter(|_| choice["with_message"] == json!(true))
         else {
@@ -122,7 +136,8 @@ impl Engine {
         };
         // It stands there already where the turn waited in line since. What was kept from before it is told ahead of the
         // message, and it then with that.
-        if !extra.preface.contains(&told) && !self.choice_behind_said(task_id) {
+        let older = extra.ahead.is_some();
+        if !extra.preface.contains(&told) && !self.choice_behind_said(task_id, older) {
             extra.preface = [std::mem::take(&mut extra.preface), told]
                 .into_iter()
                 .filter(|s| !s.is_empty())
@@ -233,17 +248,18 @@ impl Engine {
                 } else {
                     json!({"word": word, "message": message, "from": from, "to": to, "ts": now()})
                 },
+                &to,
                 &mut waited,
             );
             self.emit(
                 task_id,
                 0,
                 "note",
-                json!({"text": if message.is_empty() {
+                json!({"text": self.moved_goes_along(&task, target, if message.is_empty() {
                         format!("Moved from {} to {} by a person ({word}).", name(step), name(target))
                     } else {
                         format!("Moved from {} to {} by a person ({word}): {message}", name(step), name(target))
-                    },
+                    }),
                     "moved": {"from": from, "to": to, "word": word, "by": "person", "message": message}}),
             );
             self.flow_state(task_id);
@@ -253,7 +269,7 @@ impl Engine {
         })();
         match moved {
             Ok(mut v) => {
-                self.flow_put_by_hand(claim, "outcome", &v["step"], waited);
+                self.flow_put_by_hand(claim, "outcome", waited.is_some());
                 v["task"] = self.row("tasks", task_id)?;
                 Ok(v)
             }

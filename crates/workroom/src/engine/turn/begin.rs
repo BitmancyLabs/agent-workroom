@@ -107,6 +107,7 @@ fn words_sent(taken: Option<&Value>, asked: &str, extra: &mut composer::Extra) -
     extra.images = stored.images;
     extra.files = stored.files;
     extra.docs = stored.docs;
+    extra.ahead = stored.ahead;
     row["text"].as_str().unwrap_or(asked).to_string()
 }
 
@@ -263,8 +264,10 @@ impl Engine {
         self.note_cut(begun.turn_id, &chosen.session, &chosen.task, &chosen.agent);
 
         // What its agent is told, and what the item and the record say of who takes it.
-        let text = words_sent(begun.taken.as_ref(), text, &mut extra);
-        let text = with_before(begun.before.as_ref(), by, &text);
+        let own = words_sent(begun.taken.as_ref(), text, &mut extra);
+        // The conversation shows a message that stands between other words as the person wrote it.
+        let own = extra.ahead.as_ref().map(|_| own);
+        let text = begun.prompt.clone();
         let mut told_before = String::new();
         if let Some((_, mut first)) = begun.before.clone() {
             told_before = std::mem::take(&mut first.preface);
@@ -293,7 +296,7 @@ impl Engine {
         let same_files =
             self.same_files_for_turn(task_id, chosen.access.keeps_nothing(), &mut extra);
         let ctx = Self::turn_ctx(asked, role, &chosen, &begun, head, extra, &live);
-        self.say_begun(&ctx);
+        self.say_begun(&ctx, own.as_deref());
 
         // It runs. What it may need for its first test run is copied meanwhile, begun before it, so that its end finds it.
         self.copy_ahead(&ctx, self.disk_floor());
@@ -601,6 +604,8 @@ impl Engine {
         let budget = self.budget_gate(&chosen.task, &chosen.agent, asked.by)?;
         let principal = acting::acting_for().unwrap_or_default();
         let person = self.person_for(asked.by, &principal, asked.task_id);
+        // In the line, or held back for a restart.
+        let waited = extra.from_line || extra.after_restart.is_some() && !extra.front;
         let row = TurnRow {
             sid: asked.sid,
             task_id: asked.task_id,
@@ -615,9 +620,11 @@ impl Engine {
             person: &person,
             request: &extra.request,
             // Not one that is none of the step's, nor a command of the agent's own (`/compact`), which would be none
-            // behind other words.
+            // behind other words. But a step may have one for its prompt: where its turn waited, what the person said for it
+            // is kept apart from it, and goes after it.
             tells_before: !chosen.ask.as_ref().is_some_and(|a| a.stays)
-                && !super::super::rest::is_agent_command(asked.text),
+                && (!super::super::rest::is_agent_command(asked.text)
+                    || waited && asked.by.starts_with("workflow:")),
         };
         // With the turn: whether its agent is paused, and its row of the meter, which says whose turn it is. So a pause that
         // comes in the same moment either keeps the turn from being written, or finds it there.
@@ -841,10 +848,10 @@ impl Engine {
     }
 
     /// Say that the turn begins: its prompt in the conversation and in the record, and the task working.
-    fn say_begun(&self, ctx: &TurnCtx) {
+    fn say_begun(&self, ctx: &TurnCtx, own: Option<&str>) {
         let attached = ctx.extra.shown();
         // Who answers it, as the person reads it: the conversation names the turn's words after it.
-        let mut said = json!({"text": ctx.prompt, "by": ctx.by, "role": ctx.role, "turn": ctx.turn_id, "attachments": attached,
+        let mut said = json!({"text": own.unwrap_or(&ctx.prompt), "by": ctx.by, "role": ctx.role, "turn": ctx.turn_id, "attachments": attached,
             "mentions": ctx.extra.mentions, "agent": self.speaker(ctx.task_id)});
         ctx.extra.show_marks(&mut said);
         self.emit(ctx.task_id, ctx.sid, "prompt", said);

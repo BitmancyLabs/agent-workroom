@@ -955,7 +955,7 @@ impl Engine {
                 } else {
                     "move"
                 };
-                self.flow_put_by_hand(claim, how, &v["step"], waited)
+                self.flow_put_by_hand(claim, how, waited.is_some())
             }
             _ => drop(claim),
         }
@@ -1106,7 +1106,8 @@ impl Engine {
         };
         // Kept with the item until an agent is started on it, as a chosen outcome's message is: that agent is told
         // where the person put the item and why, whichever step starts it. A move with no note replaces an older
-        // one, as a chosen outcome with no message does: it would be about a place the item has left.
+        // one, as a chosen outcome with no message does: it would be about a place the item has left. Not one that was
+        // for a turn that waited: that is kept with what the person said before (`actions/command_wait.rs`).
         let how = if again {
             format!("ran the step {:?} again", name(&to))
         } else {
@@ -1119,6 +1120,7 @@ impl Engine {
             } else {
                 json!({"moved": how, "message": message, "from": from, "to": to, "ts": now()})
             },
+            &to,
             waited,
         );
         let said = if again {
@@ -1130,7 +1132,7 @@ impl Engine {
             task_id,
             0,
             "note",
-            json!({"text": if message.is_empty() { format!("{said}.") } else { format!("{said}: {message}") },
+            json!({"text": self.moved_goes_along(&task, step, if message.is_empty() { format!("{said}.") } else { format!("{said}: {message}") }),
                 "moved": {"from": from, "to": to, "again": again, "message": message}}),
         );
         self.emit(
@@ -1275,8 +1277,9 @@ impl Engine {
             return Ok(None);
         };
         // A choice kept on the way into the final step ("The person chose approve: ...") was about the round that
-        // ended there: the next agent is not told it as if it were about the new work.
+        // ended there: the next agent is not told it as if it were about the new work. Nor what was kept from before it.
         self.flow_keep(task_id, "choice", &json!({}));
+        let _ = self.db(|c| actions::take_said_before(c, task_id));
         let name = |s: &Value| {
             s["name"]
                 .as_str()

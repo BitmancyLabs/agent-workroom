@@ -61,9 +61,10 @@ mod closing;
 mod combined;
 mod command;
 mod command_wait;
-pub(super) use command_wait::take_said_before;
+pub(super) use command_wait::{keep_said, take_said_before};
 mod limits;
 mod outcomes;
+pub(super) use outcomes::is_choice_told;
 mod project_check;
 mod quick_step;
 mod room;
@@ -697,35 +698,21 @@ impl Engine {
         }
     }
 
+    /// The person put an item into a step by hand. A message that waited with it is kept for the next agent by now
+    /// ([`Engine::choice_made`]), unless `left`: it waited for room in another step.
+    pub(super) fn flow_put_by_hand(&self, claim: Claim, by: &str, left: bool) {
+        // A command that waited here does not run any more.
+        self.command_wait_over(claim.task_id, None);
+        if left {
+            self.room_message_over(claim.task_id);
+        }
+        self.flow_arrived(claim, Cause::person(by));
+    }
+
     /// A task was put into a step: run the step's `enter` list. A step that has none starts no thread and holds
     /// the task no longer, but its `children_done` list runs when the items the task made have all ended already;
     /// a final step runs nothing, and the item that made the task is told it ended.
     pub(super) fn flow_arrived(&self, claim: Claim, cause: Cause) {
-        self.flow_arrived_with(claim, cause, None);
-    }
-
-    /// The person put an item into the step `to` by hand. `waited` is the message that waited with it for room
-    /// ([`Engine::message_that_waits`]), read before: it goes along where that is the step it waited for. Or it is the one a
-    /// command that waited had still to follow, which goes along to any step, as with the
-    /// command's own outcome. None where the person's note came after it ([`Engine::choice_made`]).
-    pub(super) fn flow_put_by_hand(
-        &self,
-        claim: Claim,
-        by: &str,
-        to: &Value,
-        waited: Option<Waited>,
-    ) {
-        // A command that waited here does not run any more.
-        self.command_wait_over(claim.task_id, None);
-        if waited.is_some() {
-            self.room_message_over(claim.task_id);
-        }
-        let comment =
-            waited.and_then(|(step, said)| step.is_none_or(|s| *to == json!(s)).then_some(said));
-        self.flow_arrived_with(claim, Cause::person(by), comment);
-    }
-
-    fn flow_arrived_with(&self, claim: Claim, cause: Cause, comment: Option<Comment>) {
         let task_id = claim.task_id;
         // As after a move the workflow makes itself (`flow_enter`): the task is in its step and nothing of the
         // step's `enter` list has run. A test holds the run here to read the task in this moment.
@@ -745,9 +732,7 @@ impl Engine {
             .as_array()
             .is_some_and(|a| !a.is_empty())
         {
-            let mut chain = Chain::new(cause);
-            chain.comment = comment;
-            self.flow_go_with(claim, "enter", chain);
+            self.flow_go(claim, "enter", cause);
         } else {
             drop(claim);
             self.children_soon(task_id);

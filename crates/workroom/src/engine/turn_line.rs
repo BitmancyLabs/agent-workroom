@@ -767,7 +767,13 @@ impl Engine {
         } else {
             "wake"
         };
-        let stored = w.extra.stored_whole().to_string();
+        // What the person said is kept with the item, not with a step's turn that may never begin.
+        let apart = w.extra.apart.as_deref();
+        let own = apart.map_or((w.prompt, w.preface), |a| (a.prompt.as_str(), ""));
+        let stored = apart
+            .map_or(w.extra, |a| &a.extra)
+            .stored_whole()
+            .to_string();
         let queued = match w.extra.queued {
             Some(q) => q,
             None if message => {
@@ -791,7 +797,7 @@ impl Engine {
                     !first_stays && !(paused && began) && !turn_behind::is_left(&e.row, &step)
                 });
             let prompt = joined.map_or_else(
-                || w.prompt.to_string(),
+                || own.0.to_string(),
                 |e| format!("{}{THEN}{}", w.prompt, e.text("prompt")),
             );
             // With what is asked first, which stays where the turn's step is left by hand (`turn_stays_behind`).
@@ -835,7 +841,7 @@ impl Engine {
                     params![
                         w.task_id, w.sid, w.extra.front, now(), how, w.account, w.access.keeps_nothing(), queued,
                         if how == "turn" { prompt.as_str() } else { "" },
-                        old("preface", w.preface), old("request", &w.extra.request), old("by", w.by),
+                        old("preface", own.1),old("request", &w.extra.request), old("by", w.by),
                         old("principal", &principal), extra, again, cut.chain, cut.hop,
                         old(people::FIELD, &person), w.access.tries()
                     ],
@@ -858,6 +864,9 @@ impl Engine {
                         turn_behind::move_behind_in(&tx, w.task_id)?;
                     }
                     write(&tx)?;
+                }
+                if let Some(apart) = apart {
+                    actions::keep_said(&tx, w.task_id, apart.said.clone())?;
                 }
                 tx.commit().map_err(|e| format!("database: {e}"))
             })?;
@@ -1246,7 +1255,7 @@ impl Engine {
         );
         // Another turn of the step waits behind it: the step goes on with that one.
         if self.flow_starts(task_id) && !self.step_waits_behind(task_id) {
-            self.flow_stuck(task_id, &text);
+            self.flow_stuck(task_id, &self.with_goes_along(task_id, text));
         } else if self
             .row("tasks", task_id)
             .is_ok_and(|t| t["state"] == TaskState::New)
@@ -1340,15 +1349,12 @@ impl Engine {
         }
         self.happened("person", "turn.line.out", &subject(task_id), json!({}));
         let kept = !self.queued(task_id)?.is_empty();
-        self.tell(
-            task_id,
-            0,
-            if kept {
-                "You took it out of the line: it does not start by itself. Your message is kept and not sent."
-            } else {
-                "You took it out of the line: it does not start by itself."
-            },
-        );
+        let said = if kept {
+            "You took it out of the line: it does not start by itself. Your message is kept and not sent."
+        } else {
+            "You took it out of the line: it does not start by itself."
+        };
+        self.tell(task_id, 0, &self.with_goes_along(task_id, said.to_string()));
         if self.flow_starts(task_id) {
             self.flow_stuck(task_id, "you took its agent's turn out of the line");
         }

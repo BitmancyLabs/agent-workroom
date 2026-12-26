@@ -80,6 +80,7 @@ impl Engine {
         }
         let text =
             format!("The {said}, so the agent's turn, which waited in line, is not started.");
+        let text = self.with_goes_along(task_id, text);
         self.emit(
             task_id,
             0,

@@ -21,8 +21,9 @@ const KEPT: &str = "command_wait";
 const TRIES: Duration = Duration::from_secs(2);
 const LATER: Duration = Duration::from_millis(500);
 const CUTS: &str = "cuts";
-/// The kind under which a message is kept whose command's wait the person stopped, until an agent is told it. It is of the
-/// item's present round: it goes when the item is closed (`task_state`).
+/// The kind under which is kept what the person said and no agent was told: with a command whose wait they stopped, for a
+/// turn that waits (`Engine::line_up`, `Engine::hold_turn`), and a message that a move or an outcome takes along. It is of
+/// the item's present round: it goes when the item is closed (`task_state`).
 const SAID: &str = "said_before";
 
 /// A message of the person's as it is kept, and as it was: `None` where there is none.
@@ -79,8 +80,12 @@ fn said_waits(c: &Connection, task_id: i64) -> Result<bool, String> {
 
 /// Keep what the person said for the agent that starts next, in the order they said it: what was kept before, then the
 /// words of an outcome or a move, which no longer stand as `choice`, then the message `said`. What is kept is so always
-/// older than the choice, and the choice older than a message still under way.
-fn keep_said(c: &Connection, task_id: i64, said: Option<Comment>) -> Result<(), String> {
+/// older than the choice, and the choice older than a message still under way, but for one with `Extra::ahead`.
+pub(in crate::engine) fn keep_said(
+    c: &Connection,
+    task_id: i64,
+    said: Option<Comment>,
+) -> Result<(), String> {
     let row = db::one(
         c,
         "DELETE FROM workflow_kept WHERE task_id = ?1 AND kind = 'choice' RETURNING data",
@@ -90,6 +95,9 @@ fn keep_said(c: &Connection, task_id: i64, said: Option<Comment>) -> Result<(), 
         .and_then(|k| serde_json::from_str(k["data"].as_str()?).ok())
         .and_then(|choice| outcomes::choice_told(&choice));
     let since = match (chose, said) {
+        (Some(chose), Some((text, extra))) if extra.ahead.is_some() => {
+            Some((format!("{text}\n\n{chose}"), extra))
+        }
         (Some(chose), Some((text, extra))) => {
             Some((format!("{chose}\n\nThe person wrote:\n\n{text}"), extra))
         }
@@ -596,6 +604,43 @@ impl Engine {
         self.db(|c| said_waits(c, task_id)).unwrap_or(false)
     }
 
+    /// The words that say of a turn which left the line without beginning that a person's words are still there ([`GOES_ALONG`]);
+    /// `said` as it is where none are kept.
+    pub(in crate::engine) fn with_goes_along(&self, task_id: i64, said: String) -> String {
+        if !self.said_before_waits(task_id) {
+            return said;
+        }
+        match said.ends_with(['.', '!', '?']) {
+            true => format!("{said} {GOES_ALONG}."),
+            false => format!("{said}. {GOES_ALONG}."),
+        }
+    }
+
+    /// The same for a move by hand of the item `was` into the step `to`: only where that takes a turn of its agent out of
+    /// the line, and starts none.
+    pub fn moved_goes_along(&self, was: &Value, to: &Value, said: String) -> String {
+        let waited = Flow::of(was).0["running"]["action"] == "start_agent";
+        if !waited || starts_on_enter(to) || to["final"] == json!(true) {
+            return said;
+        }
+        self.with_goes_along(was["id"].as_i64().unwrap_or(0), said)
+    }
+
+    /// A move or an outcome comes: each message that waits now keeps what the person said before that and no agent was told,
+    /// `old` last (`Extra::ahead`). One that has it already is older still.
+    pub(super) fn older_than_note(&self, task_id: i64, old: Option<String>) {
+        let old = old.map_or(String::new(), |old| format!("\n\n{old}"));
+        let _ = self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE queued SET extra = json_set(extra, '$.ahead', ltrim(COALESCE((SELECT json_extract(data, '$.text') \
+                   FROM workflow_kept WHERE task_id = ?1 AND kind = ?2), '') || ?3, char(10))) \
+                 WHERE task_id = ?1 AND json_extract(extra, '$.ahead') IS NULL",
+                params![task_id, SAID, old],
+            )
+        });
+    }
+
     /// The person's note comes with a move or an outcome after the message `said`, which is kept with what came before it.
     /// `choice`: the words of the outcome or move before are kept too, and not replaced by the note. False where that could
     /// not be written.
@@ -612,11 +657,11 @@ impl Engine {
     }
 
     /// Where something is kept from before the words of an outcome or a move, those go behind it, to be told as one. Says
-    /// whether they did.
-    pub(super) fn choice_behind_said(&self, task_id: i64) -> bool {
+    /// whether they did. `older`: also where nothing is, for a message that is older than those words.
+    pub(super) fn choice_behind_said(&self, task_id: i64, older: bool) -> bool {
         self.db(|c| {
             let tx = db::write_tx(c)?;
-            let there = said_waits(&tx, task_id)?;
+            let there = older || said_waits(&tx, task_id)?;
             if there {
                 keep_said(&tx, task_id, None)?;
             }
