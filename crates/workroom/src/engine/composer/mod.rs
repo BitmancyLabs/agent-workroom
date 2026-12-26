@@ -99,6 +99,22 @@ pub(super) struct Extra {
     pub ask: super::writer::Ask,
     /// That agent was asked already, and its account turned out not to be signed in: the next one takes it.
     pub not_writer: bool,
+    /// The turn's words and attachments without the person's: what is kept of a turn that waits. Said of one start alone.
+    pub apart: Option<Box<Apart>>,
+    /// Of a message that waited while the person said more: what they had said before it and no agent was told. What was
+    /// said since stands behind the message.
+    pub ahead: Option<String>,
+}
+
+/// What a step's agent is told, and what the person said that no agent was told yet, each for itself. A turn that waits
+/// is kept without the person's words, which are kept with the item (`actions/command_wait.rs`): they are told once a
+/// turn has begun, so they are not lost with one that never does.
+#[derive(Clone, Default, Debug)]
+pub(super) struct Apart {
+    pub prompt: String,
+    pub extra: Extra,
+    /// The message. The words of an outcome or a move are with the item already.
+    pub said: Option<super::actions::Comment>,
 }
 
 /// A file attached to a message that is neither text nor a picture a model reads: its bytes go into the agent's work

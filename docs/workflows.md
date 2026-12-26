@@ -397,9 +397,10 @@ not moved, merged or discarded by hand (the answer is 409); stopping the item st
   stop it is kept with the item, and goes once to the agent that starts next, however it starts; closing the item drops it.
   Messages, the words of an outcome and the note of a move or of running a step again reach that agent once, in the order
   you said them, the newest last. A move or another outcome takes the words of the one before it along, and
-  `workflow.choice` has them as `earlier`, beside the newest in `message`. A message that waited, for the command or for
-  room in a step, and what you said before it are kept with the item, files too, when you give a note after it: also where
-  the move leads to a step that starts no agent. After a
+  `workflow.choice` has them as `earlier`, beside the newest in `message`. A message that waited for the command and what
+  you said before it go along with a move or an outcome, files too, with a note or without one: also where the move leads
+  to a step that starts no agent. So does a message that waits for room in a step, when you move the item into that step
+  or run the step it stands in again; a move to a third step drops it. After a
   new commit on the item's branch the command does not start either: the item then waits for you, and a notification says so.
 - `run_again_after_restart: true` in a `run_command` says that the command is safe to run again from the start when
   Workroom restarts in the middle of it (in the step's panel: "Safe to run again if Workroom restarts in the middle").
@@ -1290,7 +1291,18 @@ A move can carry a note for the agent: `{"step": "ID", "message": "Keep it under
 characters). It is in the record with the move, said in the item's conversation, and kept with the item until an
 agent is started on it by its workflow: that agent is told `The person moved the item from "A" to "B": ...` (or
 `ran the step "B" again: ...`), once, as the person's words, as a chosen outcome's message is. A later move or
-outcome with no note replaces it.
+outcome with no note replaces it, unless a turn waited with it.
+
+What you said counts as told once a turn that holds it has begun, not when that turn gets its place in the line. A turn
+can wait for a paused agent, for room, for a limit, for its model server or for a restart; when it is then replaced by
+another, taken out of the line, stopped, left behind by a move or an outcome, or cannot start, the words it waited with
+(notes, an outcome's words, the message that set the step off, with its files) stay with the item. They go once, in the
+order you said them, to the agent of the next turn of the item, and the conversation says so where the turn left the line
+and none took its place. What Workroom asks for itself, such as combining two versions, is not told them while the step's
+turn waits, unless it was joined to that turn: then they stand ahead of the step's part. A message of yours that waits in
+the line stays a turn of its own, after the step's. Where no agent of a step starts first, that turn is told your other
+words with it: those you said before the message ahead of it, those you said since behind it. The conversation shows the
+message as you wrote it. Closing the item drops them.
 
 A move to the step the task is in changes nothing, unless it says `"again": true`: then the step is entered again,
 as if the task had just come into it. It is the way to run a step once more whose agent could not start (its model

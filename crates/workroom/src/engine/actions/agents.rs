@@ -609,20 +609,28 @@ impl Engine {
         // The person's reason for the outcome they chose by hand, when they gave one and no agent was told yet.
         let choice = self.flow_kept(task_id, "choice");
         let chose = outcomes::choice_told(&choice);
+        let own = parts.len();
         if let Some(chose) = &chose {
             parts.push(chose.clone());
         }
         let mut extra = composer::Extra::default();
+        let mut apart = composer::Apart::default();
         if let Some((comment, with)) = chain.comment.take() {
-            parts.push(format!("The person wrote:\n\n{comment}"));
-            extra = with;
+            // It waited, and the words of the choice came after it.
+            let at = with.ahead.as_ref().map_or(parts.len(), |_| own);
+            parts.insert(at, format!("The person wrote:\n\n{comment}"));
+            extra = with.clone();
+            apart.said = Some((comment, with));
         }
+        let persons = own..parts.len();
         // The item's text goes with what the person attached to it when it was made.
         if told_item {
-            extra.add(self.task_attached(task_id));
+            apart.extra = self.task_attached(task_id);
+            extra.add(apart.extra.clone());
         }
+        let go_on = || format!("Go on with the item: {}", text("title"));
         if parts.is_empty() {
-            parts.push(format!("Go on with the item: {}", text("title")));
+            parts.push(go_on());
         }
         let words = beside::agents_words(&at.step);
         let asks = at.step["on"]["turn_end"]
@@ -635,6 +643,18 @@ impl Engine {
             ));
         }
         let told = parts.join("\n\n");
+        // Where the turn has to wait, it is kept without what the person said, which stays with the item until it begins.
+        let mut told_sha = ledger::hex::sha256_hex(&told);
+        let mut waits_sha = told_sha.clone();
+        if !persons.is_empty() {
+            parts.drain(persons);
+            if own == 0 {
+                parts.insert(0, go_on());
+            }
+            apart.prompt = parts.join("\n\n");
+            waits_sha = ledger::hex::sha256_hex(&apart.prompt);
+            extra.apart = Some(Box::new(apart));
+        }
         // The commit the turn starts on: its outcome will be about the work from here.
         let head = self.head_now(task_id);
         // Written before the turn starts: a Workroom that starts and finds it knows a turn of the workflow's was
@@ -651,8 +671,10 @@ impl Engine {
         crate::test_hooks::wait(test_hook!("WORKROOM_TEST_STEP_STARTS_HOLD"));
         match self.begin_turn_with(sid, &told, &at.actor, extra) {
             Ok(turn) => {
-                if chose.is_some() {
-                    // Told once: the next agent is not told it again.
+                if matches!(turn, turn_line::IN_LINE | restart::HELD) {
+                    told_sha = waits_sha;
+                } else if chose.is_some() {
+                    // Told once, now that the turn has begun: the next agent is not told it again.
                     self.flow_keep(task_id, "choice", &json!({}));
                     shown.push(json!({"what": "choice", "word": choice["word"],
                         "chars": choice["message"].as_str().unwrap_or("").chars().count()}));
@@ -673,7 +695,7 @@ impl Engine {
                     ),
                     json!({"turn": turn, "session": sid, "agent": get("named_agent"), "runs": self.agent_id(task_id),
                         "new_conversation": session["agent_session"].as_str().unwrap_or("").is_empty(),
-                        "prompt": prompt, "told_sha256": ledger::hex::sha256_hex(&told), "head": head, "shown": shown,
+                        "prompt": prompt, "told_sha256": told_sha, "head": head, "shown": shown,
                         "access": access.word()}),
                 );
                 // Workroom is about to restart, which would cut it: it runs once the agent has said its word.

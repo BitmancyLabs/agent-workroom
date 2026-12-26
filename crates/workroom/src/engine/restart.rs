@@ -634,18 +634,26 @@ impl Engine {
             .or(extra.after_restart.clone())
             .unwrap_or_default();
         let at = now();
-        let kept = self.with_the_steps_behind(task_id, extra.stored_whole().to_string());
+        // As in the line, what the person said is kept with the item until the turn begins.
+        let apart = extra.apart.as_deref();
+        let (text, with) = apart.map_or((text, extra), |a| (a.prompt.as_str(), &a.extra));
+        let kept = self.with_the_steps_behind(task_id, with.stored_whole().to_string());
         let principal = acting::acting_for().unwrap_or_default();
         let person = self.person_for(by, &principal, task_id);
         self.db(|c| {
+            let tx = db::write_tx(c)?;
+            if let Some(apart) = apart {
+                actions::keep_said(&tx, task_id, apart.said.clone())?;
+            }
             db::exec(
-                c,
+                &tx,
                 "INSERT OR REPLACE INTO resume_after_limit (session_id, task_id, at, since, prompt, request, by, principal, chain, hop, tries, cut_turn, why, held, extra, person_id) \
                  VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, \
                  (SELECT COALESCE(MAX(id), 0) FROM turns), 'restart', 1, ?10, ?11)",
                 params![sid, task_id, at, text, extra.request, by, principal,
                     cut.chain, cut.hop, kept, person],
-            )
+            )?;
+            tx.commit().map_err(|e| format!("database: {e}"))
         })?;
         // A task never started stays so until its turn is there: a discard, or Start pressed again, is as before.
         let state = if task["state"] == TaskState::New {

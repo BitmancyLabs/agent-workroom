@@ -120,18 +120,38 @@ pub(super) struct TurnRow<'a> {
     /// What was asked first, when the turn starts a cut one again with words around it; empty when the prompt is the
     /// request.
     pub request: &'a str,
-    /// The turn is a step's or the person's own, which tells its agent what a stopped wait of a command left to tell
-    /// (`actions/command_wait.rs`).
+    /// The turn is a step's or the person's own, which tells its agent what the person said and no agent was told
+    /// (`actions/command_wait.rs`), unless a start of the step waits behind it still.
     pub tells_before: bool,
 }
 
-/// The words of a turn with what the person said before them, that no agent was told.
-fn with_before(before: Option<&actions::Comment>, by: &str, prompt: &str) -> String {
-    match before {
-        None => prompt.to_string(),
-        Some((said, _)) if by == "person" => format!("{said}\n\n{prompt}"),
-        Some((said, _)) => format!("The person wrote:\n\n{said}\n\n{prompt}"),
+/// The words of a turn with what the person said before them, that no agent was told. `joined`: Workroom asks for something
+/// first, and the step's part, which those words are for, comes after that.
+fn with_before(before: Option<&actions::Comment>, by: &str, prompt: &str, joined: bool) -> String {
+    let Some((said, _)) = before else {
+        return prompt.to_string();
+    };
+    // The words of a move or an outcome say themselves whose they are.
+    let said = if by == "person" || actions::is_choice_told(said) {
+        said.clone()
+    } else {
+        format!("The person wrote:\n\n{said}")
+    };
+    if rest::is_agent_command(prompt) {
+        return format!("{prompt}\n\n{said}");
     }
+    match prompt.split_once(turn_line::THEN).filter(|_| joined) {
+        Some((ask, step)) => format!("{ask}{}{said}\n\n{step}", turn_line::THEN),
+        None => format!("{said}\n\n{prompt}"),
+    }
+}
+
+/// The same for a message that waited while the person said more: `ahead` of it is what they had said by then.
+fn said_around(said: &str, ahead: &str, message: &str) -> String {
+    let split = said.strip_prefix(ahead).map(|since| (ahead, since));
+    let (ahead, since) = split.unwrap_or(("", said));
+    let whole = format!("{ahead}\n\n{message}\n\n{}", since.trim_start());
+    whole.trim().to_string()
 }
 
 /// A turn that was written: its id, its number in its session, the turns allowed past a budget that it used, and
@@ -144,6 +164,8 @@ pub(super) struct Begun {
     pub taken: Option<Value>,
     /// What the person said before, which goes ahead of the turn's words and is kept for no other turn.
     pub before: Option<actions::Comment>,
+    /// The turn's words with that.
+    pub prompt: String,
     /// The item waited for the person (its workflow asked them, or stopped), and the person's turn ended that.
     pub answered: bool,
 }
@@ -184,11 +206,17 @@ fn begin_in(
         .as_ref()
         .and_then(|t| t["text"].as_str())
         .unwrap_or(row.prompt);
-    let before = match row.tells_before {
+    // They are for the step's start, where one waits still, and go with the turn that carries it.
+    let before = match row.tells_before && !turn_behind::start_waits_in(tx, row.task_id)? {
         true => actions::take_said_before(tx, row.task_id)?,
         false => None,
     };
-    let prompt = &with_before(before.as_ref(), row.by, prompt);
+    let joined = turn_behind::is_joined_in(tx, row.task_id)?;
+    let ahead = taken.as_ref().map(|t| composer::Extra::stored_in(t).ahead);
+    let prompt = &match (&before, ahead) {
+        (Some((said, _)), Some(Some(ahead))) => said_around(said, &ahead, prompt),
+        _ => with_before(before.as_ref(), row.by, prompt, joined),
+    };
     let allowed = take_allowed(tx)?;
     let turn_id = db::insert(
         tx,
@@ -203,6 +231,7 @@ fn begin_in(
         params![row.sid],
     )?;
     // It waits in line no more, and the messages kept when it was taken out of the line go after this turn.
+    // What the person said is told: what they say from here on is newer than those (`Extra::ahead`).
     db::exec(
         tx,
         "DELETE FROM turn_line WHERE task_id = ?1",
@@ -210,8 +239,9 @@ fn begin_in(
     )?;
     db::exec(
         tx,
-        "UPDATE queued SET held = 0 WHERE task_id = ?1 AND held = 1",
-        params![row.task_id],
+        "UPDATE queued SET held = 0, extra = CASE WHEN ?2 AND extra LIKE '%\"ahead\":\"%' \
+         THEN json_set(extra, '$.ahead', '') ELSE extra END WHERE task_id = ?1",
+        params![row.task_id, before.is_some()],
     )?;
     super::task_state(tx, row.task_id, TaskState::Working, "")?;
     let answered = row.by_person && answer_wait(tx, row.task_id)?;
@@ -227,6 +257,7 @@ fn begin_in(
         person: row.person.to_string(),
         taken,
         before,
+        prompt: prompt.clone(),
         answered,
     }))
 }
@@ -544,10 +575,10 @@ fn model_flag<'a>(server: Option<&agent::server::ModelServer>, model: &'a str) -
 #[cfg(test)]
 mod tests {
     use super::Watching;
-    use super::{begin_in_db, TurnRow};
+    use super::{begin_in_db, with_before, TurnRow};
     use super::{model_flag, said_of};
     use super::{tokens_note_of, TOKENS_NOT_KEPT};
-    use crate::engine::Access;
+    use crate::engine::{composer, turn_line, Access};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
     use std::time::Duration;
@@ -813,6 +844,75 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(next.before.is_none(), "told once");
+    }
+
+    /// They go with the turn that carries the step's start: one that begins before it leaves them.
+    #[test]
+    fn what_was_said_before_waits_for_the_steps_start_behind() {
+        let c = one_task_waiting();
+        c.execute_batch(
+            r#"INSERT INTO workflow_kept (task_id, kind, data, ts) VALUES (1, 'said_before', '{"text": "make it blue"}', 1);
+               INSERT INTO turn_behind (task_id, stopped, step, turn) VALUES (1, 0, 'go/1', '{"how": "turn", "stopped": 0, "again": "", "extra": "{}"}');"#,
+        )
+        .unwrap();
+        let begin = || {
+            begin_in_db(&c, &waiting_row(None), |_| Ok(Vec::new()))
+                .unwrap()
+                .unwrap()
+                .before
+        };
+        assert!(begin().is_none(), "the step's start waits still");
+        c.execute_batch("UPDATE turn_behind SET turn = json_set(turn, '$.again', 'pause')")
+            .unwrap();
+        assert!(begin().is_some(), "a turn that was cut is no start");
+    }
+
+    #[test]
+    fn what_was_said_before_stands_where_the_agent_reads_it_as_the_persons() {
+        let told = |said: &str, prompt: &str, joined: bool| {
+            let said = (said.to_string(), composer::Extra::default());
+            with_before(Some(&said), "workflow:o/w", prompt, joined)
+        };
+        let then = turn_line::THEN;
+        assert_eq!(told("blue", "go", false), "The person wrote:\n\nblue\n\ngo");
+        assert_eq!(
+            told("The person chose ok: blue", "go", false),
+            "The person chose ok: blue\n\ngo"
+        );
+        assert_eq!(
+            told("blue", &format!("Combine.{then}go"), true),
+            format!("Combine.{then}The person wrote:\n\nblue\n\ngo")
+        );
+        // A command of the agent's own stays first, or it would be none.
+        assert_eq!(
+            told("blue", "/review now", false),
+            "/review now\n\nThe person wrote:\n\nblue"
+        );
+    }
+
+    /// A message that waited while the person said more stands between what they said before it and since. Once that is
+    /// told, the same words said again are newer than a message that waits still.
+    #[test]
+    fn a_message_that_waited_is_told_where_it_was_said() {
+        let c = one_task_waiting();
+        c.execute_batch(
+            r#"UPDATE queued SET text = 'two', extra = '{"ahead": "one"}' WHERE id = 7;
+               INSERT INTO queued (id, task_id, text, extra, created_ts, pos) VALUES (8, 1, 'four', '{"ahead":"one\n\nthree"}', 1, 2);"#,
+        )
+        .unwrap();
+        for (id, told) in [
+            (7, "one\n\ntwo\n\nthree\n\nfive"),
+            (8, "four\n\none\n\nthree\n\nfive"),
+        ] {
+            c.execute_batch(
+                r#"INSERT INTO workflow_kept (task_id, kind, data, ts) VALUES (1, 'said_before', '{"text": "one\n\nthree\n\nfive"}', 1);"#,
+            )
+            .unwrap();
+            let begun = begin_in_db(&c, &waiting_row(Some(id)), |_| Ok(Vec::new()))
+                .unwrap()
+                .unwrap();
+            assert_eq!(begun.prompt, told);
+        }
     }
 
     /// Each closed state ends the round it was of.

@@ -47,6 +47,29 @@ fn is_steps_start(row: &Value) -> bool {
     row["how"] == "turn" && !goes_on(row) && !is_ask(row)
 }
 
+/// Whether a start of the step that never began waits behind the task's first turn. One in front is the turn that begins,
+/// or goes with its place.
+pub(super) fn start_waits_in(c: &Connection, task_id: i64) -> Result<bool, String> {
+    let rows = db::rows(
+        c,
+        "SELECT turn FROM turn_behind WHERE task_id = ?1",
+        params![task_id],
+    )?;
+    Ok(rows.iter().any(|r| {
+        serde_json::from_str(r["turn"].as_str().unwrap_or("")).is_ok_and(|t| is_steps_start(&t))
+    }))
+}
+
+/// Whether the task's turn in the line is one that something Workroom asks for was joined to (`Engine::line_up`).
+pub(super) fn is_joined_in(c: &Connection, task_id: i64) -> Result<bool, String> {
+    let row = db::one(
+        c,
+        "SELECT 1 FROM turn_line WHERE task_id = ?1 AND how = 'turn' AND json_valid(extra) AND json_extract(extra, '$.first.ask') IS NOT NULL",
+        params![task_id],
+    )?;
+    Ok(row.is_some())
+}
+
 /// Take the turns out that wait behind the task's first and that `which` says. Says how many.
 fn drop_in(c: &Connection, task_id: i64, which: impl Fn(&Value) -> bool) -> Result<usize, String> {
     let rows = db::rows(

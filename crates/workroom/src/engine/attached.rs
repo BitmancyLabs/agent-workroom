@@ -24,6 +24,7 @@ impl Extra {
         let mut v = self.stored();
         v["preface"] = json!(self.preface);
         v["by_lead"] = json!(self.by_lead);
+        v["ahead"] = json!(self.ahead);
         if self.server_cuts > 0 {
             v["server_cuts"] = json!(self.server_cuts);
         }
@@ -149,6 +150,8 @@ impl Extra {
             by_lead: v["by_lead"] == json!(true),
             ask: super::writer::Ask::of(v["ask"].as_str().unwrap_or("")),
             not_writer: v["not_writer"] == json!(true),
+            apart: None,
+            ahead: v["ahead"].as_str().map(str::to_string),
         }
     }
 
