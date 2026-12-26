@@ -350,9 +350,10 @@ impl Engine {
             let Ok(other) = self.row("projects", part["project_id"].as_i64().unwrap_or(0)) else {
                 continue;
             };
-            self.tidy_merged(&part, Path::new(other.folder()), other.base_branch());
+            let tidied = self.tidy_merged(&part, Path::new(other.folder()), other.base_branch());
             self.drop_task_copies(id);
             let _ = self.db(|c| task_state(c, id, TaskState::Merged, "nothing was changed there"));
+            self.disk_room_soon(&tidied);
         }
     }
 

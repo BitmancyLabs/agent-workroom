@@ -75,6 +75,8 @@ struct Seen {
     /// When the daily look was, and when the next one for want of room may be; 0 before the first.
     daily: i64,
     next: i64,
+    /// A finished task's copy was passed over, as something of the task still went on: the next look is the daily one again.
+    passed: bool,
     /// Which tasks held the most when there was still too little room, and when that was found.
     holders: Option<(i64, Vec<Holder>)>,
     /// When a new task of an organization was last told.
@@ -302,7 +304,8 @@ impl Engine {
         let short = self.short_of_room().is_some();
         let daily = {
             let mut seen = lock(&self.disk_room.seen);
-            let daily = seen.daily == 0 || now - seen.daily >= DAY;
+            let daily =
+                seen.daily == 0 || now - seen.daily >= DAY || seen.passed && now >= seen.next;
             if !(daily || short && now >= seen.next)
                 || self.disk_room.looking.swap(true, Ordering::SeqCst)
             {
@@ -311,6 +314,7 @@ impl Engine {
             seen.next = now + minutes_waited(AGAIN_SECS) as i64;
             if daily {
                 seen.daily = now;
+                seen.passed = false;
             }
             daily
         };
@@ -321,9 +325,12 @@ impl Engine {
             .spawn(move || mark.0.make_room(daily));
     }
 
-    /// The next look goes through what ended tasks left, without waiting for its day: a merge left a copy behind.
-    pub(super) fn disk_room_soon(&self) {
-        lock(&self.disk_room.seen).daily = 0;
+    /// A finished task's copy stays for a file in it (`tidied`): the next look moves the build files beside it out, without
+    /// waiting for its day. Asked once the task is marked as finished, as a look takes nothing from one that is not.
+    pub(super) fn disk_room_soon(&self, tidied: &tidy::Tidied) {
+        if tidied.kept.is_some() {
+            lock(&self.disk_room.seen).daily = 0;
+        }
     }
 
     /// One look. What ended tasks and cut-off runs left goes first, then what has been kept too long, then, while there is
@@ -608,7 +615,11 @@ impl Engine {
             let finished = self
                 .row("tasks", task_id)
                 .is_ok_and(|t| t["state"] == TaskState::Merged || t["state"] == TaskState::Done);
-            if !finished || !self.nothing_goes_on(task_id) || worktree::merge_head(wt).is_some() {
+            if !finished || worktree::merge_head(wt).is_some() {
+                continue;
+            }
+            if !self.nothing_goes_on(task_id) {
+                lock(&self.disk_room.seen).passed = true;
                 continue;
             }
             // What the person put back stays.

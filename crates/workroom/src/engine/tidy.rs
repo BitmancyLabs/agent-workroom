@@ -228,10 +228,6 @@ impl Engine {
                 Err(e) => t.kept = Some(format!("what is in it could not be read: {e}")),
             }
         }
-        if t.kept.is_some() {
-            // The build files beside what keeps it go all the same, once this lock is let go (`disk_room.rs`).
-            self.disk_room_soon();
-        }
         if t.kept.is_none() && !branch.is_empty() {
             // A task merged before its last commit was kept (`head_sha`) shows its change from the branch: the commit
             // is kept now, so the change is still shown once the branch is gone.
@@ -336,6 +332,7 @@ impl Engine {
             self.drop_task_lives(task_id);
             self.drop_task_copies(task_id);
             let t = self.tidy_merged(&task, &repo, base);
+            self.disk_room_soon(&t);
             if t.worktree_removed || t.branch_removed {
                 done.push(json!({"task": task_id, "worktree_removed": t.worktree_removed, "branch_removed": t.branch_removed}));
                 let text = t.words(branch, base);

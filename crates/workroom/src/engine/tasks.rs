@@ -881,6 +881,7 @@ impl Engine {
             );
             self.set_task(task_id, TaskState::Merged, "merged");
         }
+        self.disk_room_soon(&tidied);
         // Done a second time, after a stop, each finds nothing left to do.
         self.quiet_parts_end(task_id);
         self.own_words_went_in(task_id, sha);

@@ -119,6 +119,7 @@ impl Engine {
         );
         self.quiet_parts_end(task_id);
         self.set_task(task_id, TaskState::Done, "done");
+        self.disk_room_soon(&tidied);
         Ok(json!({"ok": true}))
     }
 
