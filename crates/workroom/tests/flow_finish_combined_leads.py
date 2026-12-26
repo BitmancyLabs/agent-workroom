@@ -210,6 +210,7 @@ def finish_combined_ways(base, others):
     t = r.approved(p, "once")
     r.newer(p)
     h.finish(t)
-    v = h.wait(t, lambda v: v["workflow"]["needs_person"])
-    check(way(t) == ONCE and v["task"]["state"] == "idle" and v["task"]["finish_line"] is None and any("The workflow stopped in the step Finished and waits for you" in s and "Being read" in s for s in texts(v)) and (folder / "page.txt").read_text() == "first\n",
+    # The reason is written first and the item leaves the line after it, so that an end in between loses neither.
+    v = h.wait(t, lambda v: v["workflow"]["needs_person"] and v["task"]["finish_line"] is None)
+    check(way(t) == ONCE and v["task"]["state"] == "idle" and any("The workflow stopped in the step Finished and waits for you" in s and "Being read" in s for s in texts(v)) and (folder / "page.txt").read_text() == "first\n",
           "a limit of its workflow stops it where it is, with the reason, and nothing went in", json.dumps([way(t), v["workflow"], texts(v)])[:2500])
