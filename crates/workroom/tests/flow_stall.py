@@ -1,10 +1,10 @@
 """The flow check's `stall` part, in a Workroom of its own: `flow.py WORKROOM --only stall` runs it alone.
 What the parts share is in flowlib.py."""
 import json, time
-from flowlib import check, new_repo, rested, says, step_yaml, workflow_yaml, Workroom
+from flowlib import check, new_repo, rested, says, step_yaml, until, workflow_yaml, Workroom
 
 
-# seconds: 20
+# seconds: 26
 def stall(base, others):
     """A step's time limit: an item that stays in a step with `stall_after` longer than it allows, with nothing
     running, is moved by the workflow to the step's `on_stall`. A running turn is never cut: the time counts from
@@ -19,7 +19,9 @@ def stall(base, others):
         (root / "prompts" / "slow.md").write_text("say slow-start\nsleep 120\noutcome done\n")
         clock = base / "st-clock"
         clock.write_text("0")
-        h = Workroom(base / "h-st", {"WORKROOM_CONFIG": str(cfg), "WORKROOM_TEST_CLOCK_FILE": str(clock)}).start(); others.append(h)
+        # While this file is there no workflow takes up the end of a turn: it says `waits` once one would.
+        ended = base / "st-ended"
+        h = Workroom(base / "h-st", {"WORKROOM_CONFIG": str(cfg), "WORKROOM_TEST_CLOCK_FILE": str(clock), "WORKROOM_TEST_FOLLOW_HOLD": str(ended)}).start(); others.append(h)
         pa = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-st"))})["id"]
         add = lambda text: h.call("POST", "/api/orgs/default/workflows", {"text": text})
         step = lambda task: h.task(task)["task"]["step"]
@@ -44,6 +46,8 @@ def stall(base, others):
             step_yaml("wait", "Waiting for my OK", "waiting", stall_after="1h", on_stall="late",
                       on={"enter": ["wait_for_person"]}, outcomes={"approve": "end"}),
             step_yaml("slow", "Slow", "active", agent="builder", prompt="prompts/slow.md", stall_after="1m", on_stall="late",
+                      on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "end"}),
+            step_yaml("brief", "Brief", "active", agent="builder", prompt="prompts/work.md", stall_after="1m", on_stall="late",
                       on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "end"}),
             step_yaml("late", "Too late", "waiting", on={"enter": ["wait_for_person"]}, outcomes={"retry": "wait", "stop": "end"}),
             step_yaml("end", "End", "done")))
@@ -88,6 +92,19 @@ def stall(base, others):
               and stalled[0]["since"] >= v["turns"][0]["ended_ts"] - 1,
               "once the turn has ended the time counts from its end, and the record says what the last turn came to",
               json.dumps({"stalled": stalled, "turns": v["turns"]})[:700])
+
+        # A turn that is over, whose outcome the workflow has not taken up yet, while the clock is far past the limit (the
+        # computer slept just then): the outcome comes first.
+        b = h.new_task(pa, "Be brief.", title="Brief", workflow="timed")
+        ended.write_text("")
+        h.ok("POST", f"/api/tasks/{b}/move", {"step": "brief"})
+        until(lambda: ended.read_text() == "waits", "the end of the turn to wait for its workflow", 60)
+        time.sleep(3)
+        held = step(b)
+        ended.unlink()
+        v = h.wait(b, lambda v: v["task"]["step"] != "brief" and rested(v), secs=30)
+        check(held == "brief" and v["task"]["step"] == "end" and not h.entries("workflow.stalled", task=b),
+              "an item whose agent has just finished is not called stalled: what its agent said is followed", json.dumps([held, v["task"]["step"]]))
         check(h.ok("GET", "/api/record/verify")["ok"], "the record still checks")
     except Exception as e:
         check(False, "the stall part ran to its end", repr(e))
