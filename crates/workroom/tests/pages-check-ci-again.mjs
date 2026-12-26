@@ -2,7 +2,8 @@
 // fits: crates/workroom/web-app/src/views/settings/ProjectCheck.tsx crates/workroom/src/engine/check_ci.rs
 // A project that checks in its CI on GitHub can have the CI run what failed once more, as a person sets and sees it:
 // the switch is in the project's check settings once the check runs in CI, off until they turn it on; and a check
-// that passed only the second time says so in the conversation, with what failed the first time.
+// that passed only the second time says so in the conversation, with what failed the first time. A check whose push is
+// held says so in the task's line.
 //   node pages-check-ci-again.mjs WORKROOM [PICTURE-FOLDER]
 import fs from "node:fs";
 import os from "node:os";
@@ -19,7 +20,7 @@ fs.mkdirSync(bin); fs.mkdirSync(state);
 fs.copyFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "fake_gh_again.py"), path.join(bin, "gh"));
 fs.chmodSync(path.join(bin, "gh"), 0o755);
 const w = await startWorkroom("pages-check-ci-again", { env: { PATH: `${bin}:${process.env.PATH}`, FAKE_GH_REMOTE: remote,
-  FAKE_GH_LOG: path.join(side, "calls"), FAKE_GH_STATE: state, WORKROOM_MACHINE_COMMANDS: "1", WORKROOM_TEST_CI_LOOK_MS: "200" } });
+  FAKE_GH_LOG: path.join(side, "calls"), FAKE_GH_STATE: state, WORKROOM_MACHINE_COMMANDS: "1", WORKROOM_TEST_CI_LOOK_MS: "200", WORKROOM_TEST_CI_SHOWN_MS: "300" } });
 const { b, ok, get, post } = w;
 const pid = w.project.id, repo = w.project.path;
 const git = (...args) => execFileSync("git", ["-C", repo, ...args]);
@@ -73,6 +74,22 @@ try {
     ok(await w.fits(), `the task with that check fits at ${width} px`);
   }
   await w.shot("check-ci-again-task.png");
+
+  // While the person's push hook holds the work back, the task's line says so, and no more once the hook lets go.
+  await b.viewport(1280, 844, false);
+  const held = path.join(side, "hold-push"), hook = path.join(repo, ".git", "hooks", "pre-push");
+  fs.writeFileSync(held, "");
+  fs.writeFileSync(hook, `#!/bin/sh\nwhile [ -e '${held}' ]; do sleep 0.05; done\n`, { mode: 0o755 });
+  const sends = (await post("/api/tasks", { project_id: pid, title: "Held push", prompt: "writenow calc.txt before", mode: "accept-edits" })).id;
+  await post(`/api/tasks/${sends}/start`);
+  await b.goto(`${w.url}#task-${sends}`); await b.wait("#stream", 20000);
+  const words = "sending the work online (your push hooks run first), since ";
+  await b.until(`document.querySelector("#t-check")?.textContent.includes(${JSON.stringify(words)})`, "the held push in the task's line", 60000);
+  ok(/^check running: /.test(await b.text("#t-check")), "a check whose push is held says on the task's page that it sends the work, and since when", await b.text("#t-check"));
+  await w.shot("check-ci-stretch.png");
+  fs.rmSync(held);
+  await b.until(`/check passed/.test(document.querySelector("#t-check")?.textContent ?? "")`, "the check to pass", 60000);
+  ok(!(await b.text("#t-check")).includes("sending the work"), "let go, the line says how the check ended and no more of the push", await b.text("#t-check"));
 } catch (e) { fs.rmSync(side, { recursive: true, force: true }); await w.done(e); }
 fs.rmSync(side, { recursive: true, force: true });
 await w.done();
