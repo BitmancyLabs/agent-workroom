@@ -10,6 +10,7 @@ fn why<T>(r: Result<T, Fault>) -> String {
         Ok(_) => String::new(),
         Err(Fault::Wrong(why)) => format!("wrong: {why}"),
         Err(Fault::Failed(why)) => format!("failed: {why}"),
+        Err(Fault::TimeIsUp(why)) => format!("time is up: {why}"),
     }
 }
 

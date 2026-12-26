@@ -8,6 +8,6 @@ workroom task wait "$id" --timeout 3600
 case $? in
   0) workroom task finish "$id" ;;
   3) echo "Task $id needs you: workroom task show $id" >&2; exit 3 ;;
-  4) echo "Task $id still works after an hour" >&2; exit 4 ;;
+  4) echo "Task $id is not known to be done after an hour: workroom task show $id" >&2; exit 4 ;;
   *) workroom task show "$id" >&2; exit 1 ;;
 esac

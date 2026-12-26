@@ -33,12 +33,16 @@ enum Fault {
     Wrong(String),
     /// It could not be done: exit code 1.
     Failed(String),
+    /// The time of a wait ran out while the task could not be read during an update: exit code 4.
+    TimeIsUp(String),
 }
 
 impl From<Refused> for Fault {
     fn from(r: Refused) -> Fault {
         match r {
-            Refused::NoAnswer(why) | Refused::Said(why) => Fault::Failed(why),
+            Refused::NoAnswer(why) | Refused::Said(why) | Refused::Updating(why) => {
+                Fault::Failed(why)
+            }
         }
     }
 }
@@ -203,6 +207,7 @@ pub fn main(args: &[String]) -> ExitCode {
             crate::cmdline::CALLED_WRONGLY,
         ),
         Err(Fault::Failed(why)) => (why, 1),
+        Err(Fault::TimeIsUp(why)) => (why, said::TIME_IS_UP),
     };
     // Also where the words could not be read whole: a program that asked for JSON gets it.
     if args.iter().any(|a| a == "--json") {
@@ -506,6 +511,13 @@ fn show(client: &Client, given: &Given) -> Done {
     Ok(0)
 }
 
+/// The end of a wait whose time ran out during an update: nothing is known of the task, so nothing is said of it.
+fn time_is_up(why: &str) -> Fault {
+    Fault::TimeIsUp(format!(
+        "the time is up, and where the task stands could not be read: {why}"
+    ))
+}
+
 fn wait(client: &Client, given: &Given) -> Done {
     let id = only_task(given)?;
     let until = match given.value("--timeout").map(str::parse::<u64>) {
@@ -517,6 +529,8 @@ fn wait(client: &Client, given: &Given) -> Done {
     // is one that went away, also in the middle of a held request.
     let mut ever = false;
     let mut lost: Option<Instant> = None;
+    // What Workroom said while it is brought up to date, until the task can be read again.
+    let mut updating: Option<String> = None;
     let status = loop {
         let left = until.map(|u| u.saturating_duration_since(Instant::now()));
         // Rounded up: the last part of a second is waited for too, not asked for over and over.
@@ -528,16 +542,28 @@ fn wait(client: &Client, given: &Given) -> Done {
             .min(HELD);
         match client.get(&format!("/api/tasks/{id}/status?wait={held}")) {
             Ok(status) => {
-                (ever, lost) = (true, None);
+                (ever, lost, updating) = (true, None, None);
                 let up = until.is_some_and(|u| Instant::now() >= u);
                 if up || said::wait_code(&status) != said::TIME_IS_UP {
                     break paged(client, status);
                 }
             }
+            // It is there and at work, however long that takes.
+            Err(Refused::Updating(why)) => {
+                (ever, lost) = (true, None);
+                if until.is_some_and(|u| Instant::now() >= u) {
+                    return Err(time_is_up(&why));
+                }
+                updating = Some(why);
+                std::thread::sleep(Duration::from_secs(1));
+            }
             // Workroom starts again (an update, a saved setting): the task goes on after it, and so does the wait.
             Err(Refused::NoAnswer(why)) => {
                 let up = until.is_some_and(|u| Instant::now() >= u);
                 let since = *lost.get_or_insert_with(Instant::now);
+                if let (true, Some(why)) = (up, &updating) {
+                    return Err(time_is_up(why));
+                }
                 if !ever || up || since.elapsed() > COMES_BACK {
                     return Err(Fault::Failed(why));
                 }
