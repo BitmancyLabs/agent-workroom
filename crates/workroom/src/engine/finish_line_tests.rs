@@ -225,7 +225,8 @@ impl Place {
     pub(in crate::engine) fn cut(&self, at: &'static str, does: impl FnOnce()) {
         *lock(&self.e.finish_line.cut) = at;
         let _ = catch_unwind(AssertUnwindSafe(does));
-        assert!(*lock(&self.e.finish_line.ended), "{at}: it was not cut");
+        // Somebody at the line then goes on with it a moment later.
+        self.wait("it was cut", || *lock(&self.e.finish_line.ended));
     }
 
     pub(in crate::engine) fn set(&self, sql: &str, id: i64) {
@@ -956,6 +957,26 @@ fn a_stop_at_any_point_of_going_in_puts_the_work_in_once_and_runs_what_follows_o
             p.wait("the run is over", || p.e.finish_rows(p.project).is_empty());
         }
     }
+}
+
+/// At a start the command after Finish of one may be over at once, and who watches it looks along the line.
+#[test]
+fn what_a_start_brings_to_its_end_is_left_to_who_is_at_the_line() {
+    let p = place("fl-start-held", false);
+    let t = p.task("a.txt", "2\n");
+    p.held(|| {
+        assert_eq!(p.finish(t).unwrap()["in_line"], true);
+        p.set(
+            "UPDATE finish_line SET state = 'going' WHERE task_id = ?1",
+            t,
+        );
+        p.e.finish_after_restart();
+        assert_eq!(p.e.finish_row(t).unwrap()["state"], "going");
+    });
+    p.e.finish_after_restart();
+    p.e.finish_soon();
+    p.wait("it is in", || p.state(t) == "merged");
+    assert_eq!(p.went_in(t), 1);
 }
 
 /// The project's command after Finish writes a line into the file this gives.

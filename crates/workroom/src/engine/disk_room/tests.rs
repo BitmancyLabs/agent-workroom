@@ -482,11 +482,8 @@ fn a_look_that_comes_too_soon_after_a_finish_does_not_cost_a_day() {
     };
     // Cut between the look at the copy and the mark: nobody has asked for a look that would find no finished task.
     let (cut, _) = task(1);
-    *lock(&e.finish_line.cut) = "recorded";
-    let finish = || p.finish(cut);
-    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(finish)).is_err());
+    p.cut("recorded", || drop(p.finish(cut)));
     assert_eq!((p.state(cut).as_str(), seen().daily), ("idle", had));
-    lock(&e.finish_line.going).insert(p.project, false);
 
     let (t, copy) = task(2);
     let project = e.row("projects", p.project).unwrap();
