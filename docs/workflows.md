@@ -442,6 +442,39 @@ machine or in the project's CI), so the command stands in one place:
   item for so long that the item cannot be moved, the conversation says so and names the step: move the item there
   yourself, with a note that the check failed (its card on the Board, Move it), or leave it as it is, and Workroom
   follows the failure at its next start.
+- <a id="combined-at-finish"></a>**Work that is combined at Finish** can go back to its reader. The approval was for the
+  work before, and what is made of it and newer work of the project that changed the same lines has been read by nobody.
+  Where the step the item is in when you press Finish names an outcome `combined`, the item goes where that leads:
+
+  ```yaml
+    - id: ready
+      name: Ready to finish
+      category: done
+      outcomes:
+        combined: review             # newer work changed the same files: the combined work is read again
+        failed: build                # the project's check failed at Finish; may be left out
+  ```
+
+  - Finish asks nothing first then: the item's agent combines the two at once, whatever "After a clash is combined" says.
+    The item is neither shown to you for a second Finish nor goes in. The next step's agent is told which files clashed
+    and that the newer work is in the item's branch now (of more than three files, the first three and how many more).
+    Nothing is in the project before the item is approved and you finish it again. When the project has moved on once
+    more by then, it goes round again: only `max_visits` limits that.
+  - A version you choose for a file that cannot be combined counts as combined: the result is new to the reader too.
+  - A clash in one of several projects that the item changes is enough.
+  - Newer work that does not clash is not `combined`: git puts the two together, no agent does, and the item goes in as
+    with no such outcome.
+  - **One move, not two.** When the project's check of the combined work fails, `failed` goes first where the step names
+    both: work that has to be mended first is not worth reading yet. With `combined` alone the reader gets the work, and
+    what failed with it, and Workroom does not send the failure to the agent itself.
+  - In a paused project, or while Workroom is not running, the item stays in line and goes on afterwards. A pause that
+    ends the agent's turn in the middle of combining sends the item out of the line; have its agent combine the two again
+    there (or press Update), and it goes to its reader then. A limit that stops the move keeps the work out, and the item
+    says why.
+  - It is about Finish alone: an Update that you ask for before you press Finish, or a message you write to the agent
+    yourself, moves nothing by this. Nor does a clash online once the item's pull request is open: after "Bring it up to
+    date" you look at the result yourself, and your next Finish adds it to the pull request with no reader in between.
+    A step without `combined` changes nothing either.
 - **While it waits it holds no agent**, and nothing but the check takes room on the machine. The item can be moved,
   written to or stopped (Stop waiting): the check then ends by itself and moves nothing. The wait survives a restart of
   Workroom, which runs a cut check again, and in a paused project the item goes on when the project does.

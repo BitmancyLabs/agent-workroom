@@ -12,6 +12,8 @@
 //!   project as it goes in there: a command after Finish, "Show me first", a question of its agent's or its workflow's,
 //!   and any other turn's work in it mean that it is shown.
 //! - **Not combined**, or its check did not pass: it leaves the line, with the reason, as every other.
+//! - **Where the step the item is in says where `combined` leads**, its workflow decides instead: neither shown nor going
+//!   in, combined work goes there ([`Engine::finish_combined_leads`]), also after the person chose between two versions.
 //! - **A choice between two versions** of a document always is the person's.
 //!
 //! In a project with a command after Finish combined work is always shown first: such a command runs outside the sandbox,
@@ -26,6 +28,10 @@ const ROUNDS: i64 = 2;
 /// What `projects.after_combine` says where combined work goes in without being shown; empty where it is shown.
 const GOES_IN: &str = "goes_in";
 const NOT_COMBINED: &str = "Its agent did not combine the two versions";
+const CHOOSE: &str = "Two versions of a file wait for your choice";
+/// The kind of a row at `combines` whose work is combined, and whose step says where that leads: its workflow moves it on
+/// (`actions/combined.rs`), and the line leaves it alone.
+pub(super) const FOLLOWED: &str = "followed";
 /// Who has a task brought up to date for the line. Taken out of it meanwhile, it is not.
 pub(super) const FOR_THE_LINE: &str = "workroom";
 /// How the turn that combines two versions begins.
@@ -165,8 +171,12 @@ impl Engine {
             "finish.line.combines",
             json!({"why": why, "head": row["seen"]}),
         );
-        let mut words =
-            format!("{why}. Its agent combines the two, and the others in line go in meanwhile.");
+        let who = if kind == "choose" {
+            "You choose which version to keep"
+        } else {
+            "Its agent combines the two"
+        };
+        let mut words = format!("{why}. {who}, and the others in line go in meanwhile.");
         if let Some(first) = words.get_mut(..1) {
             first.make_ascii_uppercase();
         }
@@ -187,7 +197,9 @@ impl Engine {
 
     /// What comes when it is combined.
     fn finish_then(&self, task_id: i64, project: &Value) -> &'static str {
-        if self.combined_goes_in(task_id, project) {
+        if self.combined_leads(task_id) {
+            "Its workflow says where it goes when that is done"
+        } else if self.combined_goes_in(task_id, project) {
             "It goes in by itself when that is done"
         } else {
             "You see the result before it goes in"
@@ -258,7 +270,7 @@ impl Engine {
         for row in self.finish_rows(int(project, "id")) {
             let task_id = int(&row, "task_id");
             if text(&row, "state") == "combines" {
-                if !self.finish_at_work(task_id) {
+                if text(&row, "kind") != FOLLOWED && !self.finish_at_work(task_id) {
                     self.finish_combined_one(&row, project);
                 }
             } else if text(&row, "state") == "waits"
@@ -327,10 +339,17 @@ impl Engine {
         if task["state"] != TaskState::Idle {
             return;
         }
+        let leads = self.combined_leads(task_id);
         let wt = Path::new(text(&task, "worktree"));
         if worktree::merge_head(wt).is_some() {
             if self.choice_before_finish(&task, project).is_some() {
-                self.finish_leaves(row, "two versions of a file wait for your choice", "choose");
+                // Its reader is told later what clashed.
+                let why = if leads {
+                    format!("{}. {CHOOSE}", text(row, "why"))
+                } else {
+                    "two versions of a file wait for your choice".into()
+                };
+                self.finish_leaves(row, &why, "choose");
             } else {
                 // Half of it stands in the task's copy: the agent goes on with that.
                 self.finish_leaves(
@@ -394,19 +413,27 @@ impl Engine {
             || text(&last, "state") == check::NOT_NEEDED
             || text(&last, "why") == check::CUT_BY_A_STOP;
         if unchecked && alone && !self.check_words_of(&task).is_empty() {
-            if let Err(e) = self.finish_check_again(task_id) {
-                let why = format!("combined, but its check could not run: {}", e.text);
-                self.finish_leaves(row, &why, "check");
+            match self.finish_check_again(task_id) {
+                Ok(()) => return,
+                // Its reader sees it all the same.
+                Err(_) if leads => {}
+                Err(e) => {
+                    let why = format!("combined, but its check could not run: {}", e.text);
+                    return self.finish_leaves(row, &why, "check");
+                }
             }
-            return;
         }
         match text(&last, "state") {
             "running" if checked => return,
-            "failed" if checked => {
+            // Where the step names `failed` too, the item goes there, and only there: its check's end sees to that.
+            "failed"
+                if checked
+                    && (!leads || self.step_leads(&task, crate::workflows::COMMAND_FAILED)) =>
+            {
                 self.finish_leaves(row, check_fix::COMBINED_DID_NOT_PASS, "check");
                 return;
             }
-            "unsure" | "error" if checked && alone => {
+            "unsure" | "error" if checked && alone && !leads => {
                 self.finish_leaves(
                     row,
                     "combined, but its check is not known to have passed",
@@ -416,7 +443,9 @@ impl Engine {
             }
             _ => {}
         }
-        if alone {
+        if leads {
+            self.finish_combined_leads(task_id, project, &head);
+        } else if alone {
             self.finish_combined_goes(
                 row,
                 project,
@@ -426,6 +455,53 @@ impl Engine {
         } else {
             self.finish_combined_is_shown(row, project);
         }
+    }
+
+    /// Its workflow says what comes next, and moves it (`actions/combined.rs`). It stays in its place until then.
+    fn finish_combined_leads(&self, task_id: i64, project: &Value, head: &str) {
+        let followed = self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE finish_line SET kind = ?1 WHERE task_id = ?2 AND state = 'combines'",
+                params![FOLLOWED, task_id],
+            )
+        });
+        if followed.is_ok_and(|n| n > 0) {
+            self.note(
+                task_id,
+                "workroom",
+                "finish.line.combined",
+                json!({"head": head, "goes_in": false}),
+            );
+            let newer = self.newer(task_id, project);
+            let words = format!("Combined with {newer}. Its workflow says what comes next, and nothing of it went in.");
+            self.tell(task_id, 0, &words);
+            self.line_changed();
+        }
+    }
+
+    /// The person had a task's work combined that had left the line for a clash, or chose between two versions of it: where
+    /// its step says where `combined` leads, it goes there once that is done. Whether that is so.
+    pub(super) fn finish_combines_again(&self, task_id: i64) -> bool {
+        let row = self.finish_row(task_id).unwrap_or(Value::Null);
+        if !not_combined_yet(&row) || !self.combined_leads(task_id) {
+            return false;
+        }
+        // What clashed, without what came of it then.
+        let mut why = text(&row, "why");
+        for end in [NOT_COMBINED, CHOOSE] {
+            why = why.split(end).next().unwrap_or(why);
+        }
+        let again = self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE finish_line SET state = 'combines', why = ?1 WHERE task_id = ?2 AND state = 'left'",
+                params![why.trim_end_matches(". "), task_id],
+            )
+        });
+        self.line_changed();
+        self.finish_soon();
+        again.is_ok_and(|n| n > 0)
     }
 
     /// It waits to go in, as it is now.
@@ -517,6 +593,13 @@ impl Engine {
             );
         }
         let newer = self.newer(task_id, project);
+        if text(row, "kind") == FOLLOWED {
+            let then = match self.task_held(task_id) {
+                Some(_) => "It goes where its workflow says once the project goes on",
+                None => "It goes where its workflow says by itself",
+            };
+            return (format!("Combined with {newer}"), then.into());
+        }
         let at = match self.finish_busy(task_id) {
             None if lock(&self.checking).contains_key(&task_id) => {
                 format!("combined with {}, waits for its check", newer)

@@ -139,7 +139,8 @@ of the check (`check_when` is `finish`; in a plain folder the button is Keep the
 - **Work that clashes with newer work is combined first**, and checked once it is. With this setting its agent starts on
   that at once when you press Finish: nobody is asked again whether to combine the two. Only where you have to choose
   between two versions of a file does Workroom ask you. "After a clash is combined" says, as ever, whether you see
-  the result before it goes in.
+  the result before it goes in, where the item's workflow does not send it
+  [back to its reader](workflows.md#combined-at-finish).
 - **A task whose work copy cannot be read** keeps its place for five minutes, as that is often over soon. Then it leaves
   the line and says what could not be read.
 - **When it fails there**, the agent gets what failed, and the task leaves the line. You press Finish again once the

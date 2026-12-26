@@ -1568,6 +1568,12 @@ impl Engine {
     /// `POST /api/tasks/N/versions` with `{"choices": {FILE: "mine" | "agent" | "both"}}`: settle the files an update
     /// waits for as the person chose, and end the update when nothing else is open.
     pub fn settle_versions(self: &Arc<Self>, task_id: i64, body: &Value) -> R<Value> {
+        let settled = self.settle_now(task_id, body)?;
+        self.finish_combines_again(task_id);
+        Ok(settled)
+    }
+
+    fn settle_now(self: &Arc<Self>, task_id: i64, body: &Value) -> R<Value> {
         self.not_for_a_chat(task_id, "choose a version in")?;
         let held = self.starting.of(task_id);
         let task = self.row("tasks", task_id)?;

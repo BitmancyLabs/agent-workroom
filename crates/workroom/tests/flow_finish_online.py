@@ -57,6 +57,7 @@ def finish_online(base, others):
         turns = len(h.ok("GET", f"/api/tasks/{t}")["turns"])
         h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "wr pull_request_text " + json.dumps({"title": title, "text": text})})
         h.wait(t, lambda v: idle(v) and len(v["turns"]) > turns)
+        until(lambda: standing(t) == "ready", "the task to be ready again")  # as in `works`
 
     drafts(letter, "docs: a letter", "First words")
     code, said = run("finish", letter)

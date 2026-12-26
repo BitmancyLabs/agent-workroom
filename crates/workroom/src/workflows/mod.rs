@@ -173,6 +173,8 @@ pub const COMMAND_FAILED: &str = "failed";
 /// The word for a project's check that could not run, or is not known to have passed (`run_check`), beside `ok` and
 /// `failed`.
 pub const CHECK_NOT_RUN: &str = "not-run";
+/// The word for work that was combined with newer work of the project when the person had finished it.
+pub const COMBINED: &str = "combined";
 /// The words of the project's quick check (`run_quick_check`), beside `not-run`. The first is none that a check which
 /// passed has: it says no more than that nothing was found in what the quick check looked at.
 pub const QUICK_NOTHING: &str = "nothing-found";
