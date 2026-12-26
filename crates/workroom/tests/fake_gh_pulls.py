@@ -18,7 +18,8 @@ GitHub merges by itself (`gh pr merge --auto`) at once where mergeStateStatus is
 A file DIR/state holds it for each one that is opened.
 With a file DIR/no-auto the repository does not allow that; DIR/rules holds the kinds of rules its branch has, as JSON.
 DIR/log holds each request; with a file DIR/down every request fails with its words, and a line `WORDS\\tPART` in it only
-those that contain PART. DIR/reader: the person may only read there."""
+those that contain PART. DIR/reader: the person may only read there. With a file DIR/key only a request with the sign-in it
+holds (GH_TOKEN) may change something there, and with DIR/none gh has no sign-in of its own; DIR/keys holds who asked: git's or its own."""
 import fcntl, json, os, re, subprocess, sys, tempfile
 
 here, what, args = sys.argv[1], sys.argv[2], sys.argv[3:]
@@ -134,6 +135,19 @@ elif what == "gh":
             sys.stderr.write(words + "\n"); sys.exit(1)
     given = dict(a.split("=", 1) for f, a in zip(args, args[1:]) if f == "-f")
     text = " ".join(args)
+    # A machine's own GH_TOKEN counts as the sign-in of gh.
+    key, wanted = os.environ.get("GH_TOKEN", ""), os.path.join(here, "key")
+    wanted = open(wanted).read().strip() if os.path.exists(wanted) else ""
+    changes = re.search("-X (POST|PATCH|PUT)|^pr merge", text) or "mutation" in given.get("query", "")
+    if wanted:
+        with open(os.path.join(here, "keys"), "a") as f:
+            f.write(("git" if key == wanted else "own") + (" changes\n" if changes else " looks\n"))
+    if (not wanted or key != wanted) and os.path.exists(os.path.join(here, "none")):
+        sys.stderr.write("To get started with GitHub CLI, please run:  gh auth login\n"); sys.exit(4)
+    if wanted and key != wanted and changes:
+        # A test's own is said back, to see that it is taken out; a real one, which the machine may have, is not.
+        said = key if re.fullmatch("[a-z-]+", key) else ""
+        sys.stderr.write(f"gh: Resource not accessible by personal access token (HTTP 403) {said}\n"); sys.exit(1)
     if "autoMergeAllowed" in given.get("query", ""):
         rules = os.path.join(here, "rules")
         kinds = json.load(open(rules)) if os.path.exists(rules) else []
@@ -189,6 +203,11 @@ elif what == "gh":
     elif "-X PATCH" in text:
         p = of(re.search(r"repos/acme/widget/pulls/(\d+)", text).group(1)); tip(p)
         p.update(state="CLOSED", by="me"); print("closed")
+    elif "-X POST repos/acme/widget/git/refs" in text:
+        assert given["sha"] == "0" * 40, given
+        sys.stderr.write("gh: Object does not exist (HTTP 422)\n"); sys.exit(1)
+    elif "-X POST repos/acme/widget/pulls" in text and given["head"] == given["base"]:
+        sys.stderr.write("gh: Validation Failed (HTTP 422)\nNo commits between main and main\n"); sys.exit(1)
     elif "-X POST repos/acme/widget/pulls" in text:
         head = git("rev-parse", "--verify", "-q", "refs/heads/" + given["head"], ok=True)
         if not head or any(p["state"] == "OPEN" and p["branch"] == given["head"] for p in pulls):

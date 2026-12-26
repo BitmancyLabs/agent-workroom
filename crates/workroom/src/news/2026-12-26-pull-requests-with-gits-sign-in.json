@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-26",
+  "time": "19:58",
+  "kind": "improved",
+  "title": "Pull requests with the sign-in git already has",
+  "body": "Where the sign-in of gh may not open pull requests for a project, Finish now uses the one git sends that project's work with. Turning on “It goes online” in a project's settings asks GitHub first whether that will work.",
+  "open": "tasks",
+  "moved": []
+}

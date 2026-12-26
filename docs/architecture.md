@@ -656,11 +656,15 @@ copy of your files. What it wrote comes back through one checked path, and you r
    and the line stands still and asks, on whichever task is next. `crates/workroom/tests/flow_finish_line.py` walks it.
    A project with a copy on github.com may have its finished work go in through a pull request instead
    (`engine/finish_pull.rs`, `projects.finish_by`, `POST /api/projects/N/finish-by`): off until the person turns it on,
-   and refused while the project's branch here has work that is not online. A Finish then names the repository the person
+   and refused while the project's branch here has work that is not online, or no sign-in here may open pull requests
+   there. GitHub is asked with the sign-in of `gh`, or, where GitHub refuses that one, with the one git sends the
+   project's work with (`engine/pull_key.rs`, `projects.finish_key`): looked at when the setting is turned on, by two
+   requests that GitHub can only refuse, asked of git for each command (`git credential fill`), given to that one `gh`
+   command and kept nowhere. A Finish then names the repository the person
    was shown (`online` in `POST /api/tasks/N/merge`), and is refused where the work goes elsewhere by now; the line keeps
    it too (`finish_line.goes`), and a task whose work would go another way when its turn comes leaves. In its turn in
    the line, what they read is sent as one commit in their name on the newest version online (`worktree::for_online`),
-   with their own git and gh sign-in and their git hooks, on a branch of its own, and a pull request is opened. More work
+   with their own sign-in and their git hooks, on a branch of its own, and a pull request is opened. More work
    for it follows what is on that branch, never by force, and what others added there has to be in the task first (Update
    brings it). Then the task leaves the line and has a row in `pull_requests`, so nobody waits behind it. A task that
    changed several projects (`engine/finish_parts.rs`) goes in nowhere while one of them sends its work online: its page

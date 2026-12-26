@@ -138,6 +138,7 @@ row_struct! {
         finish_by: String,
         finish_merge: String,
         finish_hold: String,
+        finish_key: String,
         task_setup: String,
         made_files: String,
         made_command: String,

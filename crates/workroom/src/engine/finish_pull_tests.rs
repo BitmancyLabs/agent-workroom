@@ -11,7 +11,7 @@ pub(in crate::engine) struct Online {
     pub p: Place,
 }
 
-fn git(dir: &Path, args: &[&str]) -> String {
+pub(in crate::engine) fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .arg("-C")
         .arg(dir)
@@ -28,7 +28,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
 }
 
 /// A project on github.com, so far as git and Workroom can tell, whose main follows the one there.
-fn online(name: &str) -> Online {
+pub(in crate::engine) fn online(name: &str) -> Online {
     let p = place(name, false);
     let (folder, up) = (p.dir.join("project"), p.dir.join("online.git"));
     let at = up.to_string_lossy().into_owned();

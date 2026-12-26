@@ -192,6 +192,10 @@ pub(super) fn hosted_repo(url: &str) -> Option<(String, String, String)> {
     let (host, path) = if let Some(i) = url.find("://") {
         let rest = &url[i + 3..];
         let end = rest.find('/')?;
+        // Git ends the host at the first of these too: what stands behind it, an `@github.com` say, is no host to it.
+        if rest[..end].contains(['?', '#', '\\']) {
+            return None;
+        }
         (rest[..end].rsplit('@').next()?, &rest[end + 1..])
     } else {
         let (who, path) = url.split_once(':')?;
@@ -795,7 +799,20 @@ impl Engine {
         args: &[&str],
         max: u64,
     ) -> Result<String, String> {
-        let env = [
+        self.ci_run_with(dir, program, args, max, None)
+    }
+
+    /// [`Engine::ci_run`], where `key` is the sign-in that `gh` uses in place of its own: this one command is given it, and
+    /// nothing it says has it.
+    pub(super) fn ci_run_with(
+        &self,
+        dir: &Path,
+        program: &str,
+        args: &[&str],
+        max: u64,
+        key: Option<&str>,
+    ) -> Result<String, String> {
+        let mut env = vec![
             ("GIT_TERMINAL_PROMPT", "0".to_string()),
             ("GCM_INTERACTIVE", "never".to_string()),
             (
@@ -806,8 +823,14 @@ impl Engine {
             ("GH_NO_UPDATE_NOTIFIER", "1".to_string()),
             ("GH_HOST", "github.com".to_string()),
         ];
+        env.extend(key.map(|k| ("GH_TOKEN", k.to_string())));
         let limit = time_of(test_hook!("WORKROOM_TEST_CI_CALL_MS"), CI_CALL);
-        let out = crate::ask::ask_up_to(Path::new(program), args, limit, &env, Some(dir), max)?;
+        let mut out = crate::ask::ask_up_to(Path::new(program), args, limit, &env, Some(dir), max)?;
+        for said in [&mut out.stdout, &mut out.stderr] {
+            if let Some(key) = key.filter(|k| said.contains(k)) {
+                *said = said.replace(key, "[a key was here]");
+            }
+        }
         if out.status.success() {
             Ok(out.stdout)
         } else {

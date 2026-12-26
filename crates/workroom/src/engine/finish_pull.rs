@@ -26,6 +26,7 @@
 use super::check_ci::github_repo;
 use super::pull_files::{self, Merges};
 use super::pull_host::{Is, Pull, Repo};
+use super::pull_key::Key;
 use super::pull_stands::{over, rows_sql, stands, unknown, Stands, ELSEWHERE};
 use super::pull_text::Words;
 use super::*;
@@ -143,16 +144,21 @@ fn there_of(project: &Value) -> Result<There, NotThere> {
     Ok(There {
         dir: dir.to_path_buf(),
         up,
-        repo: Repo { owner, name },
+        repo: Repo {
+            owner,
+            name,
+            key: Key::of(project),
+        },
     })
 }
 
-/// The repository a row's pull request is in.
-pub(super) fn repo_of(row: &Value) -> Option<Repo> {
+/// The repository a row's pull request is in, asked as its project says.
+pub(super) fn repo_of(row: &Value, project: &Value) -> Option<Repo> {
     let (owner, name) = text(row, "repo").split_once('/')?;
     Some(Repo {
         owner: owner.into(),
         name: name.into(),
+        key: Key::of(project),
     })
 }
 
@@ -284,7 +290,7 @@ pub(super) fn earlier(row: &Value) -> Vec<(String, String)> {
 }
 
 /// A refusal of the setting.
-fn not_set(why: impl std::fmt::Display) -> Refusal {
+pub(super) fn not_set(why: impl std::fmt::Display) -> Refusal {
     no(409, format!("Not turned on: {why}"))
 }
 
@@ -421,7 +427,7 @@ impl Engine {
         let wanted = body["online"]
             .as_bool()
             .ok_or_else(|| no(400, "send {\"online\": true} or false"))?;
-        let project = self.row("projects", project_id)?;
+        let mut project = self.row("projects", project_id)?;
         let rules = wanted && body["rules"] == true;
         // Said only where GitHub merges by itself; else the lines stay as they are, for when it does again.
         let hold = match body["hold"].as_str() {
@@ -439,12 +445,23 @@ impl Engine {
         {
             return Ok(project);
         }
+        // Which sign-in may do it is looked at where more is wanted than before. Turned off, it stays: what is online is
+        // followed with it to its end.
         if wanted && !goes_online(&project) {
-            self.may_go_online(&project)?;
+            let key = self.may_go_online(&project, rules)?;
+            project["finish_key"] = json!(key.kept());
         }
         if rules {
-            let there = there_of(&project)
-                .map_err(|_| not_set("this project's copy online is not on github.com any more"))?;
+            let there = |project: &Value| {
+                there_of(project).map_err(|_| {
+                    not_set("this project's copy online is not on github.com any more")
+                })
+            };
+            if goes_online(&project) && !by_itself(&project) {
+                let key = self.pull_key_for(&there(&project)?, true)?;
+                project["finish_key"] = json!(key.kept());
+            }
+            let there = there(&project)?;
             let says = self.pull_rules_there(&there).map_err(|e| not_set(e.text))?;
             if says["can"] != true {
                 return Err(not_set(text(&says, "why")));
@@ -452,23 +469,25 @@ impl Engine {
         }
         self.save_project_setting(
             project_id,
-            &project_folder::set("finish_by = ?1, finish_merge = ?3, finish_hold = ?4", 2),
+            &project_folder::set("finish_by = ?1, finish_merge = ?3, finish_hold = ?4, finish_key = ?5", 2),
             params![
                 if wanted { ONLINE } else { "" },
                 project_id,
                 if rules { pull_rules::RULES } else { "" },
-                hold
+                hold,
+                text(&project, "finish_key")
             ],
             "project.finish_by",
             json!({"project": project_id, "a_person_merges": hold.lines().collect::<Vec<_>>(), "how": match (wanted, rules) {
                 (true, true) => "through a pull request online that GitHub merges by itself once its rules are met",
                 (true, false) => "through a pull request online",
                 (false, _) => "straight into the project",
-            }}),
+            }, "signed_in": if wanted { Key::of(&project).words() } else { "" }}),
         )
     }
 
-    fn may_go_online(&self, project: &Value) -> R<()> {
+    /// Whether it can work there, and with which sign-in.
+    fn may_go_online(&self, project: &Value, rules: bool) -> R<Key> {
         let there = there_of(project).map_err(|e| {
             no(
                 409,
@@ -482,7 +501,6 @@ impl Engine {
                 },
             )
         })?;
-        let repo = there.repo.words();
         if entry::find_program(&self.pulls.gh()).is_none() {
             return Err(no(
                 409,
@@ -490,21 +508,7 @@ impl Engine {
                  Install it, sign in with `gh auth login`, then turn this on.",
             ));
         }
-        match self.pull_may_send(&there.dir, &there.repo) {
-            Ok(true) => {}
-            Ok(false) => {
-                return Err(no(
-                    409,
-                    format!("Not turned on: the account gh is signed in with may not send work to {repo}."),
-                ))
-            }
-            Err(e) => {
-                return Err(no(
-                    409,
-                    format!("Not turned on: GitHub could not be asked about {repo} ({}). Sign in with `gh auth login`, or try again later.", said_no(&e)),
-                ))
-            }
-        }
+        let key = self.pull_key_for(&there, rules)?;
         worktree::fetch_upstream(&there.dir, &there.up, FETCH).map_err(|e| {
             no(
                 409,
@@ -526,7 +530,7 @@ impl Engine {
                 ),
             ));
         }
-        Ok(())
+        Ok(key)
     }
 
     // ------------------------------------------------------------------ Finish
@@ -1166,7 +1170,7 @@ impl Engine {
                 ),
             )
         };
-        let repo = repo_of(&row).filter(|_| !over(&row));
+        let repo = repo_of(&row, &project).filter(|_| !over(&row));
         let mut closed = false;
         if let Some(repo) = repo {
             let all = self
