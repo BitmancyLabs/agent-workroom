@@ -10,7 +10,8 @@
 //!
 //! Only lines from the agent's program: what Workroom sent is read back for older turns' use (`track/older.rs`), and is
 //! in the turn's own row besides. A line that is not JSON is kept as it came. What a turn said is in its events, which
-//! this does not touch, and nothing here is the record.
+//! this does not touch, and nothing here is the record. A debug build that is asked to keeps the lines whole
+//! (`WORKROOM_TEST_WHOLE_LINES`, `test_hooks.rs`): the flow tests look in them for what no agent may be told.
 
 use super::*;
 

@@ -1683,7 +1683,13 @@ impl Engine {
     }
 
     fn frame(&self, ctx: &TurnCtx, dir: &str, body: &str) {
-        let body = clip(&kept_lines::kept(dir, &redact(body)), 1 << 20);
+        let body = redact(body);
+        // The flow tests read the lines whole, to see that no agent was told what it must not be (`flowlib.py`).
+        let body = match test_hook!("WORKROOM_TEST_WHOLE_LINES") {
+            Some(_) => body.into_owned(),
+            None => kept_lines::kept(dir, &body),
+        };
+        let body = clip(&body, 1 << 20);
         let _ = self.db(|c| {
             db::exec(
                 c,

@@ -153,6 +153,10 @@ class Workroom:
         # (a start then took more than its ten seconds, a call more than thirty). So they are linked here
         # (programs.rs); the part that is about them, restart_cuts, takes this away and has them copied.
         self.env.update(WORKROOM_TEST_PROGRAMS_LINKED="1")
+        # A line of an agent's program is kept with its long texts cut to their ends (engine/kept_lines.rs). The checks
+        # read those lines to see that no agent was told what it must not be (`persons_kept`, flow_people.py), also in the
+        # middle of a long answer, so here they are kept whole; the part that is about the cut, repeats, takes this away.
+        self.env.update(WORKROOM_TEST_WHOLE_LINES="1")
         self.env.update(extra_env or {})
 
     def start(self, back=True):

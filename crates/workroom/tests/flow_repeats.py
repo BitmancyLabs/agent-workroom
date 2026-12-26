@@ -13,7 +13,7 @@ def repeats(base, others):
     try:
         home, repo = base / "h-repeats", new_repo(base / "repo-repeats")
         env = {"WORKROOM_AGENT_KIND": "antigravity", "WORKROOM_AGENT_PROGRAM": FAKE_ACP, "WORKROOM_AGENT_ARGS": "acp --asks-on-load",
-               "WORKROOM_AGENT_WARM_MINUTES": "0", "WORKROOM_TEST_MINUTE_SECS": "3",
+               "WORKROOM_AGENT_WARM_MINUTES": "0", "WORKROOM_TEST_MINUTE_SECS": "3", "WORKROOM_TEST_WHOLE_LINES": "",
                "WORKROOM_CONFIG": str(base / "repeats-settings" / "config.toml")}
         file = home / "workroom.db"
         h = Workroom(home, env).start(); others.append(h)
