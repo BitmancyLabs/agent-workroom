@@ -632,7 +632,10 @@ copy of your files. What it wrote comes back through one checked path, and you r
    (`projects.after_combine`), it goes in by itself once its check has passed; never in a project with a command after
    Finish, which runs outside the sandbox and so only on work somebody read. That is asked again right before it goes in,
    and holds for what combining and the repair of its own check made, nothing else: another turn's work in it, or a
-   question of its agent's, and it is shown (`may_go_unseen`). Its agent is asked twice at most. A message, a Stop or Discard takes it out; a paused project's line stands still, and so does
+   question of its agent's, and it is shown (`may_go_unseen`). Where the step the item is in names an outcome
+   `combined`, combined work is neither shown nor goes in: the item goes where that leads (`engine/actions/combined.rs`),
+   whatever the project says, and nothing of it goes in before the person finishes it again. Where that
+   cannot be read just then, it is not known, which is not "no": the work stays out, and the next look asks again. Its agent is asked twice at most. A message, a Stop or Discard takes it out; a paused project's line stands still, and so does
    one with an edit of the person's own in the way. This line is not the one of turns that wait for room
    (`engine/turn_line.rs`). Only the page's requests and `workroom task finish` put work in it or move it (`POST
    /api/tasks/N/finish-line/first|out|take-back|go-on|run-again`), and only the page's request sets what becomes of combined work (`POST
