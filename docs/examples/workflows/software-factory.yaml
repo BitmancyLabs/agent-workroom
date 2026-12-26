@@ -20,7 +20,7 @@ id: software-factory
 name: Software factory
 about: Requests are sorted, planned when they are big, built, checked by another agent, and wait for you
 start: inbox
-stop_new_when_waiting: 5         # with 5 items waiting for you, nothing new starts
+stop_new_when_waiting: 5         # with 5 items waiting for you, nothing new starts by itself; what you start does
 
 steps:
   - id: inbox
@@ -65,7 +65,8 @@ steps:
     about: You read the plan and approve it, send it back, or drop it
     category: waiting
     on:
-      enter: [wait_for_person]
+      enter:   [wait_for_person]
+      comment: [{move_to: plan}]   # what you write goes to the planner, who changes the plan
     outcomes:
       approve: build
       changes: plan
@@ -124,10 +125,11 @@ steps:
 
   - id: ready
     name: Ready for me
-    about: The work passed its tests and its check. You look at it and decide
+    about: Another agent has checked the work, and says what it could not try. You look at it and decide
     category: waiting
     on:
-      enter: [wait_for_person]
+      enter:   [wait_for_person]
+      comment: [{move_to: build}]  # what you write is built and checked again
     outcomes:
       done:    finished
       changes: build
@@ -137,7 +139,8 @@ steps:
     about: Something is unclear, or the work came back too often. You say how it goes on
     category: waiting
     on:
-      enter: [wait_for_person]
+      enter:   [wait_for_person]
+      comment: [{move_to: sort}]   # your answer goes to the sorter, who asked
     outcomes:
       sort-again: sort
       plan:       plan

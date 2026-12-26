@@ -59,6 +59,16 @@ def software_factory(base, others):
     t = go("Unclear", "unclear")
     at(t, "needs-me")
     check(went(t) == ["sort", "needs-me"], "an unclear request comes to the person before anything is built", json.dumps(went(t)))
+    says("sort", "md SORTED Done when: work.txt exists.\noutcome small")
+    h.prompt(t, "The blue one.")
+    prompts = told(at(t, "ready"))
+    h.prompt(t, "Make it green.")
+    h.wait(t, lambda v: len(went(t)) > 6 and v["task"]["step"] == "ready" and rested(v), secs=120)
+    again = told(h.task(t))
+    check(went(t) == ["sort", "needs-me", "sort", "build", "test", "review", "ready", "build", "test", "review", "ready"]
+          and "The blue one." in prompts[1] and "Make it green." in again[4],
+          "what the person writes to an item that waits goes to the agent it is for, and changed work is checked again",
+          json.dumps([went(t), again[1:]])[:1200])
 
     t = go("No check", "small", plain)
     prompts = told(at(t, "ready"))

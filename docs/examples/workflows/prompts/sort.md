@@ -10,6 +10,9 @@ Reply with:
 3. **Done when**: two to five lines that a person or a program can check.
 4. **Size and why.**
 
+If the person answered a question or added something, put it into these lines: the agents after you see your reply, not
+the person's words.
+
 Then end with one word:
 
 - `small`: one clear change in a few places, easy to undo, and nothing from the list below.

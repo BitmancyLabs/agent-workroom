@@ -6,6 +6,10 @@ against where the work started, and what the project's own check said of it. Che
 "Done when" list, which was written before the work started. Read the files themselves: do not take the builder's word
 for what they hold or for what passes.
 
+What stands under "The person asked" in the builder's reply was said by the person after the list was written, as the
+builder tells it. Check the work against it too. Where it goes against a line of the list or makes something less safe,
+follow it, and say so at the top of your reply, so that the person sees what was done in their name.
+
 When the project's check ran, don't run the whole of it again. Try what it does not cover: each line of the list, the
 way the person would use the result, and where a line promises that something is prevented, try to make it happen. When
 the project has no check, or it could not run, say so first and try more yourself. When a line can't be tried here, say

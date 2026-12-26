@@ -217,8 +217,9 @@ task follows only the workflow its project uses. Besides Build and review and Bu
   check runs on the built work ([`run_check`](#the-projects-check-in-a-step)); a project without one goes on to the checker,
   who is told so. The checker is another agent, and [tries things](#a-step-that-tries-things) in a copy that is thrown away.
   Work that comes back is built three times at most since your last decision, then it is yours. Two items are built at once
-  (`max_items: 2`), and nothing new starts while five wait for you (`stop_new_when_waiting: 5`). Give
-  the checker a strong model on the Agents page: it is there for what the builder missed.
+  (`max_items: 2`), and nothing new starts by itself while five wait for you (`stop_new_when_waiting: 5`). What you write
+  to an item that waits for you goes to the agent it is for, the sorter, the planner or the builder, and changed work is
+  checked again. Give the checker a strong model on the Agents page: it is there for what the builder missed.
 - **Draft and approve** ([`draft-and-approve.yaml`](examples/workflows/draft-and-approve.yaml)): for writing that is
   not code. An agent writes the draft as a file in the item's work, the item waits for your OK, and `changes` with
   your reason sends it back to the writer.
