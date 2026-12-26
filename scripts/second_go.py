@@ -96,7 +96,18 @@ def base(root=ROOT):
         found = commit(known or "refs/remotes/origin/main")
         if not found and git(root, "fetch", "-q", "--depth=1", "origin", known or "refs/heads/main").returncode == 0:
             found = commit("FETCH_HEAD")
-        return git(root, "merge-base", found, "HEAD").stdout.strip() or found if found else None
+        if not found:
+            return None
+        shared = lambda: git(root, "merge-base", found, "HEAD").stdout.strip()
+        if known:
+            return shared() or found
+        # A branch that is behind main shares an older commit with it: set against main's newest, all that main got since
+        # would count as the change's own. So the history of both is fetched, further back only where that did not reach.
+        for depth in () if shared() else (30, 300):
+            git(root, "fetch", "-q", f"--depth={depth}", "origin", found, git(root, "rev-parse", "HEAD").stdout.strip())
+            if shared():
+                break
+        return shared() or None
     except (KeyError, OSError, ValueError, subprocess.TimeoutExpired):
         return None
 

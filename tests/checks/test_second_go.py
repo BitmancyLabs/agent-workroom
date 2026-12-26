@@ -177,6 +177,24 @@ class PageTest(Runners):
         subprocess.run(["git", "config", "uploadpack.allowAnySHA1InWant", "true"], cwd=whole, check=True)
         self.assertEqual(self.pages(menus=1), 0, self.said)
 
+    def test_a_branch_behind_main_is_judged_by_its_own_changes_only(self):
+        self.write(f"{TESTS}/pages-menus.mjs", self.fails("menus", 1))
+        self.commit()
+        for item, path in (("beside", "b"), ("shared", f"{TESTS}/kitpage.mjs")):
+            self.git("checkout", "-q", "-b", item, "main")
+            self.write(path, "its own"); self.commit()
+        self.git("checkout", "-q", "main")
+        self.write(f"{TESTS}/kitpage.mjs", "newer"); self.commit()
+        self.git("config", "uploadpack.allowAnySHA1InWant", "true")
+        self.event.write_text(json.dumps({"ref": "refs/heads/item"}))
+        whole = self.repo
+        for item, ends in (("beside", 0), ("shared", 1)):
+            (self.runs / "menus").unlink(missing_ok=True)
+            self.repo = self.top / item
+            subprocess.run(["git", "clone", "-q", "--depth=1", f"--branch={item}", f"file://{whole}", self.repo], check=True)
+            self.assertEqual(self.pages(menus=1), ends, self.said)
+        self.assertIn("the change alters what the tests share", self.said)
+
 
 class FlowTest(Runners):
     def flow(self, walk="pass", **times):
