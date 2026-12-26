@@ -53,6 +53,8 @@ const STILL_SECS: u64 = 3600;
 const STILL_SHORT_SECS: u64 = 600;
 /// How long from one look to the next while there is too little room.
 const AGAIN_SECS: u64 = 60;
+/// The longest wait before the next look for a finished task that was passed over: what goes on there can last for days.
+const PASSED_SECS: u64 = 60 * 60;
 /// How long what was found of the tasks that hold the most is told before it is looked for again.
 const HOLDERS_SECS: u64 = 1800;
 const DAY: i64 = 24 * 3600;
@@ -75,8 +77,10 @@ struct Seen {
     /// When the daily look was, and when the next one for want of room may be; 0 before the first.
     daily: i64,
     next: i64,
-    /// A finished task's copy was passed over, as something of the task still went on: the next look is the daily one again.
+    /// A finished task's copy was passed over, as something of the task still went on: the daily look comes again after
+    /// `wait` seconds, twice as long each time ([`PASSED_SECS`] at most).
     passed: bool,
+    wait: u64,
     /// Which tasks held the most when there was still too little room, and when that was found.
     holders: Option<(i64, Vec<Holder>)>,
     /// When a new task of an organization was last told.
@@ -304,8 +308,8 @@ impl Engine {
         let short = self.short_of_room().is_some();
         let daily = {
             let mut seen = lock(&self.disk_room.seen);
-            let daily =
-                seen.daily == 0 || now - seen.daily >= DAY || seen.passed && now >= seen.next;
+            let again = seen.passed && now - seen.daily >= minutes_waited(seen.wait) as i64;
+            let daily = seen.daily == 0 || now - seen.daily >= DAY || again;
             if !(daily || short && now >= seen.next)
                 || self.disk_room.looking.swap(true, Ordering::SeqCst)
             {
@@ -313,6 +317,11 @@ impl Engine {
             }
             seen.next = now + minutes_waited(AGAIN_SECS) as i64;
             if daily {
+                seen.wait = if again && seen.daily != 0 {
+                    (seen.wait * 2).min(PASSED_SECS)
+                } else {
+                    AGAIN_SECS
+                };
                 seen.daily = now;
                 seen.passed = false;
             }
@@ -618,10 +627,6 @@ impl Engine {
             if !finished || worktree::merge_head(wt).is_some() {
                 continue;
             }
-            if !self.nothing_goes_on(task_id) {
-                lock(&self.disk_room.seen).passed = true;
-                continue;
-            }
             // What the person put back stays.
             let wanted = self.db(|c| {
                 db::one(
@@ -631,6 +636,10 @@ impl Engine {
                 )
             });
             if !matches!(wanted, Ok(None)) {
+                continue;
+            }
+            if !self.nothing_goes_on(task_id) {
+                lock(&self.disk_room.seen).passed = true;
                 continue;
             }
             let mut start = self.starting.start(task_id, held);

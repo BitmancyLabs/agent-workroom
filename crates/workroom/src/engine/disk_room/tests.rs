@@ -496,7 +496,7 @@ fn a_look_that_comes_too_soon_after_a_finish_does_not_cost_a_day() {
         .unwrap();
     assert_eq!((p.state(t).as_str(), seen().daily), ("merged", 0));
 
-    // A look that finds something going on, and the one after it.
+    // A look that finds something going on, and the ones after it: the wait grows, as that can last for days.
     let look = |at: i64| {
         e.disk_room_tick(at);
         let since = std::time::Instant::now();
@@ -505,17 +505,26 @@ fn a_look_that_comes_too_soon_after_a_finish_does_not_cost_a_day() {
             std::thread::sleep(Duration::from_millis(5));
         }
     };
-    let at = now();
+    let mut at = now();
     lock(&e.flowing).insert(t);
     look(at);
-    assert!(copy.join("target/debug").exists() && seen().daily == at);
+    let began = at;
+    let mut waits = Vec::new();
+    while at < began + 4 * 60 * 60 {
+        let before = seen().daily;
+        at += AGAIN_SECS as i64;
+        look(at);
+        if seen().daily != before {
+            waits.push((seen().daily - before) / 60);
+        }
+    }
+    assert_eq!(waits, [1, 2, 4, 8, 16, 32, 60, 60]);
+    assert!(copy.join("target/debug").exists());
     lock(&e.flowing).remove(&t);
-    look(at + 1);
-    assert!(copy.join("target/debug").exists(), "not at every look");
-    look(at + AGAIN_SECS as i64);
+    look(at + PASSED_SECS as i64);
     assert!(!copy.join("target/debug").exists() && copy.join(".notes/what.md").is_file());
     // With nothing passed over it is a day again.
     let last = seen().daily;
-    look(at + 3 * AGAIN_SECS as i64);
+    look(last + 3 * PASSED_SECS as i64);
     assert_eq!(seen().daily, last);
 }
