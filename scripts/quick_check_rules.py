@@ -154,6 +154,8 @@ RULES = [
     (ENGINE + "work_file.rs", "flow:team_files page:team-files flow:documents"),
     (ENGINE + "messages/*", "flow:same_tools"),
     (ENGINE + "messages/crossing.rs", "unit:workroom flow:crossing flow:crossing_limits flow:crossing_kinds flow:places page:crossing"),
+    (ENGINE + "messages/always.rs", "unit:workroom flow:crossing_always flow:crossing_always_asks "
+     "flow:crossing_always_loop flow:crossing_always_ends flow:places page:crossing-always"),
     (ENGINE + "messages/crossing_person.rs", "unit:workroom flow:crossing flow:crossing_limits flow:places page:crossing"),
     (ENGINE + "starts_after.rs", "flow:starts_after page:links"),
     (ENGINE + "taking_back.rs", "unit:workroom flow:places"),

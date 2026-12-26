@@ -66,6 +66,9 @@ export type Block =
   // A task begun from an earlier message of another: each of the two says where the other is. `older`: that is the one
   // this task came from.
   | { t: "begun"; key: string; text: string; task: number; older: boolean }
+  // A message to or from another project went with nobody asked, as its direction is always allowed: `project` is the one
+  // of this task, whose settings say so.
+  | { t: "alwaysAllowed"; key: string; text: string; project: number }
   // The end of the project's command after Finish that did not end well, with a button to run it again (until a run
   // after it started).
   | { t: "afterAgain"; key: string; text: string; task: number; group: boolean; done: boolean }
@@ -723,6 +726,7 @@ const NOTES: { is: (d: any, where?: Where) => unknown; show: Show }[] = [
   { is: (d) => d.went_in_check, show: (c, e, d) => c.line(e, d.text ?? "") },
   { is: (d) => d.builds_cleared > 0, show: (c, e, d) => c.line(e, d.text ?? "") },
   { is: (d) => d.after_no || d.combine || d.made === "wrote", show: showStartedOrCombined },
+  { is: (d) => d.always_allowed?.project, show: (c, e, d) => c.alone({ t: "alwaysAllowed", key: `e${e.id}`, text: d.text ?? "", project: Number(d.always_allowed.project) }) },
 ];
 
 function showNote(c: Building, e: Ev, d: any) {

@@ -3,7 +3,8 @@
 //! Where it goes is Workroom's best guess, made anew each time the card is read, and nothing is guessed that is not
 //! plain: one project of that name, and in it its coordinator, or else its one open task. The person's Allow names both,
 //! and everything that may stand in the way is looked at again then, at both ends. Only the row of the ask, with the
-//! words it was made with, becomes the message.
+//! words it was made with, becomes the message. One that goes unasked, as the person always allows its direction
+//! (`always.rs`), goes through the same looks here.
 //!
 //! Area: Team.
 
@@ -20,8 +21,19 @@ fn still_open(ask: &Value) -> R<()> {
     Err(conflict(format!("this message {was}")))
 }
 
+/// By what an ask becomes a message.
+#[derive(Clone, Copy)]
+pub(super) enum By {
+    /// The person's yes to this one.
+    Yes,
+    /// Their yes to this one and to every later one from its project to that one.
+    Always,
+    /// Such a yes from before, by its number: the person does not see this one.
+    Direction(i64),
+}
+
 /// Words of a name for looking it up in what an agent wrote: small letters, one space between them and around.
-fn words(text: &str) -> String {
+pub(super) fn words(text: &str) -> String {
     let split = text.split(|c: char| !c.is_alphanumeric());
     let words: Vec<String> = split
         .filter(|w| !w.is_empty())
@@ -30,22 +42,26 @@ fn words(text: &str) -> String {
     format!(" {} ", words.join(" "))
 }
 
-/// The one project an agent's words can only mean: the one of that very name, else the one whose whole name is among the
-/// words. None when there is none, or more than one.
-fn meant(named: &str, projects: &[(i64, &str)]) -> Option<i64> {
+/// The projects an agent's words can mean: those of that very name, else those whose whole name is among the words. It is
+/// plain which one is meant where there is one.
+pub(super) fn meant(named: &str, projects: &[(i64, &str)]) -> Vec<i64> {
     let the_one = |which: &dyn Fn(&str) -> bool| -> Vec<i64> {
         let all = projects.iter().filter(|(_, name)| which(name));
         all.map(|(id, _)| *id).collect()
     };
     let exact = the_one(&|name| plain(name) == plain(named));
     let said = words(named);
-    let found = if exact.is_empty() {
+    if exact.is_empty() {
         the_one(&|name| !words(name).trim().is_empty() && said.contains(&words(name)))
     } else {
         exact
-    };
-    match found[..] {
-        [id] => Some(id),
+    }
+}
+
+/// The only one there is, if there is one alone.
+fn only(found: &[i64]) -> Option<i64> {
+    match found {
+        [id] => Some(*id),
         _ => None,
     }
 }
@@ -124,7 +140,7 @@ impl Engine {
                 db::rows(
                     c,
                     "SELECT c.id, c.uid, c.from_task, c.from_name, c.project_named, c.text, c.needs_reply, c.reply_to, \
-                     c.hop, c.ts, t.title AS from_title \
+                     c.hop, c.ts, c.asks_why, t.title AS from_title \
                      FROM crossings c LEFT JOIN tasks t ON t.id = c.from_task WHERE c.state = 'open' ORDER BY c.id",
                     [],
                 )
@@ -133,16 +149,9 @@ impl Engine {
         if rows.is_empty() {
             return rows;
         }
-        let read = self.around().and_then(|around| {
-            let tasks = self.db(|c| {
-                db::rows(
-                    c,
-                    "SELECT * FROM seen_tasks WHERE state NOT IN ('merged', 'done', 'discarded') AND archived_ts = 0 ORDER BY id",
-                    [],
-                )
-            })?;
-            Ok((around, tasks))
-        });
+        let read = self
+            .around()
+            .and_then(|around| Ok((around, self.open_for_crossing()?)));
         rows.into_iter()
             .map(|mut ask| {
                 let filled = match &read {
@@ -158,8 +167,19 @@ impl Engine {
             .collect()
     }
 
+    /// The open tasks, any of which may be one that a message can go to.
+    pub(super) fn open_for_crossing(&self) -> R<Vec<Value>> {
+        self.db(|c| {
+            db::rows(
+                c,
+                "SELECT * FROM seen_tasks WHERE state NOT IN ('merged', 'done', 'discarded') AND archived_ts = 0 ORDER BY id",
+                [],
+            )
+        })
+    }
+
     /// What the card says of one ask beside its words.
-    fn fill_card(&self, ask: &mut Value, around: &Around, tasks: &[Value]) -> R<()> {
+    pub(super) fn fill_card(&self, ask: &mut Value, around: &Around, tasks: &[Value]) -> R<()> {
         let from = self.row("tasks", ask["from_task"].as_i64().unwrap_or(0))?;
         let me = ask["from_task"].as_i64().unwrap_or(0);
         let needs_reply = ask["needs_reply"] == json!(1);
@@ -189,9 +209,17 @@ impl Engine {
                     None if tasks.is_empty() => "none of its open tasks can be given this message",
                     None => "",
                 };
-                json!({"project": p, "name": around.name(*p), "why": why, "tasks": tasks})
+                // Whether messages go there unasked already, and whether those from there come so.
+                let allowed = |from, to| always::allowed(&around.always, from, to).is_some();
+                let from = home.unwrap_or(0);
+                json!({"project": p, "name": around.name(*p), "why": why, "tasks": tasks,
+                    "always": allowed(from, *p), "back": allowed(*p, from)})
             })
             .collect();
+        // Why it asks although its direction is allowed: nothing to say once that was stopped.
+        if !to.iter().any(|t| t["always"] == json!(true)) {
+            ask["asks_why"] = json!("");
+        }
         // Where it goes, as far as that is plain.
         let reply_to = ask["reply_to"].as_i64().unwrap_or(0);
         let (mut project, mut task, mut hint) = (0, 0, String::new());
@@ -211,7 +239,7 @@ impl Engine {
         } else {
             let names: Vec<(i64, &str)> = others.iter().map(|p| (*p, around.name(*p))).collect();
             let named = ask["project_named"].as_str().unwrap_or("");
-            project = meant(named, &names).unwrap_or(0);
+            project = only(&meant(named, &names)).unwrap_or(0);
             let there = to.iter().find(|t| t["project"] == json!(project));
             let tasks = there.and_then(|t| t["tasks"].as_array());
             let tasks = tasks.map_or(&[][..], Vec::as_slice);
@@ -223,9 +251,10 @@ impl Engine {
                     .map_or(0, |t| t["id"].as_i64().unwrap_or(0)),
             };
         }
-        if ask["hop"].as_i64().unwrap_or(0) >= MAX_HOPS {
+        let said = ask["asks_why"].as_str().unwrap_or("").contains(IN_A_ROW);
+        if ask["hop"].as_i64().unwrap_or(0) >= MAX_HOPS && !said {
             hint = format!(
-                "{MAX_HOPS} messages in a row went from agent to agent before this one, each started by the one \
+                "{MAX_HOPS} {IN_A_ROW} went from agent to agent before this one, each started by the one \
                  before. {hint}"
             );
         }
@@ -243,6 +272,15 @@ impl Engine {
 
     /// The person allows one message to go to the task they picked: it becomes a message, and is given as any is.
     pub fn allow_crossing(self: &Arc<Self>, id: i64, body: &Value) -> R<Value> {
+        self.let_cross(id, body, By::Yes)
+    }
+
+    /// The person allows this message, and every later one from its project to the one they picked.
+    pub fn always_allow_crossing(self: &Arc<Self>, id: i64, body: &Value) -> R<Value> {
+        self.let_cross(id, body, By::Always)
+    }
+
+    fn let_cross(self: &Arc<Self>, id: i64, body: &Value, by: By) -> R<Value> {
         let picked = |key: &str| body[key].as_i64().filter(|n| *n != 0);
         let (Some(project), Some(to)) = (picked("project_id"), picked("task")) else {
             return Err(no(
@@ -250,12 +288,21 @@ impl Engine {
                 "pick the project and the task whose agent is given the message",
             ));
         };
-        let (m, ended) = self.cross(id, project, to)?;
-        let (message, from) = (
-            m["id"].as_i64().unwrap_or(0),
-            m["from_task"].as_i64().unwrap_or(0),
-        );
-        self.asked_settled(id, from);
+        let (m, ended) = {
+            let _one = lock(&ONE_ASK);
+            self.cross(id, project, to, by)?
+        };
+        self.asked_settled(id, m["from_task"].as_i64().unwrap_or(0));
+        let said = self.give_across(&m, ended);
+        let message = m["id"].as_i64().unwrap_or(0);
+        let state = self.row("messages", message)?["state"].clone();
+        Ok(json!({"ok": true, "message": message, "state": state, "said": said}))
+    }
+
+    /// A message that crossed is shown at both its ends, and given as any is. Says what became of it, for the person alone.
+    pub(super) fn give_across(self: &Arc<Self>, m: &Value, ended: bool) -> String {
+        let number = |key: &str| m[key].as_i64().unwrap_or(0);
+        let (message, from, to) = (number("id"), number("from_task"), number("to_task"));
         self.maker_wrote(from, to);
         for (item, dir) in [(from, "out"), (to, "in")] {
             let mut shown = json!({"id": message, "from": from, "from_name": m["from_name"], "to": to,
@@ -264,22 +311,23 @@ impl Engine {
             shown["dir"] = json!(dir);
             self.emit(item, 0, "message", shown);
         }
-        let said = if ended {
+        if ended {
             self.messages_to_ended(to);
             format!("item {to} ended before it was given the message")
         } else {
             self.deliver(message)
-        };
-        let state = self.row("messages", message)?["state"].clone();
-        Ok(json!({"ok": true, "message": message, "state": state, "said": said}))
+        }
     }
 
-    /// Look at everything again, write the person's yes, and make the message: all under one hold, so that a second press
-    /// finds the ask decided. Gives the message, and whether its task has ended meanwhile.
-    fn cross(&self, id: i64, project: i64, to: i64) -> R<(Value, bool)> {
-        let _one = lock(&ONE_ASK);
+    /// Look at everything again, write by what it goes, and make the message: all under one hold of [`ONE_ASK`], which the
+    /// caller has, so that a second press finds the ask decided, and Stop is answered before or after it. Gives the message,
+    /// and whether its task has ended meanwhile.
+    pub(super) fn cross(&self, id: i64, project: i64, to: i64, by: By) -> R<(Value, bool)> {
         let ask = self.row("crossings", id)?;
-        still_open(&ask)?;
+        // One that is looked at to go unasked is on no card yet.
+        if !(matches!(by, By::Direction(_)) && ask["state"] == json!(GOING)) {
+            still_open(&ask)?;
+        }
         let number = |key: &str| ask[key].as_i64().unwrap_or(0);
         let from = number("from_task");
         let around = self.around()?;
@@ -306,12 +354,32 @@ impl Engine {
                 format!("task {to} has {MAX_UNREAD} messages waiting already"),
             ));
         }
-        // Past the limits a message between two items is held for the person, whose Release starts its chain again. This
-        // one is before them already: their yes is that release.
-        let (chain, hop) = if number("hop") >= MAX_HOPS || pair >= PAIR_LIMIT {
-            (0, 0)
+        // Past the limits a message between two items is held for the person, whose Release starts its chain again. One
+        // that is before them already has that release in their yes. One they do not see has none: it asks.
+        let past = if number("hop") >= MAX_HOPS {
+            format!(
+                "{MAX_HOPS} {IN_A_ROW} went from agent to agent, each started by the one before"
+            )
+        } else if pair >= PAIR_LIMIT {
+            let minutes = PAIR_WINDOW / 60;
+            format!("that task was sent {PAIR_LIMIT} messages by this one in the last {minutes} minutes")
         } else {
+            String::new()
+        };
+        if matches!(by, By::Direction(_)) {
+            if !past.is_empty() {
+                return Err(conflict(past));
+            }
+            let text = ask["text"].as_str().unwrap_or("");
+            let (chain, turn) = (number("chain"), number("from_turn"));
+            if self.db(|c| sent_already(c, from, to, text, chain, turn))? {
+                return Err(conflict("that task was sent this text already"));
+            }
+        }
+        let (chain, hop) = if past.is_empty() {
             (number("chain"), number("hop"))
+        } else {
+            (0, 0)
         };
         // Sent somewhere else than to who asked, it is no answer there.
         let answered = number("reply_to");
@@ -328,29 +396,66 @@ impl Engine {
                 format!("the message was not sent: the record could not take it ({e})"),
             )
         };
-        self.rec(
-            "person",
-            "message.allow",
-            &subject(from),
-            json!({"ask": id, "from": from, "to": {"project": project, "item": to}, "sha256": sha}),
-        )
-        .map_err(not_sent)?;
+        let home = around.home(&sender).unwrap_or(0);
+        // Always allowed already, it is one yes more.
+        let new = match by {
+            By::Always if always::allowed(&around.always, home, project).is_none() => {
+                self.new_direction(&around, home, project, id)?
+            }
+            _ => 0,
+        };
+        let whither = json!({"project": project, "item": to});
+        let (went_by, kept) = match by {
+            By::Direction(one) => (
+                one,
+                self.rec(
+                    "workroom",
+                    "message.pass",
+                    &subject(from),
+                    json!({"ask": id, "direction": one, "from": from, "to": whither, "sha256": sha}),
+                ),
+            ),
+            By::Yes | By::Always => (
+                0,
+                self.rec(
+                    "person",
+                    "message.allow",
+                    &subject(from),
+                    json!({"ask": id, "from": from, "to": whither, "sha256": sha}),
+                ),
+            ),
+        };
+        if let Err(e) = kept {
+            self.no_direction(new, home);
+            return Err(not_sent(e));
+        }
         // Held until the record has it: nothing gives a held message, also where Workroom stops here.
         let row = json!({"from_task": from, "from_turn": ask["from_turn"], "from_actor": ask["from_actor"],
             "from_name": ask["from_name"], "to_task": to, "text": text, "needs_reply": ask["needs_reply"],
             "reply_to": reply_to, "chain": chain, "hop": hop, "crossing": id, "state": "held",
-            "why": "You allowed it, and Workroom stopped before it was sent: let it go or drop it."});
-        let (message, ended) = self.db(|c| {
+            "why": "It was allowed, and Workroom stopped before it was sent: let it go or drop it."});
+        let who = if went_by == 0 {
+            people::at_hand()
+        } else {
+            String::new()
+        };
+        let made = self.db(|c| {
             let all = c.unchecked_transaction().map_err(|e| e.to_string())?;
+            // A project that moves meanwhile ends it without waiting for anybody (`placing.rs`).
+            if went_by != 0 && !always::counts(c, went_by)? {
+                return Err("messages in this direction are not always allowed any more".into());
+            }
+            always::begin(c, new)?;
             let made = write_message(c, &row)?;
             db::exec(
                 c,
-                "UPDATE crossings SET state = 'allowed', message = ?1, decided_ts = ?2, person_id = ?3, from_project = ?4 WHERE id = ?5",
-                params![made.0, now(), people::at_hand(), around.home(&sender).unwrap_or(0), id],
+                "UPDATE crossings SET state = 'allowed', message = ?1, decided_ts = ?2, person_id = ?3, from_project = ?4, direction = ?6 WHERE id = ?5",
+                params![made.0, now(), who, home, id, went_by],
             )?;
             all.commit().map_err(|e| e.to_string())?;
             Ok(made)
-        })?;
+        });
+        let (message, ended) = made.inspect_err(|_| self.no_direction(new, home))?;
         let sent = self.rec(
             ask["from_actor"].as_str().unwrap_or(""),
             "message.send",
@@ -361,12 +466,13 @@ impl Engine {
                 "text": text, "sha256": sha}),
         );
         if let Err(e) = sent {
+            self.no_direction(new, home);
             self.db(|c| {
                 let all = c.unchecked_transaction().map_err(|e| e.to_string())?;
                 db::exec(c, "DELETE FROM messages WHERE id = ?1", params![message])?;
                 db::exec(
                     c,
-                    "UPDATE crossings SET state = 'open', message = 0, decided_ts = 0, person_id = '' WHERE id = ?1",
+                    "UPDATE crossings SET state = 'open', message = 0, decided_ts = 0, person_id = '', direction = 0 WHERE id = ?1",
                     params![id],
                 )?;
                 all.commit().map_err(|e| e.to_string())
@@ -483,7 +589,7 @@ mod tests {
             ("kitchen", None),
             ("", None),
         ] {
-            assert_eq!(meant(named, &all), project, "{named:?}");
+            assert_eq!(only(&meant(named, &all)), project, "{named:?}");
         }
     }
 }

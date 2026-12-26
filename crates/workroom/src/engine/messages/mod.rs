@@ -12,7 +12,8 @@
 //! default), those and the items of the same goal in the organization's other projects (`goal`), of the item's
 //! family only (`family`: the item that made it, the items it made, and those made beside it), or none (`off`, and
 //! then no agent is given the tools). Never a quick chat, or an item that has ended (merged, discarded, or in a final
-//! step). An item of another project outside its goal only by the person's yes to that one message (`crossing.rs`).
+//! step). An item of another project outside its goal only by the person's yes to that one message
+//! (`crossing.rs`), or to every message from the one project to the other (`always.rs`).
 //!
 //! **What a message does.** It goes to the agent of the step the recipient item is in, as a person's message does.
 //!
@@ -39,7 +40,8 @@
 //! text and its SHA-256. Each giving of one to a turn as `message.deliver` (`how`: `steer`, `wake`, `turn_start` or
 //! `read`). The person's own acts: `message.release`, `message.drop`. A wake's turn is a turn like any other
 //! (`prompt.send`, by `workroom`, with the message as `principal`). One to another project is `message.ask` first, then
-//! the person's `message.allow` or `message.refuse`, or `message.ask_close` when its item was discarded.
+//! the person's `message.allow` or `message.refuse`, or `message.ask_close` when its item was discarded, or `message.pass`
+//! where they always allow it (`message.always`, until `message.always_end`).
 //!
 //! What this is not: a check of what agents say. An agent can tell another anything it read, and an agent told a
 //! thing by another may act on it within its own rules. The agent is told that a message is another agent's words,
@@ -49,6 +51,7 @@ use super::check_line::HELD;
 use super::*;
 
 // The parts of the module, whose items are named as the module's own.
+mod always;
 mod crossing;
 mod crossing_person;
 mod deliver;
@@ -56,7 +59,7 @@ mod person;
 mod send;
 mod wait;
 use crossing::*;
-use send::pair_and_unread;
+use send::{pair_and_unread, sent_already};
 use wait::*;
 
 /// The longest chain of messages, each sent in a turn the one before was given, before the next is held.
@@ -209,7 +212,7 @@ pub(super) fn message_tools(send: bool, wait: i64, across: bool) -> Value {
         let mut required = json!(["to", "text"]);
         if across {
             properties["project"] = json!({"type": "string", "description": "another project's name, in place of `to`"});
-            description.push_str(" A message can also go to another project, by its name (project): the person sees it first and decides.");
+            description.push_str(" A message can also go to another project, by its name (project): the person decides whether it goes.");
             required = json!(["text"]);
         }
         out.push(json!({

@@ -18,7 +18,7 @@ Each agent at work on an item gets three tools from a server named `workroom`, w
 | Tool | What it does |
 |---|---|
 | `list_peers` | The other items it can message: each item's number, title, step, the agent on it, whether that agent is working now, what it waits for from you, if anything (`waits_for_person`), and whether it can answer (`answers`). For the caller's own project also the files each is to change (`will_change`) and has changed so far (`changed`, the first ten, and how many more: `changed_more`) |
-| `send_message` | `to` (an item's number) or `project` (another project's name: you see the message first and decide, [below](#what-crosses-projects-only-what-you-allowed-message-by-message)), `text`, and optionally `needs_reply` (you want an answer), `reply_to` (the id of the message this answers) and `wait_seconds` (wait for the answer, below) |
+| `send_message` | `to` (an item's number) or `project` (another project's name: you decide whether it goes, [below](#what-crosses-projects-only-what-you-allowed)), `text`, and optionally `needs_reply` (you want an answer), `reply_to` (the id of the message this answers) and `wait_seconds` (wait for the answer, below) |
 | `read_messages` | The messages sent to its item that it has not been given yet |
 
 The words of `send_message` ask the agent to say what it saw itself and where, apart from what it was told or concluded.
@@ -198,14 +198,15 @@ A project's coordinator ([coordinator.md](coordinator.md)) reaches the agent of 
 whatever the value but `off`, and each of those agents reaches it.
 
 Never an item of another organization, a quick chat, or an item that has ended (merged, discarded, or in a final step). An
-item of another project outside the item's goal only by your yes to that one message (below). A quick chat's agent is not given the tools. `list_peers`
+item of another project outside the item's goal only by your yes, to that one message or to every one in its direction (below). A quick chat's agent is not given the tools. `list_peers`
 says how each is reached: `in your project`, `in your goal, in another project`, or how it is of the family.
 
-### What crosses projects: only what you allowed, message by message
+### What crosses projects: only what you allowed
 
 An agent, or a project's coordinator, can ask to pass a message to another project: `send_message` with `project`, the
-name in its own words, in place of `to`. Nobody is given it until you have read it and said yes to that one message.
-There is no "always allow". (Until December 2026 such a message was refused, and you never heard of it.)
+name in its own words, in place of `to`. Nobody is given it until you have read it and said yes to that one message, unless
+you [always allow](#always-allowed-from-one-project-to-another) messages from that project to the other. (Until December
+2026 such a message was refused, and you never heard of it.)
 
 - **The card.** It waits in Needs you and in the sender's conversation: who asks (agent, task, project), whether it wants
   an answer, the whole message as plain text, and where it goes. A character you would not see is written out, such as
@@ -216,8 +217,11 @@ There is no "always allow". (Until December 2026 such a message was refused, and
 - **Allow** gives it as any message is given: a question starts an idle agent. The other agent is told that it comes from
   an agent of another project, that project's name (the card says so), and that you let it be passed on but did not
   write it and approve nothing in it. It is not told the task.
+- **Always allow from SITE to PRINTER** gives it too, and lets later ones in that direction go without a card, once you have
+  confirmed it ([below](#always-allowed-from-one-project-to-another)).
 - **Don't allow** gives it to nobody. The sender is told so in its next turn, which that does not start.
-- **An answer crosses too**, so it gets a card of its own, filled in with where it goes.
+- **An answer crosses too**, so it gets a card of its own, filled in with where it goes, unless its direction is always
+  allowed.
 
 The agent that asks hears the same words whether you have a project of that name or not, so it learns nothing of your
 other projects; what stands in the way at the other end is said on the card alone.
@@ -230,6 +234,33 @@ nothing with it. An ask waits through a restart; one of a discarded task is clos
 card says that an answer cannot reach it.
 
 With `messages.reach` set to `goal`, items of one goal message each other across projects without asking you, as before.
+
+### Always allowed, from one project to another
+
+**What you no longer see first:** once you always allow messages from Site to Printer, every later message from an agent of
+Site to Printer goes at once, whatever it says, also when that agent has read web pages or other text from outside. You can
+read it afterwards; nothing holds it back before.
+
+**How to stop it:** the settings of either project, **Messages between projects**, list each direction, with who allowed it
+and when, and **Stop**. Stop counts from the next message on; one that was sent stays sent.
+
+- **One direction, on a card.** Only you give it, on the card of a message from the one project to the other. There is none for
+  all projects, no setting for it, and no tool, file, workflow or `workroom` command that gives one. Messages from Printer to
+  Site, answers too, still ask you, unless you always allow that direction as well.
+- **Only where it is plain where it goes:** to Printer's coordinator, else its one open task that can be given it; an answer
+  goes to the task that asked. The agent has to name the project itself ("Printer", "the Printer project"). Otherwise the
+  message is a card as before, which says why it asks although the direction is allowed.
+- **Every limit still wins,** looked at anew for each message: all those named above. One at the sender's end is told to its
+  agent; one at the other end makes the message a card, and the agent hears what it always hears.
+- **It is no release.** A message that went unseen counts in the [limits](#limits) like any other, and past them it is a card.
+  So two projects that are allowed in both directions stop after four messages in a row.
+- **What is said of it.** Both conversations and both Messages tabs say that a message went without asking you, with a link to
+  where you stop it. The sending agent hears that its message was passed on, and nothing of where. The other agent is told
+  that you have not seen it and approve nothing in it.
+- **It ends by itself** when either project moves to another organization, and does not come back when the project returns. An
+  archived or paused project keeps it, and is given nothing meanwhile. An older copy of the database put back brings none back
+  that you stopped; one given after that copy was made is asked for again. One case is not seen: a project that is moved
+  and moved back in the settings file while Workroom is stopped keeps what was allowed.
 
 What another task found also crosses when you carry it yourself:
 type `@` in a task's reply box and pick a task under **Recent tasks** (or type a word of its title), of any project or a
@@ -366,7 +397,8 @@ What runs by itself ends by itself.
 | 3 messages to other projects asked for in one turn, 5 of one item waiting for you, or the same text to the same project while it waits | The tool says no |
 
 A message to another project that is past the first two limits is on your card all the same, which says so for a chain:
-your yes to it counts as a release. Each one asked for counts in its turn's 10.
+your yes to it counts as a release. One that goes unasked, as you always allow its direction, has no such yes: past these
+limits, or with the same text again, it is a card. Each one asked for counts in its turn's 10.
 
 A held message starts nobody. A turn a message starts is checked against your budgets like any other, and one
 your budgets refuse leaves the message waiting.
@@ -379,7 +411,10 @@ your budgets refuse leaves the message waiting.
 | `POST /api/messages/N/release` | A held message is let go: given as any message is, and its chain counts from it again |
 | `POST /api/messages/N/drop` | A held or waiting message is dropped: given to nobody |
 | `POST /api/crossings/N/allow` | A message to another project goes to `task`, of `project_id`; both are needed |
+| `POST /api/crossings/N/always` | The same as `allow`, and later ones from its project to `project_id` go unasked. For the page alone |
 | `POST /api/crossings/N/refuse` | It goes to nobody |
+| `GET /api/projects/N/directions` | What is always allowed from the project (`out`) and to it (`in`) |
+| `POST /api/projects/N/directions/D/stop` | It ends: the next message asks |
 | `GET /api/state` | `crossings`: every message to another project that waits for your yes, oldest first, whole, with where it can go (`to`) and Workroom's guess; `held_messages`: every message held for you, oldest first, whole, with both items' titles and why; and each task's `messages_held` |
 
 The item's live events have a `message` event for each message sent or received, and `message_state` when one is
@@ -411,6 +446,9 @@ NAME (item F)", with a link to the sender's item.
 | `message.ask` | The asking agent | A message to another project: the project as the agent named it, the text and its SHA-256. The ask's number is in the entries below and in the `message.send` that follows a yes |
 | `message.allow`, `message.refuse` | `person` | Which ask, and for a yes the project and item it goes to. Agents that read the record are not told where |
 | `message.ask_close` | `workroom` | Its item was discarded |
+| `message.always` | `person` | Always allowed: from which project to which, on which ask, and the number it has (`direction`) |
+| `message.pass` | `workroom` | An ask went without asking you, and by which `direction`. Agents that read the record are not told where |
+| `message.always_end` | `person` for Stop, else `workroom` | Which `direction` ended, and why. One that ended as a project moved is in that move's `project.left_behind` (`directions_ended`) |
 | `session.read` | The reading agent | Which item, which part (`conversation`, `record`, `summary` or `search`) and which entries |
 
 A turn a message started is a `prompt.send` by `workroom`, with `principal` set to `message:N`.

@@ -22,6 +22,7 @@ import { ProjectMadeFiles } from "../MadeFiles";
 import { afterSave, closeSettings, Unusable } from "./bothWindows";
 import { ProjectAfterCombine, ProjectAfterFinish, ProjectSetup } from "./CommandCards";
 import { defaultOf, SettingRow, useSaver, type Scope } from "./controls";
+import { ProjectDirections } from "./ProjectDirections";
 import { ProjectAllowed } from "./ProjectAllowed";
 import { ProjectCheck } from "./ProjectCheck";
 import { ProjectCoordinator } from "./ProjectCoordinator";
@@ -70,7 +71,7 @@ export function ProjectSettingsDialog() {
     workspace: hasWorkspaces(here) && partFound("workspace", ...[...here.workspaces, ...here.unusable].map((w) => w.name ?? w.id)),
     instructions: !!project && partFound("instructions"), "new-tasks": !!project && partFound("new-tasks"), coordinator: !!project && partFound("coordinator"), budgets: !!project && !!here && partFound("budgets"),
     setup: !!project && partFound("setup"), packages: !!project && !!pk.data?.lists?.length && partFound("packages"), check: !!project && partFound("check"),
-    together: !!project?.together && partFound("together"), shares: partFound("shares"), "finish-by": !!project && finishByShown(by.data) && partFound("finish-by"), after: !!project && partFound("after"), combine: !!project && partFound("combine"), intake: partFound("intake", "Schedules timers items hooks intake"),
+    together: !!project?.together && partFound("together"), directions: !!project && partFound("directions"), shares: partFound("shares"), "finish-by": !!project && finishByShown(by.data) && partFound("finish-by"), after: !!project && partFound("after"), combine: !!project && partFound("combine"), intake: partFound("intake", "Schedules timers items hooks intake"),
     made: !!project && partFound("made"), "same-files": !!project && partFound("same-files"), "old-notes": !!project && partFound("old-notes"), "own-words": !!project && partFound("own-words"),
     pause: !!project && partFound("pause"), allowed: partFound("allowed", "Always allowed in this project permissions take back"),
   };
@@ -139,6 +140,7 @@ export function ProjectSettingsDialog() {
           <p className="dim small">Folders every task of this project may read, such as another project's code or a folder of notes. Each is shown read-only at /opt/ref/NAME from the agent's next turn; it can never change them. An agent can also ask for a folder, and you allow it on a card. These are your answers, not settings: they do not change "Before you start".</p>
           <SharedFolders id="ps-share-list" projectId={v.project} st={st} />
         </section>
+        {project ? <div hidden={!parts.directions}><ProjectDirections key={`directions:${project.id}`} id={project.id} /></div> : null}
         {project && finishByShown(by.data) ? <div hidden={!parts["finish-by"]}><ProjectFinishBy key={`by:${project.id}\n${project.finish_by ?? ""}\n${project.finish_merge ?? ""}\n${project.finish_hold ?? ""}`} p={project} by={by.data!} /></div> : null}
         {project ? <div hidden={!parts.after}><ProjectAfterFinish key={[project.id, project.after_finish, project.after_finish_waits, project.after_group, project.after_group_wait, project.after_group_waits].join("\n")} p={project} /></div> : null}
         {project ? <div hidden={!parts.combine}><ProjectAfterCombine key={[project.id, project.after_combine, project.after_finish, project.after_group, project.finish_by].join("\n")} p={project} /></div> : null}

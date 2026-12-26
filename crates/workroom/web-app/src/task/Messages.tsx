@@ -18,15 +18,18 @@ import { queryClient } from "../lib/query";
 import { later, reread, useLiveReread, type Later } from "../lib/soon";
 import { ago, clockTime } from "../lib/time";
 import { Markdown } from "../lib/Markdown";
+import { AlwaysWhere } from "./AlwaysWhere";
 import { CardButton, Fold, FromTask, WaitCard } from "./WaitCard";
 
 export type Message = {
   id: number; from_task: number; from_name: string; to_task: number; text: string; needs_reply: boolean; reply_to: number;
   chain: number; hop: number; state: "waiting" | "delivered" | "held" | "dropped" | string; why: string;
   created_ts: number; delivered_ts: number; dir: "in" | "out"; how?: string;
+  /** What let it go to another project with nobody asked; 0 for every other. */
+  direction: number;
 };
 type Peer = { item: number; title: string; step: string; agent: string; working: boolean; relation: string; started?: boolean; waits_for_person?: string | null };
-type Box = { messages: Message[]; held: number; waiting: number; reach: string; peers: Peer[] };
+type Box = { project: number; messages: Message[]; held: number; waiting: number; reach: string; peers: Peer[] };
 
 // Each state in the person's words, and how it looks. Held is the one that waits on the person.
 const MESSAGE_STATES: Record<string, [string, string, Tone]> = {
@@ -87,7 +90,7 @@ function ItemLink({ id, title, className }: { id: number; title?: string; classN
     title={title ? `Open item ${id}: ${title}` : `Open item ${id}`}>{title || `item ${id}`}</a>;
 }
 
-function MessageRow({ m, st, confirm }: { m: Message; st: any; confirm: ReturnType<typeof useConfirm>[1] }) {
+function MessageRow({ m, project, st, confirm }: { m: Message; project: number; st: any; confirm: ReturnType<typeof useConfirm>[1] }) {
   const inbound = m.dir === "in";
   const other = inbound ? m.from_task : m.to_task;
   // Of a task that was moved to another organization since, only that.
@@ -113,6 +116,7 @@ function MessageRow({ m, st, confirm }: { m: Message; st: any; confirm: ReturnTy
         {m.state === "held" ? <p data-slot="msg" className="m-0 text-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{m.text}</p>
           : <Markdown className="text-sm" text={m.text} />}
         {m.reply_to ? <span data-slot="msg" className="text-xs text-muted-foreground">{`Answers message #${m.reply_to}`}</span> : null}
+        {m.direction ? <span data-slot="msg" className="msg-always text-xs text-muted-foreground">{inbound ? "Came without asking you: messages from that project to this one are always allowed. " : "Went without asking you: messages from this project to that one are always allowed. "}<AlwaysWhere project={project} /></span> : null}
         {m.state === "held" ? (
           <div data-slot="msg" className="mt-1 flex flex-col gap-2 rounded-xl bg-card p-3">
             {m.why ? <p data-slot="msg" className="m-0 text-xs text-muted-foreground">{m.why}</p> : null}
@@ -178,11 +182,11 @@ export function MessagesPane({ id }: { id: number }) {
           {held.length ? (
             <Card id="msg-held" title={held.length === 1 ? "A message waits for you" : `${held.length} messages wait for you`} icon={Hand}
               hint="Agents that started each other too many times in a row, or too often, are stopped here. Release gives it to the agent; drop gives it to nobody.">
-              <ul data-slot="msg" className="divide-y">{held.map((m) => <MessageRow key={m.id} m={m} st={st} confirm={confirm} />)}</ul>
+              <ul data-slot="msg" className="divide-y">{held.map((m) => <MessageRow key={m.id} m={m} project={box.project} st={st} confirm={confirm} />)}</ul>
             </Card>
           ) : null}
           <Card id="msg-list" title="Messages" icon={MessagesSquare} hint="What this item's agent sent to other items' agents, and what they sent it, newest first.">
-            {rest.length ? <ul data-slot="msg" className="divide-y">{rest.map((m) => <MessageRow key={m.id} m={m} st={st} confirm={confirm} />)}</ul>
+            {rest.length ? <ul data-slot="msg" className="divide-y">{rest.map((m) => <MessageRow key={m.id} m={m} project={box.project} st={st} confirm={confirm} />)}</ul>
               : held.length ? <p data-slot="msg" className="m-0 px-4 py-3 text-sm text-muted-foreground">No other messages.</p>
               : <EmptyState icon={<MessagesSquare className="size-5" />} title="No messages yet"
                 body={box.reach === "off" ? REACH_WORDS.off : "When an agent at work messages another item’s agent, both items show it here: what was said, and whether it was given."} />}

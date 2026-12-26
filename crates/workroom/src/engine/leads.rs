@@ -16,7 +16,8 @@
 //!
 //! **What it cannot do.** Answer a permission request or a question, merge, finish or discard a task, close one it did
 //! not make or one that changed a file, change a workflow, a rule or a setting: none of that is a tool, and a message
-//! approves nothing. Nor reach another project, but by a message the person read and allowed (`messages/crossing.rs`).
+//! approves nothing. Nor reach another project, but by a message the person read and allowed (`messages/crossing.rs`),
+//! or in a direction they always allow (`messages/always.rs`).
 //! The tasks it starts run as every task of the project does, with its rules, workflow and budgets.
 //!
 //! **When it runs.** When the person writes to it, and when news of the project starts it, never on a timer. News is

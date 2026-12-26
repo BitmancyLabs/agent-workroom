@@ -99,27 +99,19 @@ impl Engine {
         }
         let (chain, hop) = self.chain_after(caller.turn_id)?;
         let counts = self.db(|c| {
-            let n = |sql: &str, p: &[&dyn rusqlite::ToSql]| -> Result<i64, String> {
-                Ok(db::one(c, sql, p)?
-                    .and_then(|r| r["n"].as_i64())
-                    .unwrap_or(0))
-            };
             let (pair, unread) = pair_and_unread(c, caller.task_id, to)?;
             Ok((
                 sent_in_turn(c, caller.turn_id)?,
                 pair,
                 unread,
-                n(
-                    "SELECT COUNT(*) AS n FROM messages WHERE from_task = ?1 AND to_task = ?2 AND text = ?3 AND (chain = ?4 AND ?4 != 0 OR from_turn = ?5)",
-                    &[&caller.task_id, &to, &text, &chain, &caller.turn_id],
-                )?,
+                sent_already(c, caller.task_id, to, &text, chain, caller.turn_id)?,
             ))
         })?;
         let (this_turn, pair, unread, same) = counts;
         if this_turn >= MAX_PER_TURN {
             return Err(too_many_sent());
         }
-        if same > 0 {
+        if same {
             return Err(no(409, format!("you sent item {to} this text already")));
         }
         if unread >= MAX_UNREAD {
@@ -327,6 +319,20 @@ impl Engine {
                     && asked["to_task"] == m["from_task"]
             })
     }
+}
+
+/// Whether one item sent another this very text before, in the same chain or the same turn.
+pub(super) fn sent_already(
+    c: &Connection,
+    from: i64,
+    to: i64,
+    text: &str,
+    chain: i64,
+    turn: i64,
+) -> Result<bool, String> {
+    let sql = "SELECT id FROM messages WHERE from_task = ?1 AND to_task = ?2 AND text = ?3 \
+               AND (chain = ?4 AND ?4 != 0 OR from_turn = ?5) LIMIT 1";
+    Ok(db::one(c, sql, params![from, to, text, chain, turn])?.is_some())
 }
 
 /// How many messages one item sent another in the last [`PAIR_WINDOW`], and how many wait or are held for that other.

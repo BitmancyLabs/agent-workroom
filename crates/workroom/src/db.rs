@@ -96,9 +96,14 @@ pub mod tries;
 /// what each task was given of the web and of remote tools (`engine::note_origins`).
 /// `crossings` holds the messages agents asked to pass to another project (`engine::messages`): the words exactly as the
 /// person is shown them, the project as the agent named it (empty for an answer, which `reply_to` names the message of),
-/// what became of it (`state`: `open`, `allowed`, `refused`, or `closed` when its task was discarded), the `message` a
+/// what became of it (`state`: `going` until it is known whether it goes with nobody
+/// asked, `open`, `allowed`, `refused`, or `closed` when its task was discarded), the `message` a
 /// yes made of it and the project its sender was of then (`from_project`), the turn that was told of a no (`told_turn`),
-/// and who decided (`person_id`).
+/// and who decided (`person_id`). For one that went with nobody asked, `direction` is what let it; for one that asks although
+/// its direction is always allowed, `asks_why` says why.
+/// `directions` holds from which project to which one the person always allows messages (`engine::messages`): one row for each
+/// yes, with the organization both were in then, the ask on whose card it was given, who gave it and when. It counts while
+/// `ended_ts` is 0, and `ended` says why it does not any more.
 /// `people` holds the people of this Workroom (`crate::people`, which makes the table).
 ///
 /// `projects` stands here as the first version of the database had it. The second takes what is about its folder out of it,
@@ -319,6 +324,10 @@ CREATE TABLE IF NOT EXISTS crossings (id INTEGER PRIMARY KEY, from_task INTEGER 
 CREATE INDEX IF NOT EXISTS crossings_state ON crossings (state, id);
 CREATE INDEX IF NOT EXISTS crossings_from ON crossings (from_task, state);
 CREATE INDEX IF NOT EXISTS crossings_turn ON crossings (from_turn);
+CREATE TABLE IF NOT EXISTS directions (id INTEGER PRIMARY KEY, from_project INTEGER NOT NULL, to_project INTEGER NOT NULL,
+  org TEXT NOT NULL, crossing INTEGER NOT NULL, ts INTEGER NOT NULL, person_id TEXT NOT NULL DEFAULT '',
+  ended_ts INTEGER NOT NULL DEFAULT 0, ended TEXT NOT NULL DEFAULT '');
+CREATE UNIQUE INDEX IF NOT EXISTS directions_one ON directions (from_project, to_project) WHERE ended_ts = 0;
 ";
 
 /// Rows of `turns` or `sessions` as a reader gets them: a cost that was never reported is `null`, not 0. The
@@ -956,6 +965,9 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         // the ask the person allowed that made it, for a message that crossed projects by their yes (`crossings`); 0 for
         // every other
         ("messages", "crossing", "INTEGER NOT NULL DEFAULT 0"),
+        // what let it go with nobody asked (`directions`), 0 for none; and why it asks although its direction is allowed
+        ("crossings", "direction", "INTEGER NOT NULL DEFAULT 0"),
+        ("crossings", "asks_why", "TEXT NOT NULL DEFAULT ''"),
         // who started the turn, or for whom it runs where no person did; kept with one that waits, too
         ("turns", "person_id", "TEXT NOT NULL DEFAULT ''"),
         ("turn_line", "person_id", "TEXT NOT NULL DEFAULT ''"),

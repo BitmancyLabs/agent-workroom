@@ -813,6 +813,43 @@ fn a_message_to_another_project_that_was_decided_since_does_not_wait_again() {
     }
 }
 
+/// Messages from one project to another that the person always allowed when the copy was made.
+#[test]
+fn a_direction_that_was_stopped_since_is_not_allowed_again() {
+    for damaged in [false, true] {
+        let t = TestDir::new("wr-database", "directions");
+        let home = data(&t);
+        let c = raw(&home);
+        let allow = |id: i64, to: i64| {
+            c.execute(
+                "INSERT INTO directions (id, from_project, to_project, org, crossing, ts) VALUES (?1, 1, ?2, 'default', 1, 1)",
+                [id, to],
+            )
+            .unwrap();
+        };
+        allow(1, 2);
+        allow(2, 3);
+        let copy = went_on(&home);
+        c.execute_batch("UPDATE directions SET ended_ts = 5 WHERE id = 1")
+            .unwrap();
+        // One that was allowed since: the copy knows nothing of it, so the person is asked again.
+        allow(3, 4);
+        drop(c);
+        if damaged {
+            let whole = bytes(&home);
+            std::fs::write(crate::paths::db_file(&home), vec![7u8; whole.len()]).unwrap();
+        }
+        put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
+        let live = all(&home, "SELECT id FROM directions WHERE ended_ts = 0");
+        let left = if damaged {
+            vec![]
+        } else {
+            vec![json!({"id": 2})]
+        };
+        assert_eq!(live, left, "damaged: {damaged}");
+    }
+}
+
 #[test]
 fn a_change_of_a_note_that_was_under_way_in_the_copy_is_not_gone_on_with() {
     for damaged in [false, true] {

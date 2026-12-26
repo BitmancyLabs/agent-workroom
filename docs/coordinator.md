@@ -69,8 +69,10 @@ the folder with `ask_for_folder`, and you allow it on a card ([shares.md](shares
 
 It cannot answer a permission request or a question of a task, merge, finish or discard a task, or change a workflow, a
 rule or a setting: none of that is a tool, and nothing it says counts as yours. It reaches another project only with
-what you allowed, message by message: it asks to send one, you read it on a card and say where it goes, and nobody is
-given it before ([messages.md](messages.md#what-crosses-projects-only-what-you-allowed-message-by-message)). Closing its
+what you allowed: it asks to send a message, you read it on a card and say where it goes, and nobody is given it before
+([messages.md](messages.md#what-crosses-projects-only-what-you-allowed)). Where you always allow messages from its project to
+another one, its messages there go too, without being shown to you first, until you stop that in either project's settings
+([messages.md](messages.md#always-allowed-from-one-project-to-another)). Closing its
 own task with `end_task` is the one ending it has, and it can lose no work: a task with any changed file is refused.
 
 A task it started, and that has news it has not looked at yet, waits for the coordinator and not for you: Needs you

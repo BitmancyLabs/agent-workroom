@@ -423,13 +423,20 @@ impl Engine {
         };
         let id = project["id"].as_i64().unwrap_or(0);
         // The project's coordinator talks in a quick chat, which goes where the project goes.
-        let grants = self.db(|c| {
+        let (grants, ended) = self.db(|c| {
             let tasks = "DELETE FROM rules WHERE task_id IN (SELECT id FROM tasks WHERE project_id = ?1 OR lead_of = ?1)";
             let all = c.unchecked_transaction().map_err(|e| e.to_string())?;
             let of_tasks = db::exec(c, tasks, params![id])?;
             let own = db::exec(c, "DELETE FROM project_rules WHERE project_id = ?1", params![id])?;
+            // Messages between it and another project ask again, in both directions, also once it is back.
+            let ended = db::rows(
+                c,
+                "UPDATE directions SET ended_ts = ?2, ended = 'a project moved to another organization' \
+                 WHERE (from_project = ?1 OR to_project = ?1) AND ended_ts = 0 RETURNING id",
+                params![id, now()],
+            )?;
             all.commit().map_err(|e| e.to_string())?;
-            Ok(of_tasks + own)
+            Ok((of_tasks + own, ended))
         })?;
         let shares = self.shares_across(id, folder)?;
         for share in &shares {
@@ -443,13 +450,19 @@ impl Engine {
         }
         let still_shown = self.still_shown(folder);
         let together = self.together_no_more(id)?;
-        if grants > 0 || !shares.is_empty() || !still_shown.is_empty() || together > 0 {
+        let ended: Vec<&Value> = ended.iter().map(|d| &d["id"]).collect();
+        if grants > 0
+            || !ended.is_empty()
+            || !shares.is_empty()
+            || !still_shown.is_empty()
+            || together > 0
+        {
             self.happened(
                 "workroom",
                 "project.left_behind",
                 &format!("project/{id}"),
                 json!({"project": id, "org": self.org_of_project(&project), "grants_dropped": grants, "shares": shares,
-                    "still_shown": still_shown, "together_dropped": together,
+                    "still_shown": still_shown, "together_dropped": together, "directions_ended": ended,
                     "why": "the project is in another organization now"}),
             );
         }
