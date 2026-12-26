@@ -27,6 +27,18 @@ pub(in crate::engine) fn is_choice_told(said: &str) -> bool {
         .is_some_and(|said| how.iter().any(|how| said.starts_with(how)))
 }
 
+/// The words told ahead of a message, without those of the person's (`ahead`) that are told elsewhere: they stand last, as
+/// whole paragraphs. The same words anywhere else are others.
+fn without_ahead(preface: &str, ahead: &str) -> String {
+    let preface = preface.trim();
+    preface
+        .strip_suffix(ahead.trim())
+        .filter(|rest| rest.is_empty() || rest.ends_with("\n\n"))
+        .unwrap_or(preface)
+        .trim()
+        .to_string()
+}
+
 impl Engine {
     /// Keep what the person said with an outcome or a move into the step `to` (null for nothing) until an agent is told it.
     /// It replaces what they said with an earlier one, unless a wait kept that from an agent: a command's that waits now in
@@ -127,7 +139,7 @@ impl Engine {
     pub(in crate::engine) fn choice_with_message(&self, task_id: i64, extra: &mut composer::Extra) {
         // A message older than they are is told between them and what came before it (`begin_in`), which is told there alone.
         if let Some(ahead) = extra.ahead.as_ref().filter(|a| !a.is_empty()) {
-            extra.preface = extra.preface.replace(ahead, "").trim().to_string();
+            extra.preface = without_ahead(&extra.preface, ahead);
         }
         let choice = self.flow_kept(task_id, "choice");
         let Some(told) = choice_told(&choice).filter(|_| choice["with_message"] == json!(true))
@@ -274,6 +286,34 @@ impl Engine {
                 Ok(v)
             }
             Err(refused) => Err(refused),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn words_told_elsewhere_are_taken_off_the_end_as_whole_paragraphs_alone() {
+        for (preface, ahead, left) in [
+            ("It ended yesterday.", "yes", "It ended yesterday."),
+            (
+                "It said:\n\nof course, yes",
+                "yes",
+                "It said:\n\nof course, yes",
+            ),
+            ("yes\n\nIt was reopened.", "yes", "yes\n\nIt was reopened."),
+            ("It ended yesterday.\n\nyes", "yes", "It ended yesterday."),
+            (
+                "Reopened.\n\nyes\n\nand blue",
+                "yes\n\nand blue",
+                "Reopened.",
+            ),
+            ("yes", "yes", ""),
+            ("Reopened.\n\nyes\n", "\nyes\n", "Reopened."),
+        ] {
+            assert_eq!(without_ahead(preface, ahead), left, "{preface:?}");
         }
     }
 }

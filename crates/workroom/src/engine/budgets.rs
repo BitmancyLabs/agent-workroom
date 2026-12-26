@@ -253,8 +253,9 @@ fn stop_words(why: &[String], budgets: &[String]) -> String {
     };
     format!(
         "no turn was started: {}. Nothing that was running was stopped. To go on, raise {its} limit under \
-         Usage and budgets, or allow more turns past {which}; then send your message or choose the outcome again.",
-        why.join("; ")
+         Usage and budgets, or allow more turns past {which}; then {}.",
+        why.join("; "),
+        words_kept::go_on("send your message or choose the outcome again")
     )
 }
 
@@ -279,17 +280,36 @@ fn first(words: &str) -> String {
         .map_or(String::new(), |c| c.to_uppercase().chain(letters).collect())
 }
 
-/// What a person is told after allowing more turns past a budget (`which`, as [`Engine::budget_called`] has it).
-fn allowed_words(left: i64, which: &str, in_period: bool, over: bool) -> String {
+/// What a person is told after allowing more turns past a budget (`which`, as [`Engine::budget_called`] has it), and how
+/// to go on ([`Engine::allowed_go_on`]).
+fn allowed_words(left: i64, which: &str, in_period: bool, over: bool, go_on: &str) -> String {
     format!(
-        "{left} more turn{} may start past {which}{}{}. Send your message again, or choose the item's outcome again, to go on.",
+        "{left} more turn{} may start past {which}{}{}. {go_on}",
         if left == 1 { "" } else { "s" },
         if in_period { " in this period" } else { "" },
-        if over { "" } else { " (it is not used up now, so they are kept until it is)" },
+        if over {
+            ""
+        } else {
+            " (it is not used up now, so they are kept until it is)"
+        },
     )
 }
 
 impl Engine {
+    /// How the person goes on once more turns are allowed for `item`, or, with 0, for whatever the budget counts: that names
+    /// no item, so where any keeps what they said, the words say what is so for each.
+    fn allowed_go_on(&self, item: i64) -> String {
+        const SAY_AGAIN: &str =
+            "send your message again, or choose the item's outcome again, to go on.";
+        match self.goes_on_where_kept(item) {
+            Some(again) => format!("{} to go on.", first(again)),
+            None if item == 0 && self.said_before_anywhere() => {
+                format!("Where an item kept what you wrote, run its step again. Else {SAY_AGAIN}")
+            }
+            None => first(SAY_AGAIN),
+        }
+    }
+
     /// What a budget asks of a turn on this task as this agent.
     pub(super) fn budget_turn(task: &Value, agent: &AgentEntry) -> Turn {
         Turn {
@@ -1188,7 +1208,8 @@ impl Engine {
         let left = s.allowed_left + turns;
         Ok(json!({
             "ok": true, "budget": b.id, "allowed_turns_left": left, "period_end": s.end,
-            "said": allowed_words(left, &self.budget_called(b).0, b.period != budgets::Period::Total, s.over(b)),
+            "said": allowed_words(left, &self.budget_called(b).0, b.period != budgets::Period::Total, s.over(b),
+                &self.allowed_go_on(item)),
         }))
     }
 }
@@ -1268,17 +1289,63 @@ mod tests {
             ),
             "{two}"
         );
+        // Where the words of the start stay with the item, they are not asked for again.
+        let again = "then send your message or choose the outcome again.";
+        assert!(text.ends_with(again) && two.ends_with(again), "{text}");
+        let kept = words_kept::with_words_kept(Some("run this step again"), || {
+            stop_words(&["a".into()], std::slice::from_ref(&work))
+        });
+        assert!(
+            kept.ends_with("past the budget for the account Work; then run this step again."),
+            "{kept}"
+        );
         // No space before the full stop, with a period or without one.
-        let total = allowed_words(2, &work, false, true);
+        let total = allowed_words(2, &work, false, true, "Send it.");
         assert!(
             total.starts_with("2 more turns may start past the budget for the account Work. Send"),
             "{total}"
         );
-        let month = allowed_words(1, &work, true, false);
+        let month = allowed_words(1, &work, true, false, "Send it.");
         assert!(
             month.starts_with("1 more turn may start past the budget for the account Work in this period (it is not used up now, so they are kept until it is). Send"),
             "{month}"
         );
+    }
+
+    /// Said by itself, after the start was refused: it asks what the item keeps.
+    #[test]
+    fn once_more_turns_are_allowed_words_that_are_kept_are_not_asked_for_again() {
+        let dir = testdir::TestDir::new("wr", "allowed-go-on");
+        let e = crate::engine::tests::engine_in(&dir, "");
+        let old = "Send your message again, or choose the item's outcome again, to go on.";
+        let steps = json!({"steps": [{"id": "go", "on": {"enter": ["start_agent"]}}, {"id": "talk", "on": {"comment": ["start_agent"]}}]});
+        let task = e
+            .db(|c| {
+                db::exec(c, "INSERT INTO workflow_versions (sha, workflow, text, parsed, created_ts) VALUES ('w1', 'w', '', ?1, 1)", params![steps.to_string()])?;
+                let project = project_folder::for_a_test(c, "p", "/tmp/no-such-project")?;
+                db::insert(c, "INSERT INTO tasks (project_id, title, prompt, state, created_ts, workflow, workflow_sha, step, step_ts) \
+                               VALUES (?1, 't', 'p', 'idle', 1, 'w', 'w1', 'go', 1)", params![project])
+            })
+            .unwrap();
+        assert_eq!([e.allowed_go_on(task), e.allowed_go_on(0)], [old, old]);
+        e.db(|c| db::exec(c, "INSERT INTO workflow_kept (task_id, kind, data, ts) VALUES (?1, ?2, '{\"text\": \"blue\"}', 1)", params![task, words_kept::SAID]))
+            .unwrap();
+        assert_eq!(e.allowed_go_on(task), "Run this step again to go on.");
+        assert_eq!(e.allowed_go_on(task + 1), old, "another item");
+        assert_eq!(
+            e.allowed_go_on(0),
+            "Where an item kept what you wrote, run its step again. Else send your message again, or choose the item's outcome again, to go on."
+        );
+        // Where running the step again starts no agent, a message does, and brings the kept words with it.
+        e.db(|c| {
+            db::exec(
+                c,
+                "UPDATE tasks SET step = 'talk' WHERE id = ?1",
+                params![task],
+            )
+        })
+        .unwrap();
+        assert_eq!(e.allowed_go_on(task), "Write to the agent to go on.");
     }
 
     #[test]

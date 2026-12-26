@@ -1,14 +1,14 @@
-//! The start of a turn: [`Engine::begin_turn_with`] is the list of its steps, in their order, and the steps are below it.
-//! What the turn's thread then does is in `after`.
+//! The start of a turn, [`Engine::begin_turn_with`]: `begin_turn_steps` is the list of its steps, in their order, and the
+//! steps are below it. What the turn's thread then does is in `after`.
 //!
-//! What is held, and until when, is decided in `begin_turn_with` alone, not in a step:
+//! What is held, and until when, is decided in `begin_turn_steps` alone, not in a step:
 //!
 //! - **the task's start** (`starting.rs`): the gate from before the first look at the task to the end of the function,
 //!   but for the making of the sandbox. Whoever comes for the same task waits until then;
 //! - **the turn's place** on the account and the machine (`turn_line.rs`): from when it is found to the end of the
 //!   function, when the database counts the turn;
 //! - **what was put on the item** ([`PutOn`]): given back on every way out on which no turn starts. A step that fails
-//!   only says so, and `begin_turn_with` gives back.
+//!   only says so, and `begin_turn_steps` gives back.
 
 use super::*;
 use crate::settings::sandbox_off::Runs;
@@ -112,8 +112,28 @@ fn words_sent(taken: Option<&Value>, asked: &str, extra: &mut composer::Extra) -
 }
 
 impl Engine {
-    /// A turn whose prompt has files or images with it, or points at files of the work copy.
+    /// A turn whose prompt has files or images with it, or points at files of the work copy. Where a step's start is refused,
+    /// what the person said for it stays with the item, so the refusal does not ask them to say it again (`words_kept.rs`).
+    /// A message whose own turn is refused goes back to them: that one does.
     pub(in crate::engine) fn begin_turn_with(
+        self: &Arc<Self>,
+        sid: i64,
+        text: &str,
+        by: &str,
+        extra: composer::Extra,
+    ) -> R<i64> {
+        let mut kept = None;
+        if by.starts_with("workflow:") {
+            let task_id = self.row("sessions", sid)?["task_id"].as_i64().unwrap_or(0);
+            kept = match extra.apart {
+                Some(_) => Some(self.goes_on_by(task_id)),
+                None => self.goes_on_where_kept(task_id),
+            };
+        }
+        words_kept::with_words_kept(kept, || self.begin_turn_steps(sid, text, by, extra))
+    }
+
+    fn begin_turn_steps(
         self: &Arc<Self>,
         sid: i64,
         text: &str,

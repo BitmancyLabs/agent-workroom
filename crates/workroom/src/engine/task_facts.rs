@@ -12,6 +12,13 @@ pub(super) fn step_of<'a>(parsed: &'a Value, id: &str) -> Option<&'a Value> {
     parsed["steps"].as_array()?.iter().find(|s| s["id"] == id)
 }
 
+/// Whether an item that comes into the step starts the step's agent: its `on: enter` list has `start_agent`.
+pub(super) fn starts_on_enter(step: &Value) -> bool {
+    step["on"]["enter"]
+        .as_array()
+        .is_some_and(|a| a.iter().any(|x| x == "start_agent"))
+}
+
 /// Is this action of an item's workflow, as its row keeps it, a wait for one of the project's two checks?
 pub(super) fn is_check(action: &Value) -> bool {
     action.as_str().is_some_and(|a| CHECK_ACTIONS.contains(&a))

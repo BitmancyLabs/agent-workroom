@@ -42,6 +42,7 @@
 
 use super::acting::{acting_for, with_principal};
 use super::check::{tail, Fenced, FencedEnd};
+pub(super) use super::task_facts::starts_on_enter;
 use super::task_facts::step_of;
 use super::workflows::visits_of;
 use super::*;
@@ -112,13 +113,6 @@ const BY_CHECK: &str = "the project's check";
 const BY_QUICK_CHECK: &str = "the project's quick check";
 /// How long the end of a turn, or of a made item, waits for a list of actions that is still running on the task.
 const CLAIM_WAIT: Duration = Duration::from_secs(60);
-
-/// Whether an item that comes into the step starts the step's agent: its `on: enter` list has `start_agent`.
-pub(super) fn starts_on_enter(step: &Value) -> bool {
-    step["on"]["enter"]
-        .as_array()
-        .is_some_and(|a| a.iter().any(|x| x == "start_agent"))
-}
 
 /// The name of the copy of a task's commit that its workflow's commands run on (`Engine::check_copy`).
 pub(super) fn command_copy(task_id: i64) -> String {
@@ -946,6 +940,9 @@ impl Engine {
             .row("tasks", at.task_id)
             .is_ok_and(|t| t["state"] == TaskState::New);
         if not_begun {
+            // That what "you" wrote is kept is said to the person, not to a coordinator.
+            let along = format!(" {}.", command_wait::GOES_ALONG);
+            let why = why.strip_suffix(along.as_str()).unwrap_or(why);
             self.lead_news(
                 at.task_id,
                 "failed",
@@ -1212,7 +1209,8 @@ impl Engine {
                 Ok(()) => Did::Rest,
                 Err(why) => {
                     self.flow_log(at, chain, name, "not started", &why, json!({"why": why}));
-                    Did::Flag(why)
+                    let said = chain.comment.take();
+                    Did::Flag(self.said_stays(at.task_id, said, why))
                 }
             },
             "use_outcome" => {

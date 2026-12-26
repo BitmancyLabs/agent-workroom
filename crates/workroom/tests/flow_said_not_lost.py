@@ -164,7 +164,7 @@ def said_not_lost(base, others):
         w.again()
         v = h.wait(ran, lambda v: v["task"]["line"] is None and "could not start" in json.dumps(notes(v)))
         said = [n for n in notes(v) if "could not start" in n][-1]
-        check(ALONG in said, "a start that failed says that what you wrote is kept", said)
+        check(ALONG in said and "; then run this step again." in said, "a start that failed says that what you wrote is kept, and does not ask for it again", said)
         h.ok("POST", "/api/budgets/none", {"limit": 9})
         h.move(ran, "next")
         w.once(ran, "a note for a start that failed", [], [ONE])

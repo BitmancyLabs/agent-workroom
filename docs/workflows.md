@@ -1298,11 +1298,14 @@ can wait for a paused agent, for room, for a limit, for its model server or for 
 another, taken out of the line, stopped, left behind by a move or an outcome, or cannot start, the words it waited with
 (notes, an outcome's words, the message that set the step off, with its files) stay with the item. They go once, in the
 order you said them, to the agent of the next turn of the item, and the conversation says so where the turn left the line
-and none took its place. What Workroom asks for itself, such as combining two versions, is not told them while the step's
-turn waits, unless it was joined to that turn: then they stand ahead of the step's part. A message of yours that waits in
-the line stays a turn of its own, after the step's. Where no agent of a step starts first, that turn is told your other
-words with it: those you said before the message ahead of it, those you said since behind it. The conversation shows the
-message as you wrote it. Closing the item drops them.
+and none took its place. The same holds where a step's agent cannot start at all, for whatever reason (its file or the
+step's prompt file is missing or broken, the project is paused, a budget is used up): the line that says why the item
+stopped then says that your words are kept, and to run the step again where something else would ask you for them once
+more. What Workroom asks for itself, such as combining two versions, is not told them while the step's turn waits, unless
+it was joined to that turn: then they stand ahead of the step's part. A message of yours that waits in the line stays a
+turn of its own, after the step's. Where no agent of a step starts first, that turn is told your other words with it:
+those you said before the message ahead of it, those you said since behind it. The conversation shows the message as you
+wrote it. Closing the item drops them.
 
 A move to the step the task is in changes nothing, unless it says `"again": true`: then the step is entered again,
 as if the task had just come into it. It is the way to run a step once more whose agent could not start (its model
