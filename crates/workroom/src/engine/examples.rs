@@ -641,6 +641,41 @@ mod tests {
         }
     }
 
+    /// Where another agent reads what one built, that also holds at Finish: work that was combined there goes to the
+    /// reader, and a check that failed there to the builder, whose way leads past the reader.
+    #[test]
+    fn what_changes_at_finish_is_read_again_where_the_example_has_a_reader() {
+        let mut with_reader = Vec::new();
+        for e in EXAMPLES {
+            let p = workflows::parse(e.id, e.workflow).unwrap().workflow.json();
+            let steps = p["steps"].as_array().unwrap();
+            let step = |id: &Value| steps.iter().find(|s| s["id"] == *id).unwrap();
+            let Some(review) = steps.iter().find(|s| s["agent"] == "reviewer") else {
+                continue;
+            };
+            with_reader.push(e.id);
+            let done = steps.iter().find(|s| s["category"] == "done").unwrap();
+            let build = step(&done["outcomes"][workflows::COMMAND_FAILED]);
+            assert_eq!(
+                done["outcomes"][workflows::COMBINED],
+                review["id"],
+                "{}",
+                e.id
+            );
+            assert_eq!(build["agent"], "builder", "{}", e.id);
+            let next = step(&build["outcomes"]["done"]);
+            assert!(
+                next == review || next["outcomes"]["ok"] == review["id"],
+                "{}",
+                e.id
+            );
+        }
+        assert_eq!(
+            with_reader,
+            ["plan-build-review", "software-factory", "build-and-review"]
+        );
+    }
+
     /// Every step that a loop goes through has its number of tries and says where the item goes after them, and the agent
     /// that checks is not the one that built.
     #[test]

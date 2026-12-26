@@ -151,6 +151,9 @@ steps:
   - id: finished
     name: Done
     category: done
+    outcomes:                      # only Finish follows these; you are not offered them
+      combined: review             # newer work changed the same files: the combined work is checked again
+      failed:   build              # the project's check failed at Finish: it is mended and checked again
 
   - id: dropped
     name: Dropped

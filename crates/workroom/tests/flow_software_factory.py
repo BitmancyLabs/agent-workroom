@@ -1,15 +1,16 @@
 """The flow check's `software_factory` part, in a Workroom of its own: `flow.py WORKROOM --only software_factory` runs it
 alone. What the parts share is in flowlib.py."""
 import json
-from flowlib import check, new_repo, rested, Workroom
+from flowlib import check, idle, new_repo, rested, Workroom
 
 
 # fits: crates/workroom/src/engine/examples.rs crates/workroom/src/engine/actions/project_check.rs
-# seconds: 40
+# seconds: 30
 def software_factory(base, others):
     """The template Software factory, written into an organization as a person would from New workflow, and run: a small
     request is built at once, a big one is planned and waits for the person, an unclear one comes to them, work that keeps
-    coming back does too, and a project with no check goes on to the checker, who is told so."""
+    coming back does too, a project with no check goes on to the checker, who is told so, and work that changes at Finish is
+    checked again."""
     cfg = base / "sf-settings" / "config.toml"
     root = cfg.parent
     root.mkdir(parents=True)
@@ -69,6 +70,28 @@ def software_factory(base, others):
           and "The blue one." in prompts[1] and "Make it green." in again[4],
           "what the person writes to an item that waits goes to the agent it is for, and changed work is checked again",
           json.dumps([went(t), again[1:]])[:1200])
+
+    # Newer work changed the same file: what the agent makes of the two at Finish is read before it goes in, and where it
+    # fails the check it is mended first.
+    repo = project("repo-sf-newer")
+    h.ok("POST", f"/api/projects/{repo}/check-command", {"command": "if grep -qs wrong work.txt; then exit 1; fi; echo tests-passed", "fix_rounds": 0})
+    ONCE = ["sort", "build", "test", "review", "ready", "finished"]
+    for title, both, then in (("Clash", "both", ["review", "ready"]), ("Clash that fails", "wrong", ["build", "test", "review", "ready"])):
+        says("build-the-item", f"onclash work.txt {both}\nwritenow work.txt {title}\nmd BUILT\noutcome done")
+        t = go(title, "small", repo)
+        at(t, "ready"); picks(t, "done")
+        newer = h.new_task(repo, f"writenow work.txt newer than {title}", title="Newer", workflow="simple", mode="accept-edits", start=True)
+        h.wait(newer, lambda v: idle(v) and v["turns"])
+        h.finish(newer); h.wait(newer, lambda v: v["task"]["state"] == "merged")
+        says("build-the-item", "writenow work.txt mended\nmd BUILT\noutcome done")
+        h.finish(t)
+        v = h.wait(t, lambda v: went(t) == ONCE + then and rested(v), secs=120)
+        inside = (base / "repo-sf-newer" / "work.txt").read_text().strip()
+        why = "Nobody has read the combined work yet" if both == "both" else "the project's check failed"
+        check(v["task"]["state"] != "merged" and inside == f"newer than {title}" and any(why in x for x in told(v)[3:]),
+              f"{title}: work that changes at Finish is checked again, and nothing of it is in the project before", json.dumps([went(t), inside, told(v)[3:]])[:1800])
+        picks(t, "done"); h.finish(t)
+        h.wait(t, lambda v: v["task"]["state"] == "merged")
 
     t = go("No check", "small", plain)
     prompts = told(at(t, "ready"))

@@ -1744,8 +1744,8 @@ mod tests {
         assert_eq!(reopen_step(&p, "finished", &[]), Some("build".into()));
         // A word of the final step's own says where it goes, as the built-in workflow's `reopen: doing` does.
         let said = text.replace(
-            "  - id: finished\n    name: Done\n    category: done\n",
-            "  - id: finished\n    name: Done\n    category: done\n    outcomes:\n      reopen: approval\n",
+            "      combined: review ",
+            "      reopen: approval\n      combined: review ",
         );
         assert_ne!(said, text);
         assert_eq!(

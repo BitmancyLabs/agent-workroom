@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-26",
+  "time": "19:58",
+  "kind": "improved",
+  "title": "Templates check work again when Finish changes it",
+  "body": "In the workflow templates where a second agent checks the work, it now also sees what changed at Finish: work combined with newer work is checked again, and a failed check is mended and checked again. Workflows you made earlier stay as they are.",
+  "open": "workflows",
+  "moved": []
+}
