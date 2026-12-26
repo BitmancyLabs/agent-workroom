@@ -1,4 +1,4 @@
-// seconds: 15
+// seconds: 20
 // fits: crates/workroom/web-app/src/pages/Orgs.tsx crates/workroom/web-app/src/pages/Triggers.tsx crates/workroom/web-app/src/pages/Workflows.tsx crates/workroom/web-app/src/lib/workflows.ts crates/workroom/src/engine/for_project.rs
 // A press has a workflow that is for its Sales workspace. A person who moves a project into the press, makes a webhook or
 // uses a workflow for a project is offered it only for a project of Sales, and reads what new tasks really get, and from where.
@@ -25,6 +25,25 @@ try {
   const shop = (await post("/api/projects", { path: dir, org: "press", workspace: "sales" })).id;
   // The project names a workflow of its own organization, whose id the press has too, for Sales.
   await post("/api/orgs/default/workflows", { text: text("letter", "House letter") });
+  await post(`/api/projects/${repo}/settings`, { key: "workflow", value: "letter" });
+
+  // A webhook of the project makes items on a workflow that it could not use in the press: the move is refused at the project.
+  const row = `[data-project="${repo}"]`, toasted = () => b.evaluate("document.querySelector('#toast:not([hidden]) #toast-text')?.textContent ?? ''");
+  const refused = async (how) => {
+    await b.wait(`${row} [data-change=webhook]`, 10000);
+    const said = await b.text(`${row} .project-refused`);
+    ok(/the webhook "inbox"/.test(said) && !/webhook/.test(await toasted()) && (await settings(repo)).org === "default", `refused ${how}, the reason is at the project alone, with the way to the webhook`, `${said} / ${await toasted()}`);
+  };
+  await post("/api/hooks", { id: "inbox", project_id: repo, workflow: "letter" });
+  await w.open("orgs"); await b.reload(); await b.wait(`${row} .project-org button`, 20000);
+  await pick(`${row} .project-org`, "Press"); await b.wait("#org-move button[aria-label^='Workflow for its new tasks']", 10000);
+  await b.click("#org-move-go"); await b.gone("#org-move", 10000); await refused("with a workflow picked for it");
+  await w.shot("refused-org.png");
+  await post(`/api/projects/${repo}/settings`, { key: "workflow", unset: true });
+  await b.click(`${row} .project-refused-close`); await b.gone(`${row} .project-refused`, 5000);
+  await pick(`${row} .project-org`, "Press"); await refused("at once");
+  await post("/api/hooks/inbox/remove"); await b.gone(`${row} .project-refused`, 10000);
+  ok(true, "and it goes when the webhook is out of the way");
   await post(`/api/projects/${repo}/settings`, { key: "workflow", value: "letter" });
 
   // Moved to the press.

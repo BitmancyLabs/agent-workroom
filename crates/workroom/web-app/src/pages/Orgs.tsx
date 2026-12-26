@@ -3,7 +3,7 @@
 // Workroom decides nothing about the work an organization does: the words here say what it is for, never how to work.
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, ArrowRight, Bot, Building2, FolderGit2, FolderPlus, Layers, Pencil, Plus, Trash2, Workflow } from "lucide-react";
+import { AlertTriangle, ArrowRight, Bot, Building2, FolderGit2, FolderPlus, Layers, Pencil, Plus, Trash2, Workflow, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { MarkdownArea } from "@/components/app/markdown-area";
 import { EmptyState } from "@/components/workbench/empty-state";
@@ -26,7 +26,7 @@ import { setOrg, useEveryOrg, useOrg, type Org } from "../lib/org";
 import { queryClient } from "../lib/query";
 import { go, place, useRoute } from "../lib/route";
 import { againWorkflows, useWorkflowExamples, useWorkflowsFor } from "../lib/workflows";
-import { toast } from "../lib/toast";
+import { toast, whereNow } from "../lib/toast";
 import { unusableWorkspaces, usableWorkspaces } from "../lib/here";
 import { workspaceOptions } from "../lib/workspaces";
 import { LIMIT_KEYS } from "../lib/levels";
@@ -201,7 +201,31 @@ const stays = (r: Moved | null | undefined) => {
   if (r?.still_shown?.length) toast(`Its own settings (agent.extra_ro) still show its agents ${r.still_shown.join(", ")}, which holds another organization's project. Take it out in the project's settings if they should not read it.`, true);
 };
 type Moving = { id: number; name: string; from: string; to: string; toName: string; workflow: string };
-function MoveDialog({ moving, onClose }: { moving: Moving | null; onClose: () => void }) {
+/** A project's move that was refused: why, where that is changed, and what was asked, to ask again whether it may move now. */
+type RefusedMove = { project: number; why: string; status: number; change: Change | undefined; asked: Record<string, string> };
+const refusedMove = (project: number, e: ApiError, asked: Record<string, string>): RefusedMove => ({ project, why: e.message, status: e.status, change: e.api?.change as Change | undefined, asked });
+
+/** The refusal at the project, said there alone. The server is asked again while it stands, so it goes once the project may
+ *  move, and says the next thing in the way where there is one. On a timer: a file mended by hand sends no word. */
+function MoveRefused({ refused, org, onClose }: { refused: RefusedMove; org: string; onClose: () => void }) {
+  // Not where the move may be made and was not, as when the disk took no write: that stays until it is closed or picked again.
+  const asks = refused.status === 400 || refused.status === 409;
+  const now = useQuery<{ may: boolean; why?: string; change?: Change }>({ queryKey: ["may-move", refused.project, refused.asked], enabled: asks, staleTime: 0, gcTime: 0, refetchInterval: 2000,
+    queryFn: () => api("GET", at(org, `/api/projects/${refused.project}/may-move?${new URLSearchParams(refused.asked)}`)) }).data;
+  useEffect(() => { if (now?.may) onClose(); }, [now]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (now?.may) return null;
+  return (
+    <div className="project-refused flex w-full flex-col gap-2">
+      <div className="flex items-start gap-1">
+        <div className="min-w-0 flex-1"><Refusal text={now?.why ?? refused.why} /></div>
+        <Button type="button" variant="ghost" size="icon" className="project-refused-close flex-none" title="Close" aria-label="Close why it was not moved" onClick={onClose}><X /></Button>
+      </div>
+      <ChangeThere change={now ? now.change : refused.change} project={refused.project} org={org} />
+    </div>
+  );
+}
+
+function MoveDialog({ moving, onClose, onRefused }: { moving: Moving | null; onClose: () => void; onRefused: (r: RefusedMove) => void }) {
   const q = useWorkflowsFor(moving && { id: moving.id, org: moving.from }, moving?.to);
   const list = q.data?.workflows ?? [];
   const [pick, setPick] = useState("");
@@ -221,7 +245,12 @@ function MoveDialog({ moving, onClose }: { moving: Moving | null; onClose: () =>
       toast(`Its next tasks are made in ${moving.toName}, with ${pick ? named(pick) : `its default workflow`}.`);
       stays(moved);
       onClose();
-    } catch (e) { toast((e as Error).message, true); } finally {
+    } catch (e) {
+      // The workflow picked here is mended here, by another pick. What else is in the way is changed elsewhere: it is said at
+      // the project, with the way there.
+      const no = refusedMove(moving.id, e as ApiError, { to: moving.to, workflow: pick });
+      if (no.change && no.change.what !== "workflow") { onRefused(no); onClose(); } else toast(no.why, true);
+    } finally {
       setBusy(false);
       again();
       againWorkflows();
@@ -245,31 +274,34 @@ function ProjectsIn({ orgs, st }: { orgs: OrgRow[]; st: ReturnType<typeof useSta
   const options = orgs.filter((o) => o.ok).map((o) => ({ value: o.id, label: o.name ?? o.id, description: o.about || undefined, icon: Building2 }));
   const orgOf = (id: number) => orgs.find((o) => o.projects.includes(id))?.id ?? "default";
   const [moving, setMoving] = useState<Moving | null>(null);
+  // Why a project was not put in another organization or workspace, at the project, with the way to what is in its way. It is
+  // said there alone: what `act` is given does not fail, or it would say it at the foot of the page too.
+  const [refused, setRefused] = useState<RefusedMove | null>(null);
+  const put = (id: number, org: string, body: { key: string; value: string }, asked: Record<string, string>) =>
+    act(() => api<Moved>("POST", at(org, `/api/projects/${id}/settings`), body).catch((e: ApiError) => { setRefused(refusedMove(id, e, asked)); return null; }));
   const move = async (id: number, org: string) => {
+    setRefused(null);
     if (org === orgOf(id)) return;
     const name = orgs.find((o) => o.id === org)?.name ?? org;
     // A workflow the project names goes with it only where that organization has it: the move asks which instead.
     const own = await api("GET", at(orgOf(id), `/api/projects/${id}/settings`)).then((s) => (s.workflow as string | null) ?? "").catch(() => "");
     if (own) return setMoving({ id, name: projects.find((p) => p.id === id)?.name ?? "", from: orgOf(id), to: org, toName: name, workflow: own });
-    const r = await act(() => api<Moved>("POST", at(orgOf(id), `/api/projects/${id}/settings`), { key: "org", value: org }), `Its next tasks are made in ${name}.`);
-    if (r) { again(); stays(r); }
+    const from = whereNow();
+    const r = await put(id, orgOf(id), { key: "org", value: org }, { to: org });
+    if (r) { toast(`Its next tasks are made in ${name}.`, false, null, from); again(); stays(r); }
   };
-  // Why a project was not put in another workspace, at the project, with the way to what is in its way.
-  const [refused, setRefused] = useState<{ project: number; why: string; change: Change | undefined } | null>(null);
-  const into = async (p: { id: number; name: string }, o: OrgRow, workspace: string) => {
+  const into = async (p: { id: number; name: string; workspace?: string }, o: OrgRow, workspace: string) => {
     const name = (o.workspaces ?? []).find((w) => w.id === workspace)?.name;
     setRefused(null);
-    const r = await act(() => api<Moved>("POST", at(o.id, `/api/projects/${p.id}/settings`), { key: "workspace", value: workspace }).catch((e: ApiError) => {
-      setRefused({ project: p.id, why: e.message, change: e.api?.change as Change | undefined });
-      throw e;
-    }));
+    if (workspace === (p.workspace ?? "")) return;
+    const r = await put(p.id, o.id, { key: "workspace", value: workspace }, { workspace });
     if (!r) return;
     toast([name ? `${p.name} is in ${name} (${o.name ?? o.id}) now.` : `${p.name} is in no workspace now.`, r.budgets].filter(Boolean).join(" "));
     again();
   };
   return (
     <section id="org-projects" className="flex flex-col gap-3">
-      <MoveDialog moving={moving} onClose={() => setMoving(null)} />
+      <MoveDialog moving={moving} onClose={() => setMoving(null)} onRefused={setRefused} />
       <div>
         <h2 className="text-balance font-display text-xl font-bold tracking-tight">Projects</h2>
         <p className="max-w-prose text-sm text-muted-foreground">
@@ -299,12 +331,11 @@ function ProjectsIn({ orgs, st }: { orgs: OrgRow[]; st: ReturnType<typeof useSta
                   {o?.ok && (o.workspaces?.length || p.workspace) ? (
                     <span className="project-workspace w-full min-[641px]:w-56">
                       <Picker name="project-workspace" label={`Workspace of ${p.name} in ${o.name ?? o.id}`} options={workspaceOptions(usableWorkspaces(o), p.workspace, "No workspace", unusableWorkspaces(o)).map(([value, label, description]) => ({ value, label, description, icon: Layers }))}
-                        value={p.workspace ?? ""} onChange={(v) => { if (v !== (p.workspace ?? "")) void into(p, o, v); }} />
+                        value={p.workspace ?? ""} onChange={(v) => void into(p, o, v)} />
                     </span>
                   ) : null}
-                  {refused?.project === p.id ? (
-                    <div className="project-refused flex w-full flex-col gap-2"><Refusal text={refused.why} /><ChangeThere change={refused.change} project={p.id} org={orgOf(p.id)} /></div>
-                  ) : null}
+                  {/* With the workspace itself removed there is nothing left to say of it. */}
+                  {refused?.project === p.id && (!refused.asked.workspace || o?.workspaces?.some((w) => w.id === refused.asked.workspace)) ? <MoveRefused refused={refused} org={orgOf(p.id)} onClose={() => setRefused(null)} /> : null}
                 </li>
               ); })}
             </ul>

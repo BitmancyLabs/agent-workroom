@@ -2,6 +2,7 @@
 // fits: crates/workroom/web-app/src/components/app/who-can-use.tsx crates/workroom/web-app/src/views/newTaskGets.tsx
 // The forms that say whose an agent or a workflow is and what new tasks get, at four widths, light and dark: the agent's
 // form, the workflow's settings, the workspace's form and New task show it at each, and nothing runs off the side.
+// So do a refused move on the Organizations page, and New task where what the task gets could not be read.
 //   node pages-workspace-give-widths.mjs WORKROOM [PICTURE-FOLDER]
 import { startWorkroom } from "./kitpage.mjs";
 
@@ -11,12 +12,20 @@ const q = JSON.stringify;
 const has = (css) => b.evaluate(`!!document.querySelector(${q(css)})`);
 const go = async (hash, css) => { await b.goto(`${w.url}#${hash}`); await b.reload(); await b.wait(css, 20000); await b.settle(); };
 
+// The project's own workflow, which stands in a move's way; without one it gets its workspace's.
+const ownWorkflow = (now) => post(`/api/projects/${w.project.id}/settings`, { key: "workflow", ...now });
 // Each form: how it is opened, and what it must show at every width.
 const places = {
   agent: [() => go("agents/default/copy-editor-of-the-spring-campaign", "#ag-who-can"), "#ag-who-can"],
   workflow: [() => go("workflows/default/campaign", "#wf-details"), "#wf-who"],
   workspace: [async () => { await go("orgs", "[data-workspace=marketing] .workspace-edit"); await b.click("[data-workspace=marketing] .workspace-edit"); await b.wait("#workspace-workflow", 10000); }, "#workspace-workflow"],
-  task: [async () => { await go("overview", "#task-new"); await b.click("#task-new"); await b.wait("#task-dialog:not([hidden]) #task-workflow-from", 10000); }, "#task-named-from"],
+  task: [async () => { await ownWorkflow({ unset: true }); await go("overview", "#task-new"); await b.click("#task-new"); await b.wait("#task-dialog:not([hidden]) #task-workflow-from", 10000); }, "#task-named-from"],
+  // A move that is refused at the project, and New task where what the task gets could not be read.
+  refused: [async () => { await ownWorkflow({ value: "campaign" }); await go("orgs", "[data-project] .project-workspace button"); await w.pick("[data-project] .project-workspace", "No workspace"); await b.wait(".project-refused [data-change]", 10000); }, ".project-refused-close"],
+  unread: [async () => {
+    const readable = await b.onLoad("{ const f = window.fetch; window.fetch = (...a) => (/\\/api\\/projects\\/\\d+\\/settings/.test(String(a[0]?.url ?? a[0])) ? Promise.resolve(new Response('{\"error\":\"not now\"}', { status: 500 })) : f(...a)); }");
+    await go("overview", "#task-new"); await readable(); await b.click("#task-new"); await b.wait("#task-dialog:not([hidden]) #task-gets-again", 15000);
+  }, "#task-gets-again"],
 };
 // The element is found first and the look at it takes no value, so that no text of ours is part of a function.
 const past = async (css) => {
@@ -45,6 +54,11 @@ try {
         if (name === "agent" && width >= 820) {
           const [room, needs, card] = await b.evaluate("(() => { const e = document.querySelector('[data-agent] [data-for-workspace] .truncate'); return [e?.clientWidth ?? 0, e?.scrollWidth ?? 1, e?.closest('[data-agent]').innerText ?? '']; })()");
           ok(room > 0 && needs <= room, `${width} px, ${theme}: the agent's card says its workspace whole`, `${needs} px in ${room}: ${card}`);
+        }
+        // Where a choice is from stands beside that choice, or under it with no other choice in its line.
+        if (name === "task") {
+          const astray = await b.evaluate("(() => { const box = (e) => e.getBoundingClientRect(), level = (a, b) => a.top < b.bottom && b.top < a.bottom; return ['task-named', 'task-workflow'].filter((id) => { const own = document.getElementById(id), words = box(document.getElementById(id + '-from')); return !level(words, box(own)) && [...document.querySelectorAll('#task-form .chips [data-value]')].some((e) => e !== own && level(words, box(e))); }); })()");
+          ok(!astray.length, `${width} px, ${theme}: "from Marketing" stands with its own choice`, astray.join());
         }
         const out = await past(shows);
         ok(await fits() && !out, `${name}, ${width} px, ${theme}: it is there, and nothing runs off the side`, out);

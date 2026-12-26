@@ -16,6 +16,8 @@ export type TaskGets = {
   on: boolean;
   /** Whether it is read for the first time: a task made now would get what the form does not show. */
   reading: boolean;
+  /** It could not be read, so what the task gets is not known; `again` asks once more. */
+  failed: boolean; again: () => void;
   agent: Gets | null; workflow: Gets | null;
   /** The name of the project's workspace. */
   from: string;
@@ -29,11 +31,17 @@ export function useTaskGets(here: Here | null | undefined, project: Project | un
   const gets = useNewTasksGet(p), flows = useWorkflowsFor(p);
   return {
     on: !!p, reading: !!p && (gets.isPending || flows.isPending),
+    failed: !!p && gets.isError && !gets.data,
+    again: () => { void gets.refetch(); if (flows.isError) void flows.refetch(); },
     agent: p ? gets.data?.agent ?? null : null, workflow: p ? gets.data?.workflow ?? null : null,
     from: here?.workspaceOf(p)?.name ?? "",
     flows: (p ? flows.data?.workflows ?? [] : []).map((w) => ({ id: w.id, name: w.name ?? w.id, about: w.about ?? "" })), others: p ? flows.data?.for_others ?? 0 : 0,
   };
 }
+
+/** A choice and where it is from, kept together: in a narrow form the words go under their own choice, and the next choice
+ *  begins below them. */
+export const WithFrom = ({ children }: { children: ReactNode }) => <span className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-0.5">{children}</span>;
 
 /** Beside a choice that stands on what the workspace gives. */
 export const From = ({ id, gets, now, from }: { id: string; gets: Gets | null; now: string; from: string }) =>
@@ -79,18 +87,23 @@ export function FlowChoice({ gets, value, onChange }: { gets: TaskGets; value: s
   if (!gets.on || !g) return null;
   const now = value || (g.problem ? "" : g.id);
   const options: Option[] = [...(g.problem ? [["", "Choose one", g.problem] as Option] : []), ...gets.flows.map((w): Option => [w.id, w.name, w.about || undefined])];
-  return <>
+  return <WithFrom>
     <Choose id="task-workflow" name="task-workflow" label="Workflow" icon={WorkflowIcon} value={now} options={options} onChange={(id) => onChange(!g.problem && id === g.id ? "" : id)}
       title="The steps this task goes through" />
     <From id="task-workflow-from" gets={g} now={now} from={gets.from} />
-  </>;
+  </WithFrom>;
 }
 
-/** Why what it would get cannot be used, until the person says another; and what the lists leave out. */
-export function GetsLines({ gets, agentProblem, flow, agentsOfOthers }: { gets: TaskGets; agentProblem: string; flow: string; agentsOfOthers: number }) {
+/** Why what it would get cannot be used or is not known, until the person says another; and what the lists leave out.
+ *  `agentSaid`: the person chose the agent, or none. */
+export function GetsLines({ gets, agentSaid, agentProblem, flow, agentsOfOthers }: { gets: TaskGets; agentSaid: boolean; agentProblem: string; flow: string; agentsOfOthers: number }) {
   if (!gets.on) return null;
   const flowProblem = flow ? "" : gets.workflow?.problem ?? "";
   return <>
+    {gets.failed ? <p id="task-gets-unread" role="alert" className="m-0 text-xs text-destructive">{agentSaid
+      ? "Which workflow new tasks here get could not be read. This task gets that one, whichever it is. "
+      : "Which agent and workflow new tasks here get could not be read. This task gets those, whichever they are, unless you choose an agent, or none. "}
+      <button id="task-gets-again" type="button" className="link" onClick={gets.again}>Try again</button></p> : null}
     {agentProblem ? <p id="task-agent-problem" role="alert" className="m-0 text-xs text-destructive">{`The agent new tasks here get cannot be used: ${agentProblem}. Choose another, or none.`}</p> : null}
     {flowProblem ? <p id="task-workflow-problem" role="alert" className="m-0 text-xs text-destructive">{`The workflow new tasks here get cannot be used: ${flowProblem}. Choose another.`}</p> : null}
     <ForOthers id="task-for-others" agents={agentsOfOthers} workflows={gets.others} />

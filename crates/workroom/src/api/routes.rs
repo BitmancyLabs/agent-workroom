@@ -522,6 +522,10 @@ fn answer(
         ("GET", ["api", "projects", id, "workflows"]) => {
             engine.workflows_for_project(id_of(id)?, req.query.get("to").map(String::as_str))
         }
+        ("GET", ["api", "projects", id, "may-move"]) => {
+            let said = |key: &str| req.query.get(key).map(String::as_str);
+            engine.may_move_now(id_of(id)?, said("to"), said("workspace"), said("workflow"))
+        }
         ("GET", ["api", "orgs"]) => engine.orgs_view(),
         ("POST", ["api", "orgs"]) => engine.add_org_from(&body),
         ("POST", ["api", "orgs", org]) => engine.change_org(org, &body),
