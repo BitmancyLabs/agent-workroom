@@ -9,7 +9,7 @@ No second go, so the job fails at once:
 - where more than MOST tests of a job failed: that is no chance;
 - for a test of the sandbox, of sign-in and keys, or of what an agent or a person may do (GUARDED, and what is in ALSO);
 - for a check whose own words speak of such a thing (WORDS), in whatever test it stands;
-- for a test whose file, or anything the tests share, the change itself alters: a new test that fails now and then is not
+- for a test whose file, or anything it is made with, the change itself alters: a new test that fails now and then is not
   let in;
 - where any of this cannot be told.
 Nowhere else is anything run twice: not on a developer's computer, not in the quick check, and no unit test. Those rarely
@@ -128,13 +128,25 @@ RUNNERS = ("scripts/second_go.py", "scripts/side_by_side.py", "scripts/flowparts
 
 
 def is_shared(path):
-    """Whether a file is one that many flow parts or page tests are made with: a helper of theirs, or a part that others
-    take something from."""
+    """Whether a file is one that all flow parts or page tests are made with: a helper of theirs, or what runs them."""
     name = path[len(TESTS):]
     if not path.startswith(TESTS) or name.endswith(".rs"):
         return path in RUNNERS
-    return not re.match(r"flow_|pages-|page\.mjs$", name) or name.startswith("flow_") and any(
-        re.search(rf"\b(from|import) {name[:-3]}\b", f.read_text(errors="replace")) for f in (ROOT / TESTS).glob("*.py"))
+    return not re.match(r"flow_|pages-|page\.mjs$", name)
+
+
+@functools.cache
+def made_with(path):
+    """The Python files beside it that the flow part in the file `path` runs with: what flow.py and the part import,
+    and what those import in turn. A part takes a class or a function from another one here and there."""
+    here = {f.stem: f for f in (ROOT / TESTS).glob("*.py")}
+    found, ahead = set(), [pathlib.Path(path).stem, "flow"]
+    while ahead:
+        if (name := ahead.pop()) in here and name not in found:
+            found.add(name)
+            for line in re.findall(r"^\s*(?:from|import)\s+(.*)", here[name].read_text(errors="replace"), re.M):
+                ahead += re.findall(r"\w+", line)
+    return {f"{TESTS}{name}.py" for name in found}
 
 
 def new(path):
@@ -143,7 +155,9 @@ def new(path):
         return "what the change alters cannot be told"
     if path in altered():
         return "the change alters this test's file"
-    return "the change alters what the tests share" if any(map(is_shared, altered())) else ""
+    if any(map(is_shared, altered())):
+        return "the change alters what the tests share"
+    return "the change alters a part that this test takes something from" if path.endswith(".py") and altered() & made_with(path) else ""
 
 
 def refused(test, path, said):

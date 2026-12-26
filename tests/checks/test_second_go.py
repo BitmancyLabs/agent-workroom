@@ -37,10 +37,14 @@ class WhoGetsNoneTest(unittest.TestCase):
             self.assertFalse(second_go.WORDS.search(said), said)
 
     def test_what_the_tests_share(self):
-        for path in ("flowlib.py", "flow.py", "fake_claude.py", "browser.mjs", "kitpage.mjs", "flow_documents.py"):
+        for path in ("flowlib.py", "flow.py", "fake_claude.py", "browser.mjs", "kitpage.mjs"):
             self.assertTrue(second_go.is_shared(f"{TESTS}/{path}"), path)
-        for path in ("flow_goals.py", "pages-menus.mjs", "page.mjs", "wall.rs"):
+        for path in ("flow_goals.py", "flow_documents.py", "pages-menus.mjs", "page.mjs", "wall.rs"):
             self.assertFalse(second_go.is_shared(f"{TESTS}/{path}"), path)
+        # A part that others take something from counts for those, also through another one, and what flow.py takes for all.
+        taken = second_go.made_with(f"{TESTS}/flow_agent_pause_again.py")
+        self.assertLess({f"{TESTS}/{f}.py" for f in ("flow_agent_pause_waits", "flow_agent_pause", "flow_account_limits", "flowlib", "flow_walk")}, taken)
+        self.assertNotIn(f"{TESTS}/flow_agent_pause.py", second_go.made_with(f"{TESTS}/flow_goals.py"))
 
 
 class Runners(unittest.TestCase):
@@ -219,6 +223,22 @@ class FlowTest(Runners):
         self.assertEqual((self.ran("goals_a"), self.ran("goals_b")), (2, 1))
         self.assertIn("::warning title=Passed only the second time: flow goals_a::", self.said)
         self.assertIn("flow: 4 of 4 checks held\n", self.said)
+
+    def test_a_part_the_change_alters_counts_for_those_that_take_something_from_it(self):
+        self.write(".gitignore", "__pycache__\n")
+        again = lambda: self.run_it("flow", f"{TESTS}/flow.py", "bin/workroom", "--jobs", "3")
+        self.flow(goals_a=1, goals_b=0, goals_c=1)
+        other, own = (self.repo / TESTS / f"flow_goals_{x}.py" for x in "ba")
+        other.write_text(other.read_text() + "MORE = 1\n")
+        own.write_text("from flow_goals_b import MORE\n" + own.read_text())
+        self.base_is(self.commit())
+        other.write_text(other.read_text() + "MORE = 2\n"); self.commit()
+        (self.runs / "goals_a").unlink()
+        self.assertEqual(again(), 1, self.said)
+        self.assertIn("flow:goals_a gets none: the change alters a part that this test takes something from", self.said)
+        # And for no other part.
+        (self.runs / "goals_c").unlink()
+        self.assertEqual(again(), 0, self.said)
 
     def test_a_part_that_fails_again_fails(self):
         self.assertEqual(self.flow(goals_a=9), 1, self.said)
