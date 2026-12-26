@@ -20,7 +20,7 @@ const LOOK_EVERY: Duration = Duration::from_millis(250);
 const CHECK_END: usize = 4000;
 
 /// The words for a task that goes on by itself: a wait for it goes on too. Whose move the others wait for is said in
-/// `whose_move.rs`.
+/// `whose_move.rs`. `agent_paused` is none of them: a wait ends, as nobody knows when the person starts the agent again.
 const GOES_ON: &[&str] = &[
     "working",
     "resting",
@@ -258,6 +258,7 @@ impl Engine {
             "consent" => "before_you_start",
             "restart" => "restarting",
             "refused" => "starts_later",
+            "paused" => "agent_paused",
             _ if in_line => "in_line",
             _ => "",
         };

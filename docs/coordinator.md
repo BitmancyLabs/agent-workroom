@@ -57,7 +57,7 @@ Beside the tools every agent on Workroom's server has ([messages.md](messages.md
 
 | Tool | What it does |
 |---|---|
-| `project_status` | Each open task of the project (number, title, state, step, what it waits for from you, its place in line when it waits for [room to start](agents.md#how-many-turns-run-at-once), whether its check is running, passed, failed or could not run, who made it, which files it is to change and has changed, its agent's last words cut to 300 bytes) and the tasks that ended in the last three days, with the proposals that wait for you. Then the named agents, workflows and goals a task can be given, a line each; one that cannot be used now says why. Never a whole conversation |
+| `project_status` | Each open task of the project (number, title, state, step, what it waits for from you, its place in line when it waits for [room to start](agents.md#how-many-turns-run-at-once), that it is "paused" where you [paused its agent](agents.md#pause-an-agent), whether its check is running, passed, failed or could not run, who made it, which files it is to change and has changed, its agent's last words cut to 300 bytes) and the tasks that ended in the last three days, with the proposals that wait for you. Then the named agents, workflows and goals a task can be given, a line each; one that cannot be used now says why. Never a whole conversation |
 | `task_summary` | One task's summary, as `@` hands it on (what was asked, the agent's last reply, the files it changed), 8 KB at a time: a longer one says from which byte (`from`) to read on. Only a task of its project |
 | `start_task` | `title`, `prompt` and optionally `agent`, `workflow` and `goal` (by their ids in `project_status`) and `summaries` (up to 5 tasks of the project, whose summaries the new task's agent is given whole, as files with the prompt) and `after` (tasks of the project that must be finished first, [links.md](links.md#starting-after-other-tasks): the task is made now and starts by itself then, with their work in its copy) and `changes` (up to 10 files or folders it is to change: the answer names the open tasks that change the same, [links.md](links.md#tasks-that-change-the-same-file)): the task is made in the project and started, by the coordinator. At most 3 a turn and 10 it started open at once. One there is no room for waits in line and starts by itself, and the coordinator is told so. When it may only propose, this proposes the task to you instead: the card in Needs you says what it chose, and your Start makes the task so (with summaries or `after`, only in the coordinator's own project) |
 | `end_task` | Closes a task it started itself, at rest, that changed no file: nothing is brought into the project, and the answer stays readable. Refused for any other task. The record names the coordinator, and a message of yours opens the task again |
@@ -98,7 +98,9 @@ with no model, whether the project has changed since the coordinator last looked
 step, waiting requests, last turn and a last check that did not pass; `project_status` and each start by news count as a look). When it has not, as
 when a task asked you and you answered before the news was told, the news is dropped. Past the day's limit, news
 waits for its next turn. A message from a task's agent that asks for an answer starts it as any message does. Each
-start is a turn like any other: a budget that refuses it refuses it.
+start is a turn like any other: a budget that refuses it refuses it. While the agent the coordinator runs as
+[is paused](agents.md#pause-an-agent), your messages to it and the news wait, and it gets them once you start that agent
+again.
 
 ## The API
 

@@ -4,13 +4,14 @@
 //! `resume_after_limit` holds turns of three kinds (cut by the account's usage limit, cut by a restart, held back for
 //! one), and a message can wait for the same things. So a row there does not say why: the first of these that fits does.
 //!
-//! 1. `limit`: the account rests now, and no other can take over. Whatever cut the turn, this is what it waits for.
-//! 2. `consent`: "Before you start" is not accepted. Only a person can change that.
-//! 3. `restart`: Workroom waits to restart.
-//! 4. `refused`: a start was tried and refused (a budget, a paused project), and is tried again.
-//! 5. `restart` or `limit`: what cut the turn or held it back, over now.
+//! 1. `paused`: the person paused its agent (`agent_pause.rs`), and starts it again. A paused project is said before that.
+//! 2. `limit`: the account rests now, and no other can take over. Whatever cut the turn, this is what it waits for.
+//! 3. `consent`: "Before you start" is not accepted. Only a person can change that.
+//! 4. `restart`: Workroom waits to restart.
+//! 5. `refused`: a start was tried and refused (a budget, a paused project), and is tried again.
+//! 6. `restart` or `limit`: what cut the turn or held it back, over now.
 //!
-//! A task in the line for room has its reason from there (`turn_line.rs`), but for the second and the third
+//! A task in the line for room has its reason from there (`turn_line.rs`), but for the third and the fourth
 //! ([`Engine::say_line`]).
 
 use std::cell::OnceCell;
@@ -23,6 +24,8 @@ pub(super) struct HoldsAll {
     /// A restart waits: whether it is an update.
     restart: OnceCell<Option<bool>>,
     consent: OnceCell<bool>,
+    /// Whether any agent is paused.
+    pauses: OnceCell<bool>,
     /// The whole line for room, as `line_view` tells it.
     line: OnceCell<HashMap<i64, Value>>,
 }
@@ -39,6 +42,10 @@ impl HoldsAll {
         *self.consent.get_or_init(|| e.require_consent().is_err())
     }
 
+    fn pauses(&self, e: &Engine) -> bool {
+        *self.pauses.get_or_init(|| !e.agents_paused().is_empty())
+    }
+
     /// The task's place in the line for room, or null.
     pub(super) fn line_of(&self, e: &Engine, task_id: i64) -> Value {
         let line = self.line.get_or_init(|| e.line_view());
@@ -50,6 +57,18 @@ impl HoldsAll {
 /// known.
 fn waits(what: &str, words: &str, why: String, at: Option<i64>) -> Value {
     json!({"for": what, "words": words, "why": why, "at": at})
+}
+
+fn paused(pause: &agent_pause::Pause) -> Value {
+    waits(
+        "paused",
+        "waits for its agent",
+        format!(
+            "{}. This task goes on once you start that agent again.",
+            pause.why()
+        ),
+        None,
+    )
 }
 
 fn limit(at: i64) -> Value {
@@ -128,6 +147,12 @@ impl Engine {
         if turn_at.is_none() && !self.message_starts_turn(task, row, all) {
             return Value::Null;
         }
+        // A paused project is named by what refused the start, below.
+        if let Some(pause) = all.pauses(self).then(|| self.pause_on_next(task)).flatten() {
+            if self.task_held(id).is_none() {
+                return paused(&pause);
+            }
+        }
         if let Some(until) = self.rests_until(id) {
             let until = until + rest::AFTER_RESET_SECS;
             return limit(turn_at.map_or(until, |at| at.max(until)));
@@ -190,10 +215,11 @@ impl Engine {
         }
         let restart = all.restart(self);
         // The line's own word for a restart is `held` too: it is told from the rest by what is asked here.
-        let its_own = ["held", "server", "kept"].contains(&line["for"].as_str().unwrap_or(""))
-            && (restart.is_none()
-                || self.task_held(task_id).is_some()
-                || self.rests_until(task_id).is_some());
+        let its_own = line["for"] == "paused"
+            || ["held", "server", "kept"].contains(&line["for"].as_str().unwrap_or(""))
+                && (restart.is_none()
+                    || self.task_held(task_id).is_some()
+                    || self.rests_until(task_id).is_some());
         let (words, over) = if its_own {
             return line;
         } else if all.consent(self) {
@@ -213,6 +239,21 @@ impl Engine {
     /// kept to start by itself says who takes it: what Workroom asks about a finished item's work goes to the agent that
     /// wrote it (`writer.rs`), which may run on another account than the one on the item now.
     fn rests_until(&self, task_id: i64) -> Option<i64> {
+        let (_, until) = self.would_rest(task_id, &self.kept_extra(task_id))?;
+        Some(until)
+    }
+
+    /// The pause of the agent that takes the task's kept turn (`agent_pause.rs`).
+    fn pause_on_next(&self, task: &Value) -> Option<agent_pause::Pause> {
+        self.paused_next(
+            task,
+            &self.kept_extra(task["id"].as_i64().unwrap_or(0)),
+            true,
+        )
+    }
+
+    /// What is kept beside the task's turn that is to start by itself.
+    fn kept_extra(&self, task_id: i64) -> composer::Extra {
         let row = self.db(|c| {
             db::one(
                 c,
@@ -221,9 +262,7 @@ impl Engine {
                 [task_id],
             )
         });
-        let row = row.ok().flatten().unwrap_or(Value::Null);
-        let (_, until) = self.would_rest(task_id, &composer::Extra::stored_in(&row))?;
-        Some(until)
+        composer::Extra::stored_in(&row.ok().flatten().unwrap_or(Value::Null))
     }
 
     /// Whether a message starts the task's next turn by itself, as `send_waiting` decides it; one from another agent

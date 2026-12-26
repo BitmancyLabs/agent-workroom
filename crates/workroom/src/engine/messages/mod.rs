@@ -238,6 +238,14 @@ fn awaited_words(to: i64) -> String {
     )
 }
 
+/// What the sender is told when the person has paused the recipient's agent (`agent_pause.rs`).
+fn paused_words(to: i64) -> String {
+    format!(
+        "the person has paused item {to}'s agent; it is given your message once they start it again, and nobody knows when \
+         that is. That is no error: do not send it again, and do not wait for it"
+    )
+}
+
 /// A message as an agent is given it, between marker lines of its own: the end line carries a word drawn for this one
 /// telling, so the sender, who writes the text, cannot end the message early and go on in words that read as the
 /// person's or as Workroom's.

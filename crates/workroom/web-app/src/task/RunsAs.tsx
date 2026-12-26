@@ -37,6 +37,15 @@ export function agentMenu(st: any, v: any): View["agent"] {
     : step ? `This step's own agent, ${step.name || step.id}, is on it. The Agents page has what it runs as.` : "";
   const now = wordNow(st, task);
   const options = offered(st, task);
+  // Its agent is paused: whoever is picked, the account it is on as well, takes the task without that agent.
+  const paused: string | undefined = !why && v.agent_paused?.name;
+  if (paused) {
+    return {
+      main: taskAgentName(st, task) ?? "Agent", title: "The agent or account that does this task",
+      items: options.map(([value, name, sub]) => ({ value, name: value === now ? `${name}, without ${paused}` : name, sub, on: false })),
+      foot: `You paused ${paused}. An agent picked here goes on without it, and without its instructions and tools.`,
+    };
+  }
   return {
     main: taskAgentName(st, task) ?? "Agent", title: "The agent or account that does this task",
     items: options.map(([value, name, sub]) => ({ value, name, sub, on: value === now, disabled: !!why && value !== now })),
@@ -48,6 +57,12 @@ export function agentMenu(st: any, v: any): View["agent"] {
 export const moveAsk = (name: string, goOn: boolean): ConfirmAsk => ({
   name: "switch-agent", title: `Switch this task to ${name}?`, yes: goOn ? "Switch and go on" : "Switch", no: "Cancel",
   body: `The work done so far stays. ${name} starts a new conversation: it is told what the task is, but has not read what was said here. ${goOn ? "It goes on with your request right away." : "It starts at your next message."}`,
+});
+
+// The same for a task whose agent is paused. What waits for that agent on the task goes on at once.
+export const leaveAsk = (name: string, paused: string): ConfirmAsk => ({
+  name: "leave-agent", title: `Go on with ${name}?`, yes: "Switch", no: "Cancel",
+  body: `${paused} stays paused, and this task goes on without it. The work done so far stays. ${paused}’s instructions, notes, skills and tools go with it, and so do its limits on tools: your project’s rules alone decide then. What waits here starts right away.`,
 });
 
 // The picker and its button, where the task can take no turn as it is.

@@ -38,7 +38,9 @@ import { place, useNav } from "../lib/route";
 import { toast } from "../lib/toast";
 import { CHAT, newTask } from "../lib/newTask";
 import { shortLine, useTrackRecords, type Short, type Who } from "../lib/trackRecord";
+import { useLiveReread } from "../lib/soon";
 import { LearnedPart } from "./AgentNotes";
+import { PauseBox, PauseButton, PausedGone, PausedStrip, type PauseAsk } from "./AgentPause";
 import { AgentRecord, OtherWork } from "./AgentRecord";
 import { Page } from "./Page";
 
@@ -117,13 +119,15 @@ function projectOf(st: any, org: string): number | undefined {
 }
 const noProject = (org: string, orgName: string) => org === "default" ? "Add a project first" : `Put a project in ${orgName} first`;
 
-function AgentCard({ a, record, kinds, accounts, selected, canStart, project, onOpen, delay }: {
-  a: Agent; record: Short | undefined; kinds: any[]; accounts: any[] | undefined; selected: boolean; canStart: string | null; project: number | undefined; onOpen: () => void; delay: number;
+function AgentCard({ org, a, record, kinds, accounts, selected, canStart, project, onOpen, onPause, delay }: {
+  org: string; a: Agent; record: Short | undefined; kinds: any[]; accounts: any[] | undefined; selected: boolean; canStart: string | null; project: number | undefined; onOpen: () => void; onPause: (ask: PauseAsk) => void; delay: number;
 }) {
+  const of = { org, id: a.id, name: a.name || a.id };
+  const paused = a.pause ? <PausedStrip of={of} p={a.pause} onAgain={() => onPause({ ...of, what: "again" })} /> : null;
   if (!a.ok) {
     return (
       <div data-agent={a.id} style={{ animationDelay: `${delay}ms` }}
-        className={cn("ag-card wb-enter flex min-w-0 items-center gap-3 rounded-2xl border border-destructive/30 bg-card p-3 pr-4", selected && "ring-2 ring-ring")}>
+        className={cn("ag-card wb-enter flex min-w-0 flex-wrap items-center gap-3 rounded-2xl border border-destructive/30 bg-card p-3 pr-4", selected && "ring-2 ring-ring")}>
         <button type="button" className="ag-open flex min-w-0 flex-1 items-center gap-3 rounded-xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={onOpen}>
           <span className="grid size-10 flex-none place-items-center rounded-full bg-destructive/10 text-destructive"><AlertTriangle className="size-4" /></span>
           <span className="min-w-0 flex-1">
@@ -132,6 +136,7 @@ function AgentCard({ a, record, kinds, accounts, selected, canStart, project, on
           </span>
         </button>
         <span className="inline-flex flex-none rounded-full bg-destructive/10 px-2 py-0.5 text-xs font-semibold text-destructive">Can’t be used</span>
+        {paused}
       </div>
     );
   }
@@ -139,7 +144,7 @@ function AgentCard({ a, record, kinds, accounts, selected, canStart, project, on
   const runsOn = [kindName(a.kind, kinds), a.account ? acct?.label ?? a.account : null, a.model || null].filter(Boolean).join(" · ");
   return (
     <div data-agent={a.id} style={{ animationDelay: `${delay}ms` }}
-      className={cn("ag-card wb-enter wb-hover-lift group flex min-w-0 items-center gap-3 rounded-2xl border bg-card p-3 pr-2", selected ? "border-primary/50 bg-primary/5" : "wb-lift")}>
+      className={cn("ag-card wb-enter wb-hover-lift group flex min-w-0 flex-wrap items-center gap-3 rounded-2xl border bg-card p-3 pr-2", selected ? "border-primary/50 bg-primary/5" : "wb-lift")}>
       <button type="button" aria-label={`Open ${a.name}`} className="ag-open flex min-w-0 flex-1 items-center gap-3 rounded-xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={onOpen}>
         <AgentAvatar name={a.name} className="size-10 text-xs" />
         <span className="min-w-0 flex-1">
@@ -153,12 +158,16 @@ function AgentCard({ a, record, kinds, accounts, selected, canStart, project, on
       </button>
       <div className="flex flex-none flex-col items-end gap-1.5">
         <ReadyChip r={readyOf(a, accounts)} />
-        <Button variant="ghost" size="icon-sm" className="ag-task wb-press rounded-full" disabled={!!canStart}
-          title={canStart ?? `A new task, started as ${a.name}`} aria-label={`New task as ${a.name}`}
-          onClick={() => { logAction("agent.task", { id: a.id }); newTask(project, undefined, a.id); }}>
-          <MessageSquarePlus />
-        </Button>
+        <span className="flex items-center gap-1">
+          {paused ? null : <PauseButton name={a.name} onPress={() => onPause({ ...of, what: "pause" })} />}
+          <Button variant="ghost" size="icon-sm" className="ag-task wb-press rounded-full" disabled={!!canStart}
+            title={canStart ?? `A new task, started as ${a.name}`} aria-label={`New task as ${a.name}`}
+            onClick={() => { logAction("agent.task", { id: a.id }); newTask(project, undefined, a.id); }}>
+            <MessageSquarePlus />
+          </Button>
+        </span>
       </div>
+      {paused}
     </div>
   );
 }
@@ -622,6 +631,10 @@ export default function AgentsPage() {
   const accounts: any[] | undefined = useAccounts({ staleTime: 10_000 }).data?.accounts;
   const st = useAppState();
   const isMobile = useIsMobile();
+  const [ask, setAsk] = useState<PauseAsk | null>(null);
+  // While an agent is paused its card says how many turns still run and how much waits, as it is now.
+  const anyPaused = !!q.data?.paused_gone?.length || !!q.data?.agents.some((a) => a.pause);
+  useLiveReread([["org-agents", org]], (e) => e.kind === "state" || !!e.task_id, { ms: 1000, mode: "throttle" }, anyPaused);
   // What the panel shows: an agent by its id, a new one ("" ), or nothing (null).
   const [making, setMaking] = useState(false);
   const open = making ? "" : rest[0] ?? null;
@@ -695,10 +708,11 @@ export default function AgentsPage() {
             ) : (
               <div className={cn("grid gap-3", !(panelOpen && !isMobile) && "grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))]")}>
                 {agents.map((a, i) => (
-                  <AgentCard key={a.id} a={a} record={records?.agents.find((r) => r.current && r.agent === a.id)} kinds={kinds} accounts={accounts} selected={open === a.id} canStart={canStart} project={project} delay={Math.min(i, 8) * 30} onOpen={() => show(a.id)} />
+                  <AgentCard key={a.id} org={org} onPause={setAsk} a={a} record={records?.agents.find((r) => r.current && r.agent === a.id)} kinds={kinds} accounts={accounts} selected={open === a.id} canStart={canStart} project={project} delay={Math.min(i, 8) * 30} onOpen={() => show(a.id)} />
                 ))}
               </div>
             )}
+          <PausedGone org={org} gone={q.data?.paused_gone ?? []} onAgain={setAsk} />
         </div>
         {/* In one column what is open comes right after the agents; beside them, it is as tall as both lists. */}
         {panel && !isMobile ? <div id="ag-panel" className="wb-enter min-w-0 scroll-mt-4 rounded-2xl border bg-card p-5 wb-lift @min-[48rem]/main:col-start-2 @min-[48rem]/main:row-span-2 @min-[48rem]/main:row-start-1">{panel}</div> : null}
@@ -716,6 +730,7 @@ export default function AgentsPage() {
         </Sheet>
       ) : null}
       <Programs />
+      <PauseBox ask={ask} onClose={() => setAsk(null)} />
     </Page>
   );
 }

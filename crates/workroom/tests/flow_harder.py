@@ -548,7 +548,7 @@ true
         check(c["found"] and c["sign_in"]["known"] is False and c["sign_in_file_there"] is True and c["sign_in_file"] == "~/.copilot/config.json",
               "a program that cannot say is described by whether its sign-in file is there, written from the home folder", json.dumps(c)[:400])
         folder = cfg.parent / "agents"
-        check(w.ok("GET", "/api/orgs/default/agents") == {"org": "default", "folder": str(folder), "agents": [], "kinds": w.ok("GET", "/api/orgs/default/agents")["kinds"],
+        check(w.ok("GET", "/api/orgs/default/agents") == {"org": "default", "folder": str(folder), "agents": [], "paused_gone": [], "kinds": w.ok("GET", "/api/orgs/default/agents")["kinds"],
                                               "modes": ["ask", "accept-edits", "plan"], "messages": ["both", "send", "receive", "off"], "suggests": ["off", "self", "org"], "efforts": ["low", "medium", "high", "xhigh", "max"]},
               "with no folder there are no named agents, and the view names the words each choice may take")
         status, d = w.call("POST", "/api/orgs/default/agents", {"name": "Odd", "kind": "gemini"})

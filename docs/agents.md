@@ -567,12 +567,12 @@ survives a restart, and starts nothing while Workroom waits to restart.
 
 The task, the lists and the board say where it stands ("Waiting for room: 2 ahead of it") and what it waits for. On the
 task or its card you can let it go first, start it now anyway, or take it out of the line; Stop and Discard take it out
-too. A message you take out of the line is kept in the task and not sent. A paused project, or an account that rests
-after its usage limit, keeps its tasks' places and holds up nobody behind them; nor does a turn that a restart cut while
+too. A message you take out of the line is kept in the task and not sent. A paused project, [a paused
+agent](#pause-an-agent), or an account that rests after its usage limit, keeps its tasks' places and holds up nobody behind them; nor does a turn that a restart cut while
 its account rests. A turn that waits for your answer still runs, and keeps its room until you answer or stop it. A budget is asked when the task's turn
 comes, and refuses it then as it would any start.
 
-Quick chats, team chats and a project's coordinator never wait for room (a turn of the coordinator's own may wait for [the
+Quick chats, team chats and a project's coordinator never wait for room, though they do wait for an agent you paused (a turn of the coordinator's own may wait for [the
 part of a plan you keep](#keep-part-of-a-plan-for-yourself)), and do not count on the machine. An answer to an
 agent's question goes into the turn that asked, which has its place already. A task's helpers (subagents) and the
 project's check are not turns, and are not counted.
@@ -1472,6 +1472,52 @@ under `agent`, as `GET /api/orgs/ORG/agents` lists it, without `file` and `ok`; 
 A `.md` file in the folder that cannot be used is listed too, with `ok: false` and the `problem`: one whose name is
 not lower-case letters, digits and dashes, one too long to be a named agent, one that cannot be read, one that does
 not parse, and one whose account or a tool is not in the settings file.
+
+### Pause an agent
+
+**Pause** on a named agent's card keeps it from starting anywhere: in no project, quick chat, team chat or workflow step,
+and not as a coordinator, until you press **Start again**. Only you can do either; no agent has a tool for it. It is
+about the agent, not about [commands that wait for memory](#commands-pause-while-memory-is-short).
+
+- **Its running turns.** The box says how many turns it runs in how many tasks. "Stop now" ends them: what was
+  written is kept, and the task says that it stopped because you paused its agent. It has no outcome in its workflow, no
+  check runs, and nobody is asked to look. "Let running turns finish" lets them end as usual; the card says how many still
+  run, and "Stop now" stays there. A turn that could not be stopped is named. A workflow's own command and a project's
+  check that are running go on to their end.
+- **What comes meanwhile waits** with its task, which says "You paused NAME at" and when: your message, another agent's,
+  a step, a schedule, a webhook, a check sent back, a task that starts after others. Nothing is refused, however long it
+  takes, and nothing is given to another agent; you can move one task to another account, or to the same one without the
+  agent, in its Agent menu. "Start it now anyway" does not get past a pause. A waiting task does not count as stalled and
+  is not among what needs you. Only a [side question](#side-questions) is refused, at once.
+- **Combining is the exception.** Where the agent that wrote the work is paused, the agent of the item's step puts it
+  together with newer work, and the task says so. With both paused it waits and keeps its place, and other finished work
+  goes in.
+- **Start again** lists the turns that were stopped and what waits. They go on by themselves: first the stopped turns, in
+  their old order and in the same conversation, each told that you had paused it; then the rest, oldest first. Each
+  starts once, as there is [room](#how-many-turns-run-at-once). A turn that waits is dropped when its item has left the step
+  or the step was started anew, and the task says so of one that was under way. Your messages stay. Where you press Stop on
+  a turn that goes on, what waited behind it for the same task does not start either.
+- **Whatever else holds a turn still does**: a paused project, a budget, an account that rests, the part of a plan you
+  keep. With several, it goes on when the last is over.
+- **If you change its file meanwhile**, its tasks on Workroom's built-in workflow go on with the agent as it is then, and
+  say so. A model or a mode picked for a task stays, and a turn that was stopped stays on the account that has its
+  conversation.
+- **The pause is of this one agent.** It is kept in Workroom's database, not in the file, so it outlives a restart, a change
+  of the file and the agent's removal: the Agents page still offers Start again for a removed one. A new agent made under
+  the same id is another, and so is one of the same id in another organization. An organization with a paused agent cannot
+  be removed. After a copy of the database is put back, an agent that was paused in the copy or just before is paused, and
+  nothing that was kept starts by itself.
+
+Over the API, for the person only (`agent.pause` and `agent.resume` in the record):
+
+| Request | What it does |
+|---|---|
+| `GET /api/orgs/ORG/agents/ID/pause` | What a pause would stop, or what it holds: `paused`, how many `turns` run in how many `tasks`; while paused also `since`, `why`, and the lists `stopped` and `waiting`, each entry with its `task`, `title` and `what` |
+| `POST /api/orgs/ORG/agents/ID/pause` | `{"how": "stop"}` or `{"how": "finish"}`. The answer adds the turns that were `ended` and those `not_stopped` |
+| `POST /api/orgs/ORG/agents/ID/resume` | `{"how": "all"}`: starts it again and lets everything go on |
+
+`life` in each says which agent of that id is meant, for one that was removed. `GET /api/orgs/ORG/agents` gives each agent's
+`pause` (`null` for none), and `paused_gone`, the pauses of agents that are there no more.
 
 ### Notes
 

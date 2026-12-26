@@ -102,7 +102,11 @@ copy of your files. What it wrote comes back through one checked path, and you r
    from the page wait until its turn has started (`engine/starting.rs`, `flow_starts.py`).
    Before the copy, a turn takes its place on its account and on the machine, where the person set a limit; one there
    is no room for waits in line, in the database, and starts by itself later (`engine/turn_line.rs`,
-   `flow_turn_line.py`; [agents.md](agents.md#how-many-turns-run-at-once)). A task that is to start after others does
+   `flow_turn_line.py`; [agents.md](agents.md#how-many-turns-run-at-once)). In that line also waits every turn of an agent the person paused
+   (`engine/agent_pause.rs`): it is asked for here, before anything is copied, and again as the turn is written, so none
+   slips through in between. Only the page's requests pause an agent or start it again (`engine/agent_stop.rs`), no tool of
+   an agent's; what a pause stopped beside a turn that waits already is kept in `turn_behind` ([agents.md](agents.md#pause-an-agent),
+   `flow_agent_pause.py`). A task that is to start after others does
    not come here before they are finished: until then it has no session and no copy (`engine/starts_after.rs`,
    `flow_starts_after.py`; [links.md](links.md#starting-after-other-tasks)).
    Once a turn's work is committed, the files it changed are held against those of the project's other open tasks, and
@@ -1774,7 +1778,8 @@ above. What is promised of it:
   that show "Before you start" again when they are turned on, and its text names them.
 - **A schedule makes a new item, never runs an old one**, and a time that passed while Workroom was not running,
   or more than five minutes before it next looked at the clock, is let pass. While the item a schedule made last
-  has not ended it makes no other, unless its file says `overlap: allow`. The clock is the machine's. A debug build
+  has not ended it makes no other, unless its file says `overlap: allow`; while that item waits for an agent the person paused, it makes none either
+  way. The clock is the machine's. A debug build
   alone can be told to move it, so that the flow check sees whole minutes pass in seconds, here and where an account
   rests until its limit resets (`WORKROOM_TEST_CLOCK_FILE`); a release build reads no such variable (`crates/workroom/src/test_hooks.rs`), and
   `make dist` refuses a release program that holds the variable's name.

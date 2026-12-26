@@ -63,17 +63,19 @@ export const isClosed = (t: any) => ["merged", "done", "discarded"].includes(t?.
 // What a task's next turn waits for, which then starts by itself (the server's waits.rs): its account's usage limit
 // (`limit`), "Before you start" to be accepted (`consent`), a restart of Workroom (`restart`), or the next try after a
 // start that was refused (`refused`). In a few words and in whole sentences; `at` is when it starts, if that is known.
-// It is no failure, whatever the last turn came to. One that waits in line has its reason there (`TaskLine`).
-export type Waits = { for: "limit" | "consent" | "restart" | "refused"; words: string; why: string; at: number | null };
+// It is no failure, whatever the last turn came to. One that waits in line has its reason there (`TaskLine`). `paused`: the
+// person paused its agent, and it goes on once they start that one again.
+export type Waits = { for: "paused" | "limit" | "consent" | "restart" | "refused"; words: string; why: string; at: number | null };
 export const isResting = (t: any) => ["idle", "new"].includes(t.state) && !!t.waits;
 // A task whose next turn waits in line for room on its account or on the machine (the server's turn_line.rs): how many
-// are ahead of it, what it waits for (`for`: `held`, `server`, `consent` or `restart` for something else than room), and both in
+// are ahead of it, what it waits for (`for`: `held`, `server`, `consent` or `restart` for something else than room, and
+// `paused` for its agent, which the person paused and starts again), and both in
 // words. One that leaves the rest of a plan to the person (`kept`, the server's kept_for_me.rs) is theirs to start now, as one
 // that waits for room is. It starts by itself, so nothing waits on the person. One that starts once other tasks are finished
 // (starts_after.rs) is said the same way, with `for` of `after`; so is one its workflow has no room for (actions/room.rs):
 // `step`, a full step, or `start`, nothing new starts now. `begins`: it has not begun.
 export type TaskLine = { ahead: number; for: string; words: string; why: string; since: number; begins?: boolean };
-export const notForRoom = (l: TaskLine) => ["held", "server", "consent", "restart"].includes(l.for);
+export const notForRoom = (l: TaskLine) => ["held", "server", "paused", "consent", "restart"].includes(l.for);
 export const lineOf = (t: any): TaskLine | null => t?.line ?? null;
 // A finished task's place in the line of finished work (the server's finish_line.rs), which says in what order work goes
 // into the project: it waits, goes in now, or left without going in (`kind`: why). `still`: the line stands still for

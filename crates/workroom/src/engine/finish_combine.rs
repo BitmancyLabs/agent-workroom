@@ -242,8 +242,25 @@ impl Engine {
 
     /// Whether the task waits in line for room. A turn held for the part of a plan the person keeps is none of its
     /// combining, which they asked for: another agent wrote to it, say, and that may wait for days (`kept_for_me.rs`).
+    /// Nor is one that waits for an agent the person paused, but for the combining itself, which waits there too when no
+    /// agent that could do it is started (`writer.rs`).
     fn combines_when_room(&self, task_id: i64) -> bool {
-        self.in_line(task_id) && self.kept_in_line(task_id).is_none()
+        self.in_line(task_id)
+            && self.kept_in_line(task_id).is_none()
+            && (self.paused_in_line(task_id).is_none() || self.ask_in_line(task_id))
+    }
+
+    /// Whether what waits in line for the task is something Workroom asks for itself.
+    fn ask_in_line(&self, task_id: i64) -> bool {
+        let row = self.db(|c| {
+            db::one(
+                c,
+                "SELECT task_id FROM turn_line WHERE task_id = ?1 AND how = 'turn' \
+                 AND COALESCE(json_extract(NULLIF(extra, ''), '$.ask'), '') != ''",
+                params![task_id],
+            )
+        });
+        row.is_ok_and(|r| r.is_some())
     }
 
     /// Whether something of the task still runs, or waits to: its combining is not over.
@@ -606,6 +623,11 @@ impl Engine {
             }
             None if self.quick_after_runs(task_id) => {
                 format!("combined with {}, waits for its quick check", newer)
+            }
+            _ if self.ask_in_line(task_id) && self.paused_in_line(task_id).is_some() => {
+                format!(
+                    "it is combined with {newer} once you start one of its agents again, which you paused"
+                )
             }
             _ if self.combines_when_room(task_id) => {
                 format!("its agent combines it with {} when there is room", newer)

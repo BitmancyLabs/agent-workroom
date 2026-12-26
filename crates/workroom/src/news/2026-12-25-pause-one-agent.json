@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-25",
+  "time": "22:40",
+  "kind": "new",
+  "title": "Pause one agent everywhere",
+  "body": "Is an agent doing something you did not want? Press Pause on its card: it starts nothing in any project, chat or workflow until you press Start again. Its running turns stop with what they wrote kept, and what comes meanwhile waits for it.",
+  "open": "agents",
+  "moved": []
+}

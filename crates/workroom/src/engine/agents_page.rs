@@ -527,7 +527,7 @@ fn named_id(id: &str) -> R<&str> {
 impl Engine {
     /// The named agents, from their files, each with what is wrong with it when it cannot be used; and what a new one
     /// may choose from.
-    pub fn named_agents(&self, org: &str) -> R<Value> {
+    pub(super) fn named_agents(&self, org: &str) -> R<Value> {
         let dir = folder(org)?;
         // An agent whose account is gone, or of another kind, is shown with that said and not used.
         // So is one that names a tool (an MCP server) the settings file does not have.

@@ -26,6 +26,9 @@ const MAX_LINE_KEPT: usize = 24_000;
 /// How much of what was said since an agent last spoke it is given, newest kept.
 const MAX_CATCH_UP: usize = 24_000;
 
+/// Who starts a turn of an agent in its team chat (`turns.by`): this, and the chat's number.
+pub(super) const BY: &str = "room:";
+
 /// One room is moved on by one thread at a time: the person's message, a turn's end and a stop.
 static TURNING: Mutex<()> = Mutex::new(());
 
@@ -492,6 +495,26 @@ impl Engine {
                 )
             })?;
             let _ = line;
+            // Said with each message: whom the person asked and who does not answer now.
+            for t in &to {
+                let pause = self
+                    .row("tasks", *t)
+                    .ok()
+                    .and_then(|t| self.paused_on(&t, false));
+                if let Some(pause) = pause {
+                    self.room_line(
+                        id,
+                        "workroom",
+                        *t,
+                        &format!(
+                            "{}. {} answers once you start that agent again; the others go on.",
+                            pause.why(),
+                            pause.name
+                        ),
+                        json!({"kind": "paused"}),
+                    )?;
+                }
+            }
         }
         self.room_next(id);
         self.room_view(id)
@@ -577,12 +600,21 @@ impl Engine {
             }
             return;
         }
-        let next = queue[0];
+        // One whose agent the person paused keeps its place, and those behind it answer meanwhile. With nobody else in the
+        // line the chat waits until that agent is started again (`resume_agent`).
+        let Some(at) = queue.iter().position(|t| {
+            self.row("tasks", *t).map_or(true, |t| {
+                TaskState::is_closed(&t) || self.paused_on(&t, false).is_none()
+            })
+        }) else {
+            return;
+        };
+        let next = queue[at];
         // A member whose chat was discarded (or merged) answers no more: it leaves the line, and the room says so,
         // before anything is made for a turn it cannot take.
         let task = self.row("tasks", next).unwrap_or(Value::Null);
         if TaskState::is_closed(&task) {
-            queue.remove(0);
+            queue.remove(at);
             let name = members
                 .iter()
                 .find(|m| m["task_id"] == next)
@@ -621,7 +653,7 @@ impl Engine {
         if matches!(self.running_session(next), Ok(Some(_))) {
             return;
         }
-        queue.remove(0);
+        queue.remove(at);
         let Some(me) = members.iter().find(|m| m["task_id"] == next) else {
             let _ = self.db(|c| {
                 db::exec(
@@ -633,7 +665,7 @@ impl Engine {
             return;
         };
         let (told, extra) = self.room_catch_up(id, &room, me, &members);
-        let by = format!("room:{id}");
+        let by = format!("{BY}{id}");
         // The round is that of whoever wrote last, also when it goes on after a turn's end or a restart.
         let wrote = self
             .db(|c| {
@@ -673,6 +705,11 @@ impl Engine {
                         params![serde_json::to_string(&queue).unwrap_or_default(), next, turn, id])?;
                     db::exec(c, "UPDATE room_members SET seen = ?1 WHERE room_id = ?2 AND task_id = ?3", params![seen, id, next])
                 });
+            }
+            // Its agent was paused in this very moment: it is in the line still, and the next one answers.
+            Err(_) if self.paused_on(&task, false).is_some() => {
+                drop(_one);
+                return self.room_next(id);
             }
             Err(e) => {
                 let _ = self.room_line(
@@ -856,7 +893,7 @@ impl Engine {
             // Whether or not it answered, its files are the team's now: also after a Stop, when the room waits for no
             // answer any more.
             let rooms_own = room["current"].as_i64() == Some(task_id)
-                || turn.as_ref().is_some_and(|t| t.by == format!("room:{id}"));
+                || turn.as_ref().is_some_and(|t| t.by == format!("{BY}{id}"));
             let files = if rooms_own {
                 self.team_files_from(id, task_id, turn.as_ref())
             } else {
@@ -964,7 +1001,7 @@ impl Engine {
             })
             .ok()??;
         let waited_for = self.room_row(id).ok()?["current"].as_i64() == Some(task_id);
-        (by["by"] == format!("room:{id}") && !waited_for).then_some((id, task_id))
+        (by["by"] == format!("{BY}{id}") && !waited_for).then_some((id, task_id))
     }
 
     /// After a restart no turn is running: a room that was waiting for one goes on with the next in its line.
@@ -1058,18 +1095,20 @@ impl Engine {
             )
         });
         let Ok(Some(room)) = room else { return };
+        let words =
+            "Workroom was restarted while this agent was answering. It is asked again by itself.";
+        self.back_in_front(&room, turn_id, words);
+    }
+
+    /// The agent the room waits for goes back to the front of its line, and the answer it did not give costs the round no
+    /// turn. The caller holds [`TURNING`].
+    fn back_in_front(&self, room: &Value, turn_id: i64, words: &str) {
         let id = room["id"].as_i64().unwrap_or(0);
         let agent = room["current"].as_i64().unwrap_or(0);
-        let mut queue = Self::room_queue(&room);
+        let mut queue = Self::room_queue(room);
         queue.retain(|t| *t != agent);
         queue.insert(0, agent);
-        let _ = self.room_line(
-            id,
-            "workroom",
-            agent,
-            "Workroom was restarted while this agent was answering. It is asked again by itself.",
-            json!({"kind": "asked_again"}),
-        );
+        let _ = self.room_line(id, "workroom", agent, words, json!({"kind": "asked_again"}));
         let _ = self.db(|c| {
             db::exec(
                 c,
@@ -1087,6 +1126,63 @@ impl Engine {
             )
         });
         self.room_changed(id);
+    }
+
+    /// Whether a turn that `by` started is the task's answer in its team chat, which that chat asks for again.
+    pub(super) fn answers_its_room(&self, task_id: i64, by: &str) -> bool {
+        by.starts_with(BY)
+            || self
+                .task(task_id)
+                .ok()
+                .and_then(|t| t.room.parse().ok())
+                .and_then(|id| self.room_row(id).ok())
+                .is_some_and(|room| room["current"].as_i64() == Some(task_id))
+    }
+
+    /// The pause of its agent stopped the turn, or kept it from starting: where that was its answer in a team chat, the
+    /// agent stands in front of the chat's line until it is started again, and the next one answers.
+    pub(super) fn room_answer_paused(self: &Arc<Self>, task_id: i64, turn_id: i64) {
+        let Some(id) = self.task(task_id).ok().and_then(|t| t.room.parse().ok()) else {
+            return;
+        };
+        {
+            let _one = lock(&TURNING);
+            let Ok(room) = self.room_row(id) else { return };
+            if room["current"].as_i64() == Some(task_id) {
+                // What it had written so far is the team's.
+                self.team_files_from(id, task_id, self.turn(turn_id).ok().as_ref());
+                let name = self.task(task_id).map(|t| t.agent_name).unwrap_or_default();
+                let words = format!(
+                    "You paused {name} while it was to answer. It is asked again once you start it again; the others go on."
+                );
+                self.back_in_front(&room, turn_id, &words);
+            }
+        }
+        self.room_next(id);
+    }
+
+    /// The team chats in whose line an agent stands that this pause holds, for the page.
+    pub(super) fn rooms_held_by(&self, pause: &agent_pause::Pause) -> Vec<Value> {
+        let rooms = self.db(|c| {
+            db::rows(
+                c,
+                "SELECT * FROM rooms WHERE queue != '[]' AND queue != ''",
+                [],
+            )
+        });
+        let mut held = Vec::new();
+        for room in rooms.unwrap_or_default() {
+            for task_id in Self::room_queue(&room) {
+                let its = self
+                    .row("tasks", task_id)
+                    .is_ok_and(|t| self.paused_on(&t, false).as_ref() == Some(pause));
+                if its {
+                    held.push(json!({"task": task_id, "room": room["id"], "title": room["name"], "what": "a team chat",
+                        "since": pause.since}));
+                }
+            }
+        }
+        held
     }
 
     /// Every room with agents waiting in its line and none answering goes on with the next.

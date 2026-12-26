@@ -25,6 +25,8 @@ const ASKED: &str = "workroom_asked";
 /// The key that names the conversations in which a turn tried things in a copy (`access: try`), each until its agent is
 /// told that they are gone.
 const TRIED_IN: &str = "tried_in";
+/// The key that says on which account a stopped turn goes on ([`Engine::keep_on_account`]).
+const STAYS_ON: &str = "stays_on";
 /// How long after its last turn an agent that comes back to an item goes on in its conversation, in seconds. Model
 /// services keep what they read of a conversation for an hour at most; after that, all of it is read and paid again.
 const GOES_ON_SECS: i64 = 3600;
@@ -114,6 +116,24 @@ pub(super) fn put_anew(by: &str, cut: bool) -> bool {
     by == "person" || by == "workroom" || cut
 }
 
+/// What the start of a turn takes its agent from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Comes {
+    /// The item's row, as it is.
+    Row,
+    /// What is kept of the agent the item was made to run as, where a step has put another on it.
+    Own,
+    /// The agent's file, as it is now.
+    File,
+}
+
+/// The step an item is in and how often it came there: another word once it has moved, or runs the step again.
+pub(super) fn visit_of(task: &Value) -> String {
+    let step = text(task, "step");
+    let visits: Value = serde_json::from_str(text(task, "visits")).unwrap_or_default();
+    format!("{step}/{}", visits[step].as_i64().unwrap_or(0))
+}
+
 /// The columns of `resume_after_limit`: all of a turn that is to start again.
 const AGAIN: &str = "session_id, task_id, at, since, prompt, request, by, principal, chain, hop, tries, cut_turn, why, held, extra, person_id";
 
@@ -190,6 +210,18 @@ impl Engine {
         let Some(why) = why else {
             return Some(writer);
         };
+        // The step's agent would take it and is paused: it waits, and goes no further on for that pause. It waits for the
+        // writer where that one is paused too.
+        let org = self.org_of_task(task["id"].as_i64().unwrap_or(0));
+        let paused = |o: &Combines| self.paused_by_file(&org, &o.agent).is_some();
+        if others[0].of == "step" && others[0].agent != writer.agent && paused(&others[0]) {
+            if paused(&writer) {
+                return Some(writer);
+            }
+            let mut waits = others.swap_remove(0);
+            waits.instead = Some((writer.name, why));
+            return Some(waits);
+        }
         let free = others.into_iter().find(|o| {
             o.agent != writer.agent && self.cannot_run(task, &o.agent, own_kind).is_none()
         });
@@ -203,7 +235,7 @@ impl Engine {
     }
 
     /// The step the item is in, as its workflow has it; null where that cannot be read.
-    fn step_now(&self, task: &Value) -> Value {
+    pub(super) fn step_now(&self, task: &Value) -> Value {
         self.version(text(task, "workflow_sha"))
             .ok()
             .and_then(|p| task_facts::step_of(&p, text(task, "step")).cloned())
@@ -261,6 +293,72 @@ impl Engine {
         Some(next.unwrap_or_else(|| (self.agent_id(task_id), text(&task, "model").to_string())))
     }
 
+    /// The named agent that takes the item's next turn (empty for none), and where the start takes it from. `anew` as in
+    /// [`Engine::runs_next`].
+    fn who_next(&self, task: &Value, extra: &composer::Extra, anew: bool) -> (String, Comes) {
+        let on_it = text(task, "named_agent").to_string();
+        if !Self::on_own_workflow(task) {
+            return (on_it, Comes::Row);
+        }
+        let named = if extra.ask == Ask::Nothing {
+            text(&self.step_now(task), "agent").to_string()
+        } else {
+            match self.who_combines(task, extra.not_writer.then_some(SIGNED_OUT)) {
+                Some(who) => who.agent,
+                None => return (on_it, Comes::Row),
+            }
+        };
+        if named.is_empty() {
+            // The item's own agent, where the step names none, stays as the item keeps it.
+            let own = text(&actions::own_agent_of(task), "named_agent").to_string();
+            let from = if own == on_it { Comes::Row } else { Comes::Own };
+            return (own, from);
+        }
+        let from = if named == on_it && !anew {
+            Comes::Row
+        } else {
+            Comes::File
+        };
+        (named, from)
+    }
+
+    /// The pause that holds the item's next turn: that of the agent which takes it, whoever is on the item now. A pause
+    /// gives nothing to another agent, but for what Workroom asks for itself ([`Engine::who_combines`]).
+    pub(super) fn paused_next(
+        &self,
+        task: &Value,
+        extra: &composer::Extra,
+        anew: bool,
+    ) -> Option<agent_pause::Pause> {
+        let (next, from) = self.who_next(task, extra, anew);
+        if next.is_empty() {
+            return None;
+        }
+        match from {
+            Comes::Row => self.paused_on(task, false),
+            Comes::Own => self.paused_on(task, true),
+            Comes::File => {
+                self.paused_by_file(&self.org_of_task(task["id"].as_i64().unwrap_or(0)), &next)
+            }
+        }
+    }
+
+    /// The item stays on the account it is on although its agent's file names another by now: a turn that a pause stopped
+    /// goes on in its conversation, which is that account's. For as long as the item is in the step it was in then.
+    pub(super) fn keep_on_account(&self, task: &Value) {
+        let kept =
+            json!({"agent": task["named_agent"], "kind": task["kind"], "step": visit_of(task)});
+        self.flow_keep(task["id"].as_i64().unwrap_or(0), STAYS_ON, &kept);
+    }
+
+    pub(super) fn stays_on(&self, task: &Value, agent: &str) -> bool {
+        let kept = self.flow_kept(task["id"].as_i64().unwrap_or(0), STAYS_ON);
+        !agent.is_empty()
+            && kept["agent"] == agent
+            && kept["kind"] == task["kind"]
+            && kept["step"] == visit_of(task)
+    }
+
     /// The account and the model of the agent that takes the item's next turn, where the start does not take them as the
     /// item has them now: that is another agent, or with `anew` the same one, read from its file (`put_step_agent`).
     fn next_agent(
@@ -269,27 +367,12 @@ impl Engine {
         extra: &composer::Extra,
         anew: bool,
     ) -> Option<(String, String)> {
-        if !Self::on_own_workflow(task) {
+        let (next, from) = self.who_next(task, extra, anew);
+        if from == Comes::Row {
             return None;
         }
         let own = actions::own_agent_of(task);
-        let named = if extra.ask == Ask::Nothing {
-            text(&self.step_now(task), "agent").to_string()
-        } else {
-            self.who_combines(task, extra.not_writer.then_some(SIGNED_OUT))?
-                .agent
-        };
-        // The item's own agent, where the step names none, stays as the item keeps it.
-        let anew = anew && !named.is_empty();
-        let next = if named.is_empty() {
-            text(&own, "named_agent").to_string()
-        } else {
-            named
-        };
         let same = next == text(task, "named_agent");
-        if same && !anew {
-            return None;
-        }
         let (kind, model) = if next.is_empty() {
             (text(&own, "kind").to_string(), text(&own, "model").into())
         } else {
@@ -300,7 +383,11 @@ impl Engine {
         let dir = self.dir_of(task);
         let agent = self.agent_of_kind(&dir, &kind)?;
         // It stays on the account `agent.fallback` moved it to, and in another program with the model it has there.
-        if same && self.moved_by_fallback(&dir, text(task, "kind"), &kind) {
+        // Nor does a stopped turn leave the account its conversation is on.
+        if same
+            && (self.moved_by_fallback(&dir, text(task, "kind"), &kind)
+                || self.stays_on(task, &next))
+        {
             let on = self.agent_of_kind(&dir, text(task, "kind"))?;
             return (who_runs::program_of(&on) == who_runs::program_of(&agent))
                 .then_some((on.id, model));
@@ -337,6 +424,10 @@ impl Engine {
     fn cannot_run(&self, task: &Value, id: &str, own_kind: &str) -> Option<String> {
         let org = self.org_of_task(task["id"].as_i64().unwrap_or(0));
         let dir = self.dir_of(task);
+        let paused = self.paused_by_file(&org, id);
+        if let Some(pause) = paused {
+            return Some(format!("you paused it at {}", rest::when(pause.since)));
+        }
         let kind = if id.is_empty() {
             own_kind.to_string()
         } else {
@@ -517,11 +608,18 @@ impl Engine {
 
     /// What is kept with the start again of a turn (`extra`), before its row is written over the item's one row for
     /// that: where Workroom asked for something with the turn, a turn of the step that waits to start again goes behind
-    /// it, and is there again once this one has begun.
+    /// it, and is there again once this one has begun. Any other says which step it is of (`turn_behind::step_of_cut`).
     pub(super) fn with_the_steps_behind(&self, task_id: i64, extra: String) -> String {
         let mut kept: Value = serde_json::from_str(&extra).unwrap_or(Value::Null);
         if composer::Extra::from_stored(&kept).ask == Ask::Nothing {
-            return extra;
+            let step = self
+                .row("tasks", task_id)
+                .map_or(String::new(), |t| Self::step_of_turn(&t));
+            if step.is_empty() {
+                return extra;
+            }
+            kept["step"] = json!(step);
+            return kept.to_string();
         }
         let waits = self.db(|c| {
             db::one(

@@ -530,6 +530,10 @@ impl Engine {
                 "Stop asked by a person before the agent's program had started. It is not started.",
             ),
         );
+        // A pause of its agent was ending the turn, and it was kept to go on just before the stop came.
+        if self.turn_kept(sid) {
+            self.out_of_line(task_id)?;
+        }
         Ok(json!({"ok": true}))
     }
 
@@ -557,7 +561,7 @@ impl Engine {
                 self.save_once("that a person stopped the turn", |c| {
                     db::exec(
                         c,
-                        "UPDATE turns SET ended_why = ?1 WHERE session_id = ?2 AND state = 'running' AND ended_why != ''",
+                        "UPDATE turns SET ended_why = ?1, ended_kind = '' WHERE session_id = ?2 AND state = 'running' AND ended_why != ''",
                         params![turn::STOPPED_BY_PERSON, sid],
                     )
                     .map(|_| ())

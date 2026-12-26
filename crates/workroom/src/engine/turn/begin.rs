@@ -59,6 +59,13 @@ struct Chosen {
     ask: Option<writer::ForAsk>,
 }
 
+/// What came of writing the turn.
+enum Written {
+    Begun(budgets::BudgetPass, Box<Begun>),
+    /// Its agent is paused, and nothing was written.
+    Paused(agent_pause::Pause),
+}
+
 /// What the agent is told before the turn's message, as far as it is known before the turn is written.
 struct ToldFirst {
     /// What the turn's caller gave.
@@ -127,6 +134,11 @@ impl Engine {
         // one task, and no turn starts in a task that was merged or discarded meanwhile.
         let one_at_a_time = self.starting.of(task_id);
         let (task, role) = self.may_start(asked)?;
+        // The item has left the step this turn of the line is of, since the line was looked at: another has its place
+        // there, or it goes (`turn_behind.rs`).
+        if !extra.step.is_empty() && extra.step != Self::step_of_turn(&task) {
+            return Ok(turn_line::IN_LINE);
+        }
         // Workroom waits for the commands that run to end, to restart: no turn starts until it has. This one is kept and starts
         // then. Asked under the lock, before anything is put on the item, so nothing of it is half done. From here on
         // the turn counts as one that runs, for a Stop and for a restart asked for while its files are copied.
@@ -138,6 +150,17 @@ impl Engine {
             return self.hold_turn(sid, &task, text, by, &extra);
         }
         self.message_waits_still(task_id, extra.queued)?;
+        // What Workroom asks for itself goes before a turn that a pause of its agent holds.
+        if !extra.from_line && extra.ask != writer::Ask::Nothing {
+            self.makes_way(task_id)?;
+        }
+        // The agent that takes it is paused: it waits for that agent, and nothing is put on the item for it. Asked at
+        // three moments: here, once the agent is chosen, and in the step that writes the turn, as the files are copied
+        // before that.
+        if let Some(pause) = self.paused_next(&task, &extra, asked.steps_agent_takes_it(&extra)) {
+            let preface = std::mem::take(&mut extra.preface);
+            return self.waits_for_agent(start, asked, &pause, &preface, &extra);
+        }
         // A model server of the person's own that is off: the turn then waits in line for it, or goes on elsewhere.
         // What it says counts until the turn has its place or stands in line.
         let server_known = self.servers_off.about_to_start();
@@ -165,6 +188,10 @@ impl Engine {
         let mut chosen = self
             .choose_agent(asked, &extra, &mut put_on)
             .map_err(|e| put_on.give_back(e))?;
+        if let Some(pause) = self.paused_on(&chosen.task, false) {
+            put_on.give_back(no(409, ""));
+            return self.waits_for_agent(start, asked, &pause, &first.given, &extra);
+        }
         self.limits_let_through(asked, &chosen)
             .map_err(|e| put_on.give_back(e))?;
 
@@ -184,15 +211,12 @@ impl Engine {
             )
             .map_err(|e| put_on.give_back(e))?
         };
-        let Some(_place) = place else {
+        let Some(place) = place else {
             put_on.give_back(no(409, ""));
             self.side_never_waits(task_id, aside::SERVER_OFF)?;
             return self.wait_in_line(start, asked, &chosen, &first.given, &extra);
         };
         drop(server_known);
-        // Said of this start alone: the turn, started again later, is no message and in no line.
-        extra.message = false;
-        extra.from_line = false;
 
         // The sandbox, with the work copied in, which can take a minute: the lock is let go meanwhile, so that other
         // tasks go on. Whatever is about this task (another start, Finish, Discard, a move) and a restart wait for it
@@ -207,9 +231,23 @@ impl Engine {
             .map_err(|e| put_on.give_back(e))?;
 
         // The turn is written, with the lock held again until the end.
-        let (budget, begun) = self
+        let (budget, begun) = match self
             .write_turn(asked, &chosen, &head, &extra)
-            .map_err(|e| put_on.give_back(e))?;
+            .map_err(|e| put_on.give_back(e))?
+        {
+            Written::Begun(budget, begun) => (budget, *begun),
+            // Its agent was paused while the files were copied.
+            Written::Paused(pause) => {
+                drop(place);
+                put_on.give_back(no(409, ""));
+                return self.waits_for_agent(start, asked, &pause, &first.given, &extra);
+            }
+        };
+        // Said of this start alone: the turn, started again later, is no message and in no line.
+        extra.message = false;
+        extra.from_line = false;
+        // The turn is there and its program is not: a test holds it here.
+        crate::test_hooks::wait(test_hook!("WORKROOM_TEST_WRITTEN_HOLD"));
         // Stopped before it was there: its thread reads this before it would start the program.
         if start.written() {
             live.stop_asked.store(true, Ordering::SeqCst);
@@ -251,7 +289,6 @@ impl Engine {
         if let Some(ask) = &chosen.ask {
             self.ask_kept(task_id, begun.turn_id, &extra, ask);
         }
-        self.meter_begin(begun.turn_id, &chosen.task, &chosen.agent, by);
         let handed = self.hand_messages(task_id, begun.turn_id, &mut extra);
         let same_files =
             self.same_files_for_turn(task_id, chosen.access.keeps_nothing(), &mut extra);
@@ -458,6 +495,11 @@ impl Engine {
             account: &chosen.agent.id,
             access: chosen.access,
         })?;
+        self.waits_from_here(start, asked)
+    }
+
+    /// The start ends with the turn in line.
+    fn waits_from_here(&self, start: super::starting::Starting, asked: Asked) -> R<i64> {
         // Stopped while it was on its way here: it does not wait in line either.
         let stopped = start.written();
         drop(start);
@@ -465,6 +507,49 @@ impl Engine {
             self.out_of_line(asked.task_id)?;
         }
         Ok(turn_line::IN_LINE)
+    }
+
+    /// The turn's agent is paused: the turn waits in line until the person starts that agent again. A side question does
+    /// not wait, nor does an answer in a team chat, whose room asks the agent again then (`rooms.rs`).
+    fn waits_for_agent(
+        &self,
+        start: super::starting::Starting,
+        asked: Asked,
+        pause: &agent_pause::Pause,
+        preface: &str,
+        extra: &composer::Extra,
+    ) -> R<i64> {
+        let task = self.row("tasks", asked.task_id)?;
+        if self.is_side(asked.task_id) || asked.by.starts_with(rooms::BY) {
+            return Err(no(
+                409,
+                format!(
+                    "Nothing was started: {}. Ask again after you start {} again.",
+                    pause.why(),
+                    pause.name
+                ),
+            ));
+        }
+        let anew = asked.steps_agent_takes_it(extra);
+        let account = self
+            .runs_next(asked.task_id, extra, anew)
+            .map_or_else(|| self.agent_id(asked.task_id), |(account, _)| account);
+        let access = if extra.ask == writer::Ask::Nothing {
+            self.step_access(&task)?
+        } else {
+            Access::Writes
+        };
+        self.line_up(&turn_line::Waiting {
+            sid: asked.sid,
+            task_id: asked.task_id,
+            prompt: asked.text,
+            by: asked.by,
+            preface,
+            extra,
+            account: &account,
+            access,
+        })?;
+        self.waits_from_here(start, asked)
     }
 
     /// Make the turn's sandbox, with the work copied in. Gives it, and the commit the turn starts on. About this task
@@ -507,7 +592,7 @@ impl Engine {
         chosen: &Chosen,
         head: &str,
         extra: &composer::Extra,
-    ) -> R<(budgets::BudgetPass, Begun)> {
+    ) -> R<Written> {
         // Asked again, now that the lock is held until the turn is there: its project may have been paused while the
         // files were copied, and another task's turn may have used up a budget.
         if let Some(why) = self.task_held(asked.task_id) {
@@ -534,9 +619,30 @@ impl Engine {
             tells_before: !chosen.ask.as_ref().is_some_and(|a| a.stays)
                 && !super::super::rest::is_agent_command(asked.text),
         };
-        match self.db(|c| begin_in_db(c, &row, |c| budget.take_allowed(c)))? {
-            Some(begun) => Ok((budget, begun)),
-            None => Err(no(404, "that message is not waiting any more")),
+        // With the turn: whether its agent is paused, and its row of the meter, which says whose turn it is. So a pause that
+        // comes in the same moment either keeps the turn from being written, or finds it there.
+        let counted = self.counted_on(&chosen.task);
+        let org = crate::budgets::org_of(&counted);
+        let metered = Self::meter_row(&counted, &chosen.agent, asked.by);
+        let mut paused = None;
+        let begun = self.db(|c| {
+            // It reads and then writes: it takes the write lock first (db::write_tx says why).
+            let tx = db::write_tx(c)?;
+            paused = agent_pause::holds(&tx, &org, &counted)?;
+            if paused.is_some() {
+                return Ok(None);
+            }
+            let begun = begin_in(&tx, &row, |c| budget.take_allowed(c))?;
+            if let Some(begun) = &begun {
+                metered(&tx, begun.turn_id)?;
+            }
+            tx.commit().map_err(|e| format!("database: {e}"))?;
+            Ok(begun)
+        })?;
+        match (begun, paused) {
+            (_, Some(pause)) => Ok(Written::Paused(pause)),
+            (Some(begun), None) => Ok(Written::Begun(budget, Box::new(begun))),
+            (None, None) => Err(no(404, "that message is not waiting any more")),
         }
     }
 
@@ -744,8 +850,12 @@ impl Engine {
         self.emit(ctx.task_id, ctx.sid, "prompt", said);
         let mut entry = json!({"session": ctx.sid, "turn": ctx.turn_id, "role": ctx.role, "resumes": ctx.resume, "text": clip_clean(&ctx.prompt, 2000), "head": ctx.head,
             "attachments": attached, "mentions": ctx.extra.mentions, "model": ctx.model, "effort": ctx.effort, "mode": ctx.mode,
-            "after_limit": ctx.extra.after_limit.is_some(), "after_restart": ctx.extra.after_restart.is_some() && ctx.extra.server_cuts == 0,
+            "after_limit": ctx.extra.after_limit.is_some(),
+            "after_restart": ctx.extra.after_restart.is_some() && ctx.extra.server_cuts == 0 && !ctx.extra.after_pause,
             "server_cuts": ctx.extra.server_cuts});
+        if ctx.extra.after_pause {
+            entry["after_pause"] = json!(true);
+        }
         ctx.extra.count_marks(&mut entry);
         self.note(ctx.task_id, &ctx.by, "prompt.send", entry);
         // The task was set working with the turn (`begin_in_db`); pages hear it here, after the prompt.
@@ -796,7 +906,7 @@ impl Asked<'_> {
     /// the step waited to start again.
     fn steps_agent_takes_it(&self, extra: &composer::Extra) -> bool {
         let cut = extra.after_limit.is_some() || extra.after_restart.is_some();
-        writer::put_anew(self.by, cut)
+        writer::put_anew(self.by, cut || extra.anew)
     }
 }
 

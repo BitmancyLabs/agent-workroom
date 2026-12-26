@@ -36,9 +36,12 @@ impl Engine {
             if not_now(task_id) {
                 continue;
             }
+            // One of a step the item has left is not the start that was under way, and goes.
+            self.drop_left(task_id);
             // So does a turn that waits in line for room: it is there still.
             if running["action"] == "start_agent"
                 && (self.in_line(task_id)
+                    || self.step_waits_behind(task_id)
                     || self
                         .author_session(task_id)
                         .is_ok_and(|s| self.goes_on_after_restart(s["id"].as_i64().unwrap_or(0))))

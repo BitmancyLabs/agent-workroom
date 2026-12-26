@@ -82,12 +82,22 @@ export type NamedAgent = {
   messages?: string;
   /** Whose notes and skills it may suggest a change of (docs/agents.md, "Notes"); "" is its own. */
   suggests?: string;
+  /** Whether the person has it paused (docs/agents.md, "Pause an agent"). */
+  pause?: AgentPause | null;
 };
+/** How a named agent stands to a pause, as the server says it (engine/agent_stop.rs): how many turns run as it now, in how
+ *  many tasks, and while it is paused since when (`since`), the turns that were stopped and what waits. `life` tells an
+ *  agent from a removed one of the same id. After a press of Pause also what was stopped, and what could not be. */
+export type AgentPause = {
+  org: string; id: string; life: number; name: string; paused: boolean; turns: number; tasks: number; since?: number; why?: string;
+  stopped?: HeldTurn[]; waiting?: HeldTurn[]; ended?: number[]; not_stopped?: { task: number; title: string }[];
+};
+type HeldTurn = { task: number; title: string; what: string; since: number; room?: number };
 /** An organization's named agents, and the words each choice of one may take: `modes` (the first, `ask`, is what an
  *  agent does when its file names none), `messages` (the first, `both`, likewise), `suggests` (`self`, for none) and
  *  `efforts`, the thinking levels any program takes (a program that says which it offers adds its own: `efforts` of
- *  /api/agent-programs). */
-type OrgAgents = { agents: NamedAgent[]; kinds: { kind: string; name: string }[]; modes: string[]; messages: string[]; suggests: string[]; efforts: string[] };
+ *  /api/agent-programs). `paused_gone`: the pauses of agents that are there no more. */
+type OrgAgents = { agents: NamedAgent[]; paused_gone?: AgentPause[]; kinds: { kind: string; name: string }[]; modes: string[]; messages: string[]; suggests: string[]; efforts: string[] };
 
 /** Where an organization's agents are read and written. */
 export const agentsPath = (org: string) => `/api/orgs/${enc(org)}/agents`;

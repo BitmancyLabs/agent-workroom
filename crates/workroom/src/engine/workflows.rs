@@ -972,6 +972,8 @@ impl Engine {
                 params![to, visits.to_string(), flow, task_id],
             )
         })?;
+        // The same step, run again: a turn stopped in its last visit is over too.
+        self.drop_left(task_id);
         let name = |id: &str| {
             step_of(&parsed, id)
                 .and_then(|s| s["name"].as_str())
@@ -1025,10 +1027,17 @@ impl Engine {
     /// message: one of the person's that waited behind the turn has its place now, or else one of another agent's that
     /// starts the item's agent, and goes to the agent the item has then. The caller holds `starting`.
     pub(super) fn turn_stays_behind(&self, task_id: i64, to: &Value) -> R<()> {
-        if to["on"]["enter"][0] == "start_agent" {
+        let under_way = self.behind_stays_behind(task_id);
+        if to["on"]["enter"][0] == "start_agent" && !under_way {
             return Ok(());
         }
-        let sql = "SELECT prompt, extra, (SELECT id FROM queued WHERE task_id = ?1 AND held = 0 \
+        self.turn_gives_place(task_id, to)
+    }
+
+    /// The turn of its agent that the item waits in line for does not start any more, and the item is in the step `to`: what
+    /// waits with that turn has its place.
+    pub(super) fn turn_gives_place(&self, task_id: i64, to: &Value) -> R<()> {
+        let sql = "SELECT prompt, extra, step, (SELECT id FROM queued WHERE task_id = ?1 AND held = 0 \
                    ORDER BY now DESC, pos, id LIMIT 1) AS message FROM turn_line WHERE task_id = ?1 AND how = 'turn'";
         let asks = |extra: &Value| composer::Extra::from_stored(extra).ask != writer::Ask::Nothing;
         let Some(row) = self.db(|c| db::one(c, sql, params![task_id]))? else {
@@ -1056,17 +1065,19 @@ impl Engine {
             }
             None => ("", "", String::new()),
         };
+        // Not where a turn of another step has the place by now.
         self.db(|c| {
             if how.is_empty() {
-                let sql = "DELETE FROM turn_line WHERE task_id = ?1";
-                return db::exec(c, sql, params![task_id]);
+                let sql = "DELETE FROM turn_line WHERE task_id = ?1 AND how = 'turn' AND step = ?2";
+                return db::exec(c, sql, params![task_id, text("step")]);
             }
             // Workroom's from here on; and that the person let the old turn go is not said of another agent's message.
             db::exec(
                 c,
                 "UPDATE turn_line SET how = ?2, prompt = ?3, extra = ?4, queued = ?5, preface = '', request = '', again = '', \
-                 by = 'workroom', principal = '', now = CASE ?2 WHEN 'wake' THEN 0 ELSE now END WHERE task_id = ?1",
-                params![task_id, how, prompt, extra, row["message"].as_i64().unwrap_or(0)],
+                 by = 'workroom', principal = '', stopped = 0, step = '', now = CASE ?2 WHEN 'wake' THEN 0 ELSE now END \
+                 WHERE task_id = ?1 AND how = 'turn' AND step = ?6",
+                params![task_id, how, prompt, extra, row["message"].as_i64().unwrap_or(0), text("step")],
             )
         })?;
         self.does_not_go_on(task_id);

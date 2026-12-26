@@ -211,6 +211,8 @@ impl Engine {
                     params![to, visits.to_string(), flow, task_id],
                 )
             })?;
+            // The word may lead to the step the item is in: a turn of its last visit is over too.
+            self.drop_left(task_id);
             let name = |s: &Value| s["name"].as_str().unwrap_or("").to_string();
             // Kept with the item, as its note is, until an agent is started on it: that agent is told the word
             // and the person's words, whichever step starts it. A choice with no message replaces an older one.

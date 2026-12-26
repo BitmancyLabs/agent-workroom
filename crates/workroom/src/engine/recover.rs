@@ -76,7 +76,7 @@ fn said_of_tried(again: bool, asked: bool, stopped: bool, given_up: bool) -> &'s
 }
 
 /// The questions of a request to the person, from its row.
-fn questions_in(row: &Value) -> Vec<String> {
+pub(super) fn questions_in(row: &Value) -> Vec<String> {
     let input: Value = row["input"]
         .as_str()
         .and_then(|t| serde_json::from_str(t).ok())
@@ -108,6 +108,8 @@ pub(super) struct CutTurn {
     /// Workroom was ending the turn itself, for this reason, or the person was stopping it then (`end_by_workroom`):
     /// it was over but for its end being saved. Empty for any other.
     ended_why: String,
+    /// It was ending it as its agent was paused (`agent_stop.rs`): the turn is kept.
+    paused: bool,
 }
 
 impl CutTurn {
@@ -152,7 +154,7 @@ impl Engine {
             .db(|c| {
                 db::rows(
                     c,
-                    "SELECT t.id AS turn, t.unit, t.session_id, t.read_only, t.tries, t.ended_why, s.task_id, s.role FROM turns t JOIN sessions s ON s.id = t.session_id WHERE t.state = 'running' ORDER BY t.id",
+                    "SELECT t.id AS turn, t.unit, t.session_id, t.read_only, t.tries, t.ended_why, t.ended_kind, s.task_id, s.role FROM turns t JOIN sessions s ON s.id = t.session_id WHERE t.state = 'running' ORDER BY t.id",
                     [],
                 )
             })
@@ -181,6 +183,8 @@ impl Engine {
                 access: Access::of_row(&r),
                 author: r["role"] == "author",
                 ended_why: r["ended_why"].as_str().unwrap_or("").to_string(),
+                paused: r["ended_kind"] == agent_pause::PAUSE
+                    && r["ended_why"] != turn::STOPPED_BY_PERSON,
             };
             match cut.iter_mut().find(|(t, _)| *t == task_id) {
                 Some((_, turns)) => turns.push(one),
@@ -361,7 +365,7 @@ impl Engine {
         }
         // What follows a turn that was over follows it now, as if its end had been saved in time.
         let side = self.is_side(task_id);
-        let over = |t: &&CutTurn| t.author && !side && !t.ended_why.is_empty();
+        let over = |t: &&CutTurn| t.author && !side && !t.ended_why.is_empty() && !t.paused;
         for t in job.turns.iter().filter(over) {
             self.flow_turn_end(task_id, t.turn, "", crate::workflows::Silence::default());
         }
@@ -381,8 +385,12 @@ impl Engine {
             .remove(&task_id)
             .is_some_and(|b| b.stopped);
         if !stopped {
-            for t in job.turns.iter().filter(|t| t.ended_why.is_empty()) {
-                self.room_asks_again(t.turn);
+            for t in &job.turns {
+                if t.paused {
+                    self.room_answer_paused(task_id, t.turn);
+                } else if t.ended_why.is_empty() {
+                    self.room_asks_again(t.turn);
+                }
             }
         }
         // The pages read the task again now that it takes messages, a stop and a finish.
@@ -411,6 +419,7 @@ impl Engine {
             author,
             ref asked,
             ref ended_why,
+            paused,
         } = *cut;
         let mut unit_stopped = false;
         if !unit.is_empty() {
@@ -444,13 +453,16 @@ impl Engine {
                 commit = named;
             }
         }
-        let _ = self.db(|c| {
-            db::exec(
-                c,
-                "UPDATE turns SET state = 'interrupted', outcome = 'Workroom was stopped while this turn ran', commit_sha = ?1, ended_ts = ?2 WHERE id = ?3",
-                params![commit, now(), turn],
-            )
-        });
+        // One that is kept for after a pause says that it ended in the step that keeps it (`bring_back_paused`).
+        if !paused {
+            let _ = self.db(|c| {
+                db::exec(
+                    c,
+                    "UPDATE turns SET state = 'interrupted', outcome = 'Workroom was stopped while this turn ran', commit_sha = ?1, ended_ts = ?2 WHERE id = ?3",
+                    params![commit, now(), turn],
+                )
+            });
+        }
         if author && !access.keeps_nothing() {
             self.keep_writer(task_id, turn, !commit.is_empty());
         }
@@ -460,6 +472,9 @@ impl Engine {
             b.settled = true;
             b.stopped
         };
+        if paused {
+            return self.bring_back_paused(task_id, cut, &commit, stopped);
+        }
         if !ended_why.is_empty() {
             return self.bring_back_ended(task_id, cut, &commit);
         }
@@ -588,6 +603,60 @@ impl Engine {
                 "tries": cut.access.tries(), "starts_again": false, "ended_why": why}),
         );
         self.set_task(task_id, TaskState::Idle, &clip_ends_clean(why, 300));
+    }
+
+    /// A cut turn that Workroom was ending as its agent was paused, its work being back: it is kept to go on once that agent
+    /// is started again, as it was about to be. Not where the person `stopped` it meanwhile.
+    fn bring_back_paused(&self, task_id: i64, cut: &CutTurn, commit: &str, stopped: bool) {
+        let (turn, sid) = (cut.turn, cut.sid);
+        let by = self.turn(turn).map(|t| t.by).unwrap_or_default();
+        let kept = if stopped || self.is_side(task_id) || self.answers_its_room(task_id, &by) {
+            None
+        } else {
+            // With no conversation yet the agent was never given what the turn asked.
+            let begun = self
+                .row("sessions", sid)
+                .is_ok_and(|s| !s["agent_session"].as_str().unwrap_or("").is_empty());
+            let prompt = self.turn(turn).map(|t| t.prompt).unwrap_or_default();
+            let bare = self.ask_of(task_id, turn);
+            self.kept_turn(task_id, turn, (!begun).then_some((prompt.as_str(), &bare)))
+                .ok()
+        };
+        let outcome = if stopped {
+            turn::STOPPED_BY_PERSON.to_string()
+        } else if self.is_side(task_id) {
+            agent_stop::side_words(&cut.ended_why)
+        } else {
+            agent_stop::stopped_words(&cut.ended_why)
+        };
+        self.save("the end of a turn whose agent was paused", |c| {
+            db::exec(
+                c,
+                "UPDATE turns SET state = 'stopped', outcome = ?1, commit_sha = ?2, ended_ts = ?3 WHERE id = ?4",
+                params![outcome, commit, now(), turn],
+            )?;
+            match &kept {
+                Some(kept) => agent_stop::keep_in(c, kept),
+                None => Ok(()),
+            }
+        });
+        if stopped {
+            self.tell(
+                task_id,
+                sid,
+                "Workroom was restarted just after a person stopped this turn. Send a follow-up to go on.",
+            );
+        } else {
+            self.tell(task_id, sid, &format!("{outcome}."));
+        }
+        self.note(
+            task_id,
+            "workroom",
+            "workroom.recover",
+            json!({"session": sid, "turn": turn, "recovered_commit": commit, "read_only": cut.access.read_only(),
+                "tries": cut.access.tries(), "starts_again": false, "ended_why": cut.ended_why}),
+        );
+        self.set_task(task_id, TaskState::Idle, &clip_ends_clean(&outcome, 300));
     }
 
     /// Write the start again of a turn a restart cut, at once, with what it asked first, for whoever started it and

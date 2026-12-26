@@ -39,7 +39,12 @@ pub mod tries;
 /// it is started with (`how`: a person's `message`, which is in `queued`; a `wake` by another agent's message, which is
 /// in `messages`; or any other `turn`, kept here), the account and whether it only reads, for what it waits for, and
 /// `now`: 1 when the person said to start it without waiting for room, 2 when they only let it use the part of a plan
-/// they keep for themselves.
+/// they keep for themselves. `stopped` is the turn it goes on with, where that one was under way when its agent was
+/// paused (`engine::agent_pause`), and `step` the visit of a step of the workflow that a `turn` belongs to; `anew` is 1 once the pause is over,
+/// for a turn that takes its agent as its file is by then. `turn_behind` holds, whole (`turn`), the turns that wait
+/// behind a task's first in that line.
+/// `agent_pauses` holds the named agents a person paused: which of its organization, which one of that id (`life`, as in
+/// `agent_versions`), what it was called then, since when, and who did it.
 /// `finish_line` holds each task whose finished work waits to go into its project (`engine::finish_line`), lowest `pos`
 /// first: its place (`state`: `waits`, `going`, `in`, `left`), the `run` of the line it belongs to, the commit the person
 /// read (`seen`), the versions they chose (`choices`), the last check that had ended then (`checked`), the project's
@@ -218,6 +223,11 @@ CREATE TABLE IF NOT EXISTS turn_line (task_id INTEGER PRIMARY KEY, session_id IN
   now INTEGER NOT NULL DEFAULT 0, queued INTEGER NOT NULL DEFAULT 0, prompt TEXT NOT NULL, preface TEXT NOT NULL,
   request TEXT NOT NULL, by TEXT NOT NULL, principal TEXT NOT NULL, extra TEXT NOT NULL, again TEXT NOT NULL,
   chain INTEGER NOT NULL, hop INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS turn_behind (id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, stopped INTEGER NOT NULL,
+  step TEXT NOT NULL, turn TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS turn_behind_task ON turn_behind (task_id);
+CREATE TABLE IF NOT EXISTS agent_pauses (org TEXT NOT NULL, agent TEXT NOT NULL, life INTEGER NOT NULL,
+  name TEXT NOT NULL, since INTEGER NOT NULL, person_id TEXT NOT NULL, PRIMARY KEY (org, agent, life));
 CREATE TABLE IF NOT EXISTS finish_line (task_id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, pos INTEGER NOT NULL,
   since INTEGER NOT NULL, run INTEGER NOT NULL, state TEXT NOT NULL, seen TEXT NOT NULL,
   choices TEXT NOT NULL DEFAULT '', checked INTEGER NOT NULL DEFAULT 0, tip TEXT NOT NULL DEFAULT '',
@@ -805,6 +815,11 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         // of a turn that Workroom ended itself: why, in words, kept before its program is ended; or that a person
         // stopped it in the same moment (`engine::turn`, `end_by_workroom`). Empty for every other turn
         ("turns", "ended_why"),
+        // of such a turn: what kind of end that is. `pause`: its agent was paused, and the turn is kept to go on
+        // (`engine::agent_stop`); empty for one that failed for it
+        ("turns", "ended_kind"),
+        // of a turn that waits in line and was under way when its agent was paused: its step of the workflow
+        ("turn_line", "step"),
         // of a change of a tool (MCP server): `every` when the tool is, or was before it, one every agent gets, so
         // that the change is every task's (`engine::mcp`); empty when it is only for the named agents that name it
         ("mcp_changes", "who"),
@@ -901,6 +916,9 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         ("turns", "read_only", "INTEGER NOT NULL DEFAULT 0"),
         ("turns", "tries", "INTEGER NOT NULL DEFAULT 0"),
         ("turn_line", "tries", "INTEGER NOT NULL DEFAULT 0"),
+        // the turn it goes on with, by its id, and whether it takes its agent from its file anew (`turn_line`, above)
+        ("turn_line", "stopped", "INTEGER NOT NULL DEFAULT 0"),
+        ("turn_line", "anew", "INTEGER NOT NULL DEFAULT 0"),
         // the chain of messages between agents the cut turn was on and how far along (0 when none), and how often
         // its start again was refused
         ("resume_after_limit", "chain", "INTEGER NOT NULL DEFAULT 0"),

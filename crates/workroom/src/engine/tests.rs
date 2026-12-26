@@ -31,6 +31,13 @@ pub(super) fn engine_with(
     .unwrap()
 }
 
+/// Run `f` while a write has the connection for everything, which whoever wants it waits for until `f` is done.
+pub(crate) fn during_a_write<T>(e: &Engine, f: impl FnOnce() -> T) -> T {
+    let conn = lock(&e.db);
+    let _held = db::write_tx(&conn).unwrap();
+    f()
+}
+
 #[test]
 fn an_agents_lines_are_read_up_to_the_bound_and_a_longer_one_is_said() {
     let mut r = BufReader::new(&b"one\ntwo is long\nend"[..]);

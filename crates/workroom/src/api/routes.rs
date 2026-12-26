@@ -524,7 +524,18 @@ fn answer(
         ("POST", ["api", "orgs", org]) => engine.change_org(org, &body),
         ("POST", ["api", "orgs", org, "remove"]) => engine.remove_org(org),
         ("POST", ["api", "orgs", org, "initiative"]) => engine.set_initiative(org, &body),
-        ("GET", ["api", "orgs", org, "agents"]) => engine.named_agents(org),
+        // The files are read first and the pauses after: an answer that waited in between for what is being written would
+        // show the files as they were.
+        ("GET", ["api", "orgs", org, "agents"]) => reading(|| engine.named_agents_shown(org)),
+        // Nothing starts as a paused agent. `life` names one that is not there any more, where another has its id now.
+        ("GET", ["api", "orgs", org, "agents", id, "pause"]) => {
+            let life = req.query.get("life").and_then(|l| l.parse().ok());
+            reading(|| engine.agent_pause_view(org, id, life))
+        }
+        ("POST", ["api", "orgs", org, "agents", id, "pause"]) => engine.pause_agent(org, id, &body),
+        ("POST", ["api", "orgs", org, "agents", id, "resume"]) => {
+            engine.resume_agent(org, id, &body)
+        }
         ("POST", ["api", "orgs", org, "agents"]) => engine.add_named_agent(org, &body),
         ("POST", ["api", "orgs", org, "agents", id]) => engine.change_named_agent(org, id, &body),
         ("POST", ["api", "orgs", org, "agents", id, "remove"]) => {

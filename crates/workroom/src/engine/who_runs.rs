@@ -362,6 +362,33 @@ impl Engine {
         Ok(other)
     }
 
+    /// The agent the item was made to run as is `who` from here on, while a step has another on it.
+    pub(super) fn put_own_agent(&self, row: &Value, who: &Who) -> R<()> {
+        let Some(mut own) = own_kept(row) else {
+            return Ok(());
+        };
+        own.extend(who.iter().map(|(k, v)| (k.to_string(), json!(v))));
+        let own = Value::Object(own).to_string();
+        self.write_who(row["id"].as_i64().unwrap_or(0), &[("own_agent", own)], None)
+    }
+
+    /// The task runs without its named agent from here on: that one's instructions, notes, skills, tools and word on
+    /// messages go with it. The account, the model, the thinking level and the mode stay.
+    pub(super) fn leave_agent(&self, row: &Value) -> R<()> {
+        let without = |mut who: Who| {
+            for (key, value) in &mut who {
+                if key.starts_with("agent_") || *key == "named_agent" {
+                    value.clear();
+                }
+            }
+            who
+        };
+        if let Some(own) = own_in(row) {
+            self.put_own_agent(row, &without(own))?;
+        }
+        self.put_agent(row, &without(who_in(row)), None).map(|_| ())
+    }
+
     /// Keep the agent the item was made to run as, before a step puts another on it.
     pub(super) fn keep_own_agent(&self, row: &Value) -> R<()> {
         let own = json!(who_in(row)).to_string();

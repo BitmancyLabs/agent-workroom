@@ -704,8 +704,8 @@ the step, or from the end of its last turn there when that is later. Past it, th
 `on_stall` as a move of its own (in the record first as `workflow.stalled`, with what the last turn came to, then
 `task.move`; counted against `on_stall`'s `max_visits`), runs that step's `enter` list, and the item says why. A
 turn or an action that is running is never cut, and a check the step waits for (`run_check`, `run_quick_check`) counts as running while it
-runs; an item from outside that waits to be let in, and the items of a
-paused project, are not moved. When the move cannot be made, the item waits for you with why, and that stay is not
+runs; an item from outside that waits to be let in, the items of a
+paused project, and one that waits for [an agent you paused](agents.md#pause-an-agent), are not moved. When the move cannot be made, the item waits for you with why, and that stay is not
 tried again. It suits a wait nobody answered, an agent's turn that failed and left the item where it was, or a
 step that should not hold work for long. On the board every card that is not running and not done says how long it has been in its
 step, and on a step with a time limit, its words say where the item goes after it.
@@ -787,8 +787,8 @@ last message, which the next step can be shown as after any other step.
   that reads those files from its working folder by itself sees the item's version of them, as in a step that only reads.
 - **It needs the sandbox.** Where the sandbox is off for the project ([agents.md](agents.md#without-a-sandbox)), no turn
   starts in the step, and the item says why: turn the sandbox on for the project, or choose one of the other two.
-- As for every turn, the step the item is in when the turn begins says what it may do, also where the turn waited in line,
-  or a usage limit or a restart cut it, while the item was in another step.
+- As for every turn, the step the item is in when the turn begins says what it may do, also where your message waited in
+  line, or a usage limit or a restart cut the turn, while the item was in another step.
 - When the same conversation goes on in a step that changes the work, its agent is told once, at its first turn there,
   that what it tried is not in its folder.
 
@@ -938,8 +938,8 @@ The rules:
    workflow does with the item from there is its own move again, and waits for room like any other: a `move_to` in the
    next step's `enter` list, or the outcome of the turn your message started.
 2. **The order**: what you let go first (the button on the item), then work that has begun, then new items; the one that
-   has waited longest first. An item that cannot go now, because its project is paused or a turn runs in it, lets those
-   behind it pass.
+   has waited longest first. An item that cannot go now, because its project or its agent is paused or a turn runs in it, lets
+   those behind it pass. One whose agent you paused while it was in a step keeps its place there.
 3. **An item sent back to a step it was in goes there at once**, over the limit if need be, so a test that fails never
    waits behind a full build step.
 4. **Nothing waits for ever.** Where items could only wait for one another (two full steps that feed each other, an item
@@ -1037,7 +1037,7 @@ schedules:
 | `prompt` | | the item's text; its title when not said |
 | `project` | needed | the word a project carries in the settings of the machine |
 | `agent` | | a named agent of the same organization the item is made to run as |
-| `overlap` | | `skip` (when not said): nothing is made while the item this schedule made last has not ended. `allow`: an item each time |
+| `overlap` | | `skip` (when not said): nothing is made while the item this schedule made last has not ended. `allow`: an item each time, except while the last one waits for [an agent you paused](agents.md#pause-an-agent) |
 | `step` | | the step each item is made in, whose `enter` list then runs: a step an item may be moved into by hand (not `manual: false`, not a `done` or `stopped` step). The workflow's `start` when not said |
 
 **Each firing makes a new item**, in this workflow as its file is then, in the workflow's first step (or the
@@ -1212,6 +1212,9 @@ coordinator, the Start of a proposed task, or the end of a task it waited for.
 - When the item is in a step for work (an `active` one, or one with an `agent` or a `turn_end` list) that starts nothing by
   itself, or when no step has `start_agent` under `enter`, the agent runs on the item's text in the step the item is in.
 - While its project is paused, the start is refused and the item stays in its step.
+- While its agent [is paused](agents.md#pause-an-agent), nothing is refused: the item goes to its step, and the turn there
+  waits until you start the agent again. It is the agent the step runs that counts. A turn the pause stopped is dropped when
+  the item is moved, by you or by the workflow, or when its step is run again.
 - When the item came to its step and the agent could not start there, your Start runs that step again, with its prompt.
 
 **Run the agent here** on the item's page runs the agent on the item's text where the item is, and leaves the workflow

@@ -48,6 +48,9 @@ impl Engine {
             if steered > 0 && given {
                 return format!("given to item {to}'s agent in the turn it is working on now");
             }
+            if self.paused_at_work(to).is_some() {
+                return paused_words(to);
+            }
             return if self.wakes(&m) {
                 format!("item {to}'s agent is working; your message starts its next turn when this one ends")
             } else {
@@ -58,6 +61,9 @@ impl Engine {
             return format!("item {to}'s agent is given your message at its next turn, or when it reads its messages");
         }
         let in_line = || {
+            if self.paused_in_line(to).is_some() {
+                return paused_words(to);
+            }
             if let Some(kept) = self.kept_in_line(to) {
                 return format!(
                     "item {to} waits in line: the person keeps the rest of its account's plan for themselves; its agent \
@@ -192,7 +198,7 @@ impl Engine {
 
     /// The messages that wait for an item, oldest first. One from another project waits on, given to nobody, while its two
     /// ends are not in one organization: a project may have moved since the person allowed it.
-    pub(super) fn waiting_for(&self, task_id: i64) -> Vec<Value> {
+    pub(in crate::engine) fn waiting_for(&self, task_id: i64) -> Vec<Value> {
         let mut waiting = self
             .db(|c| {
                 db::rows(
@@ -381,7 +387,8 @@ impl Engine {
         let Some(ctx) = lock(&live.steerable).clone() else {
             return 0;
         };
-        if !self.receives(ctx.task_id) {
+        // A turn that is let finish while its agent is paused gets nothing new from another agent.
+        if !self.receives(ctx.task_id) || self.paused_at_work(ctx.task_id).is_some() {
             return 0;
         }
         // An answer a call of this turn waits for goes to that call, not into the turn.

@@ -243,6 +243,8 @@ row_struct! {
         cut_why: String,
         /// Why Workroom ended it itself, in words, or that a person stopped it just then; empty for any other turn.
         ended_why: String,
+        /// What kind of end that is: `pause` where its agent was paused, and it is kept to go on; empty for one that failed.
+        ended_kind: String,
         /// Who started it, or for whom it runs (`crate::people`); empty when nobody knows.
         person_id: String,
     }

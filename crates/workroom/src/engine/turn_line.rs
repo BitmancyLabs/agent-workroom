@@ -26,6 +26,8 @@
 //!   keeps its tasks' places without holding up those behind them. For its server a quick chat waits here too, and for
 //!   nothing else. Whatever else refuses a start (a budget, say) is asked when the turn's time comes; the task
 //!   then leaves the line and says why.
+//! - **A turn of an agent the person paused** (`agent_pause.rs`) waits here too, whatever it is, a quick chat's and a
+//!   coordinator's as well, and holds up nobody behind it. More than one can wait then for one task (`turn_behind.rs`).
 //! - **A turn the person did not ask for** waits here too while they keep the rest of its account's plan for themselves
 //!   (`kept_for_me.rs`), and holds up nobody behind it: a coordinator's own turn as well, and with no limit set. Who asked
 //!   is decided where the turn starts and kept in its row, so a restart makes nobody's turn the person's. They can let
@@ -281,7 +283,7 @@ impl Entry {
 /// What else than room keeps a turn of the line from starting.
 struct Held {
     /// The word of it: `server` for a model server that is off, `kept` for a plan whose rest the person keeps for
-    /// themselves, `held` for anything else.
+    /// themselves, `paused` for an agent the person paused, `held` for anything else.
     what: &'static str,
     why: String,
 }
@@ -339,7 +341,8 @@ impl Engine {
         }
     }
 
-    /// Quick chats, a team chat's among them, a project's coordinator, and a side question: talking never waits.
+    /// Quick chats, a team chat's among them, a project's coordinator, and a side question: talking never waits for room.
+    /// A pause of their agent holds the first two all the same ([`Engine::line_held`]), and refuses the last.
     fn never_waits(&self, task_id: i64) -> bool {
         self.is_chat(task_id) || self.is_lead(task_id) || self.is_side(task_id)
     }
@@ -457,6 +460,22 @@ impl Engine {
         if let Some(why) = self.task_held(e.task_id) {
             return Some(why.into());
         }
+        // Never: it leaves the line, or the turn of the step the item is in now takes its place (`turn_behind.rs`).
+        let left = self
+            .row("tasks", e.task_id)
+            .is_ok_and(|t| turn_behind::is_left(&e.row, &Self::step_of_turn(&t)));
+        // Before what passes by itself: only the person starts the agent again.
+        let pause = (!left).then(|| self.entry_paused(e)).flatten();
+        self.pause_found(e.task_id, pause.clone());
+        if left {
+            return Some("the item has left the step that this turn was of".into());
+        }
+        if let Some(pause) = pause {
+            return Some(Held {
+                what: "paused",
+                why: pause.why(),
+            });
+        }
         if self.starts_no_turns() {
             return Some("Workroom waits to restart, and starts no turn until it has".into());
         }
@@ -504,10 +523,19 @@ impl Engine {
             .map(|(_, why)| Held { what: "kept", why })
     }
 
+    /// The pause of the agent that takes this turn of the line.
+    fn entry_paused(&self, e: &Entry) -> Option<agent_pause::Pause> {
+        let task = self.row("tasks", e.task_id).ok()?;
+        let extra = composer::Extra::stored_in(&e.row);
+        // A person's message, and another agent's, put the step's agent on the item, as their starts do.
+        let anew = e.text("how") != "turn" || turn_behind::anew_in(&e.row);
+        self.paused_next(&task, &extra, anew)
+    }
+
     /// The account whose rest the person keeps for themselves, and why that holds this turn of the line now.
     fn plan_holds(&self, e: &Entry) -> Option<(String, String)> {
         // As its start will read them.
-        let anew = writer::put_anew(e.text("by"), !e.text("again").is_empty());
+        let anew = turn_behind::anew_in(&e.row);
         let kept = (!e.let_go && !kept_for_me::row_of_person(&e.row))
             .then(|| self.runs_next(e.task_id, &composer::Extra::stored_in(&e.row), anew))
             .flatten()
@@ -550,7 +578,8 @@ impl Engine {
                 params![task_id],
             )
         });
-        if let_go.is_ok_and(|n| n > 0) {
+        // While its agent is paused it does not go now, and nothing is said of the plan.
+        if let_go.is_ok_and(|n| n > 0) && self.entry_paused(&e).is_none() {
             let words = format!(
                 "You asked for something here, so the turn that waited goes first and does not wait any more: it uses the part of {} \
                  you keep for yourself.",
@@ -565,7 +594,10 @@ impl Engine {
     /// While the rest of a plan is kept and turns wait for it: whether its limit has reset, or less of it is used.
     pub(super) fn plans_look(self: &Arc<Self>) {
         let line = self.line_entries().unwrap_or_default();
-        let holding = line.iter().filter_map(|e| self.plan_holds(e));
+        let holding = line
+            .iter()
+            .filter(|e| self.entry_paused(e).is_none())
+            .filter_map(|e| self.plan_holds(e));
         self.plans_tick(holding.map(|(account, _)| account).collect());
     }
 
@@ -698,7 +730,34 @@ impl Engine {
             })?;
             return Ok(());
         }
+        self.drop_left(w.task_id);
+        let cut = w.extra.after_limit.is_some() || w.extra.after_restart.is_some();
+        // It was under way: one a restart held back never began.
+        let began = w.extra.after_limit.is_some() || cut && w.extra.front;
+        let asks = w.extra.ask != writer::Ask::Nothing;
+        let task = self.row("tasks", w.task_id).ok();
+        let step = task.as_ref().map_or(String::new(), Self::step_of_turn);
+        let pause = task.and_then(|task| {
+            let anew = writer::put_anew(w.by, cut || w.extra.anew);
+            self.paused_next(&task, w.extra, anew)
+        });
+        let paused = pause.is_some();
+        // Whoever asks at once, before the next look along the line, knows it too.
+        self.pause_found(w.task_id, pause);
+        if asks {
+            self.makes_way(w.task_id)?;
+        } else if paused && !began {
+            self.cut_into_line(w.task_id)?;
+        }
         let before = self.line_entry(w.task_id);
+        // More than one turn of a task can wait while its agent is paused (`turn_behind.rs`).
+        let first_stays = !asks
+            && !began
+            && before.as_ref().is_some_and(|e| {
+                e.row["stopped"] != json!(0)
+                    || (turn_behind::goes_on(&e.row) || turn_behind::is_ask(&e.row))
+                        && self.entry_paused(e).is_some()
+            });
         let had = before.as_ref().map_or("", |e| e.text("how"));
         let message = w.extra.queued.is_some() || w.extra.message;
         let how = if message {
@@ -727,7 +786,10 @@ impl Engine {
             // was to start: it goes first, and the rest with it.
             let joined = before
                 .as_ref()
-                .filter(|_| how == "turn" && had == "turn" && w.by == "workroom");
+                .filter(|_| how == "turn" && had == "turn" && w.by == "workroom")
+                .filter(|e| {
+                    !first_stays && !(paused && began) && !turn_behind::is_left(&e.row, &step)
+                });
             let prompt = joined.map_or_else(
                 || w.prompt.to_string(),
                 |e| format!("{}{THEN}{}", w.prompt, e.text("prompt")),
@@ -743,12 +805,21 @@ impl Engine {
             };
             let (again, cut) = match (&w.extra.after_limit, &w.extra.after_restart) {
                 (Some(a), _) => ("limit", a.clone()),
+                (_, Some(a)) if w.extra.after_pause => (agent_pause::PAUSE, a.clone()),
+                // One that a restart held back began nothing that it could go on with.
+                (_, Some(a)) if paused && !began && a.chain == 0 => ("", a.clone()),
                 (_, Some(a)) => ("restart", a.clone()),
                 _ => ("", rest::AfterLimit::default()),
             };
+            // The step it is of: of none for a message, and for what Workroom asks for itself with no turn joined to it.
+            let step = match joined {
+                Some(e) => e.text("step"),
+                None if how == "turn" && !asks => step.as_str(),
+                None => "",
+            };
             let principal = acting::acting_for().unwrap_or_default();
             let person = self.person_for(w.by, &principal, w.task_id);
-            self.db(|c| {
+            let write = |c: &Connection| {
                 db::exec(
                     c,
                     "INSERT INTO turn_line (task_id, session_id, pos, since, how, account, read_only, queued, prompt, \
@@ -768,7 +839,27 @@ impl Engine {
                         old("principal", &principal), extra, again, cut.chain, cut.hop,
                         old(people::FIELD, &person), w.access.tries()
                     ],
+                )?;
+                // It goes on with this turn, before anything else of the task.
+                db::exec(
+                    c,
+                    "UPDATE turn_line SET anew = ?2, step = ?5, stopped = CASE WHEN ?3 THEN \
+                       (SELECT COALESCE(MAX(id), 0) FROM turns WHERE session_id = ?4) ELSE 0 END WHERE task_id = ?1",
+                    params![w.task_id, w.extra.anew, paused && began, w.sid, step],
                 )
+                .map(|_| ())
+            };
+            self.db(|c| {
+                let tx = db::write_tx(c)?;
+                if first_stays && how == "turn" {
+                    turn_behind::write_behind_in(&tx, w.task_id, write)?;
+                } else {
+                    if paused && began {
+                        turn_behind::move_behind_in(&tx, w.task_id)?;
+                    }
+                    write(&tx)?;
+                }
+                tx.commit().map_err(|e| format!("database: {e}"))
             })?;
         }
         // The line keeps a cut turn from here on: it is not started a second time.
@@ -821,6 +912,7 @@ impl Engine {
                     match said["for"].as_str() {
                         // Its reason says when.
                         Some("kept") => ".",
+                        Some("paused") => ". It goes on once you start that agent again.",
                         Some("server") => ". It starts by itself once the server answers.",
                         _ => ". It starts by itself when there is room.",
                     }
@@ -831,6 +923,82 @@ impl Engine {
         }
         self.line_changed();
         Ok(())
+    }
+
+    /// A cut turn of the task that was to start again waits in the line as its first (`turn_behind.rs`): not one of a step
+    /// that the item has left.
+    pub(super) fn cut_into_line(&self, task_id: i64) -> R<()> {
+        let account = self.agent_id(task_id);
+        let cut = self.db(|c| {
+            db::one(
+                c,
+                "SELECT r.extra, t.cut_why FROM resume_after_limit r LEFT JOIN turns t ON t.id = r.cut_turn WHERE r.task_id = ?1",
+                params![task_id],
+            )
+        })?;
+        let Some(why) = cut else {
+            return Ok(());
+        };
+        let step = turn_behind::step_of_cut(&why);
+        if !step.is_empty() && step != Self::step_of_turn(&self.row("tasks", task_id)?) {
+            self.drop_resume(task_id);
+            self.does_not_go_on(task_id);
+            self.say_left(task_id, &[json!({"again": "limit"})]);
+            return Ok(());
+        }
+        // As it is told when it starts again without a pause (`resume_tick`).
+        let prompt = |row: &Value| {
+            let text = |k: &str| row[k].as_str().unwrap_or("");
+            let prompt = text("prompt").to_string();
+            if text("why") == "restart" && row["held"] != json!(1) {
+                let why = why["cut_why"].as_str().unwrap_or("");
+                restart::told_cut_on_purpose(why, text("request"), prompt)
+            } else {
+                prompt
+            }
+        };
+        self.db(|c| {
+            let tx = db::write_tx(c)?;
+            turn_behind::cut_into_line_in(&tx, task_id, &account, prompt)?;
+            tx.commit().map_err(|e| format!("database: {e}"))
+        })
+    }
+
+    /// The turn before it is over for good, or has left the line with no turn: the task's next one that waits behind has
+    /// its place now (`turn_behind.rs`). `follows`: asked by what follows a turn of the task, which nothing else waits for.
+    pub(super) fn come_up(&self, task_id: i64, follows: bool) {
+        self.drop_left(task_id);
+        let busy = self.bringing_back(task_id)
+            || !follows
+                && (self.turn_to_follow(task_id) || lock(&self.following).contains_key(&task_id))
+            || !matches!(self.running_session(task_id), Ok(None))
+            || self.starting.under_way().iter().any(|(t, _)| *t == task_id);
+        if busy {
+            return;
+        }
+        let came = self.db(|c| {
+            let tx = db::write_tx(c)?;
+            let came = turn_behind::come_up_in(&tx, task_id)?;
+            tx.commit().map_err(|e| format!("database: {e}"))?;
+            Ok(came)
+        });
+        if came.is_ok_and(|came| came) {
+            self.line_changed();
+        }
+    }
+
+    /// The same for every task whose first has gone, as after a start of Workroom that a crash came before.
+    fn behind_come_up(&self) {
+        let free = self.db(|c| {
+            db::rows(
+                c,
+                "SELECT DISTINCT task_id FROM turn_behind WHERE task_id NOT IN (SELECT task_id FROM turn_line)",
+                [],
+            )
+        });
+        for row in free.unwrap_or_default() {
+            self.come_up(row["task_id"].as_i64().unwrap_or(0), false);
+        }
     }
 
     /// The person gave the task to another account, whose room it waits for from now on, at the same place.
@@ -902,6 +1070,8 @@ impl Engine {
         let Some(me) = self.me.get().and_then(std::sync::Weak::upgrade) else {
             return;
         };
+        me.left_go();
+        me.behind_come_up();
         let (go, still) = me.line_next();
         if let Some((task_id, sid, words)) = still {
             me.say_still(task_id, sid, &words);
@@ -987,6 +1157,13 @@ impl Engine {
 
     fn start_from_line(self: &Arc<Self>, e: &Entry) {
         let task_id = e.task_id;
+        if e.row["anew"] == json!(1) {
+            // On another account now, whose room it waits for from here on: the next look along the line starts it.
+            if let Some(account) = self.agent_anew(task_id, e.row["stopped"] != json!(0)) {
+                self.line_moved(task_id, &account);
+                return;
+            }
+        }
         let started = match e.text("how") {
             // Each says itself what went wrong, and leaves the line then.
             "message" => {
@@ -1007,8 +1184,14 @@ impl Engine {
                     preface: e.text("preface").to_string(),
                     request: e.text("request").to_string(),
                     after_limit: (e.text("again") == "limit").then(|| cut.clone()),
-                    after_restart: (e.text("again") == "restart").then_some(cut),
+                    after_restart: ["restart", agent_pause::PAUSE, agent_pause::GIVEN]
+                        .contains(&e.text("again"))
+                        .then_some(cut),
+                    after_pause: [agent_pause::PAUSE, agent_pause::GIVEN]
+                        .contains(&e.text("again")),
+                    anew: e.row["anew"] == json!(1),
                     from_line: true,
+                    step: e.text("step").to_string(),
                     ..composer::Extra::stored_in(&e.row)
                 };
                 let sid = e.row["session_id"].as_i64().unwrap_or(0);
@@ -1028,10 +1211,24 @@ impl Engine {
                     let words = "Workroom started the turn again that its model server had cut.";
                     self.tell(task_id, e.row["session_id"].as_i64().unwrap_or(0), words);
                 }
+                let words = match e.text("again") {
+                    agent_pause::PAUSE => "You started its agent again: it goes on with the turn that the pause stopped.",
+                    agent_pause::GIVEN => "You took it from the agent you had paused: it goes on with the turn that the pause stopped.",
+                    _ => "",
+                };
+                if !words.is_empty() {
+                    self.tell(task_id, e.row["session_id"].as_i64().unwrap_or(0), words);
+                }
             }
             Err(why) => {
-                // Taken out of the line, or its task closed, while its start was under way: that was said then.
-                if !self.leave_line(task_id) {
+                // Taken out of the line, or its task closed, while its start was under way: that was said then. Or what
+                // Workroom asks for itself has its place now, and it waits behind that.
+                let its = |now: Entry| {
+                    ["prompt", "stopped", "step"]
+                        .iter()
+                        .all(|k| now.row[k] == e.row[k])
+                };
+                if !self.line_entry(task_id).is_some_and(its) || !self.leave_line(task_id) {
                     return;
                 }
                 self.line_start_failed(task_id, e, &why);
@@ -1047,7 +1244,8 @@ impl Engine {
             "its turn in the line came, and it could not start: {}",
             why.text
         );
-        if self.flow_starts(task_id) {
+        // Another turn of the step waits behind it: the step goes on with that one.
+        if self.flow_starts(task_id) && !self.step_waits_behind(task_id) {
             self.flow_stuck(task_id, &text);
         } else if self
             .row("tasks", task_id)
@@ -1122,7 +1320,9 @@ impl Engine {
     pub(super) fn out_of_line(&self, task_id: i64) -> R<bool> {
         let left = {
             let _no_start = self.starting.of(task_id);
-            let left = self.leave_line(task_id);
+            // All that waits for the task goes, behind the first too.
+            let behind = self.drop_behind(task_id, |_| true);
+            let left = self.leave_line(task_id) || behind;
             if left {
                 // Kept in the task, and sent when the person says so or after the task's next turn.
                 self.db(|c| {
@@ -1159,7 +1359,7 @@ impl Engine {
     // ------------------------------------------------------------------ how it reads
 
     /// Every task that waits in line, with what is shown of it: `ahead` (how many before it wait for the same),
-    /// `for` (`account`, `turns`, `memory`, or, for something else than room, `server`, `kept` or `held`), and both in
+    /// `for` (`account`, `turns`, `memory`, or, for something else than room, `server`, `kept`, `paused` or `held`), and both in
     /// words.
     pub(super) fn line_view(&self) -> HashMap<i64, Value> {
         let room = lock(&self.room);
@@ -1192,6 +1392,7 @@ impl Engine {
                 let words = match v {
                     Verdict::Held if what == "server" => "Waiting for its model server".to_string(),
                     Verdict::Held if what == "kept" => "Waiting for a limit to reset".to_string(),
+                    Verdict::Held if what == "paused" => "Waiting for its agent".to_string(),
                     Verdict::Held => "Waiting in line".to_string(),
                     _ => format!("Waiting for room: {}", task_facts::place_words(ahead)),
                 };
@@ -1608,6 +1809,7 @@ mod tests {
             "ready": lock(&e.ready),
             "flowing": lock(&e.flowing),
             "commands": lock(&e.commands),
+            "paused_looks": lock(&e.paused_looks),
             "making": lock(&e.making),
             "intake": lock(&e.intake),
             "firing": lock(&e.firing),

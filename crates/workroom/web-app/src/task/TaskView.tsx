@@ -8,7 +8,7 @@ import { AgentOff } from "./AgentOff";
 import { AttemptLine, WriteOnceKept } from "./AttemptLine";
 import { KEEP_ONE_TITLE, keepThis, useKeep } from "./keepAttempt";
 import { attemptOf, isOpenAttempt, isTrial, taskIn } from "../lib/attempts";
-import { AccountStop, agentMenu, moveAsk, moveTask } from "./RunsAs";
+import { AccountStop, agentMenu, leaveAsk, moveAsk, moveTask } from "./RunsAs";
 import { act, api } from "../lib/api";
 import { plainWhy } from "../lib/plain";
 import { Said } from "@/components/app/said";
@@ -510,7 +510,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
       else if (before) queryClient.setQueryData(["task", id], (old: any) => (old ? { ...old, task: { ...old.task, ...Object.fromEntries([...Object.keys(body), "own_agent"].map((k) => [k, before.task[k]])) } } : old));
     },
     // Another agent or account, asked first: its conversation is a new one. A task its account's limit stopped goes on.
-    agent: async (word, name) => { if (await confirm(moveAsk(name, !!v.account_stop))) await moveTask(id, word, !!v.account_stop); },
+    agent: async (word, name) => { if (await confirm(v.agent_paused ? leaveAsk(name, v.agent_paused.name) : moveAsk(name, !!v.account_stop))) await moveTask(id, word, !!v.account_stop); },
     accounts: () => go("accounts"),
     files: (q) => api("GET", `/api/tasks/${id}/files?q=${encodeURIComponent(q)}`).catch(() => null),
     tasks: (q) => pastTasks(here?.st, id, q, here?.nameOf),

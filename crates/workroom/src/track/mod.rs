@@ -310,7 +310,7 @@ fn life_then(
 /// version says: an earlier Workroom, which knows nothing of versions, put the agent on it since. Its instructions,
 /// notes and tools change with the agent alone; its model, level and mode a person may have picked for the task, so those speak
 /// against the version only where they are a later one's.
-fn version_of(
+pub fn version_of(
     c: &Connection,
     org: &str,
     agent: &str,
