@@ -279,14 +279,27 @@ class Workroom:
             self.wait(tid, lambda v: v["task"]["state"] == "merged")
         return status, said
 
+    def past_end(self, tid, view, secs=10):
+        """The task's view once the end of its turn is over: at once where `view` is not of that moment (`ending`)."""
+        end = time.time() + secs
+        while ending(view) and time.time() < end:
+            time.sleep(0.05)
+            view = self.task(tid)
+        if ending(view):
+            print(f"note   task {tid} is idle, and Workroom has counted it as at work for {secs} s: the test goes on", flush=True)
+        return view
+
     def wait(self, tid, want, secs=40):
-        """Wait until `want(view)` holds; return the view."""
+        """Wait until `want(view)` holds; return the view. A turn that has ended is not over yet for a moment, and Workroom
+        refuses, or puts in line, what is asked of the task then: that moment is waited out here, so that no test asks in
+        it. What it brings may be more than was waited for (a check that began): then the view is the one before."""
         end = time.time() + secs
         view = None
         while time.time() < end:
             view = self.task(tid)
             if want(view):
-                return view
+                now = self.past_end(tid, view)
+                return now if want(now) else view
             time.sleep(0.1)
         raise AssertionError(f"timed out on task {tid}: state={view['task']['state']} note={view['task']['note']!r} "
                              f"pending={len(view['permissions'])} last={[(e['kind'], e['data']) for e in view['events'][-4:]]}")
@@ -362,6 +375,14 @@ def says(view):
 
 def idle(view):
     return view["task"]["state"] == "idle"
+
+
+def ending(view):
+    """The task's row says `idle`, and what follows its turn (its check, its workflow, a message that waits) has not
+    begun: Workroom still counts it as at work, and nothing in the view says at what."""
+    task = view["task"]
+    return (task["state"] == "idle" and task["move"]["why"] == "working" and not view["workflow"]["busy"]
+            and all((view[c] or {}).get("state") != "running" for c in ("check", "quick_check")))
 
 
 def rested(view):
@@ -481,7 +502,10 @@ def answer_all(h, tid, decision="allow"):
         if v["permissions"]:
             h.call("POST", f"/api/permissions/{v['permissions'][0]['id']}/answer", {"decision": decision})
         elif idle(v):
-            return v
+            # A message that waits is taken as the turn before it ends: that task is not at rest.
+            v = h.past_end(tid, v)
+            if idle(v) and not v["permissions"]:
+                return v
         time.sleep(0.05)
     raise AssertionError(f"task {tid} did not come to rest")
 

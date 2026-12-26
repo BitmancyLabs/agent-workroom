@@ -184,7 +184,13 @@ def command_waits(base, others):
         old, slow, moved, stays = new("Older", "one"), built("Comes back slowly"), built("Branch moved"), new("Kept in place", "one")
         for t in (old, slow, moved, stays):
             stands(t)
-        refused = h.call("POST", f"/api/tasks/{stays}/discard"), h.finish(moved)
+
+        def said(ask):
+            """What is answered once the turn before the command is over: until then the answer is to try again."""
+            answer = ask()
+            return None if "try again in a moment" in answer[1].get("error", "") else answer
+        over = "the turn before the waiting command to be over"
+        refused = until(lambda: said(lambda: h.call("POST", f"/api/tasks/{stays}/discard")), over), until(lambda: said(lambda: h.finish(moved)), over)
         check([r[0] for r in refused] == [409, 409] and all("wait for it, or stop it" in r[1]["error"] for r in refused) and not began(stays),
               "Finish and Discard are refused while a command waits, and say to wait or to stop it", str(refused))
         work = pathlib.Path(h.task(moved)["task"]["worktree"])
