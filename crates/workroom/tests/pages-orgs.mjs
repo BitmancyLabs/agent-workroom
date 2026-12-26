@@ -86,7 +86,7 @@ try {
   await pick(`[data-project="${pid}"] .project-org`, "Field notes desk");
   await b.wait("#org-move-go", 10000); await b.until("/None/.test(document.querySelector('#org-move')?.innerText ?? '')", "its workflows", 10000).catch(() => {});
   const asked = await b.text("#org-move");
-  ok(/Move .* to Field notes desk/.test(asked) && /check-by-me/.test(asked) && /None/.test(asked) && (await get("/api/state")).projects.find((p) => p.id === pid)?.org !== ORG,
+  ok(/Move .* to Field notes desk/.test(asked) && /a workflow of their own where it is now/.test(asked) && !/check-by-me/.test(asked) && /None/.test(asked) && (await get("/api/state")).projects.find((p) => p.id === pid)?.org !== ORG,
     "moving a project that names a workflow asks which of the new organization's workflows it gets first, and moves nothing yet", asked);
   await b.click("#org-move-go");
   await b.until(`fetch('/api/state').then((r) => r.json()).then((s) => s.projects.find((p) => p.id === ${pid})?.org === '${ORG}')`, "the project to be in it");

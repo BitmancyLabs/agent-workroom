@@ -235,7 +235,8 @@ function MoveDialog({ moving, onClose, onRefused }: { moving: Moving | null; onC
   const named = (id: string) => list.find((w) => w.id === id)?.name ?? id;
   const options = [
     { value: "", label: "None", description: q.data ? `${moving?.toName}'s default: ${named(q.data.default)}` : `${moving?.toName}'s default` },
-    ...list.filter((w) => !w.default).map((w) => ({ value: w.id, label: w.name ?? w.id, description: w.about || `${w.steps ?? 0} steps` })),
+    // Its default is what None gives, and is there by itself only where the project names it.
+    ...list.filter((w) => !w.default || w.id === moving?.workflow).map((w) => ({ value: w.id, label: w.name ?? w.id, description: w.about || `${w.steps ?? 0} steps` })),
   ];
   const move = async () => {
     if (!moving || busy || !q.data) return;
@@ -260,7 +261,7 @@ function MoveDialog({ moving, onClose, onRefused }: { moving: Moving | null; onC
   return (
     <FormDialog id="org-move" submitId="org-move-go" open={moving !== null} onOpenChange={(o) => !o && onClose()} onSubmit={() => void move()} busy={busy} busyText="Moving…"
       title={`Move ${moving?.name ?? ""} to ${moving?.toName ?? ""}`} submit="Move it"
-      description={`Its new tasks get the workflow ${moving?.workflow ?? ""}, which is not ${moving?.toName ?? ""}'s to give. Pick one of ${moving?.toName ?? ""}'s workflows for them, or none for its default. Tasks made before keep the workflow and organization they were made with.`}>
+      description={`Its new tasks have a workflow of their own where it is now. Pick one of ${moving?.toName ?? ""}'s workflows for them there, or none for its default. Tasks made before keep the workflow and organization they were made with.`}>
       {q.isPending ? <LoadingRows rows={1} label="Reading its workflows" />
         : q.error ? <ErrorState title="Its workflows could not be read" body={(q.error as Error).message} onRetry={() => void q.refetch()} />
         : <Picker name="org-move-workflow" label="Workflow for its new tasks" options={options} value={pick} onChange={setPick} />}

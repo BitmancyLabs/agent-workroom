@@ -78,6 +78,17 @@ try {
   await go(`project/${shop}`, "#pp-new-tasks-given");
   ok(/Tidy copy editor, from Marketing/.test(await text("#pp-new-tasks")), "the project's page names the agent too", await text("#pp-new-tasks"));
 
+  // ------------------------------------------------------------------------------------- a team chat about a project
+  const members = () => b.evaluate("[...document.querySelectorAll('#team-agents [data-pick]')].map((e) => e.dataset.pick + (e.getAttribute('aria-pressed') === 'true' ? '+' : ''))");
+  await go("team", "#team-new"); await b.click("#team-new"); await b.wait("#team-agents [data-pick=analyst]", 10000);
+  ok((await members()).length === 3 && !(await has("#team-for-others")), "a new team chat about no project may have any agent", q(await members()));
+  for (const id of ["analyst", "helper"]) await b.click(`#team-agents [data-pick=${id}]`);
+  await pick("#team-about", "shop"); await b.wait("#team-for-others", 10000);
+  ok(q((await members()).sort()) === q(["helper+", "tidy-copy-editor"]) && /^1 agent of this organization is for other workspaces/.test(await text("#team-for-others")), "about a project of Marketing it lists those that may be in it, lets go of the one that may not, and says how many are left out", `${await members()} / ${await text("#team-for-others")}`);
+  ok(/1 of 6/.test(await text("#team-form")), "and counts what is picked still", await text("#team-form"));
+  await b.click("#team-agents [data-pick=tidy-copy-editor]"); await w.shot("team-chat.png"); await b.click("#team-make"); await b.wait("#room #room-project", 15000);
+  ok(/shop/.test(await text("#room-project")) && !(await has("#room-agents [data-agent=analyst]")), "so it is made", await text("#room-agents"));
+
   // ----------------------------------------------------- an answer that comes when another project's settings are open
   const late = async (what, save) => {
     await openSettings(shop);
@@ -155,7 +166,8 @@ try {
   await b.click(`${row} [data-change=workflow]`); await b.wait("#wf-use button[aria-label^='Project:']", 10000);
   await b.until("/shop/.test(document.querySelector('#wf-use')?.innerText ?? '')", "the form to stand on the project", 10000);
   ok(/Spring campaign/.test(await text("#wf-use")), "it leads to the project's workflow, on the page where that is chosen", await text("#wf-use"));
-  await press("Back to the default"); await b.gone("#wf-use", 10000);
+  ok(!/Back to the default/.test(await text("#wf-use")), "where Marketing gives a workflow the way back is to that one, by name", await text("#wf-use"));
+  await press("Back to Marketing’s workflow"); await b.gone("#wf-use", 10000);
   ok((await settings(shop)).workflow === null, "where it is taken back");
 
   // The workspace itself cannot be used: the refusal goes when its file is mended by hand, and when it is removed.

@@ -1,4 +1,4 @@
-// seconds: 30
+// seconds: 60
 // fits: crates/workroom/web-app/src/components/app/who-can-use.tsx crates/workroom/web-app/src/views/newTaskGets.tsx
 // The forms that say whose an agent or a workflow is and what new tasks get, at four widths, light and dark: the agent's
 // form, the workflow's settings, the workspace's form and New task show it at each, and nothing runs off the side.
@@ -26,6 +26,11 @@ const places = {
     const readable = await b.onLoad("{ const f = window.fetch; window.fetch = (...a) => (/\\/api\\/projects\\/\\d+\\/settings/.test(String(a[0]?.url ?? a[0])) ? Promise.resolve(new Response('{\"error\":\"not now\"}', { status: 500 })) : f(...a)); }");
     await go("overview", "#task-new"); await readable(); await b.click("#task-new"); await b.wait("#task-dialog:not([hidden]) #task-gets-again", 15000);
   }, "#task-gets-again"],
+  // Two workflows that go together, a workflow used for a project, a move to another organization, and a new team chat.
+  both: [async () => { await go("workflows/default/ping", "#wf-details"); if (!(await has("#wf-who"))) await b.click("#wf-details"); await b.wait("#wf-who", 5000); await w.pick("#wf-who", "Marketing"); await b.click("#wf-save"); await b.wait("#wf-both", 10000); }, "#wf-both"],
+  use: [async () => { await go("overview", "#task-new"); await b.goto(`${w.url}#workflows/default?use=campaign&project=${w.project.id}`); await b.wait("#wf-use button[aria-label^='Project:']", 10000); }, "#wf-use-go"],
+  move: [async () => { await go("orgs", "[data-project] .project-org button"); await w.pick("[data-project] .project-org", "Press"); await b.wait("#org-move button[aria-label^='Workflow for its new tasks']", 10000); }, "#org-move-go"],
+  team: [async () => { await go("team", "#team-new"); await b.click("#team-new"); await b.wait("#team-agents", 10000); await w.pick("#team-about", w.project.name); await b.wait("#team-for-others", 10000); }, "#team-for-others"],
 };
 // The element is found first and the look at it takes no value, so that no text of ours is part of a function.
 const past = async (css) => {
@@ -40,6 +45,9 @@ try {
   await post("/api/orgs/default/workflows", { text: "schema: 1\nid: campaign\nname: Campaign with a reading by two people\nworkspace: marketing\nstart: write\nsteps:\n  - id: write\n    name: Write\n    category: active\n  - id: end\n    name: End\n    category: done\n" });
   await post("/api/orgs/default/workspaces/marketing", { agent: "copy-editor-of-the-spring-campaign", workflow: "campaign" });
   await post(`/api/projects/${w.project.id}/settings`, { key: "workspace", value: "marketing" });
+  await post("/api/orgs", { name: "Press" }); await post("/api/orgs/default/workspaces", { name: "Research" });
+  for (const [name, workspace] of [["Helper", ""], ["Analyst", "research"]]) await post("/api/orgs/default/agents", { name, kind: "claude", instructions: "Help.", workspace });
+  for (const [id, on] of [["ping", "pong"], ["pong", "ping"]]) await post("/api/orgs/default/workflows", { text: `schema: 1\nid: ${id}\nname: The ${id} of the spring campaign\nstart: split\nsteps:\n  - id: split\n    name: Split it\n    category: active\n    on:\n      enter:\n        - create_items: [{title: Next, workflow: ${on}}]\n    outcomes: {done: end}\n  - id: end\n    name: End\n    category: done\n` });
   for (const theme of ["light", "dark"]) {
     await b.evaluate(`localStorage.setItem('workroom.theme', '${theme}')`);
     for (const [name, [open, shows]] of Object.entries(places)) {

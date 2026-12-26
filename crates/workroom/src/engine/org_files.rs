@@ -118,6 +118,11 @@ impl Engine {
     }
 }
 
+/// `file` with the text it had before a change that is not to be; false where that could not be written.
+pub(super) fn put_back(file: &Path, before: &str) -> bool {
+    write_atomic(file, before.as_bytes(), WriteOpts::PLAIN).is_ok()
+}
+
 fn written_or_undone(
     file: &Path,
     before: Option<&str>,
@@ -127,7 +132,7 @@ fn written_or_undone(
         return Ok(());
     };
     let undone = match before {
-        Some(text) => write_atomic(file, text.as_bytes(), WriteOpts::PLAIN).is_ok(),
+        Some(text) => put_back(file, text),
         None => std::fs::remove_file(file).is_ok(),
     };
     Err(no(

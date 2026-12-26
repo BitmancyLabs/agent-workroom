@@ -611,6 +611,7 @@ impl Engine {
             name: &a.name,
             was: "",
             to: &to,
+            with: "",
         })?;
         self.check_effort(&a, None)?;
         a.check_here(&self.agents()).map_err(|why| no(400, why))?;
@@ -701,6 +702,7 @@ impl Engine {
             name: &a.name,
             was: &was_for,
             to: &to,
+            with: "",
         };
         self.may_be_given(&giving)?;
         let said = self.goes_on_elsewhere(&giving)?;

@@ -33,6 +33,28 @@ pub(super) struct Giving<'a> {
     pub name: &'a str,
     pub was: &'a str,
     pub to: &'a str,
+    /// The id of another workflow that is given there in the same save, so it is in no way; empty for none.
+    pub with: &'a str,
+}
+
+/// The names of the steps of `w` that make items on the workflow `id`.
+fn steps_that_make(w: &Workflow, id: &str) -> Vec<String> {
+    let makes = |a: &Action| matches!(a, Action::CreateItems(items) if items.iter().any(|i| i.workflow == id));
+    w.steps
+        .iter()
+        .filter(|s| s.on.iter().any(|(_, actions)| actions.iter().any(makes)))
+        .map(|s| s.name.clone())
+        .collect()
+}
+
+/// The workflows that make items on `w` and that `w` makes items on: neither of two such can go to a workspace first.
+pub(super) fn make_each_other(root: &Path, org: &str, w: &Workflow) -> Vec<Workflow> {
+    workflows::list(root, org)
+        .into_iter()
+        .filter(|l| !l.builtin() && l.id != w.id && l.id != workflows::ORG_DEFAULT)
+        .filter_map(|l| Some(workflows::parse(&l.id, &l.text).ok()?.workflow))
+        .filter(|o| !steps_that_make(o, &w.id).is_empty() && !steps_that_make(w, &o.id).is_empty())
+        .collect()
 }
 
 /// A word of a request that names something by its id: none where it is left out (or null), which changes nothing; empty to
@@ -90,7 +112,7 @@ impl Giving<'_> {
             }
             uses.extend(match self.what {
                 What::Agent => self.agent_in(&w),
-                What::Workflow(_) if l.id == self.id => Vec::new(),
+                What::Workflow(_) if l.id == self.id || l.id == self.with => Vec::new(),
                 What::Workflow(_) => self.made_by(&w),
             });
         }
@@ -121,12 +143,7 @@ impl Giving<'_> {
 
     /// Where another workflow makes items on this one.
     fn made_by(&self, w: &Workflow) -> Vec<String> {
-        let makes = |a: &Action| matches!(a, Action::CreateItems(items) if items.iter().any(|i| i.workflow == self.id));
-        let steps = w.steps.iter();
-        let steps: Vec<String> = steps
-            .filter(|s| s.on.iter().any(|(_, actions)| actions.iter().any(makes)))
-            .map(|s| s.name.clone())
-            .collect();
+        let steps = steps_that_make(w, self.id);
         if steps.is_empty() {
             return Vec::new();
         }

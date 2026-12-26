@@ -617,6 +617,9 @@ impl Engine {
     /// [`Engine::set_project_org`] and [`Engine::set_project_workspace`] ask the same as they save.
     pub(super) fn may_be_in(&self, dir: &str, org: &str, workspace: Option<&str>) -> R<()> {
         usable(org).map_err(named_in_body)?;
+        if let Some(id) = workspace {
+            super::workspaces::usable_in(org, id)?;
+        }
         let settings = crate::settings::Settings::load().map_err(unusable)?;
         self.may_move(&settings, dir, (org, workspace))
     }
@@ -691,6 +694,17 @@ impl Engine {
         org: &str,
         workflow: Option<&str>,
     ) -> R<Value> {
+        self.put_in_org(project_id, (org, None), workflow)
+    }
+
+    /// The same, and in one of that organization's workspaces or none in the same save: what the project names for itself is
+    /// held against where it ends up.
+    pub(super) fn put_in_org(
+        self: &Arc<Self>,
+        project_id: i64,
+        (org, workspace): (&str, Option<&str>),
+        workflow: Option<&str>,
+    ) -> R<Value> {
         let project = self.project(project_id)?;
         if project.is_chats() {
             return Err(no(400, "quick chats are not a project of an organization"));
@@ -724,9 +738,15 @@ impl Engine {
             detail["workflow"] = json!(new);
             detail["workflow_was"] = json!(before.project_workflow(&dir));
         }
-        // What it names for itself goes with it, or no task of it could be made there. It is in no workspace at first.
-        self.may_move(&after, &dir, (org, None))?;
+        // What it names for itself goes with it, or no task of it could be made there.
+        self.may_move(&after, &dir, (org, workspace))?;
         after.put_project_org(&dir, Some(org).filter(|o| *o != DEFAULT));
+        if let Some(id) = workspace {
+            let into = super::workspaces::usable_in(org, id)?;
+            after.put_project_workspace(&dir, workspace);
+            detail["workspace"] = json!(id);
+            detail["name"] = json!(into.name);
+        }
         // Written as the organization the project is in from now on, and with the one it left.
         self.save_settings(
             &before,
@@ -753,7 +773,8 @@ impl Engine {
         let left = before.project_org(&dir);
         let from = before.project_workspaces().remove(&dir);
         let from = from.as_deref().map(|id| (left.as_str(), id));
-        view["budgets"] = json!(self.use_goes_along(from, None, true));
+        let to = workspace.map(|id| (org, id));
+        view["budgets"] = json!(self.use_goes_along(from, to, true));
         Ok(view)
     }
 }

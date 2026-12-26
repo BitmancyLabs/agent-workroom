@@ -77,13 +77,19 @@ export default function TriggersPage() {
   const [editing, setEditing] = useState<{ hook: Hook | null } | null>(null);
   const [secret, setSecret] = useState<{ id: string; secret: string; said: string; replaced: boolean } | null>(null);
   const [dialog, confirm] = useConfirm();
-  // The webhook an address asks for (`#triggers?hook=ID`), once the list is read: its form opens.
-  const asked = route.view === "triggers" && hooks.data ? route.query.hook : undefined;
+  // The webhook an address asks for (`#triggers?hook=ID`): its form opens once the list is read afresh, as the form begins
+  // with what the list says. Not from an older one where that fails, and not once the person is elsewhere.
+  const asked = route.view === "triggers" ? route.query.hook : undefined;
   useEffect(() => {
     if (!asked) return;
-    const hook = hooks.data?.hooks.find((h) => h.id === asked);
-    if (hook) setEditing({ hook });
-    replace("triggers");
+    let here = true;
+    void hooks.refetch().then(({ data, isError }) => {
+      if (!here) return;
+      const hook = isError ? undefined : data?.hooks.find((h) => h.id === asked);
+      if (hook) setEditing({ hook });
+      replace("triggers");
+    });
+    return () => { here = false; };
   }, [asked]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const projects: Project[] = useMemo(() => (st?.projects ?? [])

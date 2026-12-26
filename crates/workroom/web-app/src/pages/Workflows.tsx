@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { ArrowLeft, Copy, FolderGit2, MoreHorizontal, Plus, Save, Settings2, Trash2, Undo2, Workflow as WorkflowIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -44,11 +44,11 @@ const graph = later("ui-graph.js", () => import("./workflows/Graph"));
 
 const enc = encodeURIComponent;
 const modelOf = ({ name, about, workspace, start, stop_new_when_waiting, steps }: Model): Model => ({ name, about, workspace, start, stop_new_when_waiting, steps });
-type Project = { id: number; name: string };
+type Project = { id: number; name: string; workspace?: string };
 
 function useOrgProjects(org: string): Project[] {
   const st = useAppState();
-  return useMemo(() => projectsIn(st, org).map((p: Project) => ({ id: p.id, name: p.name })), [st, org]);
+  return useMemo(() => projectsIn(st, org).map((p: Project) => ({ id: p.id, name: p.name, workspace: p.workspace })), [st, org]);
 }
 
 // Which workflow is open, at which step and in which tab, is said by the address (#workflows/ORG/ID?step=S&view=text),
@@ -89,7 +89,13 @@ function List({ org, orgName, orgs, look, asked, onAsked, onOpen, onNew }: {
   const list = q.data?.workflows ?? [];
   const { shown, left } = listedFor(look, list);
   // Which one new tasks get where the page looks: the workspace's, where it names one that can be used.
-  const bench = usableWorkspaces(orgs.find((o) => o.id === org)).find((w) => w.id === look.word);
+  const benches = usableWorkspaces(orgs.find((o) => o.id === org));
+  const bench = benches.find((w) => w.id === look.word);
+  // The name of a project's workspace, where that one says which workflow its new tasks get.
+  const giver = (project: number) => {
+    const its = projects.find((p) => p.id === project)?.workspace;
+    return benches.find((w) => w.id === its && w.workflow)?.name;
+  };
   const isUsual = (w: Listed) => (bench?.workflow ? w.id === bench.workflow && !bench.workflow_problem : w.default);
   const [use, useProject, read] = [asked?.id, asked?.project, !!q.data && !q.isFetching];
   useEffect(() => {
@@ -166,20 +172,27 @@ function List({ org, orgName, orgs, look, asked, onAsked, onOpen, onNew }: {
           </p>
         )}
       </section>
-      <UseFor org={org} workflow={using?.workflow ?? null} asked={using?.project} projects={uses.data ?? []} onClose={() => setUsing(null)} />
+      <UseFor org={org} workflow={using?.workflow ?? null} asked={using?.project} uses={uses} giver={giver} onClose={() => setUsing(null)} />
     </Page>
   );
 }
 
 // `asked`: the project it opens at. One that names this workflow is there too where it may not use it any more, to go back.
-function UseFor({ org, workflow, asked, projects, onClose }: { org: string; workflow: Listed | null; asked?: string; projects: ProjectWorkflow[]; onClose: () => void }) {
+// `uses`: the projects with what each gets now, which are read first. `giver`: the workspace that gives a project's new tasks
+// their workflow where the project names none.
+function UseFor({ org, workflow, asked, uses, giver, onClose }: {
+  org: string; workflow: Listed | null; asked?: string; uses: UseQueryResult<ProjectWorkflow[]>; giver: (project: number) => string | undefined; onClose: () => void;
+}) {
   const [pick, setPick] = useState("");
-  const q = useProjectsFor(org, workflow?.id, projects);
-  const may = projects.filter((x) => q.data?.includes(x.id) || (q.data && String(x.id) === asked && x.workflow === workflow?.id));
+  const projects = uses.data ?? [];
+  const which = useProjectsFor(org, workflow?.id, projects);
+  const q = uses.data ? which : uses;
+  const may = projects.filter((x) => which.data?.includes(x.id) || (which.data && String(x.id) === asked && x.workflow === workflow?.id));
   const at = may.find((x) => String(x.id) === asked) ?? may[0];
   const first = at ? String(at.id) : "";
   useEffect(() => setPick(first), [workflow, first]);
   const p = may.find((x) => String(x.id) === pick);
+  const gives = p && giver(p.id);
   // Named for this project, or none: what it gets without one of its own again.
   const use = async (id: string) => {
     if (!p) return;
@@ -190,7 +203,7 @@ function UseFor({ org, workflow, asked, projects, onClose }: { org: string; work
     <FormDialog id="wf-use" submitId="wf-use-go" open={workflow !== null} onOpenChange={(o) => !o && onClose()} onSubmit={() => { if (workflow) void use(workflow.id); }}
       title={`Use ${workflow?.name ?? workflow?.id} for a project`} submit="Use it"
       description="New tasks of the project get it. Tasks made before keep the one they were made with."
-      extra={p?.workflow ? <Button type="button" variant="ghost" className="mr-auto h-10 rounded-full px-4" onClick={() => void use("")}>Back to the default</Button> : null}>
+      extra={p?.workflow ? <Button type="button" variant="ghost" className="mr-auto h-10 rounded-full px-4" onClick={() => void use("")}>{gives ? `Back to ${gives}’s workflow` : "Back to the default"}</Button> : null}>
       {q.isPending ? <LoadingRows rows={1} label="Reading which projects may use it" />
         : q.error ? <ErrorState title="Which projects may use it could not be read" body={(q.error as Error).message} onRetry={() => void q.refetch()} />
         : !may.length ? <p className="text-sm text-muted-foreground">No project here may use it now.</p>
@@ -412,8 +425,10 @@ function Editor({ org, orgRow, id, onBack, onCopy }: { org: string; orgRow: Org 
   const [saving, setSaving] = useState(false);
   // Why it was not saved, until something is changed again.
   const [why, setWhy] = useState<string | null>(null);
+  // Another workflow that has to go to the workspace in the same save, as the refusal says: the two make tasks on each other.
+  const [pair, setPair] = useState("");
   const v = q.data;
-  const setDraft = (t: string | null) => { setDraftText(t); setWhy(null); setFrom(t === null ? null : (f) => f ?? v?.sha ?? null); };
+  const setDraft = (t: string | null) => { setDraftText(t); setWhy(null); setPair(""); setFrom(t === null ? null : (f) => f ?? v?.sha ?? null); };
   const text = draft ?? v?.text ?? "";
   const dirty = draft !== null && draft !== v?.text;
   // The steps as last read: the program's reading of the file, each change made here applied at once, and the
@@ -475,19 +490,20 @@ function Editor({ org, orgRow, id, onBack, onCopy }: { org: string; orgRow: Org 
     try { setDraft(ops.reduce((t, x) => edit(t, x), text)); setOwn(ops.reduce((m, x) => apply(m, x), model)); return true; }
     catch (e) { toast(e instanceof FlowForm ? `Not changed here: ${e.message}.` : (e as Error).message, true); return false; }
   };
-  const save = async () => {
+  // `other`: the pair's second workflow, given along. What is asked before a save was asked at the one that was refused.
+  const save = async (other = "") => {
     if (!v) return;
     // A step with an agent or a prompt that nothing starts does nothing when an item comes in. It is the person's
     // workflow, so it is saved if they say so; they are told first, by the step.
     const idle = idleSteps(model?.steps ?? []);
-    if (idle.length && !(await confirm({
+    if (!other && idle.length && !(await confirm({
       name: "workflow-idle-agents", yes: "Save anyway", no: "Go back",
       title: idle.length === 1 ? `${idle[0].name || idle[0].id} never starts its agent` : `${idle.length} steps never start their agent`,
       body: <span id="wf-idle-save">{`${idle.map((s) => s.name || s.id).join(", ")}: nothing starts ${idle.length === 1 ? "its" : "their"} agent when an item comes in, so the item waits there until you write to it. To start it, pick the step and turn on “Start … when an item comes in”.`}</span>,
     }))) return;
     setSaving(true);
-    const { r, error } = await send(`/api/orgs/${enc(org)}/workflows/${enc(id)}`, { text, base_sha: from ?? v.sha }, WORKFLOW_KEYS);
-    setWhy(error);
+    const { r, error, can } = await send(`/api/orgs/${enc(org)}/workflows/${enc(id)}`, { text, base_sha: from ?? v.sha, ...(other ? { with: other } : {}) }, WORKFLOW_KEYS);
+    setWhy(error); setPair(String(can?.with ?? ""));
     if (r) {
       await saveLayout(positions).catch(() => {});
       await queryClient.refetchQueries({ queryKey: ["workflow", org, id] });
@@ -657,6 +673,10 @@ function Editor({ org, orgRow, id, onBack, onCopy }: { org: string; orgRow: Org 
         </span>
       </div>
       <Refusal id="wf-why" text={why} />
+      {pair && (
+        <Button id="wf-both" type="button" variant="outline" className="wb-press h-10 self-start rounded-full px-4" disabled={saving} onClick={() => void save(pair)}>
+          Give both to {workspaceName(orgRow, model?.workspace ?? "")}</Button>
+      )}
       {tab === "graph" ? (
         // The graph takes all the room the page has. The panel is there only while a step is picked or Details is open:
         // beside the graph where there is room for both, over its right side in a narrower page.

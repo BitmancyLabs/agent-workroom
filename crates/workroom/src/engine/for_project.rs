@@ -157,6 +157,47 @@ fn first_said(
     }
 }
 
+/// The named agent a new task of a project gets where the task says nothing of it ([`Engine::agent_of_new_tasks`]).
+fn agent_said(
+    project: &Value,
+    workspace: impl FnOnce() -> Result<String, String>,
+) -> Result<Gets, String> {
+    let own = ["task_kind", "task_model", "task_effort"]
+        .iter()
+        .any(|key| !project[*key].as_str().unwrap_or("").trim().is_empty());
+    first_said(None, own.then_some(""), workspace, None, "")
+}
+
+fn no_usual(project: &str, word: &str, why: &str) -> String {
+    format!("new tasks of the project {project:?} cannot get their usual {word}: {why}")
+}
+
+/// Why a new task of a project's row that names no agent would be refused, from the files alone, for the command line: what
+/// [`Engine::new_tasks_refused`] says of the agent.
+pub(crate) fn usual_agent_refused(
+    root: &Path,
+    project: &Value,
+    (org, workspace): (&str, Option<&str>),
+) -> Option<String> {
+    let name = project["name"].as_str().unwrap_or("");
+    let gives = || {
+        workspace.map_or(Ok(String::new()), |id| {
+            workspaces::gets(Some(root), org, id, |w| w.agent)
+        })
+    };
+    let may = |id: &str| {
+        let a = agent_files::load(&crate::orgs::agents_of(root, org), id)?;
+        let at = At::project(name, org, workspace);
+        may_be_used(Some(root), &Put::agent(&a), &at)
+    };
+    let why = match agent_said(project, gives) {
+        Ok(gets) if gets.id.is_empty() => return None,
+        Ok(gets) => may(&gets.id).err()?,
+        Err(why) => why,
+    };
+    Some(no_usual(name, "agent", &why))
+}
+
 /// The two words of a workspace that say what its new tasks get.
 pub(crate) const WORDS: [&str; 2] = ["agent", "workflow"];
 
@@ -366,11 +407,7 @@ impl Engine {
     /// is the project's own agent. A project with an agent program, a model or a thinking level of its own for new tasks has
     /// said it.
     pub(super) fn agent_of_new_tasks(&self, project: &Value) -> Result<Gets, String> {
-        let own = ["task_kind", "task_model", "task_effort"]
-            .iter()
-            .any(|key| !project[*key].as_str().unwrap_or("").trim().is_empty());
-        let workspace = || self.workspace_gives(project, |w| w.agent);
-        first_said(None, own.then_some(""), workspace, None, "")
+        agent_said(project, || self.workspace_gives(project, |w| w.agent))
     }
 
     /// The workflow a new task of a project is on: the one it names, else the project's own, else its workspace's, else
@@ -402,8 +439,7 @@ impl Engine {
             let its = &gets[*word];
             let why = its["problem"].as_str()?;
             let name = project["name"].as_str().unwrap_or("");
-            let text =
-                format!("new tasks of the project {name:?} cannot get their usual {word}: {why}");
+            let text = no_usual(name, word, why);
             Some(match its["from"].as_str() {
                 Some("project") => Stands::at(text, "workflow", its["id"].as_str().unwrap_or("")),
                 // The workspace itself cannot be used, so it has no form in which another is chosen.

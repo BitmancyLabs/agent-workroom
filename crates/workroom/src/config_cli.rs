@@ -246,18 +246,21 @@ fn project_main(settings: &mut Settings, dir: &str, words: &[&str]) -> ExitCode 
 const LIVE_NOTE: &str = "A running Workroom uses it from the next turn of an agent, with no restart. If it lets agents \
                          do more than you accepted, \"Before you start\" will ask you again first.";
 
+/// The project in `dir` as the database of the data folder the settings name has it; none where that one has no such project.
+fn project_row(settings: &Settings, dir: &str) -> Result<Option<serde_json::Value>, String> {
+    let file = home_folder(None, settings).map(|home| crate::paths::db_file(&home));
+    let Some(file) = file.filter(|f| f.exists()) else {
+        return Ok(None);
+    };
+    let conn = crate::db::open_to_read(&file).map_err(|t| crate::database::words(&t))?;
+    crate::project_folder::at(&conn, dir)
+}
+
 /// Whether what the project in `dir` names for itself could be used in an organization, and in a workspace of it or none, as
 /// a running Workroom asks it. Its coordinator's agent is read from the database of the data folder the settings name, where
 /// there is one: of a Workroom started with another `--home` nothing is known here, and its coordinator goes on as it is.
 fn may_move(settings: &Settings, dir: &str, to: (&str, Option<&str>)) -> Result<(), String> {
-    let file = home_folder(None, settings).map(|home| crate::paths::db_file(&home));
-    let project = match file.filter(|f| f.exists()) {
-        None => None,
-        Some(file) => {
-            let conn = crate::db::open_to_read(&file).map_err(|t| crate::database::words(&t))?;
-            crate::project_folder::at(&conn, dir)?
-        }
-    };
+    let project = project_row(settings, dir)?;
     let lead = for_project::lead_of(project.as_ref());
     let moves = for_project::may_move(crate::orgs::root().as_deref(), settings, dir, to, &lead);
     moves.map_err(|stands| match stands.change {
@@ -368,6 +371,21 @@ fn may_be_used(
     let (org, workspaces) = (settings.project_org(dir), settings.project_workspaces());
     let at = At::project(dir, &org, workspaces.get(dir).map(String::as_str));
     for_project::may_be_used(Some(root), &Put::workflow(w), &at)
+}
+
+/// Whether a new task that names no agent can be made in the project in `dir`. Of a project that is not in the database read
+/// here nothing is known, and nothing is said.
+fn usual_agent_may_be_used(settings: &Settings, root: &Path, dir: &str) -> Result<(), String> {
+    let project = project_row(settings, dir).unwrap_or_else(|why| {
+        eprintln!("workroom config: which agent new tasks in {dir} get could not be read: {why}");
+        None
+    });
+    let (org, workspaces) = (settings.project_org(dir), settings.project_workspaces());
+    let at = (org.as_str(), workspaces.get(dir).map(String::as_str));
+    match project.and_then(|p| for_project::usual_agent_refused(root, &p, at)) {
+        Some(why) => Err(why),
+        None => Ok(()),
+    }
 }
 
 /// `workroom config project DIR set workflow ID`: the workflow must be one of the project's organization that
@@ -488,7 +506,12 @@ fn schedules_main(settings: &Settings) -> ExitCode {
                         .ok_or_else(|| "its cron line names no time".to_string())
                 });
                 let place = match dirs.as_slice() {
-                    [dir] => may_be_used(settings, &root, dir, w).map(|()| dir.to_string()),
+                    [dir] => may_be_used(settings, &root, dir, w)
+                        .and_then(|()| match s.agent.is_empty() {
+                            true => usual_agent_may_be_used(settings, &root, dir),
+                            false => Ok(()),
+                        })
+                        .map(|()| dir.to_string()),
                     [] => Err(format!(
                         "no project of {} carries the word {:?} (workroom config project DIR set intake {})",
                         org.id, s.project, s.project
