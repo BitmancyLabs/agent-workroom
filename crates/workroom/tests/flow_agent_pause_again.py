@@ -26,7 +26,7 @@ def agent_pause_again(base, others):
         for t in stopped:
             w.ran(t, "begun")
         w.pause()
-        waiting = [w.new("say it-ran", f"Waits {n}{x}") for x in "cd"]
+        waiting = [w.new("waitfor go\nsay it-ran", f"Waits {n}{x}") for x in "cd"]
         for t in (*stopped, *waiting):
             w.held(t)
         return stopped, waiting
@@ -45,6 +45,8 @@ def agent_pause_again(base, others):
         h.go(t)
         w.turns(t, 2)
     for t in waiting:
+        until(lambda: working(h.task(t)), f"task {t} to start")
+        h.go(t)
         w.turns(t, 1)
     check(began(h, (*stopped, *waiting)) == stopped + waiting, "the stopped turns go on first, in their old order, and then the rest, oldest first", str(began(h, (*stopped, *waiting))))
     w.cfg.write_text(settings)
@@ -59,14 +61,18 @@ def agent_pause_again(base, others):
         pressed()  # Workroom ended under it
     w.let("AGENT_AGAIN_HOLD")
     h.start()
+    # The clock looks along the line too, and may have begun one before Workroom ended: that turn is cut, and goes on.
+    whole = lambda v: [x for x in v["turns"] if x["state"] != "interrupted"]
     for t in stopped:
         h.go(t)
-        w.turns(t, 2)
+        h.wait(t, lambda v: len(whole(v)) == 2 and idle(v))
     for t in waiting:
-        w.turns(t, 1)
+        h.go(t)
+        h.wait(t, lambda v: len(whole(v)) == 1 and idle(v))
     time.sleep(2)  # nothing is to start a second time
-    check([len(h.task(t)["turns"]) for t in (*stopped, *waiting)] == [2, 2, 1, 1] and not w.view()["paused"],
-          "a restart right after \"Start again\" loses nothing and starts nothing twice")
+    ends = [(len(whole(v)), says(v).count("it-ran")) for v in map(h.task, (*stopped, *waiting))]
+    check(ends == [(2, 1), (2, 1), (1, 1), (1, 1)] and not w.view()["paused"],
+          "a restart right after \"Start again\" loses nothing and starts nothing twice", str(ends))
 
     # The project paused as well, and lifted in either order.
     for order in ("project", "agent"):
