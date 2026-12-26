@@ -38,10 +38,10 @@ def workspace_give(base, others):
 
     def refused(what, ask, *words, status=409, without=()):
         """The request is refused in these words, and no file and no entry of the record came of it."""
-        files, entries = everything(), len(h.entries())
+        files, entries = everything(), len(h.written())
         s, said = ask()
         check(s == status and all(w in said["error"] for w in words) and not any(w in said["error"] for w in without), what, f"{s} {said}")
-        check(everything() == files and len(h.entries()) == entries, f"and nothing is written ({what})")
+        check(everything() == files and len(h.written()) == entries, f"and nothing is written ({what})")
 
     # A new agent, for one workspace or everybody.
     h.ok("POST", f"{api}/agents", {**mia, "workspace": "marketing"})

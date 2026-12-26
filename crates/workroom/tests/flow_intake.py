@@ -41,8 +41,7 @@ def intake(base, others):
         repo = new_repo(base / "repo-in")
         pa = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
         tasks = lambda: [t for t in h.ok("GET", "/api/state")["tasks"] if t["project_id"] == pa]
-        # Workroom's own first backup comes by the clock, at any moment of these checks, and is no doing of theirs.
-        written = lambda: [e for e in h.entries() if e["action"] != "workroom.backup"]
+        written = h.written
         by = lambda source: [t for t in tasks() if t.get("source") == source]
         sha_of = lambda text: hashlib.sha256(text.encode()).hexdigest()
 

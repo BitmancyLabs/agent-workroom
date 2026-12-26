@@ -33,13 +33,13 @@ def clash_count(base, others):
         (folder / name).write_bytes(data)
     unsaved = now(t)
     git(folder, "add", "-A"); git(folder, "commit", "-q", "-m", "newer")
-    had = (len(h.task(t)["events"]), len(h.entries()), git(folder, "count-objects", "-v"))
+    had = (len(h.task(t)["events"]), len(h.written()), git(folder, "count-objects", "-v"))
     first, again = now(t), now(t)
     check(before == unsaved == NOTHING, "with nothing newer in the project nothing is said", json.dumps([before, unsaved]))
     check(first == again == {"newer": True, "count": 2, "files": ["list.txt", "offer.docx"], "more": False},
           "what both changed in one place, and a document both changed, count; what fits and what a command writes do not", json.dumps([first, again]))
     check(shown(t) == "Clashes: 2 files with the project's newest version: list.txt, offer.docx", "on the command line too", shown(t))
-    check(had == (len(h.task(t)["events"]), len(h.entries()), git(folder, "count-objects", "-v")) and idle(h.task(t)), "asking starts nothing, saves nothing and leaves no word", str(had))
+    check(had == (len(h.task(t)["events"]), len(h.written()), git(folder, "count-objects", "-v")) and idle(h.task(t)), "asking starts nothing, saves nothing and leaves no word", str(had))
 
     h.ok("POST", f"/api/projects/{p['id']}/made-files", {"files": "", "command": ""})
     check(names(t) == (True, 3, ["built.txt", "list.txt", "offer.docx"]), "a file no command writes any more counts", json.dumps(now(t)))
