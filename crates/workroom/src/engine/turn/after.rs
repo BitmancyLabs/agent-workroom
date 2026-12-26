@@ -148,6 +148,7 @@ impl Engine {
             extra.not_writer = ctx.extra.not_writer;
             extra.for_person = ctx.extra.for_person;
         }
+        extra.told_combine = ctx.extra.told_combine;
         let start = || self.begin_turn_with(ctx.sid, prompt, by, extra);
         let started = people::by(&ctx.person, || match &ctx.principal {
             Some(p) => acting::with_principal(p, start),

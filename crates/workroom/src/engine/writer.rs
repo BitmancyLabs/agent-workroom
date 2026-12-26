@@ -586,12 +586,15 @@ impl Engine {
         );
     }
 
-    /// The same, for a start again of that turn.
+    /// The same, for a start again of that turn, and whether it may conclude a combining.
     pub(super) fn ask_of(&self, task_id: i64, turn_id: i64) -> composer::Extra {
         let kept = self.asked_in(task_id, turn_id);
         composer::Extra {
             ask: Ask::of(text(&kept, "ask")),
             not_writer: kept["not_writer"] == json!(true),
+            told_combine: self
+                .row("turns", turn_id)
+                .is_ok_and(|t| t["told_combine"] == json!(1)),
             ..Default::default()
         }
     }

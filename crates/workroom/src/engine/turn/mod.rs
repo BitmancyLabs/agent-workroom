@@ -123,6 +123,8 @@ pub(super) struct TurnRow<'a> {
     /// The turn is a step's or the person's own, which tells its agent what the person said and no agent was told
     /// (`actions/command_wait.rs`), unless a start of the step waits behind it still.
     pub tells_before: bool,
+    /// It may conclude a combining that is under way (`Extra::told_combine`).
+    pub told_combine: bool,
 }
 
 /// The words of a turn with what the person said before them, that no agent was told. `joined`: Workroom asks for something
@@ -220,10 +222,10 @@ fn begin_in(
     let allowed = take_allowed(tx)?;
     let turn_id = db::insert(
         tx,
-        "INSERT INTO turns (session_id, prompt, state, started_ts, head_start, read_only, by, principal, request, person_id, tries) \
-         VALUES (?1, ?2, 'running', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        "INSERT INTO turns (session_id, prompt, state, started_ts, head_start, read_only, by, principal, request, person_id, tries, told_combine) \
+         VALUES (?1, ?2, 'running', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         params![row.sid, prompt, now(), row.head, row.access.keeps_nothing(), row.by, row.principal,
-            if row.request.is_empty() { prompt } else { row.request }, row.person, row.access.tries()],
+            if row.request.is_empty() { prompt } else { row.request }, row.person, row.access.tries(), row.told_combine],
     )?;
     db::exec(
         tx,
@@ -690,6 +692,7 @@ mod tests {
             person: "",
             request: "",
             tells_before: true,
+            told_combine: false,
         }
     }
 

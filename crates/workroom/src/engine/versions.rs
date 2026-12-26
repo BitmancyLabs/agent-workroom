@@ -682,6 +682,23 @@ impl Engine {
             .collect())
     }
 
+    /// Each version of these files of the update under way, which git marked and which have no mark left.
+    pub(super) fn unsure_versions(
+        &self,
+        task: &Value,
+        project: &Value,
+        files: &[String],
+    ) -> Result<Vec<TwoVersions>, String> {
+        let Some(m) = self.update_under_way(task, project) else {
+            return Ok(Vec::new());
+        };
+        Ok(worktree::marked_by_git(&m.dir)?
+            .iter()
+            .filter(|c| files.contains(&c.file))
+            .map(|c| self.two_of(&m, c, true))
+            .collect())
+    }
+
     /// Who else changed these files of the update under way, as a sentence without its end.
     pub(super) fn who_changed_words(
         &self,
@@ -907,6 +924,40 @@ impl Engine {
         out
     }
 
+    /// What the agent is told of files with no mark left that no turn which ended well combined
+    /// ([`Engine::unsure_versions`]): what is in the file does not say whether both sides are.
+    pub(super) fn told_of_unsure(unsure: &[TwoVersions]) -> String {
+        if unsure.is_empty() {
+            return String::new();
+        }
+        let at = format!("{}/{SHOWN_AS}", shares::SHARE_ROOT);
+        let names: Vec<&str> = unsure.iter().map(|t| t.file.as_str()).collect();
+        let mut out = format!(
+            "These files have no marker line left, but no turn that ended well combined them: {}. Each may have been \
+             written by an agent that did not know of the project's version, so do not leave one because it looks whole: \
+             read it whole and compare it with its versions, which are outside your work copy, read-only:",
+            names.join(", ")
+        );
+        for t in unsure {
+            out.push_str(&format!("\n\n{}:", t.file));
+            let sides = [
+                "this task's version",
+                "the project's version",
+                "before both changes",
+            ];
+            for (side, (name, v)) in sides.into_iter().zip(Self::names_of(t)) {
+                // Only what was put there (`put_versions`).
+                if v.is_some() && t.for_the_agent() {
+                    out.push_str(&format!("\n- {side}: {at}/{name}"));
+                }
+            }
+        }
+        out.push_str(
+            "\n\nWhere a file does not keep what both sides meant, put that right; where it does, leave it.",
+        );
+        out
+    }
+
     /// Where the agent finds the version one side changed and the one before, and what that side changed.
     fn told_of_change(wt: &Path, t: &TwoVersions) -> String {
         let at = format!("{}/{SHOWN_AS}", shares::SHARE_ROOT);
@@ -1031,15 +1082,32 @@ impl Engine {
 
     // ------------------------------------------------------------------ the end of the agent's turn
 
+    /// Whether a turn that may conclude nothing could write since this update began: while it is open nothing is
+    /// committed, so such a turn started on the commit the branch is at still.
+    fn untold_wrote_since(&self, task_id: i64, dir: &Path) -> Result<bool, String> {
+        let head = worktree::head(dir)?;
+        self.db(|c| {
+            db::one(
+                c,
+                "SELECT 1 FROM turns t JOIN sessions s ON s.id = t.session_id WHERE s.task_id = ?1 AND t.head_start = ?2 \
+                 AND t.told_combine = 0 AND t.read_only = 0 LIMIT 1",
+                params![task_id, head],
+            )
+        })
+        .map(|found| found.is_some())
+        .map_err(|e| e.text)
+    }
+
     /// At the end of a turn in an update's middle: take the files the agent made of both versions, when the turn ended
     /// well, and give those still to be settled. `removed` are the files the agent itself removed in this turn: one the
     /// project removed too is settled, as both sides agree. A file that is only not there (a turn that was cut, a copy
-    /// that had to be cleared) is not in it, and is asked about. `brought` are the files it changed.
+    /// that had to be cleared) is not in it, and is asked about. `brought` are the files it changed. A turn that may not
+    /// conclude the update (`concludes`, `turn/keep_work.rs`) settles none.
     pub(super) fn agent_settled(
         &self,
         task_id: i64,
         sid: i64,
-        ended_well: bool,
+        concludes: Result<(), &'static str>,
         brought: &[String],
         removed: &[String],
     ) -> Result<Vec<TwoVersions>, String> {
@@ -1054,12 +1122,12 @@ impl Engine {
         for c in worktree::unsettled(&m.dir)? {
             let two = self.two_of(&m, &c, true);
             if two.moved.went.is_some() || self.asked_to_look(task_id, &two) {
-                if !ended_well || !self.brought_over(&m, &c, &two, sid, brought)? {
+                if concludes.is_err() || !self.brought_over(&m, &c, &two, sid, brought)? {
                     left.push(two);
                 }
                 continue;
             }
-            if ended_well
+            if concludes.is_ok()
                 && two.theirs.is_none()
                 && removed.contains(&c.file)
                 && std::fs::symlink_metadata(m.dir.join(&c.file)).is_err()
@@ -1072,10 +1140,13 @@ impl Engine {
                 left.push(two);
                 continue;
             }
-            let why = if !ended_well {
-                Err("the turn did not end")
+            let changed = brought.contains(&c.file);
+            let why = if concludes.is_err() {
+                concludes
             } else if !two.both_have_it() {
                 Err("one side had removed the file")
+            } else if !changed && self.untold_wrote_since(task_id, &m.dir)? {
+                Err("an agent that was not asked to combine them may have written it")
             } else {
                 self.made_of_both(&m.dir, &two)?
             };
@@ -1097,8 +1168,13 @@ impl Engine {
                     // The person chooses between the two versions: what the agent wrote is not one, and stays to be had.
                     if let Ok(v) = worktree::keep_written(&m.dir, &c.file) {
                         let name = worktree::labelled(&c.file, "what the agent wrote");
+                        let what = if changed {
+                            format!("The agent changed {} in this turn, but that", c.file)
+                        } else {
+                            format!("{} was changed in an earlier turn, but that", c.file)
+                        };
                         self.emit(task_id, sid, "note", json!({
-                            "text": format!("The agent changed {} in this turn, but that does not count as made of both versions: {why}.", c.file),
+                            "text": format!("{what} does not count as made of both versions: {why}."),
                             "get": [to_get("Get what the agent wrote".into(), name, &v)],
                         }));
                     }

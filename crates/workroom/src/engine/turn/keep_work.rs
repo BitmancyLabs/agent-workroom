@@ -31,6 +31,20 @@ struct Taken {
     problem: Option<String>,
 }
 
+/// Whether the turn may conclude a combining that is under way, in the task's own copy or another project's; if not, why.
+/// The one place that says it: the turn was told to combine, or the person began it (`Extra::told_combine`), and it
+/// ended well. What its files look like says nothing: an agent that was not told may write one whole, without the marks
+/// and without the other side.
+pub(super) fn may_conclude(ctx: &TurnCtx, ended_well: bool) -> Result<(), &'static str> {
+    if !ctx.extra.told_combine {
+        Err("the agent was not asked to combine them")
+    } else if !ended_well {
+        Err("the turn did not end")
+    } else {
+        Ok(())
+    }
+}
+
 /// What went wrong with the task's own work, and then what did in the other projects' (`keep_parts.rs`). The files put
 /// back for a token are told as one list, which the agent's next turn reads (`tokens_note_of`).
 fn with_parts(own: Option<String>, parts: KeptParts) -> Option<String> {
@@ -102,22 +116,27 @@ impl Engine {
             Err(e) => unchecked = Some(e),
         }
         // A merge of the base branch that is in progress here (an update with conflicts) is concluded by this
-        // commit, unless a file still has a line of the marks in it, or has no marks and is not settled.
+        // commit, unless a file still has a line of the marks in it, or has no marks and is not settled; or this turn
+        // may not conclude it: then every file git still lists stays open.
         let merging = worktree::merge_head(&ctx.worktree);
+        let concludes = may_conclude(ctx, ended_well && problem.is_none());
         let marked = worktree::still_marked(&ctx.worktree).unwrap_or_else(|e| {
             unchecked.get_or_insert(e);
             Vec::new()
         });
-        let mut left = Vec::new();
+        let (mut left, mut files) = (Vec::new(), marked.clone());
         if merging.is_some() && unchecked.is_none() {
-            match self.agent_settled(
-                task_id,
-                sid,
-                ended_well && problem.is_none(),
-                &brought,
-                &removed,
-            ) {
-                Ok(open) => left = open,
+            let settled = self.agent_settled(task_id, sid, concludes, &brought, &removed);
+            let all = settled.and_then(|open| {
+                files.extend(open.iter().map(|t| t.file.clone()));
+                left = open;
+                match concludes {
+                    Ok(()) => Ok(files.clone()),
+                    Err(_) => worktree::unmerged(&ctx.worktree),
+                }
+            });
+            match all {
+                Ok(all) => files = all,
                 Err(e) => unchecked = Some(e),
             }
         }
@@ -131,18 +150,16 @@ impl Engine {
             );
             self.note(task_id, "workroom", "work.problem", json!({"session": sid, "turn": ctx.turn_id, "what": "check", "why": clip(&why, 1000)}));
             problem.get_or_insert(text);
-        } else if !marked.is_empty() || !left.is_empty() {
-            let mut files = marked.clone();
-            files.extend(left.iter().map(|t| t.file.clone()));
+        } else if !files.is_empty() {
             self.note(task_id, "workroom", "work.problem", json!({"session": sid, "turn": ctx.turn_id, "what": "two versions not combined", "files": files}));
             // The update waits, and what this turn combined does not have to be done again.
-            if ended_well && problem.is_none() {
+            if concludes.is_ok() {
                 if let Err(e) = self.take_combined(task_id, sid, &brought, &removed) {
                     self.note(task_id, "workroom", "work.problem", json!({"session": sid, "turn": ctx.turn_id, "what": "keep what was combined", "why": clip(&e, 1000)}));
                 }
             }
             // A person is asked once the agent is done with it: for its own text files it goes on first.
-            let text = if marked.is_empty() && ended_well && problem.is_none() {
+            let text = if marked.is_empty() && concludes.is_ok() {
                 self.ask_which_version(task_id, sid, &left)
             } else {
                 let text = format!("the two versions of these files are not combined yet: {}. Press Finish or Update to go on with it", files.join(", "));

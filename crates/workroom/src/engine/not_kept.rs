@@ -158,7 +158,8 @@ impl Engine {
         Ok(Some(text))
     }
 
-    /// Commit what is in the worktree outside a turn's own end, with the same checks: no token, no conflict marker.
+    /// Commit what is in the worktree outside a turn's own end, with the same checks: no token, and no file that git still
+    /// lists with two versions, with marks or without: only a turn's end concludes on those (`turn/keep_work.rs`).
     pub(super) fn commit_rest(
         &self,
         task_id: i64,
@@ -167,11 +168,11 @@ impl Engine {
         what: &str,
     ) -> Result<Option<String>, String> {
         self.drop_tokens(task_id, sid, &Tree::own(wt), &[])?;
-        let marked = worktree::still_marked(wt)?;
-        if !marked.is_empty() {
+        let open = worktree::unmerged(wt)?;
+        if !open.is_empty() {
             return Err(format!(
                 "the two versions of these files are not combined yet: {}",
-                marked.join(", ")
+                open.join(", ")
             ));
         }
         worktree::commit_all(wt, &format!("T{task_id}: {what}"), &self.agent_id(task_id))

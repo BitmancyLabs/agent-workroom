@@ -234,6 +234,8 @@ row_struct! {
         /// What its agent might do, with `tries`: the two are read together, in `engine/access.rs` alone.
         read_only: i64,
         tries: i64,
+        /// 1: it may conclude a combining of two versions (`Extra::may_combine`).
+        told_combine: i64,
         /// Who started it (the record's actor), who set that off (empty when nothing did), and what was asked without
         /// the words a start again put around it.
         by: String,

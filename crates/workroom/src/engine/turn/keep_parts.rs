@@ -10,7 +10,7 @@
 //!
 //! What a person reads stands in the task's conversation. The record's entries are about the part, in the other project.
 
-use super::keep_work::takeback_lines;
+use super::keep_work::{may_conclude, takeback_lines};
 use super::*;
 use crate::engine::part_copies::{has_worktree, PartCopy, MORE};
 
@@ -274,7 +274,8 @@ impl Engine {
             }
         }
         let message = self.turn_commit_message(ctx);
-        let commit = match self.commit_part(task_id, sid, (part, ended_well), &message) {
+        let concludes = may_conclude(ctx, ended_well).is_ok();
+        let commit = match self.commit_part(task_id, sid, (part, concludes), &message) {
             Ok(done) => {
                 self.left_out_build_output(
                     task_id,
@@ -299,20 +300,22 @@ impl Engine {
     }
 
     /// Commit what is in a part's worktree, say so, and write down where its branch is. An update there that is not
-    /// concluded (`parts_update.rs`) is by this commit, when the turn `ended_well` and has left no file with two versions.
+    /// concluded (`parts_update.rs`) is by this commit, when the turn may do that (`concludes`, [`may_conclude`]) and has
+    /// left no file with two versions.
     fn commit_part(
         &self,
         task_id: i64,
         sid: i64,
-        (part, ended_well): (&PartCopy, bool),
+        (part, concludes): (&PartCopy, bool),
         message: &str,
     ) -> Result<worktree::Committed, String> {
         let merging = worktree::merge_head(&part.worktree);
         if merging.is_some() {
-            let mut left = worktree::still_marked(&part.worktree)?;
-            if left.is_empty() && !ended_well {
-                left = worktree::unmerged(&part.worktree)?;
-            }
+            let left = if concludes {
+                worktree::still_marked(&part.worktree)?
+            } else {
+                worktree::unmerged(&part.worktree)?
+            };
             if !left.is_empty() {
                 let left: Vec<String> = left.iter().map(|f| Tree::of(part).named(f)).collect();
                 return Err(format!(

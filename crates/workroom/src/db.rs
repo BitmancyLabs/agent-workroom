@@ -916,6 +916,9 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         ("turns", "read_only", "INTEGER NOT NULL DEFAULT 0"),
         ("turns", "tries", "INTEGER NOT NULL DEFAULT 0"),
         ("turn_line", "tries", "INTEGER NOT NULL DEFAULT 0"),
+        // 1 for a turn that may conclude a combining of two versions: it was told to combine them, or a person's message
+        // began it (`Extra::may_combine`). 0 for every other, and for one from before this was kept
+        ("turns", "told_combine", "INTEGER NOT NULL DEFAULT 0"),
         // the turn it goes on with, by its id, and whether it takes its agent from its file anew (`turn_line`, above)
         ("turn_line", "stopped", "INTEGER NOT NULL DEFAULT 0"),
         ("turn_line", "anew", "INTEGER NOT NULL DEFAULT 0"),
