@@ -142,7 +142,7 @@ elif what == "gh":
     if wanted:
         with open(os.path.join(here, "keys"), "a") as f:
             f.write(("git" if key == wanted else "own") + (" changes\n" if changes else " looks\n"))
-    if key != wanted and os.path.exists(os.path.join(here, "none")):
+    if (not wanted or key != wanted) and os.path.exists(os.path.join(here, "none")):
         sys.stderr.write("To get started with GitHub CLI, please run:  gh auth login\n"); sys.exit(4)
     if wanted and key != wanted and changes:
         # A test's own is said back, to see that it is taken out; a real one, which the machine may have, is not.
