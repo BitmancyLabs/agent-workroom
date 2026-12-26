@@ -52,6 +52,9 @@ try {
   git("config", "user.name", "Pat"); git("config", "user.email", "pat@example.invalid");
   git("remote", "add", "origin", url); git("config", `url.${online}.insteadOf`, url);
   git("push", "-q", "-u", "origin", "main");
+  // The sign-in of gh may only look there; the one git has for the repository may open pull requests.
+  fs.writeFileSync(path.join(side, "key"), "what-git-signs-in-with");
+  git("config", "credential.helper", "!f() { echo username=pat; echo password=what-git-signs-in-with; }; f");
   await settings();
   await b.wait("#ps-by-online", 10000);
   const choices = await b.evaluate("[...document.querySelectorAll('#ps-by-online option')].map((o) => o.innerText)");
@@ -59,9 +62,12 @@ try {
   ok(JSON.stringify(choices) === '["It goes into the project","It goes online, and somebody merges it there","It goes online, and GitHub merges it once its rules are met"]' && (await b.evaluate("document.querySelector('#ps-by-online').value")) === ""
     && /acme\/widget/.test(card) && /Workroom never merges it/.test(card), "one with a copy on GitHub has it, off, and it says what it does and where", card);
   await b.type("#ps-by-online", "online");
+  ok(/sign-in of gh.*or, where that one may not, with the one git uses for acme\/widget/.test(await b.text("#ps-by-key")), "chosen, it says whose sign-in is used before it is saved", await b.text("#ps-by-key"));
   await b.click("#ps-by-save");
   await waitFor(async () => (await get("/api/state")).projects.find((x) => x.id === pid).finish_by === "pull_request", "the choice to be saved", 20000);
   await b.until("document.querySelector('#ps-by-save')?.disabled && document.querySelector('#ps-combine-goes')?.disabled", "the saved choice to be shown", 10000);
+  await b.until("/may not\\.$/.test(document.querySelector('#ps-by-key')?.innerText ?? '')", "the settings to say whose sign-in is used", 10000);
+  ok(/acme\/widget .*with the sign-in git uses there/.test(await b.text("#ps-by-key")), "where only git's sign-in may open them it is used, and the settings say so", await b.text("#ps-by"));
   ok(/only work you have seen is sent/.test(await b.text("#ps-combine")), "combined work is always shown first then, and that card says why");
   await b.evaluate("document.querySelector('#ps-by').scrollIntoView({ block: 'center' })");
   await w.shot("finish-online-settings.png");

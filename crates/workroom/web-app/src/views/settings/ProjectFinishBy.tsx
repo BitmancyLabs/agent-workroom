@@ -55,6 +55,10 @@ export function ProjectFinishBy({ p, by }: { p: any; by: FinishBy }) {
         help="Work that changes one of these goes online too, but GitHub does not merge it by itself: somebody does that there. One file or folder a line, such as contracts/ or prices.csv, with * for any letters of a name. A name alone counts wherever it lies in the project.">
         <Textarea id="ps-by-hold" className="min-h-20 w-72 max-w-full font-mono text-xs" rows={3} value={hold} spellCheck={false} placeholder={"none"} onChange={(e) => { setHold(e.target.value); edited(); }} />
       </CardRow> : null}
+      {/* Whose sign-in GitHub is asked with: the one of gh, or git's for this repository (`engine/pull_key.rs`). */}
+      {how ? <p className="dim small" id="ps-by-key">{saved && p.finish_key === "git"
+        ? `Pull requests on ${by.repo} are opened and looked after with the sign-in git uses there, as the one of gh may not.`
+        : `Pull requests are opened with the sign-in of gh, GitHub's own program, or, where that one may not, with the one git uses for ${by.repo}.`}</p> : null}
       <CardFoot id="ps-by-save" words="Save" same={how === saved && (how !== "rules" || hold.trim() === (p.finish_hold ?? ""))} why={why} onSave={() => void save({ online: how !== "", rules: how === "rules", hold: how === "rules" ? hold : undefined }, {
         said: how === "rules" ? `Saved: Finish sends work to ${by.repo} as a pull request, and GitHub merges it once its rules are met${hold.trim() ? ", except work that changes a file a person merges" : ""}. This counts from your next Finish on.`
           : how ? `Saved: Finish sends work to ${by.repo} as a pull request, and somebody merges it there.`

@@ -171,7 +171,9 @@ impl Engine {
         let rows = self.pull_rows(project_id);
         let mut of: Vec<(Repo, Vec<&Value>)> = Vec::new();
         for r in rows.iter().filter(|r| text(r, "state") != "merged") {
-            let Some(repo) = repo_of(r) else { continue };
+            let Some(repo) = repo_of(r, &project) else {
+                continue;
+            };
             match of.iter_mut().find(|(at, _)| *at == repo) {
                 Some((_, its)) => its.push(r),
                 None => of.push((repo, vec![r])),

@@ -111,7 +111,11 @@ def finish_online(base, others):
     check(sent == ["person", "person"] and len(h.entries("task.merge", task=letter)) == 1, "the record has who sent each, and one entry of each going in", str(sent))
 
     # GitHub merges it once its rules are met: said before it is sent, and told to GitHub though Workroom was stopped.
-    h.ok("POST", f"/api/projects/{project}/finish-by", {"online": True, "rules": True})
+    # From here on the sign-in of gh may only look there, and the one git has for the repository may do the rest.
+    (there / "key").write_text("what-git-signs-in-with")
+    git(repo, "config", "credential.helper", "!f() { echo username=pat; echo password=what-git-signs-in-with; }; f")
+    sees = h.ok("POST", f"/api/projects/{project}/finish-by", {"online": True, "rules": True})
+    check(sees["finish_key"] == "git" and sees["finish_merge"] == "rules", "where the sign-in of gh may not, git's for that repository is used, and the setting says so", str(sees))
     note = works("Note", "note.txt")
     code, said = run("finish", note)
     head = h.ok("GET", f"/api/tasks/{note}/diff")["head"]

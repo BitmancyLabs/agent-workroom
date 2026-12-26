@@ -2,20 +2,22 @@
 //! to open one, to find one by its branch, how several stand, and to close one. GitHub (github.com) is the only host so
 //! far; another one is another set of these.
 //!
-//! All of it goes through `gh`, with the person's own sign-in, in the project's folder, and asks no question
-//! (`Engine::ci_run`). The repository is named in each request, never left to `gh` to find: in a copy with several remotes
+//! All of it goes through `gh`, with the person's own sign-in there, or the one git uses for the repository where the
+//! project says so (`pull_key.rs`), in the project's folder, and asks no question (`Engine::ci_run`). The repository is named in each request, never left to `gh` to find: in a copy with several remotes
 //! it would take another. What comes back are names and words other people wrote: they are shown as text, never run, and
 //! no agent is told them.
 //!
 //! Area: Finish.
 
+use super::pull_key::Key;
 use super::*;
 
-/// A repository on GitHub.
+/// A repository on GitHub, and the sign-in it is asked with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Repo {
     pub owner: String,
     pub name: String,
+    pub key: Key,
 }
 
 impl Repo {
@@ -188,17 +190,26 @@ fn of_answer(p: &Value) -> Option<Pull> {
 }
 
 impl Engine {
-    /// `gh api` with these words, in the project's folder.
-    fn pull_ask(&self, dir: &Path, args: &[&str]) -> Result<String, String> {
-        let args = [&["api"], args].concat();
-        let gh = self.pulls.gh();
-        self.ci_run(dir, &gh, &args, crate::ask::MAX_ANSWER * 4)
+    /// `gh api` with these words, in the project's folder and with the repository's sign-in.
+    pub(super) fn pull_ask(
+        &self,
+        dir: &Path,
+        repo: &Repo,
+        args: &[&str],
+    ) -> Result<String, String> {
+        self.pull_gh(dir, repo, &[&["api"], args].concat())
+    }
+
+    fn pull_gh(&self, dir: &Path, repo: &Repo, args: &[&str]) -> Result<String, String> {
+        let key = self.pull_sign_in(dir, repo)?;
+        let (gh, max) = (self.pulls.gh(), crate::ask::MAX_ANSWER * 4);
+        self.ci_run_with(dir, &gh, args, max, key.as_deref())
     }
 
     /// Whether the person may send work there. An error: they are not signed in, or cannot see the repository.
     pub(super) fn pull_may_send(&self, dir: &Path, repo: &Repo) -> Result<bool, String> {
         let at = format!("repos/{}", repo.words());
-        let said = self.pull_ask(dir, &[&at, "--jq", ".permissions.push // false"])?;
+        let said = self.pull_ask(dir, repo, &[&at, "--jq", ".permissions.push // false"])?;
         Ok(said.trim() == "true")
     }
 
@@ -223,7 +234,7 @@ impl Engine {
             FOUND,
         ];
         Ok(self
-            .pull_ask(dir, &args)?
+            .pull_ask(dir, repo, &args)?
             .lines()
             .filter_map(of_line)
             .collect())
@@ -250,7 +261,7 @@ impl Engine {
         for g in &given {
             args.extend(["-f", g]);
         }
-        let said = self.pull_ask(dir, &args)?;
+        let said = self.pull_ask(dir, repo, &args)?;
         said.lines()
             .find_map(of_line)
             .ok_or_else(|| "GitHub gave no pull request back".to_string())
@@ -261,6 +272,7 @@ impl Engine {
         let at = format!("repos/{}/pulls/{number}", repo.words());
         self.pull_ask(
             dir,
+            repo,
             &["-X", "PATCH", &at, "-f", "state=closed", "--jq", ".state"],
         )
         .map(|_| ())
@@ -288,7 +300,7 @@ impl Engine {
         for g in &given {
             args.extend(["-f", g]);
         }
-        let said: Value = serde_json::from_str(&self.pull_ask(dir, &args)?)
+        let said: Value = serde_json::from_str(&self.pull_ask(dir, repo, &args)?)
             .map_err(|_| "GitHub's answer could not be read".to_string())?;
         let said = &said["data"]["repository"];
         let by_itself = said["autoMergeAllowed"]
@@ -339,8 +351,9 @@ impl Engine {
              mergeCommitAllowed rebaseMergeAllowed }} }}",
             repo.owner, repo.name
         );
-        let said: Value = serde_json::from_str(&self.pull_ask(dir, &["graphql", "-f", &query])?)
-            .map_err(|_| "GitHub's answer could not be read".to_string())?;
+        let said: Value =
+            serde_json::from_str(&self.pull_ask(dir, repo, &["graphql", "-f", &query])?)
+                .map_err(|_| "GitHub's answer could not be read".to_string())?;
         let said = &said["data"]["repository"];
         let ways = [
             ("SQUASH", "squashMergeAllowed", "--squash"),
@@ -367,17 +380,15 @@ impl Engine {
             "--match-head-commit",
             &p.head,
         ];
-        let gh = self.pulls.gh();
-        self.ci_run(dir, &gh, &args, crate::ask::MAX_ANSWER)
-            .map(|_| ())
+        self.pull_gh(dir, repo, &args).map(|_| ())
     }
 
     /// Have GitHub not merge it by itself any more, nor in its own line.
-    pub(super) fn pull_merge_not(&self, dir: &Path, p: &Pull) -> Result<(), String> {
+    pub(super) fn pull_merge_not(&self, dir: &Path, repo: &Repo, p: &Pull) -> Result<(), String> {
         let id = format!("id={}", p.id);
         let tell = |what: &str| {
             let query = format!("query=mutation($id: ID!) {{ {what} {{ clientMutationId }} }}");
-            self.pull_ask(dir, &["graphql", "-f", &query, "-f", &id])
+            self.pull_ask(dir, repo, &["graphql", "-f", &query, "-f", &id])
                 .map(|_| ())
         };
         if p.by_itself {
@@ -393,8 +404,12 @@ impl Engine {
     pub(super) fn pull_bring_up(&self, dir: &Path, repo: &Repo, p: &Pull) -> Result<(), String> {
         let at = format!("repos/{}/pulls/{}/update-branch", repo.words(), p.number);
         let head = format!("expected_head_sha={}", p.head);
-        self.pull_ask(dir, &["-X", "PUT", &at, "-f", &head, "--jq", ".message"])
-            .map(|_| ())
+        self.pull_ask(
+            dir,
+            repo,
+            &["-X", "PUT", &at, "-f", &head, "--jq", ".message"],
+        )
+        .map(|_| ())
     }
 
     /// How these stand, by number. One that GitHub said nothing of is not in the answer. `rules`: also what is asked of
@@ -410,7 +425,7 @@ impl Engine {
         for some in numbers.chunks(AT_ONCE) {
             let ask = |more| {
                 let query = format!("query={}", question(repo, some, more, rules));
-                self.pull_ask(dir, &["graphql", "-f", &query])
+                self.pull_ask(dir, repo, &["graphql", "-f", &query])
             };
             // One part that the sign-in may not see fails the whole answer: the checks are the one that needs a right.
             let said = ask(true).or_else(|_| ask(false))?;

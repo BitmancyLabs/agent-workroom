@@ -76,6 +76,7 @@ RULES = [
     (ENGINE + "finish_pull.rs", "flow:finish_online page:finish-online"),
     (ENGINE + "pull_follow.rs", "flow:finish_online page:finish-online"),
     (ENGINE + "pull_host.rs", "flow:finish_online"),
+    (ENGINE + "pull_key.rs", "unit:workroom flow:finish_online page:finish-online"),
     (ENGINE + "pull_rules.rs", "flow:finish_online page:finish-online"),
     (ENGINE + "pull_files.rs", "unit:workroom flow:start_from_undone page:finish-online"),
     (ENGINE + "pull_stands.rs", "flow:finish_online page:finish-online"),

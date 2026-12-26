@@ -389,7 +389,7 @@ impl Engine {
                 .get(&int(row, "number"))
                 .ok_or("GitHub does not find it any more")?;
             if p.by_itself || p.queued {
-                self.pull_merge_not(dir, p)?;
+                self.pull_merge_not(dir, repo, p)?;
                 continue;
             }
             if std::mem::take(&mut again) {
@@ -440,13 +440,15 @@ impl Engine {
         let project_id = int(&row, "project_id");
         self.pull_look_now(project_id);
         let me = self.me.get().and_then(std::sync::Weak::upgrade);
-        let (Some(me), Some(repo)) = (me, finish_pull::repo_of(&row)) else {
+        let Some(me) = me else {
             return;
         };
         let _ = std::thread::Builder::new()
             .name("pull-request-held".into())
             .spawn(move || {
-                if let Ok(project) = me.row("projects", project_id) {
+                let project = me.row("projects", project_id).ok();
+                let repo = |p: &Value| finish_pull::repo_of(&row, p);
+                if let Some((repo, project)) = project.and_then(|p| Some((repo(&p)?, p))) {
                     if me.pull_holds(&project, &repo, &row) {
                         me.line_changed();
                     }

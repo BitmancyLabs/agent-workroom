@@ -115,6 +115,17 @@ pub fn pushes_to(repo: &Path, remote: &str) -> Vec<String> {
     said.lines().map(str::to_string).collect()
 }
 
+/// The address a push to `remote` goes to, as it is written in git's settings: with the sign-in that stands in it, if any,
+/// so it is never shown ([`push_remote`] gives one to show).
+pub fn push_address(repo: &Path, remote: &str) -> Option<String> {
+    let of = |key: &str| {
+        let key = format!("remote.{remote}.{key}");
+        let said = git(repo, &["config", "--get-all", &key]).ok()?;
+        said.lines().next().map(str::to_string)
+    };
+    of("pushurl").or_else(|| of("url"))
+}
+
 /// Another branch of the remote that `up` is of: where it is there, and where its copy here is kept.
 pub fn beside_upstream(up: &Upstream, branch: &str) -> Upstream {
     Upstream {

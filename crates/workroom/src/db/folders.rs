@@ -43,6 +43,7 @@ pub const COLUMNS: &[&str] = &[
     "finish_by",
     "finish_merge",
     "finish_hold",
+    "finish_key",
 ];
 
 const RULES: &str = "

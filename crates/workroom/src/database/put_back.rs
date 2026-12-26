@@ -453,6 +453,14 @@ const MAY: &[May] = &[
         only_same: None,
         unknown: None,
     },
+    // The person's sign-in of git's is used for more than git.
+    May {
+        table: "projects",
+        column: "finish_key",
+        now: "n.finish_key",
+        only_same: None,
+        unknown: Some("''"),
+    },
     // Work is merged online with nobody's press there. From a copy that knows no such files it does not come back.
     May {
         table: "projects",
