@@ -50,8 +50,12 @@ try {
   // --------------------------------------------------------------------------------------------- the menu and its times
   await openMenu(ready);
   const offered = await words(`${LATER} [data-until]`);
-  ok(offered.length === 5 && /^In 3 hours\s+\S/.test(offered[0]) && /^Tomorrow morning\s.*8:00/s.test(offered[1]) && /^Next week\s.*8:00/s.test(offered[2]) && offered[3] === "Pick a time…" && offered[4] === "Until something happens"
-    || (offered.length === 4 && new Date(Date.now()).getDay() === 0), "the menu offers the times with the day and the time each means", JSON.stringify(offered));
+  // On a Sunday next week begins tomorrow morning, and the menu offers that moment once. Which day it is, is asked where
+  // the browser is: around midnight this program's own calendar can be a day off it.
+  const sunday = new Date(Date.now()).toLocaleString("en-GB", { timeZone: "Europe/Berlin", weekday: "long" }) === "Sunday";
+  const times = [/^In 3 hours\s+\S/, /^Tomorrow morning\s.*8:00/s, ...(sunday ? [] : [/^Next week\s.*8:00/s])];
+  ok(offered.length === times.length + 2 && times.every((t, i) => t.test(offered[i])) && offered.slice(times.length).join() === "Pick a time…,Until something happens",
+    "the menu offers the times with the day and the time each means", JSON.stringify(offered));
   ok((await words(`${LATER} [data-slot=dropdown-menu-label]`)).join() === "Leaves Needs you until then.", "and says what a choice does", (await words(`${LATER} [data-slot=dropdown-menu-label]`)).join());
   await w.shot("put-aside-menu.png");
   await b.key("Escape"); await b.gone(LATER, 5000);
