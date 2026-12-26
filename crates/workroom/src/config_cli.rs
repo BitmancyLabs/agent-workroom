@@ -682,18 +682,15 @@ fn orgs_main(settings: &Settings) -> ExitCode {
                         named.and_then(|w| crate::workspaces::cannot_be_for(Some(&root), &l.id, w));
                     wrong.map_or(Ok(x), Err)
                 });
-            match read {
-                Ok(x) => println!(
-                    "  agent {}   {} ({}){}",
-                    a.id,
-                    x.name,
-                    x.runs_as(),
-                    offered_in(&x.workspace)
-                ),
+            match &read {
+                Ok(x) => println!("  agent {}   {} ({})", a.id, x.name, x.runs_as()),
                 Err(why) => {
                     wrong += 1;
                     println!("  agent {}   NOT USED: {why}", a.id);
                 }
+            }
+            if let Some(its) = read.ok().filter(|x| !x.workspace.is_empty()) {
+                println!("    offered only in the workspace {}", its.workspace);
             }
         }
     }
@@ -704,7 +701,7 @@ fn orgs_main(settings: &Settings) -> ExitCode {
     }
 }
 
-/// The end of the line of an agent or a workflow that is for a workspace.
+/// The end of the line of a workflow that is for a workspace.
 fn offered_in(workspace: &str) -> String {
     match workspace {
         "" => String::new(),
