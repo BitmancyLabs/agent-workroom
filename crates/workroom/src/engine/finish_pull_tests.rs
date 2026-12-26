@@ -4,7 +4,6 @@
 
 use super::*;
 use crate::engine::finish_line::tests::{open, place, Place};
-use std::panic::{catch_unwind, AssertUnwindSafe};
 
 const URL: &str = "https://github.com/acme/widget.git";
 
@@ -287,9 +286,7 @@ fn a_stop_at_any_step_opens_no_second_pull_request_and_finishes_once() {
         o.p.held(|| {
             assert_eq!(o.p.finish(t).unwrap()["in_line"], true);
         });
-        *lock(&o.p.e.finish_line.cut) = at;
-        let cut = catch_unwind(AssertUnwindSafe(|| o.p.walk()));
-        assert!(cut.is_err(), "{at}: it was not cut");
+        o.p.cut(at, || o.p.walk());
         assert_eq!(o.row(t)["state"], "sending", "{at}");
         assert_eq!(o.p.e.standing_word(t), "line_to_finish");
         // The next Workroom goes on from there.
@@ -313,9 +310,7 @@ fn a_stop_at_any_step_opens_no_second_pull_request_and_finishes_once() {
         let t = o.p.task("a.txt", "two\n");
         o.finish(t);
         o.there(&["merge", "7", "squash"]);
-        *lock(&o.p.e.finish_line.cut) = at;
-        let cut = catch_unwind(AssertUnwindSafe(|| o.look()));
-        assert!(cut.is_err(), "{at}: it was not cut");
+        o.p.cut(at, || o.look());
         // Its command after Finish is still to start: whoever waits for the task is not told that it is over.
         if o.p.state(t) == "merged" {
             assert_eq!(o.p.e.standing_word(t), "finishing", "{at}");
@@ -350,9 +345,7 @@ fn a_stop_after_a_command_that_fails_leaves_nothing_that_waits_for_it() {
     let t = o.p.task("a.txt", "two\n");
     o.finish(t);
     o.there(&["merge", "7", "squash"]);
-    *lock(&o.p.e.finish_line.cut) = "online-landed";
-    let cut = catch_unwind(AssertUnwindSafe(|| o.look()));
-    assert!(cut.is_err(), "it was not cut");
+    o.p.cut("online-landed", || o.look());
     let o = again(o);
     o.p.wait("the command failed", || {
         let out = o.p.e.finish_command(o.p.project).unwrap();
@@ -364,7 +357,7 @@ fn a_stop_after_a_command_that_fails_leaves_nothing_that_waits_for_it() {
 }
 
 /// The next Workroom, over the same folders.
-fn again(mut o: Online) -> Online {
+pub fn again(mut o: Online) -> Online {
     o.p.e = open(&o.p.dir);
     o.stand_in();
     o
@@ -851,8 +844,7 @@ fn what_is_in_a_pull_request_is_followed_and_added_to_after_the_setting_is_turne
         o.p.finish(t).unwrap();
     });
     // Cut on its way, and turned off before Workroom goes on.
-    *lock(&o.p.e.finish_line.cut) = "online-opened";
-    assert!(catch_unwind(AssertUnwindSafe(|| o.p.walk())).is_err());
+    o.p.cut("online-opened", || o.p.walk());
     let off = json!({"online": false});
     o.p.e.set_finish_by(o.p.project, &off).unwrap();
     let o = again(o);
@@ -973,8 +965,7 @@ fn a_cut_finish_puts_nothing_back_that_was_taken_out_online_meanwhile() {
     o.p.held(|| {
         o.p.finish(t).unwrap();
     });
-    *lock(&o.p.e.finish_line.cut) = "online-kept";
-    assert!(catch_unwind(AssertUnwindSafe(|| o.p.walk())).is_err());
+    o.p.cut("online-kept", || o.p.walk());
     o.there(&["back", "7", &first]);
     let branch = format!("refs/heads/{}", text(&o.row(t), "branch"));
     let o = again(o);
@@ -998,8 +989,7 @@ fn one_merged_while_a_finish_of_more_was_cut_is_seen_and_the_rest_stays() {
     o.p.held(|| {
         o.p.finish(t).unwrap();
     });
-    *lock(&o.p.e.finish_line.cut) = "online-kept";
-    assert!(catch_unwind(AssertUnwindSafe(|| o.p.walk())).is_err());
+    o.p.cut("online-kept", || o.p.walk());
     o.there(&["merge", "7", "squash", "bob"]);
     let o = again(o);
     o.p.wait("it left the line", || !o.p.e.in_finish_line(t));

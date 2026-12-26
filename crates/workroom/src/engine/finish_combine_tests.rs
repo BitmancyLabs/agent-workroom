@@ -542,11 +542,8 @@ fn a_command_set_before_an_unseen_finish_is_brought_to_its_end_is_not_run_for_it
         let mut c = combined_and_waits(&format!("fb-owed-{command}"));
         c.p.set("DELETE FROM finish_line WHERE task_id = ?1", c.three);
         c.pauses(false);
-        *lock(&c.p.e.finish_line.cut) = "committed";
-        let cut = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| c.p.walk()));
-        assert!(cut.is_err());
+        c.p.cut("committed", || c.p.walk());
         assert_eq!(c.at(), ("going".into(), COMBINED.into()));
-        lock(&c.p.e.finish_line.going).insert(c.p.project, false);
         let wrote = c.p.dir.join("wrote");
         let mut body = json!({"command": "", "group": "", "group_minutes": 1});
         body[command] = json!(format!("cat a.txt > '{}'", wrote.display()));

@@ -2,7 +2,7 @@
 // fits: engine/pull_text.rs
 
 use super::*;
-use crate::engine::finish_pull::tests::Online;
+use crate::engine::finish_pull::tests::{again, Online};
 
 fn words(title: &str, text: &str) -> Words {
     Words {
@@ -264,7 +264,6 @@ fn the_repositorys_template_is_offered_and_named_to_the_agent_where_nobody_wrote
 
 #[test]
 fn finished_again_with_other_words_after_a_stop_it_goes_with_those() {
-    use std::panic::{catch_unwind, AssertUnwindSafe};
     for (at, title) in [("online-kept", "New"), ("online-opened", "Old")] {
         let o = Online::on(&format!("pt-cut-{at}"));
         let t = o.p.task("a.txt", "two\n");
@@ -274,13 +273,13 @@ fn finished_again_with_other_words_after_a_stop_it_goes_with_those() {
                 .merge(t, Some(&o.head(t)), None, &says("Old"))
                 .unwrap();
         });
-        *lock(&o.p.e.finish_line.cut) = at;
-        assert!(catch_unwind(AssertUnwindSafe(|| o.p.walk())).is_err());
+        o.p.cut(at, || o.p.walk());
         assert_eq!(o.row(t)["state"], "sending");
         o.p.set(
             "UPDATE finish_line SET state = 'left' WHERE task_id = ?1",
             t,
         );
+        let o = again(o);
         o.p.e
             .merge(t, Some(&o.head(t)), None, &says("New"))
             .unwrap();
