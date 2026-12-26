@@ -63,7 +63,31 @@ try {
   await away(() => post(`/api/orgs/${org}/agents/${writer.id}`, { ...fields, instructions: "Third version" }));
   await b.until("document.querySelector('#ag-instructions').value === 'Third version'", "the newest file to show").catch(() => {});
   ok(await now() === "Writes the shop's emails|Third version|true", "a line changed and not saved waits, on the newest file", await now());
+  // The same where the page left behind still waits for its list of agents, read before the change.
+  const hold = `(() => { const real = window.fetch; const held = []; let free = false;
+    window.letListsGo = () => { free = true; held.forEach((go) => go()); };
+    window.fetch = async (...a) => { const r = await real(...a);
+      if (!free && String(a[0]?.url ?? a[0]).endsWith("/api/orgs/${org}/agents")) await new Promise((go) => { held.push(go); window.listRead = true; });
+      return r; }; })()`;
+  await b.evaluate(hold);
+  await away(async () => { await b.until("window.listRead", "the list to be read"); await post(`/api/orgs/${org}/agents/${writer.id}`, { ...fields, instructions: "Fourth version" }); });
+  await b.evaluate("window.letListsGo()");
+  await b.until("document.querySelector('#ag-instructions').value === 'Fourth version'", "the file as it is to show").catch(() => {});
+  ok(await now() === "Writes the shop's emails|Fourth version|true", "a list asked for before the change is not taken for the newest", await now());
   await b.click("#ag-form .ag-close"); await b.until("!document.querySelector('#ag-form')", "the panel to close");
+  // And where that read is the page's very first of the list, with nothing to show until it is there.
+  await b.evaluate("location.hash = 'accounts'"); await b.wait("#account-list", 15000);
+  const first = await b.send("Page.addScriptToEvaluateOnNewDocument", { source: hold });
+  await b.reload(); await b.wait("#account-list", 15000); await b.until("window.listRead", "the first list to be read");
+  await post(`/api/orgs/${org}/agents/${writer.id}`, { ...fields, instructions: "Fifth version" });
+  await b.evaluate(`location.hash = 'agents/${org}/${writer.id}'`); await b.until("!document.querySelector('#account-list')", "the Agents page to open");
+  await b.evaluate("window.letListsGo()");
+  await b.wait("#ag-form #ag-name", 10000);
+  await b.until("document.querySelector('#ag-instructions').value === 'Fifth version'", "the first list to be read again").catch(() => {});
+  ok(/\|Fifth version\|/.test(await now()), "nor is the very first list, asked for before the change", await now());
+  await b.click("#ag-form .ag-close"); await b.until("!document.querySelector('#ag-form')", "the panel to close");
+  await b.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: (first.result ?? first).identifier });
+  await b.reload(); await b.wait("#ag-new", 15000);
 
   // On a phone the panel is a sheet: closing it lets what was written go, as Cancel does.
   await b.viewport(390, 844);
