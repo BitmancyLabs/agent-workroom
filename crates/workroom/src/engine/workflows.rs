@@ -826,8 +826,8 @@ impl Engine {
     /// which a message to the item does not set off.
     pub fn move_task(&self, task_id: i64, body: &Value) -> R<Value> {
         let claim = self.flow_claim(task_id)?;
-        let waited = self.message_that_waits(&self.row("tasks", task_id)?);
-        let moved = self.move_task_claimed(task_id, body);
+        let mut waited = self.message_that_waits(&self.row("tasks", task_id)?);
+        let moved = self.move_task_claimed(task_id, body, &mut waited);
         match &moved {
             // The task has come into a step: what that step says happens then, happens.
             Ok(v) if v["same"] != json!(true) => {
@@ -843,7 +843,12 @@ impl Engine {
         moved
     }
 
-    fn move_task_claimed(&self, task_id: i64, body: &Value) -> R<Value> {
+    fn move_task_claimed(
+        &self,
+        task_id: i64,
+        body: &Value,
+        waited: &mut Option<actions::Waited>,
+    ) -> R<Value> {
         let to = body["step"]
             .as_str()
             .map(str::trim)
@@ -995,6 +1000,7 @@ impl Engine {
             } else {
                 json!({"moved": how, "message": message, "from": from, "to": to, "ts": now()})
             },
+            waited,
         );
         let said = if again {
             format!("{} started again by a person", name(&to))

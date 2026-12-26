@@ -182,6 +182,7 @@ impl Engine {
     pub(super) fn beside_needs_no_agent(&self, at: &At, chain: &Chain, task: &Value) -> bool {
         if at.step["stop_rest_on"].is_null()
             || chain.comment.is_some()
+            || self.said_before_waits(at.task_id)
             || !matches!(self.running_session(at.task_id), Ok(None))
         {
             return false;

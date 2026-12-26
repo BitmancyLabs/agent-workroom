@@ -162,6 +162,9 @@ impl Cause {
 /// A person's message, with what goes with it.
 pub(super) type Comment = (String, composer::Extra);
 
+/// A message that waits with its item, and the step it waits to come into, where it is for that one alone.
+pub(super) type Waited = (Option<String>, Comment);
+
 /// Two messages of the person's that go to an agent together: what they wrote first, then what they wrote `since`, each
 /// with what is attached to it.
 pub(super) fn said_since(first: Comment, since: Comment) -> Comment {
@@ -704,13 +707,13 @@ impl Engine {
     /// The person put an item into the step `to` by hand. `waited` is the message that waited with it for room
     /// ([`Engine::message_that_waits`]), read before: it goes along where that is the step it waited for. Or it is the one a
     /// command that waited had still to follow, which goes along to any step, as with the
-    /// command's own outcome.
+    /// command's own outcome. None where the person's note came after it ([`Engine::choice_made`]).
     pub(super) fn flow_put_by_hand(
         &self,
         claim: Claim,
         by: &str,
         to: &Value,
-        waited: Option<(Option<String>, Comment)>,
+        waited: Option<Waited>,
     ) {
         // A command that waited here does not run any more.
         self.command_wait_over(claim.task_id, None);

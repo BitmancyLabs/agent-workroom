@@ -67,6 +67,42 @@ pub(in crate::engine) fn take_said_before(
     Ok(row.and_then(|k| comment_of(&serde_json::from_str(k["data"].as_str()?).ok()?)))
 }
 
+/// Whether something is kept that [`take_said_before`] would take.
+fn said_waits(c: &Connection, task_id: i64) -> Result<bool, String> {
+    let row = db::one(
+        c,
+        "SELECT 1 FROM workflow_kept WHERE task_id = ?1 AND kind = ?2",
+        params![task_id, SAID],
+    )?;
+    Ok(row.is_some())
+}
+
+/// Keep what the person said for the agent that starts next, in the order they said it: what was kept before, then the
+/// words of an outcome or a move, which no longer stand as `choice`, then the message `said`. What is kept is so always
+/// older than the choice, and the choice older than a message still under way.
+fn keep_said(c: &Connection, task_id: i64, said: Option<Comment>) -> Result<(), String> {
+    let row = db::one(
+        c,
+        "DELETE FROM workflow_kept WHERE task_id = ?1 AND kind = 'choice' RETURNING data",
+        params![task_id],
+    )?;
+    let chose = row
+        .and_then(|k| serde_json::from_str(k["data"].as_str()?).ok())
+        .and_then(|choice| outcomes::choice_told(&choice));
+    let since = match (chose, said) {
+        (Some(chose), Some((text, extra))) => {
+            Some((format!("{chose}\n\nThe person wrote:\n\n{text}"), extra))
+        }
+        (Some(chose), None) => Some((chose, composer::Extra::default())),
+        (None, said) => said,
+    };
+    let before = take_said_before(c, task_id)?;
+    match before.into_iter().chain(since).reduce(said_since) {
+        Some(all) => flow_keep_in(c, task_id, SAID, &comment_kept(&all)),
+        None => Ok(()),
+    }
+}
+
 /// The words of an outcome or a move that no agent was told are to go with whatever starts the next one. Gives the choice,
 /// where there is one with words.
 fn choice_goes_along(c: &Connection, task_id: i64) -> Result<Option<Value>, String> {
@@ -530,36 +566,19 @@ impl Engine {
     }
 
     /// The wait was stopped by the person, who has the item now. What they had said before and no agent was told is kept for
-    /// the agent that starts next: the message its list carried here, the words of an outcome or a move as `choice`. Where
-    /// there are both, they are kept as one, in the order they were said.
+    /// the agent that starts next, in the order they said it: the message its list carried with all that came before it
+    /// ([`keep_said`]), and the words of an outcome or a move with no message after them as `choice`.
     fn command_wait_stopped(&self, task_id: i64) {
         // In one step with the end of the wait: an end of Workroom in between loses nothing, and doubles nothing.
         let kept = self.db(|c| {
             let tx = db::write_tx(c)?;
-            let mut said = wait_in(&tx, task_id)?.and_then(|(_, said)| said);
-            let mut before = take_said_before(&tx, task_id)?;
-            let choice = choice_goes_along(&tx, task_id)?;
-            let chose = choice.as_ref().and_then(outcomes::choice_told);
-            // What an earlier stop kept is always older than the choice: that stop took the one before it in.
-            let older = said.is_some() && choice.is_some_and(|c| c["message_since"] == json!(true));
-            if let (Some(chose), Some((text, _))) = (&chose, said.as_mut().or(before.as_mut())) {
-                *text = if older {
-                    format!("{chose}\n\n{text}")
-                } else {
-                    format!("{text}\n\n{chose}")
-                };
-                flow_keep_in(&tx, task_id, "choice", &json!({}))?;
+            if let Some((_, Some(said))) = wait_in(&tx, task_id)? {
+                keep_said(&tx, task_id, Some(said))?;
             }
-            let all = match (before, said) {
-                (Some(first), Some(since)) => Some(said_since(first, since)),
-                (first, since) => first.or(since),
-            };
-            if let Some(all) = &all {
-                flow_keep_in(&tx, task_id, SAID, &comment_kept(all))?;
-            }
+            let along = choice_goes_along(&tx, task_id)?.is_some() || said_waits(&tx, task_id)?;
             flow_put_in(&tx, task_id, |f| f["running"] = Value::Null)?;
             tx.commit().map_err(|e| format!("database: {e}"))?;
-            Ok(all.is_some() || chose.is_some())
+            Ok(along)
         });
         if matches!(kept, Ok(true)) {
             self.flow_stuck(task_id, &format!("{STOPPED}. {GOES_ALONG}"));
@@ -572,6 +591,41 @@ impl Engine {
         }
     }
 
+    /// Whether what the person said before is kept for the agent that starts next.
+    pub(super) fn said_before_waits(&self, task_id: i64) -> bool {
+        self.db(|c| said_waits(c, task_id)).unwrap_or(false)
+    }
+
+    /// The person's note comes with a move or an outcome after the message `said`, which is kept with what came before it.
+    /// `choice`: the words of the outcome or move before are kept too, and not replaced by the note. False where that could
+    /// not be written.
+    pub(super) fn said_before_note(&self, task_id: i64, said: &Comment, choice: bool) -> bool {
+        self.db(|c| {
+            let tx = db::write_tx(c)?;
+            if !choice {
+                flow_keep_in(&tx, task_id, "choice", &json!({}))?;
+            }
+            keep_said(&tx, task_id, Some(said.clone()))?;
+            tx.commit().map_err(|e| format!("database: {e}"))
+        })
+        .is_ok()
+    }
+
+    /// Where something is kept from before the words of an outcome or a move, those go behind it, to be told as one. Says
+    /// whether they did.
+    pub(super) fn choice_behind_said(&self, task_id: i64) -> bool {
+        self.db(|c| {
+            let tx = db::write_tx(c)?;
+            let there = said_waits(&tx, task_id)?;
+            if there {
+                keep_said(&tx, task_id, None)?;
+            }
+            tx.commit().map_err(|e| format!("database: {e}"))?;
+            Ok(there)
+        })
+        .unwrap_or(false)
+    }
+
     /// The turn that took it ([`take_said_before`]) never ran: it is kept for the next one.
     pub(in crate::engine) fn said_before_back(&self, task_id: i64, said: &Comment) {
         self.flow_keep(task_id, SAID, &comment_kept(said));
@@ -579,10 +633,7 @@ impl Engine {
 
     /// The person's message that waits with the item, for a move or an outcome that takes it over: with it for room in a
     /// step, which it is for alone, or with its command.
-    pub(in crate::engine) fn message_that_waits(
-        &self,
-        task: &Value,
-    ) -> Option<(Option<String>, Comment)> {
+    pub(in crate::engine) fn message_that_waits(&self, task: &Value) -> Option<Waited> {
         match self.room_message(task) {
             Some((step, said)) => Some((Some(step), said)),
             None => Some((None, self.command_said(task)?)),
