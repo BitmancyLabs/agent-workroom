@@ -113,7 +113,11 @@ def budgets(base, others):
         v = say(t, "cost 0.05")       # 80.1% before this turn
         warned = [n for n in notes(v) if n["budget"].get("warn")]
         e = h.entries("budget.warn", task=t)
-        check(len(warned) == 1 and "80% used" in warned[0]["text"] and "The turn starts" in warned[0]["text"] and v["turns"][-1]["state"] == "done"
+        bell = [n for n in h.ok("GET", "/api/notices")["notices"] if n["task_id"] == t and n["kind"] == "budget"]
+        check(len(bell) == 1 and bell[0]["title"] == "The budget for the organization Default is 80% used"
+              and bell[0]["body"].startswith("$0.80 of $1.00 ($1.00 this month)."),
+              "the bell calls a budget by what it counts and how much, not by its id", str(bell))
+        check(len(warned) == 1 and "The budget for the organization Default ($1.00 this month) is 80% used" in warned[0]["text"] and "The turn starts" in warned[0]["text"] and v["turns"][-1]["state"] == "done"
               and len(e) == 1 and e[0]["actor"] == "workroom" and e[0]["detail"]["budget"] == "org-usd" and abs(e[0]["detail"]["spent"] - 0.801) < 1e-9
               and e[0]["detail"]["percent"] == 80.1 and e[0]["detail"]["limit"] in (1, 1.0),
               "past warn_at the turn starts, a warning is shown on the item and written to the record", str(warned) + str(e)[:300])
@@ -128,8 +132,8 @@ def budgets(base, others):
         v = h.task(t)
         e = h.entries("budget.stop", task=t)
         stops = [n for n in notes(v) if n["budget"].get("stop")]
-        check(status == 409 and "the budget org-usd" in said["error"] and "is used up: $1.05 of $1.00" in said["error"] and "POST" not in said["error"] and "/api/" not in said["error"]
-              and "raise its limit in the settings file, or allow more turns past the budget org-usd" in said["error"]
+        check(status == 409 and "the budget for the organization Default ($1.00 this month) is used up: $1.05 of $1.00" in said["error"] and "org-usd" not in said["error"] and "POST" not in said["error"] and "/api/" not in said["error"]
+              and "raise its limit under Usage and budgets, or allow more turns past the budget for the organization Default;" in said["error"]
               and said["api"] == {"allow_more_turns": 'POST /api/budgets/org-usd/allow {"turns": N}', "raise_limit": 'POST /api/budgets/org-usd {"limit": N}'}
               and len(v["turns"]) == 5 and idle(v) and len(meter()) == 5,
               "at its limit a budget refuses a person's message with 409 and why; no turn and no meter row is made", str(said))
@@ -141,17 +145,17 @@ def budgets(base, others):
         h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("auto", "todo",
             step_yaml("todo", "To do", "backlog"),
             step_yaml("build", "Building", "active", on={"enter": ["start_agent"]}),
-            step_yaml("finished", "Finished", "done"))})
+            step_yaml("finished", "Finished", "done")).replace("name: auto", "name: Sort the post")})
         w = h.new_task(project, "say built", title="By a workflow", workflow="auto")
         h.ok("POST", f"/api/tasks/{w}/move", {"step": "build"})
         v = h.wait(w, lambda v: v["workflow"]["waiting"] and rested(v))
         flags = h.entries("workflow.flag", task=w)
-        check(v["workflow"]["needs_person"] is True and "could not be started" in v["workflow"]["why"] and "the budget org-usd" in v["workflow"]["why"]
+        check(v["workflow"]["needs_person"] is True and "could not be started" in v["workflow"]["why"] and "the budget for the organization Default" in v["workflow"]["why"]
               and v["turns"] == [] and v["task"]["step"] == "build" and len(flags) == 1 and flags[0]["actor"] == "workflow:default/auto"
-              and "org-usd" in flags[0]["detail"]["why"],
+              and "the budget for the organization Default" in flags[0]["detail"]["why"],
               "a workflow's start_agent is refused too: no turn starts and the item is flagged for the person, with why", json.dumps(v["workflow"])[:500])
         e = h.entries("budget.stop", task=w)
-        check(len(e) == 1 and e[0]["detail"]["by"] == "workflow:default/auto", "that stop is in the record, by what asked for the turn", str(e)[:300])
+        check(len(e) == 1 and e[0]["detail"]["by"] == "workflow:default/auto" and e[0]["detail"]["budget"] == "org-usd", "that stop is in the record, by what asked for the turn", str(e)[:300])
 
         # A person lets more turns through, or raises the limit. Nobody else does.
         status, said = h.call("POST", "/api/budgets/org-usd/allow", {"turns": 0})
@@ -200,13 +204,26 @@ def budgets(base, others):
               and meter(f"task_id = {w}")[0]["by"] == "workflow:default/auto",
               "the workflow's agent starts now, and its turn is metered with its workflow and step", str(meter(f"task_id = {w}")))
 
+        # One of the workflow is called by the workflow's name, beside a second one that counts the same.
+        for id, period in (("auto-total", "total"), ("auto-month", "month")):
+            h.ok("POST", "/api/budgets", {"id": id, "scope": "workflow:default/auto", "measure": "turns", "limit": 1, "period": period, "tz": "UTC"})
+        status, said = h.call("POST", f"/api/tasks/{w}/prompt", {"text": "say more"})
+        check(status == 409 and all(f"the budget for the workflow Sort the post (1 turn {x}) is used up" in said["error"] for x in ("in all", "this month"))
+              and "raise their limit under Usage and budgets, or allow more turns past them;" in said["error"] and "auto" not in said["error"]
+              and budget("auto-total")["name"] == "Sort the post" and budget("auto-total")["beside"] == "",
+              "two budgets of a workflow stop its turn by its name and how much each allows, and the list has that name", str(said))
+        for id in ("auto-total", "auto-month"):
+            allowed = h.ok("POST", f"/api/budgets/{id}/allow", {"turns": 1})
+            check("past the budget for the workflow Sort the post" in allowed["said"] and allowed["budget"] == id, "allowing more turns says it the same way, and its id beside it", str(allowed))
+            h.ok("POST", f"/api/budgets/{id}/remove")
+
         # A budget for each item, in turns: each item is counted alone.
         h.ok("POST", "/api/budgets", {"id": "per-item", "scope": "item", "measure": "turns", "limit": 2, "period": "total", "warn_at": 100})
         one = h.new_task(project, "say one", title="Two turns", start=True)
         h.wait(one, idle)
         say(one, "say two")
         status, said = h.call("POST", f"/api/tasks/{one}/prompt", {"text": "say three"})
-        check(status == 409 and "the budget per-item" in said["error"] and "2 turns of 2 turns" in said["error"] and "each item" in said["error"],
+        check(status == 409 and "the budget for each work item (2 turns in all) is used up: 2 turns of 2 turns" in said["error"] and "per-item" not in said["error"],
               "a budget for each item refuses the item's third turn at a limit of two", str(said))
         two = h.new_task(project, "say one", title="Another", start=True)
         check(len(h.wait(two, idle)["turns"]) == 1, "another item has its own count")
@@ -219,8 +236,8 @@ def budgets(base, others):
               and h.call("POST", f"/api/tasks/{t}/prompt", {"text": "say x"})[0] == 409,
               "the allowed turn ran for that item alone, and the budget shows each item by itself", str(items)[:500])
         h.ok("POST", "/api/budgets/per-item/remove")
-        e = h.entries("settings.budget.remove")
-        check("per-item" not in cfg.read_text() and "[budgets.org-usd]" in cfg.read_text() and len(e) == 1 and e[0]["detail"]["id"] == "per-item"
+        e = [x for x in h.entries("settings.budget.remove") if x["detail"]["id"] == "per-item"]
+        check("per-item" not in cfg.read_text() and "[budgets.org-usd]" in cfg.read_text() and len(e) == 1
               and len(say(t, "say x")["turns"]) == 8,
               "a removed budget is out of the file, in the record, and checked no more", cfg.read_text())
 
@@ -276,7 +293,7 @@ def budgets(base, others):
               and "cannot_measure" not in b,
               "a cost an ACP agent does report in dollars is metered as the turn's share of its total", str(r)[-400:] + str(b))
         status, said = h.call("POST", f"/api/tasks/{o}/prompt", {"text": "say more"})
-        check(status == 409 and "the budget other-usd" in said["error"] and "$0.01 of $0.01" in said["error"],
+        check(status == 409 and "the budget for the account Other agent ($0.01 today) is used up: $0.01 of $0.01" in said["error"] and "other-usd" not in said["error"],
               "and what was reported counts: past its limit the budget refuses", str(said))
 
         # The command line prints the same sums.

@@ -192,6 +192,32 @@ impl Names {
         })
     }
 
+    /// An id for a new budget that was given none, made from what it counts and its period: `marketing-month`, and
+    /// `marketing-month-2` where the first is `taken`. A name with no letter or digit an id can have gives the kind's word.
+    pub fn made_id(&self, scope: &Scope, period: Period, taken: impl Fn(&str) -> bool) -> String {
+        let named = || self.of(scope, None).map_or(String::new(), |its| its.name);
+        let (kind, name) = match scope {
+            Scope::Account(id) => ("account", id.clone()),
+            Scope::Org(id) => ("organization", self.org(id)),
+            Scope::Workflow { id, .. } => ("workflow", id.clone()),
+            Scope::Workspace { .. } => ("workspace", named()),
+            Scope::Project(_) => ("project", named()),
+            Scope::Item => ("each-item", String::new()),
+        };
+        let front = crate::agent_files::plain_id(&name).unwrap_or_else(|| kind.to_string());
+        (1..)
+            .map(|n: u32| {
+                let end = match n {
+                    1 => format!("-{}", period.word()),
+                    n => format!("-{}-{n}", period.word()),
+                };
+                let short: String = front.chars().take(MAX_ID - end.len()).collect();
+                format!("{}{end}", short.trim_end_matches('-'))
+            })
+            .find(|id| !taken(id))
+            .unwrap_or_default()
+    }
+
     /// The project (`by` is `project`) or the workspace a row of the meter belongs to, as the fields of a row of usage, and
     /// what it is sorted by: by name, what is none of them last. A project that is in another organization now than the one
     /// asked for is there without its name, and a workspace holds only turns of its own organization, as its budget does.

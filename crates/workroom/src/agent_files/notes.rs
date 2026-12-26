@@ -23,7 +23,7 @@ use std::io::Read;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
-use super::{header, id_from, id_ok};
+use super::{header, id_ok, plain_id};
 
 /// The longest note, and the longest all the notes of one agent are together, in characters.
 pub const MAX_NOTE: usize = 600;
@@ -348,12 +348,7 @@ pub fn told(notes: &[Listed]) -> String {
 pub fn name_of(text: &str) -> String {
     let text = agent::keys::redact(text);
     let start: Vec<&str> = text.split_whitespace().take(6).collect();
-    let start = start.join(" ");
-    if start.chars().any(|c| c.is_ascii_alphanumeric()) {
-        id_from(&start)
-    } else {
-        "note".into()
-    }
+    plain_id(&start.join(" ")).unwrap_or_else(|| "note".into())
 }
 
 #[cfg(test)]

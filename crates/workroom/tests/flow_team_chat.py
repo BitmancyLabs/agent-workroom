@@ -243,7 +243,7 @@ def team_chat(base, others):
     h.ok("POST", "/api/budgets/one-turn/remove")
     lost = [l for l in v["lines"] if l["who"] == "workroom"]
     check(lost[0]["text"].startswith("Gamma's turn ended without an answer: it could not be started again:")
-          and "one-turn" in lost[0]["text"] and lost[0]["extra"]["kind"] == "failed" and v["answering"] is None
+          and "the budget for each work item" in lost[0]["text"] and lost[0]["extra"]["kind"] == "failed" and v["answering"] is None
           and lost[-1]["text"] == "Settled: nobody else was asked.",
           "an agent whose retry after a lost sign-in cannot start ends its turn in the room, which goes on", str(said(v)))
 

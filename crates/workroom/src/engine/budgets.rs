@@ -244,13 +244,16 @@ fn reported(kind: AgentKind, no_price: &str, chosen: &str, end: &TurnEnd) -> Rep
 }
 
 /// What a person is told when a budget stopped a turn from starting: why, and what they can do, in words. How a
-/// program asks for the same is not in these words (`stop_api`). `budgets`: each as [`Engine::called`] has it.
+/// program asks for the same is not in these words (`stop_api`). `budgets`: each as [`Engine::budget_called`] has it.
 fn stop_words(why: &[String], budgets: &[String]) -> String {
-    let which = budgets.join(" and ");
-    let its = if budgets.len() == 1 { "its" } else { "their" };
+    // Several are named in `why`, and two of them can count the same thing: a day's and a month's.
+    let (its, which) = match budgets {
+        [one] => ("its", one.as_str()),
+        _ => ("their", "them"),
+    };
     format!(
-        "no turn was started: {}. Nothing that was running was stopped. To go on, raise {its} limit in the \
-         settings file, or allow more turns past {which}; then send your message or choose the outcome again.",
+        "no turn was started: {}. Nothing that was running was stopped. To go on, raise {its} limit under \
+         Usage and budgets, or allow more turns past {which}; then send your message or choose the outcome again.",
         why.join("; ")
     )
 }
@@ -276,7 +279,7 @@ fn first(words: &str) -> String {
         .map_or(String::new(), |c| c.to_uppercase().chain(letters).collect())
 }
 
-/// What a person is told after allowing more turns past a budget (`which`, as [`Engine::called`] has it).
+/// What a person is told after allowing more turns past a budget (`which`, as [`Engine::budget_called`] has it).
 fn allowed_words(left: i64, which: &str, in_period: bool, over: bool) -> String {
     format!(
         "{left} more turn{} may start past {which}{}{}. Send your message again, or choose the item's outcome again, to go on.",
@@ -320,14 +323,38 @@ impl Engine {
         self.db(|c| places_of(agents).names(c))
     }
 
-    /// A budget in a sentence, and what it allows: "the budget claude-month" with "$50.00 this month for account:claude".
-    /// One of a workspace or a project is called by the name a person gave that: "the budget for the workspace Marketing"
-    /// with "$50.00 this month". The record keeps its id and what it counts.
+    /// What a person calls the account or the workflow a budget counts, by its id where it has no other name. None for the
+    /// other scopes.
+    fn budget_name(&self, scope: &budgets::Scope) -> Option<String> {
+        match scope {
+            budgets::Scope::Account(id) => Some(self.account_name(id)),
+            budgets::Scope::Workflow { org, id } => {
+                let file = crate::orgs::root().and_then(|r| crate::workflows::load(&r, org, id));
+                let name = file.and_then(|l| l.usable().ok().map(|w| w.name.clone()));
+                Some(name.unwrap_or_else(|| id.clone()))
+            }
+            _ => None,
+        }
+    }
+
+    /// What a budget counts, in a sentence, by the names a person gave: "the account Work", "each work item". None where
+    /// the names cannot be read.
+    fn budget_thing(&self, scope: &budgets::Scope) -> Option<String> {
+        use budgets::Scope::{Account, Item, Org, Project, Workflow, Workspace};
+        let names = || self.budget_names(&self.agents()).ok();
+        match scope {
+            Item => Some("each work item".into()),
+            Account(_) => Some(format!("the account {}", self.budget_name(scope)?)),
+            Workflow { .. } => Some(format!("the workflow {}", self.budget_name(scope)?)),
+            Org(id) => Some(format!("the organization {}", names()?.org(id))),
+            Workspace { .. } | Project(_) => names()?.words(scope),
+        }
+    }
+
+    /// A budget in a sentence, as the page's list calls it, and what it allows: "the budget for the account Work" with
+    /// "$50.00 this month". The record and the answers for programs keep its id.
     fn budget_called(&self, b: &Budget) -> (String, String) {
-        let named = asks_where(&b.scope)
-            .then(|| self.budget_names(&self.agents()).ok()?.words(&b.scope))
-            .flatten();
-        match named {
+        match self.budget_thing(&b.scope) {
             Some(thing) => (format!("the budget for {thing}"), b.how_much()),
             None => (format!("the budget {}", b.id), b.in_words()),
         }
@@ -335,12 +362,10 @@ impl Engine {
 
     /// "$50.00 this month for the workspace Marketing": what a budget is, as a person says it.
     fn said_whole(&self, b: &Budget) -> String {
-        match self.budget_called(b) {
-            (which, much) if asks_where(&b.scope) => {
-                format!("{much} {}", which.trim_start_matches("the budget "))
-            }
-            (_, whole) => whole,
-        }
+        self.budget_thing(&b.scope).map_or_else(
+            || b.in_words(),
+            |thing| format!("{} for {thing}", b.how_much()),
+        )
     }
 
     /// A new budget, or one that is to count something else, names a workspace the organization has or a project that is
@@ -393,11 +418,14 @@ impl Engine {
     }
 
     /// What is said when a project goes from one workspace to another, each as its organization and id: a budget of either
-    /// counts the projects that are in it now, so what the project used goes along. Empty where neither has one.
+    /// counts the projects that are in it now, so what the project used goes along. A turn stays with the organization its
+    /// task was made in, so only what this one's tasks used does; and to another organization (from `from` to no workspace,
+    /// with `left_org`) nothing. Empty where neither has a budget.
     pub(super) fn use_goes_along(
         &self,
         from: Option<(&str, &str)>,
         to: Option<(&str, &str)>,
+        left_org: bool,
     ) -> String {
         let of = |at: Option<(&str, &str)>, end: [&str; 2]| {
             let all = at.map_or_else(Vec::new, |(org, id)| self.budgets_of_workspace(org, id));
@@ -413,10 +441,11 @@ impl Engine {
         if parts.is_empty() {
             return String::new();
         }
-        format!(
-            "What the project has used in this period goes along: {}.",
-            parts.join(", and ")
-        )
+        let what = match left_org {
+            true => "What the project has used in this period stays with the organization its tasks were made in",
+            false => "What the project's tasks made in this organization have used in this period goes along",
+        };
+        format!("{what}: {}.", parts.join(", and "))
     }
 
     /// Once in a budget's period (and, for an `item` budget, once for the item): true the first time.
@@ -563,14 +592,10 @@ impl Engine {
             budgets::Scope::Item => task_id.to_string(),
             _ => String::new(),
         };
-        // As a sentence begins: "Budget claude-month", "The budget for the workspace Marketing".
+        // As a sentence begins: "The budget for the workspace Marketing".
         let named = |b: &Budget| {
             let (which, whole) = self.budget_called(b);
-            let id = format!("the budget {}", b.id);
-            (
-                first(&which.replace(&id, &format!("budget {}", b.id))),
-                whole,
-            )
+            (first(&which), whole)
         };
         for (b, s) in &pass.lifted {
             let (which, whole) = named(b);
@@ -777,6 +802,9 @@ impl Engine {
                 v["project"] = json!(its.project);
                 v["gone"] = json!(its.gone);
             }
+            if let Some(name) = self.budget_name(&b.scope) {
+                v["name"] = json!(name);
+            }
             // Where it is changed: a folder names no organization, and one that is named may have been removed.
             if let Some(of) = org_of_budget(&agents, b) {
                 v["org"] = json!(of);
@@ -827,6 +855,21 @@ impl Engine {
                 }
             }
             out.push(v);
+        }
+        // Two accounts or two workflows of one name are told apart by what the settings file calls them.
+        let parts = |v: &Value| {
+            let (kind, id) = v["scope"].as_str()?.split_once(':')?;
+            let named = matches!(kind, "account" | "workflow");
+            named.then(|| (kind.to_string(), v["name"].clone(), id.to_string()))
+        };
+        let all: Vec<_> = out.iter().filter_map(parts).collect();
+        for v in &mut out {
+            if let Some((kind, name, id)) = parts(v) {
+                let twin = all
+                    .iter()
+                    .any(|(k, n, i)| *k == kind && *n == name && *i != id);
+                v["beside"] = json!(if twin { id } else { String::new() });
+            }
         }
         // For the form: which measure each account offered for tasks cannot be counted, and why, before any turn.
         let mut cannot = serde_json::Map::new();
@@ -971,22 +1014,55 @@ impl Engine {
         )
     }
 
-    /// A new budget: `{"id", "scope", "measure", "limit", "period", "tz", "warn_at"}`.
+    /// The ids of budgets that were told of or let past: what is kept of one stays under its id after it was removed, so
+    /// an id Workroom makes is none of them. A new budget would begin with the turns that were allowed past the old one.
+    fn budget_ids_used(&self) -> R<std::collections::HashSet<String>> {
+        let rows = self.db(|c| {
+            db::rows(
+                c,
+                "SELECT budget FROM budget_marks UNION SELECT budget FROM budget_allowed",
+                [],
+            )
+        })?;
+        let ids = rows.iter().filter_map(|r| r["budget"].as_str());
+        Ok(ids.map(str::to_string).collect())
+    }
+
+    /// A new budget: `{"id", "scope", "measure", "limit", "period", "tz", "warn_at"}`. With no `id`, or an empty one, it
+    /// gets one made from what it counts and its period, which the answer says.
     pub fn add_budget(self: &Arc<Self>, body: &Value) -> R<Value> {
-        let id = body["id"].as_str().unwrap_or("").trim().to_string();
-        budgets::id_ok(&id).map_err(|why| no(400, why))?;
+        let asked = match &body["id"] {
+            Value::Null => None,
+            Value::String(id) if id.trim().is_empty() => None,
+            id => Some(id.as_str().unwrap_or("").trim()),
+        };
+        if let Some(id) = asked {
+            budgets::id_ok(id).map_err(|why| no(400, why))?;
+        }
         let text = text_of(body, None);
-        let budget =
-            Budget::parse(&id, &text).map_err(|why| no(400, format!("not saved: {why}")))?;
+        let mut budget = Budget::parse(asked.unwrap_or("new"), &text)
+            .map_err(|why| no(400, format!("not saved: {why}")))?;
         self.measurable(&budget)?;
         // The organizations' files first, then the settings file, as every change that needs both takes them.
         let _files = lock(&SAVING_ORG_FILES);
         self.is_there_to_count(&budget.scope)?;
         let _one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(unusable)?;
-        if before.budget_text(&id).is_some() {
-            return Err(no(409, format!("there is a budget {id} already")));
+        let taken = |id: &str| before.budget_text(id).is_some();
+        // Made with the settings file held, so that two saved at once do not get the same.
+        match asked {
+            Some(id) if taken(id) => {
+                return Err(no(409, format!("there is a budget {id} already")))
+            }
+            Some(_) => {}
+            None => {
+                let (names, used) = (self.budget_names(&self.agents())?, self.budget_ids_used()?);
+                budget.id = names.made_id(&budget.scope, budget.period, |id| {
+                    taken(id) || used.contains(id)
+                });
+            }
         }
+        let id = budget.id.clone();
         let mut after = before.clone();
         after.put_budget(&id, Some(&text));
         let file = self.save_budgets(&before, &after, "settings.budget.add", budget.json())?;
@@ -1172,38 +1248,35 @@ mod tests {
     #[test]
     fn a_stop_is_worded_for_a_person_and_the_requests_are_kept_apart() {
         let text = stop_words(
-            &["the budget local-turns (...) is used up: 3 of 3 counted".into()],
-            &["the budget local-turns".into()],
+            &["the budget for the account Work (...) is used up: 3 of 3 counted".into()],
+            &["the budget for the account Work".into()],
         );
         assert!(
-            text.contains("raise its limit in the settings file, or allow more turns past the budget local-turns;"),
+            text.contains("raise its limit under Usage and budgets, or allow more turns past the budget for the account Work;"),
             "{text}"
         );
         assert!(
             !text.contains("POST") && !text.contains("/api/") && !text.contains('{'),
             "{text}"
         );
-        let two = stop_words(
-            &["a".into(), "b".into()],
-            &[
-                "the budget one".into(),
-                "the budget for the workspace Marketing".into(),
-            ],
-        );
+        // A day's and a month's of one account: why names each, and what to do does not name the account twice again.
+        let work = "the budget for the account Work".to_string();
+        let two = stop_words(&["a".into(), "b".into()], &[work.clone(), work.clone()]);
         assert!(
-            two.contains("raise their limit")
-                && two.contains("past the budget one and the budget for the workspace Marketing;"),
+            two.contains(
+                "raise their limit under Usage and budgets, or allow more turns past them;"
+            ),
             "{two}"
         );
         // No space before the full stop, with a period or without one.
-        let total = allowed_words(2, "the budget local-turns", false, true);
+        let total = allowed_words(2, &work, false, true);
         assert!(
-            total.starts_with("2 more turns may start past the budget local-turns. Send"),
+            total.starts_with("2 more turns may start past the budget for the account Work. Send"),
             "{total}"
         );
-        let month = allowed_words(1, "the budget m", true, false);
+        let month = allowed_words(1, &work, true, false);
         assert!(
-            month.starts_with("1 more turn may start past the budget m in this period (it is not used up now, so they are kept until it is). Send"),
+            month.starts_with("1 more turn may start past the budget for the account Work in this period (it is not used up now, so they are kept until it is). Send"),
             "{month}"
         );
     }

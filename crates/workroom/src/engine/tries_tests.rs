@@ -206,7 +206,8 @@ fn a_budget_warns_of_a_hidden_attempt_without_what_it_used() {
     };
     let hidden = told(77, t[0]);
     assert!(
-        hidden.contains("Budget each has reached its warning") && !hidden.contains(['$', '%', '7']),
+        hidden.contains("The budget for each work item has reached its warning")
+            && !hidden.contains(['$', '%', '7']),
         "{hidden}"
     );
     // Shown, it says all of it, as for any task.

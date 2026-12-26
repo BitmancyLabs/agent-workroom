@@ -394,6 +394,55 @@ fn a_workspaces_budget_counts_its_projects_as_they_are_now_and_a_projects_its_ow
     assert_eq!(spent("project:/srv", &first), 0.0);
 }
 
+#[test]
+fn an_id_is_made_from_what_is_counted_and_the_period_and_never_a_taken_one() {
+    use crate::project_folder::for_a_test;
+    let conn = meter();
+    db::migrate(&conn).unwrap();
+    let long = "The newsletter that goes out to everyone every single week";
+    for (name, folder) in [
+        ("Our Letters!", "/srv/a"),
+        ("日本語", "/srv/b"),
+        (long, "/srv/c"),
+        ("Müller", "/srv/d"),
+        ("Ö", "/srv/e"),
+    ] {
+        for_a_test(&conn, name, folder).unwrap();
+    }
+    let names = nowhere().names(&conn).unwrap();
+    let made = |scope: &str, period: &str, taken: &[&str]| {
+        let scope = Scope::parse(scope).unwrap();
+        let id = names.made_id(&scope, Period::parse(period).unwrap(), |id| {
+            taken.contains(&id)
+        });
+        assert_eq!(id_ok(&id), Ok(()), "{id}");
+        id
+    };
+    let claude = "account:claude";
+    assert_eq!(made(claude, "month", &[]), "claude-month");
+    assert_eq!(made(claude, "month", &["claude-week"]), "claude-month");
+    let two = ["claude-month", "claude-month-2"];
+    assert_eq!(made(claude, "month", &two[..1]), "claude-month-2");
+    assert_eq!(made(claude, "month", &two), "claude-month-3");
+    assert_eq!(made("account:work_plan", "day", &[]), "work-plan-day");
+    assert_eq!(
+        made("workflow:default/simple", "total", &[]),
+        "simple-total"
+    );
+    assert_eq!(made("item", "day", &[]), "each-item-day");
+    assert_eq!(made("project:/srv/a", "week", &[]), "our-letters-week");
+    // An accented letter gives its plain one, also where it is the whole name.
+    assert_eq!(made("project:/srv/d", "month", &[]), "muller-month");
+    assert_eq!(made("project:/srv/e", "month", &[]), "o-month");
+    // No letter or digit an id can have: the kind's word, and never the folder.
+    assert_eq!(made("project:/srv/b", "week", &[]), "project-week");
+    // A very long name leaves room for the period and the number.
+    let first = made("project:/srv/c", "month", &[]);
+    assert_eq!(first, "the-newsletter-that-goes-out-to-ev-month");
+    let second = made("project:/srv/c", "month", &[&first]);
+    assert_eq!(second, "the-newsletter-that-goes-out-to-month-2");
+}
+
 /// The parts by project add up to the whole. A coordinator's turn is its project's, also one from before its row said so,
 /// and also once another took its place; two projects of one name are told apart by their folders.
 #[test]

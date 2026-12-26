@@ -614,7 +614,24 @@ try {
   const attempts = 'export * from "./attempts.mjs";';
   await load("move", { "./time": 'export * from "./time.mjs";', "./attempts": attempts });
   const words = await load("words", { "./appState": "export const getAppState = () => null;", "./time": "export const restEnds = () => '';", "./move": 'export * from "./move.mjs";', "./attempts": attempts });
+  check("the page names a new agent's file as the server does", () => {
+    // The names of `a_name_becomes_a_file_name` in agent_files.rs.
+    for (const [name, id] of [["  Docs / Writer (v2) ", "docs-writer-v2"], ["Müller", "muller"], ["MU\u0308LLER & Söhne", "muller-sohne"], ["Café Éclair", "cafe-eclair"],
+      ["Große Straße", "grosse-strasse"], ["Łódź, Þórður", "lodz-thordur"], ["İstanbul Çağrı", "istanbul-cagri"], ["Việt Nam", "viet-nam"], ["Ö", "o"], ["Tabəla", "tabla"], ["日本語 docs", "docs"], ["日本語", ""]]) assert.equal(words.idFrom(name), id, name);
+    // Every letter the server's table has, one by one.
+    const table = readFileSync(join(app, "../src/agent_files.rs"), "utf8").match(/const PLAIN_LETTERS[^=]*= \[([^;]*)\];/)[1];
+    const rows = [...table.matchAll(/\("([a-z]+)", "([^"]+)"\)/g)];
+    assert.ok(rows.length > 20);
+    for (const [, plain, all] of rows) for (const c of all) assert.equal(words.idFrom(c), plain, c);
+  });
   const figures = await load("figures", {});
+  check("a budget is called by what it counts, with the names a person gave", () => {
+    const b = { measure: "usd", limit: 50, period: "month" };
+    assert.equal(figures.budgetWords({ ...b, scope: "account:claude", name: "Work" }), "the budget for the account Work, $50.00 a month");
+    assert.equal(figures.budgetWords({ ...b, scope: "account:work-2", name: "Work", beside: "work-2" }), "the budget for the account Work (work-2), $50.00 a month");
+    assert.equal(figures.budgetWords({ ...b, scope: "workflow:default/triage", name: "Sort the post" }), "the budget for the workflow Sort the post, $50.00 a month");
+    assert.equal(figures.budgetWords({ ...b, scope: "item" }), "the budget for each work item, $50.00 a month");
+  });
   check("a cost says what it is, and why a turn's is not known", () => {
     assert.match(figures.costWords("$0.17", [""]), /reported, not a bill\. With a plan/);
     assert.equal(figures.costWords("not known", ["your server names no price", "", "your server names no price"]), "No cost is known: your server names no price.");

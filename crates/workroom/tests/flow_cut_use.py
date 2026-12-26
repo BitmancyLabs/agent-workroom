@@ -69,7 +69,7 @@ def cut_use(base, others):
         check(len(back) == 1 and near(back[0]["usage"]["cost_usd"], 0.7), "the record says at the start after it what it had used", str(back)[:500])
         status, said = h.call("POST", f"/api/tasks/{t}/prompt", {"text": "say more"})
         b, u = budget(), usage()
-        check(status == 409 and "the budget team" in said.get("error", "") and near(b["spent"], 1.4) and b["state"] == "stopped" and b["unmeasured"] == []
+        check(status == 409 and "the budget for the organization Default" in said.get("error", "") and near(b["spent"], 1.4) and b["state"] == "stopped" and b["unmeasured"] == []
               and near(u["cost_usd"], 1.4) and u["turns_without_cost"] == 0,
               "both cut turns count against the budget, which refuses the next turn once they have used it up", f"{status} {said} {b} {u}"[:700])
 

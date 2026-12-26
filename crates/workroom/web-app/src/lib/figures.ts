@@ -38,17 +38,23 @@ export const bare = (m: Measure, n: number | null | undefined) =>
   n === null || n === undefined ? "—" : m === "usd" ? dollars(n) : whole(Math.round(n));
 /** A figure with its unit: "$5.00", "20,000 tokens", "12 turns". */
 export const amount = (m: Measure, n: number | null | undefined) =>
-  n === null || n === undefined ? "—" : m === "usd" ? dollars(n) : m === "tokens" ? `${whole(Math.round(n))} tokens` : `${whole(Math.round(n))} turns`;
+  n === null || n === undefined ? "—" : m === "usd" ? dollars(n) : m === "tokens" ? `${whole(Math.round(n))} tokens` : `${whole(Math.round(n))} ${Math.round(n) === 1 ? "turn" : "turns"}`;
 export const PERIOD_WORDS: Record<Period, string> = { day: "a day", week: "a week", month: "a month", total: "in all" };
-/** What a budget counts, as its scope says: "Each work item", "Account work", "Organization Newsroom". `its`: what the
- *  server calls its workspace or project, "Workspace Marketing"; one that is gone has no name but what the scope says. */
+/** What a budget counts, as its scope says: "Each work item", "Account Work", "Organization Newsroom". `its`: what the
+ *  server calls its account, workflow, workspace or project; one that is gone has no name but what the scope says. */
 export function scopeWords(scope: string, orgName: (id: string) => string = (id) => id, its: { name?: string } = {}): string {
   if (scope === "item") return "Each work item";
   const [kind, rest] = [scope.slice(0, scope.indexOf(":")), scope.slice(scope.indexOf(":") + 1)];
-  if (kind === "account") return `Account ${rest}`;
+  if (kind === "account") return `Account ${its.name || rest}`;
   if (kind === "org") return `Organization ${orgName(rest)}`;
-  if (kind === "workflow") return `Workflow ${rest}`;
+  if (kind === "workflow") return `Workflow ${its.name || rest}`;
   if (kind === "workspace") return `Workspace ${its.name || rest.split("/")[1]}`;
   if (kind === "project") return its.name ? `Project ${its.name}` : `Project in ${rest}`;
   return scope;
+}
+/** A budget in a sentence, by what it counts and how much: "the budget for the workspace Marketing, $50.00 a month". Of two
+ *  that share a name, with what tells it from the other. Its id is for the settings file. */
+export function budgetWords(b: { scope: string; measure: Measure; limit: number; period: Period; name?: string; beside?: string; gone?: boolean }, orgName?: (id: string) => string): string {
+  const what = scopeWords(b.scope, orgName, b);
+  return `the budget for ${b.scope === "item" ? "" : "the "}${what[0].toLowerCase()}${what.slice(1)}${b.beside && !b.gone ? ` (${b.beside})` : ""}, ${amount(b.measure, b.limit)} ${PERIOD_WORDS[b.period]}`;
 }

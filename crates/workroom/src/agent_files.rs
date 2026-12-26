@@ -149,23 +149,64 @@ pub(crate) fn plain(key: &str, v: &str, max: usize) -> Result<(), String> {
     Ok(())
 }
 
-/// A file name from a name: "Careful reviewer" is `careful-reviewer`.
-pub fn id_from(name: &str) -> String {
+/// The small letters with an accent or a shape of their own that have a plain one, each row with what an id has for them.
+/// The page works out the same by itself (`idFrom` in web-app/src/lib/words.ts).
+const PLAIN_LETTERS: [(&str, &str); 29] = [
+    ("a", "àáâãäåāăąǎǟǡǻȁȃȧḁạảấầẩẫậắằẳẵặ"),
+    ("ae", "æǣǽ"),
+    ("b", "ḃḅḇ"),
+    ("c", "çćĉċčḉ"),
+    ("d", "ðďđḋḍḏḑḓ"),
+    ("e", "èéêëēĕėęěȅȇȩḕḗḙḛḝẹẻẽếềểễệ"),
+    ("f", "ḟ"),
+    ("g", "ĝğġģǧǵḡ"),
+    ("h", "ĥħȟḣḥḧḩḫẖ"),
+    ("i", "ìíîïĩīĭįıǐȉȋḭḯỉị"),
+    ("j", "ĵǰ"),
+    ("k", "ķǩḱḳḵ"),
+    ("l", "ĺļľłḷḹḻḽ"),
+    ("m", "ḿṁṃ"),
+    ("n", "ñńņňŋǹṅṇṉṋ"),
+    ("o", "òóôõöøōŏőơǒǫǭǿȍȏȫȭȯȱṍṏṑṓọỏốồổỗộớờởỡợ"),
+    ("oe", "œ"),
+    ("p", "ṕṗ"),
+    ("r", "ŕŗřȑȓṙṛṝṟ"),
+    ("s", "śŝşšșſṡṣṥṧṩẛ"),
+    ("ss", "ß"),
+    ("t", "ţťŧțṫṭṯṱẗ"),
+    ("th", "þ"),
+    ("u", "ùúûüũūŭůűųưǔǖǘǚǜȕȗṳṵṷṹṻụủứừửữự"),
+    ("v", "ṽṿ"),
+    ("w", "ŵẁẃẅẇẉẘ"),
+    ("x", "ẋẍ"),
+    ("y", "ýÿŷȳẏẙỳỵỷỹ"),
+    ("z", "źżžẑẓẕ"),
+];
+
+/// An id from a name, at most 40 characters: "Careful reviewer" is `careful-reviewer`, "Müller" is `muller`. A letter that
+/// has no plain one is left out, so that it cuts no word in two; anything else between words is a dash. None where nothing
+/// is left of the name.
+pub fn plain_id(name: &str) -> Option<String> {
     let mut out = String::new();
     for c in name.chars().flat_map(char::to_lowercase) {
+        // An accent that is written as a character of its own, after its letter.
+        let accent = ('\u{300}'..='\u{36f}').contains(&c);
         if c.is_ascii_alphanumeric() {
             out.push(c);
-        } else if !out.ends_with('-') && !out.is_empty() {
+        } else if let Some((plain, _)) = PLAIN_LETTERS.iter().find(|(_, all)| all.contains(c)) {
+            out.push_str(plain);
+        } else if !accent && !c.is_alphanumeric() && !out.ends_with('-') && !out.is_empty() {
             out.push('-');
         }
     }
-    let out: String = out.trim_matches('-').chars().take(40).collect();
-    let out = out.trim_end_matches('-').to_string();
-    if out.is_empty() {
-        "agent".into()
-    } else {
-        out
-    }
+    out.truncate(40);
+    let out = out.trim_end_matches('-');
+    (!out.is_empty()).then(|| out.to_string())
+}
+
+/// A file name from a name ([`plain_id`]), for a named agent and what is named as one is.
+pub fn id_from(name: &str) -> String {
+    plain_id(name).unwrap_or_else(|| "agent".into())
 }
 
 /// A header's keys with their values, in the file's order.
@@ -882,6 +923,26 @@ mod tests {
         assert_eq!(id_from("Careful reviewer"), "careful-reviewer");
         assert_eq!(id_from("  Docs / Writer (v2) "), "docs-writer-v2");
         assert_eq!(id_from("!!!"), "agent");
+        // The same names are asked of the page's own `idFrom` in tests/web-lib.mjs.
+        for (name, id) in [
+            ("Müller", "muller"),
+            ("MU\u{308}LLER & Söhne", "muller-sohne"),
+            ("Café Éclair", "cafe-eclair"),
+            ("Große Straße", "grosse-strasse"),
+            ("Łódź, Þórður", "lodz-thordur"),
+            ("İstanbul Çağrı", "istanbul-cagri"),
+            ("Việt Nam", "viet-nam"),
+            ("Ö", "o"),
+            // No plain letter: left out, and the word stays whole.
+            ("Tabəla", "tabla"),
+            ("日本語 docs", "docs"),
+            ("日本語", "agent"),
+        ] {
+            assert_eq!(id_from(name), id, "{name}");
+        }
+        assert!(PLAIN_LETTERS
+            .iter()
+            .all(|(plain, all)| plain.is_ascii() && !all.is_ascii()));
         assert!(id_ok(&id_from(&"long name ".repeat(20))));
         for bad in ["", "A", "a b", "../x", "-a", "a.md"] {
             assert!(!id_ok(bad), "{bad}");

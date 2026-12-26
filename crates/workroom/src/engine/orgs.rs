@@ -623,7 +623,7 @@ impl Engine {
         let left = before.project_org(&dir);
         let from = before.project_workspaces().remove(&dir);
         let from = from.as_deref().map(|id| (left.as_str(), id));
-        view["budgets"] = json!(self.use_goes_along(from, None));
+        view["budgets"] = json!(self.use_goes_along(from, None, true));
         Ok(view)
     }
 }

@@ -85,7 +85,7 @@ def starts(base, others):
         h.prompt(small, "say the seventh")
         late.join()
         status, said = answers["over the budget"]
-        check(status == 409 and "budget seven" in said.get("error", "") and len(h.task(big)["turns"]) == 3 and len(h.task(small)["turns"]) == 3,
+        check(status == 409 and "the budget for the organization Default (7 turns in all)" in said.get("error", "") and len(h.task(big)["turns"]) == 3 and len(h.task(small)["turns"]) == 3,
               "a turn that started meanwhile and used up the budget keeps the other from starting", str(answers["over the budget"])[:400])
         h.wait(small, idle)
         h.ok("POST", "/api/budgets/seven/remove")

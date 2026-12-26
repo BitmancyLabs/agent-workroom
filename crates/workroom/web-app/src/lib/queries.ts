@@ -184,13 +184,13 @@ export const useAbilities = (eager: Eager = {}) =>
 type Unmeasured = { account: string; turns: number; why: string };
 export type BudgetStatus = {
   spent: number | null; percent: number | null; state: "ok" | "warn" | "stopped" | "allowed"; turns: number;
-  period_end_shown?: string | null; period_start_shown?: string | null; allowed_turns_left: number; unmeasured: Unmeasured[];
+  period_start?: number | null; period_end?: number | null; period_end_shown?: string | null; period_start_shown?: string | null; allowed_turns_left: number; unmeasured: Unmeasured[];
 };
 export type Budget = Partial<BudgetStatus> & {
   id: string; scope: string; measure: "usd" | "tokens" | "turns"; limit: number; period: "day" | "week" | "month" | "total";
   tz: string | null; warn_at: number; in_words: string; cannot_measure?: string; problem?: string; org?: string;
-  // Of a workspace's or a project's: what people call it, what tells it from another of that name (a folder), the
-  // project's number, and whether it is not there any more.
+  // What people call the account, workflow, workspace or project it counts, and what tells that from another of the name
+  // (an id, a folder). Of a workspace's or a project's also the project's number, and whether it is not there any more.
   name?: string; beside?: string; project?: number | null; gone?: boolean;
   items?: (BudgetStatus & { item: number })[];
 };
