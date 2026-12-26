@@ -129,6 +129,7 @@ mod instructions;
 mod intake;
 mod kept;
 mod kept_for_me;
+mod kept_lines;
 mod kept_places;
 mod key_sent;
 mod lapses;
@@ -1682,7 +1683,7 @@ impl Engine {
     }
 
     fn frame(&self, ctx: &TurnCtx, dir: &str, body: &str) {
-        let body = clip(&redact(body), 1 << 20);
+        let body = clip(&kept_lines::kept(dir, &redact(body)), 1 << 20);
         let _ = self.db(|c| {
             db::exec(
                 c,

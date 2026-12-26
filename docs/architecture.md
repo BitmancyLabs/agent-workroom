@@ -715,7 +715,10 @@ copy of your files. What it wrote comes back through one checked path, and you r
    in `WORKROOM_MERGE_COMMIT` and not the files in the folder. Then others go in meanwhile. There is still one run at a
    time, and one that did not end well stops nobody: the next run is for its tasks too.
    The same daily look forgets the raw lines to and from agents' programs (`frames`) older than 30 days; the
-   events a task's conversation is read from stay. The conversation an ACP agent sends again while it is loaded is
+   events a task's conversation is read from stay. A line from an agent's program is kept whole but for its long
+   texts (the file as it was before an edit, a file that was read, all that a command printed): a text of more than 8 KB
+   is kept by its first and last 2 KB, with how much is left out said between them, and the line stays the JSON it was
+   (`engine/kept_lines.rs`). What Workroom sent is kept whole. The conversation an ACP agent sends again while it is loaded is
    not stored a second time (`engine/repeats.rs`): the request, its answer and every line that is no piece of that
    conversation are. Earlier versions stored it; those lines are cleared once, in small batches, and the space goes
    back to the disk with `VACUUM` (`engine/space.rs`). Neither begins before the page has been open for a minute.

@@ -43,6 +43,7 @@ RULES = [
     (ENGINE + "tasks.rs", "flow:walk flow:archive flow:tidy flow:task_command flow:attachments"),
     (ENGINE + "starting.rs", "flow:starts flow:walk flow:cut_work"),
     (ENGINE + "space*", "flow:repeats"),
+    (ENGINE + "kept_lines.rs", "flow:repeats flow:live_stream unit:workroom"),
     (ENGINE + "said.rs", "page:accounts flow:local_models"),
     (ENGINE + "standing.rs", "flow:task_command"),
     (ENGINE + "warm.rs", "flow:warm_turns"),

@@ -90,9 +90,20 @@ def repeats(base, others):
         small = file.stat().st_size
         check(given and small < big / 5 and given[0]["after"] == small, "after it, the space goes back to the disk, and the record says how much", f"{given} {big} {small}")
         check(rows("PRAGMA integrity_check") == [("ok",)] and kept() == keep, "the database is whole, with every other line")
-        h2.prompt(t, "say on it goes")
+        # A long answer: the agent sends it in two halves, each a long text in its line.
+        long = " ".join(f"word{n}" for n in range(5000))
+        h2.prompt(t, f"say on it goes {long} to its end")
         v = h2.wait(t, lambda v: idle(v) and len(v["turns"]) == 3)
         check(v["turns"][-1]["state"] == "done" and "on it goes" in "\n".join(says(v)), "the conversation goes on", str(says(v))[-200:])
+        parts = [json.loads(b)["params"]["update"]["content"]["text"] for (b,) in
+                 rows("SELECT body FROM frames WHERE turn_id = ? AND dir = 'in' AND body LIKE '%agent_message_chunk%' ORDER BY id", v["turns"][-1]["id"])]
+        halves = [x for x in parts if "word" in x]
+        check(f"on it goes {long} to its end" in "\n".join(says(v)) and len(halves) == 2 and all(len(x) < 5000 and "bytes not shown" in x for x in halves)
+              and halves[0].startswith("on it goes word0 word1 ") and halves[1].rstrip().endswith("word4999 to its end"),
+              "a long answer is whole in the conversation, and the line kept of each half has its beginning and its end",
+              str([(len(x), x[:40], x[-40:]) for x in halves]))
+        sent = rows("SELECT body FROM frames WHERE turn_id = ? AND dir = 'out' AND body LIKE '%session/prompt%'", v["turns"][-1]["id"])
+        check(len(sent) == 1 and long in sent[0][0], "what Workroom sent is kept whole", str(len(sent)))
         h2.kill(signal.SIGTERM)
 
         h3 = Workroom(home, env).start(); others.append(h3)
