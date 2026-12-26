@@ -18,8 +18,12 @@ const places = {
   workspace: [async () => { await go("orgs", "[data-workspace=marketing] .workspace-edit"); await b.click("[data-workspace=marketing] .workspace-edit"); await b.wait("#workspace-workflow", 10000); }, "#workspace-workflow"],
   task: [async () => { await go("overview", "#task-new"); await b.click("#task-new"); await b.wait("#task-dialog:not([hidden]) #task-workflow-from", 10000); }, "#task-named-from"],
 };
-const past = (css) => b.evaluate(`(() => { const box = document.querySelector(${q(css)}).closest('[role=dialog], form, #view-agents, #view-workflows') ?? document.body;
+// The element is found first and the look at it takes no value, so that no text of ours is part of a function.
+const past = async (css) => {
+  await b.evaluate(`void (window.shown = document.querySelector(${q(css)}))`);
+  return b.evaluate(`(() => { const box = window.shown.closest('[role=dialog], form, #view-agents, #view-workflows') ?? document.body;
   return [box, ...box.querySelectorAll('*')].filter((e) => e.getClientRects().length && !e.closest('.sr-only, .react-flow') && e.getBoundingClientRect().right > innerWidth + 1).slice(0, 3).map((e) => e.tagName + '#' + e.id).join(); })()`);
+};
 
 try {
   await post("/api/orgs/default/workspaces", { name: "Marketing" });
