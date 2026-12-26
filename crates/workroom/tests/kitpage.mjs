@@ -75,7 +75,16 @@ export async function bootWorkroom(name, { files = {}, accept = true, askName = 
     if (r.status < 200 || r.status > 299) throw new Error(`${method} ${p}: ${r.status} ${JSON.stringify(data)}`);
     return data;
   };
-  const get = (p) => call("GET", p), post = (p, body) => call("POST", p, body);
+  // A task can look at rest a moment before its workflow has taken its turn's end up. A message or a move is answered 409
+  // "acting on it now" then, and a person waits and sends it again. So does this, for that answer only, as flowlib.py does.
+  const post = async (p, body, end = Date.now() + 20000) => {
+    try { return await call("POST", p, body); } catch (e) {
+      if (!/^\/api\/tasks\/\d+\/(prompt|move)$/.test(p) || !/: 409 .*acting on it now/.test(e.message) || Date.now() > end) throw e;
+    }
+    await sleep(200);
+    return post(p, body, end);
+  };
+  const get = (p) => call("GET", p);
   // Asks for a restart that waits for nothing. Workroom does not replace itself before the answer is written
   // (`api/restart.rs`), so a lost one is a fault.
   const restartNow = () => post("/api/restart", { now: true });
