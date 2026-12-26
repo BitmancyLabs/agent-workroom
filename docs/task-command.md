@@ -65,6 +65,7 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
   ([architecture.md](architecture.md#the-path-of-a-task)). So it does where the project's check runs at Finish and has not
   run on this work: `finish` starts it ([quick-check.md](quick-check.md#after-each-turn-with-the-check-at-finish)).
 - **`finish` refuses** a task that is not ready, such as one whose check failed or whose quick check found something. `--anyway` finishes it as it is.
+  Where its check had not passed on what went in, the answer says so, and so do the task's conversation and the record.
   A check that fails while the task stands in line is not looked past, by a second `finish` or by `--anyway`: the task
   leaves the line first, with the reason. `finish` ends with 1 where the check it needs could not be started.
   `--head COMMIT` finishes it only if its branch is still at the commit you looked at.

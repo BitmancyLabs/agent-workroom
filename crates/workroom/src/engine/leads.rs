@@ -207,12 +207,8 @@ fn state_words(t: &Value, ended: bool) -> String {
 fn check_words(check: &Value) -> String {
     let mut out = match check["state"].as_str() {
         Some("running") => return "its check is running".into(),
-        Some("passed") => "its check passed".to_string(),
-        Some("failed") => "its check failed".to_string(),
-        Some("error") => "its check could not run".to_string(),
-        Some("unsure") => "its check is not known to have passed".to_string(),
-        Some(check::NOT_NEEDED) => "its check was stopped before its end".to_string(),
-        _ => return String::new(),
+        Some(state) => format!("its check {}", check::ended(state)),
+        None => return String::new(),
     };
     if check["current"] != json!(true) {
         out.push_str(" on earlier work, not on what is there now");

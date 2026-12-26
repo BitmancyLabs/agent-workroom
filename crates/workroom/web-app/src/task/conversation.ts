@@ -719,6 +719,8 @@ const NOTES: { is: (d: any, where?: Where) => unknown; show: Show }[] = [
   // starts with.
   { is: (d) => d.moved?.by === "workflow" && ["found", "failed"].includes(d.moved.word), show: (c, e, d) => c.line(e, d.text ?? "") },
   { is: (d) => d.ended_early, show: (c, e, d) => c.line(e, d.text ?? "") },
+  // Work that went in although its check had not passed on it.
+  { is: (d) => d.went_in_check, show: (c, e, d) => c.line(e, d.text ?? "") },
   { is: (d) => d.builds_cleared > 0, show: (c, e, d) => c.line(e, d.text ?? "") },
   { is: (d) => d.after_no || d.combine || d.made === "wrote", show: showStartedOrCombined },
 ];

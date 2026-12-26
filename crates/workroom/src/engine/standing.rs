@@ -389,7 +389,8 @@ impl Engine {
                 "output": if c["state"] == "failed" || c["state"] == "unsure" { check::tail(c["output"].as_str().unwrap_or(""), CHECK_END) } else { String::new() },
             }),
         };
-        let after = if TaskState::of(&task) == Some(TaskState::Merged) {
+        let after_merge = TaskState::of(&task) == Some(TaskState::Merged);
+        let after = if after_merge {
             self.after_finish_said(id)?
         } else {
             Value::Null
@@ -422,6 +423,8 @@ impl Engine {
             "queued": self.queued(id)?.len(),
             "proposals": proposals,
             "branch": task["branch"], "head": task["head_sha"],
+            // Of a finished task: that its check had not passed on what went in.
+            "went_in_check": if after_merge { self.not_passed(id, task["head_sha"].as_str().unwrap_or("")) } else { Value::Null },
             "after_finish": if after.is_null() { Value::Null } else { json!({"state": after["after_finish"], "text": after["text"]}) },
         });
         if let (Some(out), Value::Object(short)) =
@@ -681,6 +684,58 @@ mod tests {
             e.task_status(id, 0).unwrap()["after_finish"]["state"],
             "failed"
         );
+    }
+
+    #[test]
+    fn a_finished_task_says_how_its_check_stood_on_what_went_in() {
+        let (_dir, e) = engine("standing-went-in");
+        let id = task(&e, "merged", "done");
+        e.db(|c| {
+            db::exec(
+                c,
+                "UPDATE tasks SET head_sha = 'new' WHERE id = ?1",
+                params![id],
+            )
+        })
+        .unwrap();
+        let said = || e.task_status(id, 0).unwrap()["went_in_check"]["words"].clone();
+        assert_eq!(said(), Value::Null, "a task that had no check");
+        for (state, why, head, words) in [
+            ("failed", "", "new", json!("failed")),
+            ("error", "no room", "new", json!("could not run")),
+            (
+                "error",
+                check::STOPPED,
+                "new",
+                json!("was stopped before its end"),
+            ),
+            ("unsure", "", "new", json!("is not known to have passed")),
+            ("running", "", "new", json!("is not known to have passed")),
+            ("running", "", "old", json!("has not run on this version")),
+            (
+                "failed",
+                "",
+                "old",
+                json!("has not run since an earlier version, where it failed"),
+            ),
+            (
+                "passed",
+                "",
+                "old",
+                json!("has not run since an earlier version, where it passed"),
+            ),
+            ("passed", "", "new", Value::Null),
+        ] {
+            e.db(|c| {
+                db::exec(
+                    c,
+                    "INSERT INTO checks (task_id, head, command, state, why, started_ts) VALUES (?1, ?2, 'x', ?3, ?4, 1)",
+                    params![id, head, state, why],
+                )
+            })
+            .unwrap();
+            assert_eq!(said(), words, "{state} {why} on {head}");
+        }
     }
 
     #[test]

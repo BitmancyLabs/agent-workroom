@@ -26,12 +26,14 @@ const folderName = (dir: unknown) => String(dir ?? "").split("/").filter(Boolean
 
 // How a check ended; any other end is one that could not run.
 const CHECK_ENDS: Record<string, string> = { passed: "passed", failed: "failed", unsure: "not known whether it passed", stopped: "stopped" };
+// The same of work that went in although its check had not passed on it, after "with its check".
+const WENT_IN_WITH: Record<string, string> = { failed: "failed", unsure: "not known to have passed", running: "not known to have passed", stopped: "stopped before its end" };
 
 // The page's own sentences, for actions whose words depend on their detail more than the server's list can say
 // (whether a check passed, how a request was answered). Every other action is said with the server's words.
 const ACTION_WORDS: Record<string, (d: any) => string> = {
   "person.name": (d) => `changed what Workroom calls ${otherName(d.person_id) ? "them" : "you"}`,
-  "task.merge": (d) => `finished into ${d.into ?? "the base"}`,
+  "task.merge": (d) => `finished into ${d.into ?? "the base"}${d.check ? `, with its check ${d.check.current ? WENT_IN_WITH[d.check.state] ?? "not able to run" : "not run on this version"}` : ""}`,
   "permission.ask": (d) => (d.tool === "AskUserQuestion" ? `asks: ${d.what ?? "a question"}` : d.tool === "ExitPlanMode" ? `wants to start work on its ${d.what ?? "plan"}` : `asks to use ${d.tool ?? "a tool"}${d.what ? `: ${d.what}` : ""}`),
   "permission.answer": (d) => (d.tool === "AskUserQuestion" ? (d.decision === "deny" ? "declined a question" : "answered a question") : d.tool === "ExitPlanMode" ? (d.decision === "deny" ? "kept the agent planning" : "let the agent start work on its plan") : `${d.decision === "deny" ? "denied" : d.decision === "allow_always" ? "always allowed" : "allowed"} ${allowedWords(d).length ? `commands that start with ${allowedWords(d).map((w) => `"${w}"`).join(" or ")}` : d.tool ?? ""}${d.scope === "project" ? " in this project" : ""}`),
   // Entries of earlier versions, which kept agents' decisions and ran a review of their own: a record that has them
