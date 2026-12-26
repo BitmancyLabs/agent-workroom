@@ -226,6 +226,7 @@ RULES = [
     (SRC + "workspaces.rs", "unit:workroom flow:orgs flow:workspace_rules flow:workspace_set"),
     (ENGINE + "holds.rs", "unit:workroom flow:workspace_rules flow:orgs"),
     (ENGINE + "workspaces.rs", "unit:workroom flow:orgs flow:workspace_set page:workspaces page:workspace-form"),
+    (ENGINE + "for_project*", "unit:workroom flow:workspace_own flow:lead_choices flow:intake"),
     (SRC + "workflows/*", "flow:workflow_edges flow:workflow_actions flow:step_options"),
     (SRC + "yaml.rs", "flow:workflows flow:workflow_examples"),
     (SRC + "cron.rs", "flow:intake"),

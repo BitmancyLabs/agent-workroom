@@ -644,6 +644,7 @@ impl Reader {
         let about = entry(entries, "about")
             .and_then(|e| self.line(&e.value, "about", MAX_ABOUT))
             .unwrap_or_default();
+        let (workspace, workspace_line) = self.workspace(entry(entries, "workspace"), stem);
         let start = self.start(entry(entries, "start"));
         let stop_new_when_waiting = entry(entries, "stop_new_when_waiting")
             .and_then(|e| self.whole(&e.value, "stop_new_when_waiting", 1, MAX_ITEMS_LIMIT))
@@ -654,6 +655,8 @@ impl Reader {
             id,
             name,
             about,
+            workspace,
+            workspace_line,
             start,
             stop_new_when_waiting,
             steps,
@@ -699,6 +702,27 @@ impl Reader {
             self.no(e.value.line, "a workflow's name is empty");
         }
         name
+    }
+
+    /// The workspace the file says it is for, and the line it says it on. Whether it is there is `check_in`.
+    fn workspace(&mut self, e: Option<&Entry>, stem: &str) -> (String, usize) {
+        let Some(e) = e else {
+            return Default::default();
+        };
+        let id = self.text(&e.value, "workspace").unwrap_or_default();
+        if stem == ORG_DEFAULT {
+            self.no(
+                e.line,
+                "default.yaml is what every project of the organization gets, so it is for no workspace: take this line \
+                 out, or give the workflow a name of its own",
+            );
+        } else if !id.is_empty() && !orgs::id_ok(&id) {
+            self.no(
+                e.value.line,
+                format!("workspace is the id of a workspace, its folder's name, not {id:?}"),
+            );
+        }
+        (id, e.line)
     }
 
     fn start(&mut self, e: Option<&Entry>) -> String {

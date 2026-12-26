@@ -167,7 +167,8 @@ def finish_combined_ways(base, others):
 
     # Paused while its agent combines, which ends that turn: the person has it combined later.
     p, folder = r.project("cut")
-    t = r.approved(p, "reads", "onclash page.txt both\noncombine waitfor go\nwritenow page.txt second")
+    # It waits before it writes the two together: a pause that comes after that finds them combined.
+    t = r.approved(p, "reads", "oncombine waitfor go\noncombine writenow page.txt both\nwritenow page.txt second")
     r.newer(p)
     h.finish(t)
     h.wait(t, lambda v: v["task"]["state"] == "working")
@@ -211,6 +212,6 @@ def finish_combined_ways(base, others):
     r.newer(p)
     h.finish(t)
     # The reason is written first and the item leaves the line after it, so that an end in between loses neither.
-    v = h.wait(t, lambda v: v["workflow"]["needs_person"] and v["task"]["finish_line"] is None)
+    v = h.wait(t, lambda v: rested(v) and v["workflow"]["needs_person"] and v["task"]["finish_line"] is None)
     check(way(t) == ONCE and v["task"]["state"] == "idle" and any("The workflow stopped in the step Finished and waits for you" in s and "Being read" in s for s in texts(v)) and (folder / "page.txt").read_text() == "first\n",
           "a limit of its workflow stops it where it is, with the reason, and nothing went in", json.dumps([way(t), v["workflow"], texts(v)])[:2500])

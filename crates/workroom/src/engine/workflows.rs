@@ -14,9 +14,11 @@
 use serde_json::{json, Value};
 
 use super::agents_page::SAVING_ORG_FILES;
+use super::for_project::{At, Gets, Put, SaidBy};
 use super::orgs::{root, usable};
 use super::task_facts::step_of;
 use super::*;
+use crate::agent_files;
 use crate::workflows::{self, Listed, Said, BUILTIN, CHECK_NOT_RUN};
 
 fn said_json(said: &[Said]) -> Value {
@@ -58,12 +60,15 @@ fn listed_json(l: &Listed) -> Value {
             v["ok"] = json!(true);
             v["name"] = json!(p.workflow.name);
             v["about"] = json!(p.workflow.about);
+            v["workspace"] = json!(p.workflow.workspace);
             v["start"] = json!(p.workflow.start);
             v["steps"] = json!(p.workflow.steps.len());
             v["warnings"] = said_json(&p.warnings);
         }
         Err(wrong) => {
             v["ok"] = json!(false);
+            // What its text says, also where the rest of it is wrong.
+            v["workspace"] = json!(agent_files::said_workspace(&l.text).unwrap_or_default());
             v["problem"] = json!(workflows::first(wrong));
             v["problems"] = said_json(wrong);
         }
@@ -170,14 +175,16 @@ impl Engine {
         self.agents().workflows.get(project.folder()).cloned()
     }
 
-    /// The workflow a new task of a project gets where the task names none: the project's own, else its
-    /// organization's `default.yaml`, else the built-in one.
+    /// The workflow a new task of a project gets where the task names none (`for_project.rs`), for what is shown. Where
+    /// its workspace cannot be used and names one, or cannot be read, new tasks are refused, and this is the organization's.
     fn default_workflow(&self, project: &Value, org: &str) -> String {
-        self.workflow_named_by(project).unwrap_or_else(|| {
-            crate::orgs::root()
-                .map_or(BUILTIN, |root| workflows::default_of(&root, org))
-                .to_string()
-        })
+        self.workflow_of_new_task(project, None)
+            .map(|gets| gets.id)
+            .unwrap_or_else(|_| {
+                crate::orgs::root()
+                    .map_or(BUILTIN, |root| workflows::default_of(&root, org))
+                    .to_string()
+            })
     }
 
     /// One workflow of an organization as its file is now. The built-in one needs no settings folder.
@@ -273,9 +280,9 @@ impl Engine {
         Ok(())
     }
 
-    /// Where a new task starts: on the workflow it names, else its project's default, as the file is now. A
-    /// workflow that is not there or cannot be used refuses the task; it is never made on another one. A quick
-    /// chat is on the built-in workflow.
+    /// Where a new task starts: on the workflow it names, else the one its project's new tasks get, as the file is now. A
+    /// workflow that is not there, cannot be used or is not for this project refuses the task; it is never made on another
+    /// one. A quick chat is on the built-in workflow.
     pub(super) fn place_new_task(
         &self,
         project: &Value,
@@ -284,17 +291,18 @@ impl Engine {
         chat: bool,
         step: Option<&str>,
     ) -> R<Placed> {
-        let id = match named {
-            _ if chat => BUILTIN.to_string(),
-            Some(id) => id.to_string(),
-            None => self.default_workflow(project, org),
-        };
-        let how = if named.is_some() {
-            "name another, or none"
-        } else if self.workflow_named_by(project).is_some() {
-            "this project names it: mend the file, or name another (workroom config project DIR set workflow ID)"
-        } else {
-            "it is this organization's default.yaml: mend the file, or name another workflow for the task"
+        let Gets { id, by } = self
+            .workflow_of_new_task(project, if chat { Some(BUILTIN) } else { named })
+            .map_err(|why| {
+                conflict(format!(
+                    "{why}. So which workflow this project's new tasks get is not known: mend its workspace.md, or name a workflow for the task"
+                ))
+            })?;
+        let how = match by {
+            SaidBy::Task => "name another, or none",
+            SaidBy::Project => "this project names it: mend the file, or name another (workroom config project DIR set workflow ID)",
+            SaidBy::Workspace => "this project's workspace names it: mend the file or the workspace's workspace.md, or name another workflow for the task",
+            SaidBy::Organization | SaidBy::BuiltIn => "it is this organization's default.yaml: mend the file, or name another workflow for the task",
         };
         let l = self
             .load_workflow(org, &id)
@@ -311,6 +319,10 @@ impl Engine {
                 format!("the workflow {id:?} cannot be used: {why}. {how}"),
             )
         })?;
+        if !chat {
+            self.may_be_used(&Put::workflow(w), project)
+                .map_err(|r| conflict(format!("{}: {how}", r.text)))?;
+        }
         // The step it is made in: the workflow's start, or one the maker names that an item may be moved into.
         let step = match step {
             None => w.start.clone(),
@@ -471,6 +483,30 @@ impl Engine {
             "categories": workflows::CATEGORIES,
             "workflows": listed,
         }))
+    }
+
+    /// The workflows a project may use: of its organization's, or with `to` of the one it would go to, where it is in no
+    /// workspace at first. One whose file is wrong is none.
+    pub fn workflows_for_project(&self, project_id: i64, to: Option<&str>) -> R<Value> {
+        let project = self.row("projects", project_id)?;
+        let org = to.map_or_else(|| self.org_of_project(&project), String::from);
+        let mut view = self.workflows_view(&org)?;
+        let root = root()?;
+        let may = |id: &str| {
+            let l = self.load_workflow(&org, id)?;
+            let put = Put::workflow(l.usable().ok()?);
+            match to {
+                None => self.may_be_used(&put, &project).ok(),
+                Some(_) => {
+                    let at = At::project(project["name"].as_str().unwrap_or(""), &org, None);
+                    for_project::may_be_used(Some(&root), &put, &at).ok()
+                }
+            }
+        };
+        if let Some(all) = view["workflows"].as_array_mut() {
+            all.retain(|v| may(v["id"].as_str().unwrap_or("")).is_some());
+        }
+        Ok(view)
     }
 
     /// One workflow: its text as it is, what it says, its arrows and its layout. One whose file is wrong is shown
@@ -716,6 +752,14 @@ impl Engine {
                 ),
             ));
         }
+        let named = for_project::workspaces_naming(&root, org, id, |w| &w.workflow);
+        if !named.is_empty() {
+            return Err(conflict(format!(
+                "the workflow {id:?} is what new tasks get in the workspace{} {}. Take it out of each one's workspace.md (its line workflow:), or name another there, first",
+                if named.len() == 1 { "" } else { "s" },
+                named.join(", ")
+            )));
+        }
         let layout = workflows::layout_file(&root, org, id);
         let detail = json!({
             "org": org, "id": id, "file": inside(&root, &file), "sha": ledger::hex::sha256_hex(&text), "text": text,
@@ -781,7 +825,8 @@ impl Engine {
         let org = before.project_org(&dir);
         if let Some(id) = new {
             usable(&org)?;
-            workflows::named_usable(&root()?, &org, id).map_err(|why| no(409, why))?;
+            let w = workflows::named_usable(&root()?, &org, id).map_err(|why| no(409, why))?;
+            self.may_be_used(&Put::workflow(&w), &project)?;
         }
         let was = before.project_workflow(&dir);
         if was.as_deref() == new {

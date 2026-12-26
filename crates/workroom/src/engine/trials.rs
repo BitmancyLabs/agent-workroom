@@ -127,6 +127,11 @@ impl Engine {
         if let Some(why) = self.project_held(project_id, 0) {
             return Some(why);
         }
+        // Done again it is a new task, so its agent must be for that project still (`for_project.rs`).
+        let row = self.row("projects", project_id).ok()?;
+        if let Err(r) = self.agent_for_project(&row, s["agent"].as_str().unwrap_or("")) {
+            return Some(r.text);
+        }
         let from = task["started_from"].as_str().unwrap_or("");
         if from.is_empty() || worktree::rev_parse(folder, from).is_err() {
             return Some("its project does not have the version it started from any more".into());

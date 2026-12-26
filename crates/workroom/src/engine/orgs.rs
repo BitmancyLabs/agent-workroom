@@ -187,10 +187,33 @@ impl Engine {
         }
     }
 
-    /// The named agents a task on a project can be started as: those of the project's organization.
+    /// The named agents a task on a project can be started as: those of the project's organization that may be used for it.
     pub fn named_agents_of_project(&self, project_id: i64) -> R<Value> {
-        let project = self.row("projects", project_id)?;
-        self.named_agents(&self.org_of_project(&project))
+        self.named_agents_for(&self.row("projects", project_id)?)
+    }
+
+    /// The same for a project's row. A file that cannot be read at all stays in it, with what is wrong, as in the list of
+    /// its organization, unless it says that it is for another workspace.
+    pub(super) fn named_agents_for(&self, project: &Value) -> R<Value> {
+        let org = self.org_of_project(project);
+        let mut view = self.named_agents(&org)?;
+        // Quick chats are in no project, and may have any.
+        if project["kind"] == chats::CHATS {
+            return Ok(view);
+        }
+        let all = self.agents();
+        let here = all.workspaces.get(project.folder());
+        if let Some(agents) = view["agents"].as_array_mut() {
+            agents.retain(|v| {
+                let its = v["workspace"].as_str().unwrap_or("");
+                let id = v["id"].as_str().unwrap_or("");
+                its.is_empty()
+                    || self.agent_for_project(project, id).is_ok()
+                    || (here.is_some_and(|w| w == its)
+                        && super::agents_page::named_agent(&org, id).is_err())
+            });
+        }
+        Ok(view)
     }
 
     /// The person's projects that are in an organization, by their ids.
@@ -228,8 +251,13 @@ impl Engine {
             let agents: Vec<Value> = l
                 .agents
                 .into_iter()
-                .map(
-                    |a| match a.agent.and_then(|x| x.check_here(&here).map(|()| x)) {
+                .map(|a| {
+                    let its = a.workspace();
+                    let usable = a.agent.and_then(|x| {
+                        x.check_here(&here)?;
+                        super::agents_page::cannot_be_for(&x, &l.id).map_or(Ok(x), Err)
+                    });
+                    match usable {
                         Ok(x) => {
                             let mut v = x.json();
                             v["ok"] = json!(true);
@@ -237,10 +265,10 @@ impl Engine {
                         }
                         Err(why) => {
                             problems.push(json!({"file": inside(&root, &a.file), "problem": why}));
-                            json!({"id": a.id, "ok": false, "problem": why})
+                            json!({"id": a.id, "ok": false, "problem": why, "workspace": its})
                         }
-                    },
-                )
+                    }
+                })
                 .collect();
             // `orgs/default` is not the built-in organization: that one's workspaces are not shown a second time.
             let builtin = l.id == DEFAULT && l.folder == root;
@@ -251,7 +279,11 @@ impl Engine {
             let projects = self.projects_in(&l.id)?;
             let word = |p: &Value| here.workspaces.get(p.folder()).map(String::as_str);
             for w in &workspaces {
-                if let Err(why) = &w.workspace {
+                let wrong = match &w.workspace {
+                    Err(why) => vec![why.clone()],
+                    Ok(it) => for_project::wrong_words(&root, &l.id, it),
+                };
+                for why in wrong {
                     problems.push(json!({"file": inside(&root, &w.file), "problem": why}));
                 }
             }
@@ -562,17 +594,37 @@ impl Engine {
         }))
     }
 
-    /// Whether a folder can be put in an organization as a project: it can be used, and has the workflow the settings
-    /// file names for that folder's new tasks, if any. [`Engine::set_project_org`] asks the same as it saves.
-    pub(super) fn may_be_in(&self, dir: &str, org: &str) -> R<()> {
+    /// Whether a folder can be put in an organization, and in one of its workspaces or none, as a project: the organization
+    /// can be used, and what the settings file names for that folder could be used there.
+    /// [`Engine::set_project_org`] and [`Engine::set_project_workspace`] ask the same as they save.
+    pub(super) fn may_be_in(&self, dir: &str, org: &str, workspace: Option<&str>) -> R<()> {
         usable(org).map_err(named_in_body)?;
         let settings = crate::settings::Settings::load().map_err(unusable)?;
-        crate::workflows::workflow_goes_with(&settings, dir, org).map_err(|why| no(409, why))
+        self.may_move(&settings, dir, (org, workspace))
+    }
+
+    /// Whether what the project in `dir` names for itself could be used in this organization and workspace, its coordinator's
+    /// agent with it (`for_project::may_move`).
+    pub(super) fn may_move(
+        &self,
+        settings: &crate::settings::Settings,
+        dir: &str,
+        to: (&str, Option<&str>),
+    ) -> R<()> {
+        let project = self.db(|c| project_folder::at(c, dir))?;
+        let lead = for_project::lead_of(project.as_ref());
+        for_project::may_move(orgs::root().as_deref(), settings, dir, to, &lead).map_err(conflict)
     }
 
     /// Put a project in an organization (`org = "ID"` in the project's table of the settings file), or back in
-    /// the built-in one. Tasks made before keep the organization they were made in.
-    pub fn set_project_org(self: &Arc<Self>, project_id: i64, org: &str) -> R<Value> {
+    /// the built-in one. Tasks made before keep the organization they were made in. With `workflow` the project names that
+    /// one for its new tasks from then on (empty: none), in the same save: refused, it has not moved and keeps its own.
+    pub fn set_project_org(
+        self: &Arc<Self>,
+        project_id: i64,
+        org: &str,
+        workflow: Option<&str>,
+    ) -> R<Value> {
         let project = self.project(project_id)?;
         if project.is_chats() {
             return Err(no(400, "quick chats are not a project of an organization"));
@@ -591,11 +643,23 @@ impl Engine {
         let before = crate::settings::Settings::load().map_err(unusable)?;
         if before.project_org(&dir) == org {
             drop((one, files));
+            if workflow.is_some() {
+                return Err(conflict(format!(
+                    "the project is in the organization {org:?} already, and nothing was changed. Set its workflow by itself"
+                )));
+            }
             return self.project_settings_view(project_id);
         }
-        // The workflow it names for its new tasks goes with it, or no task of it could be made there.
-        crate::workflows::workflow_goes_with(&before, &dir, org).map_err(|why| no(409, why))?;
+        let mut detail = json!({"project": dir, "org": org, "was": before.project_org(&dir)});
         let mut after = before.clone();
+        if let Some(id) = workflow {
+            let new = Some(id.trim()).filter(|id| !id.is_empty());
+            after.put_project_workflow(&dir, new);
+            detail["workflow"] = json!(new);
+            detail["workflow_was"] = json!(before.project_workflow(&dir));
+        }
+        // What it names for itself goes with it, or no task of it could be made there. It is in no workspace at first.
+        self.may_move(&after, &dir, (org, None))?;
         after.put_project_org(&dir, Some(org).filter(|o| *o != DEFAULT));
         // Written as the organization the project is in from now on, and with the one it left.
         self.save_settings(
@@ -605,7 +669,7 @@ impl Engine {
                 check_key: None,
                 action: "project.org",
                 subject: &format!("project/{project_id}"),
-                detail: json!({"project": dir, "org": org, "was": before.project_org(&dir)}),
+                detail,
             },
         )?;
         drop((one, files));

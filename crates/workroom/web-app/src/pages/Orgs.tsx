@@ -24,7 +24,7 @@ import { isChatProject } from "../lib/chats";
 import { setOrg, useEveryOrg, useOrg, type Org } from "../lib/org";
 import { queryClient } from "../lib/query";
 import { go, place, useRoute } from "../lib/route";
-import { againWorkflows, useWorkflowExamples, type Listed } from "../lib/workflows";
+import { againWorkflows, useWorkflowExamples, useWorkflowsFor } from "../lib/workflows";
 import { toast } from "../lib/toast";
 import { unusableWorkspaces, usableWorkspaces } from "../lib/here";
 import { workspaceOptions } from "../lib/workspaces";
@@ -188,9 +188,9 @@ function OrgDialog({ draft, onClose }: { draft: Draft | null; onClose: () => voi
 }
 
 // A project that names a workflow for its new tasks cannot take it along to another organization: the program refuses
-// a move to one that has no such workflow, as no task of it could be made there. The move asks which of that
-// organization's workflows its new tasks get, or none (that organization's default), and names it around the move: the
-// workflow is unset, the project moved, then the one picked named (the one it had is named again if the move is refused).
+// a move to one that has no such workflow, as no task of it could be made there. The move asks which of the workflows
+// it may use there its new tasks get, or none (that organization's default). Both are one change: refused, the project
+// has not moved and keeps its own.
 // A folder of another organization that the project's own settings show its agents stays shown: a setting is the person's
 // to change, so it is said.
 type Moved = { still_shown?: string[]; budgets?: string };
@@ -201,30 +201,22 @@ const stays = (r: Moved | null | undefined) => {
 };
 type Moving = { id: number; name: string; from: string; to: string; toName: string; workflow: string };
 function MoveDialog({ moving, onClose }: { moving: Moving | null; onClose: () => void }) {
-  const q = useQuery<{ default: string; workflows: Listed[] }>({ queryKey: ["workflows", moving?.to ?? ""], enabled: !!moving,
-    queryFn: () => api("GET", `/api/orgs/${encodeURIComponent(moving?.to ?? "")}/workflows`) });
-  const list = (q.data?.workflows ?? []).filter((w) => w.ok);
+  const q = useWorkflowsFor(moving && { id: moving.id, org: moving.from }, moving?.to);
+  const list = q.data?.workflows ?? [];
   const [pick, setPick] = useState("");
   const [busy, setBusy] = useState(false);
-  // The same workflow, when the organization it goes to has one by that id; else none.
+  // The same workflow, when it may use one by that id there; else none.
   useEffect(() => setPick(list.some((w) => w.id === moving?.workflow) ? moving?.workflow ?? "" : ""), [moving, q.data]); // eslint-disable-line react-hooks/exhaustive-deps
   const named = (id: string) => list.find((w) => w.id === id)?.name ?? id;
   const options = [
     { value: "", label: "None", description: q.data ? `${moving?.toName}'s default: ${named(q.data.default)}` : `${moving?.toName}'s default` },
     ...list.filter((w) => !w.default).map((w) => ({ value: w.id, label: w.name ?? w.id, description: w.about || `${w.steps ?? 0} steps` })),
   ];
-  const settings = (org: string, body: unknown) => api("POST", at(org, `/api/projects/${moving?.id}/settings`), body);
   const move = async () => {
-    if (!moving || busy) return;
+    if (!moving || busy || !q.data) return;
     setBusy(true);
     try {
-      await settings(moving.from, { key: "workflow", unset: true });
-      let moved: Moved;
-      try { moved = await settings(moving.from, { key: "org", value: moving.to }) as Moved; } catch (e) {
-        await settings(moving.from, { key: "workflow", value: moving.workflow }).catch(() => {});
-        throw e;
-      }
-      if (pick) await settings(moving.to, { key: "workflow", value: pick });
+      const moved = await api<Moved>("POST", at(moving.from, `/api/projects/${moving.id}/settings`), { key: "org", value: moving.to, workflow: pick });
       toast(`Its next tasks are made in ${moving.toName}, with ${pick ? named(pick) : `its default workflow`}.`);
       stays(moved);
       onClose();

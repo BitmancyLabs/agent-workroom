@@ -1512,6 +1512,13 @@ beside each. An earlier Workroom does not start with a settings file that holds 
 file is read by one change before a later one writes it, as this one was. A Workroom from before it was read still does not start
 once a project is in a workspace: take the `workspace` lines out of the settings file to go back that far.
 
+A named agent or a workflow may be for one workspace (`workspace` in its file), and a workspace may name what its projects' new
+tasks get (`agent` and `workflow` in `workspace.md`). Whether one may be used for a project is asked in one place,
+`engine/for_project.rs`, by everything that puts one to new use; a test refuses a new reader of these files that does not ask
+or say what else it reads them for. It is a matter of what is offered, and changes nothing of what an agent may do. These
+words are read by one version before a later one writes them, for the reason above: here an earlier Workroom shows a file that
+has one as wrong and does not use it.
+
 A person (`people.rs`, [record.md](record.md#which-person)) is a row of the table `people`: an id no other Workroom gives,
 and a name that may be empty. The first start makes one, for whoever runs the computer, with no name: the page asks for that. Which
 person a request is from is answered in one place, `person_of` in `api/mod.rs`: whose sign-in it came with, and without one,

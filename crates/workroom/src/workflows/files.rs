@@ -18,9 +18,26 @@ pub fn file_of(root: &Path, org: &str, id: &str) -> PathBuf {
     folder_of(root, org).join(format!("{id}.yaml"))
 }
 
-/// What a workflow needs of its organization: each agent it names is a named agent there that can be read, and
-/// each prompt is a file inside the organization's folder, wherever links lead. Gives what refuses the workflow,
-/// and what is only worth a word.
+/// Whether the workflow may name the agent `id`: it is there and can be read, and is everybody's or for the workspace the
+/// workflow is for. One that is everybody's may be used in any project, so it names no workspace's agent.
+fn agent_it_may_name(root: &Path, org: &str, w: &Workflow, id: &str) -> Result<(), String> {
+    let a = agent_files::load(&orgs::agents_of(root, org), id)?;
+    if a.workspace.is_empty() || a.workspace == w.workspace {
+        return Ok(());
+    }
+    let whose = match w.workspace.as_str() {
+        "" => "every workspace".to_string(),
+        its => format!("the workspace {its:?}"),
+    };
+    Err(format!(
+        "it is for the workspace {:?}, and this workflow is for {whose}",
+        a.workspace
+    ))
+}
+
+/// What a workflow needs of its organization: the workspace it is for can be used, each agent it names is a named agent
+/// there that can be read and that it may name, and each prompt is a file inside the organization's folder, wherever links
+/// lead. Gives what refuses the workflow, and what is only worth a word.
 pub fn check_in(root: &Path, org: &str, w: &Workflow) -> (Vec<Said>, Vec<Said>) {
     let (mut wrong, mut warn) = (Vec::new(), Vec::new());
     let folder = orgs::folder_of(root, org);
@@ -29,9 +46,18 @@ pub fn check_in(root: &Path, org: &str, w: &Workflow) -> (Vec<Said>, Vec<Said>) 
         step: s.id.clone(),
         text,
     };
+    if !w.workspace.is_empty() {
+        if let Some(why) = workspaces::cannot_be_for(Some(root), org, &w.workspace) {
+            wrong.push(Said {
+                line: w.workspace_line,
+                step: String::new(),
+                text: why,
+            });
+        }
+    }
     for s in &w.schedules {
         if !s.agent.is_empty() {
-            if let Err(why) = agent_files::load(&orgs::agents_of(root, org), &s.agent) {
+            if let Err(why) = agent_it_may_name(root, org, w, &s.agent) {
                 wrong.push(Said {
                     line: s.line,
                     step: String::new(),
@@ -42,7 +68,7 @@ pub fn check_in(root: &Path, org: &str, w: &Workflow) -> (Vec<Said>, Vec<Said>) 
     }
     for s in &w.steps {
         if !s.agent.is_empty() {
-            if let Err(why) = agent_files::load(&orgs::agents_of(root, org), &s.agent) {
+            if let Err(why) = agent_it_may_name(root, org, w, &s.agent) {
                 wrong.push(said(s, format!("agent {:?}: {why}", s.agent)));
             }
         }
@@ -248,36 +274,16 @@ pub fn load(root: &Path, org: &str, id: &str) -> Option<Listed> {
     file.is_file().then(|| read_file(root, org, file))
 }
 
-/// Whether a project of the organization `org` can name the workflow `id` for its new tasks: the organization has
-/// it, and it can be used. Says why not.
-pub fn named_usable(root: &Path, org: &str, id: &str) -> Result<(), String> {
+/// The workflow `id` of the organization `org`, which has it and can use it, or why not. Whether a project may use it is
+/// asked of `engine/for_project.rs`.
+pub fn named_usable(root: &Path, org: &str, id: &str) -> Result<Workflow, String> {
     match load(root, org, id) {
         None => Err(format!("the organization {org:?} has no workflow {id:?}")),
         Some(l) => l
             .usable()
-            .map(|_| ())
+            .cloned()
             .map_err(|why| format!("the workflow {id:?} cannot be used: {why}")),
     }
-}
-
-/// Whether the workflow the project in `dir` names for its new tasks, when it names one, is one the organization
-/// `org` has and can use: a project is not put in an organization where no task of it could be made.
-pub fn workflow_goes_with(
-    settings: &crate::settings::Settings,
-    dir: &str,
-    org: &str,
-) -> Result<(), String> {
-    let Some(id) = settings.project_workflow(dir) else {
-        return Ok(());
-    };
-    let Some(root) = orgs::root() else {
-        return Ok(());
-    };
-    named_usable(&root, org, &id).map_err(|why| {
-        format!(
-            "the project names the workflow {id:?} for its new tasks, and {why}. Name one of that organization's workflows first (workroom config project DIR set workflow ID), or none (unset workflow)"
-        )
-    })
 }
 
 /// The workflow a new task of an organization gets where its project names none: the organization's

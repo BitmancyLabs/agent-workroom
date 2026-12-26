@@ -38,6 +38,8 @@ struct Asked<'a> {
     goal: Option<&'a str>,
     /// A named agent, by its id.
     agent: Option<&'a str>,
+    /// It says in so many words that it wants none: its workspace's is not put in.
+    no_named_agent: bool,
     model: Option<&'a str>,
     effort: Option<&'a str>,
     mode: Option<&'a str>,
@@ -65,6 +67,17 @@ impl<'a> Asked<'a> {
             return Err(attempts::only_a_person());
         }
         let said = |key: &str| body[key].as_str().map(str::trim).filter(|s| !s.is_empty());
+        let no_named_agent = match &body["no_named_agent"] {
+            Value::Null => false,
+            Value::Bool(none) => *none,
+            _ => return Err(no(400, "no_named_agent is true or false")),
+        };
+        if no_named_agent && said("agent").is_some() {
+            return Err(no(
+                400,
+                "say which named agent (agent), or that you want none (no_named_agent), not both",
+            ));
+        }
         Ok(Asked {
             body,
             project_id: body["project_id"]
@@ -77,6 +90,7 @@ impl<'a> Asked<'a> {
             org: said("org"),
             goal: said("goal"),
             agent: said("agent"),
+            no_named_agent,
             model: said("model"),
             effort: said("effort"),
             mode: said("mode"),
@@ -231,10 +245,7 @@ impl Engine {
         // A named agent gives the task its agent program, its instructions, and the model, thinking level and mode
         // the form leaves unchosen. It is one of the task's organization: another organization's is not found.
         self.keep_note_changes();
-        let named = asked
-            .agent
-            .map(|id| agents_page::named_agent(&org.id, id))
-            .transpose()?;
+        let named = self.named_of_new_task(asked, &project, &org.id, chat)?;
         // What the project's new tasks run as, where the task chooses nothing and no named agent says (the project's
         // settings card, `project_controls`).
         let (project_kind, project_model, project_effort) =
@@ -267,7 +278,7 @@ impl Engine {
             made.is_none(),
             asked.also,
         )?;
-        // The workflow the task is on: the one it names, else its project's, as the file is now. The task keeps
+        // The workflow the task is on: the one it names, else what its project's new tasks get, as the file is now. The task keeps
         // that version; it starts in the workflow's first step.
         let placed = self.place_new_task(
             &project,
@@ -356,6 +367,45 @@ impl Engine {
                 })
                 .unwrap_or_default()),
         }
+    }
+
+    /// The named agent the task is made as: the one it names, which must be for this project; else, where it names no
+    /// account either and does not say that it wants none, the one its project's new tasks get (`for_project.rs`), which is
+    /// its workspace's. A quick chat is in no project: it may name any agent of its organization, and gets none unasked.
+    fn named_of_new_task(
+        &self,
+        asked: &Asked,
+        project: &Value,
+        org: &str,
+        chat: bool,
+    ) -> R<Option<NamedAgent>> {
+        if let Some(id) = asked.agent {
+            return if chat {
+                agents_page::named_agent(org, id).map(Some)
+            } else {
+                self.agent_for_project(project, id).map(Some)
+            };
+        }
+        if chat || asked.no_named_agent || asked.kind.is_some() {
+            return Ok(None);
+        }
+        let mend = "mend it, or the workspace's workspace.md, or name an agent for the task, or say that it gets none";
+        let gets = self.agent_of_new_tasks(project).map_err(|why| {
+            conflict(format!(
+                "{why}. So which named agent this project's new tasks get is not known: {mend}"
+            ))
+        })?;
+        if gets.id.is_empty() {
+            return Ok(None);
+        }
+        self.agent_for_project(project, &gets.id)
+            .map(Some)
+            .map_err(|r| {
+                conflict(format!(
+                    "this project's workspace gives its new tasks the named agent {:?}, and {}: {mend}",
+                    gets.id, r.text
+                ))
+            })
     }
 
     /// Who runs the task: the agent, and the word the task keeps for it.

@@ -7,6 +7,7 @@
 //! and put into the task as it is made ([`Engine::with_chosen`]): at once, or, for a proposal, at the person's Start.
 
 use super::agents_page::named_agent;
+use super::for_project::Put;
 use super::goals::goal_for_task;
 use super::*;
 use crate::agent_files::NamedAgent;
@@ -146,9 +147,21 @@ impl Engine {
                 out.push_str(&lines.concat());
             }
         };
-        let agents = list(self.named_agents(&org), "agents");
+        // Only what may be used for this project (`for_project.rs`).
+        let agents = list(self.named_agents_for(project), "agents");
+        let left_out = match self.agent_of_new_tasks(project) {
+            Ok(gets) if gets.id.is_empty() => "the project's own agent".to_string(),
+            Ok(gets) => format!(
+                "{}, which its workspace says; no_named_agent: the project's own agent",
+                gets.id
+            ),
+            Err(why) => format!(
+                "refused now: {}; no_named_agent: the project's own agent",
+                clip(&why, 300)
+            ),
+        };
         section(
-            "Named agents, for start_task's agent (left out: the project's own agent)",
+            &format!("Named agents, for start_task's agent (left out: {left_out})"),
             agents
                 .iter()
                 .map(|v| {
@@ -171,6 +184,10 @@ impl Engine {
                 .filter_map(|v| {
                     let id = word(v, "id");
                     let l = self.load_workflow(&org, &id)?;
+                    let here = |w| self.may_be_used(&Put::workflow(w), project).is_ok();
+                    if !l.usable().map_or(true, here) {
+                        return None;
+                    }
                     let mut about = word(v, "about");
                     if let (true, Ok(w)) = (about.trim().is_empty(), l.usable()) {
                         let steps: Vec<&str> = w.steps.iter().map(|s| s.name.as_str()).collect();
@@ -236,7 +253,7 @@ impl Engine {
         let text = |k: &str| Some(args[k].as_str()?.trim()).filter(|s| !s.is_empty());
         let mut chosen = json!({});
         if let Some(id) = text("agent") {
-            let a = named_agent(&org, id)?;
+            let a = self.agent_for_project(project, id)?;
             if let Some(why) = self
                 .agent_problem(dir, &a)
                 .or_else(|| self.agent_rests(dir, &a))
@@ -248,6 +265,12 @@ impl Engine {
             }
             chosen["agent"] = json!(id);
             chosen["agent_name"] = json!(a.name);
+        }
+        if args["no_named_agent"] == json!(true) {
+            if chosen["agent"].is_string() {
+                return Err(no(400, "agent and no_named_agent: say one of them"));
+            }
+            chosen["no_named_agent"] = json!(true);
         }
         if let Some(id) = text("workflow") {
             let l = Some(id)
@@ -264,6 +287,9 @@ impl Engine {
                     400,
                     format!("the workflow {id:?} cannot be used: {why}"),
                 ));
+            }
+            if let Ok(w) = l.usable() {
+                self.may_be_used(&Put::workflow(w), project)?;
             }
             chosen["workflow"] = json!(id);
             chosen["workflow_name"] = json!(l.usable().map(|w| w.name.clone()).unwrap_or_default());
@@ -316,6 +342,9 @@ impl Engine {
             if let Some(id) = chosen[key].as_str() {
                 body[key] = json!(id);
             }
+        }
+        if chosen["no_named_agent"] == json!(true) {
+            body["no_named_agent"] = json!(true);
         }
         for key in ["after", "changes"] {
             if chosen[key].is_array() {

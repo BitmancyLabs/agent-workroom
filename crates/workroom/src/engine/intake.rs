@@ -32,6 +32,7 @@
 
 use serde_json::{json, Value};
 
+use super::for_project::Put;
 use super::settings_page::SAVING_SETTINGS;
 use super::*;
 use crate::cron::{self, Cron};
@@ -128,6 +129,8 @@ struct Found {
     workflow: String,
     sha: String,
     s: Schedule,
+    /// The workflow as its file says it: which projects it may be used for.
+    flow: workflows::Workflow,
     /// The step its items are made in, by id and name, and what coming into it does (its `enter` list): `starts`
     /// (an agent, a command, a move, new items), `asks` (it waits for the person) or `nothing` (an item waits there
     /// until someone moves it).
@@ -184,6 +187,7 @@ impl Engine {
                         workflow: l.id.clone(),
                         sha: l.sha.clone(),
                         s: s.clone(),
+                        flow: w.clone(),
                         lands,
                     });
                 }
@@ -427,11 +431,14 @@ impl Engine {
                     _ => None,
                 };
                 let project = self.project_for(&f.org, &f.s.project);
-                let problem = zone
-                    .as_ref()
-                    .err()
-                    .cloned()
-                    .or_else(|| project.as_ref().err().cloned());
+                let problem = zone.as_ref().err().cloned().or_else(|| match &project {
+                    Err(why) => Some(why.clone()),
+                    // Its agent is everybody's or the workflow's workspace's own (`workflows::check_in`).
+                    Ok(p) => self
+                        .may_be_used(&Put::workflow(&f.flow), p)
+                        .err()
+                        .map(|r| r.text),
+                });
                 let mut v = f.s.json();
                 v["org"] = json!(f.org);
                 v["workflow"] = json!(f.workflow);
@@ -509,8 +516,11 @@ impl Engine {
                     hook.workflow
                 )
             })?;
-            l.usable()
+            let w = l
+                .usable()
                 .map_err(|why| format!("the workflow {:?} cannot be used: {why}", hook.workflow))?;
+            self.may_be_used(&Put::workflow(w), &project)
+                .map_err(|r| r.text)?;
         }
         Ok(project)
     }

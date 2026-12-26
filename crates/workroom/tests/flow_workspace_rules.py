@@ -118,7 +118,7 @@ def workspace_rules(base, others):
         lv = levels(weekly)
         check(commands(weekly) == "ask" and why in lv["workspace"]["problem"] and lv["workspace"]["name"] == "letter" and row(lv)["from"] == "workspace"
               and row(lv, "sessions.reach")["in_use"] == "off", f"a workspace that cannot be used ({how}) holds its projects as strictly as it could, and says why", str(lv.get("workspace")))
-    t = h.new_task(weekly, "bash echo no > no.txt", title="Not known", start=True)
+    t = h.new_task(weekly, "bash echo no > no.txt", title="Not known", no_named_agent=True, workflow="simple", start=True)
     v = h.wait(t, lambda v: asked(v) or idle(v))
     check(asked(v) and row_of(v) == ("", ""), "a task there asks too, and is told no notes of it"); answer_all(h, t)
 

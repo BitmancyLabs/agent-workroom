@@ -31,6 +31,7 @@
 //! conversation); `lead.wake`, `lead.skip` and `lead.capped` by Workroom; the tasks it makes as `task.create` by the
 //! coordinator's agent, with its turn as the principal, and those it ends as `task.done` the same way.
 
+use super::for_project::Put;
 use super::maker::{maker_of, Maker};
 use super::*;
 
@@ -125,8 +126,9 @@ pub(super) fn lead_tools(may_make: bool) -> Vec<Value> {
                 "properties": {
                     "title": {"type": "string", "description": "a short title, one line"},
                     "prompt": {"type": "string", "description": "what the task's agent should do"},
-                    "agent": {"type": "string", "description": "a named agent to run it as, by its id in project_status; leave it out for the project's own agent. A step of a workflow that names an agent runs as that one"},
-                    "workflow": {"type": "string", "description": "the workflow it goes through, by its id in project_status; leave it out for the project's own"},
+                    "agent": {"type": "string", "description": "a named agent to run it as, by its id in project_status; leave it out for what project_status says the project's tasks get. A step of a workflow that names an agent runs as that one"},
+                    "no_named_agent": {"type": "boolean", "description": "true: no named agent, but the project's own agent, also where the project's workspace gives its tasks a named one"},
+                    "workflow": {"type": "string", "description": "the workflow it goes through, by its id in project_status; leave it out for what project_status says the project's tasks get"},
                     "goal": {"type": "string", "description": "the goal it is in, by its id in project_status"},
                     "summaries": {"type": "array", "items": {"type": "integer"}, "maxItems": lead_choices::MAX_HANDED, "description": "numbers of tasks of the project whose summaries its agent is given, whole, as files with the prompt: hand a report on this way, do not retype it"},
                     "after": {"type": "array", "items": {"type": "integer"}, "maxItems": starts_after::MAX_AFTER, "description": "numbers of tasks of the project that must be finished first: it is made now, starts by itself once their work is in the project, and has that work in its copy. For work that builds on theirs or changes the same files"},
@@ -317,7 +319,21 @@ impl Engine {
             && self.row("tasks", old).is_ok_and(|t| {
                 !TaskState::is_closed(&t) && t["lead_of"].as_i64() == Some(project_id)
             });
-        let make = on && (fresh || !usable);
+        // Turned on again, the project may have moved since: its conversation goes on only as an agent that is for the project.
+        let begins = on && project["lead_on"] != json!(1);
+        let stale = begins
+            && usable
+            && self.row("tasks", old).is_ok_and(|t| {
+                let its = t["named_agent"].as_str().unwrap_or("");
+                super::agents_page::named_agent(&org, its)
+                    .is_ok_and(|a| self.may_be_used(&Put::agent(&a), &project).is_err())
+            });
+        let make = on && (fresh || !usable || stale);
+        // While it is on, the agent it has already goes on, wherever its file says it is for by now; one that begins must be
+        // for this project.
+        if !agent.is_empty() && (make || begins || project["lead_agent"] != agent.as_str()) {
+            self.agent_for_project(&project, &agent)?;
+        }
         if make {
             // A new conversation needs the person's consent, as any agent's start does: asked before anything changes.
             self.require_consent()?;

@@ -27,7 +27,12 @@
 //! with any other key is shown with what is wrong and not used, and the projects that name it are then held as strictly as a
 //! limit goes ([`holding`]).
 //!
-//! The page and the API write them too, and set no limit that the organization does not leave to its workspaces
+//! And it may say which named agent and which workflow new tasks of its projects get (`agent: ID`, `workflow: ID`), where the
+//! task and its project say nothing (`engine/for_project.rs`). Each must be there and be the organization's or this
+//! workspace's own. Where one is not, the workspace stays usable, since its limits must go on holding: the lists say what is
+//! wrong, and a task that would get it is refused. No request writes these two words yet; a change of the rest keeps them.
+//!
+//! The page and the API write the rest too, and set no limit that the organization does not leave to its workspaces
 //! ([`may_not_limit`]). A Workroom from before they were read takes such a file for a wrong one and holds its projects to
 //! nothing. It is no wall either: what keeps things apart is the organization.
 
@@ -39,10 +44,12 @@ use crate::agent_files;
 use crate::orgs::{self, id_ok, MAX_ABOUT, MAX_NAME, MAX_NOTES, SCHEMA_VERSION};
 
 /// The keys a `workspace.md` header may have.
-const KEYS: [&str; 9] = [
+const KEYS: [&str; 11] = [
     "schema_version",
     "name",
     "about",
+    "agent",
+    "workflow",
     "rules.edits",
     "rules.commands",
     "rules.read_commands",
@@ -72,6 +79,10 @@ pub struct Workspace {
     pub id: String,
     pub name: String,
     pub about: String,
+    /// The named agent and the workflow that new tasks of its projects get, by their ids, as the file has them: whether
+    /// they are there is not looked at here. Empty: it says none.
+    pub agent: String,
+    pub workflow: String,
     /// The file's body: what the author agents of its projects' tasks are told, after the organization's.
     pub notes: String,
     /// Its limits, each `(key, word)` of [`LIMIT_KEYS`], in that order.
@@ -109,6 +120,8 @@ impl Workspace {
             id: id.to_string(),
             name: of("name").unwrap_or_default(),
             about: of("about").unwrap_or_default(),
+            agent: of("agent").unwrap_or_default(),
+            workflow: of("workflow").unwrap_or_default(),
             limits: LIMIT_KEYS.iter().filter_map(limit).collect(),
             notes,
         };
@@ -148,7 +161,14 @@ impl Workspace {
     pub fn json(&self) -> Value {
         let limits = self.limits.iter().map(|(k, w)| (k.clone(), json!(w)));
         let limits: serde_json::Map<String, Value> = limits.collect();
-        json!({"id": self.id, "name": self.name, "about": self.about, "notes": self.notes, "limits": limits})
+        let mut v = json!({"id": self.id, "name": self.name, "about": self.about, "notes": self.notes, "limits": limits});
+        // Only where it says one: most name none.
+        for (key, id) in [("agent", &self.agent), ("workflow", &self.workflow)] {
+            if !id.is_empty() {
+                v[key] = json!(id);
+            }
+        }
+        v
     }
 
     /// The file's text. What a change does not name stays as it was.
@@ -157,6 +177,11 @@ impl Workspace {
             "" => String::new(),
             about => format!("about: {about}\n"),
         };
+        let gets: String = [("agent", &self.agent), ("workflow", &self.workflow)]
+            .iter()
+            .filter(|(_, id)| !id.is_empty())
+            .map(|(key, id)| format!("{key}: {id}\n"))
+            .collect();
         let limits: String = self
             .limits
             .iter()
@@ -167,7 +192,7 @@ impl Workspace {
             notes => format!("\n{notes}\n"),
         };
         format!(
-            "---\nschema_version: {SCHEMA_VERSION}\nname: {}\n{about}{limits}---\n{notes}",
+            "---\nschema_version: {SCHEMA_VERSION}\nname: {}\n{about}{gets}{limits}---\n{notes}",
             self.name
         )
     }
@@ -315,6 +340,48 @@ pub fn holding(root: Option<&Path>, org: &str, id: &str) -> Result<Workspace, St
     }
 }
 
+/// Why nothing can be for the workspace `id` of `org` (`workspace: ID` in a named agent's or a workflow's file): it is not
+/// there, or its own file cannot be used. What says so is offered nowhere.
+pub fn cannot_be_for(root: Option<&Path>, org: &str, id: &str) -> Option<String> {
+    let why = holding(root, org, id).err()?;
+    Some(format!(
+        "it is for the workspace {id:?}, which cannot be used: {why}"
+    ))
+}
+
+/// What a workspace says new tasks of its projects get: `word` is one of its two words, the named agent or the workflow.
+/// Empty where it says none, also where the rest of its file is wrong, and where there is no such workspace. An error where
+/// it cannot be used and names one, or cannot be read, so that nobody knows: nothing else is put in its place.
+pub fn gets(
+    root: Option<&Path>,
+    org: &str,
+    id: &str,
+    word: fn(Workspace) -> String,
+) -> Result<String, String> {
+    let why = match holding(root, org, id) {
+        Ok(w) => return Ok(word(w)),
+        Err(why) => why,
+    };
+    let Some(folder) = root.filter(|_| id_ok(id)).map(|r| folder_of(r, org)) else {
+        return Ok(String::new());
+    };
+    let dir = folder.join(id);
+    let file = dir.join(FILE);
+    let gone = behind_a_link(&folder, &dir, &file).is_none()
+        && matches!(file.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
+    let refused = format!("the workspace {id:?} cannot be used: {why}");
+    let listed = Listed {
+        id: id.to_string(),
+        file,
+        workspace: Err(why),
+    };
+    match listed.into_said().map(word) {
+        Some(said) if said.is_empty() => Ok(said),
+        None if gone => Ok(String::new()),
+        _ => Err(refused),
+    }
+}
+
 /// What is wrong with the word a project names its workspace by, where it names none that can be used.
 pub fn missing(all: &[Listed], word: &str) -> Option<String> {
     match all.iter().find(|l| l.id == word).map(|l| &l.workspace) {
@@ -341,6 +408,27 @@ impl Listed {
             }
             Err(why) => json!({"id": self.id, "ok": false, "problem": why, "projects": projects}),
         }
+    }
+
+    /// Its name and what it says its new tasks get, from the text alone where its file is wrong. None where the file cannot
+    /// be read; what is behind a link is not.
+    pub fn into_said(self) -> Option<Workspace> {
+        if let Ok(w) = self.workspace {
+            return Some(w);
+        }
+        let dir = self.file.parent()?;
+        if behind_a_link(dir.parent()?, dir, &self.file).is_some() {
+            return None;
+        }
+        let text = std::fs::read_to_string(&self.file).ok()?;
+        let said = |key: &str| agent_files::said_word(&text, key);
+        Some(Workspace {
+            name: said("name").unwrap_or_else(|| self.id.clone()),
+            agent: said("agent").unwrap_or_default(),
+            workflow: said("workflow").unwrap_or_default(),
+            id: self.id,
+            ..Default::default()
+        })
     }
 }
 
@@ -473,6 +561,65 @@ mod tests {
             assert!(load(&root, org, id).unwrap_err().contains("is a link"));
             let said = missing(&list(&root, org), id).unwrap();
             assert!(said.contains("is a link"), "{said}");
+        }
+    }
+
+    #[test]
+    fn what_its_new_tasks_get_is_read_and_never_stops_its_limits() {
+        let root = testdir::TestDir::new("wr", "workspace-gets");
+        let put = |id: &str, text: &str| {
+            let dir = folder_of(&root, "tea").join(id);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(FILE), text).unwrap();
+        };
+        let gets = |id: &str| {
+            let of = |word| gets(Some(&root), "tea", id, word);
+            (of(|w| w.agent), of(|w| w.workflow))
+        };
+        let none = || (Ok(String::new()), Ok(String::new()));
+        let both = "agent: editor\nworkflow: letter\nrules.edits: ask\n";
+        put("lab", &file(both, "Notes.\n"));
+        let w = holding(Some(&root), "tea", "lab").unwrap();
+        assert_eq!(w.render(), file(both, "\nNotes.\n"));
+        assert_eq!(w.check(), Ok(()));
+        assert_eq!(gets("lab"), (Ok("editor".into()), Ok("letter".into())));
+        // A word that names nothing there can be: the workspace goes on holding.
+        put("lab", &file("agent: Big Editor\nrules.edits: ask\n", ""));
+        let w = holding(Some(&root), "tea", "lab").unwrap();
+        assert_eq!((w.agent.as_str(), w.limits.len()), ("Big Editor", 1));
+        // One that cannot be used says so for what its text names, and else names nothing.
+        put("real", &file("agent: editor\n", ""));
+        let tea = folder_of(&root, "tea");
+        std::os::unix::fs::symlink(tea.join("real"), tea.join("linked")).unwrap();
+        let said = |id: &str| {
+            let of = list(&root, "tea").into_iter().find(|l| l.id == id).unwrap();
+            of.into_said().map(|w| (w.name, w.agent, w.workflow))
+        };
+        let text = file("rules.odd: ask\n workflow : letter # ours\n", "");
+        put("lab", &text);
+        let (agent, workflow) = gets("lab");
+        assert_eq!(agent, Ok(String::new()));
+        assert!(workflow.unwrap_err().contains("rules.odd"));
+        let lab = |workflow: &str| Some(("Lab".into(), String::new(), workflow.into()));
+        assert_eq!(said("lab"), lab("letter"));
+        put("lab", &file("rules.odd: ask\n", "agent: in the notes\n"));
+        assert_eq!(gets("lab"), none());
+        assert_eq!(said("lab"), lab(""));
+        assert_eq!(gets("gone"), none());
+        // What cannot be read could name anything: what is behind a link is not read, and nothing is for it.
+        std::fs::create_dir_all(tea.join("shut").join(FILE)).unwrap();
+        for (id, word) in [("linked", "is a link"), ("shut", "cannot be read")] {
+            let (agent, workflow) = gets(id);
+            assert!(agent.unwrap_err().contains(word), "{id}");
+            assert!(workflow.unwrap_err().contains(word), "{id}");
+            assert_eq!(said(id), None);
+        }
+        let why = |org: &str, id: &str| cannot_be_for(Some(&root), org, id);
+        assert_eq!(why("tea", "real"), None);
+        assert!(why("tea", "linked").unwrap().contains("is a link"));
+        assert!(why("tea", "lab").unwrap().contains("rules.odd"));
+        for (org, id) in [("tea", "gone"), (orgs::DEFAULT, "real")] {
+            assert!(why(org, id).unwrap().contains("no workspace"), "{org}/{id}");
         }
     }
 

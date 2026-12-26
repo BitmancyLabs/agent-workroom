@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { api } from "./api";
+import { api, at } from "./api";
 import { queryClient } from "./query";
 import { place } from "./route";
 import { useLiveReread } from "./soon";
@@ -26,6 +26,22 @@ export type Checked = { ok: boolean; problem?: string; problems?: Said[]; warnin
 export const useWorkflows = (org: string) =>
   useQuery<WorkflowList>({ queryKey: ["workflows", org], queryFn: () => api("GET", `/api/orgs/${encodeURIComponent(org)}/workflows`) });
 
+/** The workflows a project may use, as the program says: of its organization's, or with `to` of the one it would go to.
+ *  Read afresh each time: a file may have been changed in a text editor. */
+const mayUse = (p: { id: number; org?: string }, to = ""): Promise<WorkflowList> =>
+  api("GET", at(p.org || "default", `/api/projects/${p.id}/workflows${to ? `?to=${encodeURIComponent(to)}` : ""}`));
+export const useWorkflowsFor = (p: { id: number; org?: string } | null | undefined, to = "") =>
+  useQuery<WorkflowList>({ queryKey: ["workflows", "project", p?.id ?? 0, p?.org ?? "", to], enabled: !!p, staleTime: 0, queryFn: () => mayUse(p!, to) });
+/** Which of these projects of an organization may use a workflow, by their ids. */
+export const useProjectsFor = (org: string, id: string | undefined, projects: { id: number }[]) =>
+  useQuery<number[]>({
+    queryKey: ["workflows", "may-use", org, id ?? "", projects.map((p) => p.id).join(",")], enabled: !!id, staleTime: 0,
+    queryFn: async () => {
+      const lists = await Promise.all(projects.map((p) => mayUse({ id: p.id, org })));
+      return projects.filter((_, i) => lists[i].workflows.some((w) => w.id === id)).map((p) => p.id);
+    },
+  });
+
 export const useWorkflow = (org: string, id: string) =>
   useQuery<WorkflowView>({ queryKey: ["workflow", org, id], queryFn: () => api("GET", `/api/orgs/${encodeURIComponent(org)}/workflows/${encodeURIComponent(id)}`) });
 
@@ -43,13 +59,21 @@ export const useWorkflowExamples = () =>
   useQuery<{ examples: Example[]; orgs: OrgExample[] }>({ queryKey: ["workflow-examples"], queryFn: () => api("GET", "/api/workflow-examples"), staleTime: Infinity });
 
 // What a project's new tasks get: the workflow it names (none: its organization's default), and the one that is.
-export type ProjectWorkflow = { id: number; name: string; workflow: string | null; now: string };
+export type ProjectWorkflow = { id: number; name: string; workflow: string | null; now: string; gets: Gets };
+// The workflow new tasks get as the program works it out (`new_tasks` of a project's settings), who says so, and why a new
+// task would be refused with it.
+type Gets = { id: string; name: string; from: string; problem: string | null };
+const FROM: Record<string, string> = { project: "the project's own", workspace: "from its workspace", organization: "the organization's default", "built in": "built in" };
+export const getsWords = (g: Gets) => (g.problem ? `new tasks are refused: ${g.problem}` : `now: ${g.name || g.id} (${FROM[g.from] ?? g.from})`);
+export const useNewTasksWorkflow = (p: { id: number; org?: string } | undefined) =>
+  useQuery<Gets>({ queryKey: ["project-workflows", "gets", p?.id ?? 0, p?.org ?? ""], enabled: !!p, staleTime: 0,
+    queryFn: () => api("GET", at(p!.org || "default", `/api/projects/${p!.id}/settings`)).then((s) => s.new_tasks.workflow) });
 export const useProjectWorkflows = (org: string, projects: { id: number; name: string }[]) =>
   useQuery<ProjectWorkflow[]>({
     queryKey: ["project-workflows", org, projects.map((p) => p.id).join(",")],
     queryFn: () => Promise.all(projects.map(async (p) => {
       const s = await api("GET", `/api/projects/${p.id}/settings`);
-      return { id: p.id, name: p.name, workflow: s.workflow ?? null, now: s.workflow_now ?? "" };
+      return { id: p.id, name: p.name, workflow: s.workflow ?? null, now: s.workflow_now ?? "", gets: s.new_tasks.workflow };
     })),
   });
 

@@ -233,6 +233,7 @@ impl Engine {
             clip(given, 120)
         };
         let about = self.project_for_room(body, &org)?;
+        self.agents_for_room(about, &ids)?;
         let project = self.chats_project()?;
         let room = self.db(|c| {
             db::insert(

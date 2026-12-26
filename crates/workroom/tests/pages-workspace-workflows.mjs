@@ -1,0 +1,84 @@
+// seconds: 15
+// fits: crates/workroom/web-app/src/pages/Orgs.tsx crates/workroom/web-app/src/pages/Triggers.tsx crates/workroom/web-app/src/pages/Workflows.tsx crates/workroom/web-app/src/lib/workflows.ts crates/workroom/src/engine/for_project.rs
+// A press has a workflow that is for its Sales workspace. A person who moves a project into the press, makes a webhook or
+// uses a workflow for a project is offered it only for a project of Sales, and reads what new tasks really get, and from where.
+//   node pages-workspace-workflows.mjs WORKROOM [PICTURE-FOLDER]
+import fs from "node:fs";
+import { git, startWorkroom } from "./kitpage.mjs";
+
+const w = await startWorkroom("pages-workspace-workflows");
+const { b, ok, get, post, choose, pick, press, noDialog, fits } = w;
+const text = (id, name, its = "") => `schema: 1\nid: ${id}\nname: ${name}\n${its ? `workspace: ${its}\n` : ""}start: todo\nsteps:\n  - id: todo\n    name: To do\n    category: backlog\n  - id: done\n    name: Done\n    category: done\n`;
+const folder = `${w.base}/orgs/press`;
+const put = (file, words) => { fs.mkdirSync(`${folder}/${file}`.replace(/\/[^/]*$/, ""), { recursive: true }); fs.writeFileSync(`${folder}/${file}`, words); };
+const settings = (id) => get(`/api/projects/${id}/settings`);
+// The words of a menu, opened as a person does; `choose` then picks from it, which closes it.
+const menu = async (css) => { await b.click(css); await b.wait("[data-slot=popover-content]", 5000); await b.settle(); return b.text("[data-slot=popover-content]"); };
+
+try {
+  const repo = w.project.id, name = w.project.name;
+  const dir = `${w.base}/shop`; fs.mkdirSync(dir); git(dir, "init", "-q", "-b", "main"); fs.writeFileSync(`${dir}/README.md`, "# x\n"); git(dir, "add", "-A"); git(dir, "commit", "-q", "-m", "first");
+  await post("/api/orgs", { name: "Press" });
+  put("workspaces/sales/workspace.md", "---\nschema_version: 1\nname: Sales\nworkflow: letter\n---\n");
+  put("workflows/letter.yaml", text("letter", "Sales letter", "sales"));
+  put("workflows/open.yaml", text("open", "Open letter"));
+  const shop = (await post("/api/projects", { path: dir, org: "press", workspace: "sales" })).id;
+  // The project names a workflow of its own organization, whose id the press has too, for Sales.
+  await post("/api/orgs/default/workflows", { text: text("letter", "House letter") });
+  await post(`/api/projects/${repo}/settings`, { key: "workflow", value: "letter" });
+
+  // Moved to the press.
+  await w.open("orgs"); await b.reload(); await b.wait(`[data-project="${repo}"] .project-org button`, 20000);
+  await pick(`[data-project="${repo}"] .project-org`, "Press");
+  await b.wait("#org-move button[aria-label^='Workflow for its new tasks']", 10000);
+  const first = await b.evaluate("document.querySelector(\"#org-move button[aria-label^='Workflow for its new tasks']\").innerText");
+  const offered = await menu("#org-move button[aria-label^='Workflow for its new tasks']");
+  ok(/None/.test(first) && /Open letter/.test(offered) && !/Sales letter/.test(offered), "a move offers what a project in no workspace may use, and picks none of another by itself", `${first} / ${offered}`);
+  await choose("Open letter");
+  // Its file is given to Sales while the form is open: what was picked can not be set any more.
+  put("workflows/open.yaml", text("open", "Open letter", "sales"));
+  await b.click("#org-move-go");
+  await b.until("/Open letter.*only in projects of the workspace/s.test(document.querySelector('#toast-text')?.textContent ?? '')", "the refusal", 10000);
+  const kept = await settings(repo);
+  ok(kept.org === "default" && kept.workflow === "letter", "where that workflow can not be set the project has not moved and has kept its own", JSON.stringify([kept.org, kept.workflow]));
+  await b.until("/None/.test(document.querySelector(\"#org-move button[aria-label^='Workflow for its new tasks']\")?.innerText ?? '')", "the form to read what may be used again", 10000);
+  put("workflows/open.yaml", text("open", "Open letter"));
+  await b.click("#org-move-go"); await b.gone("#org-move", 10000);
+  const moved = await settings(repo);
+  ok(moved.org === "press" && moved.workflow === null, "with none picked it moves, and names none", JSON.stringify([moved.org, moved.workflow]));
+
+  // A webhook, in the press.
+  await b.evaluate("localStorage.setItem('workroom.org', 'press')"); await b.reload(); await w.open("triggers");
+  await b.click("#hook-add"); await b.wait("#hook-form", 10000);
+  const PROJECT = "#hook-form button[aria-label^='Project:']", FLOW = "#hook-form button[aria-label^='Workflow:']";
+  const forProject = async (which, usual) => {
+    await b.click(PROJECT); await choose(which);
+    await b.until(`!document.querySelector("${FLOW}")?.disabled`, "the workflow menu");
+    const all = await menu(FLOW);
+    ok(usual.test(all), `the webhook's form names what new tasks of ${which} get`, all);
+    return all;
+  };
+  ok(/Sales letter[^]*Open letter|Open letter[^]*Sales letter/.test(await forProject("shop", /now: Sales letter \(from its workspace\)/)), "a project of Sales is offered its workflow and everybody's");
+  await choose("Sales letter");
+  const other = await forProject(name, /now: \S.* \(built in\)/);
+  ok(/Open letter/.test(other) && !/Sales letter|cannot be used/.test(other) && /usual workflow/.test(await b.evaluate(`document.querySelector("${FLOW}").innerText`)),
+    "another project is not, and what was picked for the first is let go", other);
+  await choose("The project’s usual workflow"); await w.shot("webhook-form.png");
+  await press("Cancel"); await noDialog();
+
+  // A workflow used for a project.
+  await w.open("workflows");
+  const useFor = async (id) => {
+    await b.wait(`#wf-list [data-workflow=${id}]`, 10000); await b.tap(`#wf-list [data-workflow=${id}] [aria-label^='More for']`);
+    await press("Use for a project…", "[role=menuitem]"); await b.wait("#wf-use button[aria-label^='Project:']", 10000);
+    return menu("#wf-use button[aria-label^='Project:']");
+  };
+  const everyone = await useFor("open");
+  ok(new RegExp(`${name}\\s+now: \\S.* \\(built in\\)`).test(everyone) && /shop\s+now: Sales letter \(from its workspace\)/.test(everyone), "everybody's workflow is offered to both projects, each with what it gets now and from where", everyone);
+  await choose("shop"); await b.click("#wf-use-go"); await b.gone("#wf-use", 10000);
+  const its = await useFor("letter");
+  ok(/shop\s+now: Open letter \(the project's own\)/.test(its) && !its.includes(name), "the one for Sales is offered to its project only, which says that it has its own now", its);
+  await choose("shop"); await b.viewport(390, 844); await b.settle();
+  ok(await fits(), "it fits a phone"); await w.shot("use-for-phone.png");
+} catch (e) { ok(false, "the checks ran to their end", e.stack ?? String(e)); }
+await w.done();

@@ -58,7 +58,7 @@ impl Engine {
     /// that is drawn here, so that neither an attempt's place nor its task's number says where the form had it.
     pub fn create_try(&self, project_id: i64, body: &Value) -> R<Value> {
         const SHARED: [&str; 5] = ["title", "prompt", "mode", "goal", "attachments"];
-        const OWN: [&str; 4] = ["agent", "kind", "model", "effort"];
+        const OWN: [&str; 5] = ["agent", "no_named_agent", "kind", "model", "effort"];
         if body.get("also").is_some() {
             return Err(no(
                 409,

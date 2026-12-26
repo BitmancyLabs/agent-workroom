@@ -113,6 +113,7 @@ mod finish_line;
 mod finish_online;
 mod finish_parts;
 mod finish_pull;
+pub(crate) mod for_project;
 mod from_message;
 mod gate;
 mod git_view;
