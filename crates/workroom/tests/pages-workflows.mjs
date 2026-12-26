@@ -450,6 +450,8 @@ try {
   await sleep(400);
   const cut = await b.evaluate(`(() => { const g = document.querySelector("#wf-graph").getBoundingClientRect(); return [...document.querySelectorAll("#wf-graph .wf-word")].filter((e) => e.getBoundingClientRect().left < g.left).map((e) => e.textContent); })()`);
   ok(cut.length === 0, "in a narrow page no arrow's word is cut off at the left of the first view", cut.join(", "));
+  const told = await b.evaluate("[...document.querySelectorAll('#wf-graph .react-flow__edge')].map((e) => e.getAttribute('aria-label')).filter((t) => t.includes('your message'))");
+  ok(told.length === 1 && told[0] === "Waiting for my decision, your message: to Researching", "the arrow a person's message takes an item along is called that", told.join(" | "));
   await b.viewport();
 
   // Its agents run as the login chosen: an account offered for tasks, written into the agents' files. One that is not

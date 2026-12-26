@@ -1650,9 +1650,9 @@ it was before. What is promised of them:
   approved it.
 - **What runs by itself ends by itself.** A step takes a task at most `max_visits` times by the workflow's own
   move since the person last decided how the task goes on, then its `on_cap` step does, or the task stops. Only the
-  person's own acts begin such a round (an outcome they choose, a move by hand, a message that reopens the task);
-  nothing a workflow, a schedule, an agent or a coordinator does begins one, so no loop gives itself more tries. At most 20 moves follow one another with no turn of an
-  agent between them; a workflow moves one task 100 times in all; made items are at most 20 an action, 50 for one
+  person's own acts begin such a round (an outcome they choose, a move by hand, a message that reopens the task, and
+  one in a step whose `comment` list moves the task); nothing a workflow, a schedule, an agent or a coordinator does
+  begins one, so no loop gives itself more tries. At most 20 moves follow one another with no turn of an agent between them; a workflow moves one task 100 times in all; made items are at most 20 an action, 50 for one
   task, and two deep. At each limit the task stops and waits for the person. A person's own moves are not held.
 - **What a restart cut is not run again unless the workflow's file allows it, but a cut turn goes on.** What a workflow
   does on a task is written to the task's row before it starts. A start that finds such a note leaves the task in its step,

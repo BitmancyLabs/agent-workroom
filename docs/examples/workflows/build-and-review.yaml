@@ -60,7 +60,8 @@ steps:
     name: Waiting for me
     category: waiting
     on:
-      enter: [wait_for_person]
+      enter:   [wait_for_person]
+      comment: [{move_to: build}]  # what you write is built and reviewed again
     outcomes:
       approve: finished
       changes: build
@@ -69,7 +70,8 @@ steps:
     name: Needs me
     category: waiting
     on:
-      enter: [wait_for_person]
+      enter:   [wait_for_person]
+      comment: [{move_to: build}]  # what you write goes to the builder, as "retry" does
     outcomes:
       retry: build
       stop:  dropped

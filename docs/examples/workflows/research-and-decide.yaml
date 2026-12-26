@@ -63,7 +63,8 @@ steps:
     about: You read the recommendation and the second look, and decide
     category: waiting
     on:
-      enter: [wait_for_person]
+      enter:   [wait_for_person]
+      comment: [{move_to: research}]  # what you write goes to the researcher, who digs further
     outcomes:
       decided: decided
       dig:     research

@@ -1414,6 +1414,11 @@ impl Engine {
         };
         let mut visits = visits_of(&task);
         let been = |visits: &Value, id: &str| visits[id].as_i64().unwrap_or(0);
+        // What the person writes where the step says that a message moves the item is their decision, as an outcome is.
+        let decided = chain.cause.by == "comment" && chain.moves == 0;
+        if decided {
+            flow = flow.fresh_round(&visits);
+        }
         let (mut to, mut target) = (to.to_string(), step(to)?);
         let mut capped = Value::Null;
         let mut limit = None;
@@ -1468,6 +1473,9 @@ impl Engine {
             "principal": chain.cause.principal, "by": chain.cause.by, "moves": flow.moves() + 1});
         if over {
             detail["over_limit"] = json!(true);
+        }
+        if decided {
+            detail["fresh_round"] = json!(true);
         }
         // The record first: a move that is not in it does not happen.
         self.rec(&at.actor, "task.move", &subject(at.task_id), detail)

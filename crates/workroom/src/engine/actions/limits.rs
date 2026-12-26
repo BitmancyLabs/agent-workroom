@@ -6,8 +6,8 @@
 //! rounds were kept) has every visit counted.
 //!
 //! Only the person's own acts begin a round: an outcome they choose, a move by hand (running the step again is one),
-//! and a message that reopens a merged or discarded item. A comment does not: it is words for an agent and leaves the
-//! item where it is, and messages that only answer something (a folder shared, a no with a reason) take the same way.
+//! a message that reopens a merged or discarded item, and one in a step whose `comment` list moves the item. Any other
+//! comment does not: it is words for an agent and leaves the item where it is.
 //! Nothing the workflow, a schedule or an agent does begins one, so a loop cannot give itself more tries.
 
 use super::*;

@@ -40,7 +40,8 @@ steps:
     about: You read the draft and approve it, or send it back with what to change
     category: waiting
     on:
-      enter: [wait_for_person]
+      enter:   [wait_for_person]
+      comment: [{move_to: draft}]  # what you write goes to the writer
     outcomes:
       approve: approved
       changes: draft
@@ -50,7 +51,8 @@ steps:
     about: The writer needs something from you
     category: waiting
     on:
-      enter: [wait_for_person]
+      enter:   [wait_for_person]
+      comment: [{move_to: draft}]  # what you write goes to the writer
     outcomes:
       retry: draft
       stop:  dropped

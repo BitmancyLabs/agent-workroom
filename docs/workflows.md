@@ -228,7 +228,9 @@ task follows only the workflow its project uses. Besides Build and review and Bu
   (`independent_of: [research]`) looks for what it missed, and the item waits for your decision; `dig` sends it back
   to the researcher with the second look and your reason.
 
-Every step of these says what it is for (`about`), so the page shows it on the graph and the board.
+Every step of these says what it is for (`about`), so the page shows it on the graph and the board. And every step that waits
+for you says where a message of yours goes (`comment: [{move_to: STEP}]`): to an agent of the workflow, and not to the
+project's own, whose work no later step would look at.
 
 ### A check against a rubric, for work that is not code
 
@@ -884,10 +886,11 @@ with less in it.
   Your own move is never held back; it counts as the first try of the step it leads to. These begin a round:
   - an outcome you choose;
   - a move by hand, and Run this step again;
-  - a message that reopens a merged or discarded item.
+  - a message that reopens a merged or discarded item;
+  - a message in a step whose `comment` list moves the item (`move_to`, say).
 
   These do not:
-  - a comment, or any other message to an open item. It is words for an agent, not a choice of where the item goes,
+  - any other message to an open item. It is words for an agent, not a choice of where the item goes,
     and it leaves the item in its step. An outcome or a move beside it says that a new round should begin;
   - letting in an item from outside, whose first step has not run yet;
   - every move the workflow makes, a step's time limit, a schedule, and whatever an agent or the project's
