@@ -73,6 +73,26 @@ const EXAMPLES: &[Example] = &[
         takes_check: true,
     },
     Example {
+        id: "software-factory",
+        name: "Software factory",
+        about: "Requests are sorted, planned when they are big, built, tried out by another agent, and wait for you",
+        workflow: include_str!("../../../../docs/examples/workflows/software-factory.yaml"),
+        prompts: &[
+            ("prompts/sort.md", include_str!("../../../../docs/examples/workflows/prompts/sort.md")),
+            ("prompts/outline.md", include_str!("../../../../docs/examples/workflows/prompts/outline.md")),
+            ("prompts/build-the-item.md", include_str!("../../../../docs/examples/workflows/prompts/build-the-item.md")),
+            ("prompts/check-by-trying.md", include_str!("../../../../docs/examples/workflows/prompts/check-by-trying.md")),
+        ],
+        agents: &[
+            ("sorter", include_str!("../../../../docs/examples/workflows/agents/sorter.md")),
+            ("planner", include_str!("../../../../docs/examples/workflows/agents/planner.md")),
+            ("builder", include_str!("../../../../docs/examples/workflows/agents/builder.md")),
+            ("reviewer", include_str!("../../../../docs/examples/workflows/agents/reviewer.md")),
+        ],
+        // It has a step for the check the project has already (`run_check`).
+        takes_check: false,
+    },
+    Example {
         id: "build-and-review",
         name: "Build and review",
         about: "An agent builds, a second agent reviews the change, then you decide",
@@ -535,6 +555,7 @@ mod tests {
                 ("draft-and-approve", "Draft and approve", false),
                 ("research-and-decide", "Research and decide", false),
                 ("plan-build-review", "Plan, build and review", true),
+                ("software-factory", "Software factory", false),
                 ("build-and-review", "Build and review", true),
                 ("bug-review", "Bug review", false),
             ]
@@ -585,6 +606,38 @@ mod tests {
             500,
             "it has no build to check"
         );
+    }
+
+    /// Two examples that name a file of the same path share it: an organization keeps the one it has, so a second text
+    /// under that name would never be read.
+    #[test]
+    fn a_file_that_two_examples_name_is_the_same_in_both() {
+        let mut seen = std::collections::BTreeMap::new();
+        for e in EXAMPLES {
+            for (name, text) in e.prompts.iter().chain(e.agents) {
+                let first = seen.entry(*name).or_insert(*text);
+                assert!(first == text, "{} has another {name}", e.id);
+            }
+        }
+    }
+
+    /// Every step that a loop goes through has its number of tries and says where the item goes after them, and the agent
+    /// that checks is not the one that built.
+    #[test]
+    fn the_factory_bounds_its_loops_and_has_another_agent_check() {
+        let e = example_of("software-factory").unwrap();
+        let p = workflows::parse(e.id, e.workflow).unwrap();
+        let step = |id: &str| p.workflow.steps.iter().find(|s| s.id == id).unwrap();
+        for id in ["build", "test", "review"] {
+            assert_eq!(
+                (step(id).max_visits, step(id).on_cap.as_str()),
+                (step("build").max_visits, "needs-me"),
+                "{id}"
+            );
+        }
+        assert!(step("build").max_visits > 0);
+        assert_eq!(step("review").independent_of, ["build"]);
+        assert_ne!(step("review").agent, step("build").agent);
     }
 
     #[test]

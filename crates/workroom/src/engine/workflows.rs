@@ -379,18 +379,20 @@ impl Engine {
     fn no_check_said(&self, org: &str, id: &str, w: &workflows::Workflow) -> Vec<Said> {
         let full = w.steps.iter().filter(|s| s.runs_check()).collect();
         let quick = w.steps.iter().filter(|s| s.runs_quick_check()).collect();
-        let mut said = self.lacks_said((org, id), full, "check_command", |_| {
-            "so an item there waits for you here".to_string()
-        });
-        said.extend(self.lacks_said((org, id), quick, "quick_check", |s| {
-            let leads = s.outcomes.iter().find(|(word, _)| word == CHECK_NOT_RUN);
-            match leads {
-                Some((_, to)) => {
-                    format!("so its word there is {CHECK_NOT_RUN:?}, which leads to {to:?}")
-                }
-                None => "so an item there waits for you here".to_string(),
-            }
-        }));
+        let waits = || "so an item there waits for you here".to_string();
+        let leads = |s: &workflows::Step| {
+            let to = s.outcomes.iter().find(|(word, _)| word == CHECK_NOT_RUN);
+            to.map_or_else(waits, |(_, to)| {
+                format!("so its word there is {CHECK_NOT_RUN:?}, which leads to {to:?}")
+            })
+        };
+        // Beside an agent the project's check is not left out: the agent does not start without it.
+        let alone = |s: &workflows::Step| match s.beside.is_empty() {
+            true => leads(s),
+            false => waits(),
+        };
+        let mut said = self.lacks_said((org, id), full, "check_command", alone);
+        said.extend(self.lacks_said((org, id), quick, "quick_check", leads));
         said
     }
 

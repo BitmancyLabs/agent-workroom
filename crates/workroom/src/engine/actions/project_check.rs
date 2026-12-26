@@ -9,7 +9,8 @@
 //!   nothing; a check of this very commit that ended before is used, and not run again. Only a person who runs the step
 //!   again gets a new one.
 //! - **A check that could not run says nothing of the work.** Where the step names no step for `not-run`, the item waits
-//!   for the person with why; where it does, the step the item goes to counts no try for it.
+//!   for the person with why; where it does, the step the item goes to counts no try for it. So it is in a project that
+//!   has no check, for a step that waits for nothing else.
 //! - **For one failure one of the two acts.** While an item waits here, a failed check is not sent back to its agent
 //!   (`check_fix.rs`): the workflow decides what follows. So it is where the check fails at Finish and the item's step,
 //!   its last one say, names an outcome `failed` ([`Engine::check_failed_at_finish`]).
@@ -106,8 +107,9 @@ impl Engine {
     /// `action`: for which of the project's two.
     pub(super) fn act_run_check(&self, at: &At, chain: &Chain, action: &str) -> Result<(), String> {
         let task_id = at.task_id;
-        // A project without a quick check has an answer to follow all the same (`quick_step.rs`).
-        if action == RUN_CHECK {
+        // A project without the check has an answer to follow all the same where the step says what follows it, and one
+        // without a quick check always (`quick_step.rs`).
+        if action == RUN_CHECK && follow(&at.step, CHECK_NOT_RUN).is_err() {
             self.needs_a_check(task_id)?;
         }
         let wait = json!({ "action": action });
@@ -186,7 +188,11 @@ impl Engine {
         let not_run = |check: Value, why: &str| Look::Said(CHECK_NOT_RUN, check, why.to_string());
         let command = self.check_words_of(task);
         if command.is_empty() {
-            return not_run(Value::Null, "the project has no check any more");
+            let none = match waits["started"].is_null() {
+                true => "the project has none",
+                false => "the project has no check any more",
+            };
+            return not_run(Value::Null, none);
         }
         let head = head_of_task(task);
         if head.is_empty() {

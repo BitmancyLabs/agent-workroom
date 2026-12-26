@@ -104,7 +104,7 @@ def workflow_examples(base, others):
         # Bug review: one agent that only reads, whose list waits for the person. It takes no check command.
         listed = {x["id"]: x for x in h.ok("GET", "/api/workflow-examples")["examples"]}
         bug = listed.get("bug-review", {})
-        check([x["name"] for x in h.ok("GET", "/api/workflow-examples")["examples"]] == ["Draft and approve", "Research and decide", "Plan, build and review", "Build and review", "Bug review"]
+        check([x["name"] for x in h.ok("GET", "/api/workflow-examples")["examples"]] == ["Draft and approve", "Research and decide", "Plan, build and review", "Software factory", "Build and review", "Bug review"]
               and bug.get("takes_check") is False and bug.get("prompts") == ["prompts/bug-review.md"]
               and bug.get("agents") == [{"id": "bug-reviewer", "name": "Bug reviewer"}],
               "the templates are listed in order, those for any kind of work first, Bug review with its one prompt and its one agent", json.dumps(listed)[:600])

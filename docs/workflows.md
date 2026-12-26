@@ -210,6 +210,16 @@ task follows only the workflow its project uses. Besides Build and review and Bu
   command_output]`, so it reads the plan and the builder's note side by side. A change sent back is redone once by
   the workflow (`max_visits: 2`); after that, or when an agent is stuck, the item waits in "Needs a decision", where
   you can send it back to the build or to the plan, or stop it. It takes a check command like Build and review.
+- **Software factory** ([`software-factory.yaml`](examples/workflows/software-factory.yaml)): for a stream of requests of
+  any kind. An agent that only reads sorts each one: `small` is built at once, `big` is planned first and the plan waits for
+  your approval, `unclear` comes to you with one question. [`prompts/sort.md`](examples/workflows/prompts/sort.md) says what
+  always counts as big (signing in, money, people's data, anything sent outside): change that list first. The project's own
+  check runs on the built work ([`run_check`](#the-projects-check-in-a-step)); a project without one goes on to the checker,
+  who is told so. The checker is another agent, and [tries things](#a-step-that-tries-things) in a copy that is thrown away.
+  Work that comes back is built three times at most since your last decision, then it is yours. Two items are built at once
+  (`max_items: 2`), and nothing new starts by itself while five wait for you (`stop_new_when_waiting: 5`). What you write
+  to an item that waits for you goes to the agent it is for, the sorter, the planner or the builder, and changed work is
+  checked again. Give the checker a strong model on the Agents page: it is there for what the builder missed.
 - **Draft and approve** ([`draft-and-approve.yaml`](examples/workflows/draft-and-approve.yaml)): for writing that is
   not code. An agent writes the draft as a file in the item's work, the item waits for your OK, and `changes` with
   your reason sends it back to the writer.
@@ -421,7 +431,7 @@ machine or in the project's CI), so the command stands in one place:
     outcomes:
       ok: review                   # the check passed
       failed: build                # it failed: the builder is told what it said
-      not-run: needs-me            # it could not run, or is not known to have passed; may be left out
+      not-run: needs-me            # it could not run, is not known to have passed, or the project has none; may be left out
 ```
 
 - **It is about the work the last step left**: the item's last commit. A check that runs on that commit already is
@@ -486,8 +496,10 @@ machine or in the project's CI), so the command stands in one place:
   Workroom, which runs a cut check again, and in a paused project the item goes on when the project does.
 - **The workflow decides alone.** While an item waits here, Workroom does not also send a failed check back to its agent,
   as it otherwise does by itself in a project set so.
-- **A project with no check** is never taken as passed: the item waits for you and says what to set. The workflow's page
-  says it too, for each project that uses the workflow and has none.
+- **A project with no check** is never taken as passed. The item waits for you and says what to set; where the step names
+  `not-run`, it goes where that leads, and the next agent is told that the project has none. (With the check
+  [beside a reader](#the-check-beside-a-reader) it always waits for you.) The workflow's page says it too, for each project
+  that uses the workflow and has none.
 
 `run_check` ends its list, as `start_agent` does.
 
