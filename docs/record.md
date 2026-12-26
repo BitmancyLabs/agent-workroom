@@ -327,6 +327,9 @@ prints it as it is. Another document that names an action names one of these.
 | `message.allow` | allowed a message to another project | Workroom |
 | `message.refuse` | did not allow a message to another project | Workroom |
 | `message.ask_close` | closed a message to another project: {why} | Workroom |
+| `message.always` | always allowed messages from one project to another | Workroom |
+| `message.always_end` | messages from one project to another ask again: {why} | Workroom |
+| `message.pass` | passed on a message to another project, which is always allowed | Workroom |
 | `session.read` | read item {item}'s {part} | Workroom |
 | `proposal.make` | proposed a task: {title} | Workroom |
 | `proposal.accept` | started proposal #{proposal} as a task | Workroom |

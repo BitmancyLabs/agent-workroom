@@ -20,6 +20,7 @@ import { Said } from "@/components/app/said";
 import { useConfirm, type ConfirmAsk } from "@/components/workbench/confirm";
 import { plainWhy } from "../lib/plain";
 import { Begun, StartFrom } from "./StartFrom";
+import { AlwaysWhere } from "./AlwaysWhere";
 import { AskVersions, GetVersions } from "./versions";
 import { Behind } from "./Newest";
 
@@ -364,6 +365,7 @@ export function BlockView({ b }: { b: Block }) {
     case "askVersions": return <AskVersions b={b} />;
     case "versions": return <GetVersions b={b} />;
     case "begun": return <Begun b={b} />;
+    case "alwaysAllowed": return <div className="event always-allowed" data-kind="note" data-entry={b.key.slice(1)}><span>{b.text} </span><AlwaysWhere project={b.project} /></div>;
     case "tooBig": return <TooBig b={b} />;
     case "setAside": return <SetAside b={b} />;
     case "diskShort": return <DiskShort b={b} />;

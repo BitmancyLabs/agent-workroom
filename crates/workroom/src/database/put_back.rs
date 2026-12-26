@@ -14,7 +14,8 @@
 //! - **Permissions and limits.** An "always allow" or a shared folder that the person took back since the copy was made
 //!   does not come back, and neither does a task's or a coordinator's wider leave. What agents used since still counts
 //!   against the budgets, and a webhook taken in since is not taken in again. A message an agent asked to pass to another
-//!   project does not wait again once the person answered; where that cannot be known, none waits.
+//!   project does not wait again once the person answered; where that cannot be known, none waits. Nor does it go unasked
+//!   where the person stopped that since, or where that cannot be known (`directions`).
 //! - **Agents.** Their files stay as they are, and with them which agent has a name now (`agent_versions`): one made
 //!   again under an old name is not the one before, whose suggestions and numbers it would otherwise be given.
 //! - **People.** Who is kept as a person now stays one, under the same id: the record names them by it. Also when another
@@ -338,6 +339,11 @@ const PERMISSIONS: &[(&str, &[&str])] = &[
         &["project_id", "task_id", "scope", "folder", "state"],
     ),
     ("project_links", &["project_id", "also_id"]),
+    // One that was stopped since, or that ended with a project's move, does not count again.
+    (
+        "directions",
+        &["id", "from_project", "to_project", "org", "ended_ts"],
+    ),
 ];
 
 /// A column that says what may be done without asking, or that has something done by itself.
@@ -672,7 +678,9 @@ fn asks_as_now(conn: &Connection, then: &str, present: bool) -> Result<(), Strin
         String::new()
     };
     conn.execute(
-        &format!("UPDATE {then}.crossings SET state = 'closed' WHERE state = 'open'{which}"),
+        &format!(
+            "UPDATE {then}.crossings SET state = 'closed' WHERE state IN ('open', 'going'){which}"
+        ),
         [],
     )
     .map(|_| ())

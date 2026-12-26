@@ -7,11 +7,12 @@ impl Engine {
 
     /// The messages an item sent and was sent, oldest first, with how many wait and are held.
     pub fn task_messages(&self, task_id: i64) -> R<Value> {
-        self.row("tasks", task_id)?;
+        let task = self.task(task_id)?;
         let rows = self.db(|c| {
             db::rows(
                 c,
-                "SELECT * FROM (SELECT * FROM messages WHERE to_task = ?1 OR from_task = ?1 ORDER BY id DESC LIMIT 500) ORDER BY id",
+                "SELECT m.*, COALESCE((SELECT x.direction FROM crossings x WHERE x.id = m.crossing), 0) AS direction FROM \
+                 (SELECT * FROM messages WHERE to_task = ?1 OR from_task = ?1 ORDER BY id DESC LIMIT 500) m ORDER BY m.id",
                 params![task_id],
             )
         })?;
@@ -33,6 +34,8 @@ impl Engine {
             .collect();
         Ok(json!({
             "messages": list, "held": held, "waiting": waiting,
+            // Whose settings say what is always allowed: the project the task is of, or that it coordinates.
+            "project": if task.lead_of != 0 { task.lead_of } else { task.project_id },
             "reach": self.messages_reach_of(task_id),
             "peers": self.peers(task_id).unwrap_or_default(),
         }))

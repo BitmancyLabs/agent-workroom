@@ -19,6 +19,7 @@ export const PROJECT_PARTS: [id: string, name: string, what: string, more: strin
   ["old-notes", "Notes that may be out of date", "After how many days a note of the project's memory is marked", "memory old stale still true days"],
   ["together", "Projects changed together", "Which other projects one task here may change in the same piece of work", "several more than one both other repository folder also"],
   ["shares", "Shared folders", "Folders every task of this project may read", "share read-only"],
+  ["directions", "Messages between projects", "Which messages from and to other projects go without asking you", "always allow agents send stop direction"],
   ["finish-by", "How finished work goes in", "Straight into the project, or online as a pull request that somebody or GitHub merges", "github pull request pr online review merge auto-merge automatic rules finish"],
   ["after", "After Finish", "Commands run once a task is finished, or once for several", "deploy build publish group line"],
   ["combine", "After a clash is combined", "Whether you see work first that its agent put together with newer work", "finish line combine merge conflict same file show me first let it go in"],

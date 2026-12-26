@@ -224,6 +224,20 @@ fn answer(
         // A message an agent asked to send to another project: nothing but these two decides it.
         ("POST", ["api", "crossings", id, "allow"]) => engine.allow_crossing(id_of(id)?, &body),
         ("POST", ["api", "crossings", id, "refuse"]) => engine.refuse_crossing(id_of(id)?),
+        // Later messages in this direction go unasked: a person at the page says it, on the card, and no `workroom` command.
+        ("POST", ["api", "crossings", id, "always"]) => match driver {
+            Driver::Person if !req.headers.contains_key("workroom-driver") => {
+                engine.always_allow_crossing(id_of(id)?, &body)
+            }
+            _ => Err(no(
+                409,
+                "only a person always allows messages to another project, on a message's card",
+            )),
+        },
+        ("GET", ["api", "projects", id, "directions"]) => engine.directions_of(id_of(id)?),
+        ("POST", ["api", "projects", id, "directions", one, "stop"]) => {
+            engine.stop_direction(id_of(id)?, id_of(one)?)
+        }
         // What an agent suggested for an agent's notes or skills: only the person decides, here.
         ("POST", ["api", "suggestions", id, "approve"]) => {
             let done = engine.approve_suggestion(id_of(id)?, &body)?;

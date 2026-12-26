@@ -396,6 +396,16 @@ def messages_stay(h, base):
     check("Stay here" not in told + read and came() == [("Stay here", "waiting")], "a project that moved after the yes is not given it there", told[-300:] + read)
     move(None)
     check("Stay here" in turn(other, "told"), "and is given it once it is back")
+    # Always allowed, until one of the two moves; it stays over when that one returns.
+    asks("Always")
+    always = lambda project: h.ok("GET", f"/api/projects/{project}/directions")
+    check(h.call("POST", f"/api/crossings/{card()['id']}/always", {"project_id": goes, "task": other})[0] == 200 and len(always(stays)["out"]) == len(always(goes)["in"]) == 1, "always allowed while both are in one organization")
+    move("press")
+    check(always(stays)["out"] == always(goes)["in"] == [], "the project moved: nothing is always allowed between the two")
+    h.ok("POST", f"/api/tasks/{made}/discard")
+    move(None)
+    said = asks("Is it still so?")
+    check('"asked"' in said and card()["text"] == "Is it still so?" and always(stays)["out"] == [], "nor once it is back: the person is asked again", said)
 
 
 def accept(h):

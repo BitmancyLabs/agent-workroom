@@ -2077,13 +2077,15 @@ every session has that server, for `read_web_page` ([below](#web-search-and-web-
   begins like Workroom's is asked about as before.
 - **Every message is in the record**: `message.send` by the sending agent, with its text and SHA-256;
   `message.deliver` for each giving; `message.release` and `message.drop` by the person; for one to another project
-  `message.ask` by the agent, then `message.allow` or `message.refuse` by the person; and a turn a message
+  `message.ask` by the agent, then `message.allow` or `message.refuse` by the person, or `message.pass` by `workroom`
+  where the person always allows it; and a turn a message
   started as `prompt.send` by `workroom`, with the message as `principal`.
-- **Another project only with what the person allowed, message by message.** Until December 2026 the rule was that no
+- **Another project only with what the person allowed.** Until December 2026 the rule was that no
   agent reaches another project outside a goal (next point). Now an agent may ask to pass one message on
-  (`send_message` with `project`), and the person's Allow sends that one. There is no standing yes. Why that is safe:
+  (`send_message` with `project`), and the person's Allow sends that one. They can also always allow one direction (next
+  point). Why that is safe:
   - **An ask is no message.** It waits in a table of its own (`crossings`, `engine/messages/crossing.rs`), which nothing
-    that gives messages reads. Only `POST /api/crossings/N/allow` makes a message of it, from the row and not from what
+    that gives messages reads. Only the person's yes (`POST /api/crossings/N/allow`) makes a message of it, from the row and not from what
     the page sends: the words the person read are the words given. They are shown as plain text, and a character that would
     not be seen is written out (`<U+200B>`) before the card is made.
   - **The asking agent learns nothing.** The tool's answer is the same whether there is a project of that name or not,
@@ -2100,6 +2102,24 @@ every session has that server, for `read_web_page` ([below](#web-search-and-web-
   It gives the other agent no more than any message does: another agent's words, which approve nothing. The person can
   still allow words that mislead the other agent; that is what the card is for. `flow_crossing.py`,
   `flow_crossing_limits.py`, `flow_crossing_kinds.py`, `flow_places.py` and `pages-crossing.mjs` hold this.
+- **A direction the person always allows goes unseen** (`directions`, `engine/messages/always.rs`). This reverses the rule
+  that they see every message that crosses. **What is given up:** later messages from the one project to the other reach its
+  agent with nobody having read them, also when their writer read text from outside, so words that mislead can pass from
+  project to project. The person reads that before it counts, and stops it in either project's settings. What still holds:
+  - **Only a person gives one,** on the card of such a message: from that message's project to the one picked. No tool, setting,
+    file or `workroom` command does, and there is none for more than one direction.
+  - **The same steps, for each message.** One that goes unasked is an ask like any other and goes through the same looks
+    (`cannot_send`, `cannot_take`, `cross`). Where one of them says no, or it is not plain where it goes, it is a card.
+  - **It releases nothing.** Chains, pairs and a turn's number count, and at the limit it is a card: two projects allowed both
+    ways come to a stop.
+  - **Neither agent learns more.** The sender hears that it was passed on, and otherwise what it hears today; the other one,
+    that the person has not seen it.
+  - **It ends for good** with Stop, or when either project moves to another organization, and an older copy of the database does
+    not bring it back. The look and the sending are one step under the lock that Stop takes, so nothing goes by it once Stop has
+    answered. `message.always` and `message.pass` are in the record first, or nothing is allowed or sent. A project moved away
+    and back while Workroom is stopped is not seen to have moved, and keeps it.
+
+  `flow_crossing_always.py`, `flow_places.py`, `pages-crossing-always.mjs` and `database/tests.rs` hold this.
 - **With no yes for each, only through a goal.** With `messages.reach` `goal`, an agent's peers are the items of its own
   project and those of its task's goal in the organization's other projects; an item of another project in no goal,
   in another goal or in another organization is never one, and a message to it is refused as to any item that is

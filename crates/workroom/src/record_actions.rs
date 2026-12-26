@@ -678,6 +678,18 @@ pub const ACTIONS: &[Action] = &[
         "message.ask_close",
         "closed a message to another project: {why}",
     ),
+    a(
+        "message.always",
+        "always allowed messages from one project to another",
+    ),
+    a(
+        "message.always_end",
+        "messages from one project to another ask again: {why}",
+    ),
+    a(
+        "message.pass",
+        "passed on a message to another project, which is always allowed",
+    ),
     // Reading other sessions (docs/messages.md, Reading other sessions).
     a("session.read", "read item {item}'s {part}"),
     // Follow-up tasks an agent proposes (docs/messages.md).

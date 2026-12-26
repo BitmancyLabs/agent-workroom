@@ -36,6 +36,7 @@ pub const TABLES: &[&str] = &[
     "note_changes",
     "tries",
     "crossings",
+    "directions",
 ];
 
 /// The table that holds this Workroom's own.
