@@ -1473,11 +1473,16 @@ impl Engine {
             )
         } else {
             let base_sha = task["base_sha"].as_str().unwrap_or("").to_string();
+            let (person, agent) = self.lies_beside(task_id)?.unwrap_or_else(|| {
+                let with = ", with the work it had";
+                (
+                    format!("{with} when the task was discarded."),
+                    format!("{with} then."),
+                )
+            });
             (
-                format!("Reopened. The worktree is back on {branch}, with the work it had when the task was discarded."),
-                "This task was discarded and is now taken up again: its working folder is back on its branch, with the \
-                 work it had then."
-                    .to_string(),
+                format!("Reopened. The worktree is back on {branch}{person}"),
+                format!("This task was discarded and is now taken up again: its working folder is back on its branch{agent}"),
                 base_sha,
                 Vec::new(),
             )
@@ -1558,19 +1563,14 @@ impl Engine {
         self.commit_rest(task_id, 0, wt, what)
     }
 
-    /// Remove a task's worktree from its project, with what was not committed yet kept on the branch. Whether there was
-    /// one.
+    /// Remove a task's worktree from its project, once what was not committed yet is saved ([`Engine::save_copies`]).
+    /// Whether there was one.
     pub(super) fn take_worktree(&self, task: &Value) -> R<bool> {
         let wt = Path::new(task["worktree"].as_str().unwrap_or(""));
         if wt.as_os_str().is_empty() || !wt.exists() {
             return Ok(false);
         }
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
-        if worktree::merge_head(wt).is_none() {
-            // What Workroom brought back and could not commit is kept on the branch.
-            let id = task["id"].as_i64().unwrap_or(0);
-            let _ = self.save_rest(id, wt, "work not yet committed, at discard");
-        }
         self.remove_worktree(Path::new(project.folder()), wt)
             .map_err(|e| no(409, format!("the worktree could not be removed: {e}")))?;
         Ok(true)
@@ -1603,6 +1603,8 @@ impl Engine {
         }
         self.not_while_flowing(task_id)?;
         self.finish_not_owed(task_id)?;
+        // First of all: where it can't be, nothing is let go.
+        let beside = self.save_copies(&task)?;
         self.pull_let_go(task_id)?;
         self.stop_runs(task_id);
         self.drop_task_lives(task_id);
@@ -1613,18 +1615,17 @@ impl Engine {
         let removed = self.take_worktree(&task)?;
         self.drop_task_copies(task_id);
         self.clear_versions(task_id);
-        self.happened(
-            "person",
-            "task.discard",
-            &subject(task_id),
-            json!({"branch": branch, "worktree": worktree, "worktree_removed": removed, "branch_kept": !branch.is_empty()}),
-        );
+        let mut detail = json!({"branch": branch, "worktree": worktree, "worktree_removed": removed, "branch_kept": !branch.is_empty()});
+        if !beside.saved.is_empty() {
+            detail["saved_beside"] = json!(beside.saved);
+        }
+        self.happened("person", "task.discard", &subject(task_id), detail);
         let text = if branch.is_empty() {
             "Task discarded.".to_string()
         } else {
             format!("Task discarded. Its worktree is removed; the branch {branch} stays in the project (git branch -D {branch} removes it).")
         };
-        self.emit(task_id, 0, "note", json!({"text": text}));
+        self.emit(task_id, 0, "note", beside.note(text));
         self.set_task(task_id, TaskState::Discarded, "discarded");
         Ok(json!({"ok": true}))
     }

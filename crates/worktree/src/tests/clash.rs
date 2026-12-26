@@ -373,3 +373,93 @@ fn many_versions_are_read_in_one_go_each_whole_or_not_at_all() {
     assert_eq!(got[got.len() - 2], None);
     assert_eq!(got[got.len() - 1].as_ref(), Some(&files[0].1));
 }
+
+/// Work of a merge that is not combined is saved on a branch beside the task's: what it holds, and that nothing of the
+/// copy, its index, its merge and its branch is another after.
+#[test]
+fn what_is_not_combined_is_saved_beside_the_branch_and_the_merge_stays_as_it_was() {
+    let start: Files = &[
+        ("a.txt", Some(b"one\n")),
+        ("gone.txt", Some(b"x\n")),
+        ("offer.docx", Some(START)),
+    ];
+    let (t, _) = updated(
+        "beside",
+        start,
+        &[("a.txt", Some(b"task\n")), ("offer.docx", Some(OURS))],
+        &[
+            ("a.txt", Some(b"project\n")),
+            ("offer.docx", Some(THEIRS)),
+            ("new.txt", Some(b"theirs alone\n")),
+        ],
+    );
+    let built = "__pycache__/m.cpython-311.pyc";
+    put(
+        &t.wt,
+        &[
+            ("o.txt", Some(b"more\n")),
+            ("gone.txt", None),
+            (built, Some(b"b")),
+        ],
+    );
+    let look = || {
+        (
+            git(&t.wt, &["ls-files", "--stage"]),
+            merge_head(&t.wt),
+            unmerged(&t.wt),
+            head(&t.wt),
+            t.has("a.txt"),
+        )
+    };
+    let was = look();
+    let saved = save_beside(&t.wt, "t1-offer", "T1: at discard")
+        .unwrap()
+        .unwrap();
+    assert!(look() == was);
+    assert_eq!(saved.open, ["a.txt", "offer.docx"]);
+    let files: Vec<_> = saved
+        .files
+        .iter()
+        .map(|(there, f)| (*there, &**f))
+        .collect();
+    assert_eq!(
+        files,
+        [
+            (true, "a.txt"),
+            (false, "gone.txt"),
+            (true, "o.txt"),
+            (true, "offer.docx")
+        ]
+    );
+    let at = |file: &str| blob_at(&t.dir, &saved.branch, file, 1000).map(|b| b.0);
+    for file in ["a.txt", "o.txt", "offer.docx", "new.txt", "gone.txt"] {
+        assert_eq!(at(file), t.has(file), "{file}");
+    }
+    assert_eq!(at(built), None);
+    assert_eq!(parent(&t.dir, &saved.branch), was.3.clone().ok());
+    let said = message_of(&t.dir, &saved.branch).unwrap();
+    assert_eq!(
+        said.trim(),
+        "T1: at discard\n\nNot combined yet: a.txt, offer.docx"
+    );
+    // The same once more is there once. A branch of that name with something else is never written over.
+    let again = save_beside(&t.wt, "t1-offer", "T1: at discard")
+        .unwrap()
+        .unwrap();
+    assert_eq!(again.branch, saved.branch);
+    git(&t.dir, &["branch", "-f", &saved.branch, "main"]).unwrap();
+    save_beside(&t.wt, "t1-offer", "T1: at discard").unwrap_err();
+}
+
+/// Where all that lies there is on the branch already, nothing is saved.
+#[test]
+fn a_copy_as_its_branch_has_it_is_not_saved_beside_it() {
+    let (t, _) = updated(
+        "beside-same",
+        &[("offer.docx", Some(START))],
+        &[("offer.docx", Some(OURS))],
+        &[("offer.docx", Some(THEIRS))],
+    );
+    assert_eq!(t.open(), ["offer.docx"]);
+    assert!(save_beside(&t.wt, "t1", "x").unwrap().is_none());
+}

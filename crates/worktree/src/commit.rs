@@ -219,32 +219,7 @@ pub fn commit_work(worktree: &Path, message: &str, author: &str) -> Result<Commi
             ));
         }
     }
-    let kept = stage_all(worktree)?;
-    let added = git(
-        worktree,
-        &["diff", "--cached", "--name-only", "--diff-filter=A", "-z"],
-    )?;
-    let mut made = Default::default();
-    let folders: std::collections::BTreeSet<String> = split_names(&added)
-        .iter()
-        .filter_map(|p| build_folder(worktree, p, &mut made))
-        // In a plain folder's history the lines did it already, but for a name that cannot be written as one. What is
-        // staged there all the same came with a merge, from the history.
-        .filter(|f| kept.is_none() || f.contains('\n'))
-        .collect();
-    let mut left_out = Vec::new();
-    if let Some(made) = &kept {
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
-        let whole = wholly_held(worktree, made, until).unwrap_or_default();
-        left_out.extend(made.difference(&whole).cloned());
-    }
-    for folder in folders {
-        // A folder the project tracks something in is the project's own, whatever its name.
-        if !tracks_any(worktree, &folder)? {
-            git(worktree, &["reset", "-q", "--", &folder])?;
-            left_out.push(folder);
-        }
-    }
+    let left_out = stage_work(worktree, &|args| git(worktree, args))?;
     let (code, _, err) = run(worktree, &["diff", "--cached", "--quiet"])?;
     match code {
         0 if merge_head(worktree).is_none() => {
@@ -278,6 +253,37 @@ pub fn commit_work(worktree: &Path, message: &str, author: &str) -> Result<Commi
         commit: Some(commit),
         left_out,
     })
+}
+
+/// How git is run in a worktree: with its own index, or with one beside it.
+pub(crate) type Git<'a> = &'a dyn Fn(&[&str]) -> Result<String, String>;
+
+/// Stage everything in the worktree but build output, and give the folders of it that were left out.
+pub(crate) fn stage_work(worktree: &Path, git: Git) -> Result<Vec<String>, String> {
+    let kept = stage_all_by(worktree, git)?;
+    let added = git(&["diff", "--cached", "--name-only", "--diff-filter=A", "-z"])?;
+    let mut made = Default::default();
+    let folders: std::collections::BTreeSet<String> = split_names(&added)
+        .iter()
+        .filter_map(|p| build_folder(worktree, p, &mut made))
+        // In a plain folder's history the lines did it already, but for a name that cannot be written as one. What is
+        // staged there all the same came with a merge, from the history.
+        .filter(|f| kept.is_none() || f.contains('\n'))
+        .collect();
+    let mut left_out = Vec::new();
+    if let Some(made) = &kept {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let whole = wholly_held(worktree, made, until).unwrap_or_default();
+        left_out.extend(made.difference(&whole).cloned());
+    }
+    for folder in folders {
+        // A folder the project tracks something in is the project's own, whatever its name.
+        if !tracks_any(worktree, &folder)? {
+            git(&["reset", "-q", "--", &folder])?;
+            left_out.push(folder);
+        }
+    }
+    Ok(left_out)
 }
 
 pub fn head(worktree: &Path) -> Result<String, String> {

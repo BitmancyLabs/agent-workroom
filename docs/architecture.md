@@ -596,6 +596,10 @@ copy of your files. What it wrote comes back through one checked path, and you r
    start and once a day (`workroom.tidy`). The diff of a task whose worktree is gone is read in the project folder; a
    message to it makes worktree and branch again from the base branch. A discarded task's worktree is removed and its
    branch kept, since its work is nowhere else.
+   A Discard lets nothing go before what lies in the task's copies is saved (`engine/discard_keeps.rs`): on the branch, or,
+   while two versions of a file are not combined, as one commit beside it on a branch `kept/...`, which the conversation, the
+   record and the reopening name. Where that fails the Discard is refused, but for a copy that git can't read any more: it goes
+   as it is, since a task whose project is gone could never be discarded otherwise.
    For a project whose remote takes work by pull request, Review & finish also offers Push branch and Open draft PR
    (`engine/publish.rs`): `git push REMOTE COMMIT:refs/heads/BRANCH`, and for the second `gh pr create --draft` after
    it. The commit is one for the whole work, in the person's name (`worktree::one_commit`), and a later one goes on top of

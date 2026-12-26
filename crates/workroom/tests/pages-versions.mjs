@@ -113,6 +113,28 @@ try {
   ok(/^offer \(.+\)\.docx$/.test(saved.name) && Buffer.from(saved.data, "base64").equals(DATE),
     "after Finish and a restart, the version that was not kept is saved whole, under a name that says whose it is", saved.name);
 
+  // Discarded while the two are not combined: the line that says so gives the files, and what the agent wrote is saved whole.
+  fs.writeFileSync(`${w.repo}/offer.docx`, START);
+  git(w.repo, "add", "-A"); git(w.repo, "commit", "-q", "-m", "offer again");
+  const ahead = await task(w.project.id, "Spring budget", PRICE), left = await task(w.project.id, "Summer offer", DATE);
+  await post(`/api/tasks/${ahead}/merge`, { head: (await get(`/api/tasks/${ahead}/diff`)).head });
+  await post(`/api/tasks/${left}/update`);
+  await waitFor(async () => { const v = await get(`/api/tasks/${left}`); return v.task.state === "idle" && v.turns.length === 2; }, "the update of Summer offer");
+  await post(`/api/tasks/${left}/prompt`, { text: "writenow notes.txt mine" });
+  await waitFor(async () => { const v = await get(`/api/tasks/${left}`); return v.task.state === "idle" && v.turns.length === 3; }, "the notes of Summer offer");
+  await post(`/api/tasks/${left}/discard`);
+  await b.goto(`${w.url}#task-${left}`);
+  await b.reload();
+  await b.until("[...document.querySelectorAll('.got-versions .get-version')].some((x) => x.textContent === 'Get notes.txt')", "the files of the discarded task");
+  ok(/Work that was not combined yet is saved beside it, on the branch kept\//.test(await b.evaluate("[...document.querySelectorAll('.got-versions')].at(-1).textContent")) && await b.evaluate(FITS),
+    "discarded with two versions not combined, the conversation says where the work is, and it fits");
+  await w.shot("versions-discarded.png");
+  await b.evaluate(CATCH);
+  await b.evaluate("[...document.querySelectorAll('.get-version')].find((x) => x.textContent === 'Get notes.txt').click()");
+  await b.until("!!window.__saved", "the notes to be saved");
+  const notes = await b.evaluate("window.__saved");
+  ok(notes.name === "notes.txt" && Buffer.from(notes.data, "base64").toString().trim() === "mine", "a click gives the file as the agent left it", JSON.stringify(notes));
+
   // A plain folder: the same dialog straight from Finish, which keeps both, the second beside the first.
   const folder = `${w.base}/offers`;
   fs.mkdirSync(folder);
