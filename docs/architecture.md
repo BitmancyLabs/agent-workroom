@@ -482,7 +482,13 @@ copy of your files. What it wrote comes back through one checked path, and you r
    has made no run of the commit, the check could not run. A run that GitHub has made and not begun, because its
    machines are all taken or an earlier run of the branch goes first, is waited for (45 minutes at most): the task
    says that the check has not begun yet, and the 45 minutes of the run itself count from when its first check is
-   there. If the wait for a machine runs out, the check ends with an error that says so, and Workroom asks GitHub to
+   there. Until the commit's run is found, the task says which stretch the check is in and since when (fetching the
+   base, asking the remote for an old branch, taking that away, pushing, waiting for a run), once that has lasted 5
+   seconds; the check's output keeps how long each took. Each of these calls has five minutes. One that runs out is
+   noted there, with how long it was waited for. A fetch, a question or a taking away that runs out is passed by, but
+   for a fetch in a project whose base was never fetched: then the check could not run. A push that runs out is named
+   in the error.
+   If the wait for a machine runs out, the check ends with an error that says so, and Workroom asks GitHub to
    cancel the run (the error says when GitHub did not). A run that ended without a check, as one cancelled before it
    began does, ends the check with an error that says that; so does GitHub not saying, four times in a row, which
    runs the commit has.
