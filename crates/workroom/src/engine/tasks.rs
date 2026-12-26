@@ -1039,9 +1039,18 @@ impl Engine {
                     self.ask_which_version(task_id, 0, &open);
                     return self.task_view(task_id);
                 }
-                self.put_versions(&task, &open, look)
+                let whole = self
+                    .unsure_versions(&task, &project, &unsure)
                     .map_err(|e| no(500, e))?;
-                unmarked = Self::told_of_versions(wt, &open, look);
+                // All in one go: what was put there before is cleared.
+                self.put_versions(&task, &[open.clone(), whole.clone()].concat(), look)
+                    .map_err(|e| no(500, e))?;
+                let mut told = vec![
+                    Self::told_of_unsure(&whole),
+                    Self::told_of_versions(wt, &open, look),
+                ];
+                told.retain(|t| !t.is_empty());
+                unmarked = told.join("\n\n");
                 left.extend(open.iter().map(|t| t.file.clone()));
                 online = self.joins_online(&project, wt);
                 who = if online {
@@ -1254,18 +1263,6 @@ impl Engine {
         };
         let mut marked = without(files.clone(), &open);
         marked.retain(|f| !unsure.contains(f));
-        if !unsure.is_empty() {
-            let told = format!(
-                "These files have no marker line left, but no turn that ended well combined them: {}. Read each of them \
-                 whole. Where it does not keep what both sides meant, put that right; where it does, leave it.",
-                unsure.join(", ")
-            );
-            unmarked = if unmarked.is_empty() {
-                told
-            } else {
-                format!("{told}\n\n{unmarked}")
-            };
-        }
         let pieces = if marked.is_empty() {
             String::new()
         } else {

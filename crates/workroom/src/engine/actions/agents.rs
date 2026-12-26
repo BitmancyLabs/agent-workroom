@@ -622,6 +622,8 @@ impl Engine {
             let at = with.ahead.as_ref().map_or(parts.len(), |_| own);
             parts.insert(at, format!("The person wrote:\n\n{comment}"));
             extra = with.clone();
+            // The turn is for their message, as one they start themselves (`Extra::may_combine`).
+            extra.told_combine = true;
             apart.said = Some((comment, with));
         }
         let persons = own..parts.len();

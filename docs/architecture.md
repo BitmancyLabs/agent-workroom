@@ -79,6 +79,17 @@ copy of your files. What it wrote comes back through one checked path, and you r
    goes to the agent after the choice. A file the project removed and the agent removed too, in a turn that ended well,
    is settled without a question, and the conversation says so; a file that is only not there is asked about.
    `crates/workroom/tests/flow_documents.py` and `flow_combined_once.py` hold all of this.
+   Which turn may end a combining is kept with the turn, and not read from its files (`turns.told_combine`,
+   `Extra::may_combine`): one that Workroom asked to combine, also where that request was joined to a step's turn, one
+   that a person's message began, and any start again of those. It ends the combining when it ended well
+   (`may_conclude` in `engine/turn/keep_work.rs`). A turn of the workflow, or one that another agent's message or a failed
+   check began, was told nothing of the other version: whatever it wrote stays in the task's copy, every file git lists
+   stays open, no commit is made there, and the turn ends as failed and names the files. The same holds in the task's
+   copies of other projects. Nothing that is saved outside a turn's end goes past such a file (`commit_rest`). The next
+   Update asks about them, and where such a file has no marks left its versions are put at `/opt/ref/both-versions` too,
+   as a document's are, for the agent to compare it with (`unsure_versions`; not for the copies of other projects). A
+   document that such a turn may have written counts as made of both only where the turn that
+   was asked changed it itself. `crates/workroom/tests/flow_told_to_combine.py` holds this.
    A project may name files that a command writes, and that command (`projects.made_files`, `projects.made_command`;
    `engine/made.rs`, `worktree/src/made.rs`): a built page, a lock file. Only the person sets them, on the page
    (`project.made_files`); no workflow action or agent tool does. Where a task and the base both changed any of them,

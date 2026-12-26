@@ -142,6 +142,7 @@ impl Engine {
     ) -> R<i64> {
         // Every run of an agent comes through here: a follow-up, a workflow's step, an update and a retry as well as a start.
         self.require_consent()?;
+        extra.may_combine(by);
         // A session is one task's for good. The rest of its row is read under the lock.
         let task_id = self.row("sessions", sid)?["task_id"].as_i64().unwrap_or(0);
         let asked = Asked {
@@ -645,6 +646,7 @@ impl Engine {
             tells_before: !chosen.ask.as_ref().is_some_and(|a| a.stays)
                 && (!super::super::rest::is_agent_command(asked.text)
                     || waited && asked.by.starts_with("workflow:")),
+            told_combine: extra.told_combine,
         };
         // With the turn: whether its agent is paused, and its row of the meter, which says whose turn it is. So a pause that
         // comes in the same moment either keeps the turn from being written, or finds it there.

@@ -35,8 +35,12 @@ impl Extra {
         v
     }
 
-    /// What Workroom asks for with the turn, put in what is kept of it: nothing for any other turn.
+    /// What Workroom asks for with the turn, put in what is kept of it, and that it may conclude a combining: nothing for
+    /// any other turn.
     fn ask_stored(&self, v: &mut Value) {
+        if self.told_combine {
+            v["told_combine"] = json!(true);
+        }
         if self.ask != super::writer::Ask::Nothing {
             v["ask"] = json!(self.ask.word());
             v["not_writer"] = json!(self.not_writer);
@@ -45,7 +49,7 @@ impl Extra {
     }
 
     /// That alone, for a cut turn that starts again: what was attached to it was given already. Empty for a turn
-    /// Workroom asked nothing with.
+    /// Workroom asked nothing with and that may conclude no combining.
     pub(super) fn stored_ask(&self) -> String {
         let mut v = json!({});
         self.ask_stored(&mut v);
@@ -150,6 +154,9 @@ impl Extra {
             by_lead: v["by_lead"] == json!(true),
             ask: super::writer::Ask::of(v["ask"].as_str().unwrap_or("")),
             not_writer: v["not_writer"] == json!(true),
+            // Its own, or that of the request that was joined to it in the line (`Engine::line_up`).
+            told_combine: v["told_combine"] == json!(true)
+                || v["first"]["ask"] == json!(super::writer::Ask::Combine.word()),
             apart: None,
             ahead: v["ahead"].as_str().map(str::to_string),
         }

@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-26",
+  "time": "15:45",
+  "kind": "fixed",
+  "title": "The project's side of a file is not lost",
+  "body": "When a file had two versions to combine, a step's agent that was not told of it could write the file anew, and that counted as combined. Now only an agent that was asked, or that you wrote to, can combine them. Else the task names the files, and Update goes on with it.",
+  "open": "",
+  "moved": []
+}

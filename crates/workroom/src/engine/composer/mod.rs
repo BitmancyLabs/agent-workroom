@@ -99,6 +99,9 @@ pub(super) struct Extra {
     pub ask: super::writer::Ask,
     /// That agent was asked already, and its account turned out not to be signed in: the next one takes it.
     pub not_writer: bool,
+    /// The turn may conclude a combining of two versions that is under way ([`Extra::may_combine`]). Kept with the turn
+    /// (`turns.told_combine`) and with every start again of it.
+    pub told_combine: bool,
     /// The turn's words and attachments without the person's: what is kept of a turn that waits. Said of one start alone.
     pub apart: Option<Box<Apart>>,
     /// Of a message that waited while the person said more: what they had said before it and no agent was told. What was
@@ -141,6 +144,24 @@ pub(super) struct Doc {
 }
 
 impl Extra {
+    /// Say of a turn that `by` starts whether it may conclude a combining: Workroom asks for that with it, or it is a
+    /// person's message, as that is a way to end one by hand. A start again is what the turn was, whoever began that.
+    pub(super) fn may_combine(&mut self, by: &str) {
+        let again = self.from_line
+            || self.front
+            || self.after_limit.is_some()
+            || self.after_restart.is_some();
+        let message = by == "person" && (self.queued.is_some() || !again);
+        self.told_combine |= match self.ask {
+            super::writer::Ask::Combine => true,
+            super::writer::Ask::Mend => false,
+            super::writer::Ask::Nothing => message,
+        };
+        if let Some(apart) = &mut self.apart {
+            apart.extra.told_combine = self.told_combine;
+        }
+    }
+
     /// Whether the message has anything attached.
     pub fn attached(&self) -> bool {
         !self.images.is_empty() || !self.files.is_empty() || !self.docs.is_empty()
@@ -504,6 +525,48 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Which turns may conclude a combining, and that it is kept with one that waits or starts again.
+    #[test]
+    fn a_turn_may_combine_when_it_was_asked_to_or_a_message_began_it() {
+        use crate::engine::{rest::AfterLimit, writer::Ask};
+        let may = |by: &str, mut extra: Extra| {
+            extra.may_combine(by);
+            (
+                extra.told_combine,
+                Extra::from_stored(&extra.stored_whole()).told_combine,
+            )
+        };
+        let asks = |ask| Extra {
+            ask,
+            ..Extra::default()
+        };
+        for by in ["workroom", "workflow:default/a", "person"] {
+            assert_eq!(may(by, asks(Ask::Combine)), (true, true), "{by}");
+            assert_eq!(may(by, asks(Ask::Mend)), (false, false), "{by}");
+            let message = by == "person";
+            assert_eq!(may(by, Extra::default()), (message, message), "{by}");
+        }
+        // A start again is what the turn was, also where a person had begun one that asked for something else.
+        for told_combine in [true, false] {
+            let again = Extra {
+                told_combine,
+                after_restart: Some(AfterLimit::default()),
+                ..Extra::default()
+            };
+            assert_eq!(may("person", again), (told_combine, told_combine));
+        }
+        // A message that waited in the line is still one.
+        let waited = Extra {
+            from_line: true,
+            queued: Some(7),
+            ..Extra::default()
+        };
+        assert!(may("person", waited).0);
+        // Joined in the line, the request is `first`.
+        let joined = |ask: &str| Extra::from_stored(&json!({"first": {"ask": ask}})).told_combine;
+        assert!(joined("combine") && !joined("mend"));
+    }
 
     /// A message comes in just as another turn of the task starts, one Workroom starts by itself: whoever wrote it did
     /// nothing wrong, and it waits like one written a moment later.
