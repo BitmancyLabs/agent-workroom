@@ -37,7 +37,7 @@ export type Orgs = { folder: string; orgs: Org[] };
 const ORGS = { queryKey: ["orgs"], queryFn: () => api<Orgs>("GET", "/api/orgs"), staleTime: 10_000 };
 export const useOrgs = () => useQuery<Orgs>(ORGS);
 /** All of them with everything each has, for the Organizations page. */
-export const useEveryOrg = () => useQuery<Orgs>({ queryKey: ["orgs", EVERY], queryFn: () => api("GET", at(EVERY, "/api/orgs")), staleTime: 10_000 });
+export const useEveryOrg = (enabled = true) => useQuery<Orgs>({ queryKey: ["orgs", EVERY], enabled, queryFn: () => api("GET", at(EVERY, "/api/orgs")), staleTime: 10_000 });
 // Read as the page opens, so its lists show the open organization's things from the first.
 export const readOrgs = () => queryClient.prefetchQuery(ORGS);
 

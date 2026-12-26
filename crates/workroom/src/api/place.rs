@@ -14,6 +14,7 @@
 //! A new kind of request needs a line in [`about`]; one that has none is refused by the tests, not by the server.
 
 use super::*;
+use crate::budgets::Scope;
 use crate::engine::{bad_input, named_in_body, not_found, Refusal, Thing};
 use std::collections::BTreeMap;
 
@@ -228,10 +229,15 @@ impl Counts {
 }
 
 /// What a budget in a request's body counts: an organization, for one of its workspaces and workflows too, or a project.
+/// Read as the engine reads it to save it, so that no other spelling goes past; what it cannot read it does not save.
 fn counted_by(body: &Value) -> Option<Thing> {
-    let scope = body["scope"].as_str()?;
-    let org = crate::engine::of_scope(scope).map(|org| Thing::Org(org.into()));
-    org.or_else(|| crate::engine::folder_of_scope(scope).map(|f| Thing::Folder(f.into())))
+    match Scope::parse(body["scope"].as_str()?.trim()).ok()? {
+        Scope::Org(org) | Scope::Workflow { org, .. } | Scope::Workspace { org, .. } => {
+            Some(Thing::Org(org))
+        }
+        Scope::Project(folder) => Some(Thing::ProjectIn(folder)),
+        Scope::Account(_) | Scope::Item => None,
+    }
 }
 
 /// Who sent a request: Workroom's page, or the program that says its name.
@@ -277,6 +283,7 @@ fn not_here(thing: &Thing, parts: &[&str]) -> Refusal {
         Thing::Org(id) => return by_name("organization", id, parts),
         Thing::Hook(id) => return by_name("hook", id, parts),
         Thing::Budget(id) => return by_name("budget", id, parts),
+        Thing::ProjectIn(folder) => return bad_input(crate::budgets::not_a_project(folder)),
         Thing::Folder(_) => {
             return bad_input("that folder is not one this organization's agents can be given")
         }

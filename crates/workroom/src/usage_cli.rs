@@ -11,7 +11,7 @@ use crate::db;
 /// `workroom usage`: what the meter holds, as a table, and the budgets below it.
 pub fn main(args: &[String]) -> ExitCode {
     let usage_line =
-        "usage: workroom usage [--by account|org|item|model|day] [--since DAY] [--json] [--home DIR]";
+        "usage: workroom usage [--by account|org|project|workspace|item|model|day] [--since DAY] [--json] [--home DIR]";
     let (mut by, mut since, mut json_out, mut home) = ("account".to_string(), None, false, None);
     let mut words = crate::cmdline::Words::new(args);
     while let Some(word) = words.next() {
@@ -47,14 +47,14 @@ pub fn main(args: &[String]) -> ExitCode {
             Some(text) => since_of(text, &tz)?,
             None => bounds(Period::Month, &tz, now)?.0,
         };
-        let rows = usage(&conn, &by, since, &tz, None, None)?;
-        let not_known = not_known(&conn, since, None, None)?;
         let settings = crate::settings::Settings::load()?;
         let (orgs, workspaces) = (settings.project_orgs(), settings.project_workspaces());
         let places = Places {
             orgs: &orgs,
             workspaces: &workspaces,
         };
+        let rows = usage(&conn, &by, since, &tz, None, None, &places)?;
+        let not_known = not_known(&conn, since, None, None)?;
         let budgets = settings.budgets()?;
         let views = budgets
             .iter()

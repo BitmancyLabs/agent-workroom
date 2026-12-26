@@ -9,11 +9,17 @@ import { logAction } from "@/components/workbench/log";
 import { Field, FormDialog, NAME_FIRST, Refusal, TextInput } from "@/components/app/form";
 import { limitChanges, NO_LIMITS, WorkspaceLimits, type Limits } from "@/components/app/limits-field";
 import { MarkdownArea } from "@/components/app/markdown-area";
-import { act, api, send } from "../lib/api";
-import type { Workspace } from "../lib/org";
-import { replace } from "../lib/route";
+import { BudgetsOf, idleWords } from "@/components/app/budgets-of";
+import { act, api, EVERY, send } from "../lib/api";
+import { budgetForm } from "../lib/budgets";
+import { setOrg, type Workspace } from "../lib/org";
+import { useBudgets, type Budget } from "../lib/queries";
+import { go, replace } from "../lib/route";
 import { toast } from "../lib/toast";
 import { plural } from "../lib/words";
+
+// This page shows every organization.
+const ALL_BUDGETS = `&org=${EVERY}`;
 
 type Of = Limits & { id: string; name: string };
 type Draft = Limits & { id?: string; name: string; about: string; notes: string };
@@ -69,6 +75,8 @@ function WorkspaceDialog({ org, draft, onClose, onChanged }: { org: Of; draft: D
 export function OrgWorkspaces({ org, list, nameOf, onChanged, asked }: { org: Of; list: Workspace[]; nameOf: (project: number) => string; onChanged: () => void; asked?: string }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [dialog, confirm] = useConfirm();
+  const budgets = useBudgets({}, ALL_BUDGETS).data?.budgets ?? [];
+  const own = (w: Workspace) => (b: Budget) => b.scope === `workspace:${org.id}/${w.id}`;
   useEffect(() => {
     if (!asked) return;
     const w = list.find((x) => x.id === asked);
@@ -84,7 +92,7 @@ export function OrgWorkspaces({ org, list, nameOf, onChanged, asked }: { org: Of
     const yes = await confirm({
       name: "workspace-remove", danger: true, yes: "Remove it", no: "Keep it", title: `Remove ${name} from ${org.name}?`,
       body: its.length ? `It still has ${its.join(", ")}. Put each in another workspace, or in none, first (Projects, below); until then it is not removed.`
-        : "Only the workspace goes: no project, task or file of yours is touched.",
+        : `Only the workspace goes: no project, task or file of yours is touched.${idleWords(budgets.filter(own(w)))}`,
     });
     if (!yes) return;
     // The answer says when files of the person's are left in its folder.
@@ -105,6 +113,9 @@ export function OrgWorkspaces({ org, list, nameOf, onChanged, asked }: { org: Of
                   {w.ok ? <div className="text-xs text-muted-foreground">{w.projects.length ? plural(w.projects.length, "project") : "No project yet"}</div>
                     : <div className="workspace-problem break-words text-xs text-destructive">Cannot be used: {w.problem}. {w.projects.length ? "Its projects are held as strictly as a limit goes until that is put right." : "No project can be put in it until that is put right."}</div>}
                   {w.about ? <div className="line-clamp-2 break-words text-xs text-muted-foreground" title={w.about}>{w.about}</div> : null}
+                  {/* The form is the open organization's, so this one is opened first. */}
+                  <BudgetsOf className="mt-1" what={w.name ?? w.id} query={ALL_BUDGETS} orgName={() => org.name} counts={(b) => own(w)(b) || b.scope === `org:${org.id}`}
+                    onSet={w.ok ? () => void setOrg(org.id).then((open) => { if (open) go(budgetForm({ workspace: w.id })); }) : undefined} />
                 </div>
                 {w.ok ? <Button variant="ghost" size="icon" className="workspace-edit flex-none" title={`Edit ${w.name}`} aria-label={`Edit the workspace ${w.name} of ${org.name}`}
                   onClick={() => setDraft(draftOf(w))}><Pencil /></Button> : null}

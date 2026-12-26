@@ -1,4 +1,4 @@
-//! Usage by account, organization, project or model.
+//! Usage by account, organization, project, workspace, item, model or day.
 
 use super::*;
 
@@ -30,7 +30,19 @@ fn told(only: Option<&Only>) -> (Option<String>, bool, Option<String>) {
     )
 }
 
-/// What the meter holds since `since`, added up by account, organization, item, model or day (`by`). Each row says how
+/// What [`usage`] can add up by.
+const BY: [&str; 7] = [
+    "account",
+    "org",
+    "project",
+    "workspace",
+    "item",
+    "model",
+    "day",
+];
+
+/// What the meter holds since `since`, added up by one of [`BY`]. By `project` and `workspace` a row has its `name`, and in
+/// `beside` what tells it from another of that name ([`Names::part`], by `places`). Each row says how
 /// many of its turns reported no cost and no tokens: a sum is of what was reported, and a row with nothing
 /// reported has no sum.
 pub fn usage(
@@ -40,12 +52,17 @@ pub fn usage(
     tz: &TimeZone,
     org: Option<&str>,
     only: Option<&Only>,
+    places: &Places,
 ) -> Result<Vec<Value>, String> {
-    if !["account", "org", "item", "model", "day"].contains(&by) {
+    if !BY.contains(&by) {
         return Err(format!(
-            "by is account, org, item, model or day (got {by:?})"
+            "by is account, org, project, workspace, item, model or day (got {by:?})"
         ));
     }
+    let names = ["project", "workspace"]
+        .contains(&by)
+        .then(|| places.names(conn))
+        .transpose()?;
     #[derive(Default)]
     struct Sum {
         turns: i64,
@@ -55,20 +72,28 @@ pub fn usage(
         no_tokens: i64,
         running: i64,
         title: String,
+        /// What a row by project or workspace says of itself.
+        part: Value,
     }
     let mut sums: BTreeMap<String, Sum> = BTreeMap::new();
     let (tasks, these, projects) = told(only);
+    let led = match names {
+        Some(_) => ", COALESCE(t.lead_of, 0) AS lead_of",
+        None => "",
+    };
     let rows = db::rows(
         conn,
         &format!(
-            "SELECT m.*, COALESCE(t.title, '') AS title FROM meter m LEFT JOIN tasks t ON t.id = m.task_id \
+            "SELECT m.*, COALESCE(t.title, '') AS title{led} FROM meter m LEFT JOIN tasks t ON t.id = m.task_id \
              WHERE {COUNTED} ORDER BY m.turn_id"
         ),
         params![since, org, tasks, these, projects],
     )?;
     for r in rows {
         let text = |k: &str| r[k].as_str().unwrap_or("").to_string();
+        let part = names.as_ref().map(|names| names.part(by, &r, org));
         let key = match by {
+            "project" | "workspace" => part.iter().map(|(sort, _)| sort.as_str()).collect(),
             "account" => text("account"),
             "org" => text("org"),
             // The model of the turn's last answer, as its program said it: the whole turn is counted under it, also
@@ -83,6 +108,7 @@ pub fn usage(
         let sum = sums.entry(key).or_default();
         sum.turns += 1;
         sum.title = text("title");
+        sum.part = part.map_or(Value::Null, |(_, its)| its);
         // A turn that still runs is counted by what its calls have used so far; what it has not said yet is not missing.
         let running = r["state"] == "running";
         sum.running += i64::from(running);
@@ -121,6 +147,9 @@ pub fn usage(
             });
             if by == "item" {
                 row["title"] = json!(s.title);
+            }
+            if let (Value::Object(its), Some(row)) = (s.part, row.as_object_mut()) {
+                row.extend(its);
             }
             row
         })
@@ -196,6 +225,10 @@ pub fn usage_table(by: &str, rows: &[Value]) -> String {
     ]];
     for r in rows {
         let name = match (&r[by], r["title"].as_str()) {
+            _ if r["name"].is_string() => match text_of(r, "beside") {
+                "" => text_of(r, "name").to_string(),
+                beside => format!("{} ({beside})", text_of(r, "name")),
+            },
             (Value::Number(n), Some(title)) => {
                 format!("{n} {}", title.chars().take(30).collect::<String>())
             }

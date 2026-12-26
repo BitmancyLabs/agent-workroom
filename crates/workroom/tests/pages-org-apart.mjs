@@ -280,14 +280,16 @@ try {
   await b.evaluate("localStorage.setItem('workroom.org', 'default')");
 
   // ------------------------------------------------------------------------------------------------- what the server gives
-  // Asked for one organization, an answer holds nothing of the other, and says only how much there is.
+  // Asked for one organization, an answer holds nothing of the other, and says only how much there is. Some have no word
+  // of their own here: Default's project is not called after it, and the other's left its workspace when it moved.
+  const plain = ["org", "account", "project", "workspace"].map((by) => `usage?by=${by}`);
   for (const org of ["default", LAB]) {
     const { word, other, name } = OF[org];
-    for (const p of ["notices", "record?limit=2000", "budgets", "usage?by=item", "usage?by=org", "usage?by=account", "find?q=said"]) {
+    for (const p of ["notices", "record?limit=2000", "budgets", "usage?by=item", "usage?by=org", "usage?by=account", "usage?by=project", "usage?by=workspace", "find?q=said"]) {
       const answer = await get(`/api/${p}${p.includes("?") ? "&" : "?"}org=${org}`);
       if (answer.entries) answer.entries = answer.entries.filter((e) => e.action !== "consent.accept");
       const said = JSON.stringify(answer), at = said.search(new RegExp(other, "i"));
-      ok(at < 0 && (new RegExp(word, "i").test(said) || p === "usage?by=org" || p === "usage?by=account"), `/api/${p} for ${name} holds its own and nothing of the other`, said.slice(Math.max(0, at - 150), at + 80));
+      ok(at < 0 && (new RegExp(word, "i").test(said) || plain.includes(p)), `/api/${p} for ${name} holds its own and nothing of the other`, said.slice(Math.max(0, at - 150), at + 80));
     }
   }
   sent.length = 0;

@@ -1,19 +1,21 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { BarChart3, CircleAlert, CircleCheck, Gauge, Pencil, Plus, Trash2, Unlock, OctagonX } from "lucide-react";
+import { BarChart3, CircleAlert, Gauge, Pencil, Plus, Trash2, Unlock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DataTable, EmptyState, ErrorState, LoadingRows, Picker, StatGrid, useConfirm, type Column, type PickOption } from "@/components/workbench";
 import { api, at, send } from "@/lib/api";
-import { orgOfItem, useLookedAt, type LookedAt } from "@/lib/here";
+import { NO_WORKSPACE, orgOfItem, projectsIn, usableWorkspaces, useLookedAt, type LookedAt } from "@/lib/here";
+import { budgetAsked, type Begin } from "@/lib/budgets";
+import { place, useNav, useRoute } from "@/lib/route";
 import { SHOW_ALL, ShowAllLine, WorkspaceChoice } from "@/components/app/workspace-choice";
-import { useOrg } from "@/lib/org";
+import { useEveryOrg, useOrg } from "@/lib/org";
 import { ScopeLine, useScope, type Scope } from "@/components/app/scope";
 import { useAccounts, useBudgets, type Budget, type BudgetStatus as Status } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { Page } from "./Page";
 import { ListCard, ProblemNote, RowMenu } from "./accounts-shared";
 import { amount, bare, compact, dollars, NOT_KNOWN, PERIOD_WORDS, scopeWords, whole } from "@/lib/figures";
-import { Pill } from "@/components/app/pill";
+import { StatePill } from "@/components/app/budgets-of";
 import { Field, FormDialog, Refusal, Segmented, TextInput } from "@/components/app/form";
 
 // Usage and budgets: what the meter holds, added up (GET /api/usage), and the limits checked before each turn
@@ -22,6 +24,8 @@ import { Field, FormDialog, Refusal, Segmented, TextInput } from "@/components/a
 
 type Row = {
   account?: string; org?: string; model?: string; item?: number; day?: string; title?: string;
+  // By project or workspace: which one (null: none of them), its name, and what tells it from another of that name.
+  project?: number | null; workspace?: string | null; name?: string; beside?: string;
   turns: number; running: number; cost_usd: number | null; turns_without_cost: number;
   input_tokens: number | null; output_tokens: number | null; cache_read_tokens: number | null; cache_write_tokens: number | null;
   turns_without_tokens: number;
@@ -31,19 +35,20 @@ type NotKnown = { what: "tokens" | "cost"; account: string; why: string; turns: 
 type UsageAnswer = { by: string; since: number; tz?: string | null; usage: Row[]; not_known?: NotKnown[]; note: string };
 
 type Period = "today" | "7" | "30";
-type By = "account" | "org" | "model" | "item" | "day";
+type By = "account" | "org" | "workspace" | "project" | "model" | "item" | "day";
 const PERIODS: { value: Period; label: string }[] = [{ value: "today", label: "Today" }, { value: "7", label: "7 days" }, { value: "30", label: "30 days" }];
 const BY: PickOption[] = [
   { value: "account", label: "By account" }, { value: "org", label: "By organization" },
+  { value: "workspace", label: "By workspace", description: "Where each project is now" }, { value: "project", label: "By project" },
   { value: "model", label: "By last model", description: "Each turn under the model of its last answer" },
   { value: "item", label: "By work item" }, { value: "day", label: "By day" },
 ];
-const BY_HEAD: Record<By, string> = { account: "Account", org: "Organization", model: "Last model", item: "Work item", day: "Day" };
+const BY_HEAD: Record<By, string> = { account: "Account", org: "Organization", workspace: "Workspace", project: "Project", model: "Last model", item: "Work item", day: "Day" };
 const KEYS = [["budgets"], ["usage"]];
-// Where a budget is changed: in the organization it counts, a project's as the server says it; one of an account, or of each item, is this computer's.
+// Where a budget is changed: in the organization the server says it is in, which for one that was removed is the built-in one; one of an account, or of each item, is this computer's.
 const orgOfScope = (scope = "") => /^(?:org|workflow|workspace):([^/]+)/.exec(scope)?.[1];
-const placeOf = (b: { id: string; scope: string; org?: string }, what = "", counts = "") => {
-  const org = b.org ?? orgOfScope(b.scope) ?? orgOfScope(counts), path = `/api/budgets/${encodeURIComponent(b.id)}${what}`;
+const placeOf = (b: { id: string; org?: string }, what = "", counts?: string) => {
+  const org = b.org ?? counts, path = `/api/budgets/${encodeURIComponent(b.id)}${what}`;
   return org ? at(org, path) : path;
 };
 
@@ -81,7 +86,9 @@ export default function UsagePage() {
   // Not before the organization's workspaces are known, or the whole would show first in place of the part.
   const enabled = !!look.whole;
   // Of one organization's part there is nothing to group by organization.
-  const by = chosen === "org" && scope.many && !scope.all ? "account" : chosen;
+  const spaces = !!look.whole?.workspaces.length;
+  const offered = BY.filter((o) => (o.value === "org" ? !scope.many || scope.all : o.value !== "workspace" || spaces));
+  const by = offered.some((o) => o.value === chosen) ? chosen : "account";
   const days = useMemo(() => daysOf(period), [period]);
   const since = days[0];
   const zone = useMemo(zoneQuery, []);
@@ -105,7 +112,7 @@ export default function UsagePage() {
     >
       <WorkspaceChoice look={{ ...look, word: part }} onChoose={chooseWorkspace} />
       <ScopeLine id="usage-scope" scope={scope} />
-      {part ? <ShowAllLine id="usage-part" look={look}>{`Showing only what was used ${look.at}. Budgets are not split by workspace.`}</ShowAllLine> : null}
+      {part ? <ShowAllLine id="usage-part" look={look}>{`Showing only what was used ${look.at}.`}</ShowAllLine> : null}
       {/* The kit's cards go by the window's width; here by the place's, with smaller figures and in two columns or one, so
           that no figure is cut: a card has room for $12,345.67, and a longer one goes on in a second line. */}
       <div className="[&_.wb-num]:whitespace-normal [&_.wb-num]:wrap-anywhere @max-[56rem]/main:[&_.wb-num]:text-3xl @max-[48rem]/main:[&>div]:grid-cols-2 @max-[35rem]/main:[&>div]:grid-cols-1"><StatGrid stats={[
@@ -121,9 +128,9 @@ export default function UsagePage() {
         <DayBars days={days} rows={rows} loading={loading} error={error} onRetry={() => void daily.refetch()} look={part ? look : undefined} />
       )}
 
-      <Breakdown by={by} options={scope.many && !scope.all ? BY.filter((o) => o.value !== "org") : BY} setBy={setBy} q={grouped} periodWords={part ? `${look.at} ${periodWords}` : periodWords} />
+      <Breakdown by={by} options={offered} setBy={setBy} q={grouped} periodWords={part ? `${look.at} ${periodWords}` : periodWords} />
       <NotKnownList rows={daily.data?.not_known ?? []} />
-      <BudgetList scope={scope} />
+      <BudgetList scope={scope} look={{ ...look, word: part, at: part ? look.at : "" }} />
     </Page>
   );
 }
@@ -201,13 +208,13 @@ type Shown = Row & { id: string; name: string; cost: number | null; tokens: numb
 function Breakdown({ by, options, setBy, q, periodWords }: { by: By; options: PickOption[]; setBy: (b: By) => void; q: ReturnType<typeof useQuery<UsageAnswer>>; periodWords: string }) {
   const rows: Shown[] = (q.data?.usage ?? []).map((r) => {
     const key = r[by];
-    const name = by === "item" ? `#${key} ${r.title ?? ""}`.trim() : by === "day" ? String(key) : String(key || (by === "model" ? "Not known" : "None"));
+    const name = by === "project" || by === "workspace" ? r.name ?? "" : by === "item" ? `#${key} ${r.title ?? ""}`.trim() : by === "day" ? String(key) : String(key || (by === "model" ? "Not known" : "None"));
     const missing = [r.turns_without_cost ? `cost: ${r.turns_without_cost}` : "", r.turns_without_tokens ? `tokens: ${r.turns_without_tokens}` : "", r.running ? `${r.running} running` : ""].filter(Boolean).join(", ");
-    return { ...r, id: String(key ?? name), name, cost: r.cost_usd, tokens: tokensOf(r), missing: missing || "—" };
+    return { ...r, id: r.name === undefined ? String(key ?? name) : `${key ?? ""} ${name} ${r.beside}`, name, cost: r.cost_usd, tokens: tokensOf(r), missing: missing || "—" };
   });
   const columns: Column<Shown>[] = [
     { key: "name", label: BY_HEAD[by], sort: true, mono: by === "day" || by === "model",
-      render: (r) => <span className="block max-w-[16rem] truncate" title={r.name}>{r.name}</span> },
+      render: (r) => <><span className="block max-w-[16rem] truncate" title={r.name}>{r.name}</span>{r.beside ? <span className="block max-w-[16rem] whitespace-normal break-words text-xs text-muted-foreground">{r.beside}</span> : null}</> },
     { key: "turns", label: "Turns", sort: true, align: "right", render: (r) => whole(r.turns) },
     { key: "cost", label: "Spend", sort: true, align: "right", render: (r) => (r.cost === null ? <span className="text-muted-foreground">{NOT_KNOWN}</span> : dollars(r.cost)) },
     { key: "tokens", label: "Tokens", sort: true, align: "right", render: (r) => (r.tokens === null ? <span className="text-muted-foreground">{NOT_KNOWN}</span> : whole(r.tokens)) },
@@ -238,15 +245,42 @@ function Breakdown({ by, options, setBy, q, periodWords }: { by: By; options: Pi
 
 // ------------------------------------------------------------------------------------------------- budgets
 
-function BudgetList({ scope }: { scope: Scope }) {
+// With a workspace on show, the budgets that hold its work, in the order a person looks for them: its own, its projects',
+// then those that hold other work with it. A workspace of its own and a project outside it count none of it.
+const ORDER = ["workspace", "project", "org", "workflow", "account", "item"];
+const orderOf = (b: Budget) => ORDER.indexOf(b.scope.split(":")[0]);
+function holding(all: Budget[], look: LookedAt): Budget[] {
+  if (!look.word) return all;
+  const its = (b: Budget) => b.scope.startsWith("workspace:") ? b.scope === `workspace:${look.whole?.id}/${look.word}`
+    : b.scope.startsWith("project:") ? !!look.here?.projects.some((p) => p.id === b.project) : (orgOfScope(b.scope) ?? look.whole?.id) === look.whole?.id;
+  return all.filter(its).sort((a, b) => orderOf(a) - orderOf(b));
+}
+
+function BudgetList({ scope, look }: { scope: Scope; look: LookedAt }) {
   const q = useBudgets({ refetchOnMount: "always" }, scope.query);
   const { orgs } = useOrg();
   const elsewhere = q.data?.elsewhere ?? 0;
   const orgName = (id: string) => orgs.find((o) => o.id === id)?.name ?? id;
-  const [editing, setEditing] = useState<{ budget: Budget | null } | null>(null);
+  const [editing, setEditing] = useState<{ budget: Budget | null; begin?: Begin } | null>(null);
   const [allowing, setAllowing] = useState<Budget | null>(null);
   const [dialog, confirm] = useConfirm();
-  const list = q.data?.budgets ?? [];
+  const all = q.data?.budgets ?? [], list = holding(all, look), left = all.length - list.length;
+  // A new one starts with the workspace on show, or with what the address asks for (`budgetForm`), which is asked once.
+  const add = () => setEditing({ budget: null, begin: look.word && look.word !== NO_WORKSPACE ? { workspace: look.word } : undefined });
+  const [route, { replace }] = [useRoute(), useNav()];
+  const asked = route.view === "usage" ? route.query.budget : undefined, read = !!look.whole;
+  useEffect(() => {
+    if (!asked || !read) return;
+    const begin = budgetAsked(asked);
+    if (begin) setEditing({ budget: null, begin });
+    replace(place("usage", [], { ...route.query, budget: null }));
+  }, [asked, read]); // eslint-disable-line react-hooks/exhaustive-deps
+  // An organization's own limit in the same measure and period holds what one of its workspaces or projects may use.
+  const above = (b: Budget) => {
+    const org = b.gone || !/^(workspace|project):/.test(b.scope) ? undefined : b.org;
+    const its = org && all.find((o) => o.scope === `org:${org}` && o.measure === b.measure && o.period === b.period);
+    return its ? `${orgName(org)}’s budget of ${amount(its.measure, its.limit)} ${PERIOD_WORDS[its.period]} counts these turns too: whichever is used up first stops the work.` : undefined;
+  };
   const remove = async (b: Budget) => {
     const yes = await confirm({ name: "budget-remove", danger: true, yes: "Remove budget", title: `Remove the budget ${b.id}?`,
       body: "Nothing is checked against it from the next turn on. What the meter counted stays." });
@@ -256,36 +290,29 @@ function BudgetList({ scope }: { scope: Scope }) {
     <>
       <ProblemNote problem={q.data?.problem} />
       <ListCard id="budget-list" title="Budgets" count={q.data ? list.length : undefined}
-        actions={<Button id="budget-add" className="wb-glow wb-press h-10 rounded-full px-5" onClick={() => setEditing({ budget: null })}><Plus className="size-4" /> Add budget</Button>}>
+        actions={<Button id="budget-add" className="wb-glow wb-press h-10 rounded-full px-5" onClick={add}><Plus className="size-4" /> Add budget</Button>}>
         <p className="-mt-1 px-5 pb-3 text-sm text-muted-foreground">Each is checked before a turn starts. A turn that has started runs to its end, so a budget can be passed by the turn that crosses it.{elsewhere ? <span id="budgets-elsewhere">{` ${elsewhere} more ${elsewhere === 1 ? "is" : "are"} for other organizations.`}</span> : null}</p>
+        {look.word && left > 0 ? <p id="budgets-left-out" className="-mt-2 px-5 pb-3 text-sm text-muted-foreground">{`Showing those that hold the work ${look.at}. ${left} ${left === 1 ? "other is" : "others are"} left out.`}</p> : null}
         {q.isError ? <ErrorState name="budgets" body={(q.error as Error).message} onRetry={() => void q.refetch()} />
           : q.isPending ? <LoadingRows rows={3} label="Loading budgets" />
           : list.length === 0 ? (
-            <EmptyState icon={<Gauge className="size-5" />} title="No budget yet"
-              body="Set a limit in dollars, tokens or turns for an account, an organization, a workflow or each work item. Workroom checks it before each turn."
-              action={<Button variant="outline" className="h-10 rounded-full" onClick={() => setEditing({ budget: null })}><Plus className="size-4" /> Add budget</Button>} />
+            <EmptyState icon={<Gauge className="size-5" />} title={left ? `No budget for the work ${look.at} yet` : "No budget yet"}
+              body="Set a limit in dollars, tokens or turns for an organization, one project, an account, a workflow or each work item. Workroom checks it before each turn."
+              action={<Button variant="outline" className="h-10 rounded-full" onClick={add}><Plus className="size-4" /> Add budget</Button>} />
           ) : (
             <ul className="divide-y border-t">
               {list.map((b) => (
-                <BudgetRow key={b.id} b={b} scope={scopeWords(b.scope, orgName)}
+                <BudgetRow key={b.id} b={b} scope={scopeWords(b.scope, orgName, b)} above={above(b)}
                   onEdit={() => setEditing({ budget: b })} onAllow={() => setAllowing(b)} onRemove={() => void remove(b)} />
               ))}
             </ul>
           )}
       </ListCard>
-      {editing && <BudgetDialog budget={editing.budget} scope={scope} onClose={() => setEditing(null)} />}
+      {editing && <BudgetDialog budget={editing.budget} begin={editing.begin} scope={scope} onClose={() => setEditing(null)} />}
       {allowing && <AllowDialog budget={allowing} onClose={() => setAllowing(null)} />}
       {dialog}
     </>
   );
-}
-
-function StatePill({ s }: { s: Partial<Status> }) {
-  if (s.state === "stopped") return <Pill tone="red" icon={OctagonX}>Stopped</Pill>;
-  if (s.state === "allowed") return <Pill tone="amber" icon={Unlock}>{whole(s.allowed_turns_left)} more {s.allowed_turns_left === 1 ? "turn" : "turns"} allowed</Pill>;
-  if (s.state === "warn") return <Pill tone="amber" icon={CircleAlert}>Near its limit</Pill>;
-  if (s.spent === null) return <Pill icon={CircleAlert}>Not known</Pill>;
-  return <Pill tone="green" icon={CircleCheck}>Within limit</Pill>;
 }
 
 /** Used against the limit, with the point where it warns marked on the track. */
@@ -301,13 +328,14 @@ function Meter({ s, warnAt, label }: { s: Partial<Status>; warnAt: number; label
   );
 }
 
-function BudgetRow({ b, scope, onEdit, onAllow, onRemove }: { b: Budget; scope: string; onEdit: () => void; onAllow: () => void; onRemove: () => void }) {
+function BudgetRow({ b, scope, above, onEdit, onAllow, onRemove }: { b: Budget; scope: string; above?: string; onEdit: () => void; onAllow: () => void; onRemove: () => void }) {
   const stopped = b.state === "stopped" || b.state === "allowed" || (b.items ?? []).some((i) => i.state === "stopped" || i.state === "allowed");
   const ends = b.period === "total" ? "No period: all of the meter" : b.period_end_shown ? `Starts again ${b.period_end_shown}` : (b.items?.[0]?.period_end_shown ? `Starts again ${b.items[0].period_end_shown}` : "");
   return (
     <li data-budget={b.id} className="relative grid grid-cols-1 gap-3 px-5 py-4 @min-[46rem]/main:grid-cols-[minmax(0,15rem)_minmax(0,1fr)_auto] @min-[46rem]/main:items-center @min-[46rem]/main:gap-6">
       <div className="min-w-0 pr-10 @min-[46rem]/main:pr-0">
         <div className="truncate font-semibold" title={scope}>{scope}</div>
+        {b.beside && !b.gone ? <div className="break-words text-xs text-muted-foreground">{b.beside}</div> : null}
         <div className="mt-0.5 flex flex-wrap gap-x-2 text-xs text-muted-foreground">
           <span className="font-mono">{b.id}</span><span aria-hidden>·</span>
           <span className="wb-num">{amount(b.measure, b.limit)} {PERIOD_WORDS[b.period]}</span>
@@ -331,6 +359,7 @@ function BudgetRow({ b, scope, onEdit, onAllow, onRemove }: { b: Budget; scope: 
           <span>Warns at {b.warn_at}%</span>
           {ends && <span>{ends}</span>}
         </div>
+        {above && <p data-above className="text-xs text-muted-foreground">{above}</p>}
         {b.problem && <p className="text-xs text-destructive">{b.problem}</p>}
         {b.cannot_measure && <p className="text-xs text-wb-s-amber">It cannot count this account’s turns: {b.cannot_measure}. A budget in turns always can.</p>}
         {(b.unmeasured ?? []).map((u) => (
@@ -341,8 +370,7 @@ function BudgetRow({ b, scope, onEdit, onAllow, onRemove }: { b: Budget; scope: 
         {stopped && <Button variant="outline" className="wb-press h-10 rounded-full" onClick={onAllow} id={`budget-allow-${b.id}`}><Unlock className="size-4" /> Allow more turns</Button>}
         <div className="absolute right-3 top-3 @min-[46rem]/main:static">
           <RowMenu label={`More for the budget ${b.id}`} actions={[
-            // The form does not know a workspace's or a project's yet: saving it would say it counts something else.
-            ...(/^(workspace|project):/.test(b.scope) ? [] : [{ label: "Edit", icon: Pencil, run: onEdit, id: `budget-edit-${b.id}` }]),
+            { label: "Edit", icon: Pencil, run: onEdit, id: `budget-edit-${b.id}` },
             // A budget of each item lets turns past it for one item: with no item counted yet, there is none to choose.
             ...(!stopped && !(b.items && !b.items.length) ? [{ label: "Allow more turns", icon: Unlock, run: onAllow, id: `budget-allow-menu-${b.id}` }] : []),
             { label: "Remove", icon: Trash2, run: onRemove, danger: true, id: `budget-remove-${b.id}` },
@@ -375,30 +403,38 @@ function ItemMeters({ b }: { b: Budget }) {
 
 // ------------------------------------------------------------------------------------------------- the forms
 
-type ScopeKind = "account" | "org" | "workflow" | "item";
-type BForm = { id: string; scopeKind: ScopeKind; account: string; org: string; workflow: string; measure: Budget["measure"]; limit: string; period: Budget["period"]; tz: string; warn_at: string };
+type ScopeKind = "account" | "org" | "workspace" | "project" | "workflow" | "item";
+// `project`: its folder, by which the budget names it.
+type BForm = { id: string; scopeKind: ScopeKind; account: string; org: string; workflow: string; workspace: string; project: string; measure: Budget["measure"]; limit: string; period: Budget["period"]; tz: string; warn_at: string };
 
 function formOf(b: Budget | null, org: string): BForm {
-  const f: BForm = { id: "", scopeKind: "account", account: "", org, workflow: "", measure: "usd", limit: "", period: "month", tz: "", warn_at: "80" };
+  const f: BForm = { id: "", scopeKind: "account", account: "", org, workflow: "", workspace: "", project: "", measure: "usd", limit: "", period: "month", tz: "", warn_at: "80" };
   if (!b) return f;
   const [kind, rest] = b.scope === "item" ? ["item", ""] : [b.scope.slice(0, b.scope.indexOf(":")), b.scope.slice(b.scope.indexOf(":") + 1)];
   const sk = kind as ScopeKind;
   return {
     ...f, id: b.id, scopeKind: sk, measure: b.measure, period: b.period, limit: String(b.limit), tz: b.tz ?? "", warn_at: String(b.warn_at),
-    account: sk === "account" ? rest : "", org: sk === "org" ? rest : sk === "workflow" ? rest.split("/")[0] : org,
+    account: sk === "account" ? rest : "", org: orgOfScope(b.scope) ?? b.org ?? org,
+    workspace: sk === "workspace" ? rest.split("/")[1] : "", project: sk === "project" ? rest : "",
     workflow: sk === "workflow" ? rest.split("/").slice(1).join("/") : "",
   };
 }
-const scopeOf = (f: BForm) => (f.scopeKind === "item" ? "item" : f.scopeKind === "account" ? `account:${f.account}` : f.scopeKind === "org" ? `org:${f.org}` : `workflow:${f.org}/${f.workflow}`);
+const scopeOf = (f: BForm) => (f.scopeKind === "item" ? "item" : f.scopeKind === "account" ? `account:${f.account}` : f.scopeKind === "org" ? `org:${f.org}` : f.scopeKind === "project" ? `project:${f.project}` : f.scopeKind === "workspace" ? `workspace:${f.org}/${f.workspace}` : `workflow:${f.org}/${f.workflow}`);
 const bodyOf = (f: BForm) => ({ scope: scopeOf(f), measure: f.measure, limit: f.limit.trim(), period: f.period, tz: f.tz.trim(), warn_at: f.warn_at.trim() });
 
 // `scope`: the organizations and accounts it can count are the page's, the open one's unless all are shown.
-function BudgetDialog({ budget, scope, onClose }: { budget: Budget | null; scope: Scope; onClose: () => void }) {
+// `begin`: what a new one starts with.
+function BudgetDialog({ budget, begin, scope, onClose }: { budget: Budget | null; begin?: Begin; scope: Scope; onClose: () => void }) {
   const editing = budget !== null;
   const { id: org, orgs: every } = useOrg();
   // The one it was opened in, also when another is opened meanwhile.
   const [opened] = useState(org);
-  const start = useMemo(() => formOf(budget, opened), [budget, opened]);
+  const start = useMemo(() => {
+    const f = formOf(budget, opened);
+    if (!begin) return f;
+    return "workspace" in begin ? { ...f, scopeKind: "workspace" as const, workspace: begin.workspace }
+      : { ...f, scopeKind: "project" as const, project: projectsIn(scope.st, opened).find((p) => p.id === begin.project)?.path ?? "" };
+  }, [budget, opened, begin]); // eslint-disable-line react-hooks/exhaustive-deps
   const [f, setF] = useState<BForm>(start);
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -416,23 +452,41 @@ function BudgetDialog({ budget, scope, onClose }: { budget: Budget | null; scope
     return { ...s, account: id, measure };
   });
   // One that counts an organization stays with it: another organization's is a budget of its own.
-  const its = orgOfScope(budget?.scope);
+  const its = budget?.org;
   const orgs = every.filter((o) => (its ? o.id === its : scope.shows(o.id) || o.id === f.org));
+  // What it counts now is a choice too when it is gone, in the organization that had it.
+  const goneOf = (now: string, there: PickOption[]): PickOption[] =>
+    (now && !there.some((o) => o.value === now) ? [...there, { value: now, label: now, description: "It is not there, or cannot be used" }] : there);
+  const orgOptions = goneOf(its ? start.org : "", orgs.map((o) => ({ value: o.id, label: o.name, description: o.id })));
   const workflows = useQuery<{ workflows: { id: string; name: string }[] }>({
     queryKey: ["budget-workflows", f.org], enabled: f.scopeKind === "workflow" && !!f.org,
     queryFn: () => api("GET", `/api/orgs/${encodeURIComponent(f.org)}/workflows`),
   });
+  // Its workspaces and projects, by name. Those of an organization that is not open are read where all are shown.
+  const everyOrg = useEveryOrg(scope.every).data?.orgs;
+  const spacesOf = (id: string) => usableWorkspaces((scope.every ? everyOrg : every)?.find((o) => o.id === id));
+  const gone = (kind: ScopeKind, id: string, there: PickOption[]): PickOption[] =>
+    goneOf(start.scopeKind === kind && start.org === f.org ? id : "", there);
+  const spaces = gone("workspace", start.workspace, spacesOf(f.org).map((w) => ({ value: w.id, label: w.name ?? w.id, description: w.about || undefined })));
+  const listed = projectsIn(scope.st, f.org) as { id: number; name: string; path: string }[];
+  const projects = gone("project", start.project, listed.map((p) => ({ value: p.path, label: p.name, description: listed.some((o) => o.id !== p.id && o.name === p.name) ? p.path : undefined })));
+  const kinds: { value: ScopeKind; label: string }[] = [{ value: "account", label: "An account" }, { value: "org", label: "An organization" },
+    ...(f.scopeKind === "workspace" || orgs.some((o) => spacesOf(o.id).length) ? [{ value: "workspace" as const, label: "A workspace" }] : []),
+    { value: "project", label: "A project" }, { value: "workflow", label: "A workflow" }, { value: "item", label: "Each item" }];
   const missing: Partial<Record<keyof BForm, string>> = {};
   if (tried) {
     if (!editing && !f.id.trim()) missing.id = "Give it a short id, such as claude-month.";
     if (f.scopeKind === "account" && !f.account) missing.account = "Choose the account it counts.";
     if (f.scopeKind === "workflow" && !f.workflow) missing.workflow = "Choose the workflow it counts.";
+    if (f.scopeKind === "workspace" && !f.workspace) missing.workspace = "Choose the workspace it counts.";
+    if (f.scopeKind === "project" && !f.project) missing.project = "Choose the project it counts.";
     if (!f.limit.trim()) missing.limit = "Say how much: a number above 0.";
   }
   const save = async () => {
     setTried(true); setRefused(null);
     const f2 = f;
-    if (!f2.limit.trim() || (!editing && !f2.id.trim()) || (f2.scopeKind === "account" && !f2.account) || (f2.scopeKind === "workflow" && !f2.workflow)) return;
+    if (!f2.limit.trim() || (!editing && !f2.id.trim()) || (f2.scopeKind === "account" && !f2.account) || (f2.scopeKind === "workflow" && !f2.workflow)
+      || (f2.scopeKind === "workspace" && !f2.workspace) || (f2.scopeKind === "project" && !f2.project)) return;
     setBusy(true);
     const body: Record<string, string> = bodyOf(f2);
     let res;
@@ -440,7 +494,7 @@ function BudgetDialog({ budget, scope, onClose }: { budget: Budget | null; scope
       const before = bodyOf(start) as Record<string, string>;
       const changed = Object.fromEntries(Object.entries(body).filter(([k, v]) => v !== before[k]));
       if (!Object.keys(changed).length) { setBusy(false); onClose(); return; }
-      res = await send(placeOf(budget, "", body.scope), changed, KEYS);
+      res = await send(placeOf(budget, "", f2.scopeKind === "account" || f2.scopeKind === "item" ? undefined : f2.org), changed, KEYS);
     } else {
       res = await send(at(f2.org || org, "/api/budgets"), { id: f2.id.trim(), ...Object.fromEntries(Object.entries(body).filter(([, v]) => v !== "")) }, KEYS);
     }
@@ -460,23 +514,34 @@ function BudgetDialog({ budget, scope, onClose }: { budget: Budget | null; scope
       <div className="grid gap-2">
         <span className="text-sm font-semibold">What it counts</span>
         <Segmented name="scope" label="What it counts" value={f.scopeKind} onChange={(v) => set("scopeKind", v)}
-          options={[{ value: "account", label: "An account" }, { value: "org", label: "An organization" }, { value: "workflow", label: "A workflow" }, { value: "item", label: "Each item" }]} />
+          options={kinds} />
         {f.scopeKind === "account" && (
           <Choice label="Account" error={missing.account}>
             <Picker name="budget-account" label="Account" placeholder="Choose an account" value={f.account} onChange={pickAccount} className="h-10 max-w-none"
               options={(accounts.data?.accounts ?? []).filter((a) => scope.offers(a.orgs) || a.id === f.account).map((a) => ({ value: a.id, label: a.label, description: `${a.id} · ${a.kind_name}` }))} />
           </Choice>
         )}
-        {(f.scopeKind === "org" || f.scopeKind === "workflow") && (
+        {(f.scopeKind === "org" || f.scopeKind === "workflow" || ((f.scopeKind === "workspace" || f.scopeKind === "project") && orgOptions.length > 1)) && (
           <Choice label="Organization">
-            <Picker name="budget-org" label="Organization" value={f.org} onChange={(v) => setF((s) => ({ ...s, org: v, workflow: "" }))} className="h-10 max-w-none"
-              options={orgs.map((o) => ({ value: o.id, label: o.name, description: o.id }))} />
+            <Picker name="budget-org" label="Organization" value={f.org} onChange={(v) => setF((s) => ({ ...s, org: v, workflow: "", workspace: "", project: "" }))} className="h-10 max-w-none"
+              options={orgOptions} />
           </Choice>
         )}
         {f.scopeKind === "workflow" && (
           <Choice label="Workflow" error={missing.workflow}>
             <Picker name="budget-workflow" label="Workflow" placeholder={workflows.isPending ? "Loading…" : "Choose a workflow"} value={f.workflow} onChange={(v) => set("workflow", v)} className="h-10 max-w-none"
-              options={(workflows.data?.workflows ?? []).map((w) => ({ value: w.id, label: w.name, description: w.id }))} />
+              options={workflows.isPending ? [] : gone("workflow", start.workflow, (workflows.data?.workflows ?? []).map((w) => ({ value: w.id, label: w.name, description: w.id })))} />
+          </Choice>
+        )}
+        {f.scopeKind === "workspace" && (
+          <Choice label="Workspace" error={missing.workspace}>
+            <Picker name="budget-workspace" label="Workspace" placeholder="Choose a workspace" value={f.workspace} onChange={(v) => set("workspace", v)} className="h-10 max-w-none" options={spaces} />
+            <p className="text-xs text-muted-foreground">It counts the projects that are in the workspace now. One you put in later brings what it has used in the period.</p>
+          </Choice>
+        )}
+        {f.scopeKind === "project" && (
+          <Choice label="Project" error={missing.project}>
+            <Picker name="budget-project" label="Project" placeholder="Choose a project" value={f.project} onChange={(v) => set("project", v)} className="h-10 max-w-none" options={projects} />
           </Choice>
         )}
         {f.scopeKind === "item" && <p className="text-xs text-muted-foreground">The limit holds for every work item, and each is counted by itself.</p>}

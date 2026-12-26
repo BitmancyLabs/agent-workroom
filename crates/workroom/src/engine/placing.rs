@@ -47,7 +47,7 @@ fn thing_of(entry: &Value) -> Option<String> {
 }
 
 /// The organization a budget's scope names; none for an account's, for a project's and for the one of each item.
-pub(crate) fn of_scope(scope: &str) -> Option<&str> {
+fn of_scope(scope: &str) -> Option<&str> {
     let named = ["org:", "workflow:", "workspace:"]
         .iter()
         .find_map(|kind| scope.strip_prefix(kind))?;
@@ -55,7 +55,7 @@ pub(crate) fn of_scope(scope: &str) -> Option<&str> {
 }
 
 /// The folder of the project a budget's scope names.
-pub(crate) fn folder_of_scope(scope: &str) -> Option<&str> {
+fn folder_of_scope(scope: &str) -> Option<&str> {
     scope.strip_prefix("project:")
 }
 
@@ -78,6 +78,8 @@ pub(crate) enum Thing {
     Notice(i64),
     Hook(String),
     Budget(String),
+    /// The project in this very folder, as a budget names it.
+    ProjectIn(String),
     /// A folder of this computer, by its whole path.
     Folder(String),
 }
@@ -214,6 +216,15 @@ fn is_there(org: &str) -> bool {
 /// An organization as the lists have it, as [`Placing::listed`] says it.
 fn listed(org: &str) -> String {
     if is_there(org) { org } else { DEFAULT }.to_string()
+}
+
+/// The organization a budget is listed and changed in; none for an account's and for the one of each item. One of an
+/// organization that was removed is the built-in one's, as its projects are.
+pub(super) fn org_of_budget(agents: &settings::Agents, budget: &budgets::Budget) -> Option<String> {
+    match &budget.scope {
+        budgets::Scope::Project(folder) => Some(listed(agents.org_of(folder))),
+        scope => of_scope(&scope.text()).map(listed),
+    }
 }
 
 impl Engine {
@@ -548,11 +559,13 @@ impl Engine {
             Thing::Budget(id) => {
                 let agents = self.agents();
                 let budget = agents.budgets.iter().find(|b| b.id == *id)?;
-                if let budgets::Scope::Project(folder) = &budget.scope {
-                    return org(agents.org_of(folder));
-                }
-                Some(of_scope(&budget.scope.text()).map_or(At::Computer, |o| At::Org(listed(o))))
+                Some(org_of_budget(&agents, budget).map_or(At::Computer, At::Org))
             }
+            // Where no project is, there is nothing of anybody's: the request itself is refused, in the same words.
+            Thing::ProjectIn(folder) => match self.db(|c| project_folder::at(c, folder)).ok()? {
+                Some(project) => self.at(&Thing::Project(project["id"].as_i64()?)),
+                None => Some(At::Computer),
+            },
             // Asked for by [`Engine::is_open_in`]: a link has two ends, a folder may hold several projects.
             Thing::Link(_) | Thing::Folder(_) => None,
         }

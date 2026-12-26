@@ -27,6 +27,8 @@
 
 use std::sync::Arc;
 
+use super::agents_page::SAVING_ORG_FILES;
+use super::placing::org_of_budget;
 use super::settings_page::SAVING_SETTINGS;
 use super::*;
 use crate::budgets::{self, Budget, BudgetText, Measure, Reported, Turn, BUDGET_KEYS};
@@ -242,12 +244,10 @@ fn reported(kind: AgentKind, no_price: &str, chosen: &str, end: &TurnEnd) -> Rep
 }
 
 /// What a person is told when a budget stopped a turn from starting: why, and what they can do, in words. How a
-/// program asks for the same is not in these words (`stop_api`).
-fn stop_words(why: &[String], budgets: &[&str]) -> String {
-    let (which, its) = match budgets {
-        [one] => (format!("the budget {one}"), "its"),
-        many => (format!("the budgets {}", many.join(", ")), "their"),
-    };
+/// program asks for the same is not in these words (`stop_api`). `budgets`: each as [`Engine::called`] has it.
+fn stop_words(why: &[String], budgets: &[String]) -> String {
+    let which = budgets.join(" and ");
+    let its = if budgets.len() == 1 { "its" } else { "their" };
     format!(
         "no turn was started: {}. Nothing that was running was stopped. To go on, raise {its} limit in the \
          settings file, or allow more turns past {which}; then send your message or choose the outcome again.",
@@ -268,10 +268,18 @@ fn stop_api(b: &Budget, task_id: i64) -> Value {
     })
 }
 
-/// What a person is told after allowing more turns past a budget.
-fn allowed_words(left: i64, id: &str, in_period: bool, over: bool) -> String {
+/// The first letter of a sentence.
+fn first(words: &str) -> String {
+    let mut letters = words.chars();
+    letters
+        .next()
+        .map_or(String::new(), |c| c.to_uppercase().chain(letters).collect())
+}
+
+/// What a person is told after allowing more turns past a budget (`which`, as [`Engine::called`] has it).
+fn allowed_words(left: i64, which: &str, in_period: bool, over: bool) -> String {
     format!(
-        "{left} more turn{} may start past the budget {id}{}{}. Send your message again, or choose the item's outcome again, to go on.",
+        "{left} more turn{} may start past {which}{}{}. Send your message again, or choose the item's outcome again, to go on.",
         if left == 1 { "" } else { "s" },
         if in_period { " in this period" } else { "" },
         if over { "" } else { " (it is not used up now, so they are kept until it is)" },
@@ -305,6 +313,110 @@ impl Engine {
             folder,
             ..Self::budget_turn(task, agent)
         })
+    }
+
+    /// What people call the projects and workspaces now.
+    fn budget_names(&self, agents: &settings::Agents) -> R<budgets::Names> {
+        self.db(|c| places_of(agents).names(c))
+    }
+
+    /// A budget in a sentence, and what it allows: "the budget claude-month" with "$50.00 this month for account:claude".
+    /// One of a workspace or a project is called by the name a person gave that: "the budget for the workspace Marketing"
+    /// with "$50.00 this month". The record keeps its id and what it counts.
+    fn budget_called(&self, b: &Budget) -> (String, String) {
+        let named = asks_where(&b.scope)
+            .then(|| self.budget_names(&self.agents()).ok()?.words(&b.scope))
+            .flatten();
+        match named {
+            Some(thing) => (format!("the budget for {thing}"), b.how_much()),
+            None => (format!("the budget {}", b.id), b.in_words()),
+        }
+    }
+
+    /// "$50.00 this month for the workspace Marketing": what a budget is, as a person says it.
+    fn said_whole(&self, b: &Budget) -> String {
+        match self.budget_called(b) {
+            (which, much) if asks_where(&b.scope) => {
+                format!("{much} {}", which.trim_start_matches("the budget "))
+            }
+            (_, whole) => whole,
+        }
+    }
+
+    /// A new budget, or one that is to count something else, names a workspace the organization has or a project that is
+    /// there. Asked with the organizations' files held, so that no workspace goes meanwhile.
+    fn is_there_to_count(&self, scope: &budgets::Scope) -> R<()> {
+        match scope {
+            budgets::Scope::Workspace { org, id } if !is_workspace(org, id) => {
+                let org = self.budget_names(&self.agents())?.org(org);
+                let why = budgets::no_workspace(&org, id);
+                Err(bad_input(format!("not saved: {why}")))
+            }
+            budgets::Scope::Project(folder) => {
+                let there = self.db(|c| project_folder::at(c, folder))?;
+                match there.is_some_and(|p| p["kind"] != chats::CHATS) {
+                    true => Ok(()),
+                    false => Err(bad_input(budgets::not_a_project(folder))),
+                }
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// The budgets of one workspace.
+    fn budgets_of_workspace(&self, org: &str, id: &str) -> Vec<Budget> {
+        let its = budgets::Scope::Workspace {
+            org: org.into(),
+            id: id.into(),
+        };
+        let agents = self.agents();
+        let all = agents.budgets.iter().filter(|b| b.scope == its);
+        all.cloned().collect()
+    }
+
+    /// What is said of a workspace's budgets when it is taken away; empty where it has none. They stay: a person takes a
+    /// budget out, and nobody else.
+    pub(super) fn left_without(&self, org: &str, id: &str) -> String {
+        let all = self.budgets_of_workspace(org, id);
+        let much: Vec<String> = all.iter().map(Budget::how_much).collect();
+        match much.len() {
+            0 => String::new(),
+            1 => format!(
+                " Its budget ({}) stays under Usage and budgets and counts nothing from now on.",
+                much[0]
+            ),
+            _ => format!(
+                " Its budgets ({}) stay under Usage and budgets and count nothing from now on.",
+                much.join(", ")
+            ),
+        }
+    }
+
+    /// What is said when a project goes from one workspace to another, each as its organization and id: a budget of either
+    /// counts the projects that are in it now, so what the project used goes along. Empty where neither has one.
+    pub(super) fn use_goes_along(
+        &self,
+        from: Option<(&str, &str)>,
+        to: Option<(&str, &str)>,
+    ) -> String {
+        let of = |at: Option<(&str, &str)>, end: [&str; 2]| {
+            let all = at.map_or_else(Vec::new, |(org, id)| self.budgets_of_workspace(org, id));
+            let which = self.budget_called(all.first()?).0;
+            Some(match all.len() {
+                1 => format!("{which} {}", end[0]),
+                _ => format!("{} {}", which.replacen("budget", "budgets", 1), end[1]),
+            })
+        };
+        let from = of(from, ["no longer counts it", "no longer count it"]);
+        let to = of(to, ["counts it now", "count it now"]);
+        let parts: Vec<String> = from.into_iter().chain(to).collect();
+        if parts.is_empty() {
+            return String::new();
+        }
+        format!(
+            "What the project has used in this period goes along: {}.",
+            parts.join(", and ")
+        )
     }
 
     /// Once in a budget's period (and, for an `item` budget, once for the item): true the first time.
@@ -364,8 +476,9 @@ impl Engine {
                     no(
                         409,
                         format!(
-                            "the budget {} could not be checked, so no turn it counts starts: {}",
-                            b.id, e.text
+                            "{} could not be checked, so no turn it counts starts: {}",
+                            self.budget_called(b).0,
+                            e.text
                         ),
                     )
                 })?;
@@ -396,13 +509,13 @@ impl Engine {
             }
         }
         if !stops.is_empty() {
+            let called: Vec<_> = stops.iter().map(|(b, _)| self.budget_called(b)).collect();
             let why: Vec<String> = stops
                 .iter()
-                .map(|(b, s)| {
+                .zip(&called)
+                .map(|((b, s), (which, whole))| {
                     format!(
-                        "the budget {} ({}) is used up: {} of {} counted{}",
-                        b.id,
-                        b.in_words(),
+                        "{which} ({whole}) is used up: {} of {} counted{}",
                         b.measure.amount(s.spent),
                         b.measure.amount(b.limit),
                         match s.end {
@@ -419,7 +532,10 @@ impl Engine {
                 .collect();
             let text = stop_words(
                 &why,
-                &stops.iter().map(|(b, _)| b.id.as_str()).collect::<Vec<_>>(),
+                &called
+                    .into_iter()
+                    .map(|(which, _)| which)
+                    .collect::<Vec<_>>(),
             );
             let api = stop_api(&stops[0].0, task_id);
             for (b, s) in &stops {
@@ -447,7 +563,17 @@ impl Engine {
             budgets::Scope::Item => task_id.to_string(),
             _ => String::new(),
         };
+        // As a sentence begins: "Budget claude-month", "The budget for the workspace Marketing".
+        let named = |b: &Budget| {
+            let (which, whole) = self.budget_called(b);
+            let id = format!("the budget {}", b.id);
+            (
+                first(&which.replace(&id, &format!("budget {}", b.id))),
+                whole,
+            )
+        };
         for (b, s) in &pass.lifted {
+            let (which, whole) = named(b);
             let mut d = pass.detail(b, s);
             d["allowed_turns_left"] = json!(s.allowed_left - 1);
             self.note(task_id, "workroom", "budget.pass", d);
@@ -456,30 +582,30 @@ impl Engine {
                 0,
                 "note",
                 json!({"text": format!(
-                    "Budget {} ({}) is used up; this turn is one you allowed past it. {} more may start.",
-                    b.id, b.in_words(), s.allowed_left - 1
+                    "{which} ({whole}) is used up; this turn is one you allowed past it. {} more may start.",
+                    s.allowed_left - 1
                 ), "budget": {"pass": b.id}}),
             );
         }
         for (b, s) in &pass.warned {
             if self.budget_mark(b, s.start, "warn", &key(b)) {
+                let (which, whole) = named(b);
                 self.note(task_id, "workroom", "budget.warn", pass.detail(b, s));
                 // What one attempt has used gives away who does it, so while that is hidden no amount is told.
                 let hidden =
                     b.scope == budgets::Scope::Item && self.hidden_attempt(task_id).is_some();
                 let (title, body) = if hidden {
                     (
-                        format!("Budget {} has reached its warning", b.id),
+                        format!("{which} has reached its warning"),
                         "At the limit no turn it counts starts.".to_string(),
                     )
                 } else {
                     (
-                        format!("Budget {} is {:.0}% used", b.id, s.percent(b)),
+                        format!("{which} is {:.0}% used", s.percent(b)),
                         format!(
-                            "{} of {} ({}). At the limit no turn it counts starts.",
+                            "{} of {} ({whole}). At the limit no turn it counts starts.",
                             b.measure.amount(s.spent),
-                            b.measure.amount(b.limit),
-                            b.in_words()
+                            b.measure.amount(b.limit)
                         ),
                     )
                 };
@@ -496,8 +622,8 @@ impl Engine {
                     0,
                     "note",
                     json!({"text": format!(
-                        "Budget {} ({}) is {:.0}% used: {} of {}. The turn starts. At the limit no turn it counts starts.",
-                        b.id, b.in_words(), s.percent(b), b.measure.amount(s.spent), b.measure.amount(b.limit)
+                        "{which} ({whole}) is {:.0}% used: {} of {}. The turn starts. At the limit no turn it counts starts.",
+                        s.percent(b), b.measure.amount(s.spent), b.measure.amount(b.limit)
                     ), "budget": {"warn": b.id}}),
                 );
             }
@@ -509,6 +635,7 @@ impl Engine {
                 "unmeasured",
                 &format!("{}/{}", key(b), pass.account),
             ) {
+                let (which, whole) = named(b);
                 let mut d = pass.detail(b, s);
                 d["why"] = json!(why);
                 self.note(task_id, "workroom", "budget.unmeasured", d);
@@ -517,8 +644,7 @@ impl Engine {
                     0,
                     "note",
                     json!({"text": format!(
-                        "Budget {} ({}) cannot count this turn, so it does not stop it: {why}. A budget in turns can.",
-                        b.id, b.in_words()
+                        "{which} ({whole}) cannot count this turn, so it does not stop it: {why}. A budget in turns can."
                     ), "budget": {"unmeasured": b.id}}),
                 );
             }
@@ -560,6 +686,16 @@ impl Engine {
             };
             let budget = row["budget"].as_str().unwrap_or("").to_string();
             let left = row["left"].as_i64().unwrap_or(0);
+            let its = self
+                .agents()
+                .budgets
+                .iter()
+                .find(|b| b.id == budget)
+                .cloned();
+            let which = its.map_or_else(
+                || format!("the budget {budget}"),
+                |b| self.budget_called(&b).0,
+            );
             self.note(
                 task_id,
                 "workroom",
@@ -572,7 +708,7 @@ impl Engine {
                 0,
                 "note",
                 json!({"text": format!(
-                    "The turn's program never started, so it is not one of the turns you allowed past budget {budget}: {left} more may start."
+                    "The turn's program never started, so it is not one of the turns you allowed past {which}: {left} more may start."
                 ), "budget": {"return": budget}}),
             );
         }
@@ -615,22 +751,45 @@ impl Engine {
         let mut out = Vec::new();
         let placing = org.map(|org| self.placing(org)).transpose()?;
         let counts_here = |b: &Budget| match (org, &b.scope) {
-            (None, _) | (_, budgets::Scope::Item) => true,
-            (Some(org), budgets::Scope::Org(id)) => id == org,
-            (Some(org), budgets::Scope::Workflow { org: of, .. }) => of == org,
+            (None, _) => true,
             (Some(org), budgets::Scope::Account(id)) => agents.may_use(id, org),
-            (Some(org), budgets::Scope::Workspace { org: of, .. }) => of == org,
-            (Some(org), budgets::Scope::Project(folder)) => agents.org_of(folder) == org,
+            (Some(org), _) => org_of_budget(&agents, b).is_none_or(|of| of == org),
         };
         let places = places_of(&agents);
+        let names = match agents.budgets.iter().any(|b| asks_where(&b.scope)) {
+            true => Some(self.budget_names(&agents)?),
+            false => None,
+        };
         for b in agents.budgets.iter().filter(|b| counts_here(b)) {
             let mut v = self.db(|c| budgets::view(c, b, now, &places))?;
+            if let Some(its) = names.as_ref().and_then(|names| names.of(&b.scope, org)) {
+                v["name"] = json!(its.name);
+                v["beside"] = json!(its.beside);
+                v["project"] = json!(its.project);
+                v["gone"] = json!(its.gone);
+            }
+            // Where it is changed: a folder names no organization, and one that is named may have been removed.
+            if let Some(of) = org_of_budget(&agents, b) {
+                v["org"] = json!(of);
+            }
             match &b.scope {
-                budgets::Scope::Workspace { org, id } if !is_workspace(org, id) => {
-                    v["problem"] = json!(budgets::no_workspace(org, id));
+                budgets::Scope::Workspace { org, .. } if !self.is_org(org) => {
+                    v["problem"] = json!(format!(
+                        "there is no organization {org} any more: this budget counts nothing"
+                    ));
                 }
-                // Where it is changed: a folder names no organization.
-                budgets::Scope::Project(folder) => v["org"] = json!(agents.org_of(folder)),
+                // A task stays with the organization it was made in.
+                budgets::Scope::Org(org) | budgets::Scope::Workflow { org, .. }
+                    if !self.is_org(org) =>
+                {
+                    v["problem"] = json!(format!(
+                        "there is no organization {org} any more: this budget counts only tasks that were made in it"
+                    ));
+                }
+                budgets::Scope::Workspace { org, id } if v["gone"] == true => {
+                    let org = names.as_ref().map_or(org.clone(), |names| names.org(org));
+                    v["problem"] = json!(budgets::no_workspace(&org, id));
+                }
                 _ => {}
             }
             // An account's budget whose program is not expected to report its measure says so before any turn.
@@ -690,7 +849,7 @@ impl Engine {
         }))
     }
 
-    /// `GET /api/usage?by=account|org|item|model|day&since=`: what the meter holds, added up. Without `since`, this
+    /// `GET /api/usage?by=account|org|project|workspace|item|model|day&since=`: what the meter holds, added up. Without `since`, this
     /// month in the machine's time zone.
     /// `tz` is the zone whose calendar `since` (a day) and the days of `by=day` are in: the page sends the browser's,
     /// so its days are the person's own. Without it, the machine's; and the machine's too for a name this machine's
@@ -734,10 +893,12 @@ impl Engine {
                     .0
             }
         };
+        let agents = self.agents();
+        let places = places_of(&agents);
         let (mut rows, not_known) = {
             let conn = lock(&self.db);
             (
-                budgets::usage(&conn, by, since, &tz, org, only.as_ref())
+                budgets::usage(&conn, by, since, &tz, org, only.as_ref(), &places)
                     .map_err(|e| no(400, e))?,
                 budgets::not_known(&conn, since, org, only.as_ref()).map_err(|e| no(500, e))?,
             )
@@ -809,7 +970,9 @@ impl Engine {
         let budget =
             Budget::parse(&id, &text).map_err(|why| no(400, format!("not saved: {why}")))?;
         self.measurable(&budget)?;
-        not_yet_set(&budget.scope, None)?;
+        // The organizations' files first, then the settings file, as every change that needs both takes them.
+        let _files = lock(&SAVING_ORG_FILES);
+        self.is_there_to_count(&budget.scope)?;
         let _one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(unusable)?;
         if before.budget_text(&id).is_some() {
@@ -821,12 +984,13 @@ impl Engine {
         Ok(json!({
             "ok": true, "budget": budget.json(),
             "said": format!("Budget {id} saved to {}: {}. It is checked before each turn it counts, from the next one.",
-                file.display(), budget.in_words()),
+                file.display(), self.said_whole(&budget)),
         }))
     }
 
     /// A budget changed in place. A key the body leaves out stays as it is; an empty value takes it out.
     pub fn change_budget(self: &Arc<Self>, id: &str, body: &Value) -> R<Value> {
+        let _files = lock(&SAVING_ORG_FILES);
         let _one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(unusable)?;
         let was = before
@@ -839,7 +1003,11 @@ impl Engine {
             return Ok(json!({"ok": true, "same": true, "budget": budget.json()}));
         }
         self.measurable(&budget)?;
-        not_yet_set(&budget.scope, Some(&was.scope))?;
+        // What it counts already may be gone: its other values can still be changed. Read as the file's is, which may have
+        // the same folder with a slash at the end.
+        if budgets::Scope::parse(&was.scope).as_ref() != Ok(&budget.scope) {
+            self.is_there_to_count(&budget.scope)?;
+        }
         let mut after = before.clone();
         after.put_budget(id, Some(&text));
         let mut detail = budget.json();
@@ -849,7 +1017,7 @@ impl Engine {
         let file = self.save_budgets(&before, &after, "settings.budget.change", detail)?;
         Ok(json!({
             "ok": true, "budget": budget.json(),
-            "said": format!("Budget {id} saved to {}: {}.", file.display(), budget.in_words()),
+            "said": format!("Budget {id} saved to {}: {}.", file.display(), self.said_whole(&budget)),
         }))
     }
 
@@ -935,7 +1103,7 @@ impl Engine {
         let left = s.allowed_left + turns;
         Ok(json!({
             "ok": true, "budget": b.id, "allowed_turns_left": left, "period_end": s.end,
-            "said": allowed_words(left, id, b.period != budgets::Period::Total, s.over(b)),
+            "said": allowed_words(left, &self.budget_called(b).0, b.period != budgets::Period::Total, s.over(b)),
         }))
     }
 }
@@ -968,20 +1136,6 @@ fn places_of(agents: &settings::Agents) -> budgets::Places<'_> {
     }
 }
 
-/// The two scopes that only read so far. An earlier Workroom refuses a settings file that names one, and does not start:
-/// they are not written before the version that a person goes back to can read them.
-fn not_yet_set(scope: &budgets::Scope, was: Option<&str>) -> R<()> {
-    // Read as the file's is: it may have the same folder with a slash at the end.
-    let same = was.is_some_and(|was| budgets::Scope::parse(was).as_ref() == Ok(scope));
-    if !asks_where(scope) || same {
-        return Ok(());
-    }
-    Err(no(
-        400,
-        "not saved: a budget for a workspace or for one project cannot be set here yet",
-    ))
-}
-
 /// A budget's values from the page's JSON: strings or numbers. With `was`, a key the body does not hold keeps
 /// its value.
 fn text_of(body: &Value, was: Option<&BudgetText>) -> BudgetText {
@@ -1010,7 +1164,7 @@ mod tests {
     fn a_stop_is_worded_for_a_person_and_the_requests_are_kept_apart() {
         let text = stop_words(
             &["the budget local-turns (...) is used up: 3 of 3 counted".into()],
-            &["local-turns"],
+            &["the budget local-turns".into()],
         );
         assert!(
             text.contains("raise its limit in the settings file, or allow more turns past the budget local-turns;"),
@@ -1020,18 +1174,25 @@ mod tests {
             !text.contains("POST") && !text.contains("/api/") && !text.contains('{'),
             "{text}"
         );
-        let two = stop_words(&["a".into(), "b".into()], &["one", "two"]);
+        let two = stop_words(
+            &["a".into(), "b".into()],
+            &[
+                "the budget one".into(),
+                "the budget for the workspace Marketing".into(),
+            ],
+        );
         assert!(
-            two.contains("raise their limit") && two.contains("past the budgets one, two;"),
+            two.contains("raise their limit")
+                && two.contains("past the budget one and the budget for the workspace Marketing;"),
             "{two}"
         );
         // No space before the full stop, with a period or without one.
-        let total = allowed_words(2, "local-turns", false, true);
+        let total = allowed_words(2, "the budget local-turns", false, true);
         assert!(
             total.starts_with("2 more turns may start past the budget local-turns. Send"),
             "{total}"
         );
-        let month = allowed_words(1, "m", true, false);
+        let month = allowed_words(1, "the budget m", true, false);
         assert!(
             month.starts_with("1 more turn may start past the budget m in this period (it is not used up now, so they are kept until it is). Send"),
             "{month}"

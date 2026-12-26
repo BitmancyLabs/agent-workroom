@@ -394,6 +394,80 @@ fn a_workspaces_budget_counts_its_projects_as_they_are_now_and_a_projects_its_ow
     assert_eq!(spent("project:/srv", &first), 0.0);
 }
 
+/// The parts by project add up to the whole. A coordinator's turn is its project's, also one from before its row said so,
+/// and also once another took its place; two projects of one name are told apart by their folders.
+#[test]
+fn usage_by_project_adds_up_with_coordinators_and_quick_chats_in_it() {
+    use crate::project_folder::for_a_test;
+    let conn = meter();
+    db::migrate(&conn).unwrap();
+    for (id, name, folder) in [
+        (1, "letters", "/srv/a"),
+        (2, "letters", "/srv/b"),
+        (3, "", "/srv/c"),
+    ] {
+        assert_eq!(for_a_test(&conn, name, folder).unwrap(), id);
+    }
+    db::exec(&conn, "UPDATE projects SET kind = 'chats' WHERE id = 3", []).unwrap();
+    for (task, project, lead_of) in [(1, 1, 0), (2, 2, 0), (3, 3, 0), (4, 3, 1), (5, 3, 0)] {
+        let new = "INSERT INTO tasks (id, project_id, title, prompt, state, created_ts, lead_of) \
+                   VALUES (?1, ?2, 't', 'p', 'idle', 1, ?3)";
+        db::exec(&conn, new, params![task, project, lead_of]).unwrap();
+    }
+    // Task 4 coordinates the first project and its row is an old one; task 5 did before it. Project 9 is not there.
+    for (turn, task, project) in [
+        (1, 1, 1),
+        (2, 2, 2),
+        (3, 3, 3),
+        (4, 4, 3),
+        (5, 5, 1),
+        (6, 1, 9),
+    ] {
+        ran(
+            &conn,
+            turn,
+            task,
+            "default",
+            "claude",
+            "",
+            100,
+            Some(1.0),
+            None,
+        );
+        let set = "UPDATE meter SET project_id = ?1 WHERE turn_id = ?2";
+        db::exec(&conn, set, params![project, turn]).unwrap();
+    }
+    let by = |by: &str| usage(&conn, by, 0, &tz("UTC"), None, None, &nowhere()).unwrap();
+    let rows = by("project");
+    let said: Vec<_> = rows
+        .iter()
+        .map(|r| {
+            let text = |key: &str| r[key].as_str().unwrap();
+            (
+                r["project"].as_i64(),
+                text("name"),
+                text("beside"),
+                r["turns"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            (Some(1), "letters", "/srv/a", 3),
+            (Some(2), "letters", "/srv/b", 1),
+            (None, "Quick chats", "", 1),
+            (None, "Projects that are no longer here", "", 1),
+        ]
+    );
+    assert!(usage_table("project", &rows).contains("letters (/srv/a)"));
+    let none = by("workspace");
+    assert_eq!(
+        (none.len(), &none[0]["name"], &none[0]["turns"]),
+        (1, &json!("No workspace"), &json!(6))
+    );
+}
+
 fn meter() -> Connection {
     let conn = Connection::open_in_memory().unwrap();
     conn.execute_batch(db::SCHEMA).unwrap();
@@ -779,7 +853,7 @@ fn usage_is_added_up_by_account_org_item_model_and_day_with_what_was_not_reporte
         Some(0.5),
         Some(5),
     );
-    let by = |by: &str, since: i64| usage(&conn, by, since, &utc, None, None).unwrap();
+    let by = |by: &str, since: i64| usage(&conn, by, since, &utc, None, None, &nowhere()).unwrap();
     let accounts = by("account", 0);
     assert_eq!(accounts.len(), 2);
     assert_eq!(
@@ -808,7 +882,7 @@ fn usage_is_added_up_by_account_org_item_model_and_day_with_what_was_not_reporte
     );
     // In Tokyo all three are on the 15th.
     assert_eq!(
-        usage(&conn, "day", 0, &tz("Asia/Tokyo"), None, None)
+        usage(&conn, "day", 0, &tz("Asia/Tokyo"), None, None, &nowhere())
             .unwrap()
             .len(),
         1
@@ -828,7 +902,7 @@ fn usage_is_added_up_by_account_org_item_model_and_day_with_what_was_not_reporte
     );
     // Some tasks' turns alone, and all but theirs: together they are the whole.
     let part = |only: Only| {
-        let rows = usage(&conn, "item", 0, &utc, None, Some(&only)).unwrap();
+        let rows = usage(&conn, "item", 0, &utc, None, Some(&only), &nowhere()).unwrap();
         let why = not_known(&conn, 0, None, Some(&only)).unwrap();
         let of = |r: &Value| (r["item"].as_i64().unwrap(), r["turns"].as_i64().unwrap());
         (rows.iter().map(of).collect::<Vec<_>>(), why.len())
@@ -849,7 +923,7 @@ fn usage_is_added_up_by_account_org_item_model_and_day_with_what_was_not_reporte
     db::exec(&conn, set, []).unwrap();
     assert_eq!(some(&[], &[7], false), (vec![(2, 1)], 0));
     assert_eq!(some(&[], &[7], true), (vec![(1, 2)], 2));
-    assert!(usage(&conn, "project", 0, &utc, None, None)
+    assert!(usage(&conn, "folder", 0, &utc, None, None, &nowhere())
         .unwrap_err()
         .contains("by is"));
     assert_eq!(
@@ -948,7 +1022,7 @@ fn a_turn_cut_midway_counts_with_what_it_used_and_one_that_said_nothing_is_not_k
     }
     assert_eq!(status(&conn, &b, None, now, &nowhere()).unwrap().spent, 4.0);
     assert_eq!((cost_of("turns"), cost_of("sessions")), (4.0, 6.0));
-    let rows = usage(&conn, "org", 0, &tz("UTC"), None, None).unwrap();
+    let rows = usage(&conn, "org", 0, &tz("UTC"), None, None, &nowhere()).unwrap();
     assert_eq!(
         (
             &rows[0]["cost_usd"],

@@ -14,7 +14,9 @@ import { logAction } from "@/components/workbench/log";
 import { cn } from "@/lib/utils";
 import { Field, FormDialog, NAME_FIRST, TextInput } from "@/components/app/form";
 import { limitChanges, limitLabel, limitWords, NO_LIMITS, OrgLimits, type Limits } from "@/components/app/limits-field";
-import { act, api, at } from "../lib/api";
+import { idleWords, useBudgetsLive } from "@/components/app/budgets-of";
+import { act, api, at, EVERY } from "../lib/api";
+import { useBudgets } from "../lib/queries";
 import { LoginsField, useLogins } from "./org-logins";
 import { brokenWorkspace, OrgWorkspaces } from "./org-workspaces";
 import { reloadSoon, useAppState, useStateOfAll } from "../lib/appState";
@@ -41,6 +43,7 @@ const again = () => {
   void queryClient.invalidateQueries({ queryKey: ["org-workflows"] });
   void queryClient.invalidateQueries({ queryKey: ["org-agents"] });
   void queryClient.invalidateQueries({ queryKey: ["named-agents"] });
+  void queryClient.invalidateQueries({ queryKey: ["budgets"] });
 };
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -190,8 +193,10 @@ function OrgDialog({ draft, onClose }: { draft: Draft | null; onClose: () => voi
 // workflow is unset, the project moved, then the one picked named (the one it had is named again if the move is refused).
 // A folder of another organization that the project's own settings show its agents stays shown: a setting is the person's
 // to change, so it is said.
-type Moved = { still_shown?: string[] };
+type Moved = { still_shown?: string[]; budgets?: string };
 const stays = (r: Moved | null | undefined) => {
+  // And what its move does to the budgets of a workspace it left.
+  if (r?.budgets) toast(r.budgets);
   if (r?.still_shown?.length) toast(`Its own settings (agent.extra_ro) still show its agents ${r.still_shown.join(", ")}, which holds another organization's project. Take it out in the project's settings if they should not read it.`, true);
 };
 type Moving = { id: number; name: string; from: string; to: string; toName: string; workflow: string };
@@ -258,9 +263,10 @@ function ProjectsIn({ orgs, st }: { orgs: OrgRow[]; st: ReturnType<typeof useSta
   };
   const into = async (p: { id: number; name: string }, o: OrgRow, workspace: string) => {
     const name = (o.workspaces ?? []).find((w) => w.id === workspace)?.name;
-    const r = await act(() => api("POST", at(o.id, `/api/projects/${p.id}/settings`), { key: "workspace", value: workspace }),
-      name ? `${p.name} is in ${name} (${o.name ?? o.id}) now.` : `${p.name} is in no workspace now.`);
-    if (r) again();
+    const r = await act(() => api<Moved>("POST", at(o.id, `/api/projects/${p.id}/settings`), { key: "workspace", value: workspace }));
+    if (!r) return;
+    toast([name ? `${p.name} is in ${name} (${o.name ?? o.id}) now.` : `${p.name} is in no workspace now.`, r.budgets].filter(Boolean).join(" "));
+    again();
   };
   return (
     <section id="org-projects" className="flex flex-col gap-3">
@@ -310,6 +316,8 @@ export default function OrgsPage() {
   useSettingWords();
   const app = useAppState();
   const q = useEveryOrg();
+  const budgets = useBudgets({}, `&org=${EVERY}`);
+  useBudgetsLive();
   const st = useStateOfAll(true);
   // The workspace an address asks for (`workspaceForm`), once the list is read anew: its form then shows what is saved now.
   const route = useRoute();
@@ -327,7 +335,7 @@ export default function OrgsPage() {
       title: `Remove ${name}?`,
       body: o.projects.length
         ? `It still has ${plural(o.projects.length, "project")}. Put each in another organization first (Projects, below); until then it is not removed.`
-        : `Its org.md${agents ? ` and its ${plural(agents, "agent")}' files` : ""} are deleted${o.workspaces?.length ? `, and its ${plural(o.workspaces.length, "workspace")} with it` : ""}; the record keeps what each said. Other files you keep in its folder, such as workflows, are left as they are.`,
+        : `Its org.md${agents ? ` and its ${plural(agents, "agent")}' files` : ""} are deleted${o.workspaces?.length ? `, and its ${plural(o.workspaces.length, "workspace")} with it` : ""}.${idleWords((budgets.data?.budgets ?? []).filter((b) => b.scope.startsWith(`workspace:${o.id}/`)))} The record keeps what each said. Other files you keep in its folder, such as workflows, are left as they are.`,
     });
     if (!yes) return;
     const r = await act(() => api<{ said?: string }>("POST", `/api/orgs/${o.id}/remove`), `Removed ${name}.`);
