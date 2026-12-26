@@ -129,6 +129,7 @@ mod instructions;
 mod intake;
 mod kept;
 mod kept_for_me;
+mod kept_lines;
 mod kept_places;
 mod key_sent;
 mod lapses;
@@ -1682,7 +1683,13 @@ impl Engine {
     }
 
     fn frame(&self, ctx: &TurnCtx, dir: &str, body: &str) {
-        let body = clip(&redact(body), 1 << 20);
+        let body = redact(body);
+        // The flow tests read the lines whole, to see that no agent was told what it must not be (`flowlib.py`).
+        let body = match test_hook!("WORKROOM_TEST_WHOLE_LINES") {
+            Some(_) => body.into_owned(),
+            None => kept_lines::kept(dir, &body),
+        };
+        let body = clip(&body, 1 << 20);
         let _ = self.db(|c| {
             db::exec(
                 c,
