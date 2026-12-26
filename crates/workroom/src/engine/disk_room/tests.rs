@@ -452,3 +452,79 @@ fn a_new_task_names_only_the_tasks_of_its_own_organization() {
     say(7, 3 * GB);
     assert_eq!(said(7).len(), 2);
 }
+
+/// A finished task whose copy stays for a note in it: the build beside the note goes at the next look and not a day later,
+/// also where a look comes while the Finish is under way, or while something of the task still goes on.
+#[test]
+fn a_look_that_comes_too_soon_after_a_finish_does_not_cost_a_day() {
+    use crate::engine::finish_line::tests::place;
+    let p = place("disk-room-soon", false);
+    let e = &p.e;
+    let seen = || lock(&e.disk_room.seen);
+    // A daily look has just been.
+    let had = now() - 60;
+    seen().daily = had;
+    let task = |n: i64| {
+        let t = p.task(".gitignore", ".notes/\ntarget/\n");
+        p.works(t, "Cargo.toml", &format!("# {n}\n"));
+        let copy = e.home.join(format!("worktrees/t{t}"));
+        for (file, text) in [
+            (".notes/what.md", "seen"),
+            ("target/debug/.fingerprint/app-1/dep", "x"),
+            ("target/debug/.cargo-lock", ""),
+            ("target/debug/deps/lib", "x"),
+        ] {
+            let at = copy.join(file);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(at, text).unwrap();
+        }
+        (t, copy)
+    };
+    // Cut between the look at the copy and the mark: nobody has asked for a look that would find no finished task.
+    let (cut, _) = task(1);
+    *lock(&e.finish_line.cut) = "recorded";
+    let finish = || p.finish(cut);
+    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(finish)).is_err());
+    assert_eq!((p.state(cut).as_str(), seen().daily), ("idle", had));
+    lock(&e.finish_line.going).insert(p.project, false);
+
+    let (t, copy) = task(2);
+    let project = e.row("projects", p.project).unwrap();
+    let head = worktree::head(&copy).unwrap();
+    let row = e.row("tasks", t).unwrap();
+    e.went_in(&row, &project, &head, &head, &BTreeMap::new(), None)
+        .unwrap();
+    assert_eq!((p.state(t).as_str(), seen().daily), ("merged", 0));
+
+    // A look that finds something going on, and the ones after it: the wait grows, as that can last for days.
+    let look = |at: i64| {
+        e.disk_room_tick(at);
+        let since = std::time::Instant::now();
+        while e.disk_room.looking.load(Ordering::SeqCst) {
+            assert!(since.elapsed() < Duration::from_secs(30));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let mut at = now();
+    lock(&e.flowing).insert(t);
+    look(at);
+    let began = at;
+    let mut waits = Vec::new();
+    while at < began + 4 * 60 * 60 {
+        let before = seen().daily;
+        at += AGAIN_SECS as i64;
+        look(at);
+        if seen().daily != before {
+            waits.push((seen().daily - before) / 60);
+        }
+    }
+    assert_eq!(waits, [1, 2, 4, 8, 16, 32, 60, 60]);
+    assert!(copy.join("target/debug").exists());
+    lock(&e.flowing).remove(&t);
+    look(at + PASSED_SECS as i64);
+    assert!(!copy.join("target/debug").exists() && copy.join(".notes/what.md").is_file());
+    // With nothing passed over it is a day again.
+    let last = seen().daily;
+    look(last + 3 * PASSED_SECS as i64);
+    assert_eq!(seen().daily, last);
+}
