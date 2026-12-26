@@ -163,6 +163,9 @@ fn gits_is_given_for_this_repository_at_github_and_no_other() {
         ("https://github.com:8443/acme/widget.git", false),
         ("https://github.com/acme/other.git", false),
         ("https://github.com@example.com/acme/widget.git", false),
+        ("https://example.com#@github.com/acme/widget.git", false),
+        ("https://example.com?@github.com/acme/widget.git", false),
+        (r"https://example.com\@github.com/acme/widget.git", false),
         ("https://github.com/acme/widget.git\npassword=x", false),
     ] {
         assert_eq!(is_address_of(url, &repo), is, "{url}");

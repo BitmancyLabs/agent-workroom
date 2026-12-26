@@ -192,6 +192,10 @@ pub(super) fn hosted_repo(url: &str) -> Option<(String, String, String)> {
     let (host, path) = if let Some(i) = url.find("://") {
         let rest = &url[i + 3..];
         let end = rest.find('/')?;
+        // Git ends the host at the first of these too: what stands behind it, an `@github.com` say, is no host to it.
+        if rest[..end].contains(['?', '#', '\\']) {
+            return None;
+        }
         (rest[..end].rsplit('@').next()?, &rest[end + 1..])
     } else {
         let (who, path) = url.split_once(':')?;
