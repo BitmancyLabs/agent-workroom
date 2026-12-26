@@ -92,7 +92,7 @@ def agent_pause_again(base, others):
     w.held(t)
     h.ok("POST", "/api/budgets", {"id": "per-item", "scope": "item", "measure": "turns", "limit": 1, "period": "total"})
     w.again()
-    v = until(lambda: (lambda v: "per-item" in json.dumps([notes(v), v["task"]["line"], v["queued"]]) and v)(h.task(t)), "the budget to be named")
+    v = until(lambda: (lambda v: "the budget for each work item" in json.dumps([notes(v), v["task"]["line"], v["queued"]]) and v)(h.task(t)), "the budget to be named")
     check(len(v["turns"]) == 1, "a budget still refuses the turn after Start again", json.dumps(notes(v)[-2:]))
     h.kill(signal.SIGTERM)
 

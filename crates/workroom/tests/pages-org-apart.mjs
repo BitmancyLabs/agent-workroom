@@ -46,6 +46,8 @@ async function settle(org, word, project) {
   await post(`/api/projects/${project}/settings`, { key: "workspace", value: "marketing" });
   await post(`/api/projects/${project}/settings`, { key: "rules.edits", value: "ask" });
   await post("/api/budgets", { id: `${word}-month`, scope: `org:${org}`, measure: "turns", limit: 100, period: "month" });
+  // The page calls a budget by what it counts: this one by the workspace's name.
+  await post("/api/budgets", { scope: `workspace:${org}/marketing`, measure: "turns", limit: 90, period: "month" });
 }
 async function work(org, word, project, place) {
   const W = word[0].toUpperCase() + word.slice(1);
@@ -226,7 +228,7 @@ try {
       ok(await has("#hook-secret-value"), "a webhook of the other gets its key there", await b.text("#toast")); await b.key("Escape"); await b.gone("#hook-secret", 5000);
     },
     usage: async () => {
-      await b.click('[aria-label="More for the budget quokka-month"]'); await b.wait("#budget-edit-quokka-month", 5000); await b.settle(); await b.click("#budget-edit-quokka-month");
+      await b.click('#budget-list li[data-budget=quokka-month] button[aria-label^="More for "]'); await b.wait("#budget-edit-quokka-month", 5000); await b.settle(); await b.click("#budget-edit-quokka-month");
       await b.wait("#budget-form", 5000); await b.settle(); await b.type("#budget-form [name=limit]", "70"); await b.click("#budget-form [type=submit]"); await b.gone("#budget-form", 10000).catch(() => {});
       const its = (await get("/api/budgets")).budgets.find((x) => x.id === "quokka-month");
       ok(its.limit === 70 && !(await has("#budget-form")), "a budget of the other is changed there", JSON.stringify(its.limit));

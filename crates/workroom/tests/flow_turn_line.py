@@ -221,7 +221,7 @@ def turn_line(base, others):
         h.ok("POST", "/api/budgets", {"id": "spent", "scope": "org:default", "measure": "turns", "limit": used, "period": "total"})
         stop(a)
         v = h.wait(c, lambda v: v["task"]["line"] is None)
-        until(lambda: "budget spent" in json.dumps(h.task(c)["events"][-6:]), "the refusal to be said")
+        until(lambda: "the budget for the organization Default" in json.dumps(h.task(c)["events"][-6:]), "the refusal to be said")
         check("over" not in says(h.task(c)), "a budget used up meanwhile refuses it when its turn comes, and says so")
         h.ok("POST", "/api/budgets/spent/remove")
 

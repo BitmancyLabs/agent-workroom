@@ -175,7 +175,7 @@ def account_fallback(base, others):
         h.ok("POST", f"/api/tasks/{v['workflow']['children'][0]['id']}/move", {"step": "closed"})
         v = h.wait(mk, lambda v: v["task"]["step"] == "end", secs=40)
         notes = [e["data"].get("text", "") for e in v["events"] if e["kind"] == "note"]
-        check([t["state"] for t in v["turns"]] == ["failed"] and any("could not be started again" in n and "one-turn" in n for n in notes)
+        check([t["state"] for t in v["turns"]] == ["failed"] and any("could not be started again" in n and "the budget for each work item (1 turn in all)" in n for n in notes)
               and h.entries("task.move", task=mk)[-1]["detail"]["by"] == "children_done",
               "the items an item made end during a turn whose second try is refused: what follows them runs once that try is refused, not never",
               str([t["state"] for t in v["turns"]]) + str(notes[-3:]))

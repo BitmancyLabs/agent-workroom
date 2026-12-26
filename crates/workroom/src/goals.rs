@@ -76,13 +76,7 @@ pub fn id_ok(id: &str) -> bool {
 
 /// A file name from a goal's name: "Front-end design" is `front-end-design`.
 pub fn id_from(name: &str) -> String {
-    let id = agent_files::id_from(name);
-    // The named agents' rule falls back on "agent" for a name with no letter or digit.
-    if name.chars().any(|c| c.is_ascii_alphanumeric()) {
-        id
-    } else {
-        "goal".into()
-    }
+    agent_files::plain_id(name).unwrap_or_else(|| "goal".into())
 }
 
 impl Goal {

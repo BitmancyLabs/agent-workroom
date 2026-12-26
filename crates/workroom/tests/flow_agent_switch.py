@@ -49,7 +49,7 @@ def agent_switch(base, others):
         h.ok("POST", "/api/budgets", {"id": "per-item", "scope": "item", "measure": "turns", "limit": 1, "period": "total"})
         status, said = h.call("POST", f"/api/tasks/{b}/prompt", {"text": "heard"})
         v = h.task(b)
-        check(status == 409 and "per-item" in said.get("error", "") and len(v["turns"]) == 1
+        check(status == 409 and "the budget for each work item" in said.get("error", "") and len(v["turns"]) == 1
               and h.entries("task.agent", task=b) == [] and not any("takes this turn" in n for n in notes(v))
               and v["task"]["agent_on"] is None and v["sessions"][0]["agent_session"] == first_conversation,
               "a turn a budget refuses puts no other agent on the item, keeps its conversation, and says no agent took it",

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { BarChart3, CircleAlert, Gauge, Pencil, Plus, Trash2, Unlock } from "lucide-react";
+import { BarChart3, ChevronDown, CircleAlert, Gauge, Pencil, Plus, Trash2, Unlock } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { DataTable, EmptyState, ErrorState, LoadingRows, Picker, StatGrid, useConfirm, type Column, type PickOption } from "@/components/workbench";
 import { api, at, send } from "@/lib/api";
 import { NO_WORKSPACE, orgOfItem, projectsIn, usableWorkspaces, useLookedAt, type LookedAt } from "@/lib/here";
@@ -14,7 +15,7 @@ import { useAccounts, useBudgets, type Budget, type BudgetStatus as Status } fro
 import { cn } from "@/lib/utils";
 import { Page } from "./Page";
 import { ListCard, ProblemNote, RowMenu } from "./accounts-shared";
-import { amount, bare, compact, dollars, NOT_KNOWN, PERIOD_WORDS, scopeWords, whole } from "@/lib/figures";
+import { amount, bare, budgetWords, compact, dollars, NOT_KNOWN, PERIOD_WORDS, scopeWords, whole } from "@/lib/figures";
 import { StatePill } from "@/components/app/budgets-of";
 import { Field, FormDialog, Refusal, Segmented, TextInput } from "@/components/app/form";
 
@@ -275,14 +276,16 @@ function BudgetList({ scope, look }: { scope: Scope; look: LookedAt }) {
     if (begin) setEditing({ budget: null, begin });
     replace(place("usage", [], { ...route.query, budget: null }));
   }, [asked, read]); // eslint-disable-line react-hooks/exhaustive-deps
-  // An organization's own limit in the same measure and period holds what one of its workspaces or projects may use.
+  const called = (b: Budget) => budgetWords(b, orgName);
+  // An organization's own limit in the same measure and period holds what one of its workspaces or projects may use. The
+  // same period begins and ends at the same moments: a month in another time zone is another one.
   const above = (b: Budget) => {
     const org = b.gone || !/^(workspace|project):/.test(b.scope) ? undefined : b.org;
-    const its = org && all.find((o) => o.scope === `org:${org}` && o.measure === b.measure && o.period === b.period);
+    const its = org && all.find((o) => o.scope === `org:${org}` && o.measure === b.measure && o.period === b.period && o.period_start === b.period_start && o.period_end === b.period_end);
     return its ? `${orgName(org)}’s budget of ${amount(its.measure, its.limit)} ${PERIOD_WORDS[its.period]} counts these turns too: whichever is used up first stops the work.` : undefined;
   };
   const remove = async (b: Budget) => {
-    const yes = await confirm({ name: "budget-remove", danger: true, yes: "Remove budget", title: `Remove the budget ${b.id}?`,
+    const yes = await confirm({ name: "budget-remove", danger: true, yes: "Remove budget", title: `Remove ${called(b)}?`,
       body: "Nothing is checked against it from the next turn on. What the meter counted stays." });
     if (yes) await send(placeOf(b, "/remove"), {}, KEYS);
   };
@@ -302,14 +305,14 @@ function BudgetList({ scope, look }: { scope: Scope; look: LookedAt }) {
           ) : (
             <ul className="divide-y border-t">
               {list.map((b) => (
-                <BudgetRow key={b.id} b={b} scope={scopeWords(b.scope, orgName, b)} above={above(b)}
+                <BudgetRow key={b.id} b={b} scope={scopeWords(b.scope, orgName, b)} called={called(b)} above={above(b)}
                   onEdit={() => setEditing({ budget: b })} onAllow={() => setAllowing(b)} onRemove={() => void remove(b)} />
               ))}
             </ul>
           )}
       </ListCard>
-      {editing && <BudgetDialog budget={editing.budget} begin={editing.begin} scope={scope} onClose={() => setEditing(null)} />}
-      {allowing && <AllowDialog budget={allowing} onClose={() => setAllowing(null)} />}
+      {editing && <BudgetDialog budget={editing.budget} called={editing.budget ? called(editing.budget) : ""} begin={editing.begin} scope={scope} onClose={() => setEditing(null)} />}
+      {allowing && <AllowDialog budget={allowing} called={called(allowing)} onClose={() => setAllowing(null)} />}
       {dialog}
     </>
   );
@@ -328,7 +331,7 @@ function Meter({ s, warnAt, label }: { s: Partial<Status>; warnAt: number; label
   );
 }
 
-function BudgetRow({ b, scope, above, onEdit, onAllow, onRemove }: { b: Budget; scope: string; above?: string; onEdit: () => void; onAllow: () => void; onRemove: () => void }) {
+function BudgetRow({ b, scope, called, above, onEdit, onAllow, onRemove }: { b: Budget; scope: string; called: string; above?: string; onEdit: () => void; onAllow: () => void; onRemove: () => void }) {
   const stopped = b.state === "stopped" || b.state === "allowed" || (b.items ?? []).some((i) => i.state === "stopped" || i.state === "allowed");
   const ends = b.period === "total" ? "No period: all of the meter" : b.period_end_shown ? `Starts again ${b.period_end_shown}` : (b.items?.[0]?.period_end_shown ? `Starts again ${b.items[0].period_end_shown}` : "");
   return (
@@ -337,13 +340,12 @@ function BudgetRow({ b, scope, above, onEdit, onAllow, onRemove }: { b: Budget; 
         <div className="truncate font-semibold" title={scope}>{scope}</div>
         {b.beside && !b.gone ? <div className="break-words text-xs text-muted-foreground">{b.beside}</div> : null}
         <div className="mt-0.5 flex flex-wrap gap-x-2 text-xs text-muted-foreground">
-          <span className="font-mono">{b.id}</span><span aria-hidden>·</span>
           <span className="wb-num">{amount(b.measure, b.limit)} {PERIOD_WORDS[b.period]}</span>
           {b.tz && <><span aria-hidden>·</span><span className="font-mono">{b.tz}</span></>}
         </div>
       </div>
       <div className="min-w-0 space-y-2">
-        {b.items ? <ItemMeters b={b} /> : (
+        {b.items ? <ItemMeters b={b} called={called} /> : (
           <>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="wb-num text-sm">
@@ -352,7 +354,7 @@ function BudgetRow({ b, scope, above, onEdit, onAllow, onRemove }: { b: Budget; 
               </span>
               <StatePill s={b} />
             </div>
-            <Meter s={b} warnAt={b.warn_at} label={`${b.id} used`} />
+            <Meter s={b} warnAt={b.warn_at} label={`Used of ${called}`} />
           </>
         )}
         <div className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
@@ -369,7 +371,7 @@ function BudgetRow({ b, scope, above, onEdit, onAllow, onRemove }: { b: Budget; 
       <div className="flex items-center gap-2">
         {stopped && <Button variant="outline" className="wb-press h-10 rounded-full" onClick={onAllow} id={`budget-allow-${b.id}`}><Unlock className="size-4" /> Allow more turns</Button>}
         <div className="absolute right-3 top-3 @min-[46rem]/main:static">
-          <RowMenu label={`More for the budget ${b.id}`} actions={[
+          <RowMenu label={`More for ${called}`} actions={[
             { label: "Edit", icon: Pencil, run: onEdit, id: `budget-edit-${b.id}` },
             // A budget of each item lets turns past it for one item: with no item counted yet, there is none to choose.
             ...(!stopped && !(b.items && !b.items.length) ? [{ label: "Allow more turns", icon: Unlock, run: onAllow, id: `budget-allow-menu-${b.id}` }] : []),
@@ -382,7 +384,7 @@ function BudgetRow({ b, scope, above, onEdit, onAllow, onRemove }: { b: Budget; 
 }
 
 const missingOf = (s: Status) => (s.unmeasured ?? []).reduce((n, u) => n + u.turns, 0);
-function ItemMeters({ b }: { b: Budget }) {
+function ItemMeters({ b, called }: { b: Budget; called: string }) {
   const items = b.items ?? [];
   if (!items.length) return <p className="text-sm text-muted-foreground">No item has used any of it yet. Each item is counted by itself.</p>;
   return (
@@ -393,7 +395,7 @@ function ItemMeters({ b }: { b: Budget }) {
             <span className="wb-num">Item #{it.item} · <span className="text-muted-foreground">{it.spent === null ? NOT_KNOWN : `${bare(b.measure, it.spent)} of ${amount(b.measure, b.limit)}`}{it.spent !== null && missingOf(it) ? `, and ${missingWords(missingOf(it), null)}` : ""}</span></span>
             <StatePill s={it} />
           </div>
-          <Meter s={it} warnAt={b.warn_at} label={`Item ${it.item} of ${b.id}`} />
+          <Meter s={it} warnAt={b.warn_at} label={`Item ${it.item} of ${called}`} />
         </li>
       ))}
       {items.length > 4 && <li className="text-xs text-muted-foreground">and {items.length - 4} more items</li>}
@@ -423,8 +425,8 @@ const scopeOf = (f: BForm) => (f.scopeKind === "item" ? "item" : f.scopeKind ===
 const bodyOf = (f: BForm) => ({ scope: scopeOf(f), measure: f.measure, limit: f.limit.trim(), period: f.period, tz: f.tz.trim(), warn_at: f.warn_at.trim() });
 
 // `scope`: the organizations and accounts it can count are the page's, the open one's unless all are shown.
-// `begin`: what a new one starts with.
-function BudgetDialog({ budget, begin, scope, onClose }: { budget: Budget | null; begin?: Begin; scope: Scope; onClose: () => void }) {
+// `begin`: what a new one starts with. `called`: one that is there, in words.
+function BudgetDialog({ budget, called, begin, scope, onClose }: { budget: Budget | null; called: string; begin?: Begin; scope: Scope; onClose: () => void }) {
   const editing = budget !== null;
   const { id: org, orgs: every } = useOrg();
   // The one it was opened in, also when another is opened meanwhile.
@@ -475,7 +477,6 @@ function BudgetDialog({ budget, begin, scope, onClose }: { budget: Budget | null
     { value: "project", label: "A project" }, { value: "workflow", label: "A workflow" }, { value: "item", label: "Each item" }];
   const missing: Partial<Record<keyof BForm, string>> = {};
   if (tried) {
-    if (!editing && !f.id.trim()) missing.id = "Give it a short id, such as claude-month.";
     if (f.scopeKind === "account" && !f.account) missing.account = "Choose the account it counts.";
     if (f.scopeKind === "workflow" && !f.workflow) missing.workflow = "Choose the workflow it counts.";
     if (f.scopeKind === "workspace" && !f.workspace) missing.workspace = "Choose the workspace it counts.";
@@ -485,7 +486,7 @@ function BudgetDialog({ budget, begin, scope, onClose }: { budget: Budget | null
   const save = async () => {
     setTried(true); setRefused(null);
     const f2 = f;
-    if (!f2.limit.trim() || (!editing && !f2.id.trim()) || (f2.scopeKind === "account" && !f2.account) || (f2.scopeKind === "workflow" && !f2.workflow)
+    if (!f2.limit.trim() || (f2.scopeKind === "account" && !f2.account) || (f2.scopeKind === "workflow" && !f2.workflow)
       || (f2.scopeKind === "workspace" && !f2.workspace) || (f2.scopeKind === "project" && !f2.project)) return;
     setBusy(true);
     const body: Record<string, string> = bodyOf(f2);
@@ -496,7 +497,7 @@ function BudgetDialog({ budget, begin, scope, onClose }: { budget: Budget | null
       if (!Object.keys(changed).length) { setBusy(false); onClose(); return; }
       res = await send(placeOf(budget, "", f2.scopeKind === "account" || f2.scopeKind === "item" ? undefined : f2.org), changed, KEYS);
     } else {
-      res = await send(at(f2.org || org, "/api/budgets"), { id: f2.id.trim(), ...Object.fromEntries(Object.entries(body).filter(([, v]) => v !== "")) }, KEYS);
+      res = await send(at(f2.org || org, "/api/budgets"), Object.fromEntries(Object.entries({ id: f2.id.trim(), ...body }).filter(([, v]) => v !== "")), KEYS);
     }
     setBusy(false);
     if (res.r) onClose(); else setRefused(res.error);
@@ -504,13 +505,8 @@ function BudgetDialog({ budget, begin, scope, onClose }: { budget: Budget | null
   const unit = f.measure === "usd" ? "US dollars" : f.measure === "tokens" ? "tokens" : "turns";
   return (
     <FormDialog id="budget-form" open onOpenChange={(o) => !o && onClose()} busy={busy} onSubmit={() => void save()} wide
-      title={editing ? `Edit the budget ${budget.id}` : "Add budget"} submit={editing ? "Save" : "Add budget"}
+      title={editing ? `Edit ${called}` : "Add budget"} submit={editing ? "Save" : "Add budget"}
       description="A limit on what agents use. It is checked before each turn it counts, from the next one; a running turn is never ended for it.">
-      {!editing && (
-        <Field label="Id" error={missing.id} hint="Lower-case letters, digits and dashes.">
-          {(p) => <TextInput {...p} name="id" mono autoComplete="off" spellCheck={false} placeholder="claude-month" value={f.id} onChange={(e) => set("id", e.target.value)} />}
-        </Field>
-      )}
       <div className="grid gap-2">
         <span className="text-sm font-semibold">What it counts</span>
         <Segmented name="scope" label="What it counts" value={f.scopeKind} onChange={(v) => set("scopeKind", v)}
@@ -536,7 +532,7 @@ function BudgetDialog({ budget, begin, scope, onClose }: { budget: Budget | null
         {f.scopeKind === "workspace" && (
           <Choice label="Workspace" error={missing.workspace}>
             <Picker name="budget-workspace" label="Workspace" placeholder="Choose a workspace" value={f.workspace} onChange={(v) => set("workspace", v)} className="h-10 max-w-none" options={spaces} />
-            <p className="text-xs text-muted-foreground">It counts the projects that are in the workspace now. One you put in later brings what it has used in the period.</p>
+            <p className="text-xs text-muted-foreground">It counts the projects that are in the workspace now. One you put in later brings what its tasks made in this organization have used in the period.</p>
           </Choice>
         )}
         {f.scopeKind === "project" && (
@@ -577,6 +573,16 @@ function BudgetDialog({ budget, begin, scope, onClose }: { budget: Budget | null
           {(p) => <TextInput {...p} name="tz" mono autoComplete="off" spellCheck={false} placeholder="UTC" value={f.tz} onChange={(e) => set("tz", e.target.value)} />}
         </Field>
       )}
+      <Collapsible>
+        <CollapsibleTrigger id="budget-more" className="group flex min-h-10 items-center gap-1.5 rounded text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          More <ChevronDown className="size-4 text-muted-foreground transition-transform group-data-[panel-open]:rotate-180" aria-hidden />
+        </CollapsibleTrigger>
+        <CollapsibleContent className="grid gap-4 pt-2">
+          <Field label="Id" optional={!editing} hint={<>Its name in the settings file and in <span className="font-mono">workroom usage</span>. {editing ? "It stays as it is." : "Lower-case letters, digits and dashes; left empty, Workroom makes one."}</>}>
+            {(p) => <TextInput {...p} name="id" mono autoComplete="off" spellCheck={false} readOnly={editing} className="read-only:bg-muted" value={f.id} onChange={(e) => set("id", e.target.value)} />}
+          </Field>
+        </CollapsibleContent>
+      </Collapsible>
       <Refusal text={refused} />
     </FormDialog>
   );
@@ -592,7 +598,7 @@ function Choice({ label, error, children }: { label: string; error?: string; chi
   );
 }
 
-function AllowDialog({ budget, onClose }: { budget: Budget; onClose: () => void }) {
+function AllowDialog({ budget, called, onClose }: { budget: Budget; called: string; onClose: () => void }) {
   const stuck = (budget.items ?? []).filter((i) => i.state === "stopped" || i.state === "allowed");
   const [turns, setTurns] = useState("3");
   const [item, setItem] = useState(stuck[0] ? String(stuck[0].item) : "");
@@ -615,7 +621,7 @@ function AllowDialog({ budget, onClose }: { budget: Budget; onClose: () => void 
   };
   return (
     <FormDialog id="allow-form" open onOpenChange={(o) => !o && onClose()} busy={busy} onSubmit={() => void save()} submit="Allow"
-      title="Allow more turns" description={<>Let a few more turns that <span className="font-mono">{budget.id}</span> counts start past its limit, in the period it is in now. It is written to the record. To change the limit itself, edit the budget.</>}>
+      title="Allow more turns" description={`Let a few more turns start past ${called}, in the period it is in now. It is written to the record. To change the limit itself, edit the budget.`}>
       {budget.items && (
         <Choice label="For which item" error={tried && noItem ? (budget.items.length ? "Choose the item to let past it." : "No item has used any of it in this period, so there is none to let past it.") : undefined}>
           <Picker name="allow-item" label="Item" placeholder="Choose an item" value={item} onChange={setItem} className="h-10 max-w-none"

@@ -20,6 +20,13 @@ export function titleFrom(prompt: string): string {
   const kept = (whole.length > 40 ? whole : cut).replace(/[\uD800-\uDBFF]$/, "");
   return `${kept.replace(/[\s,;:.–—-]+$/, "") || kept}…`;
 }
+// The letters whose plain one is no part of them, as the server has them (`PLAIN_LETTERS` in agent_files.rs).
+const OWN_SHAPE: Record<string, string> = { ß: "ss", æ: "ae", œ: "oe", þ: "th", ø: "o", ł: "l", đ: "d", ð: "d", ħ: "h", ı: "i", ŋ: "n", ſ: "s", ŧ: "t" };
+/** The id a new thing gets by its name, as the server makes it (agent_files::plain_id): "Müller & Söhne" is muller-sohne.
+ *  Empty where nothing is left of the name. */
+export const idFrom = (name: string): string => name.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").normalize("NFC")
+  .replace(/[^a-z0-9]/gu, (c) => OWN_SHAPE[c] ?? (/[\p{Alphabetic}\p{N}]/u.test(c) ? "" : "-"))
+  .replace(/-+/g, "-").replace(/^-/, "").slice(0, 40).replace(/-$/, "");
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 export const short = (sha?: string | null) => (sha ?? "").slice(0, 10);
 export const seconds = (ms?: number | null) => `${Math.round((ms ?? 0) / 100) / 10} s`;

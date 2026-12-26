@@ -1466,8 +1466,8 @@ Over the API, each change in the record, by the person (`named_agent.add`, `name
 | `POST /api/orgs/ORG/agents/ID` | Change one, `ID` being its id; a key left out is emptied, except `account`, which stays while its `kind` stays, `tools`, which stays whatever the kind, and `messages` and `suggests`, which stay too when left out or `null`, so a page that does not know it widens nothing (a value that is not a word is refused). An `id` in the JSON is not read. The answer says `same` when the file would not change |
 | `POST /api/orgs/ORG/agents/ID/remove` | Take one out: its file, its [notes](#notes) and its [skills](#skills) are removed and the record keeps their whole text |
 
-A new agent's id is made from its `name`: lower-case letters, digits and dashes, at most 40 characters, and when a
-file of that name is already there, `-2`, `-3` and so on. Every answer that gives an agent holds the whole of it
+A new agent's id is made from its `name`: lower-case letters, digits and dashes, at most 40 characters (an accented
+letter gives its plain one, "Müller" is `muller`; one that has none is left out), and when a file of that name is already there, `-2`, `-3` and so on. Every answer that gives an agent holds the whole of it
 under `agent`, as `GET /api/orgs/ORG/agents` lists it, without `file` and `ok`; the change in the record is made beside that.
 A `.md` file in the folder that cannot be used is listed too, with `ok: false` and the `problem`: one whose name is
 not lower-case letters, digits and dashes, one too long to be a named agent, one that cannot be read, one that does

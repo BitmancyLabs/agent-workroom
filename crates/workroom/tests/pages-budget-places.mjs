@@ -19,7 +19,9 @@ const chosen = (name) => b.evaluate(`document.querySelector('#budget-form [aria-
 const segment = (name, value) => b.click(`#budget-form [data-name=${name}][data-value=${value}]`);
 const row = (id) => `#budget-list li[data-budget=${id}]`;
 const listed = () => b.evaluate("[...document.querySelectorAll('#budget-list li[data-budget]')].map((e) => e.dataset.budget).join()");
-const fill = async (id, limit) => { await b.type("#budget-form [name=id]", id); await segment("measure", "turns"); await b.type("#budget-form [name=limit]", limit); };
+const fill = async (limit) => { await segment("measure", "turns"); await b.type("#budget-form [name=limit]", limit); };
+const more_ = async () => { await b.click("#budget-more"); await b.wait("#budget-form [name=id]", 5000); await b.settle(); };
+const menu = (id) => `${row(id)} button[aria-label^="More for "]`;
 const goes = async (where, css) => { await b.evaluate(`location.hash = ${q(where)}`); await b.wait(css, 20000); await b.settle(); };
 const save = async () => { await b.click("#budget-form-save"); await b.gone("#budget-form", 10000); };
 // No word of a settings file on the page: what is drawn, not what an address or a list's row says of itself.
@@ -41,8 +43,13 @@ try {
   await reads(line, "No budget for Marketing yet.");
   await b.click(`${line} .budget-set`); await b.wait("#budget-form", 10000); await b.settle();
   ok(await chosen("Workspace") === "Workspace: Marketing" && await b.evaluate("location.hash") === "#usage", "from its row the form opens with the workspace chosen, by name", await chosen("Workspace"));
-  await fill("marketing-month", "2"); await w.shot("form-1280.png"); await save();
+  const asks = await text("#budget-form");
+  ok(/What it counts.*Limit/.test(asks) && !/\bId\b|[Ll]ower-case/.test(asks), "the form asks what is counted, then how much, and for no id", asks);
+  await fill("2"); await w.shot("form-1280.png"); await save();
   await reads(row("marketing-month"), "Workspace Marketing");
+  ok(!(await text(row("marketing-month"))).includes("marketing-month"), "the list does not show the id Workroom made", await text(row("marketing-month")));
+  const label = await b.evaluate(`document.querySelector(${q(menu("marketing-month"))}).getAttribute('aria-label')`);
+  ok(label === "More for the budget for the workspace Marketing, 2 turns a month", "its menu calls it by what it counts and how much", label);
   ok((await budget("marketing-month")).scope === "workspace:default/marketing", "it is added for the workspace");
 
   // For one project, from its settings.
@@ -50,7 +57,7 @@ try {
   await reads("#ps-budgets", "Workspace Marketing: 1 of 2 turns a month used");
   await b.click("#ps-budgets .budget-set"); await b.wait("#budget-form", 10000); await b.settle();
   ok(await chosen("Project") === "Project: newsletter", "from its settings the form opens with the project chosen", await chosen("Project"));
-  await fill("letter-month", "20"); await save();
+  await fill("20"); await more_(); await b.type("#budget-form [name=id]", "letter-month"); await save();
   await reads(row("letter-month"), "Project newsletter");
   ok(!(await text(row("letter-month"))).includes(w.base), "its row has no folder", await text(row("letter-month")));
 
@@ -60,7 +67,7 @@ try {
   const items = await b.evaluate("[...document.querySelectorAll('[data-slot=popover-content] [data-slot=command-item]')].map((e) => e.innerText.trim())");
   ok(items.filter((x) => x.startsWith("shop") && /\/(a|b)\/shop$/.test(x)).length === 2 && items.includes("newsletter"), "the form shows a folder only beside a name that two projects share", q(items));
   await b.evaluate("[...document.querySelectorAll('[data-slot=popover-content] [data-slot=command-item]')].find((e) => e.innerText.includes('/a/shop')).click()");
-  await fill("shop-month", "9"); await save();
+  await fill("9"); await save();
   await reads(row("shop-month"), "/a/shop");
 
   // The organization's own limit in the same measure and period is said beside both.
@@ -68,6 +75,10 @@ try {
   await w.open("usage"); await b.reload();
   for (const id of ["marketing-month", "letter-month"]) await reads(row(id), "Default’s budget of 50 turns a month counts these turns too: whichever is used up first stops the work.");
   ok(!(await has(`${row("all-month")} [data-above]`)), "and not beside the organization's own");
+  // Its month in a time zone where a month begins at another moment is not theirs.
+  await post("/api/budgets/all-month", { tz: "Pacific/Kiritimati" }); await b.reload(); await reads(row("all-month"), "Pacific/Kiritimati");
+  ok(!(await has("#budget-list [data-above]")), "nor where its month is another time zone's");
+  await post("/api/budgets/all-month", { tz: "" }); await b.reload(); await b.wait(row("all-month"), 20000);
   await plain("Usage");
 
   // One workspace on show: what holds its work, its own first, and how many are left out.
@@ -97,6 +108,8 @@ try {
       }
       await b.evaluate("location.hash = 'usage'"); await b.wait("#budget-add", 10000); await b.click("#budget-add"); await b.wait("#budget-form", 5000); await b.settle(); await segment("scope", "workspace"); await b.settle();
       ok(await fits(), `at ${width} wide${dark ? ", dark" : ""}, nor is the form`); await w.shot(`form-${width}${dark ? "-dark" : ""}.png`);
+      await more_(); await b.evaluate("document.querySelector('#budget-form [name=id]').scrollIntoView({ block: 'center' })"); await b.settle();
+      ok(await fits(), `at ${width} wide${dark ? ", dark" : ""}, nor with More open`); await w.shot(`form-more-${width}${dark ? "-dark" : ""}.png`);
       await b.key("Escape"); await b.gone("#budget-form", 5000);
     }
   }
@@ -114,7 +127,10 @@ try {
   ok(true, "the Organizations page says it as the turn ends");
 
   // Changed on the page; then stopped, in words that name the workspace.
-  await w.open("usage"); await b.click('[aria-label="More for the budget marketing-month"]'); await b.click("#budget-edit-marketing-month", 5000); await b.wait("#budget-form", 5000); await b.settle();
+  await w.open("usage"); await b.click(menu("marketing-month")); await b.click("#budget-edit-marketing-month", 5000); await b.wait("#budget-form", 5000); await b.settle();
+  await more_(); await w.shot("edit-1280.png");
+  const id = await b.evaluate("(() => { const e = document.querySelector('#budget-form [name=id]'); return `${e.value} ${e.readOnly}`; })()");
+  ok(id === "marketing-month true", "Edit shows its id under More, and does not let it be changed", id);
   ok(await chosen("Workspace") === "Workspace: Marketing", "Edit shows what it counts", await chosen("Workspace"));
   await b.type("#budget-form [name=limit]", "1"); await save();
   await waitFor(async () => (await budget("marketing-month")).limit === 1, "the new limit"); await reads(row("marketing-month"), "Stopped");
@@ -122,8 +138,20 @@ try {
   await b.write("#composer [contenteditable]", "say more"); await b.click("#followup-send");
   await reads("#toast", "the budget for the workspace Marketing (1 turn this month) is used up");
   const refused = await text("#toast");
-  ok(!/workspace:|\/newsletter|marketing-month/.test(refused), "a stop names the workspace, not its id or a folder", refused);
-  await w.open("orgs"); await reads(line, "Workspace Marketing: 3 of 1 turns a month used"); ok(/Stopped/.test(await text(line)), "and its row says that it stopped", await text(line));
+  ok(!/workspace:|\/newsletter|marketing-month/.test(refused) && /raise its limit under Usage and budgets/.test(refused), "a stop names the workspace, not its id or a folder, and where its limit is raised", refused);
+  await w.open("orgs"); await reads(line, "Workspace Marketing: 3 of 1 turn a month used"); ok(/Stopped/.test(await text(line)), "and its row says that it stopped", await text(line));
+
+  // One of an account and one of a workflow have the names a person gave those, and two accounts of one name their ids beside it.
+  await post("/api/accounts", { id: "work", kind: "claude", label: "Work plan" }); await post("/api/accounts", { id: "work-2", kind: "claude", label: "Work plan", login_dir: "~/logins/work-2" });
+  await post("/api/orgs/default/workflows", { text: "schema: 1\nid: post\nname: Sort the post\nstart: todo\n\nsteps:\n  - id: todo\n    name: To do\n    category: backlog\n  - id: finished\n    name: Finished\n    category: done\n" });
+  for (const [id, scope] of [["work-week", "account:work"], ["post-week", "workflow:default/post"]]) await post("/api/budgets", { id, scope, measure: "turns", limit: 40, period: "week" });
+  await w.open("usage"); await b.reload(); await reads(row("work-week"), "Account Work plan"); await reads(row("post-week"), "Workflow Sort the post");
+  const names = await text(row("work-week")) + await text(row("post-week"));
+  ok(!/work-week|post-week|default\/post/.test(names), "neither row says an id", names);
+  await post("/api/budgets", { id: "work-2-week", scope: "account:work-2", measure: "turns", limit: 40, period: "week" });
+  await b.reload(); await reads(row("work-2-week"), "Account Work plan work-2");
+  for (const id of ["work-week", "work-2-week", "post-week"]) await post(`/api/budgets/${id}/remove`, {});
+  await w.open("orgs");
 
   // Taken away: the page says first what becomes of its budget.
   await post(`/api/projects/${one}/settings`, { key: "workspace", value: "" });
@@ -148,14 +176,15 @@ try {
   await b.evaluate("localStorage.setItem('workroom.org', 'default')"); await w.open("usage"); await b.reload();
   await reads(row("print-week"), "there is no organization the-press any more: this budget counts nothing");
   await reads(row("press-week"), "there is no organization the-press any more: this budget counts only tasks that were made in it");
-  const change = async (id) => { await b.click(`[aria-label="More for the budget ${id}"]`); await b.click(`#budget-edit-${id}`, 5000); await b.wait("#budget-form", 5000); await b.settle(); };
+  const change = async (id) => { await b.click(menu(id)); await b.click(`#budget-edit-${id}`, 5000); await b.wait("#budget-form", 5000); await b.settle(); };
   await change("print-week"); const was = [await chosen("Organization"), await chosen("Workspace")]; await b.type("#budget-form [name=limit]", "8"); await save();
   const kept = await budget("print-week");
   ok(was.join() === "Organization: the-press,Workspace: printing" && kept.limit === 8 && kept.scope === "workspace:the-press/printing", "one of a removed organization's workspace says what it counted, and its limit is changed", `${was} ${JSON.stringify(kept)}`);
   await post("/api/budgets/print-week/allow?org=default", { turns: 1 });
   await change("press-week"); await b.click('#budget-form [aria-label^="Organization:"]'); await b.wait("[data-slot=command-item]", 5000); await b.click("[data-slot=popover-content] [data-slot=command-item]"); await save();
   ok((await budget("press-week")).scope === "org:default", "and one of the organization itself is made to count the one that is left", JSON.stringify(await budget("press-week")));
-  await b.click('[aria-label="More for the budget print-week"]'); await b.click("#budget-remove-print-week", 5000); await b.wait("[role=alertdialog]", 5000); await w.answer("Remove budget");
+  await b.click(menu("print-week")); await b.click("#budget-remove-print-week", 5000); await b.wait("[role=alertdialog]", 5000);
+  await reads("[role=alertdialog]", "Remove the budget for the workspace printing, 8 turns a week?"); await w.answer("Remove budget");
   await waitFor(async () => !(await budget("print-week")), "the budget of a workspace of a removed organization to go");
 } catch (e) { await w.done(e); }
 await w.done();

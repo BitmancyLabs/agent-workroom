@@ -44,8 +44,8 @@ fn no_link(dirs: &[&Path]) -> R<()> {
 /// The folder's name for a new workspace, made from its name. One written in letters a folder's name here cannot have
 /// is `workspace`, `workspace-2` and so on: the person gave no word that could be taken.
 fn id_for(name: &str, taken: &[Listed]) -> String {
-    if name.chars().any(|c| c.is_ascii_alphanumeric()) {
-        return agent_files::id_from(name);
+    if let Some(id) = agent_files::plain_id(name) {
+        return id;
     }
     (1..)
         .map(|n| match n {
@@ -283,7 +283,7 @@ impl Engine {
             None => "This project is in no workspace now.".to_string(),
         });
         let at = |id| (org.as_str(), id);
-        view["budgets"] = json!(self.use_goes_along(was.as_deref().map(at), new.map(at)));
+        view["budgets"] = json!(self.use_goes_along(was.as_deref().map(at), new.map(at), false));
         Ok(view)
     }
 }

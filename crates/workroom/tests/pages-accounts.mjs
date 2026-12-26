@@ -682,7 +682,6 @@ esac
   ok(/Last model/.test(await b.text("#usage-breakdown")) && /model of its last answer/.test(await b.text("#usage-breakdown")),
     "the grouping by model is named the last model, and says a turn is not split", await b.text("#usage-breakdown"));
   await b.click("#budget-add"); await b.wait("#budget-form");
-  await b.type("#budget-form input[name=id]", "default-day");
   await b.click("[data-name=scope][data-value=org]");
   await b.click("[data-name=measure][data-value=turns]");
   await b.click("[data-name=period][data-value=day]");
@@ -699,7 +698,6 @@ esac
   // An account on a model server of one's own reports no cost: choosing it moves the form off dollars, and dollars
   // chosen again says why they cannot count it; the server refuses such a budget in the same words.
   await b.click("#budget-add"); await b.wait("#budget-form");
-  await b.type("#budget-form input[name=id]", "llama-month");
   await b.click("#budget-form button[aria-label^='Account:']");
   await choose("Llama on this machine");
   await b.until("document.querySelector('[data-name=measure][data-value=turns]')?.getAttribute('aria-checked') === 'true'", "the measure to move to turns");
@@ -711,7 +709,7 @@ esac
   await b.type("#budget-form input[name=limit]", "5");
   await b.click("#budget-form-save");
   await b.until("/could never count a turn/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '')", "the server's refusal");
-  ok(!(await get("/api/budgets")).budgets.some((x) => x.id === "llama-month"), "a dollar budget for it is refused and not saved");
+  ok(!(await get("/api/budgets")).budgets.some((x) => x.scope.startsWith("account:llama")), "a dollar budget for it is refused and not saved");
   await press("Cancel"); await noDialog();
   // Allow more turns on a budget of each item: an item must be chosen, and nothing is sent until it is.
   await budgetMenu("each-item");

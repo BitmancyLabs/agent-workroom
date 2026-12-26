@@ -16,7 +16,7 @@ import { MarkdownArea } from "@/components/app/markdown-area";
 import { AgentAvatar } from "@/components/workbench/agent-avatar";
 import { amount, PERIOD_WORDS, scopeWords } from "@/lib/figures";
 import { loginOf, loginOptions, preferredLogin, readiness, usableIn, type Account, type Readiness } from "@/lib/accounts";
-import { lower1 } from "../lib/words";
+import { idFrom, lower1 } from "../lib/words";
 import { projectsIn } from "../lib/here";
 import { useConfirm } from "@/components/workbench/confirm";
 import { EmptyState } from "@/components/workbench/empty-state";
@@ -201,12 +201,7 @@ function Fact({ icon: Ic, children }: { icon: typeof Bot; children: ReactNode })
 // The file a new agent gets, by its name, as the server names it (agent_files::id_from): "Careful reviewer" is
 // careful-reviewer.md, and careful-reviewer-2.md when the organization has that one already.
 function fileOf(name: string, taken: string[]): string {
-  let out = "";
-  for (const c of name.toLowerCase()) {
-    if (/^[a-z0-9]$/.test(c)) out += c;
-    else if (out && !out.endsWith("-")) out += "-";
-  }
-  const stem = out.replace(/^-+|-+$/g, "").slice(0, 40).replace(/-+$/, "") || "agent";
+  const stem = idFrom(name) || "agent";
   let id = stem;
   for (let n = 2; taken.includes(id); n++) id = `${stem.slice(0, 36).replace(/-+$/, "")}-${n}`;
   return `${id}.md`;
@@ -504,7 +499,7 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, justSa
             : !budgetsQ.data ? <span role="status" aria-busy="true" className="mt-2 h-4 w-48 animate-pulse rounded bg-muted"><span className="sr-only">Reading the budgets…</span></span>
             : budgets.length ? (
               <ul className="flex flex-col gap-1 pt-2">
-                {budgets.map((b) => <li key={b.id} data-budget={b.id} className="text-sm"><span className="wb-num font-semibold">{amount(b.measure, b.limit)} {PERIOD_WORDS[b.period]}</span> <span className="text-muted-foreground">for {lower1(scopeWords(b.scope, orgNameOf))}</span></li>)}
+                {budgets.map((b) => <li key={b.id} data-budget={b.id} className="text-sm"><span className="wb-num font-semibold">{amount(b.measure, b.limit)} {PERIOD_WORDS[b.period]}</span> <span className="text-muted-foreground">for {lower1(scopeWords(b.scope, orgNameOf, b))}</span></li>)}
               </ul>
             ) : (
               <div className="flex flex-wrap items-center gap-2 pt-1 text-sm text-muted-foreground">

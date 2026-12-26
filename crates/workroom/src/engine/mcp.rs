@@ -615,7 +615,7 @@ impl Wanted {
 fn free_id(text: &McpText, taken: impl Fn(&str) -> bool) -> String {
     let from = [&text.name, &text.url, &text.command]
         .into_iter()
-        .find(|t| t.chars().any(|c| c.is_ascii_alphanumeric()))
+        .find(|t| crate::agent_files::plain_id(t).is_some())
         .map_or("", |t| t.trim_start_matches("https://"));
     let id = crate::agent_files::id_from(from);
     let base = if agent::mcp::id_ok(&id).is_ok() {

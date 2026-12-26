@@ -148,8 +148,18 @@ projects counts for its own. A task stays with the organization it was made in: 
 workspace does not count it, and the project's own budget goes on doing so. A workspace whose file is wrong is still counted.
 
 Every budget that counts a turn is asked, so a workspace's never makes room beyond its organization's: whichever is used up
-first stops the turn; on the page the row says so where the organization has one of the same measure and period. One that names a workspace or a folder with no project says so on the Usage page, in `workroom usage`
+first stops the turn; on the page the row says so where the organization has one of the same measure whose period begins and ends with it (a month
+in another time zone does not). One that names a workspace or a folder with no project says so on the Usage page, in `workroom usage`
 (the folder) and in `workroom doctor`. The folder is the project's as its page shows it: a link to it is not found.
+
+**A budget needs no id from you.** The page's form asks what is counted, then how much. Its id is under "More", for the
+settings file and `workroom usage`: left empty there, or left out over the API, Workroom makes one from what is counted and
+the period (`marketing-month`, `newsletter-week`, or `claude-month-2` where the first is taken). An accented
+letter gives its plain one (`muller-month` for "Müller", ß gives ss), and a letter that has none is left out; a name with
+nothing left gives the kind's word (`project-month`). An id that is taken in another organization is passed over like any
+other, with no word of what it is there; so is the id of a budget you removed that had warned or let turns past, because what
+was allowed past that one is kept under its id. An id does not change afterwards. The page's list, menus and questions call a
+budget by what it counts and how much: "the budget for the workspace Marketing, $50.00 a month".
 
 **You set both on the page**, under Usage and budgets, picked by name; "Set a budget" at a workspace on the Organizations
 page and in a project's settings opens the same form with it chosen, and both places show the budgets that count it. The API
@@ -158,7 +168,8 @@ project that is there. One whose workspace or project is gone stays, says that i
 let past and removed: nobody but you takes a budget out. So it is with one of an organization you removed: it is listed with
 the built-in organization's, and one of the organization itself or of a workflow goes on counting the tasks that were made
 there. When you take a workspace away the page says which budgets counted it, and when a project goes to another workspace,
-that its use in the period goes along. Workroom has no way to take a project out, only to
+that what its tasks made in this organization have used in the period goes along; when it goes to another organization, that
+its use stays with the one its tasks were made in. Workroom has no way to take a project out, only to
 [archive](coordinator.md#new-tasks-pause-and-archive) it: its budget stays as it is.
 
 A Workroom from before the two words were read does not know them, refuses the whole settings file and does not start: take
@@ -198,13 +209,15 @@ A command of a workflow (`run_command`) is not a turn: it calls no model. No bud
 either. Nor does a turn whose program never started, because the sandbox refused it or ended first: its row in
 the meter has the state `not_started`.
 
-A stop, a warning and the bell call a workspace's or a project's budget by the name you gave that: "the budget for the workspace
-Marketing ($50.00 this month) is used up". The record keeps the budget's id and what its `scope` says.
+A stop, a warning, the bell and the answer to "Allow more turns" call a budget as the page's list does, by what it counts and
+how much, with the names you gave: "the budget for the account Work ($50.00 this month) is used up", "the budget for each work
+item (2 turns in all) is used up". The record keeps the budget's id and what its `scope` says, and so do the answers for
+programs, `workroom usage` and `workroom doctor`.
 
 ## Going on past a stop
 
 A turn that a budget refuses is answered with 409. `error` holds the words for a person: which budget, what was
-counted, and that you can raise its limit or allow more turns. The requests for a program that calls the API are
+counted, and that you can raise its limit under Usage and budgets or allow more turns. The requests for a program that calls the API are
 beside it, not in the words: `api.allow_more_turns` and `api.raise_limit`. The note on the item has the same
 under `budget.api`.
 
@@ -222,8 +235,8 @@ Only you lift a stop:
 
 | Request | What it does |
 |---|---|
-| `GET /api/budgets` | Each budget with `spent`, `limit`, `percent`, `state` (`ok`, `warn`, `stopped`, or `allowed` when turns you allowed are left), `turns`, `period_start` and `period_end` (seconds since 1970, and as text), `allowed_turns_left`, and `unmeasured`: the turns it counts that reported nothing of its measure, by account, with why. `spent` and `percent` are `null` when nothing at all was reported. `cannot_measure` is there when the budget is for an account whose program is not expected to report its measure. An `item` budget has `items` instead, each item with its own numbers. Beside the list, `cannot` says for each account offered for tasks why `usd` or `tokens` cannot count its turns (`null` when they can), and `usd_refused` when a budget in dollars for it is refused. One of a workspace or a project has its `name`, `beside` (as in the usage), `project` (its number) and `gone` |
-| `POST /api/budgets` | Add one: `{"id", "scope", "measure", "limit", "period", "tz", "warn_at"}` |
+| `GET /api/budgets` | Each budget with `spent`, `limit`, `percent`, `state` (`ok`, `warn`, `stopped`, or `allowed` when turns you allowed are left), `turns`, `period_start` and `period_end` (seconds since 1970, and as text), `allowed_turns_left`, and `unmeasured`: the turns it counts that reported nothing of its measure, by account, with why. `spent` and `percent` are `null` when nothing at all was reported. `cannot_measure` is there when the budget is for an account whose program is not expected to report its measure. An `item` budget has `items` instead, each item with its own numbers. Beside the list, `cannot` says for each account offered for tasks why `usd` or `tokens` cannot count its turns (`null` when they can), and `usd_refused` when a budget in dollars for it is refused. One of an account, a workflow, a workspace or a project has its `name` and `beside`, what tells it from another of that name (as in the usage; an account's or a workflow's id); one of a workspace or a project also `project` (its number) and `gone` |
+| `POST /api/budgets` | Add one: `{"id", "scope", "measure", "limit", "period", "tz", "warn_at"}`. Without `id`, or with an empty one, it gets one, which the answer says (the `id` in its `budget`) |
 | `POST /api/budgets/ID` | Change one; a key left out stays as it is |
 | `POST /api/budgets/ID/remove` | Take one out of the file. The meter keeps what it counted |
 | `POST /api/budgets/ID/allow` | `{"turns": N}`: let N more turns start past the limit in this period |
