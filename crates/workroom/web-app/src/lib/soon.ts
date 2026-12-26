@@ -1,7 +1,7 @@
 // "Read it again soon": what the page does after a live event, an action or a change of the state, written once. Many
 // calls in a row run the read once: `debounce` waits until they stop for `ms`; `throttle` runs it at most once every
 // `ms`, the first after `min` (default `ms`) once things were quiet. A lost connection reads again at once (`now`).
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type { Query, QueryKey } from "@tanstack/react-query";
 import { live, type LiveEvent } from "../live";
 import { queryClient } from "./query";
@@ -54,6 +54,15 @@ export const rereadKept = (keys: QueryKey[]) => {
     void queryClient.invalidateQueries({ queryKey, predicate: (q) => q.state.data !== undefined && q.state.fetchStatus === "idle" });
   }
 };
+
+/** As this part of the page opens, an answer under way for `key` was asked for by another part and may be from before the
+ *  last change: joining it is not enough, so it is read once more. To be called after the hook that reads `key`: only
+ *  what a part of the page already watches is read again. */
+export function useReadAnew(key: QueryKey) {
+  const k = JSON.stringify(key);
+  const underWay = useMemo(() => queryClient.getQueryState(JSON.parse(k) as QueryKey)?.fetchStatus === "fetching", [k]);
+  useEffect(() => { if (underWay) void reread([JSON.parse(k) as QueryKey])(); }, [k, underWay]);
+}
 
 /** listenReread for as long as the part of the page that calls it is shown (and `on`), and once as it is shown, for what
  *  changed while it was not. */

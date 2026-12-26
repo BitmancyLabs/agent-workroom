@@ -2467,20 +2467,23 @@ fn the_agents_and_their_pauses_are_answered_during_a_write() {
     std::fs::remove_file(agents.join("gone.md")).unwrap();
 
     // The write goes on until both answers are there. The limit only ends the test where they wait for it.
-    let (all, gone) = crate::engine::tests::during_a_write(&e, || {
-        let (tell, told) = std::sync::mpsc::channel();
-        let e = e.clone();
-        std::thread::spawn(move || {
-            for path in ["", "/gone/pause"] {
-                let _ = tell.send(ask(&e, "GET", path));
-            }
-        });
-        let answer = |what: &str| {
-            told.recv_timeout(Duration::from_secs(60))
-                .unwrap_or_else(|_| panic!("{what} waited for the write"))
-        };
-        (answer("the agents"), answer("the pause"))
-    });
+    let while_writing = |pause: &'static str| {
+        crate::engine::tests::during_a_write(&e, || {
+            let (tell, told) = std::sync::mpsc::channel();
+            let e = e.clone();
+            std::thread::spawn(move || {
+                for path in ["", pause] {
+                    let _ = tell.send(ask(&e, "GET", path));
+                }
+            });
+            let answer = |what: &str| {
+                told.recv_timeout(Duration::from_secs(60))
+                    .unwrap_or_else(|_| panic!("{what} waited for the write"))
+            };
+            (answer("the agents"), answer("the pause"))
+        })
+    };
+    let (all, gone) = while_writing("/gone/pause");
     assert_eq!(all["agents"][0]["name"], "Careful");
     assert_eq!(all["agents"][0]["pause"], Value::Null);
     assert_eq!(all["paused_gone"][0]["name"], "Gone");
@@ -2498,4 +2501,8 @@ fn the_agents_and_their_pauses_are_answered_during_a_write() {
         (&pause["name"], &pause["paused"]),
         (&json!("Most careful"), &json!(true))
     );
+    // Noted once, that file makes nobody wait either.
+    let (all, pause) = while_writing("/careful/pause");
+    assert_eq!(all["agents"][0]["name"], "Most careful");
+    assert_eq!(pause["paused"], json!(true));
 }

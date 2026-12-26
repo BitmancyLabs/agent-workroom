@@ -130,6 +130,13 @@ fn put(c: &Connection, org: &str, agent: &str, v: &Version) -> Result<i64, Strin
     Ok(c.last_insert_rowid())
 }
 
+/// The last version kept of an agent's file, where the file still says the same: nothing is to be kept then.
+pub fn kept_version(c: &Connection, org: &str, a: &NamedAgent) -> Result<Option<i64>, String> {
+    let said = said(a).to_string();
+    let last = versions(c, org, &a.id)?.pop();
+    Ok(last.filter(|v| !v.ended() && v.said == said).map(|v| v.id))
+}
+
 /// The version of its file an agent runs with now, kept when it is not the last one kept. `added`: the agent was just
 /// made, so it is a new one whatever had its id before.
 pub fn note_version(

@@ -42,9 +42,11 @@ impl Engine {
     // What is noted of an agent's file, where it is read or written anyway. A failure is said and stops nothing: the
     // version is then not known.
 
-    /// The version of its file a named agent runs with from now on, as a task's `agent_file` holds it.
+    /// The version of its file a named agent runs with from now on, as a task's `agent_file` holds it. It is looked at
+    /// first: what the page reads waits for a write only where a changed file is to be noted.
     pub(super) fn agent_file_now(&self, org: &str, a: &crate::agent_files::NamedAgent) -> String {
-        self.noted(|c| track::note_version(c, org, a, false, now()))
+        let kept = self.db(|c| track::kept_version(c, org, a)).ok().flatten();
+        kept.or_else(|| self.noted(|c| track::note_version(c, org, a, false, now())))
             .map_or_else(String::new, |id| id.to_string())
     }
 

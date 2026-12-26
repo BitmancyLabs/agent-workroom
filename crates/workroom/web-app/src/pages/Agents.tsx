@@ -38,7 +38,7 @@ import { place, useNav } from "../lib/route";
 import { toast } from "../lib/toast";
 import { CHAT, newTask } from "../lib/newTask";
 import { shortLine, useTrackRecords, type Short, type Who } from "../lib/trackRecord";
-import { useLiveReread } from "../lib/soon";
+import { useLiveReread, useReadAnew } from "../lib/soon";
 import { LearnedPart } from "./AgentNotes";
 import { PauseBox, PauseButton, PausedGone, PausedStrip, type PauseAsk } from "./AgentPause";
 import { AgentRecord, OtherWork } from "./AgentRecord";
@@ -628,6 +628,7 @@ export default function AgentsPage() {
   const orgRow = orgs.find((o) => o.id === org);
   const orgName = orgRow?.name ?? (org === "default" ? "Default" : org);
   const q = useOrgAgents(org, { refetchOnMount: "always" });
+  useReadAnew(["org-agents", org]);
   const accounts: any[] | undefined = useAccounts({ staleTime: 10_000 }).data?.accounts;
   const st = useAppState();
   const isMobile = useIsMobile();
