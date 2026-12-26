@@ -46,8 +46,8 @@
 //! And `workspace`, the id of the one workspace of its organization it is for: it is then offered in that workspace's
 //! projects only (`engine/for_project.rs`, which every new use asks). With none it is everybody's. Whether there is such a
 //! workspace is asked with the lists and at each new use ([`crate::workspaces::cannot_be_for`]), not as the file is read:
-//! work under way keeps an agent whose workspace is gone. A person writes the word in the file; a change that did not
-//! mention it keeps it ([`said_workspace`]).
+//! work under way keeps an agent whose workspace is gone. A change that did not mention it keeps it
+//! ([`said_workspace`]).
 
 use std::path::{Path, PathBuf};
 
@@ -537,8 +537,8 @@ impl NamedAgent {
         })
     }
 
-    /// From the page's JSON, with the given id. A `workspace` in it is not read: no request writes that word yet, so a new
-    /// agent is everybody's, and whoever changes one keeps what its file says.
+    /// From the page's JSON, with the given id. Whoever takes a request asks first whether its workspace can have the agent
+    /// (`engine/given.rs`).
     pub fn from_json(id: &str, v: &Value) -> NamedAgent {
         let s = |k: &str| v[k].as_str().unwrap_or("").trim().to_string();
         NamedAgent {
@@ -552,7 +552,7 @@ impl NamedAgent {
             mode: s("mode"),
             messages: s("messages"),
             suggests: s("suggests"),
-            workspace: String::new(),
+            workspace: s("workspace"),
             learned: String::new(),
             skills: Vec::new(),
             // A list of ids, or the same as one line of text.
@@ -710,14 +710,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_workspace_it_is_for_is_read_written_back_and_never_taken_from_a_request() {
+    fn the_workspace_it_is_for_is_read_and_written_back() {
         let text =
             "---\nname: Copy editor\nkind: claude\nworkspace: marketing\n---\n\nworkspace: other\n";
         let a = NamedAgent::parse("copy-editor", text).unwrap();
         assert_eq!(a.workspace, "marketing");
         assert_eq!(a.render(), text);
         assert_eq!(a.json()["workspace"], "marketing");
-        assert_eq!(NamedAgent::from_json("copy", &a.json()).workspace, "");
+        assert_eq!(
+            NamedAgent::from_json("copy", &a.json()).workspace,
+            "marketing"
+        );
         let bare = NamedAgent::parse("x", "---\nname: X\nkind: claude\n---\n").unwrap();
         assert_eq!(bare.workspace, "");
         assert!(!bare.render().contains("workspace"));

@@ -27,23 +27,25 @@ export function firstTwo(st: any, projectId: string, one: Pick): Pick[] {
 }
 
 /** Why this task can go to one agent only, or "" where it can go to several. */
-export function useOnlyOne(org: string | undefined, project: { id: number; name: string } | undefined, open: boolean, chat: boolean, carried: boolean, also: boolean, from: boolean): string {
+export function useOnlyOne(org: string | undefined, project: { id: number; name: string } | undefined, open: boolean, chat: boolean, carried: boolean, also: boolean, from: boolean, flow = ""): string {
   const now = useProjectWorkflows(org ?? "", open && project ? [project] : []).data?.[0]?.now;
   return chat ? "A quick chat is with one agent. For a try with several, choose a project."
     : from ? "A task that goes on from an earlier message goes to one agent."
     : carried ? "A task made from a chat goes to one agent."
     : also ? "A task that changes several projects goes to one agent."
     : now && now !== "simple" ? "New tasks of this project follow a workflow of your own, and its steps choose the agent: a task here goes to one."
+    : flow && flow !== "simple" ? "The workflow you chose is one of your own, and its steps choose the agent: this task goes to one."
     : "";
 }
 
-/** Makes the work, and says the address of its page. `shared`: what every attempt is given. */
-export async function makeWork(st: any, projectId: string, agents: any[], picks: Pick[], shared: Record<string, unknown>): Promise<{ page: string; path: string }> {
+/** Makes the work, and says the address of its page. `shared`: what every attempt is given. `sayNone`: an attempt with no
+ *  named agent says so, where the project's new tasks may get one unasked. */
+export async function makeWork(st: any, projectId: string, agents: any[], picks: Pick[], sayNone: boolean, shared: Record<string, unknown>): Promise<{ page: string; path: string }> {
   const attempts = picks.map((p) => {
     const a = agents.find((x) => x.id === p.named);
     const said = { ...agentModelBody(st, projectId, p.kind, p.model), effort: effortOptions(st, projectId, p).some(([v]) => v === p.effort) ? p.effort : "" };
     // What is left as it is set is not said at all.
-    return { ...Object.fromEntries(Object.entries(said).filter(([, v]) => v)), ...(a ? { agent: a.id, kind: a.kind } : {}) };
+    return { ...Object.fromEntries(Object.entries(said).filter(([, v]) => v)), ...(a ? { agent: a.id, kind: a.kind } : sayNone ? { no_named_agent: true } : {}) };
   });
   const made: any = await api("POST", `/api/projects/${encodeURIComponent(projectId)}/tries`, { ...shared, attempts });
   return { page: place("attempts", [projectId, String(made.id)]), path: `/api/projects/${encodeURIComponent(projectId)}/tries/${made.id}` };

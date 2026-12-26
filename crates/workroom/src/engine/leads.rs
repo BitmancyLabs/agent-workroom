@@ -331,6 +331,8 @@ impl Engine {
         let make = on && (fresh || !usable || stale);
         // While it is on, the agent it has already goes on, wherever its file says it is for by now; one that begins must be
         // for this project.
+        // The agent is not given to another workspace between this look and the write (`given.rs`).
+        let files = lock(&super::agents_page::SAVING_ORG_FILES);
         if !agent.is_empty() && (make || begins || project["lead_agent"] != agent.as_str()) {
             self.agent_for_project(&project, &agent)?;
         }
@@ -345,6 +347,7 @@ impl Engine {
                 params![on as i64, agent, may, wakes, project_id],
             )
         })?;
+        drop(files);
         let mut started = Value::Null;
         let mut task = old;
         if make {

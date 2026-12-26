@@ -606,7 +606,19 @@ impl Engine {
 
     /// Write a hook's table to the settings file, or take it out, and say so in the record.
     fn hook_save(&self, id: &str, new: Option<&HookText>, action: &str) -> R<()> {
+        // The organization's files first, then the settings file, as every change that needs both takes them: its workflow
+        // is not given to another workspace between this look and the save (`given.rs`).
+        let _files = lock(&agents_page::SAVING_ORG_FILES);
         let _one = lock(&SAVING_SETTINGS);
+        if let Some(hook) = new.filter(|h| !h.workflow.is_empty()) {
+            let project = self
+                .db(|c| project_folder::at(c, &hook.project))?
+                .ok_or_else(|| bad_input("its project is gone"))?;
+            let root = crate::orgs::root().unwrap_or_default();
+            let org = self.org_of_project(&project);
+            let w = workflows::named_usable(&root, &org, &hook.workflow).map_err(bad_input)?;
+            self.may_be_used(&Put::workflow(&w), &project)?;
+        }
         let before = Settings::load().map_err(unusable)?;
         let was = before.hook_text(id);
         match (action, &was) {

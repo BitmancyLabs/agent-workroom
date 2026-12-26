@@ -20,7 +20,9 @@ import { toast } from "./toast";
 // part of the state first, and then all at once (`setOrg`): which one is open, its state, the lists the page keeps by no
 // organization's name (`OF_THE_OPEN`), what the calls name and what the live connection tells.
 /** A part of an organization that holds some of its projects, by their ids. One that cannot be used has no name, and why. */
-export type Workspace = { id: string; ok: boolean; name?: string; about?: string; notes?: string; limits?: Record<string, string>; problem?: string; projects: number[] };
+export type Workspace = { id: string; ok: boolean; name?: string; about?: string; notes?: string; limits?: Record<string, string>; problem?: string; projects: number[];
+  // What new tasks of its projects get, by id, where it names one; and why that one cannot be used any more.
+  agent?: string; workflow?: string; agent_problem?: string; workflow_problem?: string };
 export type Org = {
   id: string; name: string; about: string; builtin: boolean; folder: string; ok: boolean; problems: string[];
   // Of one that is not open its agents are only counted, and its notes, folder and limits not known.

@@ -15,6 +15,7 @@ use serde_json::{json, Value};
 
 use super::agents_page::SAVING_ORG_FILES;
 use super::for_project::{At, Gets, Put, SaidBy};
+use super::given::{Giving, What};
 use super::orgs::{root, usable};
 use super::task_facts::step_of;
 use super::*;
@@ -505,9 +506,16 @@ impl Engine {
                 }
             }
         };
+        let mut others = 0;
         if let Some(all) = view["workflows"].as_array_mut() {
-            all.retain(|v| may(v["id"].as_str().unwrap_or("")).is_some());
+            all.retain(|v| {
+                let may = may(v["id"].as_str().unwrap_or("")).is_some();
+                // One that is wrong is left out as well, and is no other workspace's for that.
+                others += usize::from(!may && v["ok"] == json!(true));
+                may
+            });
         }
+        view["for_others"] = json!(others);
         Ok(view)
     }
 
@@ -643,9 +651,54 @@ impl Engine {
             .as_str()
             .ok_or_else(|| no(400, "send the workflow's text as {\"text\": \"...\"}"))?;
         let _one = lock(&SAVING_ORG_FILES);
+        self.workflow_text_now((&root, org, id), text, body)
+    }
+
+    /// The workspace a workflow is for changed, or taken away with an empty one, and nothing else of its text: the one line
+    /// that says it. The same checks, and the same answer, as of a whole text.
+    pub fn set_workflow_workspace(&self, org: &str, id: &str, body: &Value) -> R<Value> {
+        let root = root()?;
+        usable(org)?;
+        let id = workflow_id(id)?;
+        if id == BUILTIN {
+            return Err(conflict(
+                "simple is the built-in workflow, which every project may use: make a copy for the workspace",
+            ));
+        }
+        let to = given::word_of(body, "workspace")?.ok_or_else(|| {
+            bad_input(
+                "send the workspace as {\"workspace\": \"ID\"}, empty for the whole organization",
+            )
+        })?;
+        let _one = lock(&SAVING_ORG_FILES);
+        let before = std::fs::read_to_string(workflows::file_of(&root, org, id))
+            .map_err(|_| not_found("workflow", id))?;
+        workflows::parse(id, &before).map_err(|wrong| refused(&wrong))?;
+        if !to.is_empty() {
+            crate::workspaces::load(&root, org, &to).map_err(bad_input)?;
+        }
+        if id == workflows::ORG_DEFAULT && !to.is_empty() {
+            return Err(conflict(
+                "this workflow is what every project of the organization gets, so it is for the whole organization: make a \
+                 copy for the workspace",
+            ));
+        }
+        let text = given::text_for(id, &before, &to).ok_or_else(|| {
+            conflict("the workflow's text says its workspace in a way that is not changed here: change it in its text")
+        })?;
+        self.workflow_text_now((&root, org, id), &text, body)
+    }
+
+    /// Writes a workflow's text in place of what its file says; the caller holds [`SAVING_ORG_FILES`].
+    fn workflow_text_now(
+        &self,
+        (root, org, id): (&Path, &str, &str),
+        text: &str,
+        body: &Value,
+    ) -> R<Value> {
         // Looked at again under the lock an organization is removed under.
         usable(org)?;
-        let file = workflows::file_of(&root, org, id);
+        let file = workflows::file_of(root, org, id);
         let before = std::fs::read_to_string(&file).map_err(|_| not_found("workflow", id))?;
         let was = ledger::hex::sha256_hex(&before);
         if body["base_sha"].as_str().is_some_and(|base| base != was) {
@@ -658,8 +711,25 @@ impl Engine {
         if before == text {
             return Ok(json!({"ok": true, "id": id, "sha": sha, "same": true}));
         }
-        let (_, parsed) = workflows::save(&root, org, id, text).map_err(|w| refused(&w))?;
-        let detail = json!({"org": org, "id": id, "name": parsed.workflow.name, "file": inside(&root, &file), "sha": sha, "was": was, "text": text});
+        let read = workflows::parse(id, text)
+            .map_err(|w| refused(&w))?
+            .workflow;
+        let was_for = workflows::parse(id, &before).map_or_else(
+            |_| crate::agent_files::said_workspace(&before).unwrap_or_default(),
+            |p| p.workflow.workspace,
+        );
+        let giving = Giving {
+            org,
+            what: What::Workflow(&read.schedules),
+            id,
+            name: &read.name,
+            was: &was_for,
+            to: &read.workspace,
+        };
+        self.may_be_given(&giving)?;
+        let on_elsewhere = self.goes_on_elsewhere(&giving)?;
+        let (_, parsed) = workflows::save(root, org, id, text).map_err(|w| refused(&w))?;
+        let detail = json!({"org": org, "id": id, "name": parsed.workflow.name, "file": inside(root, &file), "sha": sha, "was": was, "text": text});
         self.record_written(
             &file,
             Some(&before),
@@ -680,6 +750,8 @@ impl Engine {
         } else {
             "New tasks get this version. Tasks made before keep the one they were made with."
         };
+        let said = format!("{said} {on_elsewhere}");
+        let said = said.trim_end();
         Ok(
             json!({"ok": true, "id": id, "sha": sha, "workflow": parsed.workflow.shown(), "edges": parsed.workflow.edges_json(),
                 "warnings": said_json(&parsed.warnings), "said": said}),
@@ -757,7 +829,7 @@ impl Engine {
         let named = for_project::workspaces_naming(&root, org, id, |w| &w.workflow);
         if !named.is_empty() {
             return Err(conflict(format!(
-                "the workflow {id:?} is what new tasks get in the workspace{} {}. Take it out of each one's workspace.md (its line workflow:), or name another there, first",
+                "the workflow {id:?} is what new tasks get in the workspace{} {}. Choose another there, or none, first (in the workspace, under Organizations)",
                 if named.len() == 1 { "" } else { "s" },
                 named.join(", ")
             )));

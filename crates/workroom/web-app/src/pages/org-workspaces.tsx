@@ -10,26 +10,66 @@ import { Field, FormDialog, NAME_FIRST, Refusal, TextInput } from "@/components/
 import { limitChanges, NO_LIMITS, WorkspaceLimits, type Limits } from "@/components/app/limits-field";
 import { MarkdownArea } from "@/components/app/markdown-area";
 import { BudgetsOf, idleWords } from "@/components/app/budgets-of";
+import { ForOthers } from "@/components/app/who-can-use";
+import { Choose, type Option } from "../lib/Choose";
 import { act, api, EVERY, send } from "../lib/api";
 import { budgetForm } from "../lib/budgets";
 import { setOrg, type Workspace } from "../lib/org";
-import { useBudgets, type Budget } from "../lib/queries";
+import { useBudgets, useOrgAgents, type Budget } from "../lib/queries";
 import { go, replace } from "../lib/route";
 import { toast } from "../lib/toast";
 import { plural } from "../lib/words";
+import { useWorkflows } from "../lib/workflows";
 
 // This page shows every organization.
 const ALL_BUDGETS = `&org=${EVERY}`;
 
 type Of = Limits & { id: string; name: string };
-type Draft = Limits & { id?: string; name: string; about: string; notes: string };
-const EMPTY: Draft = { name: "", about: "", notes: "", ...NO_LIMITS };
-const draftOf = (w: Workspace): Draft => ({ id: w.id, name: w.name ?? "", about: w.about ?? "", notes: w.notes ?? "", limits: { ...(w.limits ?? {}) }, only: [] });
+type Draft = Limits & { id?: string; name: string; about: string; notes: string; agent: string; workflow: string; wrong: { agent?: string; workflow?: string } };
+const EMPTY: Draft = { name: "", about: "", notes: "", agent: "", workflow: "", wrong: {}, ...NO_LIMITS };
+const draftOf = (w: Workspace): Draft => ({ id: w.id, name: w.name ?? "", about: w.about ?? "", notes: w.notes ?? "", agent: w.agent ?? "", workflow: w.workflow ?? "",
+  wrong: { agent: w.agent_problem, workflow: w.workflow_problem }, limits: { ...(w.limits ?? {}) }, only: [] });
 
 /** Whether a file that is not used is a workspace's, which says so itself. */
 export const brokenWorkspace = (file: string) => /(^|\/)workspaces\/[^/]+\/workspace\.md$/.test(file);
 
 const pathOf = (org: Of, id?: string) => `/api/orgs/${encodeURIComponent(org.id)}/workspaces${id === undefined ? "" : `/${encodeURIComponent(id)}`}`;
+
+/** What new tasks of the workspace's projects get: an agent and a workflow, of the whole organization or its own. What the
+ *  file names stays in the list where it cannot be used any more, with why. */
+function NewTasksGet({ org, d, was, onPick }: { org: Of; d: Draft; was: Draft; onPick: (v: { agent?: string; workflow?: string }) => void }) {
+  const agents = useOrgAgents(org.id, { staleTime: 0 }), flows = useWorkflows(org.id);
+  const mayHave = (its: string | undefined) => !its || its === d.id;
+  const list = (all: { id: string; name?: string; about?: string; ok: boolean; workspace?: string }[], none: Option, now: string, why?: string): Option[] => {
+    const may = all.filter((x) => x.ok && mayHave(x.workspace)).map((x): Option => [x.id, x.name || x.id, x.about || undefined]);
+    return [none, ...may, ...(now && !may.some(([v]) => v === now) ? [[now, `${all.find((x) => x.id === now)?.name || now} (cannot be used)`, why] as Option] : [])];
+  };
+  const others = (all: { ok: boolean; workspace?: string }[] = []) => all.filter((x) => x.ok && !mayHave(x.workspace)).length;
+  const usual = flows.data?.workflows.find((w) => w.default)?.name ?? flows.data?.default;
+  const rows = [
+    { word: "agent" as const, label: "Agent", q: agents, all: agents.data?.agents, none: ["", "None of its own", "Each project’s own agent, as in no workspace"] as Option },
+    { word: "workflow" as const, label: "Workflow", q: flows, all: flows.data?.workflows, none: ["", "None of its own", usual ? `${usual}, the organization’s usual one` : "The organization’s usual one"] as Option },
+  ];
+  return (
+    <div className="grid gap-2" role="group" aria-labelledby="workspace-new-tasks">
+      <span id="workspace-new-tasks" className="text-sm font-semibold">New tasks here get</span>
+      <p className="-mt-1 text-xs text-muted-foreground">Where neither the task nor its project says another. Tasks made before stay as they are.</p>
+      {rows.map(({ word, label, q, all, none }) => {
+        const now = d[word], wrong = now === was[word] ? d.wrong[word] : undefined;
+        return (
+          <div key={word} className="grid gap-1">
+            <span className="text-xs font-semibold text-muted-foreground">{label}</span>
+            {all ? <Choose id={`workspace-${word}`} name={`workspace-${word}`} label={label} variant="field" className="w-full" value={now} options={list(all, none, now, wrong)} onChange={(v) => onPick({ [word]: v })} />
+              : q.isError ? <p role="alert" className="text-xs text-destructive">It did not load: {(q.error as Error).message}</p>
+              : <p role="status" className="text-xs text-muted-foreground">Reading what there is…</p>}
+            {wrong ? <p id={`workspace-${word}-wrong`} role="alert" className="break-words text-xs text-destructive">{`It cannot be used any more: ${wrong}. Until you choose another, or none, a new task here is refused unless it says its own.`}</p> : null}
+          </div>
+        );
+      })}
+      <ForOthers id="workspace-for-others" agents={others(agents.data?.agents)} workflows={others(flows.data?.workflows)} />
+    </div>
+  );
+}
 
 function WorkspaceDialog({ org, draft, onClose, onChanged }: { org: Of; draft: Draft | null; onClose: () => void; onChanged: () => void }) {
   const [d, setD] = useState<Draft>(draft ?? EMPTY);
@@ -45,9 +85,9 @@ function WorkspaceDialog({ org, draft, onClose, onChanged }: { org: Of; draft: D
     const was = seen ?? EMPTY, name = d.name.trim();
     const body = {
       ...(name !== was.name ? { name } : {}), ...(d.about.trim() !== was.about ? { about: d.about.trim() } : {}),
-      ...(d.notes !== was.notes ? { notes: d.notes } : {}), limits: limitChanges(was, d).limits,
+      ...(d.notes !== was.notes ? { notes: d.notes } : {}), ...(d.agent !== was.agent ? { agent: d.agent } : {}), ...(d.workflow !== was.workflow ? { workflow: d.workflow } : {}), limits: limitChanges(was, d).limits,
     };
-    const { r, error } = await send(pathOf(org, d.id), body, [], d.id ? `Saved ${name}.` : `Added ${name} to ${org.name}. Put projects in it under Projects, below.`);
+    const { r, error } = await send(pathOf(org, d.id), body, [["project-workflows"]], d.id ? `Saved ${name}.` : `Added ${name} to ${org.name}. Put projects in it under Projects, below.`);
     setBusy(false); setWhy(error);
     if (r) { onChanged(); onClose(); }
   };
@@ -65,6 +105,7 @@ function WorkspaceDialog({ org, draft, onClose, onChanged }: { org: Of; draft: D
         {(p) => <MarkdownArea {...p} rows={5} value={d.notes} onChange={(e) => setD({ ...d, notes: e.target.value })}
           placeholder={`Told to every agent at work on its projects, after the notes of ${org.name}. Your rules still decide what any agent may do.`} />}
       </Field>
+      <NewTasksGet org={org} d={d} was={seen ?? EMPTY} onPick={(v) => { setD({ ...d, ...v }); setWhy(null); }} />
       <WorkspaceLimits held={org} was={seen ?? EMPTY} value={d} onChange={(v) => { setD({ ...d, ...v }); setWhy(null); }} />
       <Refusal id="workspace-why" text={why} />
     </FormDialog>

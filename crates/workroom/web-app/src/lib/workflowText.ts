@@ -171,12 +171,12 @@ export function blankText(id: string, name: string): string {
 }
 
 // Another workflow's text under a new id and name, with its comments. Its schedules are kept as comments: the program
-// fires the schedules of every workflow file, so a copy that kept them would make each item twice. A copy is everybody's:
-// the line that gives the workflow it was made from to one workspace is left out.
+// fires the schedules of every workflow file, so a copy that kept them would make each item twice. Whose the copy is
+// is said for it (`workspace`), whosever the one it was made from is: "" is everybody's.
 const SCHEDULES_OFF = "# Copied from another workflow: its schedules are off here, so each fires once. To fire them from this one instead, take the # off here and remove them there.";
-export function copyText(text: string, id: string, name: string): string {
-  const lines = edit(edit(text, { op: "top", key: "id", value: id }), { op: "top", key: "name", value: name }).split("\n")
-    .filter((l) => !/^workspace\s*:/.test(l));
+export function copyText(text: string, id: string, name: string, workspace = ""): string {
+  const ops: Op[] = [{ op: "top", key: "id", value: id }, { op: "top", key: "name", value: name }, { op: "top", key: "workspace", value: workspace }];
+  const lines = ops.reduce((t, o) => edit(t, o), text).split("\n");
   const at = lines.findIndex((l) => /^schedules:/.test(l));
   if (at >= 0) {
     const end = topBlockEnd(lines, at);

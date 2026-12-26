@@ -157,35 +157,41 @@ fn first_said(
     }
 }
 
-/// What is wrong with the agent and the workflow a workspace names for its new tasks: each must be there, and be the
-/// organization's or this workspace's own.
-pub(crate) fn wrong_words(root: &Path, org: &str, w: &Workspace) -> Vec<String> {
+/// The two words of a workspace that say what its new tasks get.
+pub(crate) const WORDS: [&str; 2] = ["agent", "workflow"];
+
+/// Why the agent, or the workflow (`word`), that a workspace names for its new tasks cannot be used: it must be there, and
+/// be the organization's or this workspace's own. None where it can be, and where it names none.
+pub(crate) fn wrong_word(root: &Path, org: &str, w: &Workspace, word: &str) -> Option<String> {
     let at = At {
         org,
         workspace: Some(&w.id),
         who: "these are in".into(),
     };
     let may = |put: Put| may_be_used(Some(root), &put, &at);
-    let said = |word: &str, why: String| {
-        format!(
+    let read = match word {
+        "agent" if !w.agent.is_empty() => {
+            agent_files::load(&crate::orgs::agents_of(root, org), &w.agent)
+                .and_then(|a| may(Put::agent(&a)))
+        }
+        "workflow" if !w.workflow.is_empty() => {
+            workflows::named_usable(root, org, &w.workflow).and_then(|it| may(Put::workflow(&it)))
+        }
+        _ => Ok(()),
+    };
+    read.err()
+}
+
+/// What is wrong with the two words of a workspace, each with what comes of it.
+pub(crate) fn wrong_words(root: &Path, org: &str, w: &Workspace) -> Vec<String> {
+    let said = |word: &str| {
+        let why = wrong_word(root, org, w, word)?;
+        Some(format!(
             "{word}: {why}. Until this is mended, its new tasks are refused where neither the task nor its project says \
              which {word} it gets"
-        )
+        ))
     };
-    let mut wrong = Vec::new();
-    if !w.agent.is_empty() {
-        let read = agent_files::load(&crate::orgs::agents_of(root, org), &w.agent);
-        if let Err(why) = read.and_then(|a| may(Put::agent(&a))) {
-            wrong.push(said("agent", why));
-        }
-    }
-    if !w.workflow.is_empty() {
-        let read = workflows::named_usable(root, org, &w.workflow);
-        if let Err(why) = read.and_then(|it| may(Put::workflow(&it))) {
-            wrong.push(said("workflow", why));
-        }
-    }
-    wrong
+    WORDS.into_iter().filter_map(said).collect()
 }
 
 /// Every named agent and workflow that is for the workspace, by name: also one whose file cannot be used.

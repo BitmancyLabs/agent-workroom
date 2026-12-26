@@ -1516,8 +1516,9 @@ A named agent or a workflow may be for one workspace (`workspace` in its file), 
 tasks get (`agent` and `workflow` in `workspace.md`). Whether one may be used for a project is asked in one place,
 `engine/for_project.rs`, by everything that puts one to new use; a test refuses a new reader of these files that does not ask
 or say what else it reads them for. It is a matter of what is offered, and changes nothing of what an agent may do. These
-words are read by one version before a later one writes them, for the reason above: here an earlier Workroom shows a file that
-has one as wrong and does not use it.
+words were read by one version before a later one wrote them, for the reason above: here an earlier Workroom shows a file that
+has one as wrong and does not use it. The page's API writes them (`engine/given.rs`), and no tool of an agent's does: one that
+something elsewhere uses is not given to a workspace, and the refusal names each such use.
 
 A person (`people.rs`, [record.md](record.md#which-person)) is a row of the table `people`: an id no other Workroom gives,
 and a name that may be empty. The first start makes one, for whoever runs the computer, with no name: the page asks for that. Which

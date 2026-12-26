@@ -6,7 +6,9 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Picker, type PickOption } from "@/components/workbench/picker";
+import { canChoose, WHO, WhoCanUse } from "@/components/app/who-can-use";
 import { cn } from "@/lib/utils";
+import type { Org } from "../../lib/org";
 import { ACCESS_WORDS, accessOf, CATEGORY_DOT, CATEGORY_WORDS, nextMoveWords, saidLine, type Access, type Said } from "../../lib/workflows";
 import { CATEGORIES, commandOf, FOLLOWS, final, has, idleSteps, plain, readsItsOwn, RUN_AGAIN, STARTS, startsAgent, type Step } from "../../lib/workflowText";
 import { StepPrompt } from "./PromptDialog";
@@ -324,7 +326,9 @@ function StepAbout({ value, readOnly, onCommit }: { value: string; readOnly: boo
   );
 }
 
-export function WorkflowPanel({ name, about, start, stopNew, steps, readOnly, problems, warnings, onTop }: {
+export function WorkflowPanel({ who, name, about, start, stopNew, steps, readOnly, problems, warnings, onTop }: {
+  // Whose it is, where that can be chosen.
+  who: { org: Org | undefined; value: string } | null;
   name: string; about: string; start: string; stopNew?: number; steps: Step[]; readOnly: boolean; problems: Said[]; warnings: Said[];
   onTop: (key: string, v: string | number) => void;
 }) {
@@ -352,6 +356,9 @@ export function WorkflowPanel({ name, about, start, stopNew, steps, readOnly, pr
         <Textarea id="wf-about" value={a} disabled={readOnly} rows={2} onChange={(e) => setA(e.target.value)}
           onBlur={() => a.trim() !== about && onTop("about", a.trim().replace(/\s+/g, " "))} />
       </Field>
+      {who && canChoose(who.org, who.value) && (
+        <Field label={WHO}><WhoCanUse name="wf-who" org={who.org} value={who.value} disabled={readOnly} onChange={(v) => onTop("workspace", v)} /></Field>
+      )}
       <Field label="New items start in">
         <Picker name="wf-start" label="New items start in" value={start}
           options={steps.map((s) => ({ value: s.id, label: s.name || s.id, description: s.id }))}

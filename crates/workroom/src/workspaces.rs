@@ -30,9 +30,9 @@
 //! And it may say which named agent and which workflow new tasks of its projects get (`agent: ID`, `workflow: ID`), where the
 //! task and its project say nothing (`engine/for_project.rs`). Each must be there and be the organization's or this
 //! workspace's own. Where one is not, the workspace stays usable, since its limits must go on holding: the lists say what is
-//! wrong, and a task that would get it is refused. No request writes these two words yet; a change of the rest keeps them.
+//! wrong, and a task that would get it is refused.
 //!
-//! The page and the API write the rest too, and set no limit that the organization does not leave to its workspaces
+//! The page and the API write all of it, and set no limit that the organization does not leave to its workspaces
 //! ([`may_not_limit`]). A Workroom from before they were read takes such a file for a wrong one and holds its projects to
 //! nothing. It is no wall either: what keeps things apart is the organization.
 

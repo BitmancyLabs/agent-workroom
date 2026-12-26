@@ -3,6 +3,7 @@ import { useState } from "react";
 import { hide } from "../../lib/overlay";
 import { Choose, type Option } from "../../lib/Choose";
 import { Switch } from "@/components/ui/switch";
+import { ForOthers } from "@/components/app/who-can-use";
 import { useNamedAgents } from "../NewTask";
 import { go } from "../../lib/route";
 import { CardFoot, CardRow, useCardSave } from "./cards";
@@ -10,7 +11,7 @@ import { CardFoot, CardRow, useCardSave } from "./cards";
 // The project's coordinator, as a Claude project has one: an agent with a conversation of its own that starts this
 // project's tasks and steers them. Off until the person turns it on; it wakes on news of the project, never on a timer.
 export function ProjectCoordinator({ p, st }: { p: any; st: any }) {
-  const { agents } = useNamedAgents(String(p.id));
+  const { agents, others } = useNamedAgents(String(p.id));
   const [on, setOn] = useState(p.lead_on === 1);
   const [agent, setAgent] = useState<string>(p.lead_agent ?? "");
   // It only proposes until the person says it may start tasks: starting work, and spending on it, is theirs to choose.
@@ -38,6 +39,7 @@ export function ProjectCoordinator({ p, st }: { p: any; st: any }) {
       </CardRow>
       <CardRow name="coordinator.agent" label="Runs as" help="A named agent of this project's organization, or the project's own agent. A change applies to a new conversation.">
         <Choose id="ps-lead-agent" name="ps-lead-agent" label="Runs as" variant="field" value={agentOptions.some(([v]) => v === agent) ? agent : ""} onChange={(v) => { setAgent(v); edited(); }} options={agentOptions} />
+        <ForOthers id="ps-lead-for-others" agents={others} />
       </CardRow>
       <CardRow name="coordinator.may" label="Work it finds" help="Whether it starts tasks itself, inside this project and its budgets, or only proposes them.">
         <Choose id="ps-lead-may" name="ps-lead-may" label="Work it finds" variant="field" value={may} onChange={(v) => { setMay(v); edited(); }} options={mayOptions} />

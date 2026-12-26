@@ -330,6 +330,10 @@ try {
   check("a copy of a workspace's workflow is everybody's, and a change made in the form keeps whose it is", () => {
     const text = "schema: 1\nid: a\nname: A\nworkspace: marketing   # theirs\nstart: todo\n\nsteps:\n  - id: todo\n    name: \"workspace: x\"\n    category: backlog\n";
     assert.equal(wf.copyText(text, "b", "B"), text.replace("workspace: marketing   # theirs\n", "").replace("id: a", "id: b").replace("name: A", "name: B"));
+    const sales = wf.copyText(text, "b", "B", "sales");
+    assert.ok(sales.includes("\nworkspace: sales") && !sales.includes("marketing"), "a copy may be made for a workspace");
+    const none = text.replace("workspace: marketing   # theirs\n", "");
+    assert.ok(wf.copyText(none, "b", "B", "sales").includes("\nworkspace: sales"), "also of one that is everybody's");
     assert.ok(wf.edit(text, { op: "top", key: "name", value: "New" }).includes("\nworkspace: marketing   # theirs\n"));
     assert.ok(wf.edit(text, { op: "top", key: "about", value: "New" }).includes("\nworkspace: marketing   # theirs\n"));
   });

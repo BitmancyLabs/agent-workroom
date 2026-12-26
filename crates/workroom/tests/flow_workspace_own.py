@@ -185,9 +185,9 @@ def workspace_own(base, others):
     check(on()[1]["task"] == said["task"], "which goes on when it is turned off and on again")
     refused("a workspace is not removed while an agent and a workflow are for it", remove("workspaces/marketing"), '"Mia"', '"letter"')
 
-    # Each word is kept over a save that did not mention it, and one that is sent is not taken.
-    h.ok("POST", "/api/orgs/press/agents/mia", {"name": "Mia", "kind": "claude", "model": "opus", "instructions": "mia-rule", "workspace": "research"})
-    h.ok("POST", "/api/orgs/press/workspaces/marketing", {"about": "Campaigns", "limits": {"rules.edits": "deny"}, "agent": "ann"})
+    # Each word is kept over a save that does not mention it. What a save that does may say is in flow_workspace_give.py.
+    h.ok("POST", "/api/orgs/press/agents/mia", {"name": "Mia", "kind": "claude", "model": "opus", "instructions": "mia-rule"})
+    h.ok("POST", "/api/orgs/press/workspaces/marketing", {"about": "Campaigns", "limits": {"rules.edits": "deny"}})
     head = bench("marketing").read_text(); mia = (press / "agents" / "mia.md").read_text()
     check("workspace: marketing\n" in mia and "opus" in mia, "a change of an agent keeps whose it is", mia)
     check("agent: mia\n" in head and "workflow: letter\n" in head and "about: Campaigns\n" in head and "rules.edits: deny\n" in head, "a change of a workspace keeps what its new tasks get", head)

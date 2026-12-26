@@ -11,6 +11,7 @@
 
 use std::process::ExitStatus;
 
+use super::given::{Giving, What};
 use super::org_files::{cannot_remove, free_id, inside, FileEntry, OrgFile};
 use super::said;
 use super::*;
@@ -600,8 +601,17 @@ impl Engine {
             &dir,
             agent_files::id_from(body["name"].as_str().unwrap_or("")),
         );
+        let to = given::word_of(body, "workspace")?.unwrap_or_default();
         let a = agent_files::NamedAgent::from_json(&id, body);
         a.check().map_err(|why| no(400, why))?;
+        self.may_be_given(&Giving {
+            org,
+            what: What::Agent,
+            id: &id,
+            name: &a.name,
+            was: "",
+            to: &to,
+        })?;
         self.check_effort(&a, None)?;
         a.check_here(&self.agents()).map_err(|why| no(400, why))?;
         let file = agent_files::save(&dir, &a).map_err(|why| no(500, why))?;
@@ -646,9 +656,13 @@ impl Engine {
         }
         let mut a = agent_files::NamedAgent::from_json(id, body);
         learned::Learned::read(&dir, id).give(&mut a);
-        // Which workspace it is for is not a request's to say yet: what its file says stays, also where the rest of the file
-        // is wrong and is mended here.
-        a.workspace = agent_files::said_workspace(&before).unwrap_or_default();
+        // Which workspace it is for: a request that does not say it leaves what the file says, also where the rest of the
+        // file is wrong and is mended here. An empty word makes it everybody's.
+        let was_for = agent_files::NamedAgent::parse(id, &before).map_or_else(
+            |_| agent_files::said_workspace(&before).unwrap_or_default(),
+            |was| was.workspace,
+        );
+        a.workspace = given::word_of(body, "workspace")?.unwrap_or_else(|| was_for.clone());
         let mut kept_effort = None;
         let mut had = Vec::new();
         // A page that does not know accounts sends none: the file's account stays, when the kind stays.
@@ -660,7 +674,6 @@ impl Engine {
             if body.get("account").is_none() && was.kind == a.kind {
                 a.account = was.account;
             }
-            a.workspace = was.workspace;
             had.clone_from(&was.tools);
             if body.get("tools").is_none() {
                 a.tools = was.tools;
@@ -680,6 +693,17 @@ impl Engine {
         if before == a.render() {
             return Ok(json!({"ok": true, "agent": a.json(), "same": true}));
         }
+        let to = a.workspace.clone();
+        let giving = Giving {
+            org,
+            what: What::Agent,
+            id,
+            name: &a.name,
+            was: &was_for,
+            to: &to,
+        };
+        self.may_be_given(&giving)?;
+        let said = self.goes_on_elsewhere(&giving)?;
         // A tool taken away takes its "always allow" answers with it, so that a tool given again asks first. Before
         // the file: one taken out for a change the file then does not take asks again, which is the safe side.
         let mut detail = a.json();
@@ -701,7 +725,7 @@ impl Engine {
         };
         self.record_org_file(at, Some(&before), detail)?;
         self.agent_file_now(org, &a);
-        Ok(json!({"ok": true, "agent": a.json()}))
+        Ok(json!({"ok": true, "agent": a.json(), "said": said}))
     }
 
     /// A named agent taken away: its file, its notes and its skills are removed, and the record keeps what they said. A file of
@@ -715,7 +739,7 @@ impl Engine {
         let named = for_project::workspaces_naming(&root, org, id, |w| &w.agent);
         if !named.is_empty() {
             return Err(conflict(format!(
-                "the named agent {id:?} is what new tasks get in the workspace{} {}. Take it out of each one's workspace.md (its line agent:), or name another there, first",
+                "the named agent {id:?} is what new tasks get in the workspace{} {}. Choose another there, or none, first (in the workspace, under Organizations)",
                 if named.len() == 1 { "" } else { "s" },
                 named.join(", ")
             )));
