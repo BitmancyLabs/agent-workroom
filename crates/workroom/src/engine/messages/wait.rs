@@ -154,7 +154,20 @@ impl Watch for ReplyWatch<'_> {
         if !e.receives(to) {
             return Recipient::Done(format!("stopped waiting: item {to}'s agent takes no messages now; your message waits for an agent there that does"));
         }
+        let paused = || {
+            Recipient::Done(format!("stopped waiting: the person has paused item {to}'s agent; your message waits until they start it again, and the answer comes to you later, as a message"))
+        };
+        if e.paused_in_line(to).is_some() {
+            return paused();
+        }
         if matches!(e.running_session(to), Ok(Some(_))) {
+            // A turn that is let finish may answer what it was given already, and gets nothing new.
+            let given = e
+                .row("messages", self.id)
+                .is_ok_and(|m| m["state"] == "delivered");
+            if !given && e.paused_at_work(to).is_some() {
+                return paused();
+            }
             return Recipient::Working;
         }
         // The question was given to a turn of the recipient's, and that turn has ended: it did not answer. Taken for

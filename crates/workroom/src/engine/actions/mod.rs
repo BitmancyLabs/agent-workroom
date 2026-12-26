@@ -1501,6 +1501,7 @@ impl Engine {
         })
         .map_err(|r| r.text)?;
         drop(one_decides);
+        self.drop_left(at.task_id);
         if had_waited {
             self.room_message_over(at.task_id);
         }

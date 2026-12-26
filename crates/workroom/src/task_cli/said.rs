@@ -26,6 +26,10 @@ pub fn standing(status: &Value) -> String {
         "starts_later" => {
             return format!("could not start yet, {}", plain(text(waits, "words")));
         }
+        "agent_paused" if !why.is_empty() => {
+            return format!("waiting for its agent, until you start it again: {why}");
+        }
+        "agent_paused" => "waiting for its agent, until you start it again",
         "in_line" if text(waits, "for") == "held" => return format!("waiting in line: {why}"),
         "in_line" if text(waits, "for") == "server" => {
             return format!("waiting for its model server: {why}")
@@ -173,7 +177,7 @@ pub fn wait_code(status: &Value) -> u8 {
         }
         "ready" | "answer" | "ended" | "answered" | "finished" | "done" => 0,
         "asks" | "held" | "decide" | "not_started" | "before_you_start" | "sent_back"
-        | "online_back" | "check_unsure" => NEEDS_AN_ANSWER,
+        | "online_back" | "check_unsure" | "agent_paused" => NEEDS_AN_ANSWER,
         "working" | "resting" | "restarting" | "starts_later" | "in_line" | "waits_for_tasks"
         | "waits_for_items" | "waits_for_room" | "line_to_finish" | "finishing" | "online" => {
             TIME_IS_UP
@@ -870,6 +874,7 @@ mod tests {
             "sent_back",
             "online_back",
             "check_unsure",
+            "agent_paused",
         ] {
             assert_eq!(code(word), NEEDS_AN_ANSWER, "{word}");
         }

@@ -61,6 +61,8 @@ mod actions;
 mod adding;
 mod after_finish;
 mod agent_notes;
+mod agent_pause;
+mod agent_stop;
 mod agents_page;
 mod ahead;
 mod allowed;
@@ -240,6 +242,7 @@ pub mod trials;
 mod trials_view;
 mod tries;
 mod turn;
+mod turn_behind;
 mod turn_line;
 mod under_way;
 mod unkeep;
@@ -498,6 +501,11 @@ fn task_state(c: &Connection, task_id: i64, state: TaskState, note: &str) -> Res
         db::exec(
             c,
             "DELETE FROM turn_line WHERE task_id = ?1",
+            params![task_id],
+        )?;
+        db::exec(
+            c,
+            "DELETE FROM turn_behind WHERE task_id = ?1",
             params![task_id],
         )?;
         // What a command's wait kept from an agent (`actions/command_wait.rs`) was about the round that ends here.
@@ -939,6 +947,12 @@ impl Live {
         self.messages_in.fetch_add(messages, Ordering::SeqCst);
         messages
     }
+
+    /// The turn that runs or starts is to end: a person asked for that, or Workroom ended it itself. Its thread asks around
+    /// the start of the program, so an end that comes before there is a program still ends it.
+    fn is_ended(&self) -> bool {
+        self.stop_asked.load(Ordering::SeqCst) || lock(&self.ended_for).is_some()
+    }
 }
 
 #[derive(Clone)]
@@ -1132,11 +1146,12 @@ struct TurnEnd {
 /// - The locks of `finish_line` are leaf locks. A project that is marked in it moves its line: whoever marked it may
 ///   acquire `starting` and all below, and nobody waits for a mark.
 /// - `db`, `live`, `retried`, `refusal_told`, `cut_off_told`, `consent_word`, `agents`, `commands`, `making`, `intake`,
-///   `backup_next`, `changed_files`, `clash_counts`, `restarting`, `servers_off`, `tidied`, `lead_settling`, `room_goes`, those in
-///   `disk_room` and in `moves`, and the marks in `starting` are leaf locks.
+///   `backup_next`, `changed_files`, `clash_counts`, `restarting`, `servers_off`, `tidied`, `lead_settling`, `room_goes`,
+///   `paused_looks`, those in `disk_room` and in `moves`, and the marks in `starting` are leaf locks.
 /// - `plan_looks` acquires `db` and nothing else. The line takes it under `room` (`kept_found`).
 /// - `recorder` has locks of its own (`recorder.rs`), which are leaves too: it calls nothing of `Engine` under them.
-/// - Outside `Engine`, `SAVING_ORG_FILES` is always acquired before `SAVING_SETTINGS`.
+/// - Outside `Engine`, `SAVING_ORG_FILES` is always acquired before `SAVING_SETTINGS`. The lock of a press of Pause or Start
+///   again on an agent (`agent_stop.rs`) is taken with nothing held, before any other.
 /// - Reading the agents (`agents()`, and all that asks it, such as `agent_of_task`) is allowed under every lock but
 ///   `db`, the recorder's and `agents`: any read may be the first to see a changed settings file, and in its caller's stack
 ///   it takes these three only, one after the other. Nothing that takes another lock may be added to it.
@@ -1171,6 +1186,8 @@ pub struct Engine {
     servers_off: own_servers::ServersOff,
     /// When the accounts were asked how much of their plan is used, for the turns that wait for it (`kept_for_me.rs`).
     plan_looks: Mutex<kept_for_me::Looks>,
+    /// The pause that the line found last to hold each task's turn (`agent_pause.rs`).
+    paused_looks: Mutex<HashMap<i64, agent_pause::Pause>>,
     /// The order in which finished work goes into its project (`finish_line.rs`).
     finish_line: finish_line::Line,
     /// The pull requests that finished work went online in (`pull_follow.rs`).

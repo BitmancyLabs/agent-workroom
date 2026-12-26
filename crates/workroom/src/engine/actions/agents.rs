@@ -82,8 +82,10 @@ impl Engine {
         // The same agent on the account `agent.fallback` moved the item to, when the one it runs as reached its
         // usage limit, is not another agent: the item stays on that account afterwards, in its conversation
         // (docs/agents.md), and is not put back on the resting account before every turn only to be moved again.
+        // The same where a turn that was stopped as its agent was paused goes on (`Engine::keep_on_account`).
         if now_is.get("named_agent") == Some(&was.1)
-            && self.moved_by_fallback(dir, &was.0, now_is.get("kind").map_or("", |k| k.as_str()))
+            && (self.moved_by_fallback(dir, &was.0, now_is.get("kind").map_or("", |k| k.as_str()))
+                || self.stays_on(task, &was.1))
         {
             if let Some(entry) = self.agent_of_kind(dir, &was.0) {
                 // That account's program may be another one, which does not know the model the agent names.
@@ -644,6 +646,9 @@ impl Engine {
             f["why"] = json!("");
             f["running"] = json!({"action": "start_agent", "step": step_id, "since": now(), "head": head, "beside": beside});
         });
+        // The step's agent is on the item and its turn is not in the line yet, where one of an earlier step may wait: a test
+        // holds it here.
+        crate::test_hooks::wait(test_hook!("WORKROOM_TEST_STEP_STARTS_HOLD"));
         match self.begin_turn_with(sid, &told, &at.actor, extra) {
             Ok(turn) => {
                 if chose.is_some() {
@@ -706,7 +711,10 @@ impl Engine {
         }
         // What Workroom asked for itself was no turn of the step the item is in (`writer.rs`): nothing of the step
         // follows it, and what its agent said and that it ran there stay as they were.
-        let steps_own = self.asked_in(task_id, turn_id)["stays"] != json!(true);
+        // Nor does anything follow a turn of the step while another of the step's waits behind it (`turn_behind.rs`): what
+        // follows a turn follows that one.
+        let steps_own = self.asked_in(task_id, turn_id)["stays"] != json!(true)
+            && !self.step_waits_behind(task_id);
         let Some(claim) = self.flow_claim_wait(task_id) else {
             self.flow_stuck(
                 task_id,

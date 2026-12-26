@@ -66,6 +66,10 @@ pub(super) struct Extra {
     /// The turn is the start again of one a restart of Workroom cut (`recover.rs`): it goes on along the cut turn's
     /// chain of messages. Its account's usage limit may still start it again after it.
     pub after_restart: Option<super::rest::AfterLimit>,
+    /// It goes on along that chain after a pause of its agent, which stopped it (`agent_stop.rs`), and not after a restart.
+    pub after_pause: bool,
+    /// Its agent was paused, and is started again: the turn takes it as its file is now.
+    pub anew: bool,
     /// How often this request was cut already because its model server was off (`server_off.rs`): the turn is then its
     /// start again, and goes on along the cut turn's chain of messages as after a restart (`after_restart`).
     pub server_cuts: u32,
@@ -80,6 +84,8 @@ pub(super) struct Extra {
     pub message: bool,
     /// The turn starts from the line of those that wait for room, at its own place in it.
     pub from_line: bool,
+    /// The visit of the item's step that a turn of the line was read with (`turn_line.step`); empty for one of no step.
+    pub step: String,
     /// The turn goes on with one that just ended, started again by Workroom: it waits in front of the others.
     pub front: bool,
     /// It was that when it began to wait in line, and still goes on with a turn that was cut.

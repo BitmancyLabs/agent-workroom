@@ -83,6 +83,11 @@ impl Engine {
                 self.turn_was_followed(ctx.task_id, ctx.turn_id);
                 return;
             }
+            TurnAfter::Paused => {
+                self.turn_was_followed(ctx.task_id, ctx.turn_id);
+                self.room_answer_paused(ctx.task_id, ctx.turn_id);
+                return;
+            }
             TurnAfter::Done => {
                 // The project's check, on what this turn committed.
                 // Where an update from the base is made next, the check is of what that makes.
@@ -93,12 +98,20 @@ impl Engine {
                 trial_tells = self.own_words_after_turn(ctx.task_id);
                 // The task reads as at rest here, and its workflow has not begun: a test holds it in this moment.
                 crate::test_hooks::wait(test_hook!("WORKROOM_TEST_FOLLOW_HOLD"));
+                // Where the person stopped it, nothing of the task's that waited behind it goes on, and its step waits for
+                // them as after any Stop.
+                let by_person = |t: Value| t["state"] == "stopped" && !ended_early::is_so(&t);
+                if self.row("turns", ctx.turn_id).is_ok_and(by_person) {
+                    self.stop_takes_behind(ctx.task_id, ctx.turn_id);
+                }
                 // The task's workflow, when its step says what follows a turn.
                 self.flow_turn_end(ctx.task_id, ctx.turn_id, said, silence);
                 // A team chat's agent: its answer goes into the room, and the next one speaks.
                 self.room_turn_end(ctx.task_id, ctx.turn_id, said);
             }
         }
+        // A turn that waited behind this one, as its agent was paused, has its place in the line now.
+        self.come_up(ctx.task_id, true);
         // A message the person wrote while this turn ran goes now.
         self.send_queued(ctx.task_id);
         // Else a message from another agent that waits and asks for an answer starts the next turn.

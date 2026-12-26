@@ -268,6 +268,21 @@ impl Engine {
             .map_err(|_| "its bytes were not readable".to_string())
     }
 
+    /// What was attached to a message whose agent was never given it, with the bytes of what the turn had saved: a turn
+    /// that starts later saves and names it again, in the place it has.
+    pub(in crate::engine) fn attached_again(&self, task_id: i64, extra: &Extra) -> Extra {
+        let mut extra = extra.clone();
+        for d in extra.docs.iter_mut().filter(|d| !d.at.is_empty()) {
+            let name = d.at.rsplit('/').next().unwrap_or("");
+            if let Ok(bytes) = self.kept_bytes(task_id, name) {
+                d.data = <base64ct::Base64 as base64ct::Encoding>::encode_string(&bytes);
+                d.at = String::new();
+                d.of_item = true;
+            }
+        }
+        extra
+    }
+
     fn say_not_back(&self, task_id: i64, sid: i64, failed: &[(String, String)]) {
         let said: Vec<String> = failed
             .iter()

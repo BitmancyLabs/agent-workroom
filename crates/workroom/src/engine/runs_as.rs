@@ -90,6 +90,60 @@ fn undone_of(turns: &[Value]) -> Option<String> {
 }
 
 impl Engine {
+    /// Whether the step the item is in names an agent, which the start of a turn puts on it whoever is on it now.
+    fn step_names_agent(&self, row: &Value) -> bool {
+        let text = |key: &str| row[key].as_str().unwrap_or("");
+        Self::on_own_workflow(row)
+            && self.version(text("workflow_sha")).is_ok_and(|parsed| {
+                task_facts::step_of(&parsed, text("step"))
+                    .is_some_and(|s| s["agent"].as_str().is_some_and(|a| !a.is_empty()))
+            })
+    }
+
+    /// The person takes the task from its paused agent: the turn that the pause stopped goes on with whoever has the task
+    /// then, and is told that, and not that the person started it again.
+    fn stopped_given(&self, task_id: i64) -> R<()> {
+        let told = params![
+            task_id,
+            agent_pause::PAUSE,
+            agent_pause::GIVEN,
+            agent_pause::STARTED_AGAIN,
+            agent_pause::GIVEN_TO_YOU
+        ];
+        self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE turn_line SET again = ?3, prompt = replace(prompt, ?4, ?5) WHERE task_id = ?1 AND again = ?2",
+                told,
+            )?;
+            db::exec(
+                c,
+                "UPDATE turn_behind SET turn = json_set(turn, '$.again', ?3, '$.prompt', \
+                 replace(json_extract(turn, '$.prompt'), ?4, ?5)) WHERE task_id = ?1 AND json_extract(turn, '$.again') = ?2",
+                told,
+            )
+        })?;
+        Ok(())
+    }
+
+    /// The person took the task from its agent, which is paused: what went with that one.
+    fn said_left(&self, task_id: i64, name: &str, to: &str) {
+        self.happened(
+            "person",
+            "task.runs_as",
+            &subject(task_id),
+            json!({"from": name, "to": to, "without_agent": name}),
+        );
+        self.tell(
+            task_id,
+            0,
+            &format!(
+                "You took this task from {name}, which is paused. {name}'s instructions, notes and skills went with it, and so did \
+                 its tools and its limits on them: the task goes on by your project's rules alone."
+            ),
+        );
+    }
+
     /// `POST /api/tasks/N/runs-as` with `{"runs_as": WORD}`: the task runs as that agent from its next turn: a kind's
     /// word (its own default login) or an account's id, of those its project offers. Refused while a turn runs, for a
     /// task that is finished or thrown away, and while a step of its workflow has put a named agent of its own on it
@@ -99,6 +153,9 @@ impl Engine {
     ///
     /// With `"go_on": true` the agent it moved to is given at once what the first one left undone (`left_undone`),
     /// so that a task stopped by a used-up account does not wait for the person to write their request again.
+    ///
+    /// While the task's named agent is paused (`agent_pause.rs`) the task leaves that agent with the move, and goes on: also
+    /// where `runs_as` is the account it runs on already, whose conversation it then keeps.
     pub fn set_runs_as(self: &Arc<Self>, task_id: i64, body: &Value) -> R<Value> {
         let want = body["runs_as"]
             .as_str()
@@ -135,6 +192,17 @@ impl Engine {
             ));
         }
         self.not_while_flowing(task_id)?;
+        let paused = self.paused_on(&row, true);
+        if let Some(pause) = paused.as_ref().filter(|_| self.step_names_agent(&row)) {
+            return Err(no(
+                409,
+                format!(
+                    "the step this item is in has its own agent, {}, which you paused: start it again on the Agents page, or move \
+                     the item to another step",
+                    pause.name
+                ),
+            ));
+        }
         let project = self.row("projects", task.project_id)?;
         let dir = project.folder().to_string();
         let Some(agent) = self.agent_of_kind(&dir, &want) else {
@@ -164,7 +232,21 @@ impl Engine {
         let from = from_agent
             .as_ref()
             .map_or_else(|| task.kind.clone(), |a| a.id.clone());
-        if kind == task.kind && from_agent.is_some() {
+        let same = kind == task.kind && from_agent.is_some();
+        // Its agent is paused: the task goes on without that one, on the account chosen, which may be the one it has.
+        let row = match &paused {
+            Some(pause) => {
+                self.stopped_given(task_id)?;
+                self.leave_agent(&row)?;
+                self.said_left(task_id, &pause.name, &agent.id);
+                if same {
+                    self.line_moved(task_id, &agent.id);
+                }
+                self.row("tasks", task_id)?
+            }
+            None => row,
+        };
+        if same {
             return self.task_view(task_id);
         }
         // To an agent that may change no file, the task's mode and the one kept of its own agent ask at least.

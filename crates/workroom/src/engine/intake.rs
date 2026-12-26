@@ -7,7 +7,8 @@
 //! word the schedule names (`intake = "WORD"` in the project's table). One thread (`clock.rs`) looks at the clock every few
 //! seconds. A time that passed while Workroom was not running, or was more than `GRACE` seconds ago when the
 //! thread next looked (the machine slept), is let pass: nothing is caught up. While the item a schedule made
-//! last has not ended, the schedule makes no other (`overlap: skip`), unless its file says `overlap: allow`.
+//! last has not ended, the schedule makes no other (`overlap: skip`), unless its file says `overlap: allow`. While that
+//! item waits for an agent the person paused (`agent_pause.rs`), no schedule makes another.
 //!
 //! **Webhooks** are tables of the settings file (`[hooks.ID]`), each with a key kept apart (`crate::hooks`).
 //! `POST /hooks/ID` is answered without the page password: the request's signature is what lets it in. What this
@@ -327,6 +328,28 @@ impl Engine {
                     format!(
                         "the item this schedule made last (task {}) has not ended, and the schedule says overlap: skip",
                         last["id"]
+                    ),
+                ));
+            }
+        }
+        // Also where the file says `overlap: allow`: they would only gather while the person has its agent paused.
+        if let Some((last, false)) = self.last_made(&who) {
+            let id = last["id"].as_i64().unwrap_or(0);
+            if let Some(pause) = self.paused_in_line(id) {
+                if lock(&self.intake).skipping.insert(who.clone()) || principal == "person" {
+                    self.happened(
+                        &who,
+                        "schedule.skip",
+                        &f.subject(),
+                        json!({"org": f.org, "workflow": f.workflow, "schedule": f.s.id, "principal": principal,
+                            "due": due, "why": "the item it made last waits for an agent that is paused", "task": id}),
+                    );
+                }
+                return Err(no(
+                    409,
+                    format!(
+                        "the item this schedule made last (task {id}) waits for {}, which you paused: start that agent again first",
+                        pause.name
                     ),
                 ));
             }

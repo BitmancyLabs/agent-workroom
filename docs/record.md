@@ -177,6 +177,8 @@ prints it as it is. Another document that names an action names one of these.
 | `named_agent.add` | added the agent {name} | Workroom |
 | `named_agent.change` | changed the agent {name} | Workroom |
 | `named_agent.remove` | removed the agent {id} | Workroom |
+| `agent.pause` | paused the agent {name} | Workroom |
+| `agent.resume` | started the agent {name} again | Workroom |
 | `agent_note.add` | added the note {note} for the agent {agent} | Workroom |
 | `agent_note.change` | changed the note {note} of the agent {agent} | Workroom |
 | `agent_note.remove` | removed the note {note} of the agent {agent} | Workroom |

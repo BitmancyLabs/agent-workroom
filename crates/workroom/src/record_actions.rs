@@ -335,6 +335,9 @@ pub const ACTIONS: &[Action] = &[
     a("named_agent.add", "added the agent {name}"),
     a("named_agent.change", "changed the agent {name}"),
     a("named_agent.remove", "removed the agent {id}"),
+    // An agent nothing starts as until the person starts it again (engine/agent_stop.rs).
+    a("agent.pause", "paused the agent {name}"),
+    a("agent.resume", "started the agent {name} again"),
     // An agent's notes, by the person (engine/agent_notes.rs), and what agents suggest for them (engine/suggestions.rs).
     a("agent_note.add", "added the note {note} for the agent {agent}"),
     a("agent_note.change", "changed the note {note} of the agent {agent}"),

@@ -249,6 +249,8 @@ mod tests {
         ("message_turns", "of a turn"),
         ("resume_after_limit", "a turn that waits"),
         ("turn_line", "a place in a line"),
+        ("turn_behind", "a place behind one in that line"),
+        ("agent_pauses", "of an agent, by its id and its life"),
         ("finish_line", "a place in a line"),
         ("pull_requests", "what was sent online of a task"),
         ("pull_texts", "words for a task's pull request"),

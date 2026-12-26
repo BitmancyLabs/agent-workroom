@@ -38,9 +38,11 @@ pub fn times(n: i64) -> String {
 fn row_of(c: &Connection, sid: i64, last: i64) -> Result<Cuts, String> {
     let row = db::one(
         c,
+        // A turn that the pause of its agent stopped (`agent_stop.rs`) is passed over: it says nothing of the turn either.
         "SELECT COUNT(*) AS cut, COALESCE(SUM(cut_why = ''), 0) AS unasked FROM turns \
-         WHERE session_id = ?1 AND id <= ?2 AND id > COALESCE(\
-           (SELECT MAX(id) FROM turns WHERE session_id = ?1 AND id <= ?2 AND state != 'interrupted'), 0)",
+         WHERE session_id = ?1 AND id <= ?2 AND ended_kind != 'pause' AND id > COALESCE(\
+           (SELECT MAX(id) FROM turns WHERE session_id = ?1 AND id <= ?2 AND state != 'interrupted' \
+            AND ended_kind != 'pause'), 0)",
         params![sid, last],
     )?;
     Ok(row.map_or(Cuts::default(), |r| Cuts {
@@ -112,20 +114,26 @@ impl Engine {
 mod tests {
     use super::*;
 
-    /// A session whose turns ended so, in order: `i` cut with no reason, `p` cut on purpose, `d` done.
+    /// A session whose turns ended so, in order: `i` cut with no reason, `p` cut on purpose, `d` done, `a` stopped as its
+    /// agent was paused.
     fn cuts(turns: &str) -> Cuts {
         let c = Connection::open_in_memory().unwrap();
         c.execute_batch(
-            "CREATE TABLE turns (id INTEGER PRIMARY KEY, session_id INTEGER, state TEXT, cut_why TEXT);
-             INSERT INTO turns VALUES (100, 2, 'done', '');",
+            "CREATE TABLE turns (id INTEGER PRIMARY KEY, session_id INTEGER, state TEXT, cut_why TEXT, ended_kind TEXT);
+             INSERT INTO turns VALUES (100, 2, 'done', '', '');",
         )
         .unwrap();
         for (i, t) in turns.chars().enumerate() {
-            let state = if t == 'd' { "done" } else { "interrupted" };
+            let state = match t {
+                'd' => "done",
+                'a' => "stopped",
+                _ => "interrupted",
+            };
             let why = if t == 'p' { "to update it" } else { "" };
+            let kind = if t == 'a' { "pause" } else { "" };
             c.execute(
-                "INSERT INTO turns VALUES (?1, 1, ?2, ?3)",
-                params![i as i64 + 1, state, why],
+                "INSERT INTO turns VALUES (?1, 1, ?2, ?3, ?4)",
+                params![i as i64 + 1, state, why, kind],
             )
             .unwrap();
         }
@@ -140,6 +148,9 @@ mod tests {
         assert_eq!(cuts("iidi"), of(1, 1));
         assert_eq!(cuts("dpppp"), of(4, 0));
         assert_eq!(cuts("ipipi"), of(5, 3));
+        // Nor does one that the pause of its agent stopped.
+        assert_eq!(cuts("iai"), of(2, 2));
+        assert_eq!(cuts("diiaa"), of(2, 2));
     }
 
     #[test]

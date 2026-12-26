@@ -182,6 +182,20 @@ impl Engine {
         .is_some()
     }
 
+    /// Whether the session's last turn has ended and is kept in line, to go on once its agent is started again
+    /// (`agent_stop.rs`).
+    pub(super) fn turn_kept(&self, sid: i64) -> bool {
+        self.db(|c| {
+            db::one(
+                c,
+                "SELECT task_id FROM turn_line WHERE session_id = ?1 AND again = 'pause' \
+                 AND stopped = (SELECT MAX(id) FROM turns WHERE session_id = ?1)",
+                params![sid],
+            )
+        })
+        .is_ok_and(|kept| kept.is_some())
+    }
+
     /// What the step the task is in lets an agent do with the work (`access`). A task on the built-in workflow, and a
     /// step that does not say, lets its agent change it. When the task's own workflow cannot be read the question has
     /// no answer, and no turn starts on a guess. A side question only ever reads, whatever the step says.

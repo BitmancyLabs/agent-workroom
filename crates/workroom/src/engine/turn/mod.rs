@@ -75,6 +75,9 @@ pub(super) enum TurnAfter {
     /// Its account's usage limit cut the turn, which starts again once the limit resets (`rest.rs`): what follows a
     /// turn follows that one.
     WaitsForReset,
+    /// The person paused its agent, which stopped the turn (`agent_stop.rs`): it goes on once they start that agent again,
+    /// and what follows a turn follows it then.
+    Paused,
 }
 
 /// What a turn's agent is told before its message, first to last: that files of its last turn were put back for a
@@ -149,6 +152,7 @@ pub(super) struct Begun {
 /// a budget, the turn, its session running and the task working. One SQL transaction: a step that fails part-way
 /// writes none of it, so no session is left running, and no task working, with no turn's thread behind it (every
 /// later message would be refused as if a turn ran). `None` when the waiting message is not there any more.
+#[cfg(test)]
 pub(super) fn begin_in_db(
     c: &Connection,
     row: &TurnRow,
@@ -156,10 +160,21 @@ pub(super) fn begin_in_db(
 ) -> Result<Option<Begun>, String> {
     // It reads the waiting message and then writes: it takes the write lock first (db::write_tx says why).
     let tx = db::write_tx(c)?;
+    let begun = begin_in(&tx, row, take_allowed)?;
+    tx.commit().map_err(|e| format!("database: {e}"))?;
+    Ok(begun)
+}
+
+/// The same, within a step of the caller's, which writes nothing where this gives no turn.
+fn begin_in(
+    tx: &Connection,
+    row: &TurnRow,
+    take_allowed: impl FnOnce(&Connection) -> Result<Vec<i64>, String>,
+) -> Result<Option<Begun>, String> {
     // The waiting message is sent with its words and attachments as they are when it leaves the line: an edit made
     // after it was picked to go is what goes, not lost.
     let taken = match row.queued {
-        Some(q) => match composer::take_queued(&tx, q)? {
+        Some(q) => match composer::take_queued(tx, q)? {
             None => return Ok(None),
             taken => taken,
         },
@@ -170,42 +185,41 @@ pub(super) fn begin_in_db(
         .and_then(|t| t["text"].as_str())
         .unwrap_or(row.prompt);
     let before = match row.tells_before {
-        true => actions::take_said_before(&tx, row.task_id)?,
+        true => actions::take_said_before(tx, row.task_id)?,
         false => None,
     };
     let prompt = &with_before(before.as_ref(), row.by, prompt);
-    let allowed = take_allowed(&tx)?;
+    let allowed = take_allowed(tx)?;
     let turn_id = db::insert(
-        &tx,
+        tx,
         "INSERT INTO turns (session_id, prompt, state, started_ts, head_start, read_only, by, principal, request, person_id, tries) \
          VALUES (?1, ?2, 'running', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         params![row.sid, prompt, now(), row.head, row.access.keeps_nothing(), row.by, row.principal,
             if row.request.is_empty() { prompt } else { row.request }, row.person, row.access.tries()],
     )?;
     db::exec(
-        &tx,
+        tx,
         "UPDATE sessions SET state = 'running' WHERE id = ?1",
         params![row.sid],
     )?;
     // It waits in line no more, and the messages kept when it was taken out of the line go after this turn.
     db::exec(
-        &tx,
+        tx,
         "DELETE FROM turn_line WHERE task_id = ?1",
         params![row.task_id],
     )?;
     db::exec(
-        &tx,
+        tx,
         "UPDATE queued SET held = 0 WHERE task_id = ?1 AND held = 1",
         params![row.task_id],
     )?;
-    super::task_state(&tx, row.task_id, TaskState::Working, "")?;
-    let answered = row.by_person && answer_wait(&tx, row.task_id)?;
+    super::task_state(tx, row.task_id, TaskState::Working, "")?;
+    let answered = row.by_person && answer_wait(tx, row.task_id)?;
     let n = db::one(
-        &tx,
+        tx,
         "SELECT COUNT(*) AS n FROM turns WHERE session_id = ?1",
         params![row.sid],
     )?;
-    tx.commit().map_err(|e| format!("database: {e}"))?;
     Ok(Some(Begun {
         turn_id,
         turn_no: n.map_or(1, |n| n["n"].as_i64().unwrap_or(1)),
@@ -347,30 +361,47 @@ impl Engine {
     /// and nothing starts it again by itself. The reason is on the turn's row (`turns.ended_why`) before the program is
     /// ended, so a Workroom that ends before the turn's end is saved finds it there (`recover.rs`). Says whether it was
     /// ended for this: one that a person stopped, or its step (`ended_early.rs`), is ended already.
-    pub(super) fn end_by_workroom(&self, live: &Arc<Live>, turn_id: i64, why: &str) -> bool {
+    ///
+    /// `kind` is what kind of end that is (`turns.ended_kind`): empty for a turn that failed, [`agent_pause::PAUSE`] for one
+    /// that is kept, to go on once its agent is started again (`agent_stop.rs`).
+    pub(super) fn end_by_workroom(
+        &self,
+        live: &Arc<Live>,
+        turn_id: i64,
+        why: &str,
+        kind: &str,
+    ) -> bool {
         let why = &*redact(why);
         let stopped = {
             // As in `end_turn`: where the person stops it too, whoever comes first or last, the stop is theirs.
             let early = lock(&live.ended_early);
             let stopped = live.stop_asked.load(Ordering::SeqCst);
-            if stopped && early.is_some() {
+            // Ended already, for its step or for another reason of Workroom's: that one stands.
+            if stopped && early.is_some() || !stopped && !self.ended_by(turn_id).0.is_empty() {
                 return false;
             }
-            let kept = if stopped { STOPPED_BY_PERSON } else { why };
+            let (kept, kind) = if stopped {
+                (STOPPED_BY_PERSON, "")
+            } else {
+                (why, kind)
+            };
             self.save("why Workroom ended a turn", |c| {
                 db::exec(
                     c,
-                    "UPDATE turns SET ended_why = ?1 WHERE id = ?2 AND state = 'running'",
-                    params![kept, turn_id],
+                    "UPDATE turns SET ended_why = ?1, ended_kind = ?2 WHERE id = ?3 AND state = 'running'",
+                    params![kept, kind, turn_id],
                 )
                 .map(|_| ())
             });
+            if !stopped {
+                // The turn's thread reads it before it starts the program, as it reads a stop.
+                *lock(&live.ended_for) = Some(why.to_string());
+            }
             stopped
         };
         if !stopped {
             // What is written to it from here on waits for the next turn.
             *lock(&live.steerable) = None;
-            *lock(&live.ended_for) = Some(why.to_string());
             self.note(
                 live.task_id,
                 "workroom",
@@ -384,9 +415,12 @@ impl Engine {
         !stopped
     }
 
-    /// Why Workroom ended the turn itself ([`Engine::end_by_workroom`]); empty where it did not.
-    fn ended_why(&self, turn_id: i64) -> String {
-        self.turn(turn_id).map(|t| t.ended_why).unwrap_or_default()
+    /// Why Workroom ended the turn itself, and what kind of end that is ([`Engine::end_by_workroom`]); empty where it did
+    /// not.
+    fn ended_by(&self, turn_id: i64) -> (String, String) {
+        self.turn(turn_id)
+            .map(|t| (t.ended_why, t.ended_kind))
+            .unwrap_or_default()
     }
 }
 

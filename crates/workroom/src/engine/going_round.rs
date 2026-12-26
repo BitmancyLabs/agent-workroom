@@ -264,7 +264,7 @@ impl Engine {
             Step::Nothing => {}
             Step::Tell(what, helper) => self.tell_it_goes_round(live, ctx, &what, helper),
             Step::End(why) => {
-                if end.error.is_none() && self.end_by_workroom(live, ctx.turn_id, &why) {
+                if end.error.is_none() && self.end_by_workroom(live, ctx.turn_id, &why, "") {
                     end.error = Some(why);
                 }
             }

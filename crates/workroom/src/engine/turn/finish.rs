@@ -84,13 +84,23 @@ impl Engine {
             let early = lock(&live.ended_early).clone();
             early.unwrap_or_else(|| STOPPED_BY_PERSON.into())
         };
-        let ended_why = self.ended_why(ctx.turn_id);
+        let (ended_why, ended_kind) = self.ended_by(ctx.turn_id);
         stopped |= ended_why == STOPPED_BY_PERSON;
         let (mut state, mut outcome) = ended_as(ctx, &end, stopped.then(stopped_by), lingered);
+        // The pause of its agent ended it: it is kept, to go on later. One that had its answer by then is done.
+        let mut paused = !stopped && ended_kind == agent_pause::PAUSE && state != "done";
         // Workroom ended it itself: that is why it failed, whatever its program still said. The words may name what the
         // agent did, so nothing below reads them for a reason to start the turn again.
-        let by_workroom = !stopped && !ended_why.is_empty();
-        if by_workroom {
+        let by_workroom =
+            !stopped && !ended_why.is_empty() && (paused || ended_kind != agent_pause::PAUSE);
+        if paused {
+            let words = if self.is_side(task_id) {
+                agent_stop::side_words(&ended_why)
+            } else {
+                agent_stop::stopped_words(&ended_why)
+            };
+            (state, outcome) = ("stopped", words);
+        } else if by_workroom {
             (state, outcome) = ("failed", ended_why);
         }
         let failed = state == "failed" && !by_workroom;
@@ -172,7 +182,17 @@ impl Engine {
             }
         }
 
-        let outcome = self.once_kept(task_id, &outcome);
+        let mut outcome = self.once_kept(task_id, &outcome);
+
+        let kept = paused.then(|| self.kept_after_pause(ctx, &end)).flatten();
+        // From here until the end is saved the person's stop waits: one that came before it makes the stop theirs, and
+        // the turn is not kept; one that comes after it finds the turn kept (`Engine::stop_running`).
+        let early = paused.then(|| lock(&live.ended_early));
+        if paused && live.stop_asked.load(Ordering::SeqCst) {
+            (paused, stopped) = (false, true);
+            outcome = STOPPED_BY_PERSON.into();
+        }
+        let kept = kept.filter(|_| paused);
 
         let followed = self.turn_is_followed(task_id, ctx.turn_id);
         let network = network_of(live);
@@ -210,8 +230,12 @@ impl Engine {
             if followed {
                 Self::turn_ended_in(c, task_id, ctx.turn_id)?;
             }
+            if let Some(kept) = &kept {
+                agent_stop::keep_in(c, kept)?;
+            }
             crate::budgets::meter_end(c, ctx.turn_id, metered, &reported, now())
         });
+        drop(early);
         // The turn is over and nothing that follows it has begun: a test holds it here to end Workroom in this moment.
         crate::test_hooks::wait(test_hook!("WORKROOM_TEST_ENDED_HOLD"));
         if never_started {
@@ -229,8 +253,12 @@ impl Engine {
             self.emit(task_id, sid, "note", json!({"text": "The agent could not find its earlier conversation. The next prompt starts a new one in the same worktree."}));
         }
         // A program kept after a turn that failed after all (its work not brought out or not committed) is not
-        // kept: the next turn starts afresh, as after any failed one.
-        let kept_ready = end.parked && state == "done";
+        // kept: the next turn starts afresh, as after any failed one. Nor is one of an agent that is paused by now.
+        let its_agent_paused = || {
+            let task = self.row("tasks", task_id);
+            task.is_ok_and(|t| self.paused_on(&t, false).is_some())
+        };
+        let kept_ready = end.parked && state == "done" && !its_agent_paused();
         if end.parked && !kept_ready {
             self.warm_end(live);
         }
@@ -256,6 +284,9 @@ impl Engine {
         // Who wrote the work, for what Workroom asks of it itself.
         if !ctx.access.keeps_nothing() {
             self.keep_writer(task_id, ctx.turn_id, !commit.is_empty());
+        }
+        if paused {
+            return self.follows_pause(ctx, kept.is_some(), &outcome);
         }
         self.follows(
             ctx,
@@ -307,6 +338,64 @@ impl Engine {
             );
         }
         head_end
+    }
+
+    /// The turn, which the pause of its agent ended, as it waits to go on. None for one that is not kept: a side question,
+    /// an answer in a team chat, and what another agent may take now, as Workroom asked for it itself.
+    fn kept_after_pause(&self, ctx: &TurnCtx, end: &TurnEnd) -> Option<agent_stop::Kept> {
+        if self.is_side(ctx.task_id)
+            || self.answers_its_room(ctx.task_id, &ctx.by)
+            || self.asked_anew(ctx)
+        {
+            return None;
+        }
+        // With no conversation of its own the agent was never given the message, or not in one it goes on in.
+        let conversation = self
+            .row("sessions", ctx.sid)
+            .is_ok_and(|s| !s["agent_session"].as_str().unwrap_or("").is_empty());
+        let whole = !end.init_seen || !conversation;
+        let given = (ctx.prompt.as_str(), &ctx.extra);
+        self.kept_turn(ctx.task_id, ctx.turn_id, whole.then_some(given))
+            .map_err(|e| {
+                eprintln!(
+                    "workroom: turn {} of task {} is not kept for after the pause of its agent: {}",
+                    ctx.turn_id, ctx.task_id, e.text
+                );
+            })
+            .ok()
+    }
+
+    /// Whether what Workroom asked for with this turn is asked again at once: on a workflow of the person's own another
+    /// agent may take it (`writer.rs`), and where none does it waits as any start does.
+    fn asked_anew(&self, ctx: &TurnCtx) -> bool {
+        ctx.extra.ask != writer::Ask::Nothing
+            && self
+                .row("tasks", ctx.task_id)
+                .is_ok_and(|t| Self::on_own_workflow(&t))
+    }
+
+    /// What follows a turn that the pause of its agent stopped: nothing, until that agent is started again.
+    fn follows_pause(&self, ctx: &TurnCtx, kept: bool, outcome: &str) -> TurnAfter {
+        let (task_id, sid) = (ctx.task_id, ctx.sid);
+        if !kept && self.asked_anew(ctx) {
+            self.tell(
+                task_id,
+                sid,
+                "You paused the agent that did what Workroom asked for here, which stopped this turn. Workroom asks for it again.",
+            );
+            return TurnAfter::Again {
+                prompt: super::rest::asked(ctx).to_string(),
+                by: ctx.by.clone(),
+                extra: Box::new(composer::Extra {
+                    ask: ctx.extra.ask,
+                    for_person: ctx.extra.for_person,
+                    ..Default::default()
+                }),
+            };
+        }
+        self.tell(task_id, sid, &format!("{outcome}."));
+        self.set_task_for_sure(task_id, TaskState::Idle, &clip_ends_clean(outcome, 300));
+        TurnAfter::Paused
     }
 
     /// What follows the turn, said on the task: it starts again, waits for its account's reset, or is done.

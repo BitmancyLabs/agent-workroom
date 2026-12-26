@@ -2417,3 +2417,85 @@ fn a_request_is_about_what_its_path_its_query_and_its_body_name() {
     );
     assert_eq!(about("GET", "api/nothing-like-it", &[], none()), None);
 }
+
+/// What the Agents page reads waits for no write: an answer held up between the agents' files and their pauses would come
+/// after a change of a file and not show it.
+#[test]
+fn the_agents_and_their_pauses_are_answered_during_a_write() {
+    const NAME: &str = "api::tests::the_agents_and_their_pauses_are_answered_during_a_write";
+    const INNER: &str = "WORKROOM_TEST_AGENTS_DURING_A_WRITE";
+    if std::env::var_os(INNER).is_none() {
+        // In a process of its own: where the agents' files are comes from the environment.
+        let dir = testdir::TestDir::new("wr", "api-agents-write");
+        let ran = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", NAME, "--nocapture"])
+            .env(INNER, "1")
+            .env("WORKROOM_CONFIG", dir.join("settings.toml"))
+            .env("HOME", dir.join("me"))
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&ran.stdout);
+        let errors = String::from_utf8_lossy(&ran.stderr);
+        assert!(
+            ran.status.success() && said.contains("1 passed"),
+            "{said}\n{errors}"
+        );
+        assert!(
+            !errors.contains("readonly") && !errors.contains("is not kept"),
+            "{errors}"
+        );
+        return;
+    }
+    let file = settings::file_path().unwrap();
+    let dir = file.parent().unwrap();
+    let agents = dir.join("agents");
+    std::fs::create_dir(&agents).unwrap();
+    let put = |id: &str, name: &str| {
+        let text = format!("---\nname: {name}\nkind: claude\n---\nLook twice.\n");
+        std::fs::write(agents.join(format!("{id}.md")), text).unwrap();
+    };
+    put("careful", "Careful");
+    put("gone", "Gone");
+    let e = crate::engine::tests::engine_in(dir, "");
+    fn ask(e: &Arc<Engine>, method: &str, path: &str) -> Value {
+        let mut req = Request::empty();
+        req.method = method.into();
+        req.path = format!("/api/orgs/default/agents{path}");
+        carry_out(e, &req, &|| false).map_err(|no| no.text).unwrap()
+    }
+    ask(&e, "POST", "/gone/pause");
+    std::fs::remove_file(agents.join("gone.md")).unwrap();
+
+    // The write goes on until both answers are there. The limit only ends the test where they wait for it.
+    let (all, gone) = crate::engine::tests::during_a_write(&e, || {
+        let (tell, told) = std::sync::mpsc::channel();
+        let e = e.clone();
+        std::thread::spawn(move || {
+            for path in ["", "/gone/pause"] {
+                let _ = tell.send(ask(&e, "GET", path));
+            }
+        });
+        let answer = |what: &str| {
+            told.recv_timeout(Duration::from_secs(60))
+                .unwrap_or_else(|_| panic!("{what} waited for the write"))
+        };
+        (answer("the agents"), answer("the pause"))
+    });
+    assert_eq!(all["agents"][0]["name"], "Careful");
+    assert_eq!(all["agents"][0]["pause"], Value::Null);
+    assert_eq!(all["paused_gone"][0]["name"], "Gone");
+    assert_eq!(gone["paused"], json!(true));
+
+    // The file of a paused agent, changed by hand since: what is noted of that is written, and the answers are right.
+    ask(&e, "POST", "/careful/pause");
+    put("careful", "More careful");
+    let all = ask(&e, "GET", "");
+    assert_eq!(all["agents"][0]["name"], "More careful");
+    assert_eq!(all["agents"][0]["pause"]["paused"], json!(true));
+    put("careful", "Most careful");
+    let pause = ask(&e, "GET", "/careful/pause");
+    assert_eq!(
+        (&pause["name"], &pause["paused"]),
+        (&json!("Most careful"), &json!(true))
+    );
+}

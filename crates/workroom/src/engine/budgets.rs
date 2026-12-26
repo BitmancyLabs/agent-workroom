@@ -716,12 +716,24 @@ impl Engine {
 
     /// The meter's row of a turn that has started. A side question's is its task's, so that what it cost is there and
     /// counted once.
+    #[cfg(test)]
     pub(super) fn meter_begin(&self, turn_id: i64, task: &Value, agent: &AgentEntry, by: &str) {
-        let task = &self.counted_on(task);
+        let counted = self.counted_on(task);
+        let begins = Self::meter_row(&counted, agent, by);
+        self.db(|c| begins(c, turn_id)).unwrap();
+    }
+
+    /// What writes that row, in the step that writes the turn: who looks for the turns an agent has at work finds it with
+    /// its agent from the first moment (`agent_stop.rs`). `task` is the row the turn counts on ([`Engine::counted_on`]).
+    pub(super) fn meter_row<'a>(
+        task: &'a Value,
+        agent: &'a AgentEntry,
+        by: &'a str,
+    ) -> impl Fn(&Connection, i64) -> Result<(), String> + 'a {
         let turn = Self::budget_turn(task, agent);
         let missing =
             [Measure::Usd, Measure::Tokens].map(|m| expected_missing(agent, m).unwrap_or_default());
-        let done = self.db(|c| {
+        move |c, turn_id| {
             budgets::meter_start(
                 c,
                 turn_id,
@@ -735,9 +747,6 @@ impl Engine {
             )?;
             // And whose turn it is, for as long as its row is there: a later step puts another agent on the task.
             crate::track::turn_begins(c, turn_id, task, now())
-        });
-        if let Err(e) = done {
-            eprintln!("workroom: turn {turn_id} is not in the meter: {}", e.text);
         }
     }
 

@@ -492,6 +492,24 @@ impl Engine {
                 ),
             ));
         }
+        // What waits for a paused agent would never start: nobody could start that agent again.
+        let paused: Vec<String> = self
+            .agents_paused()
+            .into_iter()
+            .filter(|p| p.org == id)
+            .map(|p| p.name)
+            .collect();
+        if !paused.is_empty() {
+            return Err(no(
+                409,
+                format!(
+                    "the organization {id:?} has {} you paused: {}. Start {} again on the Agents page first",
+                    if paused.len() == 1 { "an agent" } else { "agents" },
+                    paused.join(", "),
+                    if paused.len() == 1 { "it" } else { "them" }
+                ),
+            ));
+        }
         let agents_dir = orgs::agents_of(&root, id);
         let agents = agent_files::list(&agents_dir);
         let mut files = vec![dir.join("org.md")];

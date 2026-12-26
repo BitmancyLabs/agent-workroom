@@ -109,7 +109,9 @@ export function FlowBar({ id, task, flow, finish }: { id: number; task: any; flo
   // the wait ended. A command that has not begun also gives way to an outcome.
   const command = open && commandAwaited(flow);
   const waits = open && awaited(flow);
-  const idle = open && (!flow.busy || waits) && !working;
+  // Nor does anything while its agent is paused, however long: the person can take it to another step meanwhile.
+  const paused = open && !working && task.line?.for === "paused";
+  const idle = open && (!flow.busy || waits || paused) && !working;
   // An outcome is chosen while nothing runs on the item: the program refuses one while a turn runs, whoever began it.
   const offered: { word: string; to: string }[] = idle && (!waits || command) ? flow.offered ?? [] : [];
   const moveTo = steps.filter((s) => s.manual && s.id !== flow.step?.id);
@@ -134,6 +136,7 @@ export function FlowBar({ id, task, flow, finish }: { id: number; task: any; flo
   const goesOn = !!flow.running?.said || (!!flow.running?.beside && room);
   if (command) status = { tone: "quiet", text: `In this step ${placeWords(commandWaits(task))}, and starts by itself.` };
   else if (flow.busy && commandWaits(task) && !goesOn) status = { tone: "quiet", text: "In this step a command waits for room on this machine." };
+  else if (flow.busy && paused) status = { tone: "quiet", text: "This step waits for its agent, which you paused." };
   else if (flow.busy) status = { tone: "live", text: `In this step ${runningWords(flow, room)}.` };
   else if (flow.held) status = { tone: "warn", text: flow.why || "It came from outside and waits for you to let it in." };
   else if (flow.needs_person) status = { tone: "bad", text: flow.why || "The workflow could not go on by itself." };

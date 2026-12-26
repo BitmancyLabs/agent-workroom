@@ -671,6 +671,14 @@ impl Engine {
             );
             if let Some(l) = in_line.get(&id).filter(|l| l["for"] == "after") {
                 line.push_str(&format!("; {}", l["words"].as_str().unwrap_or("")));
+            } else if let Some(pause) = self
+                .paused_in_line(id)
+                .or_else(|| self.paused_on(t, false).filter(|_| !done))
+            {
+                line.push_str(&format!(
+                    "; paused: the person has paused its agent, {}, and nothing starts as it until they start it again",
+                    pause.name
+                ));
             } else if let Some(l) = in_line.get(&id) {
                 line.push_str(&format!(
                     "; {} ({}); it starts by itself",

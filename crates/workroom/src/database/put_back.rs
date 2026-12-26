@@ -725,6 +725,7 @@ fn keep_counts(conn: &Connection, then: &str) -> Result<(), String> {
         }
     }
     people_as_now(conn, then)?;
+    pauses_as_now(conn, then)?;
     for of in uid::TABLES.iter().chain([&uid::WORKROOM]) {
         uid::as_now(conn, then, of)?;
     }
@@ -766,6 +767,27 @@ fn people_as_now(conn: &Connection, then: &str) -> Result<(), String> {
     .map_err(err)
 }
 
+/// An agent the person paused stays paused: one that is paused now, and one that is in the copy, or going back would start
+/// what they had held.
+fn pauses_as_now(conn: &Connection, then: &str) -> Result<(), String> {
+    const TABLE: &str = "agent_pauses";
+    if columns(conn, "main", TABLE)?.is_empty() {
+        return Ok(());
+    }
+    if columns(conn, then, TABLE)?.is_empty() {
+        // A copy from before agents could be paused.
+        for (_, sql) in db::made_when_missing()?.iter().filter(|(t, _)| t == TABLE) {
+            let sql = sql.replacen("CREATE TABLE ", &format!("CREATE TABLE {then}."), 1);
+            conn.execute_batch(&sql).map_err(err)?;
+        }
+    }
+    let all = shared(conn, then, TABLE)?.join(", ");
+    conn.execute_batch(&format!(
+        "INSERT OR REPLACE INTO {then}.{TABLE} ({all}) SELECT {all} FROM main.{TABLE};"
+    ))
+    .map_err(err)
+}
+
 /// A finish that was going in when Workroom stopped, with no start since to look at what it left staged in the project:
 /// only its row in the line knows of that. It is kept with the project, as a start does (`Engine::finish_recover`), or the
 /// next finish would be refused over a change that nobody can name. Where nothing was left, the next look says so. One with
@@ -791,6 +813,7 @@ fn cut_finishes(conn: &Connection, then: &str) -> Result<(), String> {
 const STOPPED: &[(&str, &[&str], &str)] = &[
     ("resume_after_limit", &[], "DELETE FROM {t}"),
     ("turn_line", &[], "DELETE FROM {t}"),
+    ("turn_behind", &[], "DELETE FROM {t}"),
     // What an account had used of its plan then says nothing of now: it is asked again.
     ("account_use", &[], "DELETE FROM {t}"),
     // Finished work goes in when the person presses Finish again. One that was sent back waits for them already.
@@ -1078,6 +1101,7 @@ pub fn put_back(home: &Path, copy: &Copy, now: i64) -> Result<Done, String> {
                     _ => Ok(()),
                 };
                 where_read(alone_into(conn, &at, people_as_now))?;
+                where_read(alone_into(conn, &at, pauses_as_now))?;
                 for of in uid::TABLES.iter().chain([&uid::WORKROOM]) {
                     where_read(alone_into(conn, &at, |c, then| uid::as_now(c, then, of)))?;
                 }

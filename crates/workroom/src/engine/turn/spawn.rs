@@ -401,7 +401,7 @@ impl Engine {
         if end.error.is_some() {
             return end;
         }
-        if live.stop_asked.load(Ordering::SeqCst) {
+        if live.is_ended() {
             end.error = Some("stopped before the agent's program was started".into());
             return end;
         }
@@ -479,7 +479,7 @@ impl Engine {
             live.may_park.store(ctx.turn_id, Ordering::SeqCst);
         }
         // A stop that came while the program was being started found nothing to end. It is ended now.
-        if live.stop_asked.load(Ordering::SeqCst) {
+        if live.is_ended() {
             live.end_program(&child);
             if let Some(unit) = &unit {
                 kill_unit(unit);
