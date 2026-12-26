@@ -339,6 +339,30 @@ fn a_stop_at_any_step_opens_no_second_pull_request_and_finishes_once() {
     }
 }
 
+/// The project stands still for a command that failed. What a stop left of the very task it was for does not wait for that:
+/// it would read as finishing for good, and nobody be told that the command failed.
+#[test]
+fn a_stop_after_a_command_that_fails_leaves_nothing_that_waits_for_it() {
+    let o = Online::on("fp-cut-fails");
+    o.p.e
+        .set_after_finish(o.p.project, &json!({"command": "false"}))
+        .unwrap();
+    let t = o.p.task("a.txt", "two\n");
+    o.finish(t);
+    o.there(&["merge", "7", "squash"]);
+    *lock(&o.p.e.finish_line.cut) = "online-landed";
+    let cut = catch_unwind(AssertUnwindSafe(|| o.look()));
+    assert!(cut.is_err(), "it was not cut");
+    let o = again(o);
+    o.p.wait("the command failed", || {
+        let out = o.p.e.finish_command(o.p.project).unwrap();
+        out.is_some_and(|out| out.ended.is_some())
+    });
+    o.look();
+    assert!(o.row(t).is_null(), "{}", o.row(t));
+    assert_eq!(o.p.e.standing_word(t), "finished");
+}
+
 /// The next Workroom, over the same folders.
 fn again(mut o: Online) -> Online {
     o.p.e = open(&o.p.dir);

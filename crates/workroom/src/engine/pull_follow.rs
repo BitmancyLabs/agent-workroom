@@ -331,7 +331,11 @@ impl Engine {
             let Some(alone) = self.finish_begin(project_id) else {
                 return;
             };
-            if self.finish_stands(project_id).is_some() {
+            // One whose command after Finish has begun is in: only its row is left from a stop, and that waits for nothing,
+            // least of all for its own command.
+            let landed = int(&row, "landed");
+            let is_in = landed > 0 && self.after_finish_began(int(&row, "task_id"), landed);
+            if !is_in && self.finish_stands(project_id).is_some() {
                 // One that is not to come in now anyway keeps what it says.
                 if over(&row) {
                     continue;
