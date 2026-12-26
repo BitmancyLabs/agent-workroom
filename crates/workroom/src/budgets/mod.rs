@@ -12,7 +12,7 @@
 //! about the person's money:
 //!
 //!   [budgets.claude-month]
-//!   scope = "account:claude"     # account:ID | org:ID | item | workflow:ORG/ID
+//!   scope = "account:claude"     # account:ID | org:ID | workspace:ORG/ID | project:FOLDER | item | workflow:ORG/ID
 //!   measure = "usd"              # usd | tokens | turns
 //!   limit = 50
 //!   period = "month"             # day | week | month | total

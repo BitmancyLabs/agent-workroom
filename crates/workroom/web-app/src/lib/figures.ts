@@ -40,14 +40,15 @@ export const bare = (m: Measure, n: number | null | undefined) =>
 export const amount = (m: Measure, n: number | null | undefined) =>
   n === null || n === undefined ? "—" : m === "usd" ? dollars(n) : m === "tokens" ? `${whole(Math.round(n))} tokens` : `${whole(Math.round(n))} turns`;
 export const PERIOD_WORDS: Record<Period, string> = { day: "a day", week: "a week", month: "a month", total: "in all" };
-/** What a budget counts, as its scope says: "Each work item", "Account work", "Organization Newsroom". */
-export function scopeWords(scope: string, orgName: (id: string) => string = (id) => id): string {
+/** What a budget counts, as its scope says: "Each work item", "Account work", "Organization Newsroom". `its`: what the
+ *  server calls its workspace or project, "Workspace Marketing"; one that is gone has no name but what the scope says. */
+export function scopeWords(scope: string, orgName: (id: string) => string = (id) => id, its: { name?: string } = {}): string {
   if (scope === "item") return "Each work item";
   const [kind, rest] = [scope.slice(0, scope.indexOf(":")), scope.slice(scope.indexOf(":") + 1)];
   if (kind === "account") return `Account ${rest}`;
   if (kind === "org") return `Organization ${orgName(rest)}`;
   if (kind === "workflow") return `Workflow ${rest}`;
-  if (kind === "workspace") return `Workspace ${rest}`;
-  if (kind === "project") return `Project in ${rest}`;
+  if (kind === "workspace") return `Workspace ${its.name || rest.split("/")[1]}`;
+  if (kind === "project") return its.name ? `Project ${its.name}` : `Project in ${rest}`;
   return scope;
 }

@@ -228,15 +228,16 @@ impl Engine {
         )?;
         let _ = std::fs::remove_dir(&dir);
         let left = dir.exists();
-        Ok(json!({
-            "ok": true,
-            "left": left,
-            "said": if left {
-                format!("{name} is removed. {} holds other files, which are left as they are.", dir.display())
-            } else {
-                format!("Removed {name}.")
-            },
-        }))
+        let gone = if left {
+            format!(
+                "{name} is removed. {} holds other files, which are left as they are.",
+                dir.display()
+            )
+        } else {
+            format!("Removed {name}.")
+        };
+        let said = format!("{gone}{}", self.left_without(org, id));
+        Ok(json!({"ok": true, "left": left, "said": said}))
     }
 
     /// Put a project in a workspace of its own organization (`workspace = "ID"` in the project's table of the settings
@@ -281,6 +282,8 @@ impl Engine {
             Some(w) => format!("This project is in the workspace {} now.", w.name),
             None => "This project is in no workspace now.".to_string(),
         });
+        let at = |id| (org.as_str(), id);
+        view["budgets"] = json!(self.use_goes_along(was.as_deref().map(at), new.map(at)));
         Ok(view)
     }
 }

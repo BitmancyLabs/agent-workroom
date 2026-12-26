@@ -59,7 +59,7 @@ def budgets(base, others):
         status, said = h.call("GET", "/api/usage?by=model")
         check(status == 200 and [(x["model"], x["turns"]) for x in said.get("usage", [])] == [("stand-in-model", 2)],
               "and by the model each turn ran on", str(said))
-        status, said = h.call("GET", "/api/usage?by=project")
+        status, said = h.call("GET", "/api/usage?by=folder")
         check(status == 400 and "by is" in said.get("error", ""), "a grouping the meter does not have is refused", str(said))
         check(h.ok("GET", f"/api/usage?since={int(time.time()) + 3600}")["usage"] == [], "since leaves out what started before it")
         # The days are those of a time zone the asker names (the page sends the browser's): 14 hours ahead of UTC and

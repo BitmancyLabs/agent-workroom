@@ -277,12 +277,16 @@ impl Budget {
         })
     }
 
+    /// "$50.00 this month".
+    pub fn how_much(&self) -> String {
+        format!("{} {}", self.measure.amount(self.limit), self.period.this())
+    }
+
     /// "$50.00 this month for account:claude", for a sentence.
     pub fn in_words(&self) -> String {
         format!(
-            "{} {} for {}",
-            self.measure.amount(self.limit),
-            self.period.this(),
+            "{} for {}",
+            self.how_much(),
             match &self.scope {
                 Scope::Item => "each item".to_string(),
                 Scope::Workspace { org, id } => format!("the workspace {id} of {org}"),

@@ -914,7 +914,7 @@ does not list is said then, with the models it does list (`model_check` in the a
 answers whatever model name it is asked for, and some servers load a model only when it is asked for.
 
 What your own turns used is another thing: Workroom keeps what each program reported for every turn (tokens, and a
-cost where the program names one), and you can set limits on it for an account, an organization, a workflow or
+cost where the program names one), and you can set limits on it for an account, an organization, a workspace, a project, a workflow or
 each item. That is in [budgets.md](budgets.md).
 
 `workroom config` reads and checks these tables with the rest of the file, and changes the keys of an account that
@@ -1217,8 +1217,9 @@ workspace of its own project, also where it changes others. The choice is in the
 pages to another and is gone when you switch organization, also on the pages Back leads to. A word that names no workspace
 of the open organization counts as all of them. Needs you, the bell and their counts always hold the whole organization,
 and the Overview says how much waits for you outside the workspace on show. A link to a project's board opens that
-project, whatever is chosen. On Usage the figures are the workspace's; the budgets below them are the organization's, those
-[of a workspace](budgets.md#a-budget) among them.
+project, whatever is chosen. On Usage the figures are the workspace's, and the budgets below them those that hold its work: its own first,
+then its projects', then the organization's and the others that count it too. How many are left out is said there. A workspace
+can have [a budget of its own](budgets.md#a-budget): "Set a budget" at it on the Organizations page.
 
 **A workspace may ask for more than its organization does.** Its `workspace.md` may have an organization's limits, with the
 same words, and standing notes after the header:

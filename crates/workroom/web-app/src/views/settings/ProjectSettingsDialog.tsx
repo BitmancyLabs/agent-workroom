@@ -31,6 +31,7 @@ import { ProjectOwnWords } from "./ProjectOwnWords";
 import { ownWordsOf } from "../../lib/ownWords";
 import { ProjectPackages } from "./ProjectPackages";
 import { ProjectWorkspace } from "./ProjectWorkspace";
+import { ProjectBudgets } from "./ProjectBudgets";
 import { ProjectMemoryDays } from "./ProjectMemoryDays";
 import { finishByShown, ProjectFinishBy, useFinishBy } from "./ProjectFinishBy";
 import { ProjectSameFiles } from "./ProjectSameFiles";
@@ -65,7 +66,7 @@ export function ProjectSettingsDialog() {
   const partFound = (id: string, ...more: string[]) => finds(look, ...(PROJECT_PARTS.find(([k]) => k === id)?.slice(1) ?? []), ...more);
   const parts: Record<string, boolean> = {
     workspace: hasWorkspaces(here) && partFound("workspace", ...[...here.workspaces, ...here.unusable].map((w) => w.name ?? w.id)),
-    instructions: !!project && partFound("instructions"), "new-tasks": !!project && partFound("new-tasks"), coordinator: !!project && partFound("coordinator"),
+    instructions: !!project && partFound("instructions"), "new-tasks": !!project && partFound("new-tasks"), coordinator: !!project && partFound("coordinator"), budgets: !!project && !!here && partFound("budgets"),
     setup: !!project && partFound("setup"), packages: !!project && !!pk.data?.lists?.length && partFound("packages"), check: !!project && partFound("check"),
     together: !!project?.together && partFound("together"), shares: partFound("shares"), "finish-by": !!project && finishByShown(by.data) && partFound("finish-by"), after: !!project && partFound("after"), combine: !!project && partFound("combine"), intake: partFound("intake", "Schedules timers items hooks intake"),
     made: !!project && partFound("made"), "same-files": !!project && partFound("same-files"), "old-notes": !!project && partFound("old-notes"), "own-words": !!project && partFound("own-words"),
@@ -97,6 +98,7 @@ export function ProjectSettingsDialog() {
         {project ? <div hidden={!parts.instructions}><ProjectInstructions key={project.id} p={project} /></div> : null}
         {project ? <div hidden={!parts["new-tasks"]}><ProjectNewTasks key={`nt${project.id}`} p={project} st={st} /></div> : null}
         {project ? <div hidden={!parts.coordinator}><ProjectCoordinator key={`${project.id}\n${project.lead_on}\n${project.lead_agent}\n${project.lead_may}\n${project.lead_wakes}`} p={project} st={st} /></div> : null}
+        {project && here ? <div hidden={!parts.budgets}><ProjectBudgets p={project} here={here} /></div> : null}
         {groups.map(([k, title]) => (
           <section key={k} className="settings-sec" data-section={k}><h3 className="text-balance">{title}</h3>
             {found(k).map((r: any) => {

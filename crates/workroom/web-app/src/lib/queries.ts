@@ -179,6 +179,9 @@ export type BudgetStatus = {
 export type Budget = Partial<BudgetStatus> & {
   id: string; scope: string; measure: "usd" | "tokens" | "turns"; limit: number; period: "day" | "week" | "month" | "total";
   tz: string | null; warn_at: number; in_words: string; cannot_measure?: string; problem?: string; org?: string;
+  // Of a workspace's or a project's: what people call it, what tells it from another of that name (a folder), the
+  // project's number, and whether it is not there any more.
+  name?: string; beside?: string; project?: number | null; gone?: boolean;
   items?: (BudgetStatus & { item: number })[];
 };
 // `cannot`: for each account offered for tasks, why a measure cannot count its turns (null: it can), and whether a

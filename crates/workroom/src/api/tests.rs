@@ -2281,7 +2281,7 @@ fn every_request_says_what_it_is_about() {
 
 #[test]
 fn a_request_is_about_what_its_path_its_query_and_its_body_name() {
-    use crate::engine::Thing::{Budget, Folder, Notice, Org, Project, Room, Task};
+    use crate::engine::Thing::{Budget, Folder, Notice, Org, Project, ProjectIn, Room, Task};
     use place::About::{Computer, List, Things};
     let about = |method: &str, path: &str, query: &[(&str, &str)], body: Value| {
         let query = query
@@ -2392,7 +2392,10 @@ fn a_request_is_about_what_its_path_its_query_and_its_body_name() {
     );
     for (scope, thing) in [
         ("workspace:press/weekly", Org("press".into())),
-        ("project:/srv/press", Folder("/srv/press".into())),
+        ("project:/srv/press", ProjectIn("/srv/press".into())),
+        // As the engine reads it: with spaces around it, and a slash at the end.
+        (" workspace:press/weekly", Org("press".into())),
+        (" project:/srv/press/ ", ProjectIn("/srv/press".into())),
     ] {
         let body = json!({"scope": scope});
         assert_eq!(

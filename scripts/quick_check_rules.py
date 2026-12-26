@@ -314,6 +314,9 @@ RULES = [
     (APP + "components/app/list-control.tsx", "page:network"),
     (APP + "components/app/consent.tsx", "page:setup"),
     (APP + "components/app/workspace-choice.tsx", "page:one-workspace"),
+    (APP + "components/app/budgets-of.tsx", "page:budget-places page:usage page:workspaces"),
+    (APP + "lib/budgets.ts", "page:budget-places"),
+    (APP + "views/settings/ProjectBudgets.tsx", "page:budget-places"),
     (APP + "components/app/limits-field.tsx", "page:workspace-form page:orgs"),
     (APP + "hooks/*", "page:panels page:frame"),
     # What every place of the page uses, and no test of its own looks at.
