@@ -893,7 +893,24 @@ impl Engine {
         // ([`check_ci::CiTold`]). One that reads on has the whole run's time: see `whole_time`. Only for a task with
         // one check: a task that changes several projects says, as before, that its check runs again.
         let alone = checks.len() == 1 && !here;
-        let cut = alone && self.cut_before(task_id, cid);
+        // What it was at when it was cut, where that was before its run was found.
+        let cut_at = alone.then(|| self.cut_before(task_id, cid)).flatten();
+        let cut = cut_at.is_some();
+        // The stretch that a check in CI is in, and whether the task shows it: the page and `workroom task show` say a
+        // running check's `why`. Its notes have it at once, so that they say where a restart cut it.
+        let at = std::cell::RefCell::new(String::new());
+        let shown = std::cell::Cell::new(false);
+        let say = |shows: bool| {
+            let at = at.borrow();
+            let why = if shows { at.as_str() } else { "" };
+            let _ = self.db(|c| {
+                let sql = "UPDATE checks SET output = ?1, why = ?2 WHERE id = ?3";
+                db::exec(c, sql, params![at.as_str(), why, cid])
+            });
+            if shown.replace(shows) != shows {
+                self.emit_passing(task_id, "state", json!({"check": cid}));
+            }
+        };
         // Not told yet; pushed by this check (None); or reads on a commit made then.
         let reads_on = std::cell::Cell::new(None::<Option<i64>>);
         let runs_ended = std::cell::Cell::new(0_i64);
@@ -912,6 +929,15 @@ impl Engine {
             check_ci::CiTold::NotBegun => {
                 self.emit(task_id, 0, "note", json!({"text": CI_NOT_BEGUN}));
             }
+            check_ci::CiTold::Stretch(stretch) => {
+                at.replace(match stretch {
+                    "" => String::new(),
+                    stretch => format!("{stretch}, since {}", rest::when(now())),
+                });
+                say(false);
+            }
+            check_ci::CiTold::Lasts if shown.get() || at.borrow().is_empty() => {}
+            check_ci::CiTold::Lasts => say(true),
         };
         let not_run = |why: String| CheckEnd {
             state: "error",
@@ -979,7 +1005,16 @@ impl Engine {
             || (end.state == "failed"
                 && (self.failure_at_finish_leads(task_id, cid, &head)
                     || self.combining_leads(task_id)));
-        let output = tail(&redact(&end.output), MAX_CHECK_OUTPUT);
+        let before = match cut_at {
+            Some(at) if !at.is_empty() && reads_on.get().flatten().is_none() => {
+                format!("[Workroom] A restart cut the check before this one while it was {at}.\n")
+            }
+            _ => String::new(),
+        };
+        let output = tail(
+            &redact(&format!("{before}{}", end.output)),
+            MAX_CHECK_OUTPUT,
+        );
         let _ = self.db(|c| {
             db::exec(
                 c,
@@ -1872,6 +1907,10 @@ impl Engine {
             return Value::Null;
         };
         row["current"] = json!(!head.is_empty() && row["head"].as_str() == Some(head));
+        // While it runs, that is only the stretch it is in, kept for a restart: `why` says it once it is to be shown.
+        if row["state"] == "running" {
+            row["output"] = json!("");
+        }
         row
     }
 
@@ -1963,18 +2002,19 @@ impl Engine {
             .is_some_and(|checks| checks.len() == 1 && check_ci::in_ci(&checks[0].project))
     }
 
-    /// Whether Workroom's end cut the task's check before its check `cid`.
-    fn cut_before(&self, task_id: i64, cid: i64) -> bool {
+    /// Whether Workroom's end cut the task's check before its check `cid`: then the notes that one had come to.
+    fn cut_before(&self, task_id: i64, cid: i64) -> Option<String> {
         self.db(|c| {
             db::one(
                 c,
-                "SELECT state, why FROM checks WHERE task_id = ?1 AND id < ?2 ORDER BY id DESC LIMIT 1",
+                "SELECT state, why, output FROM checks WHERE task_id = ?1 AND id < ?2 ORDER BY id DESC LIMIT 1",
                 params![task_id, cid],
             )
         })
         .ok()
         .flatten()
-        .is_some_and(|r| r["state"] == "error" && r["why"] == CUT_BY_A_STOP)
+        .filter(|r| r["state"] == "error" && r["why"] == CUT_BY_A_STOP)
+        .map(|r| r["output"].as_str().unwrap_or("").to_string())
     }
 
     /// At a start: each check the last Workroom ended while it ran runs again, for whoever asked for it, on the

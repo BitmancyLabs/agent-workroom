@@ -12,6 +12,9 @@ use worktree::wait::{wait_bounded, Drain, Waited};
 /// more is not left waiting for a reader.
 pub const MAX_ANSWER: u64 = 64 << 10;
 
+/// How the error of a program that was stopped for taking too long begins.
+pub const NO_ANSWER: &str = "it did not answer within";
+
 /// What a program printed and how it ended.
 pub struct Printed {
     pub status: ExitStatus,
@@ -58,10 +61,7 @@ pub fn ask_up_to(
     let status = match wait_bounded(&mut child, wait, None, |_| {}).map_err(|e| e.to_string())? {
         Waited::Ended(status) => status,
         Waited::TimedOut | Waited::Stopped => {
-            return Err(format!(
-                "it did not answer within {} seconds",
-                wait.as_secs()
-            ))
+            return Err(format!("{NO_ANSWER} {} seconds", wait.as_secs()))
         }
     };
     // A program it started may hold an output open after it ended: their ends are waited for while the time lasts,

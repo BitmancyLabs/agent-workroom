@@ -103,6 +103,44 @@ pub(super) enum CiTold {
     /// GitHub has made the commit's workflow run and has not begun it: it waits there for a free machine, or behind
     /// an earlier run of the same branch. Told once, when the time for a start ([`CI_START`]) is over.
     NotBegun,
+    /// What the check does from now on, until its run is found; "" once one of these is over.
+    Stretch(&'static str),
+    /// The stretch told last has lasted long enough to be shown ([`SHOWN_AFTER`]). Can be told more than once.
+    Lasts,
+}
+
+/// What a check does until its run is found, as a person reads it.
+const GETS: &str = "getting the newest of the project's copy online";
+const ASKS: &str = "asking the project's copy online what is there";
+const CLEARS: &str = "taking away what an earlier check left online";
+const SENDS: &str = "sending the work online (your push hooks run first)";
+const WAITS: &str = "the work is sent; waiting for a run to begin";
+/// Since when one of them goes; None once it is over.
+type Since = std::cell::Cell<Option<std::time::Instant>>;
+/// How long one of them lasts before the task shows it: most are over sooner, and would only flicker by.
+const SHOWN_AFTER: Duration = Duration::from_secs(5);
+
+/// A stretch and how long it took, for the check's notes.
+fn took(time: Duration, stretch: &str) -> String {
+    format!("{} s: {stretch}", time.as_secs())
+}
+
+/// `usual`, or the shorter time that a test says.
+fn time_of(said: Option<String>, usual: Duration) -> Duration {
+    crate::test_hooks::number(said).map_or(usual, Duration::from_millis)
+}
+
+/// Does `work`, and tells when it has lasted long enough to be shown: from this thread, and never once it is over.
+fn lasting<T: Send>(told: &dyn Fn(CiTold), work: impl FnOnce() -> T + Send) -> T {
+    let shown = time_of(test_hook!("WORKROOM_TEST_CI_SHOWN_MS"), SHOWN_AFTER);
+    std::thread::scope(|s| {
+        let (over, ended) = std::sync::mpsc::channel();
+        s.spawn(move || over.send(work()));
+        ended.recv_timeout(shown).unwrap_or_else(|_| {
+            told(CiTold::Lasts);
+            ended.recv().expect("the work ends with an answer")
+        })
+    })
 }
 
 /// Why a check could not run when every run of its commit ended and none left a check.
@@ -768,7 +806,8 @@ impl Engine {
             ("GH_NO_UPDATE_NOTIFIER", "1".to_string()),
             ("GH_HOST", "github.com".to_string()),
         ];
-        let out = crate::ask::ask_up_to(Path::new(program), args, CI_CALL, &env, Some(dir), max)?;
+        let limit = time_of(test_hook!("WORKROOM_TEST_CI_CALL_MS"), CI_CALL);
+        let out = crate::ask::ask_up_to(Path::new(program), args, limit, &env, Some(dir), max)?;
         if out.status.success() {
             Ok(out.stdout)
         } else {
@@ -795,6 +834,22 @@ impl Engine {
         key: &str,
         stop: &AtomicBool,
         told: &dyn Fn(CiTold),
+    ) -> CheckEnd {
+        let notes = std::cell::RefCell::new(String::new());
+        let mut end = self.check_noting(project, head, key, stop, told, &notes);
+        end.output.insert_str(0, &notes.borrow());
+        end
+    }
+
+    /// [`Self::check_in_ci`], which puts `notes` (how long each stretch took) above the output however it ends.
+    fn check_noting(
+        &self,
+        project: &Value,
+        head: &str,
+        key: &str,
+        stop: &AtomicBool,
+        told: &dyn Fn(CiTold),
+        notes: &std::cell::RefCell<String>,
     ) -> CheckEnd {
         let error = |why: String| CheckEnd {
             state: "error",
@@ -843,12 +898,23 @@ impl Engine {
         } else {
             format!("refs/heads/{theirs}")
         };
-        let _ = git(&[
-            "fetch",
-            "--quiet",
-            &remote,
-            &format!("+{theirs}:{tracking}"),
-        ]);
+        // One stretch of the check: what git said, and the check's note of it, which names one that ran out of time.
+        let during = |stretch: &'static str, work: &(dyn Fn() -> Result<String, String> + Sync)| {
+            told(CiTold::Stretch(stretch));
+            let began = std::time::Instant::now();
+            let said = lasting(told, work);
+            told(CiTold::Stretch(""));
+            let mut note = took(began.elapsed(), stretch);
+            if matches!(&said, Err(e) if e.starts_with(crate::ask::NO_ANSWER)) {
+                note.insert_str(0, "given up after ");
+            }
+            notes
+                .borrow_mut()
+                .push_str(&format!("[Workroom] {note}.\n"));
+            (said, note)
+        };
+        let newest = format!("+{theirs}:{tracking}");
+        let _ = during(GETS, &|| git(&["fetch", "--quiet", &remote, &newest]));
         let made = (|| -> Result<(String, String), String> {
             let tree = git(&["rev-parse", &format!("{head}^{{tree}}")])?;
             git(&["rev-parse", "--verify", "--quiet", &format!("{tracking}^{{commit}}")]).map_err(|_| {
@@ -892,7 +958,8 @@ impl Engine {
         // A check that Workroom's end cut off (an update restarts it) left its branch there, and its runs went on. The
         // same files on the same base: those runs are this check's, and are read. Anything else goes first.
         let there = format!("refs/heads/{branch}");
-        let left = git(&["ls-remote", &remote, &there])
+        let left = during(ASKS, &|| git(&["ls-remote", &remote, &there]))
+            .0
             .ok()
             .and_then(|said| said.split_whitespace().next().map(str::to_string));
         let what = |c: &str| {
@@ -903,7 +970,9 @@ impl Engine {
         let made = what(&commit);
         let goes_on = left.clone().filter(|c| made.is_some() && what(c) == made);
         if left.is_some() && goes_on.is_none() {
-            let _ = git(&["push", "--quiet", &remote, &format!(":{there}")]);
+            let _ = during(CLEARS, &|| {
+                git(&["push", "--quiet", &remote, &format!(":{there}")])
+            });
         }
         if stop.load(Ordering::SeqCst) {
             let Some(theirs) = &goes_on else {
@@ -920,19 +989,41 @@ impl Engine {
         }
         let refused = match &goes_on {
             Some(_) => None,
-            None => self.ci_push(&dir, &remote, &format!("{commit}:{there}")),
+            None => {
+                let (sent, note) = during(SENDS, &|| {
+                    self.ci_push(&dir, &remote, &format!("{commit}:{there}"))
+                        .map_or(Ok(String::new()), Err)
+                });
+                sent.err().map(|said| (said, note))
+            }
         };
         let reads_on = goes_on.is_some();
         let commit = goes_on.unwrap_or(commit);
-        if let Some(said) = refused {
+        if let Some((said, note)) = refused {
             // One line for the person; all of what git and the hooks said below it.
             return CheckEnd {
                 state: "error",
                 exit_code: None,
                 output: tail(&said, 30 * 1024),
-                why: push_refused_words(&said, &remote),
+                why: if said.starts_with(crate::ask::NO_ANSWER) {
+                    note
+                } else {
+                    push_refused_words(&said, &remote)
+                },
             };
         }
+        // Since when the commit's run is waited for; None once that is over, and where this check reads on.
+        let sent = Since::new((!reads_on).then(std::time::Instant::now));
+        if !reads_on {
+            told(CiTold::Stretch(WAITS));
+        }
+        let waited = || {
+            if let Some(since) = sent.take() {
+                told(CiTold::Stretch(""));
+                let note = format!("[Workroom] {}.\n", took(since.elapsed(), WAITS));
+                notes.borrow_mut().push_str(&note);
+            }
+        };
         // What the commit changes, for a project that has its CI run a failure once more ([`again_once`]). Not
         // known: nothing is run once more.
         let changed: Option<Vec<String>> = again_once(project)
@@ -957,8 +1048,9 @@ impl Engine {
             &commit,
             &format!("to {branch} on {remote} ({url}){by}"),
             changed.as_deref(),
-            (stop, told),
+            (stop, told, &sent, &waited),
         );
+        waited();
         // GitHub runs the workflows of the pushed commit itself: a task branched before its base's CI ran on these
         // branches has workflows that do not, and only bringing the base in (Update) changes that.
         if end.why.starts_with(NO_START) {
@@ -988,7 +1080,7 @@ impl Engine {
         let pushed = crate::ask::ask(
             Path::new("git"),
             &["push", "--quiet", remote, refspec],
-            CI_CALL,
+            time_of(test_hook!("WORKROOM_TEST_CI_CALL_MS"), CI_CALL),
             &[
                 ("GIT_TERMINAL_PROMPT", "0".to_string()),
                 ("GCM_INTERACTIVE", "never".to_string()),
@@ -1009,7 +1101,8 @@ impl Engine {
     /// How the CI's checks of the pushed `commit` ended, read from `owner/repo` with gh; `pushed` says where it went.
     /// With `again`, the files the commit changed, a failure that names none of them does not end the check: once
     /// every check has ended, GitHub is asked to run what failed once more, and the second time decides. What failed
-    /// the first time stays in the check's reason, and its lines in the output of a check that passed then.
+    /// the first time stays in the check's reason, and its lines in the output of a check that passed then. `sent`:
+    /// when this check sent the commit, while its run is not found yet; `waited` ends that wait.
     fn ci_read(
         &self,
         dir: &Path,
@@ -1017,7 +1110,7 @@ impl Engine {
         commit: &str,
         pushed: &str,
         again: Option<&[String]>,
-        (stop, told): (&AtomicBool, &dyn Fn(CiTold)),
+        (stop, told, sent, waited): (&AtomicBool, &dyn Fn(CiTold), &Since, &dyn Fn()),
     ) -> CheckEnd {
         let mut said = format!(
             "[Workroom] The check runs in the project's CI: the commit's files were pushed as {} {pushed}.\n",
@@ -1031,12 +1124,10 @@ impl Engine {
         };
         let gh = |what: &str, jq: &str| {
             let path = format!("repos/{owner}/{repo}/commits/{commit}/{what}?per_page=100");
-            self.ci_run(
-                dir,
-                "gh",
-                &["api", "--paginate", &path, "--jq", jq],
-                crate::ask::MAX_ANSWER,
-            )
+            let args = ["api", "--paginate", &path, "--jq", jq];
+            lasting(told, || {
+                self.ci_run(dir, "gh", &args, crate::ask::MAX_ANSWER)
+            })
         };
         let mut started = std::time::Instant::now();
         let mut wait = Duration::from_secs(3);
@@ -1066,6 +1157,7 @@ impl Engine {
         let mut goes_on: Vec<i64> = Vec::new();
         let runs = loop {
             if stopped_within(stop, most.map_or(wait, |m: Duration| wait.min(m))) {
+                waited();
                 said.push_str(&self.ci_stop_all(dir, (owner, repo), commit));
                 // Whoever stopped it says why (`check::Stop`).
                 return ended("error", "it was stopped".into(), &said);
@@ -1081,6 +1173,15 @@ impl Engine {
                 let suites = gh("check-suites", SUITES_JQ)?;
                 Ok((runs, suites))
             });
+            if let Some(since) = sent.get() {
+                if matches!(&asked, Ok((runs, _)) if !runs.is_empty()) {
+                    waited();
+                } else if since.elapsed()
+                    >= time_of(test_hook!("WORKROOM_TEST_CI_SHOWN_MS"), SHOWN_AFTER)
+                {
+                    told(CiTold::Lasts);
+                }
+            }
             let (runs, suites) = match asked {
                 Ok(got) => {
                     refused = 0;
@@ -1409,6 +1510,19 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stretch_before_the_run_is_said_in_plain_words_with_its_time() {
+        for stretch in [GETS, ASKS, CLEARS, SENDS, WAITS] {
+            for never in ["CI", "remote", "tests", "\n"] {
+                assert!(!stretch.contains(never), "{never:?} in {stretch}");
+            }
+        }
+        assert_eq!(
+            took(Duration::from_millis(300_020), SENDS),
+            "300 s: sending the work online (your push hooks run first)"
+        );
+    }
 
     #[test]
     fn a_run_that_github_has_not_begun_is_one_that_has_not_ended() {
