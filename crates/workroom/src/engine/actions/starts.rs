@@ -93,7 +93,11 @@ impl Engine {
         let cause = Cause::event(acting.unwrap_or_else(|| by.to_string()), "start");
         let mut chain = Chain::new(cause.clone());
         match self.flow_enter(&at, &to, "", &mut chain) {
-            Ok(true) => self.flow_arrived(claim, cause),
+            Ok(true) => {
+                // A message that waited for room came along, and the step's list begins anew.
+                self.said_for_later(task_id, &mut chain);
+                self.flow_arrived(claim, cause)
+            }
             // It waits for room, and goes on by itself.
             Ok(false) => drop(claim),
             Err(why) => return Err(no(409, why)),

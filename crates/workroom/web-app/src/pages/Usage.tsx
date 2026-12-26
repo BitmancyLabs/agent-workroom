@@ -628,7 +628,7 @@ function AllowDialog({ budget, called, onClose }: { budget: Budget; called: stri
             options={budget.items.map((i) => ({ value: String(i.item), label: `Item #${i.item}`, description: `${amount(budget.measure, i.spent)} used` }))} />
         </Choice>
       )}
-      <Field label="Turns" error={bad ? "A whole number from 1 to 1000." : null} hint="Then send your message again, or move the item again.">
+      <Field label="Turns" error={bad ? "A whole number from 1 to 1000." : null} hint="Then run the item's step again. Send your message again only if it is back in the box.">
         {(p) => <TextInput {...p} name="turns" mono inputMode="numeric" value={turns} onChange={(e) => setTurns(e.target.value)} />}
       </Field>
       <Refusal text={refused} />

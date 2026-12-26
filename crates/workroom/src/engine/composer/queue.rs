@@ -305,12 +305,12 @@ impl Engine {
                 extra.preface = preface.to_string();
             }
         }
-        self.choice_with_message(task_id, &mut extra);
+        let told = self.choice_with_message(task_id, &mut extra);
         let started = self.author_session(task_id).and_then(|s| {
             self.begin_turn_with(s["id"].as_i64().unwrap_or(0), &text, "person", extra)
         });
         if let Ok(turn) = started {
-            self.choice_went(task_id, turn);
+            self.choice_went(task_id, turn, told);
         }
         if let Err(e) = started {
             // Taken out of the line meanwhile, which keeps the message; else the task leaves the line with it.

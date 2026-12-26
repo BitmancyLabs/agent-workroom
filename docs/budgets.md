@@ -226,8 +226,8 @@ Only you lift a stop:
 - `POST /api/budgets/ID/allow {"turns": 3}` lets three more turns that the budget counts start in the period it
   is in now (for an `item` budget, add `"item": N`). It is in the record (`budget.allow`), and so is each turn that
   uses one (`budget.pass`). A turn that uses one and whose program then never starts (`not_started`, above) gives
-  it back, and says so on the item and in the record (`budget.return`). Then send your message again, or move the
-  item again.
+  it back, and says so on the item and in the record (`budget.return`). Then run the item's step again. Send
+  your message again only if it is back in the box.
 - Or raise the limit: `POST /api/budgets/ID {"limit": 80}`, or in the file. It holds from the next turn, with no
   restart.
 

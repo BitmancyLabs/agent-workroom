@@ -90,7 +90,7 @@ impl Engine {
                 Ok(true) => return self.flow_chain(task_id, "enter", chain),
                 // It waits for room there, and the workflow's own wait keeps that.
                 Ok(false) => {}
-                Err(why) => self.flow_flag(&at, &chain, &why),
+                Err(why) => self.flow_flag(&at, &mut chain, &why),
             }
         }
         let _ = self.db(|c| row_goes(c, task_id));

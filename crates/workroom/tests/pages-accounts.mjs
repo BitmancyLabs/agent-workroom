@@ -715,6 +715,7 @@ esac
   await budgetMenu("each-item");
   await b.until(`!!${ALLOW_ITEM}`, "Allow more turns in the menu");
   await b.evaluate(`${ALLOW_ITEM}.click()`); await b.wait("#allow-form", 5000);
+  ok((await dialogText()).includes("Then run the item's step again. Send your message again only if it is back in the box."), "it says how the item goes on then, and does not ask for words that are kept", await dialogText());
   await b.click("#allow-form-save");
   const left = async () => (await get("/api/budgets")).budgets.find((x) => x.id === "each-item").items?.[0]?.allowed_turns_left;
   ok(/Choose the item to let past it/.test(await dialogText()) && (await left()) === 0, "Allow on a budget of each item asks which item first, and allows nothing", await dialogText());

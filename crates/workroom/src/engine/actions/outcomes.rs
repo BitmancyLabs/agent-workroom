@@ -39,43 +39,49 @@ fn without_ahead(preface: &str, ahead: &str) -> String {
         .to_string()
 }
 
+/// Whether these words stand in the text as whole paragraphs.
+fn has_paragraphs(text: &str, words: &str) -> bool {
+    format!("\n\n{}\n\n", text.trim()).contains(&format!("\n\n{}\n\n", words.trim()))
+}
+
+/// What is left of a choice to tell once an agent was told `told`; none where that was nothing of it.
+fn untold(mut choice: Value, told: &str) -> Option<Value> {
+    if choice_told(&choice)? == told {
+        return Some(json!({}));
+    }
+    let since = choice["earlier"].as_str()?.strip_prefix(told)?;
+    let since = match since.strip_prefix("\n\n") {
+        Some(since) => json!(since),
+        None if since.is_empty() => Value::Null,
+        None => return None,
+    };
+    choice["earlier"] = since;
+    Some(choice)
+}
+
 impl Engine {
-    /// Keep what the person said with an outcome or a move into the step `to` (null for nothing) until an agent is told it.
-    /// It replaces what they said with an earlier one, unless a wait kept that from an agent: a command's that waits now in
-    /// `task`, or that they stopped, or a turn's in the line, whose words are kept already (`keep_said`). Those words then
-    /// stay, or go before the new ones, as `earlier`. The message `waited` goes along, with new words or without: it is
-    /// taken here, and kept with its files to be told before them, and before all that follows until an agent is told. One
-    /// that waits for room in a step does so into that step, and where the item stays in the one it is in: not into a third.
+    /// Keep what the person said with an outcome or a move (null for nothing) until an agent is told it. What they said with
+    /// an earlier one that no agent was told stays, or goes before the new words, as `earlier`. The message `waited`, for a
+    /// command or for room, goes along, with new words or without: it is kept with its files to be told before them, and
+    /// before all that follows until an agent is told.
     pub(in crate::engine) fn choice_made(
         &self,
-        task: &Value,
+        task_id: i64,
         mut new: Value,
-        to: &str,
-        waited: &mut Option<Waited>,
+        waited: Option<Comment>,
     ) {
-        let task_id = task["id"].as_i64().unwrap_or(0);
         let mut old = self.flow_kept(task_id, "choice");
-        let stays = Flow::of(task).waits_for_command() || old["with_message"] == json!(true);
-        let along = waited
-            .as_ref()
-            .filter(|(step, _)| step.as_ref().is_none_or(|s| s == to) || task["step"] == to);
-        if along.is_some_and(|(_, said)| self.said_before_note(task_id, said, stays)) {
-            *waited = None;
+        if waited.is_some_and(|said| self.said_before_note(task_id, said)) {
             self.room_message_over(task_id);
             old = Value::Null;
         }
-        let before = self.said_before_waits(task_id);
-        self.older_than_note(task_id, choice_told(&old).filter(|_| stays || before));
-        if before && !new.is_null() {
-            new["with_message"] = json!(true);
-        }
-        if let Some(earlier) = choice_told(&old).filter(|_| stays || before) {
+        self.older_than_note(task_id, choice_told(&old));
+        if let Some(earlier) = choice_told(&old) {
             if new.is_null() {
                 new = old.take();
             } else {
                 new["earlier"] = json!(earlier);
             }
-            new["with_message"] = json!(true);
         }
         let new = if new.is_null() { json!({}) } else { new };
         self.flow_keep(task_id, "choice", &new);
@@ -134,35 +140,45 @@ impl Engine {
         Ok(())
     }
 
-    /// What the person said with an outcome or a move goes with the turn of their next message, where that message took
-    /// the place of a command that waited ([`Self::message_comes_first`]): the list that was to tell it is over.
-    pub(in crate::engine) fn choice_with_message(&self, task_id: i64, extra: &mut composer::Extra) {
+    /// What the person said with an outcome or a move, and no agent was told, goes with the turn of their next message,
+    /// ahead of it. Gives those words, for [`Self::choice_went`]. Not with what Workroom asks for itself: that turn is
+    /// told nothing of what the person said for the next one.
+    pub(in crate::engine) fn choice_with_message(
+        &self,
+        task_id: i64,
+        extra: &mut composer::Extra,
+    ) -> Option<String> {
         // A message older than they are is told between them and what came before it (`begin_in`), which is told there alone.
         if let Some(ahead) = extra.ahead.as_ref().filter(|a| !a.is_empty()) {
             extra.preface = without_ahead(&extra.preface, ahead);
         }
-        let choice = self.flow_kept(task_id, "choice");
-        let Some(told) = choice_told(&choice).filter(|_| choice["with_message"] == json!(true))
-        else {
-            return;
-        };
+        if extra.ask != crate::engine::writer::Ask::Nothing {
+            return None;
+        }
+        let told = choice_told(&self.flow_kept(task_id, "choice"))?;
         // It stands there already where the turn waited in line since. What was kept from before it is told ahead of the
         // message, and it then with that.
         let older = extra.ahead.is_some();
-        if !extra.preface.contains(&told) && !self.choice_behind_said(task_id, older) {
-            extra.preface = [std::mem::take(&mut extra.preface), told]
+        if !has_paragraphs(&extra.preface, &told) && !self.choice_behind_said(task_id, older) {
+            extra.preface = [std::mem::take(&mut extra.preface), told.clone()]
                 .into_iter()
                 .filter(|s| !s.is_empty())
                 .collect::<Vec<_>>()
                 .join("\n\n");
         }
+        Some(told)
     }
 
-    /// The turn `turn` of that message began: its agent was told, and the next one is not told it again. One that waits
-    /// in line has no number yet.
-    pub(in crate::engine) fn choice_went(&self, task_id: i64, turn: i64) {
-        if turn > 0 && self.flow_kept(task_id, "choice")["with_message"] == json!(true) {
-            self.flow_keep(task_id, "choice", &json!({}));
+    /// The turn `turn` of that message began: its agent was told `told`, and the next one is not told it again. What the
+    /// person chose since stays. One that waits in line has no number yet.
+    pub(in crate::engine) fn choice_went(&self, task_id: i64, turn: i64, told: Option<String>) {
+        let Some(told) = told.filter(|_| turn > 0) else {
+            return;
+        };
+        let _one_at_a_time = self.starting.of(task_id);
+        let choice = self.flow_kept(task_id, "choice");
+        if let Some(left) = untold(choice, &told) {
+            self.flow_keep(task_id, "choice", &left);
         }
     }
 
@@ -184,7 +200,7 @@ impl Engine {
         )?;
         self.not_for_a_chat(task_id, "choose an outcome for")?;
         let claim = self.flow_claim(task_id)?;
-        let mut waited = self.message_that_waits(&self.row("tasks", task_id)?);
+        let waited = self.message_that_waits(&self.row("tasks", task_id)?);
         let moved = (|| {
             // The same lock a turn starts under: no turn of this task starts while it is being moved.
             let _one_at_a_time = self.starting.of(task_id);
@@ -252,16 +268,15 @@ impl Engine {
             self.drop_left(task_id);
             let name = |s: &Value| s["name"].as_str().unwrap_or("").to_string();
             // Kept with the item, as its note is, until an agent is started on it: that agent is told the word
-            // and the person's words, whichever step starts it. A choice with no message replaces an older one.
+            // and the person's words, whichever step starts it. What was said before it and not told yet stays.
             self.choice_made(
-                &task,
+                task_id,
                 if message.is_empty() {
                     Value::Null
                 } else {
                     json!({"word": word, "message": message, "from": from, "to": to, "ts": now()})
                 },
-                &to,
-                &mut waited,
+                waited,
             );
             self.emit(
                 task_id,
@@ -281,7 +296,7 @@ impl Engine {
         })();
         match moved {
             Ok(mut v) => {
-                self.flow_put_by_hand(claim, "outcome", waited.is_some());
+                self.flow_put_by_hand(claim, "outcome");
                 v["task"] = self.row("tasks", task_id)?;
                 Ok(v)
             }
@@ -315,5 +330,40 @@ mod tests {
         ] {
             assert_eq!(without_ahead(preface, ahead), left, "{preface:?}");
         }
+    }
+
+    #[test]
+    fn words_told_already_are_found_as_whole_paragraphs_alone() {
+        let told = "The person chose ok: yes";
+        for (preface, there) in [
+            ("The person chose ok: yesterday", false),
+            ("He wrote: The person chose ok: yes", false),
+            ("The person chose ok: yes", true),
+            ("Reopened.\n\nThe person chose ok: yes\n\nMore.", true),
+            ("", false),
+        ] {
+            assert_eq!(has_paragraphs(preface, told), there, "{preface:?}");
+        }
+    }
+
+    /// The person may choose anew between a turn's beginning and the moment its words are taken away.
+    #[test]
+    fn only_what_a_turn_was_told_goes() {
+        let first = json!({"word": "ok", "message": "yes"});
+        let told = choice_told(&first).unwrap();
+        assert_eq!(untold(first, &told), Some(json!({})));
+        let since = |earlier: &str| json!({"word": "no", "message": "blue", "earlier": earlier});
+        let left = |earlier: &str| choice_told(&untold(since(earlier), &told)?);
+        assert_eq!(left(&told).unwrap(), "The person chose no: blue");
+        assert_eq!(
+            left(&format!("{told}\n\nThe person chose ok: green")).unwrap(),
+            "The person chose ok: green\n\nThe person chose no: blue"
+        );
+        assert_eq!(left(&format!("{told}terday")), None);
+        assert_eq!(
+            untold(json!({"word": "no", "message": "blue"}), &told),
+            None
+        );
+        assert_eq!(untold(json!({}), &told), None);
     }
 }

@@ -229,6 +229,6 @@ def command_said(base, others):
         h.move(t, "rest", message="an older note")
         h.move(t, "next")
         v = h.wait(t, lambda v: idle(v) and len(v["turns"]) == 3 and rested(v))
-        check("an older note" not in v["turns"][2]["prompt"], "with no command that waited, a move without a note drops an older one", v["turns"][2]["prompt"])
+        check(v["turns"][2]["prompt"].count("an older note") == 1, "with no command that waited, a move without a note keeps an older one", v["turns"][2]["prompt"])
         let_go(holder)
     piece("nothing said before", nothing_said)

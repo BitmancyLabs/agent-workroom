@@ -105,7 +105,12 @@ impl Engine {
 
     /// Begin the wait. What the check says is followed later: the list ends here.
     /// `action`: for which of the project's two.
-    pub(super) fn act_run_check(&self, at: &At, chain: &Chain, action: &str) -> Result<(), String> {
+    pub(super) fn act_run_check(
+        &self,
+        at: &At,
+        chain: &mut Chain,
+        action: &str,
+    ) -> Result<(), String> {
         let task_id = at.task_id;
         // A project without the check has an answer to follow all the same where the step says what follows it, and one
         // without a quick check always (`quick_step.rs`).
@@ -120,6 +125,8 @@ impl Engine {
             .map_err(|r| r.text)?;
         // The newest check that has ended. One that runs now is an answer still to come.
         let last = self.last_ended_check(task_id, is_quick(&wait), "state != 'running'");
+        // The wait is a line in the item's row, and its end goes on with a list of its own: the message is with the item.
+        self.said_for_later(task_id, chain);
         self.flow_put(task_id, |f| {
             f["waiting"] = json!("");
             f["why"] = json!("");
@@ -384,13 +391,11 @@ impl Engine {
         )
         .map_err(|e| no(500, e))?;
         let why = format!("you stopped its wait for {}", called(&waits));
-        self.flow_stuck(
-            task_id,
-            &match waits["said"]["word"].as_str() {
-                Some(word) => format!("{why} (its agent reported {word})"),
-                None => why,
-            },
-        );
+        let why = match waits["said"]["word"].as_str() {
+            Some(word) => format!("{why} (its agent reported {word})"),
+            None => why,
+        };
+        self.flow_stuck(task_id, &self.said_stays(task_id, None, why));
         Ok(true)
     }
 
@@ -545,7 +550,9 @@ impl Engine {
         let at = match self.at_step(&task, waits["trigger"].as_str().unwrap_or("enter")) {
             Ok(Some(at)) => at,
             Ok(None) => return,
-            Err(why) => return self.flow_stuck(task_id, why),
+            Err(why) => {
+                return self.flow_stuck(task_id, &self.said_stays(task_id, None, why.into()))
+            }
         };
         let id = check["id"].as_i64().unwrap_or(0);
         let (quick, action, the) = (is_quick(&waits), action_of(&waits), called(&waits));
@@ -597,7 +604,7 @@ impl Engine {
             } else {
                 "the check passes now"
             };
-            return self.flow_flag(&at, &chain, &format!("the work changed after {the} had ended this step's agent: {now}, and the agent has not read it. Run the step again to go on"));
+            return self.flow_flag(&at, &mut chain, &format!("the work changed after {the} had ended this step's agent: {now}, and the agent has not read it. Run the step again to go on"));
         }
         // What the step's agent said, where the check ran beside it: followed where the check passed (`beside.rs`).
         let agent = waits["said"]["word"].as_str();
@@ -605,7 +612,7 @@ impl Engine {
             let about = waits["said"]["about"].as_str().unwrap_or("");
             still_at(about, &self.head_now(task_id), BY_AGENT).err()
         }) {
-            return self.flow_flag(&at, &chain, &why);
+            return self.flow_flag(&at, &mut chain, &why);
         }
         let leads = agent.filter(|_| lets_on(word)).unwrap_or(word);
         let whole = match agent {
@@ -663,11 +670,11 @@ impl Engine {
                         self.flow_chain(task_id, "enter", chain);
                     }
                     Ok(false) => {}
-                    Err(why) => self.flow_flag(&at, &chain, &why),
+                    Err(why) => self.flow_flag(&at, &mut chain, &why),
                 }
             }
-            Err(_) if word == CHECK_NOT_RUN => self.flow_flag(&at, &chain, &whole),
-            Err(no_way) => self.flow_flag(&at, &chain, &format!("{whole}, and {no_way}")),
+            Err(_) if word == CHECK_NOT_RUN => self.flow_flag(&at, &mut chain, &whole),
+            Err(no_way) => self.flow_flag(&at, &mut chain, &format!("{whole}, and {no_way}")),
         }
     }
 

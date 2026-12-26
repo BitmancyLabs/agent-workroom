@@ -157,9 +157,6 @@ impl Cause {
 /// A person's message, with what goes with it.
 pub(super) type Comment = (String, composer::Extra);
 
-/// A message that waits with its item, and the step it waits to come into, where it is for that one alone.
-pub(super) type Waited = (Option<String>, Comment);
-
 /// Two messages of the person's that go to an agent together: what they wrote first, then what they wrote `since`, each
 /// with what is attached to it.
 pub(super) fn said_since(first: Comment, since: Comment) -> Comment {
@@ -464,8 +461,14 @@ pub(super) fn show_own_agent(task: &mut Value) {
 enum Did {
     /// Go on with the next action of the list.
     Next,
-    /// The list ends here and the task rests: an agent was started, or the person is waited for.
+    /// The list ends here and something of its own goes on, which has the person's message by now: an agent's turn, begun or
+    /// in the line (`start_agent`, asking it again), a command (`run_command`), or a check, whose wait leaves the message
+    /// with the item (`said_for_later`). A move that waits for room in a full step keeps it too (`room_to_enter`). Every
+    /// other end leaves it with the item: [`Did::Flag`] by `flow_flag`, and [`Did::Asks`] and a list with nothing left to
+    /// do by `said_rests`.
     Rest,
+    /// The list ends here and the person is waited for.
+    Asks,
     /// The task goes to another step: by a word, or with none (`move_to`).
     Move { to: String, word: String },
     /// The workflow cannot go on by itself: the task stays and waits for the person, with why.
@@ -693,13 +696,10 @@ impl Engine {
     }
 
     /// The person put an item into a step by hand. A message that waited with it is kept for the next agent by now
-    /// ([`Engine::choice_made`]), unless `left`: it waited for room in another step.
-    pub(super) fn flow_put_by_hand(&self, claim: Claim, by: &str, left: bool) {
+    /// ([`Engine::choice_made`]).
+    pub(super) fn flow_put_by_hand(&self, claim: Claim, by: &str) {
         // A command that waited here does not run any more.
         self.command_wait_over(claim.task_id, None);
-        if left {
-            self.room_message_over(claim.task_id);
-        }
         self.flow_arrived(claim, Cause::person(by));
     }
 
@@ -911,8 +911,13 @@ impl Engine {
         });
     }
 
-    /// The workflow cannot go on by itself: the task stays where it is and waits for the person, with the reason.
-    fn flow_flag(&self, at: &At, chain: &Chain, why: &str) {
+    /// The workflow cannot go on by itself: the task stays where it is and waits for the person, with the reason. The
+    /// message the list held is taken, and stays with the item.
+    fn flow_flag(&self, at: &At, chain: &mut Chain, why: &str) {
+        if let Ok(task) = self.row("tasks", at.task_id) {
+            self.takes_room_message(&task, chain);
+        }
+        let why = &self.said_stays(at.task_id, chain.comment.take(), why.to_string());
         self.flow_put(at.task_id, |f| {
             f["waiting"] = json!("flagged");
             f["why"] = json!(why);
@@ -970,8 +975,14 @@ impl Engine {
         });
     }
 
-    /// The same where there is no step to speak of: a fault of Workroom's own.
+    /// The same where there is no step to speak of: a fault of Workroom's own. A message that waited for room stays with
+    /// the item, as that wait ends here.
     pub(super) fn flow_stuck(&self, task_id: i64, why: &str) {
+        let waited = self.row("tasks", task_id).ok();
+        let why = &match waited.and_then(|t| self.room_message(&t)) {
+            Some(said) => self.said_stays(task_id, Some(said), why.to_string()),
+            None => why.to_string(),
+        };
         self.flow_put(task_id, |f| {
             f["waiting"] = json!("flagged");
             f["why"] = json!(why);
@@ -1125,8 +1136,11 @@ impl Engine {
             }
             let at = match self.at_step(&task, &trigger) {
                 Ok(Some(at)) => at,
-                Ok(None) => return,
-                Err(why) => return self.flow_stuck(task_id, why),
+                Ok(None) => return self.said_rests(task_id, &mut chain),
+                Err(why) => {
+                    let why = self.said_stays(task_id, chain.comment.take(), why.into());
+                    return self.flow_stuck(task_id, &why);
+                }
             };
             // A task that has ended runs nothing more; the item that made it may be waiting for that.
             if at.step["final"] == json!(true) || TaskState::is_closed(&task) {
@@ -1148,12 +1162,13 @@ impl Engine {
                 match did.unwrap_or_else(|| self.flow_act(&at, action, &mut chain)) {
                     Did::Next => {}
                     Did::Rest => return,
+                    Did::Asks => return self.said_rests(task_id, &mut chain),
                     Did::Move { to, word } => {
                         next = Some((to, word));
                         break;
                     }
                     Did::Flag(why) => {
-                        self.flow_flag(&at, &chain, &why);
+                        self.flow_flag(&at, &mut chain, &why);
                         return;
                     }
                 }
@@ -1166,7 +1181,7 @@ impl Engine {
                         if let Ok(to) = follow(&at.step, &r.word) {
                             // Only while the work is still the commit the command ran on.
                             if let Some(why) = self.flow_stale(&at, &chain) {
-                                self.flow_flag(&at, &chain, &why);
+                                self.flow_flag(&at, &mut chain, &why);
                                 return;
                             }
                             next = Some((to, r.word));
@@ -1178,14 +1193,14 @@ impl Engine {
             chain.reported = None;
             chain.stale = None;
             let Some((to, word)) = next else {
-                return;
+                return self.said_rests(task_id, &mut chain);
             };
             match self.flow_enter(&at, &to, &word, &mut chain) {
                 Ok(true) => {}
                 // It waits for room there, and goes by itself.
                 Ok(false) => return,
                 Err(why) => {
-                    self.flow_flag(&at, &chain, &why);
+                    self.flow_flag(&at, &mut chain, &why);
                     return;
                 }
             }
@@ -1209,8 +1224,7 @@ impl Engine {
                 Ok(()) => Did::Rest,
                 Err(why) => {
                     self.flow_log(at, chain, name, "not started", &why, json!({"why": why}));
-                    let said = chain.comment.take();
-                    Did::Flag(self.said_stays(at.task_id, said, why))
+                    Did::Flag(why)
                 }
             },
             "use_outcome" => {
@@ -1324,6 +1338,10 @@ impl Engine {
                     Some(capped) => format!("{capped} Now {why}"),
                     None => why.clone(),
                 };
+                // A move that waited for room does not go on, and its message stays.
+                if let Ok(task) = self.row("tasks", at.task_id) {
+                    self.takes_room_message(&task, chain);
+                }
                 self.flow_put(at.task_id, |f| {
                     f["waiting"] = json!("asked");
                     f["why"] = json!(told);
@@ -1332,7 +1350,7 @@ impl Engine {
                 });
                 self.flow_log(at, chain, name, "waiting", &why, json!({"offered": words}));
                 self.flow_state(at.task_id);
-                Did::Rest
+                Did::Asks
             }
             "move_to" => match value.as_str() {
                 Some(to) => Did::Move {
@@ -1431,15 +1449,6 @@ impl Engine {
         // Decided and moved under one lock: of two that want the last place, one gets it. What the person's own message
         // sets off is by their hand, as a move of theirs is, and is not held.
         let over = std::mem::take(&mut chain.over);
-        // A message that waited with the item goes on with it, before one the person wrote since.
-        let waited = self.room_message(&task);
-        let had_waited = waited.is_some();
-        if let Some((_, said)) = waited {
-            chain.comment = Some(match chain.comment.take() {
-                Some(since) => said_since(said, since),
-                None => said,
-            });
-        }
         let limited = !over
             && !(chain.cause.by == "comment" && chain.moves == 0)
             && self.has_item_limit(&task, &to);
@@ -1496,7 +1505,9 @@ impl Engine {
         .map_err(|r| r.text)?;
         drop(one_decides);
         self.drop_left(at.task_id);
-        if had_waited {
+        // A message that waited with the item goes on with it. Only now: a move that is refused leaves it where it was.
+        if self.room_message(&task).is_some() {
+            self.takes_room_message(&task, chain);
             self.room_message_over(at.task_id);
         }
         // The task is in its new step and what that step does on entering has not happened yet: a test holds the
