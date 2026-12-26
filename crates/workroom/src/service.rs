@@ -438,6 +438,29 @@ fn password_ready(host: IpAddr, stored: Result<Option<String>, String>) -> Resul
     }
 }
 
+/// What `install` has systemctl do once the unit is written, in order. The restart is for a service that does not run;
+/// one that runs is left to `restart_kindly` instead.
+fn install_steps(unit: &str) -> [Vec<&str>; 3] {
+    [
+        vec!["daemon-reload"],
+        vec!["enable", "--quiet", "--", unit],
+        vec!["restart", "--", unit],
+    ]
+}
+
+/// The commands of `install_steps` as a dry run names them: all that `uncounted` would run, and none of it run.
+fn install_words(unit: &str) -> String {
+    let said = std::cell::RefCell::new(Vec::new());
+    for step in install_steps(unit) {
+        let _ = uncounted(&step, &|words, _| {
+            said.borrow_mut()
+                .push(format!("systemctl --user {}", words.join(" ")));
+            Ok(ExitStatus::default())
+        });
+    }
+    said.into_inner().join("; ")
+}
+
 fn install(w: &Words) -> Result<bool, String> {
     let program = std::env::current_exe()
         .and_then(std::fs::canonicalize)
@@ -449,7 +472,7 @@ fn install(w: &Words) -> Result<bool, String> {
     if w.dry_run {
         println!("Would write {}:\n", file.display());
         print!("{text}");
-        println!("\nthen: systemctl --user daemon-reload; systemctl --user enable {unit}; systemctl --user restart {unit}");
+        println!("\nthen: {}", install_words(&unit));
         return Ok(true);
     }
     manager_answers().map_err(|why| {
@@ -509,11 +532,12 @@ fn install(w: &Words) -> Result<bool, String> {
              `make install` or scripts/install.sh puts a copy of its own in ~/.local/bin; run `service install` from there."
         );
     }
-    systemctl(&["daemon-reload"])?;
-    systemctl(&["enable", "--quiet", "--", &unit])?;
+    let [reload, enable, begin] = install_steps(&unit);
+    systemctl(&reload)?;
+    systemctl(&enable)?;
     // A restart, not a start: one that already runs then takes the program and unit as they are now.
     if !ours_running {
-        systemctl(&["restart", "--", &unit])?;
+        systemctl(&begin)?;
     } else if !restart_kindly(w, &unit)? {
         return Ok(false);
     }
@@ -813,6 +837,15 @@ mod tests {
         ] {
             assert_eq!(given(words, ""), (vec![(words.join(" "), false)], true));
         }
+    }
+
+    #[test]
+    fn a_dry_run_names_every_command_of_the_install_in_order() {
+        assert_eq!(
+            install_words("wr-2.service"),
+            "systemctl --user daemon-reload; systemctl --user enable --quiet -- wr-2.service; \
+             systemctl --user reset-failed -- wr-2.service; systemctl --user restart -- wr-2.service"
+        );
     }
 
     #[test]
