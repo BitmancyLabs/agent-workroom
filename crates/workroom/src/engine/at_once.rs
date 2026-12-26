@@ -274,6 +274,13 @@ impl AtOnce {
             .is_some_and(|r| r["state"] == "merged" && !pull_stands::over(r))
     }
 
+    /// Whether its work, merged there, began to go into the project here, and what follows that is still to be done: its
+    /// row is kept until then.
+    pub(super) fn lands_from_online(&self, task_id: i64) -> bool {
+        let row = self.pull(task_id);
+        row["state"] == "merged" && row["landed"].as_i64().unwrap_or(0) > 0
+    }
+
     /// What the quick check said of the task's work, and whether of the work as it is now: only where the check of all
     /// the work waits for Finish and has not looked at that work (as `Engine::quick_standing` says it).
     pub(super) fn quick_of(&self, task: &Value) -> Option<(&Value, bool)> {

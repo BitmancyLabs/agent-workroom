@@ -316,6 +316,10 @@ fn a_stop_at_any_step_opens_no_second_pull_request_and_finishes_once() {
         *lock(&o.p.e.finish_line.cut) = at;
         let cut = catch_unwind(AssertUnwindSafe(|| o.look()));
         assert!(cut.is_err(), "{at}: it was not cut");
+        // Its command after Finish is still to start: whoever waits for the task is not told that it is over.
+        if o.p.state(t) == "merged" {
+            assert_eq!(o.p.e.standing_word(t), "finishing", "{at}");
+        }
         let o = again(o);
         // Its own command may run by now, and what is left to do comes after that.
         o.p.wait("it is over", || {

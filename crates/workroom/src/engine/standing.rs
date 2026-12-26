@@ -201,8 +201,9 @@ impl Engine {
             Some(TaskState::Done) => return Ok("done"),
             Some(TaskState::Merged) if !busy => {
                 // Its work is in, and the start of the project's command after Finish is not written yet. Asked first:
-                // what goes on now and ends meanwhile has said it.
-                if self.finish_goes_on(task_id) {
+                // what goes on now and ends meanwhile has said it. Work that was merged online is not in the line
+                // for that: its pull request's row says it.
+                if rows.lands_from_online(task_id) || self.finish_goes_on(task_id) {
                     return Ok("finishing");
                 }
                 let said = self.after_finish_said(task_id)?;
