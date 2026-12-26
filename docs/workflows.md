@@ -255,7 +255,7 @@ The file's keys, all of them. A key that is not here refuses the file.
 | `id` | needed | the file's name without `.yaml`; a lower-case letter, then lower-case letters, digits and dashes. Not `simple` |
 | `name` | needed | free text, one line |
 | `about` | | one line about it |
-| `workspace` | | the one [workspace](agents.md#a-workspaces-own) of the organization it is for, by the name of its folder: it is then offered only in that workspace's projects. Everybody's when not said. The workspace must be there. Not in `default.yaml`, which is everybody's |
+| `workspace` | | the one [workspace](agents.md#a-workspaces-own) of the organization it is for, by the name of its folder: it is then offered only in that workspace's projects. Everybody's when not said. The workspace must be there. Not in `default.yaml`, which is everybody's. On the page this is "Who can use it" in the workflow's settings |
 | `start` | needed | the id of the step a new item is in |
 | `steps` | needed | a list of steps, at most 50 |
 | `stop_new_when_waiting` | | with this many of its items or more waiting for you, the workflow starts nothing new: 1 to 100. No limit when not said. See [How much is under way](#how-much-is-under-way) |
@@ -1087,7 +1087,9 @@ hand.
 
 Every workflow file's schedules fire, so Copy on the page keeps a copied workflow's `schedules:` as comments: each
 would otherwise make its item twice, once from each file. Take the `#` off in the copy (and out of the other file)
-to fire them from the copy instead. A copy is everybody's: it leaves out the original's `workspace:` line.
+to fire them from the copy instead. A copy starts as the [workspace](agents.md#a-workspaces-own)'s of its original, and
+you may make it for another one or for the whole organization, where its steps name no agent that is the first
+workspace's alone.
 
 **A time that passed is not caught up.** Workroom looks at the clock every few seconds while it runs. A time that
 passed while it was not running is let pass, and so is one that is more than five minutes old when it next looks
@@ -1366,11 +1368,12 @@ out by the page. A step it names that the workflow does not have is passed over.
 | | |
 |---|---|
 | `GET /api/orgs/ORG/workflows` | every workflow of the organization, the built-in one first: each with `ok`, or `problem` and `problems` (line, step, text), its `warnings`, the `workspace` it is for (empty or left out: everybody's), and which one new tasks get |
-| `GET /api/projects/N/workflows` | the same list with only those project N may use: without the ones for another [workspace](agents.md#a-workspaces-own) and the ones that cannot be used. With `?to=ORG`, those it could use in that organization, where it would be in no workspace at first |
+| `GET /api/projects/N/workflows` | the same list with only those project N may use: without the ones for another [workspace](agents.md#a-workspaces-own) (`for_others` counts them) and the ones that cannot be used. With `?to=ORG`, those it could use in that organization, where it would be in no workspace at first |
 | `GET /api/orgs/ORG/workflows/ID` | one workflow: the parsed form, the raw `text`, its `sha`, the `layout`, and `edges`, a list of `{from, to, word, kind, back}` so that a graph needs no logic of its own |
 | `POST /api/orgs/ORG/workflows` | make one from `{"text": "..."}`; its id is the `id` in the text |
 | `GET /api/orgs/ORG/workflows/ID/items` | the items under way in it, in the projects that are in the organization now: `{id, project, title, step, working, moves}`, with the last moves of each, oldest first, as `{n, from, to, word}`. The 200 that came to their step last. A move made after the answer has an `n` above its `last` |
-| `POST /api/orgs/ORG/workflows/ID` | replace its text. With `"base_sha"`, refused when the file is not that version any more |
+| `POST /api/orgs/ORG/workflows/ID` | replace its text. With `"base_sha"`, refused when the file is not that version any more. A text that gives it to a workspace is refused (409) while something elsewhere [uses it](agents.md#a-workspaces-own) |
+| `POST /api/orgs/ORG/workflows/ID/workspace` | `{"workspace": "WORKSPACE"}` gives it to that workspace, an empty one to everybody: only that one line of its text changes. Refused as such a text is, and for the built-in workflow and `default.yaml`; `said` in the answer tells how many open tasks elsewhere go on with it |
 | `POST /api/orgs/ORG/workflows/ID/layout` | `{"positions": {...}}` |
 | `POST /api/orgs/ORG/workflows/ID/remove` | remove the file and its layout. Refused while a project or a workspace names it |
 | `GET /api/orgs/ORG/prompts` | the organization's prompts: each file under `prompts/` and each path a step names, with `used_by` (the workflow and step of each), its `sha`, and `problem` when a step could not read it |

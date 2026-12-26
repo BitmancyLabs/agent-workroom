@@ -15,7 +15,7 @@ import { ScopeLine, useScope } from "@/components/app/scope";
 import { setOrg, useOrg } from "@/lib/org";
 import { go as goThere, useNav } from "@/lib/route";
 import { cn } from "@/lib/utils";
-import { getsWords, intakeReplaceAsk, useNewTasksWorkflow, useWorkflowsFor, useWorkflowsLive, workflowPlace } from "@/lib/workflows";
+import { getsWords, intakeReplaceAsk, useNewTasksGet, useWorkflowsFor, useWorkflowsLive, workflowPlace } from "@/lib/workflows";
 import { toast } from "@/lib/toast";
 import { openSettings } from "@/lib/openSettings";
 import { Page } from "./Page";
@@ -25,6 +25,7 @@ import { whole } from "@/lib/figures";
 import { flowOf, isClosed } from "@/lib/words";
 import { Pill } from "@/components/app/pill";
 import { CopyText } from "@/components/app/copy";
+import { ForOthers } from "@/components/app/who-can-use";
 import { Field, FormDialog, Refusal, TextInput } from "@/components/app/form";
 
 // Schedules and webhooks: what makes an item with nobody at the page (GET /api/schedules, GET /api/hooks). A schedule
@@ -521,7 +522,7 @@ function HookDialog({ hook, projects, org, orgName, onClose, onElsewhere }: {
   const [refused, setRefused] = useState<string | null>(null);
   const project = projects.find((p) => String(p.id) === f.project);
   const flows = useWorkflowsFor(project);
-  const gets = useNewTasksWorkflow(project).data;
+  const gets = useNewTasksGet(project).data?.workflow;
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((s) => ({ ...s, [k]: v }));
 
   const many = new Set(projects.map((p) => p.org)).size > 1;
@@ -584,6 +585,7 @@ function HookDialog({ hook, projects, org, orgName, onClose, onElsewhere }: {
       <div className="grid gap-1.5">
         <span className="text-sm font-semibold">Workflow</span>
         <Picker name="hook-workflow" label="Workflow" options={flowOptions} value={f.workflow} onChange={(v) => set("workflow", v)} className="h-10 max-w-none" />
+        <ForOthers id="hook-for-others" workflows={flows.data?.for_others} />
         {flows.isError && <p className="text-xs text-destructive">The workflows did not load: {(flows.error as Error).message}</p>}
       </div>
       <Field label="Title from the body" optional error={shown.title}

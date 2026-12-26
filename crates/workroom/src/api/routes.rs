@@ -627,6 +627,10 @@ fn answer(
             reading(|| engine.with_one_row_each(engine.workflow_items(org, id)?))
         }
         ("POST", ["api", "orgs", org, "workflows", id]) => engine.change_workflow(org, id, &body),
+        // Which workspace it is for, alone: `{"workspace": "ID"}`, empty for the whole organization.
+        ("POST", ["api", "orgs", org, "workflows", id, "workspace"]) => {
+            engine.set_workflow_workspace(org, id, &body)
+        }
         ("POST", ["api", "orgs", org, "workflows", id, "layout"]) => {
             engine.set_workflow_layout(org, id, &body)
         }

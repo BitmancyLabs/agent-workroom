@@ -203,16 +203,22 @@ impl Engine {
         }
         let all = self.agents();
         let here = all.workspaces.get(project.folder());
+        let mut others = 0;
         if let Some(agents) = view["agents"].as_array_mut() {
             agents.retain(|v| {
                 let its = v["workspace"].as_str().unwrap_or("");
                 let id = v["id"].as_str().unwrap_or("");
-                its.is_empty()
+                let ours = here.is_some_and(|w| w == its);
+                let may = its.is_empty()
                     || self.agent_for_project(project, id).is_ok()
-                    || (here.is_some_and(|w| w == its)
-                        && super::agents_page::named_agent(&org, id).is_err())
+                    || (ours && super::agents_page::named_agent(&org, id).is_err());
+                // One that cannot be used, as where its workspace is wrong or gone, is not left out for being another's.
+                others += usize::from(!may && !ours && v["ok"] == json!(true));
+                may
             });
         }
+        // How many of the organization's are for other workspaces, so that a list without them can say so.
+        view["for_others"] = json!(others);
         Ok(view)
     }
 
@@ -291,7 +297,19 @@ impl Engine {
                 .iter()
                 .map(|w| {
                     let its = projects.iter().filter(|p| word(p) == Some(&w.id));
-                    w.json(&its.map(|p| p["id"].clone()).collect::<Vec<_>>())
+                    let mut v = w.json(&its.map(|p| p["id"].clone()).collect::<Vec<_>>());
+                    // Which of its two words for new tasks cannot be used any more, and why: `agent_problem`.
+                    for word in for_project::WORDS {
+                        let wrong = w
+                            .workspace
+                            .as_ref()
+                            .ok()
+                            .and_then(|it| for_project::wrong_word(&root, &l.id, it, word));
+                        if let Some(why) = wrong {
+                            v[format!("{word}_problem")] = json!(why);
+                        }
+                    }
+                    v
                 })
                 .collect::<Vec<_>>());
             v["builtin"] = json!(builtin);

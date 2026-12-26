@@ -17,7 +17,7 @@ import { AgentAvatar } from "@/components/workbench/agent-avatar";
 import { amount, PERIOD_WORDS, scopeWords } from "@/lib/figures";
 import { loginOf, loginOptions, preferredLogin, readiness, usableIn, type Account, type Readiness } from "@/lib/accounts";
 import { idFrom, lower1 } from "../lib/words";
-import { projectsIn } from "../lib/here";
+import { projectsIn, usableWorkspaces } from "../lib/here";
 import { useConfirm } from "@/components/workbench/confirm";
 import { EmptyState } from "@/components/workbench/empty-state";
 import { ErrorState, LoadingRows } from "@/components/workbench/load-state";
@@ -25,12 +25,13 @@ import { logAction } from "@/components/workbench/log";
 import { Picker, type PickOption } from "@/components/workbench/picker";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
-import { NAME_FIRST } from "@/components/app/form";
+import { NAME_FIRST, Refusal } from "@/components/app/form";
+import { canChoose, ForWorkspace, WHO, WhoCanUse, workspaceName } from "@/components/app/who-can-use";
 import { CopyText } from "@/components/app/copy";
 import { Pill } from "@/components/app/pill";
-import { act, api } from "../lib/api";
+import { act, api, send } from "../lib/api";
 import { useAppState } from "../lib/appState";
-import { useOrgPlace } from "../lib/org";
+import { useOrgPlace, type Org } from "../lib/org";
 import { OtherOrgs } from "./OtherOrgs";
 import { queryClient } from "../lib/query";
 import { againAgents, agentsPath, checkAgain, useAccounts, useAgentPrograms, useBudgets, useOrgAgents, useTools, type NamedAgent } from "../lib/queries";
@@ -49,10 +50,10 @@ type Draft = Omit<Agent, "ok" | "file" | "problem" | "id"> & { id?: string };
 // An agent's decision rights, written in its own instructions under these three headings (docs/agents.md).
 const RIGHTS = "## Decides alone\n- \n\n## Asks you about\n- \n\n## Never\n- \n";
 const RIGHTS_HEAD = /^#{2,3}\s*(Decides alone|Asks you about|Never)\s*$/im;
-const BLANK: Draft = { name: "", about: "", kind: "claude", account: "", model: "", effort: "", mode: "", tools: [], instructions: "", messages: "", suggests: "" };
+const BLANK: Draft = { name: "", about: "", kind: "claude", account: "", model: "", effort: "", mode: "", tools: [], instructions: "", messages: "", suggests: "", workspace: "" };
 const draftOf = (a: Agent): Draft => ({ id: a.id, name: a.name, about: a.about ?? "", kind: a.kind, account: a.account ?? "", model: a.model ?? "",
   effort: a.effort ?? "", mode: a.mode ?? "", tools: a.tools ?? [], instructions: a.instructions ?? "", messages: a.messages === "both" ? "" : a.messages ?? "",
-  suggests: a.suggests === "self" ? "" : a.suggests ?? "" });
+  suggests: a.suggests === "self" ? "" : a.suggests ?? "", workspace: a.workspace ?? "" });
 const same = (a: Draft, b: Draft) => JSON.stringify({ ...a, tools: [...a.tools].sort() }) === JSON.stringify({ ...b, tools: [...b.tools].sort() });
 
 // The words a choice of a named agent may take come from Workroom (GET /api/agents: modes, messages, efforts); the page
@@ -113,17 +114,20 @@ function ReadyChip({ r, className }: { r: Ready | null; className?: string }) {
 
 // ------------------------------------------------------------------ the list
 
-// A task started as an agent goes in a project of the agent's organization: the first one, as the list has them.
-function projectOf(st: any, org: string): number | undefined {
-  return projectsIn(st, org)[0]?.id;
+// A task started as an agent goes in a project of the agent's organization, and of its workspace where it is for one: the
+// first one, as the list has them.
+function projectOf(st: any, org: string, workspace = ""): number | undefined {
+  return projectsIn(st, org).find((p) => !workspace || p.workspace === workspace)?.id;
 }
-const noProject = (org: string, orgName: string) => org === "default" ? "Add a project first" : `Put a project in ${orgName} first`;
+const noProject = (org: string, orgName: string, its = "") => its ? `Put a project in ${its} first` : org === "default" ? "Add a project first" : `Put a project in ${orgName} first`;
 
-function AgentCard({ org, a, record, kinds, accounts, selected, canStart, project, onOpen, onPause, delay }: {
-  org: string; a: Agent; record: Short | undefined; kinds: any[]; accounts: any[] | undefined; selected: boolean; canStart: string | null; project: number | undefined; onOpen: () => void; onPause: (ask: PauseAsk) => void; delay: number;
+function AgentCard({ org, orgRow, a, record, kinds, accounts, selected, canStart, project, onOpen, onPause, delay }: {
+  org: string; orgRow: Org | undefined; a: Agent; record: Short | undefined; kinds: any[]; accounts: any[] | undefined; selected: boolean; canStart: string | null; project: number | undefined; onOpen: () => void; onPause: (ask: PauseAsk) => void; delay: number;
 }) {
   const of = { org, id: a.id, name: a.name || a.id };
   const paused = a.pause ? <PausedStrip of={of} p={a.pause} onAgain={() => onPause({ ...of, what: "again" })} /> : null;
+  // A row of its own, under the words: beside the name a narrow card would cut it.
+  const whose = a.workspace ? <span className="-mt-2 flex min-w-0 basis-full pl-13"><ForWorkspace org={orgRow} id={a.workspace} /></span> : null;
   if (!a.ok) {
     return (
       <div data-agent={a.id} style={{ animationDelay: `${delay}ms` }}
@@ -136,6 +140,7 @@ function AgentCard({ org, a, record, kinds, accounts, selected, canStart, projec
           </span>
         </button>
         <span className="inline-flex flex-none rounded-full bg-destructive/10 px-2 py-0.5 text-xs font-semibold text-destructive">Can’t be used</span>
+        {whose}
         {paused}
       </div>
     );
@@ -148,9 +153,7 @@ function AgentCard({ org, a, record, kinds, accounts, selected, canStart, projec
       <button type="button" aria-label={`Open ${a.name}`} className="ag-open flex min-w-0 flex-1 items-center gap-3 rounded-xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={onOpen}>
         <AgentAvatar name={a.name} className="size-10 text-xs" />
         <span className="min-w-0 flex-1">
-          <span className="flex min-w-0 items-center gap-2">
-            <span className="ag-title truncate font-semibold">{a.name}</span>
-          </span>
+          <span className="ag-title block truncate font-semibold">{a.name}</span>
           <span className="block truncate text-xs text-muted-foreground">{a.about || "No line yet on what it is for"}</span>
           <span className="block truncate font-mono text-[11px] text-muted-foreground">{runsOn}</span>
           {shortLine(record) ? <span className="ag-line block text-xs">{shortLine(record)}</span> : null}
@@ -167,6 +170,7 @@ function AgentCard({ org, a, record, kinds, accounts, selected, canStart, projec
           </Button>
         </span>
       </div>
+      {whose}
       {paused}
     </div>
   );
@@ -217,8 +221,9 @@ const sorted = (v: unknown) => JSON.stringify(Array.isArray(v) ? [...v].sort() :
 const changes = (from: Draft, to: Draft): Partial<Draft> =>
   Object.fromEntries(Object.entries(to).filter(([k, v]) => sorted(v) !== sorted(from[k as keyof Draft])));
 
-function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, justSaved, onClose, onSaved }: {
-  org: string; orgName: string; start: Agent | null; kinds: any[]; choices: Choices; messagesKnown: boolean; justSaved: boolean; onClose: () => void; onSaved: (id: string) => void;
+function AgentPanel({ org, orgName, orgRow, begun, start, kinds, choices, messagesKnown, justSaved, onClose, onSaved }: {
+  // `begun`: the workspace the person looks at alone, which a new agent starts as the one of; "" for none.
+  org: string; orgName: string; orgRow: Org | undefined; begun: string; start: Agent | null; kinds: any[]; choices: Choices; messagesKnown: boolean; justSaved: boolean; onClose: () => void; onSaved: (id: string) => void;
 }) {
   const { go } = useNav();
   const st = useAppState();
@@ -236,7 +241,8 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, justSa
   const preferred = accounts ? preferredLogin(accounts) : undefined;
   const newWork = preferred && !preferred.always_offered ? preferred : undefined;
   const asNewWork = (x: Draft): Draft => (newWork ? { ...x, kind: newWork.kind, account: newWork.default ? "" : newWork.id } : x);
-  const first: Draft = start ? draftOf(start) : newWork ? asNewWork(BLANK) : { ...BLANK, kind: defaultKind ?? BLANK.kind };
+  const blank: Draft = { ...BLANK, workspace: begun };
+  const first: Draft = start ? draftOf(start) : newWork ? asNewWork(blank) : { ...blank, kind: defaultKind ?? BLANK.kind };
   const mine = placeOf(org, start?.id ?? "");
   const [d, setD] = useState<Draft>(() => ({ ...first, ...unsaved.get(mine) }));
   // A new agent opened before the accounts have answered starts on this machine's default program. Once they answer it
@@ -250,6 +256,7 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, justSa
   }, [start, chose, defaultKind, newWork?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const [busy, setBusy] = useState(false);
   const [missing, setMissing] = useState(false);
+  const [why, setWhy] = useState<string | null>(null);
   // The login a broken agent whose login is gone is moved to: one on the same model server first, else new work's.
   const [fixTo, setFixTo] = useState("");
   const [confirmDialog, confirm] = useConfirm();
@@ -366,15 +373,18 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, justSa
     if (busy) return;
     if (!d.name.trim()) { setMissing(true); document.getElementById("ag-name")?.focus(); return; }
     if (start && !dirty) { toast("Nothing has changed."); return; }
-    setBusy(true);
+    setBusy(true); setWhy(null);
     const base = agentsPath(org);
-    const body = { name: d.name.trim(), about: d.about.trim(), kind: d.kind, account: d.account, model: d.model.trim(), effort: d.effort, mode: d.mode, tools: d.tools, instructions: d.instructions,
+    const body = { ...(d.workspace !== (start?.workspace ?? "") ? { workspace: d.workspace } : {}), name: d.name.trim(), about: d.about.trim(), kind: d.kind, account: d.account, model: d.model.trim(), effort: d.effort, mode: d.mode, tools: d.tools, instructions: d.instructions,
       ...(messagesKnown ? { messages: d.messages ?? "" } : {}), ...(choices.suggests.length ? { suggests: d.suggests ?? "" } : {}) };
-    const r = await act(() => api<{ agent: Agent }>("POST", start ? `${base}/${start.id}` : base, body), start ? `Saved ${body.name}.` : `Added ${body.name} to ${orgName}.`);
-    setBusy(false);
+    // Given to one workspace, the answer says how many open tasks elsewhere go on with it.
+    const done = start ? `Saved ${body.name}.` : `Added ${body.name} to ${orgName}.`;
+    const { r, error } = await send<{ agent: Agent; said?: string }>(start ? `${base}/${start.id}` : base, body, [], (a) => [done, a.said].filter(Boolean).join(" "));
+    setBusy(false); setWhy(error);
     if (r) { unsaved.delete(mine); await again(org); onSaved(r.agent.id); }
   };
-  const project = projectOf(st, org);
+  const itsWorkspace = start?.workspace ?? "";
+  const project = projectOf(st, org, itsWorkspace);
 
   return (
     <div id="ag-form" className="flex flex-col gap-5">
@@ -387,7 +397,7 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, justSa
             <MessageSquare />Chat
           </Button>
           <Button type="button" variant="outline" className="ag-task wb-press h-9 rounded-full" disabled={project === undefined}
-            title={project === undefined ? noProject(org, orgName) : `A new task, started as ${start.name}`}
+            title={project === undefined ? noProject(org, orgName, itsWorkspace && workspaceName(orgRow, itsWorkspace)) : `A new task, started as ${start.name}`}
             onClick={() => newTask(project, undefined, start.id)}>
             <MessageSquarePlus />New task
           </Button>
@@ -410,6 +420,9 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, justSa
         <Row label="What it is for" htmlFor="ag-about">
           <Input id="ag-about" value={d.about} maxLength={300} autoComplete="off" placeholder="One line: when to pick this agent" onChange={(e) => set("about", e.target.value)} />
         </Row>
+        {canChoose(orgRow, d.workspace ?? "") ? (
+          <Row label={WHO}><WhoCanUse name="ag-who-can" org={orgRow} value={d.workspace ?? ""} begun={start ? "" : begun} onChange={(v) => { set("workspace", v); setWhy(null); }} /></Row>
+        ) : null}
         <Row label="Its file" help={start ? "A text editor changes the same file; a change made there is not in the record." : "Made when you add it, in the organization’s agents folder."}>
           <span id="ag-file" className="pt-2 font-mono text-xs break-all text-muted-foreground">{start?.file ?? `${orgName}: agents/${fileOf(d.name, taken)}`}</span>
         </Row>
@@ -510,6 +523,7 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, justSa
         </Row>
       </Section>
 
+      <Refusal id="ag-why" text={why} />
       <div className="wb-float sticky bottom-0 z-10 -mx-1 flex flex-wrap items-center gap-2 rounded-2xl bg-card/95 p-3 backdrop-blur-md">
         {start ? <RemoveButton org={org} id={start.id} name={start.name} confirm={confirm} onGone={close} /> : null}
         <span className="flex-1 text-xs text-muted-foreground">{dirty ? (start ? "Not saved yet." : "Not added yet. It waits here while you look at other pages.") : justSaved ? "Saved." : ""}</span>
@@ -635,7 +649,9 @@ export default function AgentsPage() {
   const [making, setMaking] = useState(false);
   const open = making ? "" : rest[0] ?? null;
   // Also called when an answer comes back (an agent saved, one removed): not once the person is elsewhere.
-  const setOpen = (id: string | null) => { setMaking(id === ""); placeHere(org, id ? place("agents", [org, id]) : "agents"); };
+  // The workspace looked at alone, as the page's address says it (`?workspace=ID`): a new agent starts as that one's.
+  const looked = usableWorkspaces(orgRow).some((w) => w.id === query.workspace) ? query.workspace : "";
+  const setOpen = (id: string | null) => { setMaking(id === ""); placeHere(org, id ? place("agents", [org, id]) : place("agents", [], { workspace: looked })); };
   const [n, setN] = useState(0);
   const agents: Agent[] = q.data?.agents ?? [];
   // The messages choice shows only where Workroom's agents carry the key.
@@ -658,8 +674,6 @@ export default function AgentsPage() {
   const workName = !work ? "" : "unknown" in work ? "Agent not known"
     : "login" in work ? records?.logins.find((l) => l.login === work.login)?.name ?? work.login
       : records?.agents.find((a) => a.agent === work.agent && String(a.life) === work.life)?.name ?? work.agent;
-  const project = projectOf(st, org);
-  const canStart = project === undefined ? noProject(org, orgName) : null;
   // A new agent's draft is of the organization it was opened in: another one picked in the side column closes it.
   // One left half written in it is open again, unless the address names another agent or a record.
   useEffect(() => setMaking(!rest[0] && !work && unsaved.has(placeOf(org, ""))), [org]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -683,7 +697,7 @@ export default function AgentsPage() {
   ) : panelOpen ? (
     // Keyed by the organization too: two organizations can each have an agent of the same id, and the panel's draft
     // of one must never be saved into the other.
-    <AgentPanel key={`${org}/${open}-${n}`} org={org} orgName={orgName} start={shown} kinds={kinds} choices={choices} messagesKnown={shown ? shown.ok && "messages" in shown : messagesKnown} justSaved={!!open && savedAs === placeOf(org, open)} onClose={() => setOpen(null)} onSaved={saved} />
+    <AgentPanel key={`${org}/${open}-${n}`} org={org} orgName={orgName} orgRow={orgRow} begun={looked} start={shown} kinds={kinds} choices={choices} messagesKnown={shown ? shown.ok && "messages" in shown : messagesKnown} justSaved={!!open && savedAs === placeOf(org, open)} onClose={() => setOpen(null)} onSaved={saved} />
   ) : null;
 
   return (
@@ -703,9 +717,11 @@ export default function AgentsPage() {
               </div>
             ) : (
               <div className={cn("grid gap-3", !(panelOpen && !isMobile) && "grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))]")}>
-                {agents.map((a, i) => (
-                  <AgentCard key={a.id} org={org} onPause={setAsk} a={a} record={records?.agents.find((r) => r.current && r.agent === a.id)} kinds={kinds} accounts={accounts} selected={open === a.id} canStart={canStart} project={project} delay={Math.min(i, 8) * 30} onOpen={() => show(a.id)} />
-                ))}
+                {agents.map((a, i) => {
+                  const project = projectOf(st, org, a.workspace);
+                  const canStart = project === undefined ? noProject(org, orgName, a.workspace && workspaceName(orgRow, a.workspace)) : null;
+                  return <AgentCard key={a.id} org={org} orgRow={orgRow} onPause={setAsk} a={a} record={records?.agents.find((r) => r.current && r.agent === a.id)} kinds={kinds} accounts={accounts} selected={open === a.id} canStart={canStart} project={project} delay={Math.min(i, 8) * 30} onOpen={() => show(a.id)} />;
+                })}
               </div>
             )}
           <PausedGone org={org} gone={q.data?.paused_gone ?? []} onAgain={setAsk} />

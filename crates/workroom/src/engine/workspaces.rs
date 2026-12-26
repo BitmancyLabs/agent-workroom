@@ -9,6 +9,7 @@
 use serde_json::{json, Value};
 
 use super::agents_page::SAVING_ORG_FILES;
+use super::given::word_of;
 use super::org_files::{cannot_remove, inside, FileEntry};
 use super::orgs::{limits_of, root, usable};
 use super::*;
@@ -83,6 +84,26 @@ fn limits_within(org: &Org, body: &Value, was: &[(String, String)]) -> R<Vec<(St
     }
 }
 
+/// Refused where an agent or a workflow the workspace is newly to give its new tasks cannot be used there. A word it has
+/// already may stay, so that the rest can be changed while that one is wrong.
+fn new_words(root: &Path, org: &str, new: &Workspace, was: &Workspace) -> R<()> {
+    for (word, its, before) in [
+        ("agent", &new.agent, &was.agent),
+        ("workflow", &new.workflow, &was.workflow),
+    ] {
+        if its == before {
+            continue;
+        }
+        if let Some(why) = for_project::wrong_word(root, org, new, word) {
+            return Err(conflict(format!(
+                "new tasks in the workspace {:?} cannot get it: {why}",
+                new.name
+            )));
+        }
+    }
+    Ok(())
+}
+
 impl Engine {
     /// A new workspace of an organization: a folder with a `workspace.md`. Its id is given, or made from its name.
     pub fn add_workspace(&self, org: &str, body: &Value) -> R<Value> {
@@ -100,13 +121,13 @@ impl Engine {
             id,
             name: text("name"),
             about: text("about"),
-            // Which agent and which workflow its new tasks get is written by hand yet.
-            agent: String::new(),
-            workflow: String::new(),
+            agent: word_of(body, "agent")?.unwrap_or_default(),
+            workflow: word_of(body, "workflow")?.unwrap_or_default(),
             notes: text("notes").replace("\r\n", "\n"),
             limits,
         };
         new.check().map_err(bad_input)?;
+        new_words(&root, org, &new, &Workspace::default())?;
         let dir = workspaces::folder_of(&root, org).join(&new.id);
         if dir.join(FILE).symlink_metadata().is_ok() {
             return Err(conflict(format!(
@@ -142,7 +163,8 @@ impl Engine {
         Ok(answer(&new))
     }
 
-    /// A workspace's name, the line about it, its standing notes or its limits changed. A key left out stays as it is, and so
+    /// A workspace's name, the line about it, its standing notes, its limits or what its new tasks get (`agent`, `workflow`:
+    /// an id, or empty for none of its own) changed. A key left out stays as it is, and so
     /// does its id. A stricter limit holds from the next request on, also of a turn that runs; a rule made looser counts
     /// from the next turn.
     pub fn change_workspace(&self, org: &str, id: &str, body: &Value) -> R<Value> {
@@ -164,8 +186,8 @@ impl Engine {
             id: was.id.clone(),
             name: pick("name", &was.name),
             about: pick("about", &was.about),
-            agent: was.agent.clone(),
-            workflow: was.workflow.clone(),
+            agent: word_of(body, "agent")?.unwrap_or_else(|| was.agent.clone()),
+            workflow: word_of(body, "workflow")?.unwrap_or_else(|| was.workflow.clone()),
             notes: pick("notes", &was.notes),
             limits: limits_within(&its_org, &body["limits"], &was.limits)?,
         };
@@ -173,6 +195,7 @@ impl Engine {
         if new == was {
             return Ok(answer(&new));
         }
+        new_words(&root, org, &new, &was)?;
         let before = std::fs::read_to_string(&file).ok();
         workspaces::save(&root, org, &new).map_err(|why| no(500, why))?;
         let subject = format!("workspace/{org}/{id}");
@@ -222,7 +245,7 @@ impl Engine {
         let held = for_project::what_is_for(&root, org, id);
         if !held.is_empty() {
             return Err(conflict(format!(
-                "in the workspace {name:?} alone {} offered: {}. Change or take out the line workspace: in each one's file first",
+                "in the workspace {name:?} alone {} offered: {}. Give each to the whole organization or to another workspace first (\"Who can use it\", under Agents and Workflows)",
                 if held.len() == 1 { "is" } else { "are" },
                 held.join(", ")
             )));

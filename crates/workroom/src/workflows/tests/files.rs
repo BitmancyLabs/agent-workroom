@@ -181,7 +181,7 @@ fn a_workflow_may_be_for_a_workspace_and_names_no_other_ones_agent() {
         ("research", ""),
         ("odd", "rules.odd: ask\n"),
     ] {
-        let text = format!("---\nschema_version: 1\nname: Lab\n{more}---\n");
+        let text = format!("---\nschema_version: 1\nname: The {id} lab\n{more}---\n");
         put(&format!("workspaces/{id}/workspace.md"), &text);
     }
     let own = |org: &str, id: &str| crate::workspaces::folder_of(&root, org).join(id);
@@ -215,11 +215,14 @@ fn a_workflow_may_be_for_a_workspace_and_names_no_other_ones_agent() {
     assert_eq!(l.usable().unwrap().workspace, "marketing");
     assert_eq!(l.usable().unwrap().json()["workspace"], "marketing");
     // At the line of the step, or of the schedule, that names it.
-    for (workspace, line, whose) in [("", 6, "every workspace"), (marketing, 7, "\"marketing\"")] {
+    for (workspace, line, whose) in [
+        ("", 6, "the whole organization"),
+        (marketing, 7, "\"The marketing lab\""),
+    ] {
         let said = wrong(workspace, "rex", "ann");
         assert!(said.len() == 1 && said[0].0 == line, "{said:?}");
         assert!(
-            said[0].1.contains("for the workspace \"research\""),
+            said[0].1.contains("for the workspace \"The research lab\""),
             "{said:?}"
         );
         assert!(said[0].1.contains(whose), "{said:?}");

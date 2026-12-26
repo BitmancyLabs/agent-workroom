@@ -19,7 +19,7 @@ enum Reads {
 use Reads::{Asks, Each, Folded};
 
 #[rustfmt::skip]
-const READS: [(&str, Reads); 40] = [
+const READS: [(&str, Reads); 41] = [
     ("budgets/mod.rs", Each("whose turns a budget counts: every attempt costs")),
     ("engine/account_users.rs", Each("what runs as an account: each attempt does by itself")),
     ("engine/actions/between.rs", Each("the workflow's own steps after a restart")),
@@ -36,6 +36,7 @@ const READS: [(&str, Reads); 40] = [
     ("engine/disk_room.rs", Each("whose copies take the disk, each its own")),
     ("engine/find_said.rs", Asks("name_in(")),
     ("engine/finish_online.rs", Each("finished work that is to go online")),
+    ("engine/given.rs", Each("what goes on as an agent that is given away: each attempt does by itself")),
     ("engine/goals.rs", Asks("counts_as_work(")),
     ("engine/guidance.rs", Each("what agents are told of")),
     ("engine/intake.rs", Each("whether an item from outside is there already")),

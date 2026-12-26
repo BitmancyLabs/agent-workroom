@@ -25,13 +25,16 @@ fn agent_it_may_name(root: &Path, org: &str, w: &Workflow, id: &str) -> Result<(
     if a.workspace.is_empty() || a.workspace == w.workspace {
         return Ok(());
     }
+    let called = |id: &str| {
+        workspaces::holding(Some(root), org, id).map_or_else(|_| id.to_string(), |w| w.name)
+    };
     let whose = match w.workspace.as_str() {
-        "" => "every workspace".to_string(),
-        its => format!("the workspace {its:?}"),
+        "" => "the whole organization".to_string(),
+        its => format!("the workspace {:?}", called(its)),
     };
     Err(format!(
         "it is for the workspace {:?}, and this workflow is for {whose}",
-        a.workspace
+        called(&a.workspace)
     ))
 }
 

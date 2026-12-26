@@ -82,6 +82,8 @@ export type NamedAgent = {
   messages?: string;
   /** Whose notes and skills it may suggest a change of (docs/agents.md, "Notes"); "" is its own. */
   suggests?: string;
+  /** The workspace of its organization it is for (docs/agents.md, "A workspace's own"); "" is everybody's. */
+  workspace?: string;
   /** Whether the person has it paused (docs/agents.md, "Pause an agent"). */
   pause?: AgentPause | null;
 };

@@ -13,15 +13,18 @@ export type Said = { line: number; step: string; text: string };
 export type Listed = {
   id: string; builtin: boolean; file: string | null; sha: string; ok: boolean; default: boolean;
   name?: string; about?: string; start?: string; steps?: number; warnings?: Said[]; problem?: string; problems?: Said[];
+  // The workspace it is for, by its id; "" is everybody's.
+  workspace?: string;
 };
-type WorkflowList = { org: string; folder: string; default: string; categories: string[]; workflows: Listed[]; elsewhere?: number };
+// `for_others`: of a project's list, how many are left out because they are for other workspaces.
+type WorkflowList = { org: string; folder: string; default: string; categories: string[]; workflows: Listed[]; elsewhere?: number; for_others?: number };
 export type WorkflowView = Listed & {
   org: string; text: string; projects: number[];
-  workflow: { id: string; name: string; about: string; start: string; steps: Step[]; schedules?: unknown[] } | null;
+  workflow: { id: string; name: string; about: string; workspace?: string; start: string; steps: Step[]; schedules?: unknown[] } | null;
   edges: (Edge & { back: boolean })[];
   layout: { schema: 1; positions: Record<string, { x: number; y: number }>; problem: string | null };
 };
-export type Checked = { ok: boolean; problem?: string; problems?: Said[]; warnings?: Said[]; workflow?: { name: string; about: string; start: string; steps: Step[] } };
+export type Checked = { ok: boolean; problem?: string; problems?: Said[]; warnings?: Said[]; workflow?: { name: string; about: string; workspace?: string; start: string; steps: Step[] } };
 
 export const useWorkflows = (org: string) =>
   useQuery<WorkflowList>({ queryKey: ["workflows", org], queryFn: () => api("GET", `/api/orgs/${encodeURIComponent(org)}/workflows`) });
@@ -62,12 +65,13 @@ export const useWorkflowExamples = () =>
 export type ProjectWorkflow = { id: number; name: string; workflow: string | null; now: string; gets: Gets };
 // The workflow new tasks get as the program works it out (`new_tasks` of a project's settings), who says so, and why a new
 // task would be refused with it.
-type Gets = { id: string; name: string; from: string; problem: string | null };
+export type Gets = { id: string; name: string; from: string; problem: string | null };
 const FROM: Record<string, string> = { project: "the project's own", workspace: "from its workspace", organization: "the organization's default", "built in": "built in" };
 export const getsWords = (g: Gets) => (g.problem ? `new tasks are refused: ${g.problem}` : `now: ${g.name || g.id} (${FROM[g.from] ?? g.from})`);
-export const useNewTasksWorkflow = (p: { id: number; org?: string } | undefined) =>
-  useQuery<Gets>({ queryKey: ["project-workflows", "gets", p?.id ?? 0, p?.org ?? ""], enabled: !!p, staleTime: 0,
-    queryFn: () => api("GET", at(p!.org || "default", `/api/projects/${p!.id}/settings`)).then((s) => s.new_tasks.workflow) });
+/** What a new task of a project gets where it says nothing: its named agent (an empty id is none) and its workflow. */
+export const useNewTasksGet = (p: { id: number; org?: string } | undefined) =>
+  useQuery<{ agent: Gets; workflow: Gets }>({ queryKey: ["project-workflows", "gets", p?.id ?? 0, p?.org ?? ""], enabled: !!p, staleTime: 0,
+    queryFn: () => api("GET", at(p!.org || "default", `/api/projects/${p!.id}/settings`)).then((s) => s.new_tasks) });
 export const useProjectWorkflows = (org: string, projects: { id: number; name: string }[]) =>
   useQuery<ProjectWorkflow[]>({
     queryKey: ["project-workflows", org, projects.map((p) => p.id).join(",")],

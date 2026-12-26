@@ -15,7 +15,7 @@ import { RUN_AGAIN, type OpOf } from "./workflowModel";
 export const setTopKey = (lines: string[], o: OpOf<"top">) => setTop(lines, o.key, o.value);
 
 // The keys a file may leave out: emptied, they go.
-const MAY_GO = ["about", "start", "stop_new_when_waiting"];
+const MAY_GO = ["about", "workspace", "start", "stop_new_when_waiting"];
 
 function setTop(lines: string[], key: string, value: string | number) {
   const line = topLine(lines, key);

@@ -14,7 +14,8 @@ import { cn } from "@/lib/utils";
 import { api, send } from "../lib/api";
 import { Field, FormDialog, NAME_FIRST, Refusal, TextInput } from "@/components/app/form";
 import { useAppState } from "../lib/appState";
-import { projectsIn } from "../lib/here";
+import { projectsIn, usableWorkspaces } from "../lib/here";
+import { canChoose, ForWorkspace, WHO, WhoCanUse, workspaceName } from "@/components/app/who-can-use";
 import { useOrgPlace, type Org } from "../lib/org";
 import { OtherOrgs } from "./OtherOrgs";
 import { queryClient } from "../lib/query";
@@ -42,7 +43,7 @@ import { StepPanel, WorkflowPanel } from "./workflows/StepPanel";
 const graph = later("ui-graph.js", () => import("./workflows/Graph"));
 
 const enc = encodeURIComponent;
-const modelOf = ({ name, about, start, stop_new_when_waiting, steps }: Model): Model => ({ name, about, start, stop_new_when_waiting, steps });
+const modelOf = ({ name, about, workspace, start, stop_new_when_waiting, steps }: Model): Model => ({ name, about, workspace, start, stop_new_when_waiting, steps });
 type Project = { id: number; name: string };
 
 function useOrgProjects(org: string): Project[] {
@@ -53,8 +54,10 @@ function useOrgProjects(org: string): Project[] {
 // Which workflow is open, at which step and in which tab, is said by the address (#workflows/ORG/ID?step=S&view=text),
 // so a link opens it there and a reload keeps it. Each pick here is written over the address before it.
 export default function WorkflowsPage() {
-  const { org, orgs, rest, placeHere } = useOrgPlace("workflows");
+  const { org, orgs, rest, query, placeHere } = useOrgPlace("workflows");
   const o = orgs.find((x) => x.id === org);
+  // The workspace looked at alone, as the page's address says it (`?workspace=ID`): a new workflow starts as that one's.
+  const looked = usableWorkspaces(o).some((w) => w.id === query.workspace) ? query.workspace : "";
   const open = rest[0] ?? null;
   const [making, setMaking] = useState<{ from: string } | null>(null);
   useWorkflowsLive(["workflows", "workflow", "workflow-items", "project-workflows", "prompts", "prompt"]);
@@ -63,9 +66,9 @@ export default function WorkflowsPage() {
   return (
     <>
       {open
-        ? <Editor key={`${org}/${open}`} org={org} id={open} onBack={() => openOne(null)} onCopy={(from) => setMaking({ from })} />
+        ? <Editor key={`${org}/${open}`} org={org} orgRow={o} id={open} onBack={() => openOne(null)} onCopy={(from) => setMaking({ from })} />
         : <List org={org} orgName={o?.name ?? org} orgs={orgs} onOpen={openOne} onNew={(from) => setMaking({ from })} />}
-      <NewWorkflow org={org} from={making?.from ?? null} open={making !== null} onClose={() => setMaking(null)} onMade={(id) => { setMaking(null); openOne(id); }} />
+      <NewWorkflow org={org} orgRow={o} looked={looked} from={making?.from ?? null} open={making !== null} onClose={() => setMaking(null)} onMade={(id) => { setMaking(null); openOne(id); }} />
     </>
   );
 }
@@ -114,6 +117,7 @@ function List({ org, orgName, orgs, onOpen, onNew }: { org: string; orgName: str
                     </span>
                     <span className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                       {w.ok ? <span className="wb-num">{w.steps} step{w.steps === 1 ? "" : "s"}</span> : <span className="text-destructive">{w.problem}</span>}
+                      <ForWorkspace org={orgs.find((o) => o.id === org)} id={w.workspace} />
                       {w.builtin && <span className="rounded-full bg-muted px-2 py-0.5 font-medium">Built in</span>}
                       {w.default && <span className="rounded-full bg-primary/10 px-2 py-0.5 font-medium text-primary">New tasks get this</span>}
                       {usedBy(w.id).length > 0 && (
@@ -178,7 +182,7 @@ function UseFor({ org, workflow, projects, onClose }: { org: string; workflow: L
 }
 
 
-function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: string | null; open: boolean; onClose: () => void; onMade: (id: string) => void }) {
+function NewWorkflow({ org, orgRow, looked, from, open, onClose, onMade }: { org: string; orgRow: Org | undefined; looked: string; from: string | null; open: boolean; onClose: () => void; onMade: (id: string) => void }) {
   const q = useWorkflows(org);
   const [name, setName] = useState("");
   const [source, setSource] = useState("");
@@ -187,11 +191,15 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
   // The command that tests the work, for an example that takes one: what this organization's projects already check
   // with, until the person writes another (null: not touched).
   const [check, setCheck] = useState<string | null>(null);
+  // Whose it will be, once the person says so (null: not touched).
+  const [whose, setWhose] = useState<string | null>(null);
+  // A copy refused because its steps name agents of the workspace it is copied from: that workspace, which it can be for.
+  const [instead, setInstead] = useState("");
   const st = useAppState();
   const examples = useWorkflowExamples().data?.examples ?? [];
   const agentsQ = useOrgAgents(org);
   // Read the agents afresh each time: what the example would add depends on them, and one may be made elsewhere.
-  useEffect(() => { if (open) { setName(""); setSource(from ?? ""); setWhy(""); setRunsAs(""); setCheck(null); void agentsQ.refetch(); } }, [open, from]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (open) { setName(""); setSource(from ?? ""); setWhy(""); setRunsAs(""); setCheck(null); setWhose(null); setInstead(""); void agentsQ.refetch(); } }, [open, from]); // eslint-disable-line react-hooks/exhaustive-deps
   const ids = (q.data?.workflows ?? []).map((w) => w.id);
   // Templates: the built-in board and the examples, each a starting point that writes ordinary files. Then the
   // organization's own workflows, to copy.
@@ -206,6 +214,9 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
   const example = source.startsWith("example:") ? examples.find((x) => `example:${x.id}` === source) : undefined;
   // A copy keeps the schedules of the one it is copied from as comments (copyText): the dialog says so.
   const copying = !!source && !example;
+  // The workspace a new one is for: as the person says, else the one the copied workflow is for, else the one looked at.
+  const sourceFor = copying ? listed.find((w) => w.id === source)?.workspace ?? "" : "";
+  const workspace = whose ?? (sourceFor || looked);
   const sourceQ = useQuery<WorkflowView>({ queryKey: ["workflow", org, source], enabled: open && copying,
     queryFn: () => api("GET", `/api/orgs/${enc(org)}/workflows/${enc(source)}`) });
   const schedules = copying ? sourceQ.data?.workflow?.schedules?.length ?? 0 : 0;
@@ -228,16 +239,28 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
   // An example names the workflow it makes, unless a name of the person's own is written already: one click makes it.
   const exampleNames = new Set(examples.map((x) => x.name));
   const pick = (to: string) => {
-    setSource(to);
+    setSource(to); setInstead(""); setWhy("");
     const x = examples.find((e) => `example:${e.id}` === to);
     if (!name.trim() || exampleNames.has(name.trim())) { setName(x ? x.name : exampleNames.has(name.trim()) ? "" : name); setWhy(""); }
   };
-  const make = async () => { setBusy(true); try { await makeIt(); } finally { setBusy(false); } };
-  const makeIt = async () => {
+  const make = async (to = workspace) => { setBusy(true); setInstead(""); try { await makeIt(to); } finally { setBusy(false); } };
+  // A copy for others than its original: its steps may name agents that are the original's workspace's alone. Workroom reads
+  // both texts, and says which steps.
+  const cannotBeFor = async (to: string, copyFor: (workspace: string) => string) => {
+    const read = (text: string) => api<Checked>("POST", `/api/orgs/${enc(org)}/workflows`, { text, check: true });
+    const c = await read(copyFor(to));
+    if (c.ok || !(await read(copyFor(sourceFor))).ok) return false;
+    const steps = [...new Set((c.problems ?? []).map((p) => p.step).filter(Boolean))].map((id) => `“${sourceQ.data?.workflow?.steps.find((s) => s.id === id)?.name ?? id}”`);
+    const its = workspaceName(orgRow, sourceFor), others = to ? workspaceName(orgRow, to) : "the whole organization";
+    setWhy(`Not made: ${steps.length === 1 ? "the step" : "the steps"} ${steps.join(", ")} ${steps.length === 1 ? "names an agent" : "name agents"} that only ${its} can use, so the copy cannot be for ${others}. Make it for ${its}, or pick other agents in the original first.`);
+    setInstead(sourceFor);
+    return true;
+  };
+  const makeIt = async (to: string) => {
     const n = name.trim().replace(/\s+/g, " ");
     if (!n) { setWhy(NAME_FIRST); return; }
     const id = workflowId(n, ids);
-    let text = blankText(id, n);
+    let text = edit(blankText(id, n), { op: "top", key: "workspace", value: to });
     try {
       if (example) {
         // The agents it adds run as the login chosen here: until the accounts are read there is none to choose, and
@@ -259,7 +282,12 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
         onMade(id);
         return;
       }
-      if (source) text = copyText((await api("GET", `/api/orgs/${enc(org)}/workflows/${enc(source)}`)).text, id, n);
+      if (source) {
+        const original = (await api("GET", `/api/orgs/${enc(org)}/workflows/${enc(source)}`)).text;
+        const copyFor = (ws: string) => copyText(original, id, n, ws);
+        if (sourceFor && to !== sourceFor && await cannotBeFor(to, copyFor)) return;
+        text = copyFor(to);
+      }
       await api("POST", `/api/orgs/${enc(org)}/workflows`, { text });
     } catch (e) { setWhy((e as Error).message); return; }
     toast(`Made ${n}.`);
@@ -318,7 +346,18 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
           {chosen && !signedIn(chosen) && <p className="text-xs text-muted-foreground">{chosen.label} is not signed in yet. Sign it in on the Accounts page before its first task.</p>}
         </div>
       )}
-      <Refusal text={why} />
+      {canChoose(orgRow, workspace) && (
+        <div className="grid gap-1.5">
+          <span className="text-sm font-semibold">{WHO}</span>
+          {example ? <p id="wf-new-who-example" className="text-xs text-muted-foreground">The whole organization, as its agents are. You can give it to one workspace afterwards.</p>
+            : <WhoCanUse name="wf-new-who" org={orgRow} value={workspace} begun={sourceFor ? "" : looked} onChange={(v) => { setWhose(v); setWhy(""); setInstead(""); }} />}
+        </div>
+      )}
+      <Refusal id="wf-new-why" text={why} />
+      {instead && (
+        <Button id="wf-new-instead" type="button" variant="outline" className="wb-press h-10 justify-self-start rounded-full" disabled={busy}
+          onClick={() => { setWhose(instead); setWhy(""); void make(instead); }}>Make it for {workspaceName(orgRow, instead)}</Button>
+      )}
     </FormDialog>
   );
 }
@@ -326,7 +365,7 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
 // ---------------------------------------------------------------------------------------------------------------
 // One workflow: the graph, the step being changed, and the text.
 
-function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: () => void; onCopy: (from: string) => void }) {
+function Editor({ org, orgRow, id, onBack, onCopy }: { org: string; orgRow: Org | undefined; id: string; onBack: () => void; onCopy: (from: string) => void }) {
   const q = useWorkflow(org, id);
   const agentsQ = useOrgAgents(org);
   const mobile = useNarrowPlace();
@@ -352,8 +391,10 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
   // A step picked, however it was, takes the place of the workflow's own panel, which does not come back after it.
   useEffect(() => { if (sel) setDetails(false); }, [sel]);
   const [saving, setSaving] = useState(false);
+  // Why it was not saved, until something is changed again.
+  const [why, setWhy] = useState<string | null>(null);
   const v = q.data;
-  const setDraft = (t: string | null) => { setDraftText(t); setFrom(t === null ? null : (f) => f ?? v?.sha ?? null); };
+  const setDraft = (t: string | null) => { setDraftText(t); setWhy(null); setFrom(t === null ? null : (f) => f ?? v?.sha ?? null); };
   const text = draft ?? v?.text ?? "";
   const dirty = draft !== null && draft !== v?.text;
   // The steps as last read: the program's reading of the file, each change made here applied at once, and the
@@ -426,7 +467,8 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
       body: <span id="wf-idle-save">{`${idle.map((s) => s.name || s.id).join(", ")}: nothing starts ${idle.length === 1 ? "its" : "their"} agent when an item comes in, so the item waits there until you write to it. To start it, pick the step and turn on “Start … when an item comes in”.`}</span>,
     }))) return;
     setSaving(true);
-    const { r } = await send(`/api/orgs/${enc(org)}/workflows/${enc(id)}`, { text, base_sha: from ?? v.sha }, WORKFLOW_KEYS);
+    const { r, error } = await send(`/api/orgs/${enc(org)}/workflows/${enc(id)}`, { text, base_sha: from ?? v.sha }, WORKFLOW_KEYS);
+    setWhy(error);
     if (r) {
       await saveLayout(positions).catch(() => {});
       await queryClient.refetchQueries({ queryKey: ["workflow", org, id] });
@@ -456,7 +498,9 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
   }
 
   const start = model?.start ?? "";
-  const agents: PickOption[] = (agentsQ.data?.agents ?? []).map((a) => ({ value: a.id, label: a.name || a.id, description: a.about || a.id }));
+  // One that is for a workspace says so: a workflow of others that names it is refused, and the step says why.
+  const agents: PickOption[] = (agentsQ.data?.agents ?? []).map((a) => ({ value: a.id, label: a.name || a.id,
+    description: a.workspace ? `Only in ${workspaceName(orgRow, a.workspace)}${a.about ? `. ${a.about}` : ""}` : a.about || a.id }));
   const agentNames = Object.fromEntries(agents.map((a) => [a.value, a.label]));
   const step = steps.find((s) => s.id === sel) ?? null;
   const addOne = () => {
@@ -539,7 +583,8 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
       onClose={closePanel}
     />
   ) : (
-    <WorkflowPanel name={model?.name ?? v.name ?? id} about={model?.about ?? ""} start={start} stopNew={model?.stop_new_when_waiting} steps={steps}
+    // The built-in one and default.yaml are what every project may get, so neither is one workspace's.
+    <WorkflowPanel who={model && !readOnly && id !== DEFAULT_ID ? { org: orgRow, value: model.workspace ?? "" } : null} name={model?.name ?? v.name ?? id} about={model?.about ?? ""} start={start} stopNew={model?.stop_new_when_waiting} steps={steps}
       readOnly={readOnly || !model} problems={problems} warnings={warnings} onTop={(k, val) => change({ op: "top", key: k as "name", value: val })} />
   );
 
@@ -592,6 +637,7 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
           {!readOnly && model && <Button id="wf-add-step" variant="outline" className="wb-press h-10 rounded-full" onClick={addOne}><Plus />Add step</Button>}
         </span>
       </div>
+      <Refusal id="wf-why" text={why} />
       {tab === "graph" ? (
         // The graph takes all the room the page has. The panel is there only while a step is picked or Details is open:
         // beside the graph where there is room for both, over its right side in a narrower page.
