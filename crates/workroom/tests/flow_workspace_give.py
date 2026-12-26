@@ -16,7 +16,7 @@ def workspace_give(base, others):
     cfg.parent.mkdir(parents=True)
     repos = {name: new_repo(base / f"give-{name}") for name in ("shop", "lab", "loose")}
     cfg.write_text("")
-    h = Workroom(base / "h-workspace-give", {"WORKROOM_CONFIG": str(cfg), "WORKROOM_TEST_LEAD_SETTLE_MS": "200"}).start(); others.append(h)
+    h = Workroom(base / "h-workspace-give", {"WORKROOM_CONFIG": str(cfg), "WORKROOM_TEST_LEAD_SETTLE_MS": "200", "WORKROOM_BACKUP_KEEP": "0"}).start(); others.append(h)
     api = "/api/orgs/press"
     h.ok("POST", "/api/orgs", {"name": "Press"}); h.ok("POST", "/api/orgs", {"name": "Bakery"})
     for name in ("Marketing", "Research"):
