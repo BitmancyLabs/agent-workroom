@@ -511,13 +511,7 @@ fn task_state(c: &Connection, task_id: i64, state: TaskState, note: &str) -> Res
             "DELETE FROM turn_behind WHERE task_id = ?1",
             params![task_id],
         )?;
-        // What a command's wait kept from an agent (`actions/command_wait.rs`) was about the round that ends here.
-        db::exec(
-            c,
-            "DELETE FROM workflow_kept WHERE task_id = ?1 AND (kind = 'said_before' \
-             OR (kind = 'choice' AND json_extract(data, '$.with_message')))",
-            params![task_id],
-        )?;
+        words_kept::drop_said(c, task_id)?;
         // The files attached to its messages were kept for its turns (`composer/item_files.rs`).
         db::exec(
             c,

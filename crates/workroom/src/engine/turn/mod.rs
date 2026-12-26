@@ -923,7 +923,7 @@ mod tests {
             let c = one_task_waiting();
             c.execute_batch(
                 r#"INSERT INTO workflow_kept (task_id, kind, data, ts) VALUES (1, 'said_before', '{"text": "a"}', 1),
-                 (1, 'choice', '{"message": "b", "with_message": true}', 1), (1, 'note', '{"text": "c"}', 1);"#,
+                 (1, 'choice', '{"message": "b"}', 1), (1, 'note', '{"text": "c"}', 1);"#,
             )
             .unwrap();
             super::super::task_state(&c, 1, state, "").unwrap();

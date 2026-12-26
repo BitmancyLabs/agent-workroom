@@ -14,6 +14,7 @@ impl Engine {
     /// as it always was: the task has ended for whoever waits for it, and its work waits for the person's Finish.
     /// `principal` is who or what set the workflow's run off, for the record.
     pub(in crate::engine) fn came_to_its_end(&self, task_id: i64, principal: &str) {
+        let _ = self.db(|c| words_kept::drop_said(c, task_id));
         let ends = self.row("tasks", task_id).is_ok_and(|task| {
             let ended = self.ended_in_flow(&task, &mut HashMap::new());
             task["state"] != TaskState::New

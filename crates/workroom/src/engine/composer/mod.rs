@@ -442,12 +442,14 @@ impl Engine {
         task_id: i64,
         sid: i64,
         text: &str,
-        mut extra: Extra,
+        extra: Extra,
         referred: &[(i64, String)],
     ) -> R<Value> {
-        self.choice_with_message(task_id, &mut extra);
-        match self.begin_turn_with(sid, text, "person", extra.clone()) {
-            Ok(turn) => self.choice_went(task_id, turn),
+        // One that waits after all is kept without the words of a choice, which that other turn may tell.
+        let mut with = extra.clone();
+        let told = self.choice_with_message(task_id, &mut with);
+        match self.begin_turn_with(sid, text, "person", with) {
+            Ok(turn) => self.choice_went(task_id, turn, told),
             Err(e) if e.status == 409 && self.running_session(task_id)?.is_some() => {
                 return self.message_waits(task_id, text, &extra, false, referred);
             }

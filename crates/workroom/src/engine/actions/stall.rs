@@ -208,7 +208,7 @@ impl Engine {
             }
             // The step it is to go to is full: it goes there by itself.
             Ok(false) => self.flow_done(claim),
-            Err(why) => self.flow_flag(&at, &chain, &why),
+            Err(why) => self.flow_flag(&at, &mut chain, &why),
         }
     }
 }

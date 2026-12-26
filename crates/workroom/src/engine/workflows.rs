@@ -1098,8 +1098,8 @@ impl Engine {
     /// which a message to the item does not set off.
     pub fn move_task(&self, task_id: i64, body: &Value) -> R<Value> {
         let claim = self.flow_claim(task_id)?;
-        let mut waited = self.message_that_waits(&self.row("tasks", task_id)?);
-        let moved = self.move_task_claimed(task_id, body, &mut waited);
+        let waited = self.message_that_waits(&self.row("tasks", task_id)?);
+        let moved = self.move_task_claimed(task_id, body, waited);
         match &moved {
             // The task has come into a step: what that step says happens then, happens.
             Ok(v) if v["same"] != json!(true) => {
@@ -1108,7 +1108,7 @@ impl Engine {
                 } else {
                     "move"
                 };
-                self.flow_put_by_hand(claim, how, waited.is_some())
+                self.flow_put_by_hand(claim, how)
             }
             _ => drop(claim),
         }
@@ -1119,7 +1119,7 @@ impl Engine {
         &self,
         task_id: i64,
         body: &Value,
-        waited: &mut Option<actions::Waited>,
+        waited: Option<actions::Comment>,
     ) -> R<Value> {
         let to = body["step"]
             .as_str()
@@ -1258,22 +1258,19 @@ impl Engine {
                 .to_string()
         };
         // Kept with the item until an agent is started on it, as a chosen outcome's message is: that agent is told
-        // where the person put the item and why, whichever step starts it. A move with no note replaces an older
-        // one, as a chosen outcome with no message does: it would be about a place the item has left. Not one that was
-        // for a turn that waited: that is kept with what the person said before (`actions/command_wait.rs`).
+        // where the person put the item and why, whichever step starts it. An older one that no agent was told stays.
         let how = if again {
             format!("ran the step {:?} again", name(&to))
         } else {
             format!("moved the item from {:?} to {:?}", name(&from), name(&to))
         };
         self.choice_made(
-            &task,
+            task_id,
             if message.is_empty() {
                 Value::Null
             } else {
                 json!({"moved": how, "message": message, "from": from, "to": to, "ts": now()})
             },
-            &to,
             waited,
         );
         let said = if again {
@@ -1412,6 +1409,9 @@ impl Engine {
         if !Self::on_own_workflow(&task) {
             return Ok(None);
         }
+        // Words kept from the round that ended ("The person chose approve: ...") are not about the new work. They went when
+        // the item was closed, but for one that an older Workroom closed.
+        self.db(|c| words_kept::drop_said(c, task_id))?;
         let text = |k: &str| task[k].as_str().unwrap_or("").to_string();
         let (workflow, sha, from) = (text("workflow"), text("workflow_sha"), text("step"));
         let parsed = self.version(&sha)?;
@@ -1429,10 +1429,6 @@ impl Engine {
             })?;
             return Ok(None);
         };
-        // A choice kept on the way into the final step ("The person chose approve: ...") was about the round that
-        // ended there: the next agent is not told it as if it were about the new work. Nor what was kept from before it.
-        self.flow_keep(task_id, "choice", &json!({}));
-        let _ = self.db(|c| actions::take_said_before(c, task_id));
         let name = |s: &Value| {
             s["name"]
                 .as_str()

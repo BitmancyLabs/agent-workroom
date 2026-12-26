@@ -392,16 +392,11 @@ not moved, merged or discarded by hand (the answer is 409); stopping the item st
   item says that only that decided. A value the command sets itself, such as
   `["env", "PIP_FIND_LINKS=/other", ...]`, is the one it runs with.
   While the command waits for room on this machine nothing holds the item: a stop, a move, an outcome or a message of
-  yours takes the command's place, and it does not run. A message says so in the conversation, and what you had said before
-  that no agent was told yet (with an outcome, or in an earlier message, with its files) goes to the agent with it. After a
-  stop it is kept with the item, and goes once to the agent that starts next, however it starts; closing the item drops it.
-  Messages, the words of an outcome and the note of a move or of running a step again reach that agent once, in the order
-  you said them, the newest last. A move or another outcome takes the words of the one before it along, and
-  `workflow.choice` has them as `earlier`, beside the newest in `message`. A message that waited for the command and what
-  you said before it go along with a move or an outcome, files too, with a note or without one: also where the move leads
-  to a step that starts no agent. So does a message that waits for room in a step, when you move the item into that step
-  or run the step it stands in again; a move to a third step drops it. After a
-  new commit on the item's branch the command does not start either: the item then waits for you, and a notification says so.
+  yours takes the command's place, and it does not run. A message says so in the conversation. What you had said before
+  is not lost with the command: it stays until an agent was told it
+  ([Moving a task by hand](#moving-a-task-by-hand) has the rule). `workflow.choice` has the words of your newest
+  outcome or move in `message`, and those before it that no agent was told as `earlier`. After a new commit on the
+  item's branch the command does not start either: the item then waits for you, and a notification says so.
 - `run_again_after_restart: true` in a `run_command` says that the command is safe to run again from the start when
   Workroom restarts in the middle of it (in the step's panel: "Safe to run again if Workroom restarts in the middle").
   **Do not set it for a command that sends, publishes or pays**, or changes anything outside its sandbox that must happen
@@ -1290,22 +1285,39 @@ one that stood in a step that is not final, which goes on from there: its `task.
 A move can carry a note for the agent: `{"step": "ID", "message": "Keep it under a page."}` (text, at most 4000
 characters). It is in the record with the move, said in the item's conversation, and kept with the item until an
 agent is started on it by its workflow: that agent is told `The person moved the item from "A" to "B": ...` (or
-`ran the step "B" again: ...`), once, as the person's words, as a chosen outcome's message is. A later move or
-outcome with no note replaces it, unless a turn waited with it.
+`ran the step "B" again: ...`), once, as the person's words, as a chosen outcome's message is.
+
+**What you say to an item stays with it until an agent was told it, or the item ends.** That holds for a message with its
+files, for an outcome's words and for the note of a move or of running a step again, whatever comes in between: a later
+move or outcome, with words or without, adds to what is kept and replaces nothing. All of it goes once, in the order you
+said it, to the agent that starts next; where that is by a message of yours, its turn is told the rest with it. So:
+
+- Where a step's list ends without having started an agent (its command failed or cannot run, a check leads nowhere, it
+  waits for you, it does nothing on entering), your words are kept. The line that says why the workflow stopped ends with
+  "What you wrote before goes to the agent that starts next." Where nothing stopped, a message has that sentence as a line
+  of its own, once. An outcome's words stand with the choice, and nothing more is said of them.
+- Where the item waits for something of its own, your message waits with it: for a command, for a check, for room in a
+  step. When you move the item meanwhile, to whichever step, it goes along.
+- A restart of Workroom changes none of this, also where it cuts a command that is not run again: the line that says so
+  ends with the same sentence. One moment is not covered: when Workroom ends hard just between two actions of a list, or
+  just before the turn of the step's agent begins, a message the list had still to tell is lost. The item then waits for
+  you and says that it was cut, without that sentence: send the message again.
+- An outcome's words at a step that starts no agent, and then a message of yours: that message's turn is told both, the
+  words ahead of it. If that turn is refused, the message goes back in the box and the words stay.
+- An item that comes into a final step or is closed drops what is kept, and nothing is said of it. Taken up again, its
+  agent is not told it.
 
 What you said counts as told once a turn that holds it has begun, not when that turn gets its place in the line. A turn
 can wait for a paused agent, for room, for a limit, for its model server or for a restart; when it is then replaced by
 another, taken out of the line, stopped, left behind by a move or an outcome, or cannot start, the words it waited with
-(notes, an outcome's words, the message that set the step off, with its files) stay with the item. They go once, in the
-order you said them, to the agent of the next turn of the item, and the conversation says so where the turn left the line
-and none took its place. The same holds where a step's agent cannot start at all, for whatever reason (its file or the
-step's prompt file is missing or broken, the project is paused, a budget is used up): the line that says why the item
-stopped then says that your words are kept, and to run the step again where something else would ask you for them once
-more. What Workroom asks for itself, such as combining two versions, is not told them while the step's turn waits, unless
-it was joined to that turn: then they stand ahead of the step's part. A message of yours that waits in the line stays a
-turn of its own, after the step's. Where no agent of a step starts first, that turn is told your other words with it:
-those you said before the message ahead of it, those you said since behind it. The conversation shows the message as you
-wrote it. Closing the item drops them.
+stay with the item, and the conversation says so where the turn left the line and none took its place. The same holds
+where a step's agent cannot start at all, for whatever reason (its file or the step's prompt file is missing or broken,
+the project is paused, a budget is used up): the line that says why the item stopped then says that your words are
+kept, and to run the step again where something else would ask you for them once more. What Workroom asks for itself,
+such as combining two versions, is not told them while the step's turn waits, unless it was joined to that turn: then
+they stand ahead of the step's part. A message of yours that waits in the line stays a turn of its own, after the
+step's. Where no agent of a step starts first, that turn is told your other words with it: those you said before the
+message ahead of it, those you said since behind it. The conversation shows the message as you wrote it.
 
 A move to the step the task is in changes nothing, unless it says `"again": true`: then the step is entered again,
 as if the task had just come into it. It is the way to run a step once more whose agent could not start (its model

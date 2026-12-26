@@ -575,7 +575,7 @@ impl Engine {
         task: &Value,
         (to, wanted, word): (&str, &str, &str),
         no_try: bool,
-        chain: &Chain,
+        chain: &mut Chain,
     ) -> bool {
         let look = self.room_look(
             Some(Coming {
@@ -605,6 +605,7 @@ impl Engine {
         }
         // The person's message that set this off is still to be told to an agent: it waits as well, with what is attached.
         // Beside the row, which every view of the task reads.
+        self.takes_room_message(task, chain);
         if let Some((text, extra)) = &chain.comment {
             let said = json!({"at": wait["at"], "text": text, "extra": extra.stored_whole()});
             self.flow_keep(at.task_id, ROOM_MESSAGE, &said);
@@ -821,17 +822,29 @@ impl Engine {
         );
     }
 
-    /// The person's message that waits with the item, which no agent was told yet, and the step it waits to come into. One
-    /// kept with an earlier wait is over. It stays kept until the item has moved ([`Self::room_message_over`]).
-    pub(in crate::engine) fn room_message(&self, task: &Value) -> Option<(String, Comment)> {
+    /// The person's message that waits with the item, which no agent was told yet. One kept with an earlier wait is over. It
+    /// stays kept until the item has moved ([`Self::room_message_over`]).
+    pub(in crate::engine) fn room_message(&self, task: &Value) -> Option<Comment> {
         let wait = task_facts::room_wait(task);
-        let to = wait["to"].as_str()?.to_string();
         let kept = self.flow_kept(task["id"].as_i64()?, ROOM_MESSAGE);
-        let text = kept["text"].as_str().filter(|_| kept["at"] == wait["at"])?;
+        let text = kept["text"]
+            .as_str()
+            .filter(|_| wait.is_object() && kept["at"] == wait["at"])?;
         let mut extra = composer::Extra::from_stored(&kept["extra"]);
         // What Workroom tells of an item that the message reopened.
         extra.preface = kept["extra"]["preface"].as_str().unwrap_or("").to_string();
-        Some((to, (text.to_string(), extra)))
+        Some((text.to_string(), extra))
+    }
+
+    /// The wait of `task`, as its row was, ends or begins anew: its message goes on with the list, before one the person
+    /// wrote since.
+    pub(super) fn takes_room_message(&self, task: &Value, chain: &mut Chain) {
+        if let Some(said) = self.room_message(task) {
+            chain.comment = Some(match chain.comment.take() {
+                Some(since) => said_since(said, since),
+                None => said,
+            });
+        }
     }
 
     /// The item has moved: its message goes with the move, or is over.
@@ -876,7 +889,7 @@ impl Engine {
             (head.to_string(), looked.unwrap_or(BY_AGENT))
         });
         if let Some(why) = self.flow_stale(&at, &chain) {
-            return self.flow_flag(&at, &chain, &why);
+            return self.flow_flag(&at, &mut chain, &why);
         }
         match self.flow_enter(
             &at,
@@ -889,7 +902,7 @@ impl Engine {
                 self.flow_chain(task_id, "enter", chain);
             }
             Ok(false) => {}
-            Err(why) => self.flow_flag(&at, &chain, &why),
+            Err(why) => self.flow_flag(&at, &mut chain, &why),
         }
     }
 

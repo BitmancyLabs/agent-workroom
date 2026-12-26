@@ -14,9 +14,20 @@ use super::task_facts::{starts_on_enter, step_of};
 use super::*;
 
 /// The kind under which is kept what the person said and no agent was told: with a command whose wait they stopped, for a
-/// turn that waits (`Engine::line_up`, `Engine::hold_turn`), for a start that was refused, and a message that a move or an
-/// outcome takes along. It is of the item's present round: it goes when the item is closed (`task_state`).
+/// turn that waits (`Engine::line_up`, `Engine::hold_turn`), for a check a step waits for, for a list that ended without
+/// an agent, and a message that a move or an outcome takes along. It is of the item's present round ([`drop_said`]).
 pub(super) const SAID: &str = "said_before";
+
+/// The item's round is over: it was closed, came into a final step, or is taken up again. What the person said in it and
+/// no agent was told goes.
+pub(super) fn drop_said(c: &Connection, task_id: i64) -> Result<(), String> {
+    db::exec(
+        c,
+        "DELETE FROM workflow_kept WHERE task_id = ?1 AND kind IN ('said_before', 'choice', 'room_message')",
+        params![task_id],
+    )
+    .map(|_| ())
+}
 
 thread_local! {
     /// How the item goes on whose start this thread is making, where the words of that start stay with it.

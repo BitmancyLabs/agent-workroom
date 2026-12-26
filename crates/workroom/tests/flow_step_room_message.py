@@ -69,7 +69,7 @@ def step_room_message(base, others):
     check("The person wrote:\n\nsay mind the blue one" in said(e)[0], "an agent that is started after a wait is told the person's message, also after a restart", json.dumps(said(e))[:500])
     check("list.txt" in json.dumps([x for x in v["events"] if x["kind"] == "prompt"]), "with the file attached to it", json.dumps(v["events"])[-900:])
 
-    # However the wait ends, the message goes to where it was to go, and no further.
+    # However the wait ends, the message goes along until an agent is told it.
     told = lambda t, *words: [any(w in x for x in said(t)) for w in words]
     done = lambda t, n=1: h.wait(t, lambda v: len(v["turns"]) >= n and rested(v))
     f, g, i = note("F"), note("G"), note("I")
@@ -95,7 +95,7 @@ def step_room_message(base, others):
     check(told(g, "three fish", "four fish") == [True, True], "of two messages written while it waits the agent is told both", json.dumps(said(g))[:500])
     h.move(g, "end")
     done(i)
-    check(told(i, "five fish") == [False], "a message does not come back with a later wait", json.dumps(said(i))[:500])
+    check("\n".join(said(i)).count("five fish") == 1, "moved to a third step and on to a later wait, the message goes along and is told once", json.dumps(said(i))[:500])
 
     # One that a message reopens: the agent started after the wait still learns what became of its earlier work.
     k = h.new_task(p, "K", title="K", workflow="notes", step="work", mode="accept-edits")
