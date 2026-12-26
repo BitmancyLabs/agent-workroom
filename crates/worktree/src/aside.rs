@@ -10,10 +10,72 @@
 //!   fast-forward or merge). Their commits stay whole on [`aside_branch`], for an agent or a person to take from.
 
 use super::*;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The branch that keeps `base`'s own commits, up to `tip`, once the base moved to its remote branch without them.
 pub fn aside_branch(base: &str, tip: &str) -> String {
     format!("kept/{base}-{}", &tip[..tip.len().min(7)])
+}
+
+/// The work of a copy that is on no branch of its task, saved by [`save_beside`].
+#[derive(Debug)]
+pub struct SavedBeside {
+    pub branch: String,
+    /// The files whose two versions were not combined.
+    pub open: Vec<String>,
+    /// The files that are the copy's own work, not only the other side's, and whether each is there: else it was removed.
+    pub files: Vec<(bool, String)>,
+}
+
+/// Save what lies in a copy whose two sides are not combined yet as one commit on its branch's last, on a branch
+/// `kept/NAME-...` of its own. The copy, its index, the merge in it and its branch stay as they are. The end of the name
+/// comes from that commit and the files, so the same saved again is there once. None where the branch has it all already.
+pub fn save_beside(wt: &Path, name: &str, what: &str) -> Result<Option<SavedBeside>, String> {
+    let (at, open) = (head(wt)?, unmerged(wt)?);
+    let git_dir = PathBuf::from(one_line(wt, &["rev-parse", "--absolute-git-dir"])?);
+    let index = git_dir.join(format!("workroom-beside-{}", std::process::id()));
+    let with_index = |args: &[&str]| {
+        let mut c = command(wt, args);
+        c.env("GIT_INDEX_FILE", &index);
+        git_fed(c, args, "")
+    };
+    let copied = std::fs::copy(git_dir.join("index"), &index).and_then(|_| {
+        // With its time: git tells by it which files it has to read again.
+        let time = std::fs::metadata(git_dir.join("index"))?.modified()?;
+        let copy = std::fs::File::options().write(true).open(&index)?;
+        copy.set_modified(time)
+    });
+    let staged = copied
+        .map_err(|e| format!("git's list of the files could not be copied: {e}"))
+        .and_then(|()| stage_work(wt, &with_index))
+        .and_then(|_| with_index(&["write-tree"]));
+    let _ = std::fs::remove_file(&index);
+    let tree = staged?.trim().to_string();
+    let differ = files_between(wt, &at, &tree)?;
+    let differ: BTreeMap<_, _> = differ.into_iter().map(|f| (f.path, !f.gone)).collect();
+    let own: BTreeSet<_> = changed(wt)?.into_iter().chain(open.clone()).collect();
+    // One that is as the branch has it is told only where it waits for its other version.
+    let there = |f: &String| (open.contains(f) && wt.join(f).exists()).then_some(true);
+    let its = |f: String| Some((differ.get(&f).copied().or_else(|| there(&f))?, f));
+    let files: Vec<_> = own.into_iter().filter_map(its).collect();
+    if differ.is_empty() || files.is_empty() {
+        return Ok(None);
+    }
+    let branch = format!("kept/{name}-{}{}", &at[..4], &tree[..7]);
+    let place = format!("refs/heads/{branch}");
+    if one_line(wt, &["rev-parse", &format!("{place}^{{tree}}")]) != Ok(tree.clone()) {
+        let left = Some(open.join(", ")).filter(|names| !names.is_empty());
+        let left = left.as_deref().unwrap_or("no file");
+        let message = format!("{what}\n\nNot combined yet: {left}");
+        let commit = loose_commit(wt, &tree, &[&at], &message)?;
+        // Refused where there is a branch of this name with something else.
+        git(wt, &["update-ref", &place, &commit, ""])?;
+    }
+    Ok(Some(SavedBeside {
+        branch,
+        open,
+        files,
+    }))
 }
 
 /// Whether `a` is `b` or one of the commits `b` came from.
@@ -96,8 +158,9 @@ pub(crate) fn loose_commit(
     for p in parents {
         args.extend(["-p", p]);
     }
-    args.extend(["-m", message]);
-    one_line(repo, &args)
+    // Read from the standard input: a message that names many files is longer than an argument may be.
+    args.extend(["-F", "-"]);
+    git_with_input(repo, &args, format!("{message}\n")).map(|c| c.trim().to_string())
 }
 
 /// Whether every change of the commits `base` has and `theirs` lacks is in `theirs` already, under other commits: each

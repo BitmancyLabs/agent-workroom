@@ -250,7 +250,12 @@ pub(crate) fn of_a_kept_history(dir: &Path) -> bool {
 /// worktree of one, what is left out is looked at again first; one at a time, since they share the exclude file. Gives
 /// the folders tools made there; nothing for a git project of the person's own.
 pub(crate) fn stage_all(dir: &Path) -> Result<Option<BTreeSet<String>>, String> {
-    let add = || git(dir, &["add", "-A"]).map(|_| ());
+    stage_all_by(dir, &|args| git(dir, args))
+}
+
+/// [`stage_all`] with git as the caller runs it in `dir`, which may be with an index of its own.
+pub(crate) fn stage_all_by(dir: &Path, git: Git) -> Result<Option<BTreeSet<String>>, String> {
+    let add = || git(&["add", "-A"]).map(|_| ());
     if !of_a_kept_history(dir) {
         return add().map(|()| None);
     }

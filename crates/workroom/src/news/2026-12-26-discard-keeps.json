@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-26",
+  "time": "18:21",
+  "kind": "fixed",
+  "title": "Discard keeps work that was not combined yet",
+  "body": "Discarding a task while two versions of a file waited to be combined lost its newest changes. They are saved now, and the conversation says where and lets you get the files. If they can't be saved, Discard says why and changes nothing.",
+  "open": "",
+  "moved": []
+}

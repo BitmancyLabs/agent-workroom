@@ -1774,8 +1774,6 @@ impl Engine {
     /// (base64). Only what such a line names is given.
     pub fn version_file(&self, task_id: i64, note: i64, n: usize) -> R<Value> {
         let gone = || no(404, "that version is not there");
-        let task = self.row("tasks", task_id)?;
-        let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
         let event = self
             .db(|c| {
                 db::one(
@@ -1789,6 +1787,9 @@ impl Engine {
             serde_json::from_str(event["data"].as_str().unwrap_or("")).unwrap_or(Value::Null);
         let v =
             Version::kept_as(data["get"][n]["object"].as_str().unwrap_or("")).ok_or_else(gone)?;
+        // One saved in another project of the task's names its part there (`discard_keeps.rs`).
+        let task = self.row("tasks", data["get"][n]["part"].as_i64().unwrap_or(task_id))?;
+        let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
         let repo = Path::new(project.folder());
         let (bytes, cut) = worktree::read(repo, &v, MAX_GIVEN)
             .map_err(|_| no(410, "this version is no longer in the project's history"))?;

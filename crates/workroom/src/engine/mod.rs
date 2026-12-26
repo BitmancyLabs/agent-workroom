@@ -101,6 +101,7 @@ mod conversation_file;
 mod copilot_login;
 mod cut_runs;
 pub mod cuts;
+mod discard_keeps;
 mod disk_room;
 mod done;
 mod ended_early;

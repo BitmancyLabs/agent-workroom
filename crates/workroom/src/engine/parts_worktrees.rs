@@ -56,8 +56,8 @@ impl Engine {
         Ok(())
     }
 
-    /// The task is discarded: its parts in other projects go with it, each as the task did. One whose worktree stays is
-    /// said in the task's conversation.
+    /// The task is discarded: its parts in other projects go with it, each as the task did. What lay in them is saved by
+    /// now (`discard_keeps.rs`). One whose worktree stays is said in the task's conversation.
     pub(super) fn drop_parts(&self, task_id: i64) {
         for part in self.parts_of(task_id).unwrap_or_default() {
             let id = part["id"].as_i64().unwrap_or(0);
