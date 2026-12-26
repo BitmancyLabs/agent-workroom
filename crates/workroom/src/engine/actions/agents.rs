@@ -384,7 +384,7 @@ impl Engine {
     /// names is one of the organization's named agents as its file is now; a step that names none runs as the
     /// agent the task was made to run as. When no turn starts (its prompt file cannot be read, "Before you start"
     /// is not accepted, the turn is refused), the item's agent and its conversation are given back as they were:
-    /// nothing of an agent that never ran stays on the item.
+    /// nothing of an agent that never ran stays on the item. The person's message is then the chain's again, as it was.
     pub(super) fn act_start_agent(
         self: &Arc<Self>,
         at: &At,
@@ -395,9 +395,11 @@ impl Engine {
             return Ok(());
         }
         let session = self.author_session(at.task_id).ok();
+        let said = chain.comment.clone();
         let started = self.start_step_agent(at, chain);
         if started.is_err() {
             self.agent_back(&task, session.as_ref());
+            chain.comment = said;
         }
         started
     }

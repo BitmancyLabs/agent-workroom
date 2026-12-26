@@ -13,6 +13,7 @@
 use super::*;
 use crate::engine::check_line::Place;
 use crate::engine::cuts::MOST_CUTS_IN_A_ROW;
+use crate::engine::words_kept::{said_waits, SAID};
 use crate::workflows::RUN_AGAIN;
 
 /// The kind under which what a command's list carries is kept (`workflow_kept`).
@@ -21,10 +22,6 @@ const KEPT: &str = "command_wait";
 const TRIES: Duration = Duration::from_secs(2);
 const LATER: Duration = Duration::from_millis(500);
 const CUTS: &str = "cuts";
-/// The kind under which is kept what the person said and no agent was told: with a command whose wait they stopped, for a
-/// turn that waits (`Engine::line_up`, `Engine::hold_turn`), and a message that a move or an outcome takes along. It is of
-/// the item's present round: it goes when the item is closed (`task_state`).
-const SAID: &str = "said_before";
 
 /// A message of the person's as it is kept, and as it was: `None` where there is none.
 fn comment_kept((text, extra): &Comment) -> Value {
@@ -68,16 +65,6 @@ pub(in crate::engine) fn take_said_before(
     Ok(row.and_then(|k| comment_of(&serde_json::from_str(k["data"].as_str()?).ok()?)))
 }
 
-/// Whether something is kept that [`take_said_before`] would take.
-fn said_waits(c: &Connection, task_id: i64) -> Result<bool, String> {
-    let row = db::one(
-        c,
-        "SELECT 1 FROM workflow_kept WHERE task_id = ?1 AND kind = ?2",
-        params![task_id, SAID],
-    )?;
-    Ok(row.is_some())
-}
-
 /// Keep what the person said for the agent that starts next, in the order they said it: what was kept before, then the
 /// words of an outcome or a move, which no longer stand as `choice`, then the message `said`. What is kept is so always
 /// older than the choice, and the choice older than a message still under way, but for one with `Extra::ahead`.
@@ -104,6 +91,11 @@ pub(in crate::engine) fn keep_said(
         (Some(chose), None) => Some((chose, composer::Extra::default())),
         (None, said) => said,
     };
+    keep_behind(c, task_id, since)
+}
+
+/// Keep that behind what was kept before; the words of an outcome or a move stay as they are.
+fn keep_behind(c: &Connection, task_id: i64, since: Option<Comment>) -> Result<(), String> {
     let before = take_said_before(c, task_id)?;
     match before.into_iter().chain(since).reduce(said_since) {
         Some(all) => flow_keep_in(c, task_id, SAID, &comment_kept(&all)),
@@ -599,9 +591,33 @@ impl Engine {
         }
     }
 
-    /// Whether what the person said before is kept for the agent that starts next.
-    pub(super) fn said_before_waits(&self, task_id: i64) -> bool {
-        self.db(|c| said_waits(c, task_id)).unwrap_or(false)
+    /// A list ended with `why` before an agent was told what the person said: the message `said` and the words of an outcome
+    /// or a move are kept for the agent that starts next ([`keep_said`]). Gives `why` with that said. A turn that runs may
+    /// be telling the words of the choice just now (`choice_went`), so they stay as they are then; and nothing is kept for
+    /// an item that was closed meanwhile.
+    pub(super) fn said_stays(&self, task_id: i64, said: Option<Comment>, why: String) -> String {
+        let runs = !matches!(self.running_session(task_id), Ok(None));
+        let kept = self.db(|c| {
+            let tx = db::write_tx(c)?;
+            let task = db::one(
+                &tx,
+                "SELECT state FROM tasks WHERE id = ?1",
+                params![task_id],
+            )?;
+            if task.is_none_or(|t| TaskState::is_closed(&t)) {
+                return Ok(());
+            }
+            let keep = if runs { keep_behind } else { keep_said };
+            keep(&tx, task_id, said)?;
+            tx.commit().map_err(|e| format!("database: {e}"))
+        });
+        if let Err(e) = kept {
+            eprintln!(
+                "workroom: what the person said in task {task_id} could not be kept: {}",
+                e.text
+            );
+        }
+        self.with_goes_along(task_id, why)
     }
 
     /// The words that say of a turn which left the line without beginning that a person's words are still there ([`GOES_ALONG`]);
@@ -887,7 +903,7 @@ impl Engine {
 }
 
 const STOPPED: &str = "you stopped its wait for a place for its command, which did not run";
-const GOES_ALONG: &str = "What you wrote before goes to the agent that starts next";
+pub(super) const GOES_ALONG: &str = "What you wrote before goes to the agent that starts next";
 
 /// A command's words as a person reads them.
 fn shown(run: &Value) -> String {
@@ -1014,6 +1030,39 @@ mod tests {
 
     fn flow(e: &Engine, task: i64) -> Value {
         Flow::of(&e.row("tasks", task).unwrap()).0
+    }
+
+    /// A turn that runs may be telling the words of the choice, and an item that was closed meanwhile is told nothing.
+    #[test]
+    fn what_a_refused_start_was_to_tell_is_kept_but_for_what_a_turn_tells_or_a_closed_item() {
+        let dir = testdir::TestDir::new("wr", "said-stays");
+        let (e, task) = waiting(&dir, go());
+        let set = |sql: &str| {
+            e.db(|c| db::exec(c, sql, params![task])).unwrap();
+        };
+        let choose = || e.flow_keep(task, "choice", &json!({"word": "ok", "message": "green"}));
+        let stays = |text: &str| {
+            let said = Some((text.to_string(), composer::Extra::default()));
+            e.said_stays(task, said, "no".into())
+        };
+        let kept = || e.flow_kept(task, SAID)["text"].clone();
+        assert_eq!(e.said_stays(task, None, "no".into()), "no", "nothing kept");
+        set("INSERT INTO sessions (task_id, agent, role, state, created_ts) VALUES (?1, 'a', 'author', 'running', 1)");
+        choose();
+        assert_eq!(stays("blue"), format!("no. {GOES_ALONG}."));
+        assert_eq!(kept(), "blue");
+        assert_eq!(e.flow_kept(task, "choice")["message"], "green");
+        set("UPDATE sessions SET state = 'idle' WHERE task_id = ?1");
+        stays("pink");
+        assert_eq!(
+            kept(),
+            "blue\n\nThe person chose ok: green\n\nThe person wrote:\n\npink"
+        );
+        assert!(e.flow_kept(task, "choice").is_null());
+        set("DELETE FROM workflow_kept WHERE task_id = ?1");
+        set("UPDATE tasks SET state = 'discarded' WHERE id = ?1");
+        assert_eq!(stays("blue"), "no");
+        assert!(kept().is_null());
     }
 
     /// The place is given at the very moment a person takes the item over.

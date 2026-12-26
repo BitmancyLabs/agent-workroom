@@ -760,8 +760,10 @@ pub(super) fn names_the_page(host: &str, port: u16, started: Option<&str>) -> bo
 /// Why a turn on the default login of a machine with no agent program did not start, and the ways out, in a person's
 /// words: no command, since the page has the steps.
 pub(crate) fn no_program_said() -> String {
-    "No agent program is on this machine yet, so this task has nothing to run as. Install one you have a plan for \
-     (Claude Code, GitHub Copilot CLI or Antigravity CLI), or add a model server of your own or an API key on \
-     Accounts and choose it for this task. Then send again."
-        .into()
+    format!(
+        "No agent program is on this machine yet, so this task has nothing to run as. Install one you have a plan for \
+         (Claude Code, GitHub Copilot CLI or Antigravity CLI), or add a model server of your own or an API key on \
+         Accounts and choose it for this task. Then {}.",
+        words_kept::go_on("send again")
+    )
 }

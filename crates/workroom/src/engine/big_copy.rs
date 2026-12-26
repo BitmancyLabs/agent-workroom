@@ -722,13 +722,15 @@ impl Engine {
         let kept = kept::is_kept(&project);
         let base = project.base_branch();
         let new = task["state"] == TaskState::New;
-        let again = if new {
-            "press “Start the agent” again"
+        const START: &str = "press “Start the agent” again";
+        let again = words_kept::go_on(if new {
+            START
         } else {
             "send your message again"
-        };
+        });
         let newest = match (new, kept) {
-            (true, _) => again.to_string(),
+            // Only that brings what is new in the project into a copy no agent worked in (`newest_for_start`).
+            (true, _) => START.to_string(),
             (false, true) => {
                 format!("press “Bring in my newest files” in this task's details, and {again}")
             }
@@ -935,8 +937,11 @@ impl Engine {
         );
         let fits = left.share(&limits()) <= 1.0;
         let next = if fits {
-            "It is small enough for the agent now: send your message again, or press again what you pressed."
-                .to_string()
+            format!(
+                "It is small enough for the agent now: {}.",
+                self.goes_on_where_kept(task_id)
+                    .unwrap_or("send your message again, or press again what you pressed")
+            )
         } else {
             format!(
                 "It is still too big: {}. What else you can do is said above.",
