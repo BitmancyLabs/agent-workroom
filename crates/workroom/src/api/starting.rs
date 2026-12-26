@@ -212,7 +212,7 @@ fn answer(
     }
     // Nothing is taken in yet: a webhook's sender is told to come again.
     if req.path.starts_with("/api/") || hook_of(&req.path).is_some() || req.method != "GET" {
-        let body = json!({"error": said}).to_string();
+        let body = refusal(said).to_string();
         return respond_with(&mut stream, 503, json, body.as_bytes(), later);
     }
     let page = page(said);
@@ -223,6 +223,12 @@ fn answer(
         page.as_bytes(),
         later,
     )
+}
+
+/// The answer to a program. `being_updated`: it is at work and passes by itself, so `workroom task wait` waits through
+/// it (`task_cli/client.rs`); otherwise this start cannot go on, which can last.
+fn refusal(said: &str) -> Value {
+    json!({"error": said, "being_updated": said == BUSY})
 }
 
 fn page(said: &str) -> String {
@@ -259,6 +265,15 @@ fn code(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_program_is_told_whether_it_passes_by_itself() {
+        assert_eq!(refusal(BUSY), json!({"error": BUSY, "being_updated": true}));
+        assert_eq!(
+            refusal(NOT_READY),
+            json!({"error": NOT_READY, "being_updated": false})
+        );
+    }
 
     #[test]
     fn the_page_says_it_with_nothing_of_the_words_taken_as_html() {

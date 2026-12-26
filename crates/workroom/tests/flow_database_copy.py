@@ -97,7 +97,17 @@ def database_copy(base, others):
     until(lambda: "being brought up to date" in ask("/")[1], "the page while the copy is made", 20, 0.05)
     said = json.loads(ask("/api/signin")[1])
     check("keeps a copy of its data first" in said["error"], "once there is room it goes on, and the page says what it does", str(said))
+    # `workroom task wait` across the copy: one whose time runs out meanwhile, and one that is there until the end.
+    wait = lambda *words: subprocess.Popen([WORKROOM, "task", "wait", str(first), "--port", str(port), *words], env=h.env,
+                                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    through, short = wait(), wait("--timeout", "2")
+    out, err = short.communicate(timeout=30)
+    check(short.returncode == 4 and "the time is up" in err and "being brought up to date" in err,
+          "a wait whose time is up while the copy is made says so, and not that the task went wrong", f"{short.returncode} {out} {err}")
+    check(through.poll() is None, "a wait goes on while the copy is made")
     waits.unlink(); up()
+    out, err = through.communicate(timeout=60)
+    check(through.returncode == 0 and f"Task {first} " in out and err == "", "and ends as usual after it", f"{through.returncode} {out} {err}")
     made = copies()
     changed = h.entries("database.change")
     check(len(made) == 1 and made[0].endswith("-v0.db") and len(changed) == 1 and changed[0]["detail"]["copy"] == made[0]

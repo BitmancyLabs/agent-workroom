@@ -26,7 +26,7 @@ workroom task wait "$id" --timeout 3600
 case $? in
   0) workroom task finish "$id" ;;
   3) echo "Task $id needs you: workroom task show $id" >&2; exit 3 ;;
-  4) echo "Task $id still works after an hour" >&2; exit 4 ;;
+  4) echo "Task $id is not known to be done after an hour: workroom task show $id" >&2; exit 4 ;;
   *) workroom task show "$id" >&2; exit 1 ;;
 esac
 ```
@@ -120,11 +120,13 @@ any program that runs as you can give any name.
 | 1 | It could not be done. For `wait`: the task went wrong (a failed or stopped turn, a failed check, a quick check that found something, a failed command after Finish, discarded) |
 | 2 | The command was called wrongly |
 | 3 | `wait` only: the task needs an answer or a decision, or was never started |
-| 4 | `wait` only: the time is up and the task still works |
+| 4 | `wait` only: the time is up, and the task still works or could not be read during an update |
 
 A wait does not end between a turn and what follows it: the check, the workflow's next step, a message in the line, or
 a rest until a usage limit resets. It also goes on when Workroom starts again, if it is back within a minute, and while
 a turn or a message waits for that restart. It ends with 3 when "Before you start" must be accepted first.
+While Workroom says that it is being brought up to date, the wait goes on for as long as that takes; when `--timeout` runs
+out meanwhile, it ends with 4 and says on standard error why it could not read the task.
 
 ## For a program: `--json`
 

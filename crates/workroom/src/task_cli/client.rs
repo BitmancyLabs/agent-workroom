@@ -47,6 +47,8 @@ pub enum Refused {
     NoAnswer(String),
     /// Workroom said no, in its own words.
     Said(String),
+    /// Workroom is being brought up to date and says so, in its own words: it answers again by itself.
+    Updating(String),
 }
 
 impl Client {
@@ -189,7 +191,10 @@ fn read_answer(got: &[u8]) -> Result<Result<Value, Refused>, String> {
                     " Nothing was sent. Take it out, or add --anyway to send it as it is.",
                 );
             }
-            Err(Refused::Said(why))
+            Err(match v["being_updated"] == true {
+                true => Refused::Updating(why),
+                false => Refused::Said(why),
+            })
         }
         _ => {
             return Err(format!(
@@ -249,6 +254,88 @@ mod tests {
         };
         assert_eq!(ask(true).unwrap()["ok"], true);
         assert!(matches!(ask(false), Err(Refused::NoAnswer(_))));
+    }
+
+    const UPDATING: &str =
+        r#"{"error":"Workroom is being brought up to date.","being_updated":true}"#;
+
+    /// How `workroom task wait 7` ends, its code and words, where each request gets the next of these answers and any
+    /// further one the last. An empty one: the connection ends without an answer.
+    fn wait_ends(answers: &'static [&'static str], options: &[&str]) -> (u8, String) {
+        use crate::task_cli::{wait, Fault, Given};
+
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = Client {
+            at: server.local_addr().unwrap(),
+            wait: ANSWER_WAIT,
+            driver: None,
+        };
+        std::thread::spawn(move || {
+            for (n, mut conn) in server.incoming().flatten().enumerate() {
+                let (mut got, mut part) = (Vec::new(), [0; 4096]);
+                while !got.ends_with(b"\r\n\r\n") {
+                    match conn.read(&mut part) {
+                        Ok(n) if n > 0 => got.extend_from_slice(&part[..n]),
+                        _ => break,
+                    }
+                }
+                let body = answers[n.min(answers.len() - 1)];
+                let status = match body.contains("\"error\"") {
+                    true => "503 Service Unavailable",
+                    false => "200 OK",
+                };
+                if !body.is_empty() {
+                    let _ = write!(
+                        conn,
+                        "HTTP/1.1 {status}\r\nContent-Length: {}\r\n\r\n{body}",
+                        body.len()
+                    );
+                }
+            }
+        });
+        let args: Vec<String> = [&["7"], options]
+            .concat()
+            .iter()
+            .map(|a| a.to_string())
+            .collect();
+        let given = Given::read(&args, &["--timeout"], &[]).unwrap();
+        match wait(&client, &given) {
+            Ok(code) => (code, String::new()),
+            Err(Fault::Failed(why)) => (1, why),
+            Err(Fault::TimeIsUp(why)) => (4, why),
+            Err(Fault::Wrong(why)) => (2, why),
+        }
+    }
+
+    #[test]
+    fn a_wait_goes_on_while_workroom_is_brought_up_to_date() {
+        // From its first request on, and through the moment in which nothing answers.
+        let through = &[UPDATING, UPDATING, "", r#"{"id":7,"standing":"ready"}"#];
+        assert_eq!(wait_ends(through, &[]), (0, String::new()));
+    }
+
+    #[test]
+    fn a_wait_ends_where_workroom_cannot_open_its_data() {
+        let (code, why) = wait_ends(
+            &[
+                UPDATING,
+                r#"{"error":"Workroom is not ready yet.","being_updated":false}"#,
+            ],
+            &[],
+        );
+        assert_eq!((code, why.as_str()), (1, "Workroom is not ready yet."));
+    }
+
+    #[test]
+    fn a_wait_whose_time_is_up_meanwhile_says_that_and_not_that_the_task_went_wrong() {
+        for answers in [&[UPDATING][..], &[UPDATING, ""]] {
+            let (code, why) = wait_ends(answers, &["--timeout", "1"]);
+            assert_eq!(code, 4, "{why}");
+            assert!(
+                why.starts_with("the time is up") && why.contains("being brought up to date"),
+                "{why}"
+            );
+        }
     }
 
     #[test]

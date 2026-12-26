@@ -76,7 +76,7 @@ pub(super) fn ask(page: &dyn Page, name: &str, wait: Wait, default: u64) -> Resu
     let before = match page.get("/api/restart") {
         Ok(v) => v["run"].as_str().unwrap_or("").to_string(),
         Err(_) if now => return Ok(Next::Systemd),
-        Err(Refused::Said(why)) => {
+        Err(Refused::Said(why) | Refused::Updating(why)) => {
             return match running_turns(page) {
                 Some(_) => {
                     let minutes = wait.minutes.unwrap_or(default);
@@ -100,7 +100,9 @@ pub(super) fn ask(page: &dyn Page, name: &str, wait: Wait, default: u64) -> Resu
     match page.post("/api/restart", &body) {
         Ok(_) => {}
         Err(_) if now => return Ok(Next::Systemd),
-        Err(Refused::Said(why) | Refused::NoAnswer(why)) => return Err(hint(why)),
+        Err(Refused::Said(why) | Refused::Updating(why) | Refused::NoAnswer(why)) => {
+            return Err(hint(why))
+        }
     }
     let mut said = String::new();
     // Whether what was said last of the time was said of its closing part.
