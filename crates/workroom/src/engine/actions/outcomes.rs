@@ -23,12 +23,31 @@ pub(super) fn choice_told(choice: &Value) -> Option<String> {
 impl Engine {
     /// Keep what the person said with an outcome or a move (null for nothing) until an agent is told it. It replaces what
     /// they said with an earlier one, unless a command's wait kept that from an agent: one that waits now in `task`, or one
-    /// they stopped. Those words then stay, or go before the new ones, as `earlier`.
-    pub(in crate::engine) fn choice_made(&self, task: &Value, mut new: Value) {
+    /// they stopped. Those words then stay, or go before the new ones, as `earlier`. New words are newer than the message
+    /// `waited` that goes along: it is taken here, and kept with its files to be told before them, and before all that
+    /// follows until an agent is told.
+    pub(in crate::engine) fn choice_made(
+        &self,
+        task: &Value,
+        mut new: Value,
+        waited: &mut Option<Waited>,
+    ) {
         let task_id = task["id"].as_i64().unwrap_or(0);
         let mut old = self.flow_kept(task_id, "choice");
         let stays = Flow::of(task).waits_for_command() || old["with_message"] == json!(true);
-        if let Some(earlier) = choice_told(&old).filter(|_| stays) {
+        let along = waited.as_ref().filter(|(step, _)| {
+            !new.is_null() && step.as_ref().is_none_or(|s| new["to"] == json!(s))
+        });
+        if along.is_some_and(|(_, said)| self.said_before_note(task_id, said, stays)) {
+            *waited = None;
+            self.room_message_over(task_id);
+            old = Value::Null;
+        }
+        let before = self.said_before_waits(task_id);
+        if before && !new.is_null() {
+            new["with_message"] = json!(true);
+        }
+        if let Some(earlier) = choice_told(&old).filter(|_| stays || before) {
             if new.is_null() {
                 new = old.take();
             } else {
@@ -87,16 +106,6 @@ impl Engine {
         let mut said = json!({"text": format!("You wrote: {}", clip(text, 2000)), "comment": true, "by": "person"});
         extra.show_marks(&mut said);
         self.emit(task_id, 0, "note", said);
-        // The message is newer than the words of an outcome or a move that no agent was told: a stop of a command's wait
-        // keeps both in that order (`command_wait.rs`). A new choice comes without the mark.
-        self.db(|c| {
-            db::exec(
-                c,
-                "UPDATE workflow_kept SET data = json_set(data, '$.message_since', json('true')) \
-                 WHERE task_id = ?1 AND kind = 'choice' AND json_extract(data, '$.message') IS NOT NULL",
-                params![task_id],
-            )
-        })?;
         let mut chain = Chain::new(Cause::person("comment"));
         chain.comment = Some((text.to_string(), extra.clone()));
         self.flow_go_with(claim, "comment", chain);
@@ -111,8 +120,9 @@ impl Engine {
         else {
             return;
         };
-        // It stands there already where the turn waited in line since.
-        if !extra.preface.contains(&told) {
+        // It stands there already where the turn waited in line since. What was kept from before it is told ahead of the
+        // message, and it then with that.
+        if !extra.preface.contains(&told) && !self.choice_behind_said(task_id) {
             extra.preface = [std::mem::take(&mut extra.preface), told]
                 .into_iter()
                 .filter(|s| !s.is_empty())
@@ -147,7 +157,7 @@ impl Engine {
         )?;
         self.not_for_a_chat(task_id, "choose an outcome for")?;
         let claim = self.flow_claim(task_id)?;
-        let waited = self.message_that_waits(&self.row("tasks", task_id)?);
+        let mut waited = self.message_that_waits(&self.row("tasks", task_id)?);
         let moved = (|| {
             // The same lock a turn starts under: no turn of this task starts while it is being moved.
             let _one_at_a_time = self.starting.of(task_id);
@@ -223,6 +233,7 @@ impl Engine {
                 } else {
                     json!({"word": word, "message": message, "from": from, "to": to, "ts": now()})
                 },
+                &mut waited,
             );
             self.emit(
                 task_id,
