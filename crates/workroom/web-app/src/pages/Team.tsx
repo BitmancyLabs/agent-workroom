@@ -27,7 +27,8 @@ import { projectsIn, useHere } from "../lib/here";
 import { useRooms } from "../lib/rooms";
 import { Markdown } from "../lib/Markdown";
 import { useOrg } from "../lib/org";
-import { useOrgAgents } from "../lib/queries";
+import { ForOthers } from "@/components/app/who-can-use";
+import { useAgentsForRoom } from "../lib/queries";
 import { queryClient } from "../lib/query";
 import { listenReread } from "../lib/soon";
 import { place, useNav, useRoute } from "../lib/route";
@@ -447,16 +448,18 @@ function ProjectDialog({ room, onClose }: { room: Room["room"]; onClose: () => v
 function NewRoomDialog({ open, about, onClose }: { open: boolean; about: string; onClose: (made?: boolean) => void }) {
   const { go } = useNav();
   const { id: org, org: orgRow } = useOrg();
-  const agents = useOrgAgents(org, { enabled: open });
-  const usable = useMemo(() => (agents.data?.agents ?? []).filter((a) => a.ok), [agents.data]);
-  const [picked, setPicked] = useState<string[]>([]);
-  const [name, setName] = useState("");
   const [project, setProject] = useState("");
+  const agents = useAgentsForRoom(org, project, { enabled: open });
+  const usable = useMemo(() => (agents.data?.agents ?? []).filter((a) => a.ok), [agents.data]);
+  const [chosen, setPicked] = useState<string[]>([]);
+  // One picked before the project was, which that project may not use, is let go.
+  const picked = chosen.filter((id) => usable.some((a) => a.id === id));
+  const [name, setName] = useState("");
   const [why, setWhy] = useState("");
   const [busy, setBusy] = useState(false);
   const [was, setWas] = useState(open);
   if (open !== was) { setWas(open); if (open) { setPicked([]); setName(""); setProject(about); setWhy(""); } }
-  const toggle = (id: string) => { setWhy(""); setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : p.length >= MAX_MEMBERS ? p : [...p, id])); };
+  const toggle = (id: string) => { setWhy(""); setPicked(picked.includes(id) ? picked.filter((x) => x !== id) : picked.length >= MAX_MEMBERS ? picked : [...picked, id]); };
   const make = async () => {
     if (busy) return;
     if (picked.length < MIN_MEMBERS) { setWhy(`Pick at least ${MIN_MEMBERS} agents. For one, start a quick chat.`); return; }
@@ -482,11 +485,11 @@ function NewRoomDialog({ open, about, onClose }: { open: boolean; about: string;
           <LoadingRows rows={3} label="Reading the agents" />
         ) : usable.length < MIN_MEMBERS ? (
           <p className="m-0 rounded-xl bg-muted px-3 py-2 text-sm">
-            A team chat needs {MIN_MEMBERS} agents that can be used now; this organization has {usable.length}. Make more on{" "}
+            A team chat needs {MIN_MEMBERS} agents that can be used now; {project ? "for this project there " + (usable.length === 1 ? "is" : "are") : "this organization has"} {usable.length}. Make more on{" "}
             <a href="#agents" className="font-semibold text-primary underline-offset-2 hover:underline" onClick={() => onClose(true)}>Agents</a>.
           </p>
         ) : (
-          <ul id="team-agents" className="m-0 grid max-h-72 list-none gap-1.5 overflow-y-auto p-0">
+          <ul id="team-agents" className="m-0 grid max-h-72 list-none grid-cols-1 gap-1.5 overflow-y-auto p-0">
             {usable.map((a) => {
               const on = picked.includes(a.id);
               return (
@@ -508,6 +511,7 @@ function NewRoomDialog({ open, about, onClose }: { open: boolean; about: string;
             })}
           </ul>
         )}
+        <ForOthers id="team-for-others" agents={agents.data?.for_others} />
         <p className="m-0 text-xs text-muted-foreground">A message to everyone is answered in the order you pick them.</p>
       </fieldset>
       <Field id="team-name" label="Name" optional>

@@ -1330,7 +1330,7 @@ its place, also not the program you picked for an earlier task: the task is refu
 Until it could be read, a task goes to one agent.
 Where a list leaves some out, a line under it says how many are for other workspaces. A project's settings say under New tasks
 which agent and workflow its new tasks get and from where, and that the project's own choice comes first; its own workflow is
-chosen on the Workflows page, with "Use for a project…". Where a move to another workspace or organization is refused, and where a schedule or a
+chosen on the Workflows page, with "Use for a project…", where "Back to Marketing's workflow" takes it away again. Where a move to another workspace or organization is refused, and where a schedule or a
 webhook would make nothing because of its project's workspace, a button leads to the place where that is changed. On the
 Organizations page the refusal stands at the project until its cause is put right, you pick again, or you close it. There is no button
 where the workspace itself cannot be used: the reason then says to put it right, or to choose for the project itself.
@@ -1341,6 +1341,7 @@ In the API that place is `change` (`what`: `workflow`, `coordinator`, `webhook`,
   workspace's; for a workflow another workspace's new tasks, a project's default, a webhook, one of its own schedules, a workflow
   that makes tasks on it. The refusal names each and where to change it, and nothing is written. Work under way is no reason: it
   goes on, and the answer says how many open tasks elsewhere do.
+- Two workflows that make tasks on each other go to a workspace together: the refusal of one offers "Give both to Marketing".
 - A workspace's word that cannot be used any more is shown in its form with why. The rest of the form can be saved all the same.
 - A copy of a workflow starts as the workspace's of its original, and may be made for another or for everybody. Where its steps
   name agents that only the original's workspace may use, the page says which steps, and offers the copy for that workspace.

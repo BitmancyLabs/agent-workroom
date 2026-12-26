@@ -14,6 +14,7 @@ import * as inText from "./workflowEdits";
 import { FlowForm, indentOf, isQuiet, readFile, scalar, withoutQuietEnd, withoutQuotes, writeFile } from "./workflowLines";
 import * as inModel from "./workflowModel";
 import { actionsOn, final, moveTarget, type Model, type Op, type OpOf, type Step } from "./workflowModel";
+import { idFrom } from "./words";
 
 export { FlowForm } from "./workflowLines";
 export { commandOf, final, RUN_AGAIN } from "./workflowModel";
@@ -142,10 +143,9 @@ export function numbered(base: string, n: number): string {
   return `${base.slice(0, MAX_WORD - end.length).replace(/-+$/, "")}${end}`;
 }
 
-// An id for a new step from its name: lower-case letters, digits and dashes, starting with a letter, not taken.
+// An id for a new step from its name, as every id is made from one, but starting with a letter; and not taken.
 export function newId(name: string, taken: string[]): string {
-  const base = name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^[^a-z]+|-+$/g, "").slice(0, MAX_WORD).replace(/-+$/, "") || "step";
-  return freeWord(taken, base);
+  return freeWord(taken, idFrom(name).replace(/^[^a-z]+/, "") || "step");
 }
 
 export function freeWord(taken: string[], base = "next"): string {

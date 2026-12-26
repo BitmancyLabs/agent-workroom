@@ -106,6 +106,14 @@ export const agentsPath = (org: string) => `/api/orgs/${enc(org)}/agents`;
 const agentsQuery = (org: string) => ({ queryKey: ["org-agents", org], queryFn: () => api<OrgAgents>("GET", agentsPath(org)) });
 export const useOrgAgents = (org: string, eager: Eager = {}) => useQuery<OrgAgents>({ ...agentsQuery(org), ...eager });
 
+/** The agents a team chat may be made with: its organization's, or those that the project it is about may use, as the program
+ *  says; `for_others` then counts the ones left out, which are for other workspaces. While another project's are read, the
+ *  ones before stay. */
+export const useAgentsForRoom = (org: string, project: string, eager: Eager = {}) =>
+  useQuery<OrgAgents & { for_others?: number }>({ ...(project
+    ? { queryKey: ["named-agents", "room", org, project], queryFn: () => api("GET", `/api/projects/${enc(project)}/agents`), staleTime: 0 }
+    : agentsQuery(org)), placeholderData: (was, of) => (of?.queryKey.includes(org) ? was : undefined), ...eager });
+
 /** Every named agent of each of these organizations, with the organization it is of. One that did not load has none. */
 export function useAgentsOf(orgs: string[], eager: Eager = {}): (NamedAgent & { org: string })[] {
   return useQueries({

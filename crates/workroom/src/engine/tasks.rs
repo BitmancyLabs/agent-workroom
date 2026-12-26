@@ -89,16 +89,12 @@ impl Engine {
             .as_str()
             .map(str::trim)
             .filter(|o| !o.is_empty() && self.agents().org_of(&dir) != *o);
-        if let Some(org) = org {
-            // It is put there first, and in its workspace after that.
-            self.may_be_in(&dir, org, None)?;
-        }
         // Said, with none in it or with one, it is where the project stands; left out, the settings file's word stays.
         let workspace = body["workspace"].as_str().map(str::trim);
-        if let Some(workspace) = workspace.filter(|w| !w.is_empty()) {
-            let org = org.map_or_else(|| self.agents().org_of(&dir).to_string(), str::to_string);
-            super::workspaces::usable_in(&org, workspace)?;
-            self.may_be_in(&dir, &org, Some(workspace))?;
+        let into = workspace.filter(|w| !w.is_empty());
+        if org.is_some() || into.is_some() {
+            let there = org.map_or_else(|| self.agents().org_of(&dir).to_string(), str::to_string);
+            self.may_be_in(&dir, &there, into)?;
         }
         // Before git is started in it: a first commit would take an account's sign-in with the rest.
         self.login_in(&real)
@@ -173,7 +169,8 @@ impl Engine {
         );
         self.emit(0, 0, "state", json!({"project": id}));
         if let Some(org) = org {
-            self.set_project_org(id, org, None).map_err(|r| Refusal {
+            // With its workspace in the same save, which has nothing more to change after that.
+            self.put_in_org(id, (org, into), None).map_err(|r| Refusal {
                 text: format!(
                     "{name} is added as a project, in the organization {}. It could not be put in {org}: {}",
                     self.agents().org_of(&dir),

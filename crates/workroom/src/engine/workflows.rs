@@ -22,6 +22,25 @@ use super::*;
 use crate::agent_files;
 use crate::workflows::{self, Listed, Said, BUILTIN, CHECK_NOT_RUN};
 
+/// A workflow's file and the text it gets.
+struct NewText {
+    id: String,
+    file: PathBuf,
+    before: String,
+    text: String,
+}
+
+impl NewText {
+    fn of(root: &Path, org: &str, id: &str, before: &str, text: &str) -> NewText {
+        NewText {
+            id: id.into(),
+            file: workflows::file_of(root, org, id),
+            before: before.into(),
+            text: text.into(),
+        }
+    }
+}
+
 fn said_json(said: &[Said]) -> Value {
     said.iter().map(Said::json).collect()
 }
@@ -30,6 +49,14 @@ fn said_json(said: &[Said]) -> Value {
 fn refused(said: &[Said]) -> Refusal {
     let lines: Vec<String> = said.iter().take(10).map(Said::line_text).collect();
     no(400, format!("not saved: {}", lines.join("; ")))
+}
+
+/// Whether a save would take the workflow, by what it needs of its organization.
+fn may_be_saved(root: &Path, org: &str, w: &workflows::Workflow) -> R<()> {
+    match workflows::check_in(root, org, w).0 {
+        wrong if wrong.is_empty() => Ok(()),
+        wrong => Err(refused(&wrong)),
+    }
 }
 
 use super::org_files::{cannot_remove, inside, FileEntry};
@@ -718,6 +745,7 @@ impl Engine {
             |_| crate::agent_files::said_workspace(&before).unwrap_or_default(),
             |p| p.workflow.workspace,
         );
+        let with = given::word_of(body, "with")?.unwrap_or_default();
         let giving = Giving {
             org,
             what: What::Workflow(&read.schedules),
@@ -725,22 +753,18 @@ impl Engine {
             name: &read.name,
             was: &was_for,
             to: &read.workspace,
+            with: &with,
         };
-        self.may_be_given(&giving)?;
-        let on_elsewhere = self.goes_on_elsewhere(&giving)?;
-        let (_, parsed) = workflows::save(root, org, id, text).map_err(|w| refused(&w))?;
-        let detail = json!({"org": org, "id": id, "name": parsed.workflow.name, "file": inside(root, &file), "sha": sha, "was": was, "text": text});
-        self.record_written(
-            &file,
-            Some(&before),
-            FileEntry {
-                action: "workflow.change",
-                subject: &subject_of(org, id),
-                detail,
-            },
-        )?;
-        self.file_kept(org, id, Some(&sha));
-        self.emit(0, 0, "state", json!({"workflow": id, "org": org}));
+        self.may_be_given(&giving)
+            .map_err(|no| self.or_together(root, &read, &giving, no))?;
+        let mut on_elsewhere = self.goes_on_elsewhere(&giving)?;
+        let mut texts = vec![NewText::of(root, org, id, &before, text)];
+        if !with.is_empty() {
+            let (other, its) = self.goes_too(root, &read, &giving)?;
+            on_elsewhere = format!("{on_elsewhere} {its}").trim().into();
+            texts.push(other);
+        }
+        let parsed = self.workflows_written(root, org, &texts)?;
         // Its limits count from now on for the items it has already, too (`actions/room.rs`).
         self.room_soon();
         // A text that could not be read had none that counted.
@@ -756,6 +780,135 @@ impl Engine {
             json!({"ok": true, "id": id, "sha": sha, "workflow": parsed.workflow.shown(), "edges": parsed.workflow.edges_json(),
                 "warnings": said_json(&parsed.warnings), "said": said}),
         )
+    }
+
+    /// The refusal to give a workflow away, and where only another one is in the way that makes tasks on it as it does on that
+    /// one, that both can go at once: `with` in its `api` is the other's id, which the same request may name. Where the
+    /// other one cannot go, it says why instead.
+    fn or_together(
+        &self,
+        root: &Path,
+        read: &workflows::Workflow,
+        giving: &Giving,
+        refusal: Refusal,
+    ) -> Refusal {
+        if !giving.with.is_empty() || may_be_saved(root, giving.org, read).is_err() {
+            return refusal;
+        }
+        let others = given::make_each_other(root, giving.org, read);
+        let with = |id| Giving {
+            with: id,
+            ..*giving
+        };
+        let mut alone = others
+            .iter()
+            .filter(|o| self.may_be_given(&with(&o.id)).is_ok());
+        let Some(other) = alone.next() else {
+            return refusal;
+        };
+        let (then, api) = match self.goes_too(root, read, &with(&other.id)) {
+            Ok(_) => (
+                ": give both to that workspace together".to_string(),
+                Some(json!({"with": other.id})),
+            ),
+            Err(no) => (format!(", and {}", no.text), refusal.api),
+        };
+        Refusal {
+            text: format!(
+                "{}. {:?} and {:?} make tasks on each other, so neither can go first{then}",
+                refusal.text, giving.name, other.name
+            ),
+            api,
+            ..refusal
+        }
+    }
+
+    /// The new text of the workflow `giving.with`, which goes to the same workspace, and how many open tasks go on with it
+    /// elsewhere. Only one that makes tasks on this one, as this one does on it, goes along.
+    fn goes_too(
+        &self,
+        root: &Path,
+        read: &workflows::Workflow,
+        giving: &Giving,
+    ) -> R<(NewText, String)> {
+        let org = giving.org;
+        let other = given::make_each_other(root, org, read)
+            .into_iter()
+            .find(|other| other.id == giving.with)
+            .ok_or_else(|| {
+                bad_input(format!(
+                    "with: the workflow {:?} and {:?} do not make tasks on each other: give each by itself",
+                    giving.with, giving.name
+                ))
+            })?;
+        let its = Giving {
+            org,
+            what: What::Workflow(&other.schedules),
+            id: &other.id,
+            name: &other.name,
+            was: &other.workspace,
+            to: giving.to,
+            with: giving.id,
+        };
+        self.may_be_given(&its)?;
+        let on_elsewhere = match self.goes_on_elsewhere(&its)? {
+            said if said.is_empty() => said,
+            said => format!("Of {:?}: {said}", other.name),
+        };
+        let before = std::fs::read_to_string(workflows::file_of(root, org, &other.id))
+            .map_err(|_| not_found("workflow", &other.id))?;
+        let text = given::text_for(&other.id, &before, giving.to).ok_or_else(|| {
+            conflict(format!(
+                "the text of {:?} says its workspace in a way that is not changed here: change it in its text",
+                other.name
+            ))
+        })?;
+        workflows::parse(&other.id, &text)
+            .map_err(|wrong| refused(&wrong))
+            .and_then(|p| may_be_saved(root, org, &p.workflow))
+            .map_err(|no| Refusal {
+                text: format!("{:?}, which goes along, is {}", other.name, no.text),
+                ..no
+            })?;
+        Ok((
+            NewText::of(root, org, &other.id, &before, &text),
+            on_elsewhere,
+        ))
+    }
+
+    /// Writes these texts, all of them or none, each with an entry in the record: the files first, one right after the
+    /// other, as another workflow may name what changes in the first. Gives the first one's reading.
+    fn workflows_written(&self, root: &Path, org: &str, texts: &[NewText]) -> R<workflows::Parsed> {
+        let put_back = |written: &[NewText]| {
+            for t in written {
+                super::org_files::put_back(&t.file, &t.before);
+            }
+        };
+        let mut read = Vec::new();
+        for (n, t) in texts.iter().enumerate() {
+            match workflows::save(root, org, &t.id, &t.text) {
+                Ok((_, parsed)) => read.push(parsed),
+                Err(wrong) => {
+                    put_back(&texts[..n]);
+                    return Err(refused(&wrong));
+                }
+            }
+        }
+        for (t, parsed) in texts.iter().zip(&read) {
+            let sha = ledger::hex::sha256_hex(&t.text);
+            let detail = json!({"org": org, "id": t.id, "name": parsed.workflow.name, "file": inside(root, &t.file), "sha": sha,
+                "was": ledger::hex::sha256_hex(&t.before), "text": t.text});
+            let entry = FileEntry {
+                action: "workflow.change",
+                subject: &subject_of(org, &t.id),
+                detail,
+            };
+            self.record_written(&t.file, Some(&t.before), entry)
+                .inspect_err(|_| put_back(texts))?;
+            self.file_kept(org, &t.id, Some(&sha));
+            self.emit(0, 0, "state", json!({"workflow": t.id, "org": org}));
+        }
+        Ok(read.swap_remove(0))
     }
 
     /// Where the person put the boxes: written to the side file, whole. It changes nothing but the drawing.

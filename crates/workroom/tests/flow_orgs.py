@@ -290,6 +290,8 @@ def orgs(base, others):
         check(status == 400 and len(h.ok("GET", "/api/state")["projects"]) == before_n, "a folder is not added into a workspace that its organization does not have", str(said))
         pw = h.ok("POST", "/api/projects", {"path": str(more), "org": "newsroom", "workspace": "marketing"})["id"]
         check(next(p for p in h.ok("GET", "/api/state")["projects"] if p["id"] == pw).get("workspace") == "marketing", "one that is added into its workspace is in it from the start")
+        put = h.entries("project.org")[-1]
+        check((put["subject"], put["detail"]["org"], put["detail"].get("workspace")) == (f"project/{pw}", "newsroom", "marketing"), "with one entry in the record that names both", str(put))
         # What was used, of one workspace: its projects' tasks alone, the rest under "-", and none of another organization's.
         poster = h.new_task(pw, "cost 0.25\nsay done", start=True, title="Poster")
         until(lambda: idle(h.task(poster)), "the poster's turn", 40, 0.1)
@@ -316,7 +318,7 @@ def orgs(base, others):
         new = [e for e in h.entries()[mark:] if e["action"].startswith("workspace.") or e["action"] == "project.workspace"]
         mine = [(e["action"], e["subject"]) for e in new if e["detail"]["org"] == "newsroom" and "marketing" in json.dumps(e["detail"])]
         check(mine == [("workspace.add", "workspace/newsroom/marketing"), ("project.workspace", f"project/{pb}"), ("workspace.change", "workspace/newsroom/marketing"),
-                       ("project.workspace", f"project/{pw}"), ("project.workspace", f"project/{pw}"), ("workspace.remove", "workspace/newsroom/marketing")]
+                       ("project.workspace", f"project/{pw}"), ("workspace.remove", "workspace/newsroom/marketing")]
               and all(e["actor"] == "person" for e in new) and "Marketing and shop" in new[-2]["detail"]["text"],
               "each change is in the record, by the person, with the organization, and a removal keeps what the file said", str(mine))
         seen = lambda org: [e["action"] for e in h.ok("GET", f"/api/record?limit=2000&org={org}")["entries"] if e["action"].startswith("workspace.") or e["action"] == "project.workspace"]
@@ -325,6 +327,8 @@ def orgs(base, others):
         h.ok("POST", f"/api/projects/{pw}/settings", {"key": "org", "value": "default"})
         check(seen("default") == ["workspace.add"] and seen("newsroom") == there and "project.workspace" in there,
               "also once the project is in another organization", f"{seen('default')} {seen('newsroom')}")
+        added = lambda org: [e["subject"] for e in h.ok("GET", f"/api/record?limit=2000&org={org}")["entries"] if e["action"] == "project.org" and e["detail"].get("workspace")]
+        check(added("default") == [] and added("newsroom") == [f"project/{pw}"], "and so does the entry of one that was added into its workspace", f"{added('default')} {added('newsroom')}")
         h.ok("POST", "/api/orgs/default/workspaces/tea/remove")
         # What is left of a workspace that was removed is none.
         status, said = h.call("POST", f"{at}/marketing/remove")

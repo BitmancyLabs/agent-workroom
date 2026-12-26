@@ -141,7 +141,9 @@ impl Placing {
     pub(super) fn of_entry(&self, entry: &Value, org: &str) -> Place {
         let subject = entry["subject"].as_str().unwrap_or("");
         let detail = &entry["detail"];
-        if entry["action"] == "project.workspace" {
+        // Added to an organization and a workspace at once, it is one entry about both.
+        let added = entry["action"] == "project.org" && detail["workspace"].is_string();
+        if added || entry["action"] == "project.workspace" {
             return seen_from(org, detail["org"].as_str());
         }
         let number = |kind: &str| {
@@ -697,6 +699,15 @@ mod tests {
             ),
             (there, here)
         );
+        // So is the one it was added to together with its organization. Put in an organization alone, it goes along.
+        let put = |detail: Value| {
+            at(json!({"action": "project.org", "subject": "project/1", "detail": detail}))
+        };
+        assert_eq!(
+            put(json!({"org": "press", "workspace": "marketing"})),
+            (there, here)
+        );
+        assert_eq!(put(json!({"org": "press"})), (here, there));
         // What an agent suggests, and what the person made of it, by the agent it is about; its notes the same.
         for (action, subject) in [
             ("suggestion.make", "task/20"),

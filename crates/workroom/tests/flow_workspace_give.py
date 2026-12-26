@@ -1,10 +1,10 @@
 """The flow check's `workspace_give` part, in a Workroom of its own: `flow.py WORKROOM --only workspace_give` runs it
 alone. What the parts share is in flowlib.py."""
-import threading
-from flowlib import check, idle, new_repo, says, step_yaml, workflow_yaml, Workroom
+import subprocess, threading
+from flowlib import check, idle, new_repo, says, step_yaml, workflow_yaml, Workroom, WORKROOM
 
 
-# fits: crates/workroom/src/engine/given.rs crates/workroom/src/engine/agents_page.rs crates/workroom/src/engine/workspaces.rs
+# fits: crates/workroom/src/config_cli.rs crates/workroom/src/engine/given.rs crates/workroom/src/engine/agents_page.rs crates/workroom/src/engine/workspaces.rs
 # seconds: 12
 def workspace_give(base, others):
     """A named agent and a workflow are given to one workspace, and a workspace is told what its new tasks get, by the
@@ -16,7 +16,7 @@ def workspace_give(base, others):
     cfg.parent.mkdir(parents=True)
     repos = {name: new_repo(base / f"give-{name}") for name in ("shop", "lab", "loose")}
     cfg.write_text("")
-    h = Workroom(base / "h-workspace-give", {"WORKROOM_CONFIG": str(cfg), "WORKROOM_TEST_LEAD_SETTLE_MS": "200", "WORKROOM_BACKUP_KEEP": "0"}).start(); others.append(h)
+    h = Workroom(base / "h-workspace-give", {"WORKROOM_CONFIG": str(cfg), "WORKROOM_TEST_LEAD_SETTLE_MS": "200"}).start(); others.append(h)
     api = "/api/orgs/press"
     h.ok("POST", "/api/orgs", {"name": "Press"}); h.ok("POST", "/api/orgs", {"name": "Bakery"})
     for name in ("Marketing", "Research"):
@@ -112,6 +112,32 @@ def workspace_give(base, others):
     refused("the webhook alone is in its way too", lambda: letter("marketing"), '"inbox"', without=("Research",))
     h.ok("POST", "/api/hooks/inbox/remove")
 
+    # Two that make tasks on each other: neither can go first, so both go in one request, or none does.
+    makes = lambda id, on: workflow_yaml(id, "split", step_yaml("split", "Split", "active", on={"enter": [f"create_items: [{{title: Next, workflow: {on}}}]"]}, outcomes={"done": "end"}), step_yaml("end", "End", "done"))
+    for id, on in (("ping", "pong"), ("pong", "ping")):
+        h.ok("POST", f"{api}/workflows", {"text": makes(id, on)})
+    ping = lambda to, **more: h.call("POST", f"{api}/workflows/ping/workspace", {"workspace": to, **more})
+    refused("one of two that make tasks on each other is not given alone, and the refusal says what to do", lambda: ping("marketing"), '"ping" and "pong" make tasks on each other', "give both to that workspace together")
+    check((ping("marketing")[1].get("api") or {}).get("with") == "pong", "with the other's id for the page", str(ping("marketing")[1]))
+    refused("one that does not is not given along", lambda: h.call("POST", f"{api}/workflows/letter/workspace", {"workspace": "marketing", "with": "ping"}), "do not make tasks on each other", status=400)
+    h.ok("POST", "/api/hooks", {"id": "inbox", "project_id": loose, "workflow": "pong"})
+    refused("nor are both while something else uses the other", lambda: ping("marketing", **{"with": "pong"}), '"pong" cannot be for "Marketing"', '"inbox"')
+    refused("both are not offered then, and the refusal of one alone says what uses the other", lambda: ping("marketing"), "neither can go first, and", '"pong" cannot be for "Marketing"', '"inbox"', without=("together",))
+    check("with" not in (ping("marketing")[1].get("api") or {}), "so the page has no button for both", str(ping("marketing")[1]))
+    h.ok("POST", "/api/hooks/inbox/remove")
+    changes = len(h.entries("workflow.change"))
+    s, said = ping("marketing", **{"with": "pong"})
+    entries = [e["detail"]["id"] for e in h.entries("workflow.change")[changes:]]
+    check(s == 200 and all("workspace: marketing\n" in text_of(id) for id in ("ping", "pong")) and entries == ["ping", "pong"], "together they are given, each with its entry in the record", f"{said} {entries}")
+    # Nor where the other one's own text would not be taken there: a step of it has an agent of Marketing's.
+    h.ok("POST", f"{api}/agents", {"name": "Zoe", "kind": "claude", "instructions": "z", "workspace": "marketing"})
+    h.ok("POST", f"{api}/workflows/pong", {"text": text_of("pong").replace("    category: active\n", "    category: active\n    agent: zoe\n", 1)})
+    refused("both are not offered where the other one's step has an agent it may not have there", lambda: ping("research"), "neither can go first, and", '"zoe"', without=("together",))
+    check("with" not in (ping("research")[1].get("api") or {}), "nor is there a button for it", str(ping("research")[1]))
+    for id in ("ping", "pong"):
+        h.ok("POST", f"{api}/workflows/{id}/remove")
+    h.ok("POST", f"{api}/agents/zoe/remove")
+
     # Work under way elsewhere goes on, and is counted.
     s, said = letter("marketing")
     check(s == 200 and "open task" not in said["said"], "with nothing in the way it is given", str(said))
@@ -160,11 +186,33 @@ def workspace_give(base, others):
     check("agent_problem" not in mine("marketing"), "a word that can be used has no problem beside it", str(mine("marketing")))
     mia_file.write_text(mia_file.read_text().replace("workspace: marketing", "workspace: research"))
     check("Research" in mine("marketing").get("agent_problem", "") and "workflow_problem" not in mine("marketing"), "one that cannot be used any more says why", str(mine("marketing")))
+    # A schedule then makes nothing in its projects: the command line says it as the page does, unless the project says itself.
+    timed = workflow_yaml("timed", "todo", step_yaml("todo", "To do", "backlog"), step_yaml("end", "End", "done")) + '\nschedules:\n  - {id: tick, cron: "0 0 1 1 *", title: Each time, project: letters}\n'
+    h.ok("POST", f"{api}/workflows", {"text": timed}); setting(shop, key="intake", value="letters")
+    schedules = lambda: subprocess.run([WORKROOM, "config", "schedules"], env={**h.env, "WORKROOM_HOME": str(h.home)}, capture_output=True, text=True, timeout=60)
+    problem, ran = h.ok("GET", "/api/schedules?org=press")["schedules"][0]["problem"], schedules()
+    check(problem and "Mia" in problem and ran.returncode == 1 and f"MAKES NOTHING: {problem}" in ran.stdout, "workroom config schedules says why a schedule makes nothing, in the page's words", f"{problem} / {ran.stdout}{ran.stderr}")
+    h.ok("POST", f"/api/projects/{shop}/new-tasks", {"kind": "claude", "model": "", "effort": ""}); ran = schedules()
+    check(ran.returncode == 0 and "MAKES NOTHING" not in ran.stdout, "and nothing of it where the project chooses its own agent", ran.stdout + ran.stderr)
+    h.ok("POST", f"/api/projects/{shop}/new-tasks", {"kind": "", "model": "", "effort": ""}); setting(shop, key="intake", unset=True); h.ok("POST", f"{api}/workflows/timed/remove")
     s, said = bench_says("marketing", about="Still saved")
     check(s == 200 and "agent: mia\n" in bench("marketing").read_text(), "the rest of the workspace can be changed all the same", str(said))
     s, said = bench_says("marketing", agent="", workflow="")
     check(s == 200 and "agent:" not in bench("marketing").read_text() and "workflow:" not in bench("marketing").read_text(), "and an empty word takes each out", bench("marketing").read_text())
-    give(""); letter("")
+    give("")
+
+    # A folder that the settings file gives Marketing's workflow is added to the press and to a workspace at once: it is judged
+    # by the workspace it goes to, and is there in one save.
+    new = new_repo(base / "give-new").resolve()
+    cfg.write_text(f'{cfg.read_text()}\n[projects."{new}"]\nworkflow = "letter"\n')
+    add = lambda to: h.call("POST", "/api/projects", {"path": str(new), "org": "press", "workspace": to})
+    refused("a project is not added to a workspace that may not use its workflow", lambda: add("research"), '"Marketing"', '"Research"')
+    s, said = add("marketing")
+    check(s == 200, "it is added to the one that may", str(said))
+    its = h.ok("GET", f"/api/projects/{said.get('id', loose)}/settings"); entry = h.entries("project.org")[-1]["detail"]
+    check((its["org"], its["workspace"], its["workflow"]) == ("press", "marketing", "letter") and (entry["org"], entry.get("workspace")) == ("press", "marketing"), "in both, with its workflow, and the record has it as one change", f"{its['org']} {its['workspace']} {entry}")
+    setting(said.get("id", loose), key="workflow", unset=True)
+    letter("")
 
     # Two changes at once: the agent to Marketing, and Research's new tasks to the agent. One of them is refused, always.
     for n in range(6):

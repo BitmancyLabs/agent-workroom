@@ -269,7 +269,15 @@ try {
   await load("workflowLines");
   await load("workflowModel");
   await load("workflowEdits", { "./workflowLines": 'export * from "./workflowLines.mjs";', "./workflowModel": 'export * from "./workflowModel.mjs";' });
-  const wf = await load("workflowText", Object.fromEntries(["Lines", "Model", "Edits"].map((n) => [`./workflow${n}`, `export * from "./workflow${n}.mjs";`])));
+  const time = await load("time");
+  await load("attempts");
+  const attempts = 'export * from "./attempts.mjs";';
+  await load("move", { "./time": 'export * from "./time.mjs";', "./attempts": attempts });
+  const words = await load("words", { "./appState": "export const getAppState = () => null;", "./time": "export const restEnds = () => '';", "./move": 'export * from "./move.mjs";', "./attempts": attempts });
+  const wf = await load("workflowText", Object.fromEntries([...["Lines", "Model", "Edits"].map((n) => `workflow${n}`), "words"].map((n) => [`./${n}`, `export * from "./${n}.mjs";`])));
+  check("a new step's id is made from its name as every id is, and starts with a letter", () => {
+    for (const [name, id] of [["Prüfen", "prufen"], ["Größe prüfen & senden", "grosse-prufen-senden"], ["2. Entwurf", "entwurf"], ["Draft it", "draft-it"]]) assert.equal(wf.newId(name, []), id);
+  });
   const long = "Read every change the agent made and say what it broke";
   check("a new id from a long name is at most 40 characters, as the program takes ids", () => {
     const first = wf.newId(long, []);
@@ -599,7 +607,6 @@ try {
     assert.equal(after({ op: "key", step: "a", key: "on_cap", value: "" }).steps[0].on_cap, undefined);
     assert.equal(wf.apply(m, { op: "top", key: "id", value: "x" }), m, "a file's id is not the model's");
   });
-  const time = await load("time");
   const now = 1_800_000_000;
   check("a short age is said in the fewest letters, and a missing time says nothing", () => {
     assert.deepEqual([0, 59, 60, 3599, 3600, 86399, 86400 * 3].map((d) => time.ago(now - d, now)), ["0s", "59s", "1m", "59m", "1h", "23h", "3d"]);
@@ -620,10 +627,6 @@ try {
     for (const far of [now + 5 * 86400, now - 60]) assert.equal(time.resetWords(iso(far), now), time.dateTime(far));
     assert.equal(time.resetWords("next week", now), "next week");
   });
-  await load("attempts");
-  const attempts = 'export * from "./attempts.mjs";';
-  await load("move", { "./time": 'export * from "./time.mjs";', "./attempts": attempts });
-  const words = await load("words", { "./appState": "export const getAppState = () => null;", "./time": "export const restEnds = () => '';", "./move": 'export * from "./move.mjs";', "./attempts": attempts });
   check("the page names a new agent's file as the server does", () => {
     // The names of `a_name_becomes_a_file_name` in agent_files.rs.
     for (const [name, id] of [["  Docs / Writer (v2) ", "docs-writer-v2"], ["Müller", "muller"], ["MU\u0308LLER & Söhne", "muller-sohne"], ["Café Éclair", "cafe-eclair"],

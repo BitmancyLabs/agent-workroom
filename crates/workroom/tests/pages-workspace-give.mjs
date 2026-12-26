@@ -158,6 +158,14 @@ try {
   await b.click("#wf-new-instead");
   const copy = await waitFor(async () => flow("proofs-for-all"), "the copy", 10000);
   ok(copy.workspace === "marketing" && copy.ok, "made for Marketing instead, with one press", q(copy));
+  // Two workflows that make tasks on each other go together, with one press.
+  const makes = (id, on) => post("/api/orgs/default/workflows", { text: `schema: 1\nid: ${id}\nname: The ${id}\nstart: split\nsteps:\n  - id: split\n    name: Split it\n    category: active\n    on:\n      enter:\n        - create_items: [{title: Next, workflow: ${on}}]\n    outcomes: {done: end}\n  - id: end\n    name: End\n    category: done\n` });
+  await makes("ping", "pong"); await makes("pong", "ping");
+  await flowSettings("ping"); await pick("#wf-who", "Marketing"); await b.click("#wf-save"); await b.wait("#wf-both", 10000);
+  ok(/make tasks on each other/.test(await text("#wf-why")) && (await text("#wf-both")) === "Give both to Marketing" && !(await flow("ping")).workspace, "a workflow that makes tasks on another, as that does on it, is refused alone, with a way to give both", `${await text("#wf-why")} / ${await text("#wf-both")}`);
+  await w.shot("give-both.png"); await b.click("#wf-both"); await b.gone("#wf-both", 10000);
+  ok((await flow("ping")).workspace === "marketing" && (await flow("pong")).workspace === "marketing", "and one press gives both");
+  for (const id of ["ping", "pong"]) await post(`/api/orgs/default/workflows/${id}/remove`);
 
   // ------------------------------------------------------------------- a word that somebody made wrong in a text editor
   const { file } = await agent("copy-editor"), was = fs.readFileSync(file, "utf8");

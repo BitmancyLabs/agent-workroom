@@ -47,6 +47,7 @@ fn giving<'a>(what: What<'a>, id: &'a str, was: &'a str, to: &'a str) -> Giving<
         name: id,
         was,
         to,
+        with: "",
     }
 }
 

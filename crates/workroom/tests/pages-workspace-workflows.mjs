@@ -46,6 +46,17 @@ try {
   ok(true, "and it goes when the webhook is out of the way");
   await post(`/api/projects/${repo}/settings`, { key: "workflow", value: "letter" });
 
+  // A project names the workflow that is the press's default too: that one is picked, and shown as picked.
+  await post(`/api/projects/${repo}/settings`, { key: "workflow", value: "simple" });
+  await b.reload(); await b.wait(`${row} .project-org button`, 20000); await pick(`${row} .project-org`, "Press");
+  await b.wait("#org-move button[aria-label^='Workflow for its new tasks']", 10000); await b.settle();
+  const shown = await b.evaluate("document.querySelector(\"#org-move button[aria-label^='Workflow for its new tasks']\").innerText"), form = await b.text("#org-move");
+  const usual = (await get("/api/orgs/press/workflows")).workflows.find((x) => x.id === "simple").name;
+  ok(shown.includes(usual) && !/Choose/.test(shown), "a workflow that the other organization has by the same id, as its default, is shown as picked", shown);
+  ok(!/is not Press/.test(form) && /workflow of their own where it is now/.test(form), "and the form does not say that it is not there to give", form);
+  await press("Cancel"); await noDialog();
+  await post(`/api/projects/${repo}/settings`, { key: "workflow", value: "letter" });
+
   // Moved to the press.
   await w.open("orgs"); await b.reload(); await b.wait(`[data-project="${repo}"] .project-org button`, 20000);
   await pick(`[data-project="${repo}"] .project-org`, "Press");
@@ -85,6 +96,29 @@ try {
   await choose("The project’s usual workflow"); await w.shot("webhook-form.png");
   await press("Cancel"); await noDialog();
 
+  // A link to a webhook, from a page that kept the list of before: the form has what the webhook is now.
+  await post("/api/hooks", { id: "inbox", project_id: shop, title: "/before" });
+  await b.reload(); await b.wait("[data-hook=inbox]", 20000);
+  await b.goto(`${w.url}#workflows`); await b.wait("#wf-list", 10000);
+  await post("/api/hooks/inbox", { title: "/after" });
+  await b.goto(`${w.url}#triggers?hook=inbox`); await b.wait("#hook-form", 10000);
+  const titles = await b.evaluate("[...document.querySelectorAll('#hook-form input')].map((e) => e.value)");
+  ok(titles.includes("/after") && !titles.includes("/before"), "a webhook opened by a link is as it is now, not as the page had it", JSON.stringify(titles));
+  await press("Cancel"); await noDialog();
+
+  // The projects' settings are read slowly, and then not at all: the form does not say that no project may use it.
+  const HELD = "{ window.gate = 'hold'; const f = window.fetch; window.fetch = async (...a) => { if (/\\/api\\/projects\\/\\d+\\/settings/.test(String(a[0]?.url ?? a[0])) && window.gate !== 'open') { while (window.gate === 'hold') await new Promise((r) => setTimeout(r, 50)); if (window.gate === 'fail') return new Response('{\"error\":\"not now\"}', { status: 500 }); } return f(...a); }; }";
+  const readable = await b.onLoad(HELD);
+  await w.open("workflows"); await b.reload(); await b.wait("#wf-list [data-workflow=open]", 20000);
+  await b.tap("#wf-list [data-workflow=open] [aria-label^='More for']"); await press("Use for a project…", "[role=menuitem]"); await b.wait("#wf-use", 10000); await b.settle();
+  const slow = await b.evaluate("document.querySelector('#wf-use').outerHTML");
+  ok(/Reading which projects may use it/.test(slow) && !/No project here/.test(slow), "while the projects' settings are read, the form says that it reads", await b.text("#wf-use"));
+  await b.evaluate("window.gate = 'fail'");
+  await b.until("/could not be read/.test(document.querySelector('#wf-use')?.innerText ?? '')", "the form to say that they could not be read", 20000);
+  ok(!/No project here/.test(await b.text("#wf-use")), "and where they cannot be, it says that", await b.text("#wf-use"));
+  await b.evaluate("window.gate = 'open'"); await press("Try again", "#wf-use button"); await b.wait("#wf-use button[aria-label^='Project:']", 10000);
+  await press("Cancel"); await noDialog(); await readable();
+
   // A workflow used for a project.
   await w.open("workflows");
   const useFor = async (id) => {
@@ -99,5 +133,6 @@ try {
   ok(/shop\s+now: Open letter \(the project's own\)/.test(its) && !its.includes(name), "the one for Sales is offered to its project only, which says that it has its own now", its);
   await choose("shop"); await b.viewport(390, 844); await b.settle();
   ok(await fits(), "it fits a phone"); await w.shot("use-for-phone.png");
+  ok(/Back to Sales’s workflow/.test(await b.text("#wf-use")), "and the way back is to the workflow of its workspace, by name", await b.text("#wf-use"));
 } catch (e) { ok(false, "the checks ran to their end", e.stack ?? String(e)); }
 await w.done();

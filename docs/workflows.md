@@ -1083,7 +1083,7 @@ set on the page (the Schedules page offers it beside a schedule whose word no pr
 settings show it under Schedules), on the command line, in a text editor, or over the API
 (`POST /api/projects/N/settings` with `{"key": "intake", "value": "letters"}`, recorded as `project.intake`); exactly one project of the workflow's organization must carry it, or
 the schedule makes nothing and says why. The same goes for a workflow of one workspace, while the project is not in that
-workspace. With schedules off no schedule makes an item, at its time or by your
+workspace, and for a schedule that names no agent, while the agent that the project's new tasks get cannot be used. With schedules off no schedule makes an item, at its time or by your
 hand.
 
 Every workflow file's schedules fire, so Copy on the page keeps a copied workflow's `schedules:` as comments: each
@@ -1113,7 +1113,7 @@ that name as its `source`. `principal` is the schedule itself for the clock and 
 |---|---|
 | `GET /api/schedules` | every schedule as the files are now: whether schedules are on, when each fires next (UTC), the project it would make its item in (`needs_project` when none of its organization carries the word), why it would make none, the item it made last, and where its items are made (`lands`: the step, and `then`: `starts`, `asks` when the step only waits for you, or `nothing`) |
 | `POST /api/schedules/ORG/WORKFLOW/ID/fire` | fire it now: the same as at its time, with you as the principal. Refused while schedules are off |
-| `workroom config schedules` | the same list in a terminal; ends with 1 when one would make nothing |
+| `workroom config schedules` | the same list in a terminal, with why one would make nothing; ends with 1 when one would |
 
 What a schedule is not: a way to run a command at a time (it makes an item; what happens then is the workflow's
 steps), and not a promise that something ran while the machine was off. Items can also be made from outside, by
@@ -1388,7 +1388,7 @@ out by the page. A step it names that the workflow does not have is passed over.
 | `POST /api/orgs/ORG/workflows` | make one from `{"text": "..."}`; its id is the `id` in the text |
 | `GET /api/orgs/ORG/workflows/ID/items` | the items under way in it, in the projects that are in the organization now: `{id, project, title, step, working, moves}`, with the last moves of each, oldest first, as `{n, from, to, word}`. The 200 that came to their step last. A move made after the answer has an `n` above its `last` |
 | `POST /api/orgs/ORG/workflows/ID` | replace its text. With `"base_sha"`, refused when the file is not that version any more. A text that gives it to a workspace is refused (409) while something elsewhere [uses it](agents.md#a-workspaces-own) |
-| `POST /api/orgs/ORG/workflows/ID/workspace` | `{"workspace": "WORKSPACE"}` gives it to that workspace, an empty one to everybody: only that one line of its text changes. Refused as such a text is, and for the built-in workflow and `default.yaml`; `said` in the answer tells how many open tasks elsewhere go on with it |
+| `POST /api/orgs/ORG/workflows/ID/workspace` | `{"workspace": "WORKSPACE"}` gives it to that workspace, an empty one to everybody: only that one line of its text changes. Refused as such a text is, and for the built-in workflow and `default.yaml`; `said` in the answer tells how many open tasks elsewhere go on with it. Two workflows that make tasks on each other go in one request: `with` names the other one. The refusal of one alone has its id under `api`, as `with`, where both together may go |
 | `POST /api/orgs/ORG/workflows/ID/layout` | `{"positions": {...}}` |
 | `POST /api/orgs/ORG/workflows/ID/remove` | remove the file and its layout. Refused while a project or a workspace names it |
 | `GET /api/orgs/ORG/prompts` | the organization's prompts: each file under `prompts/` and each path a step names, with `used_by` (the workflow and step of each), its `sha`, and `problem` when a step could not read it |

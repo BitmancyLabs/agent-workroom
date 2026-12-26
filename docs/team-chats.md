@@ -60,7 +60,7 @@ same Save and Put in a project.
 ## The project it is about
 
 A team chat can be about a project of its organization: pick it when you make the team chat, or later with the button in
-its head. Then each of its agents reads the project's folder, read-only, from its next answer on, so the brief you put there
+its head. A new one then lists only the agents that project may use, and says how many are for other workspaces. Then each of its agents reads the project's folder, read-only, from its next answer on, so the brief you put there
 is the brief all of them have; none has to ask for it. They are shown the folder as it is on this computer, with
 everything in it, and can change nothing there. What they make is the team's, and you put it into the project with
 **Files**, which offers that project first. Pick another project, or none, and they stop reading

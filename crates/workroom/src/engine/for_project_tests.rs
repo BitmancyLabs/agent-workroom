@@ -239,7 +239,7 @@ enum Reads {
 use Reads::{Asks, Not};
 
 #[rustfmt::skip]
-const READS: [(&str, &str, Reads); 61] = [
+const READS: [(&str, &str, Reads); 63] = [
     ("api/apart.rs", "workflows_elsewhere", Not("a list of workflows")),
     ("config_cli.rs", "change_project_workflow", Asks),
     ("config_cli.rs", "schedules_main", Asks),
@@ -263,9 +263,11 @@ const READS: [(&str, &str, Reads); 61] = [
     ("engine/for_project.rs", "wrong_word", Asks),
     ("engine/for_project.rs", "what_is_for", Not("what stands in the way of a workspace's removal")),
     ("engine/for_project.rs", "may_move", Asks),
+    ("engine/for_project.rs", "usual_agent_refused", Asks),
     ("engine/for_project.rs", "agent_for_project", Asks),
     ("engine/for_project.rs", "new_tasks_get", Asks),
     ("engine/from_message.rs", "first_agent", Not("what fills the form of a new task, which asks as it is made")),
+    ("engine/given.rs", "make_each_other", Not("which workflows go to a workspace together")),
     ("engine/given.rs", "files_in_the_way", Not("which workflows use one that is to be given to a workspace")),
     ("engine/intake.rs", "schedules_found", Not("every schedule there is: each is asked as it is shown and as it makes a task")),
     ("engine/intake.rs", "hook_project", Asks),
