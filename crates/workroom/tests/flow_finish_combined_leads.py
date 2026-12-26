@@ -167,7 +167,8 @@ def finish_combined_ways(base, others):
 
     # Paused while its agent combines, which ends that turn: the person has it combined later.
     p, folder = r.project("cut")
-    t = r.approved(p, "reads", "onclash page.txt both\noncombine waitfor go\nwritenow page.txt second")
+    # It waits before it writes the two together: a pause that comes after that finds them combined.
+    t = r.approved(p, "reads", "oncombine waitfor go\noncombine writenow page.txt both\nwritenow page.txt second")
     r.newer(p)
     h.finish(t)
     h.wait(t, lambda v: v["task"]["state"] == "working")
