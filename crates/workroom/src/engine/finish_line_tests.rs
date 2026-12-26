@@ -220,6 +220,14 @@ impl Place {
         does();
     }
 
+    /// Workroom ends at `at`: in what `does` does, or in a look of its own beside that, which may be there first. It moves
+    /// no line after that; the next one is a new engine over the same folders.
+    pub(in crate::engine) fn cut(&self, at: &'static str, does: impl FnOnce()) {
+        *lock(&self.e.finish_line.cut) = at;
+        let _ = catch_unwind(AssertUnwindSafe(does));
+        assert!(*lock(&self.e.finish_line.ended), "{at}: it was not cut");
+    }
+
     pub(in crate::engine) fn set(&self, sql: &str, id: i64) {
         self.e.db(|c| db::exec(c, sql, params![id])).unwrap();
     }
@@ -876,18 +884,12 @@ fn a_choice_between_two_versions_holds_only_for_the_versions_that_were_seen() {
 
 /// Workroom ends at `at` while `t` goes in; then it starts again over the same data.
 fn stop_at(p: &mut Place, t: i64, at: &'static str) {
-    *lock(&p.e.finish_line.cut) = at;
-    assert!(
-        catch_unwind(AssertUnwindSafe(|| p.finish(t))).is_err(),
-        "{at}"
-    );
+    p.cut(at, || drop(p.finish(t)));
     assert_eq!(p.e.finish_row(t).unwrap()["state"], "going", "{at}");
     // Its command after Finish is still to start: whoever waits for the task is not told that it is over.
     if p.state(t) == "merged" {
         assert_eq!(p.e.standing_word(t), "finishing", "{at}");
     }
-    // What still runs of it, such as who watches the command after Finish, moves nothing any more.
-    lock(&p.e.finish_line.going).insert(p.project, false);
 }
 
 #[test]

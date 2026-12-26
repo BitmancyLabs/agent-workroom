@@ -81,6 +81,9 @@ pub(super) struct Line {
     /// Where a test ends the finish half way.
     #[cfg(test)]
     pub(super) cut: Mutex<&'static str>,
+    /// It was ended there: this Workroom moves no line any more, whatever of it still runs.
+    #[cfg(test)]
+    ended: Mutex<bool>,
     /// A test has the line looked along the moment a task stands in it.
     #[cfg(test)]
     looked_at: Mutex<bool>,
@@ -581,6 +584,10 @@ impl Engine {
     // ------------------------------------------------------------------ who goes next
 
     pub(super) fn finish_begin(&self, project_id: i64) -> Option<Moving> {
+        #[cfg(test)]
+        if *lock(&self.finish_line.ended) {
+            return None;
+        }
         let engine = self.me.get().and_then(std::sync::Weak::upgrade)?;
         let mut going = lock(&self.finish_line.going);
         if let Some(again) = going.get_mut(&project_id) {
@@ -2080,6 +2087,9 @@ impl Engine {
         #[cfg(test)]
         if *lock(&self.finish_line.cut) == at {
             *lock(&self.finish_line.cut) = "";
+            // While the line is still held: afterwards who watches a command after Finish could take it at once, and go
+            // on beside the Workroom that the test starts next.
+            *lock(&self.finish_line.ended) = true;
             panic!("the finish is cut at {at}, on purpose");
         }
         if let Some(file) = test_hook!("WORKROOM_TEST_FINISH_CUT_FILE") {
