@@ -50,7 +50,7 @@ pub(super) enum Look {
 }
 
 /// What an agent is told of a check that ended: how, and the useful part of what it wrote.
-fn told_of(check: &Value) -> String {
+pub(super) fn told_of(check: &Value) -> String {
     let text = |k: &str| check[k].as_str().unwrap_or("");
     let command = text("command");
     match text("state") {
@@ -484,6 +484,9 @@ impl Engine {
             if self.waits_for_check(id)
                 || !self.failed_at_finish(id, cid, check["head"].as_str().unwrap_or(""))
                 || self.failure_was_seen_to(id, cid)
+                // Its reader gets the combined work with this failure (`combined.rs`).
+                || (self.combining_leads(id)
+                    && !self.failure_at_finish_leads(id, cid, check["head"].as_str().unwrap_or("")))
             {
                 continue;
             }

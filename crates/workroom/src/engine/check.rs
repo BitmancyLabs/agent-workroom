@@ -976,7 +976,9 @@ impl Engine {
         // the end is written: whoever reads that end may move the item on at once, and it waits no more.
         let followed = end.state == NOT_NEEDED
             || self.check_is_followed(task_id, false)
-            || (end.state == "failed" && self.failure_at_finish_leads(task_id, cid, &head));
+            || (end.state == "failed"
+                && (self.failure_at_finish_leads(task_id, cid, &head)
+                    || self.combining_leads(task_id)));
         let output = tail(&redact(&end.output), MAX_CHECK_OUTPUT);
         let _ = self.db(|c| {
             db::exec(

@@ -448,6 +448,15 @@ impl Engine {
                         into_words(&project)
                     ),
                 )),
+                // Its workflow says what follows, so nothing is asked first: it is combined as one that waited in line.
+                Landed::No
+                    if why.api.as_ref().is_some_and(|a| {
+                        a["combine"].is_object() || a["both_changed"].is_array()
+                    }) && self.combined_leads(task_id) =>
+                {
+                    self.finish_refused(&row, &project, &why);
+                    self.finish_waits(task_id)
+                }
                 Landed::No => {
                     // As it is refused with nobody in line: the answer says why, and nothing stays of it.
                     self.finish_put_back(task_id);
@@ -1134,7 +1143,7 @@ impl Engine {
             .api
             .as_ref()
             .is_some_and(|a| a["both_changed"].is_array());
-        if asked && choice {
+        if asked && choice && !self.combined_leads(int(row, "task_id")) {
             return Some(why);
         }
         if its_line && self.finish_move(int(row, "task_id"), "waits", "going") {
@@ -1392,8 +1401,11 @@ impl Engine {
             let words = reason(&why.text);
             let words = words.split(". Choose for each").next().unwrap_or(&words);
             // Its agent puts two versions together where there are two; one that one side removed is the person's
-            // choice, and so is one they chose for before.
-            if ask("agent") != true || !self.finish_combines(row, project, words, "choice") {
+            // choice, and so is one they chose for before. Where a reader is to see the result, that choice is made in the
+            // task's copy too, not in the project.
+            let (agent, leads) = (ask("agent") == true, self.combined_leads(task_id));
+            let kind = if agent { "choice" } else { "choose" };
+            if !(agent || leads) || !self.finish_combines(row, project, words, kind) {
                 self.finish_leaves(row, words, "choice");
             }
             return true;
@@ -1570,7 +1582,7 @@ impl Engine {
     /// The person had the task brought up to date: what it was sent back for is being seen to. One that waits is
     /// looked at for its work as always.
     pub(super) fn finish_updated(&self, task_id: i64) {
-        if self.left_finish_line(task_id) {
+        if self.left_finish_line(task_id) && !self.finish_combines_again(task_id) {
             self.finish_let_go(task_id, "you updated it");
         }
     }

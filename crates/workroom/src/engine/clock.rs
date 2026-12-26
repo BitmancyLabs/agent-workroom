@@ -54,6 +54,9 @@ impl Engine {
                     engine.plans_look();
                     // Turns that wait for room: a limit may have changed, or memory come free, with no turn ending.
                     engine.line_soon();
+                    // Work that was combined at Finish, where its workflow says what follows: only here, since the end of
+                    // a turn holds its task until the line is looked at.
+                    engine.combined_go_on();
                     // Tasks that start after others: what held one back may be over, or Workroom has just started.
                     engine.after_soon();
                     // Items that wait for room in their workflow: a person may have answered one, or changed a limit.

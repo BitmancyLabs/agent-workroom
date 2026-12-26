@@ -58,6 +58,7 @@ pub(super) use beside::ENDED_EARLY;
 mod blocked;
 mod children;
 mod closing;
+mod combined;
 mod command;
 mod command_wait;
 pub(super) use command_wait::take_said_before;
@@ -130,6 +131,8 @@ fn actor_of(org: &str, workflow: &str) -> String {
 
 /// What a [`Cause`] is `by` where the project's check failed at Finish (`project_check.rs`).
 const BY_FINISH: &str = "finish";
+/// The same where the item's work was combined with newer work at Finish (`combined.rs`).
+const BY_COMBINED: &str = "combined";
 
 /// What set a list of actions off: the person, or an event (a turn's end, an item's end), and by which act.
 #[derive(Clone, Debug)]
@@ -1484,11 +1487,17 @@ impl Engine {
             }
         }
         self.db(|c| {
+            let both = db::write_tx(c)?;
             db::exec(
-                c,
+                &both,
                 "UPDATE tasks SET step_ts = CAST(strftime('%s', 'now') AS INTEGER), step = ?1, visits = ?2, flow = ?3 WHERE id = ?4",
                 params![to, visits.to_string(), flow.text(), at.task_id],
-            )
+            )?;
+            // One or the other: a start finds the item moved, or still to be moved.
+            if chain.cause.by == BY_COMBINED {
+                combined::row_goes(&both, at.task_id)?;
+            }
+            both.commit().map_err(|e| e.to_string())
         })
         .map_err(|r| r.text)?;
         drop(one_decides);
@@ -1506,6 +1515,8 @@ impl Engine {
         // Why an item goes on that rested, finished by the person.
         let how = if chain.cause.by == BY_FINISH && chain.moves == 0 {
             format!("{how}, because the project's check failed at Finish")
+        } else if chain.cause.by == BY_COMBINED && chain.moves == 0 {
+            format!("{how}, because its work was combined with newer work at Finish")
         } else {
             how
         };
