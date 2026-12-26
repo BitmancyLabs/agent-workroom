@@ -117,6 +117,8 @@ def kept_for_me(base, others):
         l = w.held(f)
         noted = lambda v: [e["data"]["text"] for e in v["events"] if e["kind"] == "note" and "Waiting for a limit to reset" in e["data"].get("text", "")]
         v = h.wait(f, noted)
+        # The turn of the step before is over a moment after the next step waits; until then it says "working".
+        until(lambda: h.ok("GET", f"/api/tasks/{f}/status")["standing"] != "working", "the turn of the step before to be over")
         ran = subprocess.run([WORKROOM, "task", "show", str(f), "--port", h.url.rsplit(":", 1)[1]], env=h.env, text=True, capture_output=True, timeout=60)
         check("first-ran" in says(v) and "second-ran" not in says(v) and l["words"] == "Waiting for a limit to reset"
               and all(x in l["why"] for x in ("you keep the last 20% of", "“Weekly limit” is 85% used", "when the limit resets, ")) and "5-hour" not in l["why"],
