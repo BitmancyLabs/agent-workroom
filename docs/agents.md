@@ -1221,6 +1221,10 @@ project, whatever is chosen. On Usage the figures are the workspace's, and the b
 then its projects', then the organization's and the others that count it too. How many are left out is said there. A workspace
 can have [a budget of its own](budgets.md#a-budget): "Set a budget" at it on the Organizations page.
 
+Agents and Workflows have the same choice, and it goes along to them. With Marketing chosen they list its own first, then the
+organization's, and one line says how many for other workspaces are not shown, with "Show all workspaces". "No workspace" lists
+what everybody can use. An agent or a workflow that is open stays open, whatever is chosen.
+
 **A workspace may ask for more than its organization does.** Its `workspace.md` may have an organization's limits, with the
 same words, and standing notes after the header:
 
@@ -1321,7 +1325,12 @@ its new tasks get and who says so.
 You set all of it on the page. An agent's form and a workflow's settings have "Who can use it": the whole organization, or one
 workspace; a card names the workspace of one that is not everybody's. The workspace's form on the Organizations page has "New
 tasks here get". New task starts with what the task would get, says "from Marketing" beside it, and can choose another, or none.
-Where a list leaves some out, a line under it says how many are for other workspaces.
+Where a list leaves some out, a line under it says how many are for other workspaces. A project's settings say under New tasks
+which agent and workflow its new tasks get and from where, and that the project's own choice comes first; its own workflow is
+chosen on the Workflows page, with "Use for a project…". Where a move to another workspace is refused, and where a schedule or a
+webhook would make nothing because of its project's workspace, a button leads to the place where that is changed. There is none
+where the workspace itself cannot be used: the reason then says to put it right, or to choose for the project itself.
+In the API that place is `change` (`what`: `workflow`, `coordinator`, `webhook`, `workspace` or `project`, and its `id`): under `api` in the refusal, and beside `problem` in `GET /api/schedules` and `GET /api/hooks`.
 
 - An agent or a workflow is not given to a workspace while something elsewhere uses it and could not choose it any more. For an
   agent that is another workspace's new tasks, a coordinator, a step or a schedule of a workflow that is not that

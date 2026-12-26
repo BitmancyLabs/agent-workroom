@@ -631,7 +631,12 @@ impl Engine {
     ) -> R<()> {
         let project = self.db(|c| project_folder::at(c, dir))?;
         let lead = for_project::lead_of(project.as_ref());
-        for_project::may_move(orgs::root().as_deref(), settings, dir, to, &lead).map_err(conflict)
+        for_project::may_move(orgs::root().as_deref(), settings, dir, to, &lead).map_err(|stands| {
+            Refusal {
+                api: stands.change.map(|change| json!({"change": change})),
+                ..conflict(stands.text)
+            }
+        })
     }
 
     /// Put a project in an organization (`org = "ID"` in the project's table of the settings file), or back in

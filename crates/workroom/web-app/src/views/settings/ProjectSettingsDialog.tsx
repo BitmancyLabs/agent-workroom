@@ -96,7 +96,7 @@ export function ProjectSettingsDialog() {
         }} /></div>
         {hasWorkspaces(here) ? <div hidden={!parts.workspace}><ProjectWorkspace v={v} here={here} onSaved={(nv) => { setV(nv); afterSave(); }} /></div> : null}
         {project ? <div hidden={!parts.instructions}><ProjectInstructions key={project.id} p={project} /></div> : null}
-        {project ? <div hidden={!parts["new-tasks"]}><ProjectNewTasks key={`nt${project.id}`} p={project} st={st} /></div> : null}
+        {project ? <div hidden={!parts["new-tasks"]}><ProjectNewTasks key={`nt${project.id}`} p={project} st={st} here={here} gets={v.new_tasks} onSaved={() => void api("GET", `/api/projects/${v.project}/settings`).then(setV, () => {})} /></div> : null}
         {project ? <div hidden={!parts.coordinator}><ProjectCoordinator key={`${project.id}\n${project.lead_on}\n${project.lead_agent}\n${project.lead_may}\n${project.lead_wakes}`} p={project} st={st} /></div> : null}
         {project && here ? <div hidden={!parts.budgets}><ProjectBudgets p={project} here={here} /></div> : null}
         {groups.map(([k, title]) => (

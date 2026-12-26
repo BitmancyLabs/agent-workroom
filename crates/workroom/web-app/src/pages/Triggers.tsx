@@ -13,7 +13,7 @@ import { isChatProject } from "@/lib/chats";
 import { orgName as nameOfOrg, useHere } from "@/lib/here";
 import { ScopeLine, useScope } from "@/components/app/scope";
 import { setOrg, useOrg } from "@/lib/org";
-import { go as goThere, useNav } from "@/lib/route";
+import { go as goThere, useNav, useRoute } from "@/lib/route";
 import { cn } from "@/lib/utils";
 import { getsWords, intakeReplaceAsk, useNewTasksGet, useWorkflowsFor, useWorkflowsLive, workflowPlace } from "@/lib/workflows";
 import { toast } from "@/lib/toast";
@@ -25,6 +25,7 @@ import { whole } from "@/lib/figures";
 import { flowOf, isClosed } from "@/lib/words";
 import { Pill } from "@/components/app/pill";
 import { CopyText } from "@/components/app/copy";
+import { ChangeThere, type Change } from "@/components/app/change-there";
 import { ForOthers } from "@/components/app/who-can-use";
 import { Field, FormDialog, Refusal, TextInput } from "@/components/app/form";
 
@@ -40,11 +41,13 @@ type Schedule = {
   // Where its items are made and whether they start there; whether no project carries its word yet.
   lands?: { step: string; name: string; then: "starts" | "asks" | "nothing" }; needs_project?: boolean;
   missed_ts: number | null; last: Last;
+  // Where what the problem is about is changed, if that is one place.
+  change: Change | null;
 };
 type Schedules = { on: boolean; said: string; setting: string; schedules: Schedule[]; elsewhere?: number };
 type Hook = {
   id: string; project: string; workflow: string; org: string; title: string; project_id: number | null; path: string; has_key: boolean;
-  problem: string | null; last: Last;
+  problem: string | null; change: Change | null; last: Last;
   since_start: { taken: number; refused: number; too_many: number; last_refused_ts: number; last_refusal: string };
 };
 type Hooks = {
@@ -60,7 +63,8 @@ const KEYS = [["hooks"]];
 const schedKey = (s: Schedule) => `${s.org}/${s.workflow}/${s.id}`;
 
 export default function TriggersPage() {
-  const { go } = useNav();
+  const { go, replace } = useNav();
+  const route = useRoute();
   const { id: org, orgs } = useOrg();
   const here = useHere();
   const scope = useScope();
@@ -73,6 +77,14 @@ export default function TriggersPage() {
   const [editing, setEditing] = useState<{ hook: Hook | null } | null>(null);
   const [secret, setSecret] = useState<{ id: string; secret: string; said: string; replaced: boolean } | null>(null);
   const [dialog, confirm] = useConfirm();
+  // The webhook an address asks for (`#triggers?hook=ID`), once the list is read: its form opens.
+  const asked = route.view === "triggers" && hooks.data ? route.query.hook : undefined;
+  useEffect(() => {
+    if (!asked) return;
+    const hook = hooks.data?.hooks.find((h) => h.id === asked);
+    if (hook) setEditing({ hook });
+    replace("triggers");
+  }, [asked]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const projects: Project[] = useMemo(() => (st?.projects ?? [])
     .filter((p: { id: number }) => !isChatProject(st, p.id))
@@ -218,7 +230,7 @@ export default function TriggersPage() {
               ) : (
                 <ul className="divide-y border-t">
                   {allHooks.map((h) => (
-                    <HookRow key={h.id} h={h} now={now} project={projectName(h.project_id, h.project)} orgName={all ? orgName(hookOrg(h)) : null}
+                    <HookRow key={h.id} h={h} now={now} its={projects.find((p) => p.path === h.project)} project={projectName(h.project_id, h.project)} orgName={all ? orgName(hookOrg(h)) : null}
                       onEdit={() => setEditing({ hook: h })} onKey={() => void makeKey(h)} onRemove={() => void remove(h)} />
                   ))}
                 </ul>
@@ -313,6 +325,7 @@ function ScheduleRow({ s, on, now, showOrg, orgName, project, onRun, onOpen, can
           {s.problem && (
             <p role="note" className="flex items-start gap-2 text-sm text-destructive"><AlertTriangle className="mt-0.5 size-4 shrink-0" /><span className="min-w-0 break-words">{s.problem}</span></p>
           )}
+          <Mend change={s.change} project={s.project_id === null ? undefined : { id: s.project_id, name: project }} org={s.org} or={`give the word ${s.project} to one of its projects`} />
           {s.needs_project && (
             <div data-give-word={schedKey(s)} className="flex flex-wrap items-center gap-2">
               {candidates.length ? <>
@@ -409,8 +422,18 @@ function HookRules({ h }: { h: Hooks }) {
   );
 }
 
-function HookRow({ h, now, project, orgName, onEdit, onKey, onRemove }: {
-  h: Hook; now: number; project: string; orgName: string | null; onEdit: () => void; onKey: () => void; onRemove: () => void;
+/** Under the server's reason, where a project's workspace is why nothing is made: what to change, and the way there. `or`:
+ *  what else can be changed at this schedule or webhook. */
+function Mend({ change, project, org, or }: { change: Change | null | undefined; project: { id: number; name: string } | undefined; org: string; or: string }) {
+  if (!change || !project) return null;
+  const words = change.what === "project" ? `Put ${project.name} in that workspace, ${or}, or give the workflow to the whole organization in its settings.`
+    : change.what === "workspace" ? `Choose another for new tasks in the workspace of ${project.name}, or none. What ${project.name} chooses itself comes first.`
+    : `Choose another workflow for ${project.name}, or its usual one.`;
+  return <div data-mend={change.what} className="flex flex-col gap-2"><p className="text-sm">{words}</p><ChangeThere change={change} project={project.id} org={org} /></div>;
+}
+
+function HookRow({ h, now, its, project, orgName, onEdit, onKey, onRemove }: {
+  h: Hook; now: number; its: Project | undefined; project: string; orgName: string | null; onEdit: () => void; onKey: () => void; onRemove: () => void;
 }) {
   const address = `${location.origin}${h.path}`;
   const n = h.since_start;
@@ -454,6 +477,7 @@ function HookRow({ h, now, project, orgName, onEdit, onKey, onRemove }: {
         {problem && (
           <p role="note" className="flex items-start gap-2 text-sm text-destructive"><AlertTriangle className="mt-0.5 size-4 shrink-0" /><span className="min-w-0 break-words">{problem}</span></p>
         )}
+        <Mend change={h.change} project={its} org={its?.org ?? "default"} or="choose another workflow for this webhook with Edit" />
         <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
           <span>Since Workroom started:</span>
           <span><span className="wb-num font-semibold text-foreground">{whole(n.taken)}</span> taken</span>

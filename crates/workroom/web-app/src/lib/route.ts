@@ -97,9 +97,9 @@ export function replace(where: string) {
   again();
 }
 export const getRoute = () => route;
-/** The pages of work that can show one workspace of the organization, which their address names: `workspace=ID`
+/** The pages that can show one workspace of the organization, which their address names: `workspace=ID`
  *  (`useLookedAt` in here.ts reads it). */
-export const BY_WORKSPACE: readonly View[] = ["overview", "tasks", "board", "usage"];
+export const BY_WORKSPACE: readonly View[] = ["overview", "tasks", "board", "usage", "agents", "workflows"];
 /** A page as the side column, a phone's tabs and Ctrl K go to it: from one of those pages to another, the workspace
  *  looked at goes along. `left`: the page it takes the place of. */
 export function along(where: string, left = route): string {

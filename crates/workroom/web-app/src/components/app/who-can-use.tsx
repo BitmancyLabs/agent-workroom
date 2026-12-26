@@ -2,9 +2,10 @@
 // projects only. The choice in its form, the word on its card, and the line under a list that leaves some out.
 import { Layers } from "lucide-react";
 import { Pill } from "./pill";
+import { ShowAllLine, WorkspaceChoice } from "./workspace-choice";
 import { cn } from "@/lib/utils";
 import { Choose } from "@/lib/Choose";
-import { unusableWorkspaces, usableWorkspaces } from "@/lib/here";
+import { NO_WORKSPACE, unusableWorkspaces, usableWorkspaces, type LookedAt } from "@/lib/here";
 import type { Org } from "@/lib/org";
 import { plural } from "@/lib/words";
 import { workspaceOptions } from "@/lib/workspaces";
@@ -41,6 +42,22 @@ export function ForWorkspace({ org, id, className }: { org: Org | undefined; id:
   if (!id) return null;
   const name = workspaceName(org, id);
   return <Pill icon={Layers} data-for-workspace={id} title={`Offered only in ${name}’s projects`} className={cn("min-w-0 flex-initial", className)}>{name}</Pill>;
+}
+
+/** An organization's agents or workflows as a page that looks at one workspace lists them: that one's own first, then
+ *  everybody's; and how many are left out, which are for other workspaces. */
+export function listedFor<T extends { workspace?: string }>(look: LookedAt, all: T[]): { shown: T[]; left: number } {
+  if (!look.word) return { shown: all, left: 0 };
+  const shown = [...all.filter((x) => x.workspace === look.word), ...all.filter((x) => !x.workspace)];
+  return { shown, left: all.length - shown.length };
+}
+
+/** The choice of workspace at the top of such a page, and the line that says how many are left out (`one`: what they are). */
+export function LookAtWorkspace({ id, look, left, one }: { id: string; look: LookedAt; left: number; one: "agent" | "workflow" }) {
+  return <>
+    <WorkspaceChoice look={look} none="What projects in none can use" />
+    {left ? <ShowAllLine id={id} look={look}>{`${plural(left, one)} for ${look.word === NO_WORKSPACE ? (left === 1 ? "a workspace" : "the workspaces") : left === 1 ? "another workspace" : "other workspaces"} ${left === 1 ? "is" : "are"} not shown.`}</ShowAllLine> : null}
+  </>;
 }
 
 /** Under a list of what may be used here: how many of the organization's are for other workspaces, so that one a person looks

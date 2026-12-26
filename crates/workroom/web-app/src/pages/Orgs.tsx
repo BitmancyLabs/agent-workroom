@@ -12,10 +12,11 @@ import { Picker } from "@/components/workbench/picker";
 import { useConfirm } from "@/components/workbench/confirm";
 import { logAction } from "@/components/workbench/log";
 import { cn } from "@/lib/utils";
-import { Field, FormDialog, NAME_FIRST, TextInput } from "@/components/app/form";
+import { ChangeThere, type Change } from "@/components/app/change-there";
+import { Field, FormDialog, NAME_FIRST, Refusal, TextInput } from "@/components/app/form";
 import { limitChanges, limitLabel, limitWords, NO_LIMITS, OrgLimits, type Limits } from "@/components/app/limits-field";
 import { idleWords, useBudgetsLive } from "@/components/app/budgets-of";
-import { act, api, at, EVERY } from "../lib/api";
+import { act, api, at, EVERY, type ApiError } from "../lib/api";
 import { useBudgets } from "../lib/queries";
 import { LoginsField, useLogins } from "./org-logins";
 import { brokenWorkspace, OrgWorkspaces } from "./org-workspaces";
@@ -253,9 +254,15 @@ function ProjectsIn({ orgs, st }: { orgs: OrgRow[]; st: ReturnType<typeof useSta
     const r = await act(() => api<Moved>("POST", at(orgOf(id), `/api/projects/${id}/settings`), { key: "org", value: org }), `Its next tasks are made in ${name}.`);
     if (r) { again(); stays(r); }
   };
+  // Why a project was not put in another workspace, at the project, with the way to what is in its way.
+  const [refused, setRefused] = useState<{ project: number; why: string; change: Change | undefined } | null>(null);
   const into = async (p: { id: number; name: string }, o: OrgRow, workspace: string) => {
     const name = (o.workspaces ?? []).find((w) => w.id === workspace)?.name;
-    const r = await act(() => api<Moved>("POST", at(o.id, `/api/projects/${p.id}/settings`), { key: "workspace", value: workspace }));
+    setRefused(null);
+    const r = await act(() => api<Moved>("POST", at(o.id, `/api/projects/${p.id}/settings`), { key: "workspace", value: workspace }).catch((e: ApiError) => {
+      setRefused({ project: p.id, why: e.message, change: e.api?.change as Change | undefined });
+      throw e;
+    }));
     if (!r) return;
     toast([name ? `${p.name} is in ${name} (${o.name ?? o.id}) now.` : `${p.name} is in no workspace now.`, r.budgets].filter(Boolean).join(" "));
     again();
@@ -294,6 +301,9 @@ function ProjectsIn({ orgs, st }: { orgs: OrgRow[]; st: ReturnType<typeof useSta
                       <Picker name="project-workspace" label={`Workspace of ${p.name} in ${o.name ?? o.id}`} options={workspaceOptions(usableWorkspaces(o), p.workspace, "No workspace", unusableWorkspaces(o)).map(([value, label, description]) => ({ value, label, description, icon: Layers }))}
                         value={p.workspace ?? ""} onChange={(v) => { if (v !== (p.workspace ?? "")) void into(p, o, v); }} />
                     </span>
+                  ) : null}
+                  {refused?.project === p.id ? (
+                    <div className="project-refused flex w-full flex-col gap-2"><Refusal text={refused.why} /><ChangeThere change={refused.change} project={p.id} org={orgOf(p.id)} /></div>
                   ) : null}
                 </li>
               ); })}
