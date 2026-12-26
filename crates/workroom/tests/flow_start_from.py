@@ -42,7 +42,11 @@ def there(view):
 
 
 def done(h, task):
-    return h.wait(task, lambda v: idle(v) and v["turns"])
+    """Wait until the task's turn is over. The task says `idle` a moment before what follows a turn has begun, and until
+    then Workroom refuses what would change its copy, since it is at work: its status waits for that too."""
+    h.wait(task, lambda v: idle(v) and v["turns"])
+    h.ok("GET", f"/api/tasks/{task}/status?wait=20")
+    return h.task(task)
 
 
 def then(h, task, text, **more):
