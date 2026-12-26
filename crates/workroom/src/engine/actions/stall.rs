@@ -57,6 +57,11 @@ impl Engine {
     /// `stall_after` with nothing running, no list of actions on it (`claimed`: but the caller's) and no move tried
     /// for this stay already.
     fn stall_due(&self, task_id: i64, now: i64, claimed: bool) -> Option<(Value, i64)> {
+        // Its agent is done, and the workflow has not taken that up yet: what the agent said comes first, however far the
+        // clock went on meanwhile (a computer that slept). Asked before the row is read, as what ends is in it then.
+        if self.turn_to_follow(task_id) {
+            return None;
+        }
         let task = self.row("tasks", task_id).ok()?;
         if !Self::on_own_workflow(&task) || TaskState::is_closed(&task) {
             return None;
