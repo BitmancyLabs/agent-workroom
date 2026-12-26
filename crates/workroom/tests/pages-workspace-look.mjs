@@ -1,4 +1,4 @@
-// seconds: 35
+// seconds: 45
 // fits: crates/workroom/web-app/src/components/app/change-there.tsx crates/workroom/web-app/src/components/app/who-can-use.tsx crates/workroom/web-app/src/views/newTaskGets.tsx crates/workroom/web-app/src/pages/Triggers.tsx crates/workroom/web-app/src/pages/Orgs.tsx crates/workroom/src/engine/for_project.rs
 // A person looks at Marketing alone on Agents and on Workflows: its own first, then everybody's, and how many are left out,
 // with one press to all. A project's settings say what its new tasks get and from where. A schedule that would make nothing
@@ -78,6 +78,23 @@ try {
   await go(`project/${shop}`, "#pp-new-tasks-given");
   ok(/Tidy copy editor, from Marketing/.test(await text("#pp-new-tasks")), "the project's page names the agent too", await text("#pp-new-tasks"));
 
+  // ----------------------------------------------------- an answer that comes when another project's settings are open
+  const late = async (what, save) => {
+    await openSettings(shop);
+    // The next answer about a project's settings is held back until the test lets it go.
+    await b.evaluate("{ window.landed = false; const f = window.fetch; const held = new Promise((r) => { window.letGo = r; }); let first = true; window.fetch = async (...a) => { const mine = first && /\\/api\\/projects\\/\\d+\\/settings/.test(String(a[0]?.url ?? a[0])); if (mine) first = false; const r = await f(...a); if (mine) { window.waits = true; await held; setTimeout(() => { window.landed = true; }, 100); } return r; }; } 0");
+    await save(); await b.until("window.waits === true", "the answer to be held", 10000);
+    await b.click("#ps-close"); await b.goto(`${w.url}#project/${lab}`);
+    await b.until("/\\/lab\\b/.test(document.querySelector('#view-project')?.innerText ?? '')", "lab's page", 10000);
+    await b.click("#pp-settings"); await b.until("document.querySelector('#ps-title')?.textContent === 'Settings of lab'", "lab's settings", 10000);
+    await b.evaluate("window.letGo(); 0"); await b.until("window.landed === true", "the late answer", 10000); await b.settle();
+    ok((await text("#ps-title")) === "Settings of lab" && /\/lab$/.test(await b.evaluate("document.querySelector('#ps-file dd')?.textContent ?? ''")), `${what} of another project comes late, and the open settings stay lab's`, await text("#ps-title"));
+  };
+  await late("what is read after Save for new tasks", async () => { await pick("#ps-new-model", "Haiku"); await b.click("#ps-new-save"); });
+  await late("the answer to a save", async () => { await b.type("#ps-intake-word", "other"); await b.click("#ps-intake-save"); });
+  await post(`/api/projects/${shop}/new-tasks`, { kind: "", model: "", effort: "" });
+  await post(`/api/projects/${shop}/settings`, { key: "intake", unset: true });
+
   // ----------------------------------------------------------------------------------- a schedule that makes nothing
   await post(`/api/projects/${lab}/settings`, { key: "intake", value: "letters" });
   await go("triggers", "[data-schedule] [data-mend=project]");
@@ -124,11 +141,45 @@ try {
   await moveOnOrgs(); await b.wait(`${row} [data-change=workflow]`, 10000);
   ok(/names the workflow/.test(await text(`${row} .project-refused`)) && !/workroom config/.test(await text(`${row} .project-refused`)), "a refused move says at the project what is in its way, with no command in it", await text(`${row} .project-refused`));
   await w.shot("refused-move.png");
+  ok(!(await has("#toast:not([hidden]) #toast-text")) || !/workflow/.test(await text("#toast-text")), "it is said there alone, and not at the foot of the page too", await text("#toast-text"));
+  await b.click(`${row} .project-refused-close`); await b.gone(`${row} .project-refused`, 5000);
+  await pick(`${row} .project-workspace`, "Research"); await b.wait(`${row} .project-refused`, 10000);
+  await pick(`${row} .project-workspace`, "Marketing"); await b.gone(`${row} .project-refused`, 5000);
+  ok((await settings(shop)).workspace === "marketing", "it goes when it is closed, and when a workspace is picked again");
+  // Put right elsewhere, the page says what is in the way next: the webhook.
+  await pick(`${row} .project-workspace`, "Research"); await b.wait(`${row} [data-change=workflow]`, 10000);
+  await post(`/api/projects/${shop}/settings`, { key: "workflow", unset: true }); await b.wait(`${row} [data-change=webhook]`, 10000);
+  ok(!/names the workflow/.test(await text(`${row} .project-refused`)), "with its cause put right it says only what is still in the way", await text(`${row} .project-refused`));
+  await post(`/api/projects/${shop}/settings`, { key: "workflow", value: "spring" });
+  await moveOnOrgs(); await b.wait(`${row} [data-change=workflow]`, 10000);
   await b.click(`${row} [data-change=workflow]`); await b.wait("#wf-use button[aria-label^='Project:']", 10000);
   await b.until("/shop/.test(document.querySelector('#wf-use')?.innerText ?? '')", "the form to stand on the project", 10000);
   ok(/Spring campaign/.test(await text("#wf-use")), "it leads to the project's workflow, on the page where that is chosen", await text("#wf-use"));
   await press("Back to the default"); await b.gone("#wf-use", 10000);
   ok((await settings(shop)).workflow === null, "where it is taken back");
+
+  // The workspace itself cannot be used: the refusal goes when its file is mended by hand, and when it is removed.
+  const lent = `${folder}/workspaces/lent/workspace.md`, wrong = "---\nschema_version: 1\nname: Lent\nrules.odd: ask\n---\n", labs = `[data-project="${lab}"]`;
+  fs.mkdirSync(`${folder}/workspaces/lent`); fs.writeFileSync(lent, wrong);
+  await go("orgs", `${labs} .project-workspace button`);
+  const intoLent = async () => { await pick(`${labs} .project-workspace`, "lent (cannot be used)"); await b.wait(`${labs} .project-refused`, 10000); };
+  await intoLent();
+  ok(/cannot be used/.test(await text(`${labs} .project-refused`)) && !(await has(`${labs} [data-change]`)), "a move into a workspace that cannot be used is refused at the project, with no button to a form that is not there", await text(`${labs} .project-refused`));
+  fs.writeFileSync(lent, wrong.replace("rules.odd: ask\n", "")); await b.gone(`${labs} .project-refused`, 10000);
+  ok((await settings(lab)).workspace === "marketing", "with its file mended by hand the refusal goes by itself");
+  fs.writeFileSync(lent, wrong); await intoLent();
+  await b.click("[data-workspace=lent] .workspace-remove"); await w.answer("Remove it"); await b.gone(`${labs} .project-refused`, 10000);
+  ok(!(await get("/api/orgs")).orgs[0].workspaces.some((x) => x.id === "lent"), "and so it does when the workspace is removed");
+
+  // The settings cannot be saved, for a word that somebody wrote wrong there: the refusal stays while the page asks again.
+  const kept = `${w.base}/settings.toml`, good = fs.readFileSync(kept, "utf8");
+  const asked = () => b.evaluate("performance.getEntriesByType('resource').filter((e) => e.name.includes('/may-move')).length");
+  fs.writeFileSync(kept, `tasks.maker_quiet_hours = "soon"\n${good}`);
+  await pick(`${labs} .project-workspace`, "Research"); await b.wait(`${labs} .project-refused`, 10000);
+  const before = await asked(); await waitFor(async () => (await asked()) >= before + 2, "the page to ask again", 15000); await b.settle();
+  ok(/not saved: .*quiet_hours/.test(await text(`${labs} .project-refused`)), "a move that could not be saved keeps its reason after the page has asked again", await text(`${labs} .project-refused`));
+  fs.writeFileSync(kept, good); await b.gone(`${labs} .project-refused`, 10000);
+  ok((await settings(lab)).workspace === "marketing", "and it goes when the settings can be saved again");
 
   // The webhook next, this time from the project's settings.
   const moveInSettings = async () => { await openSettings(shop); await pick("#ps-workspace", "Research"); };
@@ -140,11 +191,13 @@ try {
 
   // And its coordinator.
   await post(`/api/projects/${shop}/coordinator`, { on: true, agent: "tidy-copy-editor", may: "propose" });
-  await moveInSettings(); await b.wait("#ps-workspace [data-change=coordinator]", 10000);
-  await b.click("#ps-workspace [data-change=coordinator]"); await b.settle();
-  await b.until("(() => { const r = document.querySelector('#ps-coordinator').getBoundingClientRect(); return r.top >= 0 && r.top < innerHeight; })()", "the coordinator's part to be in view", 10000);
+  await moveOnOrgs(); await b.wait(`${row} [data-change=coordinator]`, 10000);
+  await b.click(`${row} [data-change=coordinator]`); await b.wait("#project-settings:not([hidden]) #ps-coordinator", 10000); await b.settle();
+  await b.until("(() => { const r = document.querySelector('#ps-coordinator').getBoundingClientRect(); return r.top > -1 && r.top < innerHeight; })()", "the coordinator's part to be in view", 10000);
   await pick("#ps-coordinator [data-key='coordinator.agent']", "Helper"); await b.click("#ps-lead-save");
   await waitFor(async () => (await get("/api/state")).projects.find((p) => p.id === shop).lead_agent === "helper", "the coordinator to run as another", 20000);
+  await b.click("#ps-close"); await b.gone(`${row} .project-refused`, 10000);
+  ok(true, "with the last cause put right the refusal goes by itself");
   await moveOnOrgs();
   await waitFor(async () => (await settings(shop)).workspace === "research", "the project to be in Research", 10000);
   ok(!(await has(`${row} .project-refused`)) && (await value(`${row} .project-workspace [data-value]`)) !== "marketing", "with each put right on the page, the project moves");

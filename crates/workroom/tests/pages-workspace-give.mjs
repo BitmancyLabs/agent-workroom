@@ -1,4 +1,4 @@
-// seconds: 40
+// seconds: 60
 // fits: crates/workroom/web-app/src/components/app/who-can-use.tsx crates/workroom/web-app/src/views/newTaskGets.tsx crates/workroom/web-app/src/views/NewTask.tsx crates/workroom/web-app/src/pages/org-workspaces.tsx crates/workroom/web-app/src/pages/Agents.tsx crates/workroom/web-app/src/pages/Workflows.tsx crates/workroom/src/engine/given.rs
 // A person who runs Marketing and Research gives a copy editor and a campaign's workflow to Marketing, and says there that
 // its new tasks get both. A task made there without a choice runs as that agent on that workflow; the next one is made with
@@ -8,8 +8,10 @@
 // The forms at every width are in pages-workspace-give-widths.mjs.
 //   node pages-workspace-give.mjs WORKROOM [PICTURE-FOLDER]
 import fs from "node:fs";
+import http from "node:http";
 import { git, startWorkroom, waitFor } from "./kitpage.mjs";
 
+const server = http.createServer((req, res) => { res.writeHead(200, { "content-type": "application/json" }); res.end('{"data":[{"id":"qwen"}]}'); });
 const w = await startWorkroom("pages-workspace-give");
 const { b, ok, get, post, pick, press } = w;
 const q = JSON.stringify;
@@ -42,6 +44,10 @@ const make = async (title, button) => {
 
 try {
   // ------------------------------------------------------------------------------------------------- no workspace at all
+  // A second one that a task can run as: a model server of the person's own, as far as an account's check asks.
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  await post("/api/accounts", { id: "qwen-here", kind: "claude", label: "Qwen here", base_url: `http://127.0.0.1:${server.address().port}`, model: "qwen" });
+  await post("/api/settings", { key: "agent.kinds", value: "qwen-here" }); await post("/api/consent", { hash: (await get("/api/consent")).hash });
   await post("/api/orgs/default/agents", { name: "Everybody's helper", kind: "claude", instructions: "Help." });
   await newFlow("campaign", "Campaign");
   await go("agents", "#ag-new"); await b.click("#ag-new"); await b.wait("#ag-form", 5000);
@@ -90,12 +96,24 @@ try {
   await waitFor(async () => (await get(`/api/tasks/${first.id}`)).turns.length > 0, "its turn", 20000);
   ok(first.named_agent === "copy-editor" && first.workflow === "campaign", "made without choosing, it runs as that agent on that workflow", q([first.named_agent, first.workflow]));
 
-  // What the task would get cannot be read: nobody chose none, so it is not said for them.
-  const readable = await b.onLoad(`{ const f = window.fetch; window.fetch = (...a) => (/\\/api\\/projects\\/${shop}\\/settings/.test(String(a[0]?.url ?? a[0])) ? Promise.resolve(new Response('{"error":"not now"}', { status: 500 })) : f(...a)); }`);
-  await go("overview", "#task-new"); await newTask("shop");
-  await b.until("!document.querySelector('#task-create').disabled", "the form to be ready", 15000);
+  // What the task would get cannot be read: nobody chose none, so it is not said for them. Nor is the program, or the model,
+  // that the form keeps from an earlier task.
+  const readable = await b.onLoad("{ window.unread = true; const f = window.fetch; window.fetch = (...a) => (window.unread && /\\/api\\/projects\\/\\d+\\/settings/.test(String(a[0]?.url ?? a[0])) ? Promise.resolve(new Response('{\"error\":\"not now\"}', { status: 500 })) : f(...a)); }");
+  const ready = () => b.until("!document.querySelector('#task-create').disabled", "the form to be ready", 15000);
+  await go("overview", "#task-new"); await newTask("lab"); await ready();
+  await pick("#task-kind", "Qwen here"); await b.click("#task-cancel");
+  await newTask("shop"); await ready(); await b.wait("#task-gets-unread", 10000);
+  ok(/As ?Not known/.test(await text("#task-named")) && /could not be read/.test(await text("#task-gets-unread")), "where the page could not read what a task gets, the menu does not say none, but that it is not known", `${await text("#task-named")} / ${await text("#task-gets-unread")}`);
+  ok((await value("#task-kind")) === "claude", "and the program of an earlier task is not chosen for this one", await value("#task-kind"));
+  await w.shot("new-task-unread.png");
   const unread = await make("Not read", "#task-create");
-  ok(unread.named_agent === "copy-editor", "where the page could not read what a task gets, it still gets the workspace's agent", q(unread.named_agent));
+  ok(unread.named_agent === "copy-editor", "the task still gets the workspace's agent", q([unread.named_agent, unread.agent_kind]));
+  await b.gone("#task-dialog:not([hidden])", 10000);
+  await newTask("shop"); await ready(); await b.wait("#task-gets-again", 10000);
+  await b.evaluate("window.unread = false"); await b.click("#task-gets-again"); await stands("#task-named", "copy-editor");
+  ok(!(await has("#task-gets-unread")) && (await text("#task-named-from")) === "from Marketing", "read with Try again, the form says what the task gets");
+  await b.click("#task-cancel");
+  await newTask("lab"); await stands("#task-kind", "qwen-here"); await pick("#task-kind", "Claude Code"); await b.click("#task-cancel");
   await readable(); await go("overview", "#task-new");
 
   // ------------------------------------------------------------------------------------------------- another with none
@@ -114,6 +132,18 @@ try {
   ok(!/Copy editor/.test(agents) && !/Campaign/.test(flows) && /1 agent and 1 workflow of this organization are for other workspaces/.test(await text("#task-for-others")), "a project of Research finds neither, and a line says why", `${agents} / ${flows}`);
   const third = await make("In Research", "#task-create");
   ok(third.named_agent === "" && third.workflow === "simple", "and its task gets neither", q([third.named_agent, third.workflow]));
+  // Several agents and back to one: nobody chose anything by that, so in shop the task gets what it would have got.
+  const thereAndBack = async (between = async () => {}) => {
+    await newTask("lab"); await stands("#task-named", ""); await b.click("#task-several"); await b.wait("#task-attempts", 5000);
+    await between();
+    await b.click("#task-one"); await b.wait("#task-named", 5000); await pick("#task-project", "shop"); await b.wait("#task-workflow-from", 10000); await b.settle();
+  };
+  await thereAndBack(); await stands("#task-named", "copy-editor");
+  ok((await text("#task-named-from")) === "from Marketing", "a try with several agents taken back to one is no choice of none");
+  await b.click("#task-cancel");
+  await thereAndBack(() => pick("#try-1-named", "Everybody's helper"));
+  ok((await value("#task-named")) === "everybody-s-helper", "one that was chosen among the several stays chosen", await value("#task-named"));
+  await b.click("#task-cancel");
 
   // ------------------------------------------------------------------------------------------- what cannot be, by name
   await agentForm("copy-editor"); await pick("#ag-who-can", "Research"); await b.click("#ag-save");
@@ -134,6 +164,15 @@ try {
   fs.writeFileSync(file, was.replace("workspace: marketing", "workspace: research"));
   // On a workflow of the person's own a task goes to one agent, so for a try with several there is none here.
   await post("/api/orgs/default/workspaces/marketing", { workflow: "" });
+  // The program picked for an earlier task is kept in the form, and is not what this one is started as.
+  await go("overview", "#task-new"); await newTask("lab"); await pick("#task-kind", "Qwen here"); await b.click("#task-cancel");
+  await newTask("shop"); await b.wait("#task-agent-problem", 10000);
+  ok((await value("#task-kind")) === "claude", "where the workspace's agent cannot be used, no program is chosen in its place", await value("#task-kind"));
+  await b.type("#task-title", "Kept"); await b.type("#task-prompt", "say hello"); await b.click("#task-create");
+  await b.until("/Research/.test(document.querySelector('#toast-text')?.textContent ?? '')", "the refusal of the one task", 10000);
+  ok(!(await get("/api/state")).tasks.some((t) => t.title === "Kept"), "and the task is refused with the reason", await text("#toast-text"));
+  await b.click("#task-cancel"); await b.click("#toast-close");
+  await newTask("lab"); await stands("#task-kind", "qwen-here"); await pick("#task-kind", "Claude Code"); await b.click("#task-cancel");
   await go("overview", "#task-new"); await newTask("shop"); await b.wait("#task-agent-problem", 10000);
   ok(/Research/.test(await text("#task-agent-problem")) && /Choose another, or none/.test(await text("#task-agent-problem")) && /Choose one/.test(await text("#task-named")), "New task says that the agent it would get cannot be used, and names no other in its place", await text("#task-agent-problem"));
   // Several agents, none of them named by the person: refused with the reason too, and back to one nothing is chosen.

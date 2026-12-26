@@ -3,7 +3,7 @@
 // opens the dialog on the person's projects with what was said in the chat.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 import { act, api, takenOut } from "../lib/api";
 import { asked, askFns, CHAT, type Before, type Carry } from "../lib/newTask";
 import { loadState } from "../lib/appState";
@@ -26,7 +26,7 @@ import { joinSpoken, stopDictation } from "../chat/dictation";
 import { MIC_ROUND, MicButton } from "../chat/MicButton";
 import { keepNew, readNew } from "../chat/drafts";
 import { AgentModel, agentModelBody, kindsOf, namedOptions } from "./agentChoice";
-import { FlowChoice, From, GetsLines, useTaskGets } from "./newTaskGets";
+import { FlowChoice, From, GetsLines, useTaskGets, WithFrom } from "./newTaskGets";
 import { firstTwo, makeWork, SeveralAgents, useOnlyOne, type Pick } from "./SeveralAgents";
 
 // The choices on file edits for a new task, as the person's rules leave them.
@@ -163,7 +163,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
   // Another project may be in another organization, with other named agents.
   const { agents, reading, others: agentsOfOthers } = useNamedAgents(chosen, here?.id);
   const gets = useTaskGets(here, open && !chat && !unsaid ? projects.find((p) => String(p.id) === chosen) : undefined);
-  const flowNow = gets.flows.some((w) => w.id === flow) ? flow : "";
+  const flowNow = gets.workflow && gets.flows.some((w) => w.id === flow) ? flow : "";
   const namedNow = agents.find((a) => a.id === named);
   // Another project may be in another organization, with other goals: a goal it has not got is none.
   const goals = useGoalOptions(st, chosen);
@@ -203,6 +203,12 @@ export function NewTask({ el }: { el: HTMLElement }) {
   // Whether "None" is sent in so many words, or the task would get what its workspace gives. Where that could not be read or
   // cannot be used, and the person has not chosen, nothing is said: the server gives the workspace's, or refuses with the reason.
   const sayNone = gets.on && (said || (!!gets.agent && !itsProblem));
+  // Then the program and the model kept from an earlier task are not this task's either: the menus show the project's own, and
+  // neither is sent. A model picked since the form opened is the person's word, and goes along.
+  const unsettled = !said && (gets.failed || !!itsProblem);
+  const kindNow = unsettled ? "" : kind, modelNow = unsettled && !mine.current ? "" : model;
+  // Picking the model that was kept changes no state of the form, but whose word it is: it is drawn again for that.
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
   // One the person picked that another project may not use is let go, and the form stands on what that project's tasks get.
   const letGo = gets.on && said && !!named && !reading && !pending && !namedNow;
   useEffect(() => { if (letGo) { dropGiven(); setSaid(false); } }, [letGo]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -274,18 +280,27 @@ export function NewTask({ el }: { el: HTMLElement }) {
   const fromBefore = before.current ?? { kind, model };
   const draft = !prompt && !title && !picks.length ? "" : JSON.stringify({ prompt, title, project, ...fromBefore, picks, hideWho });
   useEffect(() => { if (!offer.current) keepNew(draft ? JSON.parse(draft) : null); }, [draft]);
-  const onlyOne = useOnlyOne(here?.id, projects.find((p) => String(p.id) === chosen), open, chat, carry !== null, alsoNow.length > 0, !!from, flowNow);
+  // Whether the project's workflow lets a task go to several is not known while what its new tasks get is not.
+  const onlyOne = useOnlyOne(here?.id, projects.find((p) => String(p.id) === chosen), open, chat, carry !== null, alsoNow.length > 0, !!from, flowNow)
+    || (gets.failed ? "Until that is read, a task here goes to one agent." : "");
   const several = picks.length > 1 && !onlyOne;
+  // What the first of several stood on when they were begun. Back to one agent with the same, nobody chose anything by it:
+  // the form is as it was before. (After a load of the page the form's own choice is what they were begun with.)
+  const one: Pick = { named: namedNow ? named : "", kind: kindNow, model: modelNow, effort: "" };
+  const begun = useRef<Pick | null>(null);
   const pickSeveral = (now: Pick[]) => {
     if (now.length > 1) return setPicks(now);
     setPicks([]); setHideWho(false);
-    if (now[0]) { given.current = false; setSaid(sayNone || !!now[0].named); setNamed(now[0].named); setKind(now[0].kind); setModel(now[0].model); mine.current = !!now[0].model; }
+    const was = begun.current ?? one, same = now[0]?.named === was.named && now[0].kind === was.kind;
+    begun.current = null;
+    if (same) { if (now[0].model !== was.model) { setModel(now[0].model); mine.current = true; } }
+    else if (now[0]) { given.current = false; setSaid(true); setNamed(now[0].named); setKind(now[0].kind); setModel(now[0].model); mine.current = !!now[0].model; }
     setTimeout(() => byId("task-several")?.focus());
   };
   const modeNow = several ? modeOf(editsOptions(rule), mode) : modeOf(edits, mode || (namedNow?.mode ?? ""));
   // The program a choice in the agent menu stands for: the empty one is the project's own.
   const program = (k: string) => k || (kindsOf(st, like)[0]?.word ?? "");
-  const images = takesImages(st, like, namedNow ? (namedNow.account || namedNow.kind) : kind);
+  const images = takesImages(st, like, namedNow ? (namedNow.account || namedNow.kind) : kindNow);
   // Files and pictures attached to the prompt: from the file chooser, a paste, a drop or a screenshot.
   const held = useHeld("A task's prompt");
   // Made, and with `start` started too: what a person who fills in this form wants of it nearly always.
@@ -305,7 +320,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
     const noNamed = sayNone ? { no_named_agent: true } : {};
     // A quick chat is no project's, so it says which organization it is begun in: its notes, limits and list are that one's.
     const body = chat ? { title: title.trim(), prompt, ...(here ? { org: here.id } : {}), ...agentModelBody(st, chosen, kind, model), mode: modeNow, ...(namedNow ? { agent: namedNow.id, kind: namedNow.kind } : {}) }
-      : { ...taskBody(st, chosen, { prompt, title, kind, model, mode: modeNow }), mode: modeNow, from_chat: carry?.from, ...(from ? { from: { task: from.task, message: from.message } } : {}), ...(namedNow ? { agent: namedNow.id, kind: namedNow.kind } : noNamed), ...(flowNow ? { workflow: flowNow } : {}), ...(goalNow ? { goal: goalNow } : {}), ...(alsoNow.length ? { also: alsoNow } : {}) };
+      : { ...taskBody(st, chosen, { prompt, title, kind: kindNow, model: modelNow, mode: modeNow }), mode: modeNow, from_chat: carry?.from, ...(from ? { from: { task: from.task, message: from.message } } : {}), ...(namedNow ? { agent: namedNow.id, kind: namedNow.kind } : noNamed), ...(flowNow ? { workflow: flowNow } : {}), ...(goalNow ? { goal: goalNow } : {}), ...(alsoNow.length ? { also: alsoNow } : {}) };
     const attachments = held.files.length ? { attachments: held.wire() } : {};
     const work = several ? await act(() => makeWork(st, chosen, agents, picks, sayNone, { title: title.trim() || titleFrom(prompt), prompt, mode: modeNow, ...(goalNow ? { goal: goalNow } : {}), ...(hideWho ? { hide: true } : {}), ...attachments }), null) : null;
     const t = several ? work : await act(() => api("POST", chat ? "/api/chats" : "/api/tasks", { ...body, ...attachments }), null);
@@ -353,17 +368,17 @@ export function NewTask({ el }: { el: HTMLElement }) {
           {others.length && !chat ? <AlsoChange others={others} picked={alsoNow} onPick={setAlso} /> : null}
           {goals.length && !chat ? <Choose id="task-goal" name="task-goal" label="Goal" icon={Target} value={goalNow} onChange={setGoal} options={goals}
             title="A goal from the Goals page: the task counts toward it, and its agent is told the goal's notes" /> : null}
-          {(agents.length || itsProblem) && !several ? <Choose id="task-named" name="task-named" label="As" icon={Users} value={itsProblem ? UNSETTLED : namedNow ? named : ""} onChange={(id) => { if (id !== UNSETTLED) sayNamed(id); }}
-            options={itsProblem ? [[UNSETTLED, "Choose one", itsProblem], ...namedOptions(agents)] : namedOptions(agents)}
-            title="A named agent from the Agents page: its program, model, mode and instructions" /> : null}
-          {several ? null : <From id="task-named-from" gets={gets.agent} now={namedNow?.id ?? ""} from={gets.from} />}
+          {(agents.length || unsettled) && !several ? <WithFrom><Choose id="task-named" name="task-named" label="As" icon={Users} value={unsettled ? UNSETTLED : namedNow ? named : ""} onChange={(id) => { if (id !== UNSETTLED) sayNamed(id); }}
+            options={unsettled ? [itsProblem ? [UNSETTLED, "Choose one", itsProblem] : [UNSETTLED, "Not known", "Whichever agent new tasks here get"], ...namedOptions(agents)] : namedOptions(agents)}
+            title="A named agent from the Agents page: its program, model, mode and instructions" />
+            <From id="task-named-from" gets={gets.agent} now={namedNow?.id ?? ""} from={gets.from} /></WithFrom> : null}
           {several ? null : <FlowChoice gets={gets} value={flowNow} onChange={setFlow} />}
-          {several ? null : <AgentModel idPrefix="task" st={st} projectId={like} borrowed={unsaid} kind={kind} model={model} onKind={(k) => { setKind(k); setPending(""); given.current = false; setSaid(true); if (before.current) before.current.kind = k; if (namedNow && k !== (namedNow.account || namedNow.kind)) setNamed(""); }} onModel={(m) => { setModel(m); mine.current = true; if (before.current && program(kind) === program(before.current.kind)) before.current.model = m; }} />}
-          {several || onlyOne ? null : <button id="task-several" type="button" className="link min-h-8" title="Give this task to two or three agents, and keep the result you like" onClick={() => setPicks(firstTwo(st, chosen, { named: namedNow ? named : "", kind, model, effort: "" }))}>Try with more than one agent</button>}
+          {several ? null : <AgentModel idPrefix="task" st={st} projectId={like} borrowed={unsaid} kind={kindNow} model={modelNow} onKind={(k) => { setKind(k); setPending(""); given.current = false; setSaid(true); if (before.current) before.current.kind = k; if (namedNow && k !== (namedNow.account || namedNow.kind)) setNamed(""); }} onModel={(m) => { setModel(m); mine.current = true; redraw(); if (before.current && program(kind) === program(before.current.kind)) before.current.model = m; }} />}
+          {several || onlyOne ? null : <button id="task-several" type="button" className="link min-h-8" title="Give this task to two or three agents, and keep the result you like" onClick={() => { begun.current = one; setPicks(firstTwo(st, chosen, one)); }}>Try with more than one agent</button>}
           <Choose id="task-mode" name="task-mode" label="File edits" icon={ShieldCheck} value={modeNow} disabled={edits.length < 2} onChange={setMode} options={several ? editsOptions(rule) : edits} />
         </div>
         {several ? <SeveralAgents st={st} projectId={chosen} agents={agents} picks={picks} onPicks={pickSeveral} hide={hideWho} onHide={setHideWho} /> : null}
-        <GetsLines gets={gets} agentProblem={itsProblem} flow={flowNow} agentsOfOthers={agentsOfOthers} />
+        <GetsLines gets={gets} agentSaid={said} agentProblem={itsProblem} flow={flowNow} agentsOfOthers={agentsOfOthers} />
         {onlyOne ? <p id="task-only-one" className="dim small">{onlyOne}</p> : null}
         {noProject ? <p id="task-project-missing" role="alert" className="text-xs font-medium text-destructive">Choose the project this task is for.</p> : null}
         {here?.many && !here.projects.length ? <p id="task-no-project" className="dim small">{`${noProjectYet(here)}, so this is a quick chat. `}

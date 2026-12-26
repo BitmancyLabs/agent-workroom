@@ -621,6 +621,49 @@ impl Engine {
         self.may_move(&settings, dir, (org, workspace))
     }
 
+    /// Whether a project could be put there now, and why not, for a page that shows a refused move: the refusal goes when its
+    /// cause is put right. `to`: an organization, or none for its own; `workflow`: the one it would name there (empty: none),
+    /// where the move says so. It changes nothing.
+    pub fn may_move_now(
+        &self,
+        project_id: i64,
+        to: Option<&str>,
+        workspace: Option<&str>,
+        workflow: Option<&str>,
+    ) -> R<Value> {
+        let project = self.project(project_id)?;
+        let dir = project.folder();
+        let mut settings = crate::settings::Settings::load().map_err(unusable)?;
+        let org = to.map_or_else(|| settings.project_org(dir), String::from);
+        if let Some(id) = workflow {
+            settings.put_project_workflow(dir, Some(id).filter(|id| !id.is_empty()));
+        }
+        let workspace = workspace.filter(|id| !id.is_empty());
+        let there = match workspace {
+            Some(id) => super::workspaces::usable_in(&org, id).map(drop),
+            None => usable(&org).map(drop),
+        };
+        // The settings as the move would leave them must pass what every save asks, in the order the move does it.
+        let saved = || {
+            let mut after = settings.clone();
+            after.put_project_org(dir, Some(org.as_str()).filter(|o| *o != DEFAULT));
+            after.put_project_workspace(dir, workspace);
+            // In the words of `save_settings`.
+            crate::settings::check_all(&after, None)
+                .map_err(|why| no(400, format!("not saved: {why}")))
+        };
+        let may = there
+            .and_then(|()| self.may_move(&settings, dir, (&org, workspace)))
+            .and_then(|()| saved());
+        Ok(match may {
+            Ok(()) => json!({"may": true}),
+            Err(refusal) => {
+                let change = refusal.api.map(|api| api["change"].clone());
+                json!({"may": false, "why": refusal.text, "change": change})
+            }
+        })
+    }
+
     /// Whether what the project in `dir` names for itself could be used in this organization and workspace, its coordinator's
     /// agent with it (`for_project::may_move`).
     pub(super) fn may_move(

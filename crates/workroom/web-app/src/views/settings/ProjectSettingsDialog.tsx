@@ -45,6 +45,8 @@ const words = (x: string | null | undefined) => (x === null || x === undefined ?
 export function ProjectSettingsDialog() {
   const st = useAppState();
   const [v, setV] = useState<any>(projectQueued);
+  // What a read or a save answers, when it comes: left alone when another project's settings are open by then.
+  const take = (now: any) => setV((shown: any) => (shown?.project === now.project ? now : shown));
   const [typed, setTyped] = useState("");
   const { marks, save } = useSaver();
   const here = useHere();
@@ -94,9 +96,9 @@ export function ProjectSettingsDialog() {
             at?.scrollIntoView({ block: "center" }); at?.querySelector<HTMLElement>("button, input")?.focus();
           }
         }} /></div>
-        {hasWorkspaces(here) ? <div hidden={!parts.workspace}><ProjectWorkspace v={v} here={here} onSaved={(nv) => { setV(nv); afterSave(); }} /></div> : null}
+        {hasWorkspaces(here) ? <div hidden={!parts.workspace}><ProjectWorkspace v={v} here={here} onSaved={(nv) => { take(nv); afterSave(); }} /></div> : null}
         {project ? <div hidden={!parts.instructions}><ProjectInstructions key={project.id} p={project} /></div> : null}
-        {project ? <div hidden={!parts["new-tasks"]}><ProjectNewTasks key={`nt${project.id}`} p={project} st={st} here={here} gets={v.new_tasks} onSaved={() => void api("GET", `/api/projects/${v.project}/settings`).then(setV, () => {})} /></div> : null}
+        {project ? <div hidden={!parts["new-tasks"]}><ProjectNewTasks key={`nt${project.id}`} p={project} st={st} here={here} gets={v.new_tasks} onSaved={() => void api("GET", `/api/projects/${v.project}/settings`).then(take, () => {})} /></div> : null}
         {project ? <div hidden={!parts.coordinator}><ProjectCoordinator key={`${project.id}\n${project.lead_on}\n${project.lead_agent}\n${project.lead_may}\n${project.lead_wakes}`} p={project} st={st} /></div> : null}
         {project && here ? <div hidden={!parts.budgets}><ProjectBudgets p={project} here={here} /></div> : null}
         {groups.map(([k, title]) => (
@@ -119,14 +121,14 @@ export function ProjectSettingsDialog() {
                   : lr?.list ? (r.value !== null ? "This list takes the place of this computer's list: it does not add to it." : "Uses this computer's list. A list set here takes its place, not adds to it.") : null,
                 resetWords: everyone ? "Take it out" : "Use every project's", unsetWords: `As every project (${words(every)})`,
                 means: rule && shown && rule[shown] ? `${CHOICE_WORDS[shown] ?? shown}: ${rule[shown]}.` : "",
-                save: (value) => void save(`p${v.project}:${r.key}`, async () => { setV(await api("POST", `/api/projects/${v.project}/settings`, value === null ? { key: r.key, unset: true } : { key: r.key, value })); afterSave(); }),
+                save: (value) => void save(`p${v.project}:${r.key}`, async () => { take(await api("POST", `/api/projects/${v.project}/settings`, value === null ? { key: r.key, unset: true } : { key: r.key, value })); afterSave(); }),
               };
               return <SettingRow key={r.key} r={r} scope={scope} marks={marks} />;
             })}
           </section>
         ))}
         {project ? <div hidden={!parts.setup}><ProjectSetup key={`setup:${project.id}\n${project.task_setup ?? ""}`} p={project} /></div> : null}
-        {project ? <div hidden={!parts.packages}><ProjectPackages key={`packages:${project.id}`} p={project} tools={v.settings.find((r: any) => r.key === "agent.tools")} onSettings={(nv) => { setV(nv); afterSave(); }} /></div> : null}
+        {project ? <div hidden={!parts.packages}><ProjectPackages key={`packages:${project.id}`} p={project} tools={v.settings.find((r: any) => r.key === "agent.tools")} onSettings={(nv) => { take(nv); afterSave(); }} /></div> : null}
         {project ? <div hidden={!parts.check}><ProjectCheck key={`${project.id}\n${project.check_command}\n${project.check_prepare}\n${project.check_carry}\n${project.check_when}\n${project.check_fix}\n${project.check_needs}\n${project.check_ci}\n${project.check_ci_again}\n${project.quick_check}`} p={project} /></div> : null}
         {project ? <div hidden={!parts["own-words"]}><ProjectOwnWords key={`own:${project.id}\n${ownWordsOf(project)?.task ?? ""}`} p={project} st={st} /></div> : null}
         {project ? <div hidden={!parts.made}><ProjectMadeFiles key={`made:${project.id}\n${project.made_files ?? ""}\n${project.made_command ?? ""}`} p={project} found={finding && parts.made} /></div> : null}
@@ -140,9 +142,9 @@ export function ProjectSettingsDialog() {
         {project && finishByShown(by.data) ? <div hidden={!parts["finish-by"]}><ProjectFinishBy key={`by:${project.id}\n${project.finish_by ?? ""}\n${project.finish_merge ?? ""}\n${project.finish_hold ?? ""}`} p={project} by={by.data!} /></div> : null}
         {project ? <div hidden={!parts.after}><ProjectAfterFinish key={[project.id, project.after_finish, project.after_finish_waits, project.after_group, project.after_group_wait, project.after_group_waits].join("\n")} p={project} /></div> : null}
         {project ? <div hidden={!parts.combine}><ProjectAfterCombine key={[project.id, project.after_combine, project.after_finish, project.after_group, project.finish_by].join("\n")} p={project} /></div> : null}
-        <div hidden={!parts.intake}><ProjectIntake key={`${v.project}:${v.intake ?? ""}`} id={v.project} name="This project" word={v.intake ?? ""} onSaved={(nv) => { setV(nv); afterSave(); }} /></div>
+        <div hidden={!parts.intake}><ProjectIntake key={`${v.project}:${v.intake ?? ""}`} id={v.project} name="This project" word={v.intake ?? ""} onSaved={(nv) => { take(nv); afterSave(); }} /></div>
         {project ? <div hidden={!parts.pause}><ProjectPauseArchive key={`pa${project.id}`} p={project} /></div> : null}
-        <div hidden={!parts.allowed}><ProjectAllowed id={v.project} list={v.allowed ?? []} reload={async () => setV(await api("GET", `/api/projects/${v.project}/settings`))} /></div>
+        <div hidden={!parts.allowed}><ProjectAllowed id={v.project} list={v.allowed ?? []} reload={async () => take(await api("GET", `/api/projects/${v.project}/settings`))} /></div>
       </div>
       <dl id="ps-file" className="facts small" hidden={finding}>
         <dt>The project</dt><dd className="mono">{v.path}</dd>

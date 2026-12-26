@@ -3,7 +3,7 @@
   "time": "07:35",
   "kind": "improved",
   "title": "Agents and workflows, one workspace at a time",
-  "body": "Pick Marketing at the top of Agents or Workflows to see its own first. A project's settings now say which agent and workflow its new tasks get and from where. If a move is refused or a schedule would make nothing, a button takes you to what to change.",
+  "body": "Pick a workspace, such as Marketing, at the top of Agents or Workflows to see its own first. A project's settings now say which agent and workflow its new tasks get and from where. If a move is refused or a schedule would make nothing, a button takes you to what to change.",
   "open": "agents",
   "moved": []
 }

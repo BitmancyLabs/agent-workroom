@@ -115,6 +115,26 @@ def workspace_give(base, others):
     # Work under way elsewhere goes on, and is counted.
     s, said = letter("marketing")
     check(s == 200 and "open task" not in said["said"], "with nothing in the way it is given", str(said))
+    # Whether a project may move is asked without moving it, and answered as the move would be.
+    setting(shop, key="workflow", value="letter")
+    # Only what a move writes is looked at: a turn from before may still add an entry of its own.
+    moves = lambda: [len(h.entries(action)) for action in ("project.workspace", "project.org", "project.workflow")]
+    files, settings_file, entries = everything(), cfg.read_text(), moves()
+    may = lambda ask: h.ok("GET", f"/api/projects/{shop}/may-move?{ask}")
+    for ask in ("workspace=research", "workspace=", "to=bakery"):
+        no = may(ask)
+        check(no["may"] is False and "letter" in no["why"] and no["change"] == {"what": "workflow", "id": "letter"}, f"it may not move, and why, and where that is changed ({ask})", str(no))
+    s, no = h.call("POST", f"/api/projects/{shop}/settings", {"key": "workspace", "value": "research"})
+    check(s == 409 and no["error"] == may("workspace=research")["why"], "in the words of the move itself", str(no))
+    check(may("workspace=research&workflow=") == {"may": True} and may("to=bakery&workflow=") == {"may": True}, "with none named in the same move it may")
+    check(may("workspace=nowhere&workflow=")["may"] is False, "but not to a workspace that is not there")
+    check((everything(), cfg.read_text(), moves()) == (files, settings_file, entries), "and asking writes nothing")
+    cfg.write_text(f'tasks.maker_quiet_hours = "soon"\n{settings_file}')
+    s, no = h.call("POST", f"/api/projects/{lab}/settings", {"key": "workspace", "value": ""})
+    asked = h.ok("GET", f"/api/projects/{lab}/may-move")
+    check(s == 400 and "not saved" in no["error"] and asked == {"may": False, "why": no["error"], "change": None}, "nor where the settings could not be saved, in the same words", f"{no} {asked}")
+    cfg.write_text(settings_file)
+    setting(shop, key="workflow", unset=True)
     letter("")
     first = h.new_task(lab, "say on\nwaitfor go\nsay still-here", title="Under way", agent="mia", workflow="letter", start=True)
     h.wait(first, lambda v: "on" in says(v))
