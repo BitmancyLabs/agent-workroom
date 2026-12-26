@@ -39,7 +39,8 @@ steps:
     name: Findings for me
     category: waiting
     on:
-      enter: [wait_for_person]
+      enter:   [wait_for_person]
+      comment: [{move_to: review}]  # what you write goes to the reviewer, who looks again
     outcomes:
       done:  finished
       again: review                # another look, after a change to the project or with a message of yours
@@ -48,7 +49,8 @@ steps:
     name: Needs me
     category: waiting
     on:
-      enter: [wait_for_person]
+      enter:   [wait_for_person]
+      comment: [{move_to: review}]  # what you write goes to the reviewer
     outcomes:
       retry: review
       stop:  dropped

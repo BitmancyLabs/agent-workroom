@@ -7,7 +7,7 @@ import { Flag, Lock } from "lucide-react";
 import { AgentAvatar } from "@/components/workbench/agent-avatar";
 import { cn } from "@/lib/utils";
 import { CATEGORY_DOT, useWorkflowItems } from "../../lib/workflows";
-import { final } from "../../lib/workflowModel";
+import { final, moveTarget } from "../../lib/workflowModel";
 import type { Edge, Step } from "../../lib/workflowText";
 import { drawArrows, lengthOf, pathOf, wordBox, type ArrowIn, type ArrowOut, type Box, type Drawing } from "./arrows";
 import { Flowing, still } from "./Flowing";
@@ -234,6 +234,12 @@ function FollowSteps({ ids, box, drawing, selected }: { ids: string; box: RefObj
 }
 
 const NONE: string[] = [];
+// Whether what the person writes is the only thing that takes an item along this arrow.
+const byMessage = (steps: Step[], e: Edge) => {
+  const on = Object.entries((steps.find((s) => s.id === e.from)?.on ?? {}) as Record<string, unknown>);
+  const by = on.filter(([, does]) => Array.isArray(does) && does.some((a) => moveTarget(a) === e.to)).map(([when]) => when);
+  return by.length === 1 && by[0] === "comment";
+};
 export function Graph({ org, id, steps, edges, start, positions, agents, selected, readOnly, onSelect, onMoved, onConnect, onEdgeClick }: {
   org: string; id: string; steps: Step[]; edges: Edge[]; start: string; positions: Positions; agents: Record<string, string>; selected: string | null;
   readOnly: boolean; onSelect: (id: string | null) => void; onMoved: (p: Positions) => void;
@@ -264,7 +270,7 @@ export function Graph({ org, id, steps, edges, start, positions, agents, selecte
   nodesRef.current = nodes;
   const arrows = useMemo(() => edges.filter((e) => steps.some((s) => s.id === e.to)).map((e, i) => ({
     id: `${e.from}-${e.kind}-${e.word}-${i}`, from: e.from, to: e.to, kind: e.kind,
-    text: e.kind === "outcome" ? e.word : e.kind === "on_cap" ? "too many visits" : e.kind === "on_stall" ? "too long here" : "moves on",
+    text: e.kind === "outcome" ? e.word : e.kind === "on_cap" ? "too many visits" : e.kind === "on_stall" ? "too long here" : byMessage(steps, e) ? "your message" : "moves on",
   })), [edges, steps]);
   // The same boxes until one moves or changes its size, and not new ones when one is only picked. In whole pixels but for
   // a box that is being dragged: its arrows keep to it exactly.

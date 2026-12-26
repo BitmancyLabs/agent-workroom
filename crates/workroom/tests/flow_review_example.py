@@ -90,23 +90,17 @@ def review_example(base, others):
         s_bad, said_bad = h.call("POST", f"/api/tasks/{a}/outcome", {"word": "done"})
         check(w["waiting"] and not w["needs_person"] and [o["word"] for o in w["offered"]] == ["approve", "changes"] and s_bad == 400 and len(h.acted(a, "start_agent")) == 2,
               "an approving review does not finish anything: the item waits for the person, who is offered the step's two words and no other", f"{json.dumps(w)[:300]} {said_bad}")
-        # A message the person writes now is not the reviewer's to take: the step the item waits in names no agent,
-        # so it goes to the item's own agent, in a conversation of its own. The item's view says so beforehand.
+        # A message the person writes now goes to the builder, as the step's `comment` line says, and what it changes is
+        # reviewed again before it waits for the person. The item's view says beforehand that the workflow takes it.
         to = w["reply_to"]
-        reviewers = v["sessions"][0]["agent_session"]
-        check(to == {"agent": "", "name": "", "account": "claude", "of": "item", "access": "write", "step": "approval", "by": "message"}
-              and (v["task"]["named_agent"], v["task"]["agent_name"]) == ("", ""),
-              "after a review the item's agent is still the one it was made with, and its view says a message goes to that agent, not to the reviewer", json.dumps([to, v["task"].get("agent_on")]))
-        h.prompt(a, "writenow mine.txt asked\nsay the item's own agent answered")
-        v = h.wait(a, lambda v: idle(v) and len(v["turns"]) == 3, secs=60)
-        told = [e["data"] for e in v["events"] if e["kind"] == "prompt"][-1]
-        took = h.entries("task.agent", task=a)
-        check(len(took) == 1 and (took[0]["detail"]["agent"], took[0]["detail"]["of"], took[0]["detail"]["new_conversation"], took[0]["detail"]["step"]) == ("", "item", True, "approval")
-              and v["sessions"][0]["agent_session"] not in ("", reviewers) and "the item's own agent answered" in says(v)
-              and "The item: Approved\n\nAdd the file." in took[0]["detail"]["told"] and told["by"] == "person" and v["task"]["agent_on"] is None
-              and v["turns"][2]["commit_sha"] != "" and (wt / "mine.txt").read_text().strip() == "asked" and v["task"]["step"] == "approval",
-              "a person's message after a review goes to the item's own agent in a new conversation, told what the item is; the reviewer's conversation is not resumed where it could write",
-              json.dumps({"took": [e["detail"] for e in took], "told": told["text"][:300], "turn": v["turns"][2]})[:900])
+        h.prompt(a, "writenow mine.txt asked")
+        v = h.wait(a, lambda v: at("approval")(v) and len(v["turns"]) == 4, secs=90)
+        told = [e["data"]["text"] for e in v["events"] if e["kind"] == "prompt"][2:]
+        mv = [(e["detail"]["from"], e["detail"]["to"], e["detail"].get("by", "")) for e in h.entries("task.move", task=a)][3:]
+        check((to["of"], to["step"], to["by"]) == ("workflow", "approval", "comment") and [m[:2] for m in mv] == [("approval", "build"), ("build", "review"), ("review", "approval")]
+              and [e["detail"]["agent"] for e in h.acted(a, "start_agent")][2:] == ["builder", "reviewer"] and "writenow mine.txt asked" in told[0] and "+asked" in told[1]
+              and v["turns"][2]["commit_sha"] != "" and v["turns"][3]["commit_sha"] == "" and (wt / "mine.txt").read_text().strip() == "asked",
+              "a person's message after a review goes to the builder, and the reviewer reads the work again before the item waits for the person", json.dumps([to, mv, told])[:900])
         s, done = h.call("POST", f"/api/tasks/{a}/outcome", {"word": "approve"})
         v = h.task(a)
         last = h.entries("task.move", task=a)[-1]
@@ -127,11 +121,11 @@ def review_example(base, others):
         h.prompt(a, "Add the notes file\nwritenow notes.txt more")
         v = h.wait(a, at("approval"), secs=120)
         mv = [(e["actor"], e["detail"]["from"], e["detail"]["to"], e["detail"].get("by", "")) for e in h.entries("task.move", task=a)][n_moves:]
-        starts = [e["detail"]["agent"] for e in h.acted(a, "start_agent")][2:]
-        built = v["turns"][3]["commit_sha"] if len(v["turns"]) > 3 else ""
+        starts = [e["detail"]["agent"] for e in h.acted(a, "start_agent")][4:]
+        built = v["turns"][4]["commit_sha"] if len(v["turns"]) > 4 else ""
         log = git(wt, "log", "--format=%s%n%b", "-1", built).strip() if built else ""
         check(mv == [("person", "finished", "build", "reopen"), (who, "build", "review", "turn_end"), (who, "review", "approval", "turn_end")]
-              and starts == ["builder", "reviewer"] and len(v["turns"]) == 5 and (wt / "notes.txt").read_text().strip() == "more"
+              and starts == ["builder", "reviewer"] and len(v["turns"]) == 6 and (wt / "notes.txt").read_text().strip() == "more"
               and any("back to Building" in e["data"].get("text", "") for e in v["events"] if e["kind"] == "note") and v["task"]["state"] == "idle",
               "a message to a merged item of a workflow goes back to the step where its work is done, as a move in the record, and the steps after it run on the new change",
               json.dumps({"moves": mv, "starts": starts, "turns": len(v["turns"])})[:900])
@@ -144,7 +138,7 @@ def review_example(base, others):
         merged = h.finish(a)
         n_moves, n_starts = len(h.entries("task.move", task=a)), len(h.acted(a, "start_agent"))
         h.prompt(a, "say there is nothing to change")
-        v = h.wait(a, lambda v: v["task"]["state"] == "merged" and len(v["turns"]) == 6 and rested(v), secs=60)
+        v = h.wait(a, lambda v: v["task"]["state"] == "merged" and len(v["turns"]) == 7 and rested(v), secs=60)
         time.sleep(0.5)  # no review may follow: give one the time it would take to show
         v = h.task(a)
         mv = [(e["detail"]["from"], e["detail"]["to"], e["detail"].get("by", "")) for e in h.entries("task.move", task=a)][n_moves:]
@@ -154,6 +148,30 @@ def review_example(base, others):
               "a message to a finished item of a workflow that changes nothing leaves it finished, back in its final step, and the steps after its work do not run",
               json.dumps({"state": v["task"]["state"], "step": v["task"]["step"], "moves": mv, "merged": merged[0], "starts": [e["detail"]["agent"] for e in h.acted(a, "start_agent")][n_starts:],
                           "notes": [e["data"].get("text", "")[:80] for e in v["events"] if e["kind"] == "note"][-4:]})[:900])
+
+        # The same workflow without its `comment` lines on the steps that wait. A message is not the reviewer's to take
+        # there: the step the item waits in names no agent, so it goes to the item's own agent, in a conversation of
+        # its own. The item's view says so beforehand.
+        bare = "".join(line for line in text.splitlines(True) if "comment: [{move_to:" not in line).replace("id: build-and-review\n", "id: no-comment\n", 1)
+        (root / "workflows" / "no-comment.yaml").write_text(bare)
+        o = h.new_task(pa, "Add the file.", title="Its own agent", workflow="no-comment")
+        h.ok("POST", f"/api/tasks/{o}/move", {"step": "build"})
+        v = h.wait(o, at("approval"), secs=90)
+        to = v["workflow"]["reply_to"]
+        reviewers = v["sessions"][0]["agent_session"]
+        check(bare != text and to == {"agent": "", "name": "", "account": "claude", "of": "item", "access": "write", "step": "approval", "by": "message"}
+              and (v["task"]["named_agent"], v["task"]["agent_name"]) == ("", ""),
+              "after a review, in a step with no `comment` line, the item's agent is still the one it was made with, and its view says a message goes to that agent, not to the reviewer", json.dumps([to, v["task"].get("agent_on")]))
+        h.prompt(o, "writenow own.txt asked\nsay the item's own agent answered")
+        v = h.wait(o, lambda v: idle(v) and len(v["turns"]) == 3, secs=60)
+        told = [e["data"] for e in v["events"] if e["kind"] == "prompt"][-1]
+        took = h.entries("task.agent", task=o)
+        check(len(took) == 1 and (took[0]["detail"]["agent"], took[0]["detail"]["of"], took[0]["detail"]["new_conversation"], took[0]["detail"]["step"]) == ("", "item", True, "approval")
+              and v["sessions"][0]["agent_session"] not in ("", reviewers) and "the item's own agent answered" in says(v)
+              and "The item: Its own agent\n\nAdd the file." in took[0]["detail"]["told"] and told["by"] == "person" and v["task"]["agent_on"] is None
+              and v["turns"][2]["commit_sha"] != "" and (pathlib.Path(v["task"]["worktree"]) / "own.txt").read_text().strip() == "asked" and v["task"]["step"] == "approval",
+              "a person's message there goes to the item's own agent in a new conversation, told what the item is; the reviewer's conversation is not resumed where it could write",
+              json.dumps({"took": [e["detail"] for e in took], "told": told["text"][:300], "turn": v["turns"][2]})[:900])
 
         # A review that reports no word (asked once more, it reports none either) leaves the item in the reading
         # step: there a message goes to the step's agent, the reviewer, and its turn only reads, as the view says.

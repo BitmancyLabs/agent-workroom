@@ -35,6 +35,7 @@ steps:
     agent: sorter
     prompt: prompts/sort.md
     access: read
+    show: [notes]                  # when it comes back: what an agent asked or found
     on:
       enter:    [start_agent]
       turn_end: [use_outcome]

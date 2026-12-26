@@ -31,7 +31,7 @@ def fresh_rounds(base, others):
         pick = lambda task, word: h.ok("POST", f"/api/tasks/{task}/outcome", {"word": word})
         notes = lambda v: [e["data"]["text"] for e in v["events"] if e["kind"] == "note" and "moved" in e["data"]]
 
-        def flow(id, test, build_tries):
+        def flow(id, test, build_tries, **asks):
             h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml(id, "todo",
                 step_yaml("todo", "To do", "backlog"),
                 step_yaml("build", "Building", "active", agent="builder", prompt="prompts/build.md", max_visits=build_tries, on_cap="decide",
@@ -40,7 +40,7 @@ def fresh_rounds(base, others):
                           on={"enter": [f"run_command: {{ run: {json.dumps(test)}, timeout: 30 }}", "use_outcome"]}, outcomes={"ok": "review", "failed": "build"}),
                 step_yaml("review", "In review", "active", manual=False, agent="reviewer", prompt="prompts/review.md", access="read", max_visits=2, on_cap="decide",
                           on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"approve": "finished", "changes": "build"}),
-                step_yaml("decide", "Needs a decision", "waiting", max_visits=1, on={"enter": ["wait_for_person"]}, outcomes={"build": "build", "stop": "finished"}),
+                step_yaml("decide", "Needs a decision", "waiting", max_visits=1, on={"enter": ["wait_for_person"], **asks}, outcomes={"build": "build", "stop": "finished"}),
                 step_yaml("finished", "Finished", "done"))})
         flow("sent-back", ["true"], 3)
         flow("red-tests", ["sh", "-c", "echo page-two: no date; exit 3"], 2)
@@ -113,6 +113,18 @@ def fresh_rounds(base, others):
         fresh = [e["detail"].get("fresh_round") for e in h.entries("task.move", task=c) if e["actor"] == "person"]
         # One of the round's two tries of Building was used before the message: one more after it, not two.
         check(way(c, n) == ["test", "build", "test", "decide"] and fresh == [True, True], "a comment gives no step its tries back", f"{way(c)} {fresh}")
+
+        # A message in a step that says it moves the item is a decision: the words reach the agent, with all the tries.
+        flow("answered", ["sh", "-c", "exit 3"], 2, comment=["move_to: build"])
+        e = new("Answered", "answered")
+        h.move(e, "build")
+        h.wait(e, at("decide"), secs=120)
+        n = len(way(e))
+        h.prompt(e, "The second page needs a date.")
+        v = h.wait(e, lambda v: yours(v) and len(way(e)) > n + 1, secs=120)
+        first = h.entries("task.move", task=e)[n]["detail"]
+        check(way(e, n) == red and first["by"] == "comment" and first["fresh_round"] and any("The second page needs a date." in x["data"]["text"] for x in v["events"] if x["kind"] == "prompt"),
+              "a message that its step says moves the item starts a fresh round, and reaches the agent", json.dumps([way(e, n), first])[:900])
 
         # A message that reopens a finished item is a decision: the steps after the work have all their tries.
         (root / "prompts" / "review.md").write_text("md Good.\noutcome approve\n")

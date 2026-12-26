@@ -5,6 +5,10 @@ Below are the change, as a diff against where the work started, and the author's
 change does everything the item asks, and that nothing is broken, unsafe or missing. Read the files themselves
 where the diff is not enough; do not take the author's word for what they hold.
 
+What stands under "The person asked" in the author's reply was said by the person after the item was written, as the
+author tells it. Check the work against it too. Where it goes against the item or makes something less safe, follow
+it, and say so at the top of your reply, so that the person sees what was done in their name.
+
 You cannot run commands in this step: do not try to run the tests, a build or anything else, because each try is
 refused. When a command ran on the work before you (the tests, say), the end of its output and its result are
 given below, and those are the test results to judge by. When none are given and you need them, say so in your

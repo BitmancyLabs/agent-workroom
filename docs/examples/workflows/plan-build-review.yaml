@@ -32,6 +32,7 @@ steps:
     agent: planner
     prompt: prompts/outline.md
     access: read                   # the planner reads the work and changes nothing: its plan is its reply
+    show: [notes]                  # when it comes back: what the builder asked or the checker found
     on:
       enter:    [start_agent]
       turn_end: [use_outcome]
@@ -45,7 +46,8 @@ steps:
     about: You read the plan and its done-when list, and approve it or send it back
     category: waiting
     on:
-      enter: [wait_for_person]
+      enter:   [wait_for_person]
+      comment: [{move_to: plan}]  # what you write goes to the planner, who changes the plan
     outcomes:
       approve: build
       changes: plan
@@ -91,7 +93,8 @@ steps:
     about: The work passed the check; you decide whether it is done
     category: waiting
     on:
-      enter: [wait_for_person]
+      enter:   [wait_for_person]
+      comment: [{move_to: build}]  # what you write is built and checked again
     outcomes:
       approve: finished
       changes: build
@@ -101,7 +104,8 @@ steps:
     about: An agent is stuck, or the work came back more than once; you choose what happens next
     category: waiting
     on:
-      enter: [wait_for_person]
+      enter:   [wait_for_person]
+      comment: [{move_to: plan}]  # what you write goes to the planner: you see the plan before more work starts
     outcomes:
       retry:  build
       replan: plan

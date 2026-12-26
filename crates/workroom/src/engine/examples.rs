@@ -621,6 +621,26 @@ mod tests {
         }
     }
 
+    /// What a person types to an item that waits for them goes to an agent of the workflow. With no `comment` it would go
+    /// to the project's own agent, which may change the work, and nobody would check that.
+    #[test]
+    fn an_answer_to_a_step_that_waits_goes_to_an_agent_of_the_example() {
+        for e in EXAMPLES {
+            let p = workflows::parse(e.id, e.workflow).unwrap().workflow.json();
+            let steps = p["steps"].as_array().unwrap();
+            for s in steps.iter().filter(|s| s["category"] == "waiting") {
+                let to = &s["on"]["comment"][0]["move_to"];
+                let next = steps.iter().find(|n| n["id"] == *to);
+                assert!(
+                    next.is_some_and(|n| n["agent"].as_str().is_some_and(|a| !a.is_empty())),
+                    "{} {}: {to}",
+                    e.id,
+                    s["id"]
+                );
+            }
+        }
+    }
+
     /// Every step that a loop goes through has its number of tries and says where the item goes after them, and the agent
     /// that checks is not the one that built.
     #[test]

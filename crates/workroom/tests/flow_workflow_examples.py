@@ -126,6 +126,13 @@ def workflow_examples(base, others):
         check(len(v["turns"]) == 1 and v["turns"][0]["commit_sha"] == "" and v["task"]["state"] == "idle" and v["task"]["merge_sha"] == "",
               "on Bug review the reviewer reads, changes nothing, and its list waits for the person", json.dumps(v["turns"])[:600])
 
+        # What the person types to the list that waits goes to the reviewer, not to an agent that may change the work.
+        h.prompt(t, "Look at the prices too.")
+        v = h.wait(t, lambda v: len(v["turns"]) == 2 and v["task"]["step"] == "findings" and rested(v), secs=120)
+        asked = [e["data"]["text"] for e in v["events"] if e["kind"] == "prompt"]
+        check("Look at the prices too." in asked[1] and "say 1. README.md:1" in asked[1] and v["turns"][1]["read_only"] and v["turns"][1]["commit_sha"] == "",
+              "what the person writes to an item that waits goes to the template's own agent, which only reads", json.dumps([asked[1:], v["turns"][1:]])[:900])
+
         # Plan, build and review: a plan that waits for the person, the work, the check command, then another agent
         # checks it against the plan, shown the plan's note, and the item waits for the person's OK.
         made = h.ok("POST", "/api/orgs/default/workflow-examples/plan-build-review", {"check": "test -f work.txt && echo tests-passed"})
