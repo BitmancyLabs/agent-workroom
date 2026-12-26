@@ -180,6 +180,7 @@ RULES = [
     (ENGINE + "tries_tests.rs", "unit:workroom"),
     (ENGINE + "publish_tests.rs", "unit:workroom"),
     (ENGINE + "finish_pull_tests.rs", "unit:workroom"),
+    (ENGINE + "pull_key_tests.rs", "unit:workroom"),
     (ENGINE + "pull_rules_tests.rs", "unit:workroom"),
     (ENGINE + "pull_text_tests.rs", "unit:workroom"),
     (ENGINE + "named_files.rs", "flow:made_files flow:same_files"),
