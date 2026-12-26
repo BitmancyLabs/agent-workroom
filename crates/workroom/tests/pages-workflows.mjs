@@ -309,7 +309,7 @@ try {
   await b.until("[...document.querySelectorAll('[data-slot=popover-content] [data-slot=command-item]')].length > 2", "the choices of Start from");
   const offered = await b.evaluate("[...document.querySelectorAll('[data-slot=popover-content] [data-slot=command-item]')].map((o) => o.innerText)");
   const firsts = offered.map((t) => t.split("\n")[0].trim());
-  const templates = ["Basic board", "Draft and approve", "Research and decide", "Plan, build and review", "Build and review", "Bug review"];
+  const templates = ["Basic board", "Draft and approve", "Research and decide", "Plan, build and review", "Software factory", "Build and review", "Bug review"];
   ok(JSON.stringify(firsts.filter((t) => templates.includes(t))) === JSON.stringify(templates) && offered.some((t) => t.startsWith("Bug review") && /6 steps/.test(t))
     && await b.evaluate("[...document.querySelectorAll('[data-slot=popover-content] [cmdk-group-heading]')].some((e) => e.innerText.trim() === 'Templates')"),
     "Start from offers the templates under their own heading, the built-in board first, each with its steps and what it is", JSON.stringify(offered));

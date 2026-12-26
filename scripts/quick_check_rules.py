@@ -132,7 +132,7 @@ RULES = [
     (ENGINE + "per_turn.rs", "flow:memory flow:project_files"),
     # Organizations, workflows and what agents do together.
     (ENGINE + "org*", "flow:orgs flow:org_edges flow:workflow_examples page:orgs"),
-    (ENGINE + "examples.rs", "flow:workflow_examples flow:review_example"),
+    (ENGINE + "examples.rs", "flow:workflow_examples flow:software_factory flow:review_example"),
     (ENGINE + "prompts.rs", "flow:prompt_files"),
     (ENGINE + "under_way.rs", "page:workflow-motion"),
     (ENGINE + "workflows.rs", "flow:workflow_edges flow:workflow_actions flow:step_options flow:blank_endings page:flow"),
@@ -507,7 +507,7 @@ RULES = [
     ("docs/remote.md", "unit:signin"),
     ("docs/assets/*", "none"),
     ("docs/workflow*", "unit:workroom"),
-    ("docs/examples/*", "unit:workroom flow:review_example flow:workflow_examples"),
+    ("docs/examples/*", "unit:workroom flow:review_example flow:workflow_examples flow:software_factory"),
     ("docs/*.md", "checks:repo_address"),
     ("*.md", "checks:repo_address"),
     ("LICENSE", "none"),
