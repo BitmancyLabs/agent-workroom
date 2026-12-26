@@ -24,7 +24,7 @@ import { lower1 } from "../lib/words";
 import { useNav, useRoute } from "../lib/route";
 import { toast } from "../lib/toast";
 import {
-  againWorkflows, WORKFLOW_KEYS, useWorkflowExamples, saidLine, useProjectWorkflows, useWorkflow, useWorkflows, useWorkflowsLive,
+  againWorkflows, getsWords, WORKFLOW_KEYS, useWorkflowExamples, saidLine, useProjectsFor, useProjectWorkflows, useWorkflow, useWorkflows, useWorkflowsLive,
   workflowPlace, type Checked, type Listed, type ProjectWorkflow, type WorkflowTab, type WorkflowView,
 } from "../lib/workflows";
 import {
@@ -145,16 +145,19 @@ function List({ org, orgName, orgs, onOpen, onNew }: { org: string; orgName: str
           </p>
         )}
       </section>
-      <UseFor workflow={using} projects={uses.data ?? []} onClose={() => setUsing(null)} />
+      <UseFor org={org} workflow={using} projects={uses.data ?? []} onClose={() => setUsing(null)} />
     </Page>
   );
 }
 
-function UseFor({ workflow, projects, onClose }: { workflow: Listed | null; projects: ProjectWorkflow[]; onClose: () => void }) {
+function UseFor({ org, workflow, projects, onClose }: { org: string; workflow: Listed | null; projects: ProjectWorkflow[]; onClose: () => void }) {
   const [pick, setPick] = useState("");
-  useEffect(() => setPick(projects[0] ? String(projects[0].id) : ""), [workflow, projects]);
-  const p = projects.find((x) => String(x.id) === pick);
-  // Named for this project, or none: the organization's default again.
+  const q = useProjectsFor(org, workflow?.id, projects);
+  const may = projects.filter((x) => q.data?.includes(x.id));
+  const first = may[0] ? String(may[0].id) : "";
+  useEffect(() => setPick(first), [workflow, first]);
+  const p = may.find((x) => String(x.id) === pick);
+  // Named for this project, or none: what it gets without one of its own again.
   const use = async (id: string) => {
     if (!p) return;
     const { r } = await send(`/api/projects/${p.id}/settings`, id ? { key: "workflow", value: id } : { key: "workflow", unset: true }, WORKFLOW_KEYS);
@@ -165,8 +168,11 @@ function UseFor({ workflow, projects, onClose }: { workflow: Listed | null; proj
       title={`Use ${workflow?.name ?? workflow?.id} for a project`} submit="Use it"
       description="New tasks of the project get it. Tasks made before keep the one they were made with."
       extra={p?.workflow ? <Button type="button" variant="ghost" className="mr-auto h-10 rounded-full px-4" onClick={() => void use("")}>Back to the default</Button> : null}>
-      <Picker name="wf-use-project" label="Project" value={pick} onChange={setPick}
-        options={projects.map((x) => ({ value: String(x.id), label: x.name, description: x.workflow ? `now: ${x.now}` : `now: ${x.now} (the organization's default)` }))} />
+      {q.isPending ? <LoadingRows rows={1} label="Reading which projects may use it" />
+        : q.error ? <ErrorState title="Which projects may use it could not be read" body={(q.error as Error).message} onRetry={() => void q.refetch()} />
+        : !may.length ? <p className="text-sm text-muted-foreground">No project here may use it now.</p>
+        : <Picker name="wf-use-project" label="Project" value={pick} onChange={setPick}
+            options={may.map((x) => ({ value: String(x.id), label: x.name, description: getsWords(x.gets) }))} />}
     </FormDialog>
   );
 }

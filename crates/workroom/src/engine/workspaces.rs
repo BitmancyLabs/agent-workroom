@@ -100,6 +100,9 @@ impl Engine {
             id,
             name: text("name"),
             about: text("about"),
+            // Which agent and which workflow its new tasks get is written by hand yet.
+            agent: String::new(),
+            workflow: String::new(),
             notes: text("notes").replace("\r\n", "\n"),
             limits,
         };
@@ -161,6 +164,8 @@ impl Engine {
             id: was.id.clone(),
             name: pick("name", &was.name),
             about: pick("about", &was.about),
+            agent: was.agent.clone(),
+            workflow: was.workflow.clone(),
             notes: pick("notes", &was.notes),
             limits: limits_within(&its_org, &body["limits"], &was.limits)?,
         };
@@ -183,7 +188,8 @@ impl Engine {
         Ok(answer(&new))
     }
 
-    /// A workspace taken away: its file goes, and the record keeps what it said. Refused while a project is in it. One
+    /// A workspace taken away: its file goes, and the record keeps what it said. Refused while a project is in it, or while a named
+    /// agent or a workflow is for it. One
     /// whose file is wrong can go too. Anything else a person keeps in its folder is left there.
     pub fn remove_workspace(&self, org: &str, id: &str) -> R<Value> {
         let root = root()?;
@@ -211,6 +217,14 @@ impl Engine {
                 "the workspace {name:?} still has {}: {}. Put each in another workspace, or in none, first",
                 if its.len() == 1 { "a project" } else { "projects" },
                 its.join(", ")
+            )));
+        }
+        let held = for_project::what_is_for(&root, org, id);
+        if !held.is_empty() {
+            return Err(conflict(format!(
+                "in the workspace {name:?} alone {} offered: {}. Change or take out the line workspace: in each one's file first",
+                if held.len() == 1 { "is" } else { "are" },
+                held.join(", ")
             )));
         }
         let text = std::fs::read_to_string(&file).ok();
@@ -261,6 +275,7 @@ impl Engine {
         }
         let org = before.project_org(&dir);
         let into = new.map(|id| usable_in(&org, id)).transpose()?;
+        self.may_move(&before, &dir, (&org, new))?;
         let mut after = before.clone();
         after.put_project_workspace(&dir, new);
         self.save_settings(

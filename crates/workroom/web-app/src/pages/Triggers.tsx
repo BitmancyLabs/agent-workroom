@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   AlarmClock, AlertTriangle, ChevronRight, CircleAlert, CircleCheck, Clock, Hand, KeyRound, Pencil, Play, Plus,
@@ -15,7 +15,7 @@ import { ScopeLine, useScope } from "@/components/app/scope";
 import { setOrg, useOrg } from "@/lib/org";
 import { go as goThere, useNav } from "@/lib/route";
 import { cn } from "@/lib/utils";
-import { intakeReplaceAsk, useWorkflows, useWorkflowsLive, workflowPlace } from "@/lib/workflows";
+import { getsWords, intakeReplaceAsk, useNewTasksWorkflow, useWorkflowsFor, useWorkflowsLive, workflowPlace } from "@/lib/workflows";
 import { toast } from "@/lib/toast";
 import { openSettings } from "@/lib/openSettings";
 import { Page } from "./Page";
@@ -520,16 +520,22 @@ function HookDialog({ hook, projects, org, orgName, onClose, onElsewhere }: {
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const project = projects.find((p) => String(p.id) === f.project);
-  const flows = useWorkflows(project?.org ?? org);
+  const flows = useWorkflowsFor(project);
+  const gets = useNewTasksWorkflow(project).data;
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((s) => ({ ...s, [k]: v }));
 
   const many = new Set(projects.map((p) => p.org)).size > 1;
   const projectOptions: PickOption[] = projects.map((p) => ({ value: String(p.id), label: p.name, description: p.path, group: many ? orgName(p.org) : undefined }));
   const list = flows.data?.workflows ?? [];
-  const usual = list.find((w) => w.default);
+  // The one the hook has stays shown in its own project, also when it cannot be used there any more. One picked for another
+  // project is let go where this one may not use it.
+  const own = hook && f.project === String(kept) ? hook.workflow : "";
+  const lost = !!flows.data && !!f.workflow && !list.some((w) => w.id === f.workflow);
+  useEffect(() => { if (lost && f.workflow !== own) setF((s) => ({ ...s, workflow: "" })); }, [lost, f.workflow, own]);
   const flowOptions: PickOption[] = [
-    { value: "", label: "The project’s usual workflow", description: usual ? `Now ${usual.name ?? usual.id}` : undefined },
-    ...list.filter((w) => w.ok || w.id === f.workflow).map((w) => ({ value: w.id, label: w.name ?? w.id, description: w.ok ? w.id : `${w.id}: cannot be used` })),
+    { value: "", label: "The project’s usual workflow", description: gets && getsWords(gets) },
+    ...list.map((w) => ({ value: w.id, label: w.name ?? w.id, description: w.id })),
+    ...(lost && f.workflow === own ? [{ value: own, label: own, description: "It cannot be used in this project" }] : []),
   ];
 
   const missing: Partial<Record<keyof Form, string>> = {};
@@ -565,7 +571,7 @@ function HookDialog({ hook, projects, org, orgName, onClose, onElsewhere }: {
       )}
       <div className="grid gap-1.5">
         <span className="text-sm font-semibold">Project</span>
-        <p className="-mt-1 text-xs text-muted-foreground">Where its items are made. Its workflows are those of the project’s organization.</p>
+        <p className="-mt-1 text-xs text-muted-foreground">Where its items are made. The workflows below are those this project may use.</p>
         <Picker name="hook-project" label="Project" options={projectOptions} value={f.project} placeholder="Choose a project"
           onChange={(v) => setF((s) => ({ ...s, project: v, workflow: projects.find((p) => String(p.id) === v)?.org === (project?.org ?? (hook?.org || undefined)) ? s.workflow : "" }))} className="h-10 max-w-none" />
         {editing && !kept && !shown.project && (

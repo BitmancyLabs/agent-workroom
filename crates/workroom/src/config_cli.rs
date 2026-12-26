@@ -4,6 +4,7 @@
 use std::path::Path;
 use std::process::ExitCode;
 
+use crate::engine::for_project::{self, At, Put};
 use crate::keys::Owner;
 use crate::settings::{
     accounts_of, check_all, env_of_key, home_folder, kept_places, mcp_of, setting, Setting,
@@ -196,7 +197,7 @@ fn project_main(settings: &mut Settings, dir: &str, words: &[&str]) -> ExitCode 
             }
             match settings.project_workflow(&dir) {
                 Some(id) => println!("{PROJECT_WORKFLOW} = {id}"),
-                None => println!("{PROJECT_WORKFLOW}   (not set: its organization's default)"),
+                None => println!("{PROJECT_WORKFLOW}   (not set: its workspace's, or else its organization's default)"),
             }
             for key in PROJECT_KEYS {
                 let everyone = for_everyone(settings, &dir, key);
@@ -245,6 +246,22 @@ fn project_main(settings: &mut Settings, dir: &str, words: &[&str]) -> ExitCode 
 const LIVE_NOTE: &str = "A running Workroom uses it from the next turn of an agent, with no restart. If it lets agents \
                          do more than you accepted, \"Before you start\" will ask you again first.";
 
+/// Whether what the project in `dir` names for itself could be used in an organization, and in a workspace of it or none, as
+/// a running Workroom asks it. Its coordinator's agent is read from the database of the data folder the settings name, where
+/// there is one: of a Workroom started with another `--home` nothing is known here, and its coordinator goes on as it is.
+fn may_move(settings: &Settings, dir: &str, to: (&str, Option<&str>)) -> Result<(), String> {
+    let file = home_folder(None, settings).map(|home| crate::paths::db_file(&home));
+    let project = match file.filter(|f| f.exists()) {
+        None => None,
+        Some(file) => {
+            let conn = crate::db::open_to_read(&file).map_err(|t| crate::database::words(&t))?;
+            crate::project_folder::at(&conn, dir)?
+        }
+    };
+    let lead = for_project::lead_of(project.as_ref());
+    for_project::may_move(crate::orgs::root().as_deref(), settings, dir, to, &lead)
+}
+
 /// `workroom config project DIR set org ID`: the organization must be one whose files can be used, so a typing
 /// mistake does not leave the project with no agents to offer.
 fn change_project_org(settings: &mut Settings, dir: &str, new: Option<&str>) -> ExitCode {
@@ -257,12 +274,14 @@ fn change_project_org(settings: &mut Settings, dir: &str, new: Option<&str>) -> 
             return ExitCode::FAILURE;
         }
     }
-    // The workflow the project names for its new tasks must be one of the organization it goes to, or no task
-    // of it could be made.
+    // What the project names for itself must be usable in the organization it goes to, or no task of it could be made. It
+    // is in none of its workspaces at first. One that is in it already stays where it is.
     let to = new.unwrap_or(crate::orgs::DEFAULT);
-    if let Err(why) = crate::workflows::workflow_goes_with(settings, dir, to) {
-        eprintln!("workroom config: not saved: {why}");
-        return ExitCode::FAILURE;
+    if settings.project_org(dir) != to {
+        if let Err(why) = may_move(settings, dir, (to, None)) {
+            eprintln!("workroom config: not saved: {why}");
+            return ExitCode::FAILURE;
+        }
     }
     // The built-in organization is the one a project is in without the key.
     settings.put_project_org(dir, new.filter(|id| *id != crate::orgs::DEFAULT));
@@ -300,6 +319,10 @@ fn change_project_workspace(settings: &mut Settings, dir: &str, new: Option<&str
             return ExitCode::FAILURE;
         }
     }
+    if let Err(why) = may_move(settings, dir, (&org, new)) {
+        eprintln!("workroom config: not saved: {why}");
+        return ExitCode::FAILURE;
+    }
     settings.put_project_workspace(dir, new);
     match check_all(settings, None).and_then(|()| settings.save()) {
         Ok(path) => {
@@ -318,7 +341,7 @@ fn change_project_workspace(settings: &mut Settings, dir: &str, new: Option<&str
                 Some(_) => "Limits and notes in the workspace's own file hold for the project's agents too.",
                 None => "If it was in a workspace, that one's limits no longer hold for the project.",
             };
-            println!("It changes where the page lists the project. {agents}");
+            println!("It changes where the page lists the project, and which agents and workflows are offered there. {agents}");
             ExitCode::SUCCESS
         }
         Err(why) => {
@@ -328,8 +351,20 @@ fn change_project_workspace(settings: &mut Settings, dir: &str, new: Option<&str
     }
 }
 
+/// Whether a workflow may be used for the project in `dir`: `engine/for_project.rs` answers it here too.
+fn may_be_used(
+    settings: &Settings,
+    root: &Path,
+    dir: &str,
+    w: &crate::workflows::Workflow,
+) -> Result<(), String> {
+    let (org, workspaces) = (settings.project_org(dir), settings.project_workspaces());
+    let at = At::project(dir, &org, workspaces.get(dir).map(String::as_str));
+    for_project::may_be_used(Some(root), &Put::workflow(w), &at)
+}
+
 /// `workroom config project DIR set workflow ID`: the workflow must be one of the project's organization that
-/// can be used, so a typing mistake does not leave the project with no task that can be made.
+/// can be used for the project, so a typing mistake does not leave the project with no task that can be made.
 fn change_project_workflow(settings: &mut Settings, dir: &str, new: Option<&str>) -> ExitCode {
     if let Some(id) = new {
         let org = settings.project_org(dir);
@@ -344,8 +379,8 @@ fn change_project_workflow(settings: &mut Settings, dir: &str, new: Option<&str>
                     )),
                     Some(l) => l
                         .usable()
-                        .map(|_| ())
-                        .map_err(|why| format!("the workflow {id:?} cannot be used: {why}")),
+                        .map_err(|why| format!("the workflow {id:?} cannot be used: {why}"))
+                        .and_then(|w| may_be_used(settings, &root, dir, w)),
                 }
             });
         if let Err(why) = found {
@@ -363,7 +398,7 @@ fn change_project_workflow(settings: &mut Settings, dir: &str, new: Option<&str>
                     path.display()
                 ),
                 None => println!(
-                    "new tasks of the project {dir} get their organization's default workflow, in {}",
+                    "new tasks of the project {dir} get the workflow its workspace names, or else their organization's default, in {}",
                     path.display()
                 ),
             }
@@ -446,7 +481,7 @@ fn schedules_main(settings: &Settings) -> ExitCode {
                         .ok_or_else(|| "its cron line names no time".to_string())
                 });
                 let place = match dirs.as_slice() {
-                    [dir] => Ok(dir.to_string()),
+                    [dir] => may_be_used(settings, &root, dir, w).map(|()| dir.to_string()),
                     [] => Err(format!(
                         "no project of {} carries the word {:?} (workroom config project DIR set intake {})",
                         org.id, s.project, s.project
@@ -563,10 +598,11 @@ fn workflows_main() -> ExitCode {
             match &l.read {
                 Ok(p) => {
                     println!(
-                        "  workflow {}   {} ({} steps){marks}",
+                        "  workflow {}   {} ({} steps){}{marks}",
                         l.id,
                         p.workflow.name,
-                        p.workflow.steps.len()
+                        p.workflow.steps.len(),
+                        offered_in(&p.workflow.workspace)
                     );
                     for w in &p.warnings {
                         println!("    note: {}", w.line_text());
@@ -639,9 +675,21 @@ fn orgs_main(settings: &Settings) -> ExitCode {
                 .agent
                 .clone()
                 .and_then(|x| x.check_account(&accounts).map(|()| x))
-                .and_then(|x| x.check_tools(&tools).map(|()| x));
+                .and_then(|x| x.check_tools(&tools).map(|()| x))
+                .and_then(|x| {
+                    let named = (!x.workspace.is_empty()).then_some(&x.workspace);
+                    let wrong =
+                        named.and_then(|w| crate::workspaces::cannot_be_for(Some(&root), &l.id, w));
+                    wrong.map_or(Ok(x), Err)
+                });
             match read {
-                Ok(x) => println!("  agent {}   {} ({})", a.id, x.name, x.runs_as()),
+                Ok(x) => println!(
+                    "  agent {}   {} ({}){}",
+                    a.id,
+                    x.name,
+                    x.runs_as(),
+                    offered_in(&x.workspace)
+                ),
                 Err(why) => {
                     wrong += 1;
                     println!("  agent {}   NOT USED: {why}", a.id);
@@ -656,13 +704,27 @@ fn orgs_main(settings: &Settings) -> ExitCode {
     }
 }
 
+/// The end of the line of an agent or a workflow that is for a workspace.
+fn offered_in(workspace: &str) -> String {
+    match workspace {
+        "" => String::new(),
+        id => format!("   offered only in the workspace {id}"),
+    }
+}
+
 /// The lines of an organization's workspaces, and of the projects that name one it does not have; how many are wrong.
 fn workspaces_of(settings: &Settings, root: &Path, org: &str) -> usize {
     let all = crate::workspaces::list(root, org);
     let mut wrong = 0;
     for w in &all {
         match &w.workspace {
-            Ok(it) => println!("  workspace {}   {}", it.id, it.name),
+            Ok(it) => {
+                println!("  workspace {}   {}", it.id, it.name);
+                for why in for_project::wrong_words(root, org, it) {
+                    wrong += 1;
+                    println!("    {why}");
+                }
+            }
             Err(why) => {
                 wrong += 1;
                 println!("  workspace {}   NOT USED: {why}", w.id);

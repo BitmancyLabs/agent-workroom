@@ -73,6 +73,9 @@ impl Engine {
             return Err(why);
         }
         let (mut made, mut refused) = (Vec::new(), Vec::new());
+        let gives_agent = self
+            .row("projects", task.project_id)
+            .is_ok_and(|p| self.agent_of_new_tasks(&p).is_ok_and(|g| !g.id.is_empty()));
         for item in &items {
             let title = item["title"].as_str().unwrap_or("").to_string();
             let mut body = json!({
@@ -84,7 +87,9 @@ impl Engine {
                 body["workflow"] = json!(workflow);
             }
             // It works as the item that made it: its named agent, else its agent, and its model, thinking level and
-            // mode. A step of its workflow that names an agent still gives that step to that agent.
+            // mode. A step of its workflow that names an agent still gives that step to that agent. Where the item that made
+            // it has none of the two, it is a new task like any other: one its workspace gives an agent has that one's model.
+            let as_any = task.named_agent.is_empty() && task.kind.is_empty() && gives_agent;
             if !task.named_agent.is_empty() {
                 body["agent"] = json!(task.named_agent);
             } else if !task.kind.is_empty() {
@@ -95,7 +100,7 @@ impl Engine {
                 ("effort", &task.effort),
                 ("mode", &task.mode),
             ] {
-                if !value.is_empty() {
+                if !value.is_empty() && !(as_any && key != "mode") {
                     body[key] = json!(value);
                 }
             }

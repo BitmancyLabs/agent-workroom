@@ -344,6 +344,16 @@ impl Engine {
                 .as_array()
                 .and_then(|a| a.iter().find(|v| v["id"] == json!(aid)));
             match mine {
+                // The example's workflow is everybody's, so it names no workspace's agent (`workflows::check_in`).
+                Some(v) if v["workspace"].as_str().is_some_and(|w| !w.is_empty()) => {
+                    return Err(no(
+                        409,
+                        format!(
+                            "your agent {aid:?} is for the workspace {}, and the example is for every project: give one of them another id, then add the example",
+                            v["workspace"]
+                        ),
+                    ))
+                }
                 Some(v) if v["ok"] == json!(true) => {
                     agents.push(json!({"id": aid, "made": false}));
                 }

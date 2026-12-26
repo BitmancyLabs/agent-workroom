@@ -444,6 +444,8 @@ impl Engine {
             // they get as the files are now.
             "workflow": workflow,
             "workflow_now": workflow_now,
+            // The named agent and the workflow its new tasks get, each with who says so.
+            "new_tasks": self.new_tasks_get(&project),
             // The word a workflow's schedule names this project by, if it has one.
             "intake": s.project_intakes().remove(&dir),
             "path": dir,
@@ -474,7 +476,9 @@ impl Engine {
         value: Option<&str>,
     ) -> R<Value> {
         match key {
-            settings::PROJECT_ORG => return self.set_project_org(project_id, value.unwrap_or("")),
+            settings::PROJECT_ORG => {
+                return self.set_project_org(project_id, value.unwrap_or(""), None)
+            }
             settings::PROJECT_WORKSPACE => {
                 return self.set_project_workspace(project_id, value.unwrap_or(""))
             }

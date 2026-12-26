@@ -44,11 +44,33 @@ impl Engine {
         Ok(id)
     }
 
+    /// Whether each of these agents may speak in a team chat about a project (`for_project.rs`). One about none (0) may have
+    /// any agent of its organization. One whose file is gone since is in the team chat already, and is not asked about.
+    pub(super) fn agents_for_room(&self, about: i64, agents: &[String]) -> R<()> {
+        if about == 0 {
+            return Ok(());
+        }
+        let project = self.row("projects", about)?;
+        let org = self.org_of_project(&project);
+        for id in agents {
+            if let Ok(a) = agents_page::named_agent(&org, id) {
+                self.may_be_used(&for_project::Put::agent(&a), &project)?;
+            }
+        }
+        Ok(())
+    }
+
     /// The person says which project a team chat is about, another than before, or none: `{"project": N}` or null.
     /// Counts from each agent's next turn.
     pub fn room_project(&self, id: i64, body: &Value) -> R<Value> {
         let room = self.room_row(id)?;
         let project = self.project_for_room(body, room["org"].as_str().unwrap_or(""))?;
+        // The project it is about already stays, wherever the files of its agents say they are for by now.
+        if room["project"].as_i64() != Some(project) {
+            let members = self.room_members(id)?;
+            let agents = members.iter().filter_map(|m| m["agent"].as_str());
+            self.agents_for_room(project, &agents.map(str::to_string).collect::<Vec<_>>())?;
+        }
         self.db(|c| {
             db::exec(
                 c,

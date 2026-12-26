@@ -1273,6 +1273,56 @@ refused. A folder without a `workspace.md` is no workspace. Where a workspace's 
 somewhere else, Workroom does not use the workspace: the lists, the choice in a project's settings, the API and `workroom
 config` say that it cannot be used and why, and no project is put in it. `GET /api/orgs` and `workroom config orgs` list them.
 
+<a id="a-workspaces-own"></a>**Agents and workflows of one workspace.** A [named agent](#named-agents) or a [workflow](workflows.md) is
+everybody's in its organization, or for one of its workspaces: `workspace: marketing` in its file, the name of the workspace's
+folder. It is then offered only in Marketing's projects. The files stay where they are, in the organization's `agents/` and
+`workflows/`. And a workspace can say which of them its projects' new tasks get, in its `workspace.md`:
+
+```
+---
+schema_version: 1
+name: Marketing
+agent: copy-editor
+workflow: campaign
+---
+```
+
+What a new task gets, whoever makes it (you, a coordinator, a schedule, a webhook, another item), each of the two by itself:
+
+1. What the task names. A request can also say that it wants no named agent: `"no_named_agent": true`.
+2. Else what its project's own settings say: its default workflow; and for the agent, an agent program, a model or a thinking
+   level of its own for new tasks, which mean "no named agent". So does a request that names an account.
+3. Else what its workspace says.
+4. Else what it gets without a workspace: the organization's `default.yaml` or the built-in workflow, and the project's own agent.
+
+Quick chats and team chats get none of this unasked. A project's settings (`GET /api/projects/N/settings`, `new_tasks`) say what
+its new tasks get and who says so.
+
+- Wherever one is chosen for a project, one of another workspace is refused by name, with its workspace and the project's: for a
+  task, an attempt, a project's default workflow, its coordinator, a schedule, a webhook, by `workroom config`. A team chat
+  about a project follows that project; one about none may have any agent of the organization.
+- One that is for a workspace the organization does not have, or whose own file is wrong or a link, is offered nowhere, and the
+  lists say why. Where a workspace's `agent` or `workflow` names something that is not there or is another workspace's, the
+  workspace stays usable and its limits hold; `GET /api/orgs` (`problems`) and `workroom config orgs` say what is wrong, and a
+  new task that would get it is refused with the reason. So is one where the workspace's own file is
+  wrong and names one, or cannot be read (it is behind a link, say), because nobody knows then what it names. A task that says
+  itself what it gets, or whose project does, is made. Nothing else is put in its place. A workspace that is not there, or whose
+  file is wrong but names neither, gives nothing: new tasks get what 4 says. While that agent
+  [is paused](#pause-an-agent), the new task gets it all the same and waits.
+- Work under way goes on: a task keeps its agent and its workflow, also when a file is given to another workspace or the project
+  moves. So does a coordinator.
+- A project does not move to another workspace, to none or to another organization while its own default workflow, its
+  coordinator's agent or the workflow of one of its webhooks could not be used there; the refusal says what to change first. A
+  workspace is not removed while an agent or a workflow is for it, and neither of those while a workspace names it,
+  also one whose file is wrong. (One that cannot be read, such as one behind a link, stands in no removal's way.)
+- An agent of a workspace has the same permissions as any other: it gets none by it and loses none. Nor does it keep anything
+  apart: other projects' agents and people see it as before, and are only not offered it.
+
+Nothing on the page, in the API or in `workroom config` writes these words yet: you write them in a text editor, and a save made
+elsewhere leaves them as they are. An earlier Workroom shows a file with a key it does not know as wrong and does not use it. So
+this version only reads them, and a later one will write them; take them out of your files before you go back to an earlier one.
+That goes for a `workspace.md` above all: its projects are then held as strictly as a limit goes.
+
 **The notes reach the author.** The author agent of each task made in an organization is told that organization's
 standing notes: with Workroom's own note, before its named agent's instructions and the project's `CLAUDE.md` and
 `AGENTS.md`, the same way a named agent's instructions are given. A task with no named agent is told them too. The task keeps the
@@ -1309,20 +1359,20 @@ Over the API, each change in the record, by the person:
 
 | Request | What it does |
 |---|---|
-| `GET /api/orgs` | Every organization: `id`, `name`, `about`, `notes`, its `agents` as `GET /api/orgs/ID/agents` gives them, each without a `file`, the ids of the `projects` in it, its `limits` (`{"rules.commands": "ask"}`), `only` with the keys of those set for everyone, if any, its `workspaces` (`id`, `name`, `about`, `notes`, `limits` and `projects`, or `ok: false` with the `problem`), its `folder`, whether it is the built-in one, and `problems`: each file that is not used (`file`, from the settings folder, and `problem`) |
+| `GET /api/orgs` | Every organization: `id`, `name`, `about`, `notes`, its `agents` as `GET /api/orgs/ID/agents` gives them, each without a `file`, the ids of the `projects` in it, its `limits` (`{"rules.commands": "ask"}`), `only` with the keys of those set for everyone, if any, its `workspaces` (`id`, `name`, `about`, `notes`, `limits`, `projects`, and `agent` and `workflow` where it [names them](#a-workspaces-own), or `ok: false` with the `problem`), its `folder`, whether it is the built-in one, and `problems`: each file that is not used (`file`, from the settings folder, and `problem`) |
 | `POST /api/orgs` | Make one: `{"id", "name", "about", "notes", "limits", "only", "accounts"}` (`only` as in the next row). Without an id it is named after its name. `accounts` lists the ids of the accounts it may use: every other account that all organizations may use is then for the ones there are now (its `orgs`), and a picked one that only some may use is for this one too. Without `accounts` it may use every account that names no organization. The computer's own logins are everyone's. Writes `orgs/ID/org.md` and makes `agents/` and `workflows/` beside it |
 | `POST /api/orgs/ID` | Change `name`, `about`, `notes`, `limits` or `only`; a key left out stays. In `limits` a key with an empty word (or `null`) takes that limit out, and one not named stays; a key that is not a limit, or a word its setting does not know, is refused (400). `only` says which limits are the same for everyone: `{"rules.commands": true}`, or `false` where workspaces and projects may be stricter. One not named stays as it was, also when its word changes; a key with no limit set, and `sandbox.off`, are refused (400). Recorded as `org.change`, with `only`: the keys that are the same for everyone. For `default` this writes its `org.md` the first time |
 | `POST /api/orgs/ID/initiative` | Setup's question, how much its agents decide on their own: `{"choice": "finish" | "ask" | ""}` writes that answer as the first paragraph of its notes ("How much agents decide on their own: ..."), replacing the one there, or takes it out; the record has it as a change of the notes. `GET /api/orgs` gives each organization's `initiative`: the choice, `own` for a paragraph the person reworded, or empty. Workroom has no answer of its own |
 | `POST /api/orgs/ID/remove` | Remove its `org.md`, its named agents' files with their notes, and its workspaces' files; the record keeps what each said. Refused while a project is in it, and for `default`. Other files you keep in the folder are left, and the folder with them; `POST /api/orgs` with the same id makes the organization there again, with them |
 | `POST /api/orgs/ID/workspaces` | Add a workspace: `{"name", "about", "id", "notes", "limits"}`. Without an id it is named after its name. One that is taken is refused (409), and so is a limit that its organization sets for everyone, or one looser than its organization's. Recorded as `workspace.add`, with its limits and notes |
 | `POST /api/orgs/ID/workspaces/WORKSPACE` | Change its `name`, `about`, `notes` or `limits`; a key left out stays, and in `limits` an empty word (or `null`) takes that one out. A new word is refused as for a new workspace (409); taking one out never is. Its id stays too, so its projects do. Recorded as `workspace.change`, with its limits and notes as they are then |
-| `POST /api/orgs/ID/workspaces/WORKSPACE/remove` | Remove its file; the record keeps what it said (`workspace.remove`). Refused (409) while a project is in it, with the projects' names. Other files in its folder are left |
+| `POST /api/orgs/ID/workspaces/WORKSPACE/remove` | Remove its file; the record keeps what it said (`workspace.remove`). Refused (409) while a project is in it, or a named agent or a workflow is for it, with their names. Other files in its folder are left |
 | `GET /api/orgs/ID/agents`, `POST /api/orgs/ID/agents`, `POST /api/orgs/ID/agents/AGENT`, `POST /api/orgs/ID/agents/AGENT/remove` | The organization's named agents: the [requests below](#named-agents) |
-| `GET /api/projects/N/agents` | The named agents a task on project N can be started as: those of its organization |
+| `GET /api/projects/N/agents` | The named agents a task on project N can be started as: those of its organization, without the ones for another [workspace](#a-workspaces-own) |
 | `GET /api/projects/N/packages` | Project N's lists of Python packages (`lists`), the packages each names (`named`: `list`, `packages` with `name` and `version`), the Python they would be downloaded for (`python`: `version`, `path`), when the project asks for a newer Python than its agents have, the gap (`gap`: `words`, `needs`, `found` with the `version` and `folder` of a new-enough Python on this computer, or null), the last download's failure (`failed`: `said`, `details`, `when`; null once one works), what was downloaded of them (`downloaded`: `count`, `bytes`, `about` with the lists, the Python version, when, and what was left out; or null), whether its agents' network reaches the package index (`index`), and whether a download runs now (`busy`) |
 | `POST /api/projects/N/packages` | Download the packages project N's lists pin, for the Python its sandbox runs, as prebuilt files with their hashes checked, replacing the last download; recorded as `project.packages`. 409 without a list or a Python, or when the project asks for a newer Python than its agents have (before anything is downloaded), 502 with what went wrong in one plain sentence when it fails (what pip printed is kept as `failed.details`; the last download is kept) |
-| `POST /api/projects/N/settings` | Put project N in an organization: `{"key": "org", "value": "newsroom"}`, or `default` (or `"unset": true`); recorded as `project.org`. Refused (409) when the project names a workflow that organization does not have or cannot use. `GET /api/projects/N/settings` gives it as `org` |
-| `POST /api/projects/N/settings` with `{"key": "workspace", "value": "weekly"}` | Put project N in a workspace of its organization, or (an empty value, or `"unset": true`) in none; recorded as `project.workspace`. Refused (400) for one its organization does not have or cannot use. `POST /api/projects` takes `workspace` beside `org` |
+| `POST /api/projects/N/settings` | Put project N in an organization: `{"key": "org", "value": "newsroom"}`, or `default` (or `"unset": true`); recorded as `project.org`. With `"workflow": "ID"` its new tasks get that one there from then on, and with `""` it names none any more: both are one change, so where one is refused the project has not moved and has kept its own. Refused (409) when the project's own workflow, its coordinator's agent or a webhook's workflow [could not be used there](#a-workspaces-own). `GET /api/projects/N/settings` gives it as `org` |
+| `POST /api/projects/N/settings` with `{"key": "workspace", "value": "weekly"}` | Put project N in a workspace of its organization, or (an empty value, or `"unset": true`) in none; recorded as `project.workspace`. Refused (400) for one its organization does not have or cannot use, and (409) as for another organization. `POST /api/projects` takes `workspace` beside `org` |
 | `POST /api/projects/N/settings` with a rule or a reach, such as `{"key": "rules.commands", "value": "ask"}` | Refused (409), by the organization's name, where that limit is the same for everyone in it. `"unset": true` always takes the project's own word out |
 
 `workroom config` writes only which organization and workspace a project is in, never a limit of either; to make or change an organization without the API,
@@ -1411,7 +1461,8 @@ mode: ask
 Look for what the change breaks before what it adds.
 ```
 
-Only the keys shown are read, each one line, and four more: `account`, the id of an [account](#accounts) of the same
+Only the keys shown are read, each one line, and five more: `workspace`, the one [workspace](#a-workspaces-own) of the
+organization it is for (everybody's when not said), `account`, the id of an [account](#accounts) of the same
 `kind`, whose login its tasks run with, `tools`, the ids of the [tools](#tools-mcp-servers) its tasks are given,
 `messages`, what its agent may do with [messages between agents](messages.md#each-agents-own-say): `both` (the
 default), `send`, `receive` or `off`, and `suggests`, whose [notes](#notes) and [skills](#skills) it may suggest a
@@ -1460,11 +1511,11 @@ Over the API, each change in the record, by the person (`named_agent.add`, `name
 
 | Request | What it does |
 |---|---|
-| `GET /api/orgs/ORG/agents` | The named agents of organization `ORG` (`default` for the built-in one): `agents`, each an agent as `id`, `name`, `about`, `kind`, `account`, `model`, `effort`, `mode`, `tools` and `instructions`, with its `file` and `ok: true`; one that cannot be used is there as only `id`, `file`, `ok: false` and `problem`, saying why; with the `org` whose agents these are, the `folder`, the `kinds` (each kind's word and name), and the words each choice may take: `modes`, `messages`, `suggests` and `efforts` (the thinking levels any program takes; a program that says which it offers adds its own, `efforts` of `GET /api/agent-programs`) |
-| `GET /api/projects/N/agents` | The same of the named agents a task on project N can be started as: those of its [organization](#organizations) |
+| `GET /api/orgs/ORG/agents` | The named agents of organization `ORG` (`default` for the built-in one): `agents`, each an agent as `id`, `name`, `about`, `kind`, `account`, `model`, `effort`, `mode`, `tools` and `instructions`, with its `file` and `ok: true`; one that cannot be used is there as only `id`, `file`, `ok: false`, `problem`, saying why, and the `workspace` its text says it is for (empty: none); with the `org` whose agents these are, the `folder`, the `kinds` (each kind's word and name), and the words each choice may take: `modes`, `messages`, `suggests` and `efforts` (the thinking levels any program takes; a program that says which it offers adds its own, `efforts` of `GET /api/agent-programs`) |
+| `GET /api/projects/N/agents` | The same of the named agents a task on project N can be started as: those of its [organization](#organizations), without the ones for another [workspace](#a-workspaces-own). Each says its `workspace` (empty: everybody's) in both lists |
 | `POST /api/orgs/ORG/agents` | Make one: `{"name", "about", "kind", "account", "model", "effort", "mode", "tools", "messages", "suggests", "instructions"}`, `tools` a list of ids, `messages` one of `both`, `send`, `receive`, `off` (empty is `both`), `suggests` one of `off`, `self`, `org` (empty is `self`), `effort` one of `low`, `medium`, `high`, `xhigh`, `max` or a level its program has said it offers (a change may keep the level its file already names). `name` and `kind` are needed; the others may be left out and are then empty. A value that is not one of these is refused with 400 |
 | `POST /api/orgs/ORG/agents/ID` | Change one, `ID` being its id; a key left out is emptied, except `account`, which stays while its `kind` stays, `tools`, which stays whatever the kind, and `messages` and `suggests`, which stay too when left out or `null`, so a page that does not know it widens nothing (a value that is not a word is refused). An `id` in the JSON is not read. The answer says `same` when the file would not change |
-| `POST /api/orgs/ORG/agents/ID/remove` | Take one out: its file, its [notes](#notes) and its [skills](#skills) are removed and the record keeps their whole text |
+| `POST /api/orgs/ORG/agents/ID/remove` | Take one out: its file, its [notes](#notes) and its [skills](#skills) are removed and the record keeps their whole text. Refused (409) while a workspace names it for its new tasks |
 
 A new agent's id is made from its `name`: lower-case letters, digits and dashes, at most 40 characters (an accented
 letter gives its plain one, "Müller" is `muller`; one that has none is left out), and when a file of that name is already there, `-2`, `-3` and so on. Every answer that gives an agent holds the whole of it

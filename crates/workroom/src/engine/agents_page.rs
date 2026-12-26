@@ -516,6 +516,14 @@ pub(super) fn named_agent(org: &str, id: &str) -> R<agent_files::NamedAgent> {
     })
 }
 
+/// Why the workspace an agent is for cannot have it, for the lists: it is then offered nowhere.
+pub(super) fn cannot_be_for(a: &agent_files::NamedAgent, org: &str) -> Option<String> {
+    if a.workspace.is_empty() {
+        return None;
+    }
+    crate::workspaces::cannot_be_for(crate::orgs::root().as_deref(), org, &a.workspace)
+}
+
 fn named_id(id: &str) -> R<&str> {
     if agent_files::id_ok(id) {
         Ok(id)
@@ -549,10 +557,14 @@ impl Engine {
                     } else if let Err(why) = a.check_tools(&here.mcp) {
                         v["ok"] = json!(false);
                         v["problem"] = json!(why);
+                    } else if let Some(why) = cannot_be_for(&a, org) {
+                        v["ok"] = json!(false);
+                        v["problem"] = json!(why);
                     }
                     v
                 }
-                Err(why) => json!({"id": l.id, "file": l.file.display().to_string(), "ok": false, "problem": why}),
+                Err(ref why) => json!({"id": l.id, "file": l.file.display().to_string(), "ok": false, "problem": why,
+                    "workspace": l.workspace()}),
             })
             .collect();
         Ok(json!({
@@ -634,6 +646,9 @@ impl Engine {
         }
         let mut a = agent_files::NamedAgent::from_json(id, body);
         learned::Learned::read(&dir, id).give(&mut a);
+        // Which workspace it is for is not a request's to say yet: what its file says stays, also where the rest of the file
+        // is wrong and is mended here.
+        a.workspace = agent_files::said_workspace(&before).unwrap_or_default();
         let mut kept_effort = None;
         let mut had = Vec::new();
         // A page that does not know accounts sends none: the file's account stays, when the kind stays.
@@ -645,6 +660,7 @@ impl Engine {
             if body.get("account").is_none() && was.kind == a.kind {
                 a.account = was.account;
             }
+            a.workspace = was.workspace;
             had.clone_from(&was.tools);
             if body.get("tools").is_none() {
                 a.tools = was.tools;
@@ -689,13 +705,21 @@ impl Engine {
     }
 
     /// A named agent taken away: its file, its notes and its skills are removed, and the record keeps what they said. A file of
-    /// another kind in its folder stays where it is.
+    /// another kind in its folder stays where it is. Refused while a workspace names it for its new tasks.
     pub fn remove_named_agent(&self, org: &str, id: &str) -> R<Value> {
         let id = named_id(id)?;
         let _one = lock(&SAVING_ORG_FILES);
         let (root, dir) = places(org)?;
         let file = dir.join(format!("{id}.md"));
         let before = std::fs::read_to_string(&file).map_err(|_| not_found("named agent", id))?;
+        let named = for_project::workspaces_naming(&root, org, id, |w| &w.agent);
+        if !named.is_empty() {
+            return Err(conflict(format!(
+                "the named agent {id:?} is what new tasks get in the workspace{} {}. Take it out of each one's workspace.md (its line agent:), or name another there, first",
+                if named.len() == 1 { "" } else { "s" },
+                named.join(", ")
+            )));
+        }
         let kept = learned::kept(&dir, id);
         let mut detail =
             json!({"id": id, "org": org, "file": inside(&root, &file), "text": before});

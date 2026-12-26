@@ -1208,7 +1208,7 @@ fn what_is_wrong_on_one_line_is_said_in_the_order_it_is_looked_at() {
         said,
         [
             // The file's own keys, in a fixed order whatever the file's is.
-            ("", "\"more\" is not a key a workflow has (schema, id, name, about, start, stop_new_when_waiting, steps, schedules)"),
+            ("", "\"more\" is not a key a workflow has (schema, id, name, about, workspace, start, stop_new_when_waiting, steps, schedules)"),
             ("", "schema must be 1: this Workroom reads no other"),
             ("", "id is \"other\" and the file is plain.yaml: they must be the same"),
             ("", "name must be text, not a number: put it in quotes"),

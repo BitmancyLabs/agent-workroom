@@ -42,6 +42,12 @@
 //! And `suggests`, whose notes and skills (`agent_files/learned.rs`, in the folder `ID/` beside the file) it may suggest a change of:
 //! `off` (nobody's), `self` (the default: its own) or `org` (those of the other agents of its organization too). A
 //! suggestion changes nothing: the person approves it or not.
+//!
+//! And `workspace`, the id of the one workspace of its organization it is for: it is then offered in that workspace's
+//! projects only (`engine/for_project.rs`, which every new use asks). With none it is everybody's. Whether there is such a
+//! workspace is asked with the lists and at each new use ([`crate::workspaces::cannot_be_for`]), not as the file is read:
+//! work under way keeps an agent whose workspace is gone. A person writes the word in the file; a change that did not
+//! mention it keeps it ([`said_workspace`]).
 
 use std::path::{Path, PathBuf};
 
@@ -57,8 +63,18 @@ pub mod skills;
 use learned::Learned;
 
 /// The keys a header may have, in the order they are written.
-pub const KEYS: [&str; 10] = [
-    "name", "about", "kind", "account", "model", "effort", "mode", "tools", "messages", "suggests",
+pub const KEYS: [&str; 11] = [
+    "name",
+    "about",
+    "kind",
+    "account",
+    "model",
+    "effort",
+    "mode",
+    "tools",
+    "messages",
+    "suggests",
+    "workspace",
 ];
 /// What a named agent may do with messages between agents (`messages`). Empty is `both`.
 pub const MESSAGES: [&str; 4] = ["both", "send", "receive", "off"];
@@ -102,6 +118,8 @@ pub struct NamedAgent {
     pub messages: String,
     /// Whose notes and skills it may suggest a change of, one of [`SUGGESTS`]. Empty: `self`.
     pub suggests: String,
+    /// The workspace of its organization it is for, by its id. Empty: everybody's.
+    pub workspace: String,
     pub instructions: String,
     /// Its notes as it is told them ([`notes::told`]): from their own files, so set by [`list`] and
     /// [`load`], and never written to this one.
@@ -266,6 +284,31 @@ pub fn header(text: &str, keys: &[&'static str], what: &str) -> Result<(Header, 
     ))
 }
 
+/// The workspace a file says it is for, read from its text alone: also of a named agent or a workflow that cannot be used
+/// for another reason. The line is `workspace: ID` at the start of a line in both, before an agent's instructions.
+pub fn said_workspace(text: &str) -> Option<String> {
+    said_word(text, "workspace")
+}
+
+/// The word of one key, read the same way: also of a `workspace.md`.
+pub fn said_word(text: &str, key: &str) -> Option<String> {
+    let mut lines = text.strip_prefix('\u{feff}').unwrap_or(text).lines();
+    let header = lines.clone().next().is_some_and(|l| l.trim_end() == "---");
+    if header {
+        lines.next();
+    }
+    let said = lines
+        .take_while(|l| !header || l.trim_end() != "---")
+        .find_map(|l| {
+            let (k, v) = l.split_once(':')?;
+            let k = if header { k.trim() } else { k.trim_end() };
+            (k == key).then_some(v)
+        })?;
+    let said = said.split(" #").next().unwrap_or("").trim();
+    let said = said.trim_matches(|c| c == '"' || c == '\'');
+    (!said.is_empty()).then(|| said.to_string())
+}
+
 impl NamedAgent {
     /// Every value as the rules above want it. The kind must be one Workroom knows.
     pub fn check(&self) -> Result<(), String> {
@@ -314,6 +357,12 @@ impl NamedAgent {
                 "suggests is one of {} (got {:?})",
                 SUGGESTS.join(", "),
                 self.suggests
+            ));
+        }
+        if !self.workspace.is_empty() && !id_ok(&self.workspace) {
+            return Err(format!(
+                "workspace is the id of a workspace, its folder's name (got {:?})",
+                self.workspace
             ));
         }
         if !self.mode.is_empty() && !MODES.contains(&self.mode.as_str()) {
@@ -425,6 +474,7 @@ impl NamedAgent {
                 "tools" => a.tools = parse_tools(&v)?,
                 "messages" => a.messages = v,
                 "suggests" => a.suggests = v,
+                "workspace" => a.workspace = v,
                 _ => a.mode = v,
             }
         }
@@ -457,6 +507,9 @@ impl NamedAgent {
         if !self.suggests.is_empty() {
             out.push_str(&format!("suggests: {}\n", self.suggests));
         }
+        if !self.workspace.is_empty() {
+            out.push_str(&format!("workspace: {}\n", self.workspace));
+        }
         out.push_str("---\n");
         if !self.instructions.is_empty() {
             out.push('\n');
@@ -479,11 +532,13 @@ impl NamedAgent {
             "tools": self.tools,
             "messages": self.messages,
             "suggests": self.suggests,
+            "workspace": self.workspace,
             "instructions": self.instructions,
         })
     }
 
-    /// From the page's JSON, with the given id.
+    /// From the page's JSON, with the given id. A `workspace` in it is not read: no request writes that word yet, so a new
+    /// agent is everybody's, and whoever changes one keeps what its file says.
     pub fn from_json(id: &str, v: &Value) -> NamedAgent {
         let s = |k: &str| v[k].as_str().unwrap_or("").trim().to_string();
         NamedAgent {
@@ -497,6 +552,7 @@ impl NamedAgent {
             mode: s("mode"),
             messages: s("messages"),
             suggests: s("suggests"),
+            workspace: String::new(),
             learned: String::new(),
             skills: Vec::new(),
             // A list of ids, or the same as one line of text.
@@ -588,6 +644,19 @@ pub struct Listed {
     pub agent: Result<NamedAgent, String>,
 }
 
+impl Listed {
+    /// The workspace it says it is for, also where the rest of its file is wrong. Empty: everybody's.
+    pub fn workspace(&self) -> String {
+        match &self.agent {
+            Ok(a) => a.workspace.clone(),
+            Err(_) => std::fs::read_to_string(&self.file)
+                .ok()
+                .and_then(|text| said_workspace(&text))
+                .unwrap_or_default(),
+        }
+    }
+}
+
 /// Every `.md` file of the folder, by name. A folder that is not there is an empty one.
 pub fn list(dir: &Path) -> Vec<Listed> {
     files_of(dir)
@@ -640,6 +709,40 @@ pub fn save(dir: &Path, a: &NamedAgent) -> Result<PathBuf, String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_workspace_it_is_for_is_read_written_back_and_never_taken_from_a_request() {
+        let text =
+            "---\nname: Copy editor\nkind: claude\nworkspace: marketing\n---\n\nworkspace: other\n";
+        let a = NamedAgent::parse("copy-editor", text).unwrap();
+        assert_eq!(a.workspace, "marketing");
+        assert_eq!(a.render(), text);
+        assert_eq!(a.json()["workspace"], "marketing");
+        assert_eq!(NamedAgent::from_json("copy", &a.json()).workspace, "");
+        let bare = NamedAgent::parse("x", "---\nname: X\nkind: claude\n---\n").unwrap();
+        assert_eq!(bare.workspace, "");
+        assert!(!bare.render().contains("workspace"));
+        for word in ["Big Ideas", "../marketing", "-x"] {
+            let wrong = text.replace("workspace: marketing", &format!("workspace: {word}"));
+            let said = NamedAgent::parse("copy-editor", &wrong).unwrap_err();
+            assert!(said.contains("workspace is the id"), "{word}: {said}");
+        }
+        // What a file says is found where the rest of it is wrong, and not in the instructions.
+        for (text, said) in [
+            (
+                text.replace("kind: claude", "kin: claude"),
+                Some("marketing"),
+            ),
+            (text.replace("workspace: marketing\n", ""), None),
+            (
+                "schema: 1\nid: x\nworkspace: \"lab\"  # theirs\nsteps: 3\n".into(),
+                Some("lab"),
+            ),
+            ("steps:\n  - workspace: lab\n".into(), None),
+        ] {
+            assert_eq!(said_workspace(&text).as_deref(), said, "{text}");
+        }
+    }
+
     fn sample() -> NamedAgent {
         NamedAgent {
             id: "careful-reviewer".into(),
@@ -653,6 +756,7 @@ mod tests {
             tools: vec![],
             messages: String::new(),
             suggests: String::new(),
+            workspace: String::new(),
             instructions: "Look for what breaks.\n\n- first\n- second".into(),
             learned: String::new(),
             skills: Vec::new(),

@@ -10,6 +10,7 @@
     "id": { "$ref": "#/$defs/word", "description": "The file's name without .yaml. Not simple, which is the built-in workflow." },
     "name": { "type": "string", "minLength": 1, "maxLength": 60, "description": "Free text, one line." },
     "about": { "type": "string", "maxLength": 300, "description": "One line about it." },
+    "workspace": { "type": "string", "maxLength": 40, "pattern": "^[a-z0-9][a-z0-9-]*$", "description": "The one workspace of its organization it is for, by the name of its folder. Left out: everybody's. Not in default.yaml." },
     "start": { "$ref": "#/$defs/word", "description": "The id of the step a new item is in." },
     "stop_new_when_waiting": { "type": "integer", "minimum": 1, "maximum": 100, "description": "With this many items or more waiting for a person, the workflow starts nothing new. Counted for each project apart. No limit when not said." },
     "steps": { "type": "array", "minItems": 1, "maxItems": 50, "items": { "$ref": "#/$defs/step" } },

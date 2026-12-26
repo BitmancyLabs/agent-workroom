@@ -165,6 +165,97 @@ fn a_workflow_is_checked_against_its_organization_and_a_wrong_one_is_left_out_al
     let _ = std::fs::remove_dir_all(&outside);
 }
 
+/// A workflow for one workspace: the word is read, its workspace must be one that can be used, and it names everybody's
+/// agents and that workspace's own; one that is for everybody names everybody's alone.
+#[test]
+fn a_workflow_may_be_for_a_workspace_and_names_no_other_ones_agent() {
+    let root = scratch("whose");
+    let put = |file: &str, text: &str| {
+        let at = root.join("orgs/tea").join(file);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, text).unwrap();
+    };
+    put("org.md", "---\nschema_version: 1\nname: Tea\n---\n");
+    for (id, more) in [
+        ("marketing", ""),
+        ("research", ""),
+        ("odd", "rules.odd: ask\n"),
+    ] {
+        let text = format!("---\nschema_version: 1\nname: Lab\n{more}---\n");
+        put(&format!("workspaces/{id}/workspace.md"), &text);
+    }
+    let own = |org: &str, id: &str| crate::workspaces::folder_of(&root, org).join(id);
+    std::os::unix::fs::symlink(own("tea", "research"), own("tea", "linked")).unwrap();
+    for (id, its) in [
+        ("ann", ""),
+        ("mia", "workspace: marketing\n"),
+        ("rex", "workspace: research\n"),
+    ] {
+        let text = format!("---\nname: {id}\nkind: claude\n{its}---\nWork.\n");
+        put(&format!("agents/{id}.md"), &text);
+    }
+    let text = |workspace: &str, step: &str, schedule: &str| {
+        format!(
+            "schema: 1\nid: letter\nname: Letter\n{workspace}start: write\nsteps:\n  - id: write\n    name: Write\n    \
+             category: active\n    agent: {step}\nschedules:\n  - id: weekly\n    cron: \"0 9 * * 1\"\n    title: Letter\n    \
+             project: letters\n    agent: {schedule}\n"
+        )
+    };
+    let wrong = |workspace: &str, step: &str, schedule: &str| -> Vec<(usize, String)> {
+        match save(&root, "tea", "letter", &text(workspace, step, schedule)) {
+            Ok(_) => Vec::new(),
+            Err(said) => said.into_iter().map(|s| (s.line, s.text)).collect(),
+        }
+    };
+    let marketing = "workspace: marketing\n";
+    assert_eq!(wrong("", "ann", "ann"), []);
+    assert_eq!(wrong(marketing, "mia", "ann"), []);
+    assert_eq!(wrong(marketing, "ann", "mia"), []);
+    let l = load(&root, "tea", "letter").unwrap();
+    assert_eq!(l.usable().unwrap().workspace, "marketing");
+    assert_eq!(l.usable().unwrap().json()["workspace"], "marketing");
+    // At the line of the step, or of the schedule, that names it.
+    for (workspace, line, whose) in [("", 6, "every workspace"), (marketing, 7, "\"marketing\"")] {
+        let said = wrong(workspace, "rex", "ann");
+        assert!(said.len() == 1 && said[0].0 == line, "{said:?}");
+        assert!(
+            said[0].1.contains("for the workspace \"research\""),
+            "{said:?}"
+        );
+        assert!(said[0].1.contains(whose), "{said:?}");
+        let said = wrong(workspace, "ann", "rex");
+        assert!(said.len() == 1 && said[0].0 > line, "{said:?}");
+        assert!(
+            said[0].1.starts_with("schedule weekly: agent \"rex\""),
+            "{said:?}"
+        );
+    }
+    // A workspace that is not there, is another organization's, is wrong, or is a link.
+    let other = own("milk", "dairy");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(
+        other.join("workspace.md"),
+        "---\nschema_version: 1\nname: Dairy\n---\n",
+    )
+    .unwrap();
+    for (id, why) in [
+        ("gone", "no workspace"),
+        ("dairy", "no workspace"),
+        ("odd", "rules.odd"),
+        ("linked", "is a link"),
+        ("Big Lab", "is the id of a workspace"),
+    ] {
+        let said = wrong(&format!("workspace: {id}\n"), "ann", "ann");
+        assert!(said.len() == 1 && said[0].0 == 4, "{id}: {said:?}");
+        assert!(said[0].1.contains(why), "{id}: {said:?}");
+    }
+    // `default.yaml` is what every project of the organization gets.
+    let default = text(marketing, "ann", "ann").replace("id: letter", "id: default");
+    let said = save(&root, "tea", "default", &default).unwrap_err();
+    assert!(said.len() == 1 && said[0].line == 4, "{said:?}");
+    assert!(said[0].text.contains("for no workspace"), "{said:?}");
+}
+
 #[test]
 fn the_layout_is_a_side_file_that_changes_nothing_else() {
     let root = scratch("layout");

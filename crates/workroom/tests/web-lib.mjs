@@ -327,6 +327,12 @@ try {
       assert.ok(out.includes("id: b") && out.includes("name: B"), out.join("\n"));
     }
   });
+  check("a copy of a workspace's workflow is everybody's, and a change made in the form keeps whose it is", () => {
+    const text = "schema: 1\nid: a\nname: A\nworkspace: marketing   # theirs\nstart: todo\n\nsteps:\n  - id: todo\n    name: \"workspace: x\"\n    category: backlog\n";
+    assert.equal(wf.copyText(text, "b", "B"), text.replace("workspace: marketing   # theirs\n", "").replace("id: a", "id: b").replace("name: A", "name: B"));
+    assert.ok(wf.edit(text, { op: "top", key: "name", value: "New" }).includes("\nworkspace: marketing   # theirs\n"));
+    assert.ok(wf.edit(text, { op: "top", key: "about", value: "New" }).includes("\nworkspace: marketing   # theirs\n"));
+  });
   check("a reading step is told which steps wrote the work with its own agent, unless another agent worked in between", () => {
     const step = (id, agent, to, more = {}) => ({ id, name: id, category: "active", agent, on: { enter: ["start_agent"] }, outcomes: { done: to }, ...more });
     const read = (agent) => step("read", agent, "end", { access: "read", outcomes: { approve: "end", changes: "build" } });

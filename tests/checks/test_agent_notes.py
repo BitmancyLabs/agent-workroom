@@ -121,6 +121,8 @@ WRITES_FILES = {
     "goals.rs": {"write_file"},
     "orgs.rs": {"write_atomic"},
     "workflows/files.rs": {"write_atomic"},
+    # An organization's workflow files: of the agents' files it uses only how the line `workspace:` is read.
+    "engine/workflows.rs": {"record_written", "remove_recorded", "fs::remove_file", "fs::remove_dir"},
     # A workspace's own file, in an organization's `workspaces/`: of the agents' files they use only how a header, a line
     # and an id are read.
     "workspaces.rs": {"write_atomic"},

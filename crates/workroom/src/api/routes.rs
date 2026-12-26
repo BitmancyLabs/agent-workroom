@@ -519,6 +519,9 @@ fn answer(
         }
         // Named agents live in an organization, under its path; a project's are those of the organization it is in.
         ("GET", ["api", "projects", id, "agents"]) => engine.named_agents_of_project(id_of(id)?),
+        ("GET", ["api", "projects", id, "workflows"]) => {
+            engine.workflows_for_project(id_of(id)?, req.query.get("to").map(String::as_str))
+        }
         ("GET", ["api", "orgs"]) => engine.orgs_view(),
         ("POST", ["api", "orgs"]) => engine.add_org_from(&body),
         ("POST", ["api", "orgs", org]) => engine.change_org(org, &body),
@@ -724,7 +727,14 @@ fn answer(
         // A project's settings, and the keys of its table that are not settings: `org`, `workflow`, `intake`.
         ("POST", ["api", "projects", id, "settings"]) => {
             let (key, value) = setting_change(&body)?;
-            let done = engine.change_project_setting(id_of(id)?, key, value)?;
+            // A move to another organization may say which workflow the project's new tasks get there.
+            let done = match &body["workflow"] {
+                Value::Null => engine.change_project_setting(id_of(id)?, key, value)?,
+                Value::String(workflow) if key == "org" => {
+                    engine.set_project_org(id_of(id)?, value.unwrap_or(""), Some(workflow))?
+                }
+                _ => return Err(no(400, "workflow is an id, and goes with the key org only")),
+            };
             if key == "org" {
                 engine.settle_tries();
             }

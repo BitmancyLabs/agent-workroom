@@ -122,6 +122,12 @@ the workspace it is in. Those limits are set on the Organizations page and kept 
 ([agents.md](agents.md#organizations)): of the value set here and both limits, the strictest counts. Where the organization
 sets a limit for everyone, a project cannot set its own: `workroom config project` refuses it and says whose it is.
 
+Which named agent and which workflow a project's new tasks get can come from its workspace too, where the project says nothing
+of its own: its `workflow` for the one, its agent program, model or thinking level for new tasks for the other
+([agents.md](agents.md#a-workspaces-own)). `workroom config project` refuses a workflow that is for another workspace, and a
+move of the project to where its own workflow, its coordinator's agent or a webhook's workflow could not be used. It finds the coordinator in the data folder the settings name (`home`), not in one given
+to `workroom start` with `--home`.
+
 ## When a change takes effect
 
 `config set` checks a value as `start` would and saves nothing it would refuse. A file with a key it does not know is

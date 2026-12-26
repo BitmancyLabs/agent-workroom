@@ -23,6 +23,8 @@
 //! - **A workflow file holds nothing of the machine and widens nothing.** Its keys are a closed set, none for a
 //!   sign-in, a rule, the network or a folder. A step names an agent by the id of a named agent of the same
 //!   organization, and a prompt by a path that stays inside the organization's folder.
+//! - **One that is for a workspace** (`workspace: ID`) may name that workspace's agents beside everybody's; one that says
+//!   none may name only everybody's, since any project may use it. Who may use it is `engine/for_project.rs`.
 //! - **A command is a list of words**, never a line for a shell, and nothing is filled into it.
 //! - **The layout is not the workflow.** The side file may be deleted, or be wrong, and nothing changes but
 //!   where the boxes are drawn.
@@ -39,7 +41,7 @@ use serde_json::{json, Map, Value};
 
 pub use crate::names::word_ok;
 use crate::yaml::{self, Entry, Item, Node};
-use crate::{agent_files, orgs};
+use crate::{agent_files, orgs, workspaces};
 
 // The parts of the module, whose items are named as the module's own.
 mod files;
@@ -57,11 +59,12 @@ pub const ORG_DEFAULT: &str = "default";
 /// The five kinds of step, in the order a board shows them (`category_rank`; inside one, the file's order). `done` and `stopped` are final.
 pub const CATEGORIES: [&str; 5] = ["backlog", "active", "waiting", "done", "stopped"];
 /// The keys a workflow file may have.
-pub const KEYS: [&str; 8] = [
+pub const KEYS: [&str; 9] = [
     "schema",
     "id",
     "name",
     "about",
+    "workspace",
     "start",
     "stop_new_when_waiting",
     "steps",
@@ -495,6 +498,9 @@ pub struct Workflow {
     pub id: String,
     pub name: String,
     pub about: String,
+    /// The workspace of its organization it is for, by its id, and the line that says so. Empty: everybody's.
+    pub workspace: String,
+    pub workspace_line: usize,
     pub start: String,
     /// With this many items or more waiting for a person, the workflow starts nothing new. 0: not said, no limit.
     pub stop_new_when_waiting: i64,
@@ -597,6 +603,9 @@ impl Workflow {
             })
             .collect();
         let mut v = json!({"schema": SCHEMA, "id": self.id, "name": self.name, "about": self.about, "start": self.start, "steps": steps});
+        if !self.workspace.is_empty() {
+            v["workspace"] = json!(self.workspace);
+        }
         if self.stop_new_when_waiting > 0 {
             v["stop_new_when_waiting"] = json!(self.stop_new_when_waiting);
         }

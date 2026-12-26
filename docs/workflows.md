@@ -243,6 +243,7 @@ The file's keys, all of them. A key that is not here refuses the file.
 | `id` | needed | the file's name without `.yaml`; a lower-case letter, then lower-case letters, digits and dashes. Not `simple` |
 | `name` | needed | free text, one line |
 | `about` | | one line about it |
+| `workspace` | | the one [workspace](agents.md#a-workspaces-own) of the organization it is for, by the name of its folder: it is then offered only in that workspace's projects. Everybody's when not said. The workspace must be there. Not in `default.yaml`, which is everybody's |
 | `start` | needed | the id of the step a new item is in |
 | `steps` | needed | a list of steps, at most 50 |
 | `stop_new_when_waiting` | | with this many of its items or more waiting for you, the workflow starts nothing new: 1 to 100. No limit when not said. See [How much is under way](#how-much-is-under-way) |
@@ -256,7 +257,7 @@ A step's keys:
 | `name` | needed | free text, one line: the column's title |
 | `about` | | one line that says what the step is for, at most 300 characters: its definition. The page shows it beside the step's name, in the graph and on the board |
 | `category` | needed | one of `backlog`, `active`, `waiting`, `done`, `stopped`. It decides where the column stands on the board and what the step means: `done` and `stopped` are final |
-| `agent` | | a named agent of the same organization, by its file's name. It must be there |
+| `agent` | | a named agent of the same organization, by its file's name. It must be there, and be everybody's or for the workspace the workflow is for: a workflow that is everybody's names no workspace's agent |
 | `prompt` | | a `.md` or `.txt` file inside the organization's folder, written from that folder (`prompts/build.md`). No absolute path, no `..`, no hidden file, and no link that leads out of the folder. In the built-in organization, whose folder holds `orgs/`, nothing under `orgs/`, by its name or through a link |
 | `access` | | `write`, `read` or `try`: what an agent that starts while an item is in this step does with the item's work: changes it, only reads it, or tries things in a copy of which nothing is kept. `write` when not said. See [A step that only reads](#a-step-that-only-reads) and [A step that tries things](#a-step-that-tries-things) |
 | `conversation` | | `own` or `new`: whether an agent that comes back to an item it wrote goes on in its own conversation about it. `own` when not said. See [An agent that comes back](#an-agent-that-comes-back) |
@@ -398,7 +399,10 @@ not moved, merged or discarded by hand (the answer is 409); stopping the item st
   An item with no `prompt` gets its title as its text.
   Each works as the item that made it: its named agent, else its agent, and its model, thinking level and mode. A
   step that names an agent still gives that step to that agent. Where the maker's agent is gone or not offered now,
-  the item works as any new task of the project.
+  the item works as any new task of the project. Where the maker has no named agent and runs as the project's own agent, and
+  the project's [workspace names an agent](agents.md#a-workspaces-own) for new tasks, each item gets that agent, with its model
+  and thinking level and the maker's mode. This holds also for a maker that was made with "no named agent": that is said of
+  one task, and is not passed on.
 
 <a id="the-projects-check-in-a-step"></a>**The project's check in a step.** A project can have a check: one command, set in
 its settings, that says whether the work is good. `run_check` lets a workflow wait for it, wherever it runs (on this
@@ -1036,7 +1040,7 @@ schedules:
 | `title` | needed | the title of each item |
 | `prompt` | | the item's text; its title when not said |
 | `project` | needed | the word a project carries in the settings of the machine |
-| `agent` | | a named agent of the same organization the item is made to run as |
+| `agent` | | a named agent of the same organization the item is made to run as, one that a step of the workflow could name. When not said, the item gets what its project's new tasks get ([a workspace may name one](agents.md#a-workspaces-own)) |
 | `overlap` | | `skip` (when not said): nothing is made while the item this schedule made last has not ended. `allow`: an item each time, except while the last one waits for [an agent you paused](agents.md#pause-an-agent) |
 | `step` | | the step each item is made in, whose `enter` list then runs: a step an item may be moved into by hand (not `manual: false`, not a `done` or `stopped` step). The workflow's `start` when not said |
 
@@ -1060,12 +1064,13 @@ which asks you again. The word is one more key of the project's table in the set
 set on the page (the Schedules page offers it beside a schedule whose word no project carries, and a project's
 settings show it under Schedules), on the command line, in a text editor, or over the API
 (`POST /api/projects/N/settings` with `{"key": "intake", "value": "letters"}`, recorded as `project.intake`); exactly one project of the workflow's organization must carry it, or
-the schedule makes nothing and says why. With schedules off no schedule makes an item, at its time or by your
+the schedule makes nothing and says why. The same goes for a workflow of one workspace, while the project is not in that
+workspace. With schedules off no schedule makes an item, at its time or by your
 hand.
 
 Every workflow file's schedules fire, so Copy on the page keeps a copied workflow's `schedules:` as comments: each
 would otherwise make its item twice, once from each file. Take the `#` off in the copy (and out of the other file)
-to fire them from the copy instead.
+to fire them from the copy instead. A copy is everybody's: it leaves out the original's `workspace:` line.
 
 **A time that passed is not caught up.** Workroom looks at the clock every few seconds while it runs. A time that
 passed while it was not running is let pass, and so is one that is more than five minutes old when it next looks
@@ -1098,7 +1103,8 @@ a signed request: see [intake.md](intake.md).
 
 A workflow is used whole or not at all. A file that cannot be used is listed with everything that is wrong with it,
 each with its line and its step, and no task is made on it; the organization's other workflows still load. The same
-goes for a workflow whose agent's file was removed, or whose prompt is gone.
+goes for a workflow whose agent's file was removed, or was given to another workspace, or whose prompt is gone, and for one
+that is for a workspace which is not there or cannot be used. Tasks under way follow the version they were made with.
 
 Six things are said and do not refuse the file: a workflow in which no `done` or `stopped` step can be reached, a
 step that nothing leads to and nobody may move an item into, an action written after `start_agent`,
@@ -1178,15 +1184,16 @@ No file may be named `simple.yaml`. To start from it, copy the text above into a
 2. Else the project's own: `workflow = "ID"` in the project's table of the settings file, beside `org`
    (`workroom config project DIR set workflow ID`, or `POST /api/projects/N/settings` with
    `{"key": "workflow", "value": "ID"}`).
-3. Else the organization's `default.yaml`, when it is there.
-4. Else `simple`.
+3. Else its workspace's: `workflow: ID` in the workspace's `workspace.md` ([agents.md](agents.md#a-workspaces-own)).
+4. Else the organization's `default.yaml`, when it is there.
+5. Else `simple`.
 
 New workflow on the page never writes `default.yaml`: a workflow named Default there becomes `default-2.yaml`, so
 making one does not change what every project that names no workflow gets. To make a workflow the default, name
 its file `default.yaml` in the organization's `workflows` folder.
 
-A workflow is always one of the task's organization. One that is not there, or cannot be used, refuses the task with
-the reason: a task is never quietly made on another workflow than the one that was meant. Quick chats are always on
+A workflow is always one of the task's organization, and everybody's there or for the workspace of the task's project. One that
+is not there, cannot be used, or is another workspace's, refuses the task with the reason: a task is never quietly made on another workflow than the one that was meant. Quick chats are always on
 `simple`.
 
 ## A task keeps the version it was made with
@@ -1341,13 +1348,14 @@ out by the page. A step it names that the workflow does not have is passed over.
 
 | | |
 |---|---|
-| `GET /api/orgs/ORG/workflows` | every workflow of the organization, the built-in one first: each with `ok`, or `problem` and `problems` (line, step, text), its `warnings`, and which one new tasks get |
+| `GET /api/orgs/ORG/workflows` | every workflow of the organization, the built-in one first: each with `ok`, or `problem` and `problems` (line, step, text), its `warnings`, the `workspace` it is for (empty or left out: everybody's), and which one new tasks get |
+| `GET /api/projects/N/workflows` | the same list with only those project N may use: without the ones for another [workspace](agents.md#a-workspaces-own) and the ones that cannot be used. With `?to=ORG`, those it could use in that organization, where it would be in no workspace at first |
 | `GET /api/orgs/ORG/workflows/ID` | one workflow: the parsed form, the raw `text`, its `sha`, the `layout`, and `edges`, a list of `{from, to, word, kind, back}` so that a graph needs no logic of its own |
 | `POST /api/orgs/ORG/workflows` | make one from `{"text": "..."}`; its id is the `id` in the text |
 | `GET /api/orgs/ORG/workflows/ID/items` | the items under way in it, in the projects that are in the organization now: `{id, project, title, step, working, moves}`, with the last moves of each, oldest first, as `{n, from, to, word}`. The 200 that came to their step last. A move made after the answer has an `n` above its `last` |
 | `POST /api/orgs/ORG/workflows/ID` | replace its text. With `"base_sha"`, refused when the file is not that version any more |
 | `POST /api/orgs/ORG/workflows/ID/layout` | `{"positions": {...}}` |
-| `POST /api/orgs/ORG/workflows/ID/remove` | remove the file and its layout. Refused while a project names it |
+| `POST /api/orgs/ORG/workflows/ID/remove` | remove the file and its layout. Refused while a project or a workspace names it |
 | `GET /api/orgs/ORG/prompts` | the organization's prompts: each file under `prompts/` and each path a step names, with `used_by` (the workflow and step of each), its `sha`, and `problem` when a step could not read it |
 | `GET /api/orgs/ORG/prompts?path=P` | one prompt's `text`, `sha` and `used_by`, as a step that names it would read it now; 404 when there is no such file |
 | `POST /api/orgs/ORG/prompts` | `{"path": "prompts/NAME.md", "text": "..."}` writes one whole. A file that is there is changed only with `"base_sha"`, the `sha` it was read at, and refused when the file is not that version any more; with `"new": true`, refused when there is a file there |

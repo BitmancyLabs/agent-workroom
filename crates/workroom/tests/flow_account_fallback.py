@@ -62,6 +62,8 @@ def of_one_organization(base, others):
     v = h.wait(on["task"], lambda v: idle(v) and v["turns"])
     check(on["started"] is True and v["task"]["kind"] == "b" and v["turns"][-1]["state"] == "done",
           "a project's coordinator runs as an account of the project's organization alone", str([on["started"], v["task"]["kind"]]))
+    # The project moves only where its coordinator's agent is: Porch has a Guide too, on the default sign-in.
+    h.ok("POST", "/api/orgs/porch/agents", {"name": "Guide", "kind": "claude", "instructions": "Coordinate."})
     to("porch")
     accept()
     status, said = h.call("POST", f"/api/tasks/{on['task']}/prompt", {"text": "say more"})
