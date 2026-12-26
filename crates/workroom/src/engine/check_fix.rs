@@ -1882,7 +1882,8 @@ impl Engine {
             return false;
         };
         let text = |k: &str| task[k].as_str().unwrap_or("");
-        self.step_leads(&task, crate::workflows::COMMAND_FAILED)
+        // Not known is as not named here: a failed check lets nothing in either way.
+        matches!(self.step_leads(&task, crate::workflows::COMMAND_FAILED), Ok(true))
             // The step waits for this check itself, or its agent works: what follows is said there.
             && !self.waits_for_check(task_id)
             && !self.check_is_beside(task_id)
@@ -1892,26 +1893,27 @@ impl Engine {
     }
 
     /// Whether the step an item is in, on a workflow of the person's own, says where the outcome `word` leads.
-    pub(super) fn step_leads(&self, task: &Value, word: &str) -> bool {
+    /// An error is "not known", which is not "no": each caller says what is safe then.
+    pub(super) fn step_leads(&self, task: &Value, word: &str) -> R<bool> {
         let text = |k: &str| task[k].as_str().unwrap_or("");
-        Self::on_own_workflow(task)
-            && !TaskState::is_closed(task)
-            && self.version(text("workflow_sha")).is_ok_and(|parsed| {
-                task_facts::step_of(&parsed, text("step"))
-                    .is_some_and(|s| s["outcomes"][word].is_string())
-            })
+        if !Self::on_own_workflow(task) || TaskState::is_closed(task) {
+            return Ok(false);
+        }
+        let parsed = self.version(text("workflow_sha"))?;
+        Ok(task_facts::step_of(&parsed, text("step"))
+            .is_some_and(|s| s["outcomes"][word].is_string()))
     }
 
     /// Whether the task's step says where work goes that was combined with newer work at Finish (`finish_combine.rs`).
-    pub(super) fn combined_leads(&self, task_id: i64) -> bool {
-        self.row("tasks", task_id)
-            .is_ok_and(|task| self.step_leads(&task, crate::workflows::COMBINED))
+    /// Where that is not known, such work stays out.
+    pub(super) fn combined_leads(&self, task_id: i64) -> R<bool> {
+        self.step_leads(&self.row("tasks", task_id)?, crate::workflows::COMBINED)
     }
 
     /// Whether it is being combined for that now: the reader is told of a check that failed then, and Workroom does not
-    /// send the failure itself.
+    /// send the failure itself. Not known is as not named here: the work stays out (`finish_combined_one`).
     pub(super) fn combining_leads(&self, task_id: i64) -> bool {
-        self.finish_combining(task_id) && self.combined_leads(task_id)
+        self.finish_combining(task_id) && matches!(self.combined_leads(task_id), Ok(true))
     }
 
     /// Whether the check `check` of the commit `head`, which failed, failed at Finish, as said above.

@@ -451,11 +451,12 @@ impl Engine {
                         into_words(&project)
                     ),
                 )),
-                // Its workflow says what follows, so nothing is asked first: it is combined as one that waited in line.
+                // Its workflow says what follows, or may (not known is no "no"), so nothing is asked first: it is
+                // combined as one that waited in line.
                 Landed::No
                     if why.api.as_ref().is_some_and(|a| {
                         a["combine"].is_object() || a["both_changed"].is_array()
-                    }) && self.combined_leads(task_id) =>
+                    }) && !self.finish_asks_first(task_id) =>
                 {
                     self.finish_refused(&row, &project, &why);
                     self.finish_waits(task_id)
@@ -1150,7 +1151,7 @@ impl Engine {
             .api
             .as_ref()
             .is_some_and(|a| a["both_changed"].is_array());
-        if asked && choice && !self.combined_leads(int(row, "task_id")) {
+        if asked && choice && self.finish_asks_first(int(row, "task_id")) {
             return Some(why);
         }
         if its_line && self.finish_move(int(row, "task_id"), "waits", "going") {
@@ -1408,9 +1409,10 @@ impl Engine {
             let words = reason(&why.text);
             let words = words.split(". Choose for each").next().unwrap_or(&words);
             // Its agent puts two versions together where there are two; one that one side removed is the person's
-            // choice, and so is one they chose for before. Where a reader is to see the result, that choice is made in the
-            // task's copy too, not in the project.
-            let (agent, leads) = (ask("agent") == true, self.combined_leads(task_id));
+            // choice, and so is one they chose for before. Where a reader is to see the result, or may be, that choice is
+            // made in the task's copy too, not in the project.
+            let leads = self.combined_leads(task_id).unwrap_or(true);
+            let agent = ask("agent") == true;
             let kind = if agent { "choice" } else { "choose" };
             if !(agent || leads) || !self.finish_combines(row, project, words, kind) {
                 self.finish_leaves(row, words, "choice");
@@ -1557,11 +1559,15 @@ impl Engine {
                 "finish.line.out",
                 json!({"why": why, "head": row["seen"]}),
             );
-            self.tell(
-                task_id,
-                0,
-                &format!("Left the line: {why}. Finish it again when you like."),
-            );
+            // Work that its workflow's reader is to see, or may be, is not to be finished past them.
+            let unread = text(&row, "state") == "combines"
+                && !matches!(self.combined_leads(task_id), Ok(false));
+            let then = if unread {
+                "Nothing of it went in"
+            } else {
+                "Finish it again when you like"
+            };
+            self.tell(task_id, 0, &format!("Left the line: {why}. {then}."));
         }
         self.line_changed();
         self.finish_soon();

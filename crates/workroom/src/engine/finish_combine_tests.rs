@@ -479,6 +479,79 @@ fn combined_work_waits_for_the_answer_to_its_workflows_question() {
     );
 }
 
+/// Its task is on a workflow of the person's own from now on, whose version says `parsed`; an empty one cannot be read.
+fn on_a_workflow(c: &Clash, parsed: &str) {
+    c.p.e
+        .db(|d| {
+            db::exec(
+                d,
+                "INSERT OR REPLACE INTO workflow_versions (sha, workflow, text, parsed, created_ts) \
+                 VALUES ('v1', 'mine', '', ?1, 1)",
+                params![parsed],
+            )
+        })
+        .unwrap();
+    c.p.set(
+        "UPDATE tasks SET workflow = 'mine', workflow_sha = 'v1' WHERE id = ?1",
+        c.two,
+    );
+}
+
+const NAMED: &str = r#"{"steps": [{"id": "doing", "outcomes": {"combined": "doing"}}]}"#;
+const UNNAMED: &str = r#"{"steps": [{"id": "doing", "outcomes": {}}]}"#;
+
+#[test]
+fn combined_work_whose_step_cannot_be_read_stays_out_until_it_can() {
+    for (name, parsed) in [("fb-unread-named", NAMED), ("fb-unread-unnamed", UNNAMED)] {
+        let c = Clash::new(place(name, false));
+        c.goes_in();
+        on_a_workflow(&c, "");
+        assert!(c.p.e.combined_leads(c.two).is_err(), "not known is not no");
+        c.asked();
+        c.combined();
+        c.p.walk();
+        c.p.walk();
+        assert_eq!(c.at(), ("combines".into(), "clash".into()));
+        let place = c.p.view(c.two);
+        assert!(c.words().contains("combined with newer work in main"));
+        assert_eq!(place["why"], LEADS_UNREAD);
+
+        on_a_workflow(&c, parsed);
+        assert_eq!(
+            c.p.e.combined_leads(c.two).ok(),
+            Some(parsed == NAMED),
+            "{name}"
+        );
+        c.p.walk();
+        let then = if parsed == NAMED {
+            ("combines".into(), FOLLOWED.into())
+        } else {
+            ("waits".into(), COMBINED.into())
+        };
+        assert_eq!(c.at(), then, "{name}");
+    }
+}
+
+#[test]
+fn a_clash_the_person_settled_while_its_step_could_not_be_read_never_goes_in_by_itself() {
+    let c = Clash::new(place("fb-unread-settled", false));
+    c.goes_in();
+    on_a_workflow(&c, "");
+    c.asked();
+    c.p.set(
+        "UPDATE finish_line SET state = 'left' WHERE task_id = ?1",
+        c.two,
+    );
+    c.combined();
+    c.p.held(|| assert!(c.p.e.finish_combines_again(c.two), "it is not dropped"));
+    c.p.walk();
+    assert_eq!(c.at(), ("combines".into(), SETTLED.into()));
+    // Read again, its step names no `combined`: the person sees it, as where that was known at once.
+    on_a_workflow(&c, UNNAMED);
+    c.p.walk();
+    assert_eq!(c.at(), ("left".into(), COMBINED.into()));
+}
+
 /// The turns the task had since it was finished, as the record has them.
 #[test]
 fn only_the_repair_of_its_own_check_may_follow_the_combining() {
