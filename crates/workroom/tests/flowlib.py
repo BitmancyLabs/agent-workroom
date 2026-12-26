@@ -285,6 +285,8 @@ class Workroom:
         while ending(view) and time.time() < end:
             time.sleep(0.05)
             view = self.task(tid)
+        if ending(view):
+            print(f"note   task {tid} is idle, and Workroom has counted it as at work for {secs} s: the test goes on", flush=True)
         return view
 
     def wait(self, tid, want, secs=40):
