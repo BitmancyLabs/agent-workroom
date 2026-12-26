@@ -295,6 +295,11 @@ class Workroom:
         return [e for e in self.ok("GET", "/api/record" + query)["entries"]
                 if (action is None or e["action"] == action) and (prefix is None or e["action"].startswith(prefix))]
 
+    def written(self):
+        """The record's entries without Workroom's own backup, for a check that something wrote nothing: the first backup
+        comes by the clock some seconds after a start, so at any moment of a part."""
+        return [e for e in self.entries() if e["action"] != "workroom.backup"]
+
     def acted(self, task, name):
         """The record's `workflow.action` entries of a task for one action of its workflow (start_agent, run_command...)."""
         return [e for e in self.entries("workflow.action", task=task) if e["detail"]["action"] == name]
