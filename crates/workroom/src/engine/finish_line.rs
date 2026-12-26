@@ -1712,6 +1712,11 @@ impl Engine {
             .db(|c| db::rows(c, "SELECT * FROM finish_line WHERE state = 'going'", []))
             .unwrap_or_default();
         for row in &rows {
+            // Its command after Finish begins here and may be over at once: who watches it looks along the line then. One
+            // that is at the line already begins with this very row.
+            let Some(_moving) = self.finish_begin(int(row, "project_id")) else {
+                continue;
+            };
             pressed_by(row, || self.finish_recover(row));
             self.run_over(int(row, "project_id"));
         }
