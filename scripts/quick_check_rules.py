@@ -376,6 +376,7 @@ RULES = [
     (APP + "views/SeveralAgents.tsx", "page:tries-new"),
     (APP + "views/newTaskGets.tsx", "page:workspace-give page:tries-new"),
     (APP + "components/app/who-can-use.tsx", "page:workspace-give page:workspace-workflows"),
+    (APP + "components/app/change-there.tsx", "page:workspace-look"),
     (APP + "views/agentChoice.tsx", "page:tries-new page:setup page:switch-agent"),
     (APP + "lib/compare.ts", "none"),
     (APP + "lib/download.ts", "page:versions page:project"),

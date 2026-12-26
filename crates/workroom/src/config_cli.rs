@@ -259,7 +259,14 @@ fn may_move(settings: &Settings, dir: &str, to: (&str, Option<&str>)) -> Result<
         }
     };
     let lead = for_project::lead_of(project.as_ref());
-    for_project::may_move(crate::orgs::root().as_deref(), settings, dir, to, &lead)
+    let moves = for_project::may_move(crate::orgs::root().as_deref(), settings, dir, to, &lead);
+    moves.map_err(|stands| match stands.change {
+        Some(change) if change["what"] == "workflow" => format!(
+            "{} (workroom config project DIR set workflow ID, or unset workflow)",
+            stands.text
+        ),
+        _ => stands.text,
+    })
 }
 
 /// `workroom config project DIR set org ID`: the organization must be one whose files can be used, so a typing

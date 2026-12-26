@@ -32,7 +32,7 @@
 
 use serde_json::{json, Value};
 
-use super::for_project::Put;
+use super::for_project::{Put, Stands};
 use super::settings_page::SAVING_SETTINGS;
 use super::*;
 use crate::cron::{self, Cron};
@@ -431,13 +431,15 @@ impl Engine {
                     _ => None,
                 };
                 let project = self.project_for(&f.org, &f.s.project);
-                let problem = zone.as_ref().err().cloned().or_else(|| match &project {
-                    Err(why) => Some(why.clone()),
-                    // Its agent is everybody's or the workflow's workspace's own (`workflows::check_in`).
-                    Ok(p) => self
-                        .may_be_used(&Put::workflow(&f.flow), p)
-                        .err()
-                        .map(|r| r.text),
+                let problem = zone.as_ref().err().cloned().map(Stands::from);
+                let problem = problem.or_else(|| match &project {
+                    Err(why) => Some(why.clone().into()),
+                    // An agent it names is everybody's or the workflow's workspace's own (`workflows::check_in`).
+                    Ok(p) => match self.may_be_used(&Put::workflow(&f.flow), p) {
+                        Err(r) => Some(Stands::at(r.text, "project", "")),
+                        Ok(()) if f.s.agent.is_empty() => self.new_tasks_refused(p, false),
+                        Ok(()) => None,
+                    },
                 });
                 let mut v = f.s.json();
                 v["org"] = json!(f.org);
@@ -446,7 +448,8 @@ impl Engine {
                 v["next_ts"] = json!(next);
                 v["next"] = json!(next.map(cron::utc_text));
                 v["fires"] = json!(on && problem.is_none() && next.is_some());
-                v["problem"] = json!(problem);
+                v["problem"] = json!(problem.as_ref().map(|p| &p.text));
+                v["change"] = json!(problem.and_then(|p| p.change));
                 // Whether no project of its organization carries its word yet: the page then offers to give it one.
                 v["needs_project"] =
                     json!(project.is_err() && !self.carried_in(&f.org, &f.s.project));
@@ -496,7 +499,7 @@ impl Engine {
 
     /// What stands in the way of a hook making an item, as things are now: its project, its organization and its
     /// workflow. Gives the project.
-    fn hook_project(&self, hook: &HookText) -> Result<Value, String> {
+    fn hook_project(&self, hook: &HookText) -> Result<Value, Stands> {
         let project = self
             .db(|c| project_folder::at(c, &hook.project))
             .map_err(|r| r.text)?
@@ -504,10 +507,11 @@ impl Engine {
             .ok_or_else(|| format!("{} is not a project of this Workroom", hook.project))?;
         let org = self.org_of_project(&project);
         if !hook.org.is_empty() && hook.org != org {
-            return Err(format!(
+            let text = format!(
                 "the hook was made for the organization {:?}, and its project is in {org:?} now",
                 hook.org
-            ));
+            );
+            return Err(text.into());
         }
         if !hook.workflow.is_empty() {
             let l = self.load_workflow(&org, &hook.workflow).ok_or_else(|| {
@@ -520,7 +524,7 @@ impl Engine {
                 .usable()
                 .map_err(|why| format!("the workflow {:?} cannot be used: {why}", hook.workflow))?;
             self.may_be_used(&Put::workflow(w), &project)
-                .map_err(|r| r.text)?;
+                .map_err(|r| Stands::at(r.text, "project", ""))?;
         }
         Ok(project)
     }
@@ -529,10 +533,16 @@ impl Engine {
         let project = self.hook_project(hook);
         let has_key = hooks::read_key(&self.home, id).is_some();
         let n = lock(&self.intake).counters.of(id);
-        let problem = project.as_ref().err().cloned().or_else(|| {
+        let problem = match &project {
+            Err(stands) => Some(stands.clone()),
+            // What its items get where it does not say: a request would be refused with that.
+            Ok(p) => self.new_tasks_refused(p, hook.workflow.is_empty()),
+        };
+        let problem = problem.or_else(|| {
             (!has_key).then(|| {
                 "it has no key yet, so it takes nothing: POST /api/hooks/ID/secret makes one"
                     .to_string()
+                    .into()
             })
         });
         json!({
@@ -541,7 +551,8 @@ impl Engine {
             "path": format!("/hooks/{id}"),
             "has_key": has_key,
             "actor": hook_actor(id),
-            "problem": problem,
+            "problem": problem.as_ref().map(|p| &p.text),
+            "change": problem.as_ref().and_then(|p| p.change.as_ref()),
             "since_start": {"taken": n.taken, "refused": n.refused, "too_many": n.too_many,
                 "last_refused_ts": n.last_refused, "last_refusal": n.last_refusal},
             "last": self.last_made_json(&hook_actor(id)),
@@ -600,7 +611,7 @@ impl Engine {
                 "title is a JSON pointer into the request's body, such as /issue/title",
             ));
         }
-        self.hook_project(&hook).map_err(|why| no(400, why))?;
+        self.hook_project(&hook).map_err(|why| no(400, why.text))?;
         Ok(hook)
     }
 
@@ -823,7 +834,7 @@ impl Engine {
         };
         let project = match self.hook_project(&hook) {
             Ok(p) => p,
-            Err(why) => return unplaced(409, why),
+            Err(why) => return unplaced(409, why.text),
         };
         let mark = match crate::password::random_hex::<8>() {
             // leak-gate: allow password module call, no secret

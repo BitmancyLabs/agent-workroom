@@ -199,16 +199,26 @@ fn a_project_moves_only_where_what_it_names_for_itself_could_be_used() {
     let hook = "[hooks.post]\nproject = \"/srv/x\"\nworkflow = \"letter\"\n";
     for (org, workspace) in away {
         assert_eq!(goes("", org, workspace, ""), Ok(()));
-        let why = goes(flow, org, workspace, "").unwrap_err();
-        assert!(why.contains("\"letter\" for its new tasks"), "{why}");
-        assert!(why.contains("first"), "{why}");
-        let why = goes("", org, workspace, "mia").unwrap_err();
-        assert!(
-            why.contains("coordinator runs as the named agent \"mia\""),
-            "{why}"
+        // Each is said in words, and as the place where it is changed. The words are the page's too: no command in them.
+        let stands = |more: &str, lead: &str, said: &str, what: &str, id: &str| {
+            let why = goes(more, org, workspace, lead).unwrap_err();
+            assert!(
+                why.text.contains(said) && why.text.contains("first"),
+                "{why:?}"
+            );
+            assert!(!why.text.contains("workroom config"), "{why:?}");
+            assert_eq!(why.change, Some(json!({"what": what, "id": id})));
+        };
+        stands(
+            flow,
+            "",
+            "\"letter\" for its new tasks",
+            "workflow",
+            "letter",
         );
-        let why = goes(hook, org, workspace, "").unwrap_err();
-        assert!(why.contains("the webhook \"post\""), "{why}");
+        let lead = "coordinator runs as the named agent \"mia\"";
+        stands("", "mia", lead, "coordinator", "mia");
+        stands(hook, "", "the webhook \"post\"", "webhook", "post");
     }
     let all = format!("{flow}{hook}");
     assert_eq!(goes(&all, "tea", Some("marketing"), "mia"), Ok(()));

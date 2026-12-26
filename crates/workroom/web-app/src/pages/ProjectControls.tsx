@@ -12,7 +12,11 @@ import { loadState } from "../lib/appState";
 import { Choose, type Option } from "../lib/Choose";
 import { effortsOf } from "../task/chatView";
 import { toast } from "../lib/toast";
+import type { Here } from "../lib/here";
+import { queryClient } from "../lib/query";
+import type { Gets } from "../lib/workflows";
 import { baseModelOptions, newTaskAgentOptions, ownKindOf } from "../views/agentChoice";
+import { GetsNow } from "../views/newTaskGets";
 import { CardFoot, CardRow, useCardSave } from "../views/settings/cards";
 
 // Whether a project is held, and how: archived comes before paused, as the server says it.
@@ -26,7 +30,8 @@ function effortOptions(st: any, kind: string, model: string): Option[] {
 
 // What a task of this project runs as when it chooses nothing, as a Claude project's Threads setting is: the agent,
 // the model and the thinking level. A task that chooses keeps its choice; a named agent's own model comes first.
-export function ProjectNewTasks({ p, st }: { p: any; st: any }) {
+// `gets`: what they get now, as the server works it out (`new_tasks` of the settings), which `onSaved` reads again.
+export function ProjectNewTasks({ p, st, here, gets, onSaved }: { p: any; st: any; here: Here | null; gets: { agent: Gets; workflow: Gets } | undefined; onSaved: () => void }) {
   const id = String(p.id);
   const [kind, setKind] = useState<string>(p.task_kind ?? "");
   const [model, setModel] = useState<string>(p.task_model ?? "");
@@ -47,10 +52,12 @@ export function ProjectNewTasks({ p, st }: { p: any; st: any }) {
   const onSave = () => void save({ kind: kindNow, model, effort }, {
     beforeSaid: () => logAction("project.new_tasks", { id: p.id }),
     said: "Saved: new tasks of this project run with it. Tasks already made keep theirs.",
+    afterState: () => { onSaved(); void queryClient.invalidateQueries({ queryKey: ["project-workflows"] }); },
   });
   return (
     <section className="settings-sec" data-section="new-tasks" id="ps-new-tasks"><h3 className="text-balance">New tasks</h3>
       <p className="dim small">What a task of this project runs as when it chooses nothing: one you start from the project's page, one its coordinator, a schedule or a hook makes. Choosing in New task still wins for that task, and a named agent brings its own model.</p>
+      <GetsNow gets={gets} here={here} project={p} />
       <CardRow name="new-tasks.kind" label="Agent" help="The agent program, or one of your accounts, that new tasks run.">
         <Choose id="ps-new-kind" name="ps-new-kind" label="Agent" variant="field" value={kindNow} options={agents} onChange={(v) => { setKind(v); setModel(""); setEffort(""); edited(); }} />
       </CardRow>

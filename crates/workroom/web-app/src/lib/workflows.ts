@@ -132,8 +132,9 @@ export const CATEGORY_DOT: Record<string, string> = {
 
 // The address of an organization's workflow, at a step and in its Text tab where given: #workflows/ORG/ID?step=S&view=text.
 export type WorkflowTab = "graph" | "text";
-export const workflowPlace = (org: string, id?: string | null, at: { step?: string | null; tab?: WorkflowTab | null } = {}) =>
-  place("workflows", [org, id], { step: id ? at.step : null, view: id && at.tab === "text" ? "text" : null });
+// `workspace`: the one the list looks at, which is there again on the way back.
+export const workflowPlace = (org: string, id?: string | null, at: { step?: string | null; tab?: WorkflowTab | null; workspace?: string } = {}) =>
+  place("workflows", [org, id], { step: id ? at.step : null, view: id && at.tab === "text" ? "text" : null, workspace: at.workspace });
 
 // Giving a project a schedule's word takes away the word it carries now: asked first, on Schedules and in the
 // project's settings alike.

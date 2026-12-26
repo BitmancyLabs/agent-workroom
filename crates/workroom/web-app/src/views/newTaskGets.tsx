@@ -1,11 +1,13 @@
 // What a new task gets where nobody says it, in the New task form: the agent and the workflow that its workspace gives, by
 // name and with where they come from, each of which the person can change for this task. The server works out what it is
 // (`new_tasks` of a project's settings) and which others may be used there; nothing of that is decided here. An organization
-// without workspaces has none of this in its form.
+// without workspaces has none of this in its form. The same is said in a project's settings and on its page.
+import type { ReactNode } from "react";
 import { Workflow as WorkflowIcon } from "lucide-react";
+import { ChangeThere } from "@/components/app/change-there";
 import { ForOthers } from "@/components/app/who-can-use";
 import { Choose, type Option } from "../lib/Choose";
-import { hasWorkspaces, type Here } from "../lib/here";
+import { hasWorkspaces, useHere, type Here } from "../lib/here";
 import { useNewTasksGet, useWorkflowsFor, type Gets } from "../lib/workflows";
 
 type Project = { id: number; org?: string; workspace?: string };
@@ -36,6 +38,40 @@ export function useTaskGets(here: Here | null | undefined, project: Project | un
 /** Beside a choice that stands on what the workspace gives. */
 export const From = ({ id, gets, now, from }: { id: string; gets: Gets | null; now: string; from: string }) =>
   (gets?.from === "workspace" && !gets.problem && gets.id === now && now && from ? <span id={id} className="self-center text-xs text-muted-foreground">from {from}</span> : null);
+
+/** In a project's settings, under New tasks: what a task gets that says nothing itself, from where, and what comes first.
+ *  A project's own workflow is chosen on the Workflows page, so the way there is here. Nothing in an organization without
+ *  workspaces. */
+export function GetsNow({ gets, here, project }: { gets: { agent: Gets; workflow: Gets } | undefined; here: Here | null; project: Project }) {
+  if (!gets || !hasWorkspaces(here)) return null;
+  const { agent, workflow } = gets, its = here.workspaceOf(project)?.name ?? "its workspace";
+  const from: Record<string, string> = { project: "this project’s own choice", workspace: `from ${its}`, organization: "the organization’s usual one", "built in": "the built-in one" };
+  const wrong = agent.problem ? agent : workflow.problem ? workflow : null;
+  const refused = (what: string, g: Gets) => <span className="text-destructive">{`${what} cannot be used, so a new task that names no other is refused: ${g.problem}.`}</span>;
+  return (
+    <div id="ps-gets" className="kit mb-2 flex flex-col gap-1.5 text-sm">
+      <p id="ps-gets-agent" className="m-0">{agent.problem ? refused("The agent new tasks get", agent)
+        : agent.id ? <>New tasks get the agent <b>{agent.name}</b>, {from[agent.from]}.</>
+        : agent.from === "project" ? "New tasks get no named agent: they run what this project chooses below." : "New tasks get no named agent: they run the project’s usual one."}</p>
+      <p id="ps-gets-workflow" className="m-0">{workflow.problem ? refused("The workflow new tasks get", workflow) : <>New tasks get the workflow <b>{workflow.name}</b>, {from[workflow.from]}.</>}</p>
+      <p className="m-0 text-xs text-muted-foreground">What you choose for this project comes first, before what its workspace says. A task can still name another.</p>
+      <div className="flex flex-wrap gap-2">
+        <ChangeThere change={{ what: "workflow", id: workflow.from === "project" ? workflow.id : "" }} project={project.id} org={here.id} />
+        {/* With no id it is the workspace itself that cannot be used: it has no form to choose another in. */}
+        {wrong?.from === "workspace" && wrong.id && project.workspace ? <ChangeThere change={{ what: "workspace", id: project.workspace }} project={project.id} org={here.id} /> : null}
+      </div>
+    </div>
+  );
+}
+
+/** On a project's page, where the project chooses nothing for its new tasks: the agent its workspace gives them, else `children`. */
+export function AgentGiven({ project, children }: { project: Project; children: ReactNode }) {
+  const here = useHere();
+  const agent = useNewTasksGet(hasWorkspaces(here) ? project : undefined).data?.agent;
+  if (agent?.from !== "workspace") return children;
+  if (agent.problem) return <p id="pp-new-tasks-problem" role="note" className="break-words text-xs text-destructive">{`The agent new tasks get cannot be used, so one that names no other is refused: ${agent.problem}. What you choose here for this project comes first.`}</p>;
+  return <p id="pp-new-tasks-given" className="text-xs text-muted-foreground">{`The agent ${agent.name}, from ${here?.workspaceOf(project)?.name ?? "its workspace"}. What you choose here for this project comes first.`}</p>;
+}
 
 /** The workflow of this task: what it gets, or another one that the project may use. */
 export function FlowChoice({ gets, value, onChange }: { gets: TaskGets; value: string; onChange: (id: string) => void }) {

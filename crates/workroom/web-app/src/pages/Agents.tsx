@@ -17,7 +17,7 @@ import { AgentAvatar } from "@/components/workbench/agent-avatar";
 import { amount, PERIOD_WORDS, scopeWords } from "@/lib/figures";
 import { loginOf, loginOptions, preferredLogin, readiness, usableIn, type Account, type Readiness } from "@/lib/accounts";
 import { idFrom, lower1 } from "../lib/words";
-import { projectsIn, usableWorkspaces } from "../lib/here";
+import { NO_WORKSPACE, projectsIn, useLookedAt } from "../lib/here";
 import { useConfirm } from "@/components/workbench/confirm";
 import { EmptyState } from "@/components/workbench/empty-state";
 import { ErrorState, LoadingRows } from "@/components/workbench/load-state";
@@ -26,7 +26,7 @@ import { Picker, type PickOption } from "@/components/workbench/picker";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { NAME_FIRST, Refusal } from "@/components/app/form";
-import { canChoose, ForWorkspace, WHO, WhoCanUse, workspaceName } from "@/components/app/who-can-use";
+import { canChoose, ForWorkspace, listedFor, LookAtWorkspace, WHO, WhoCanUse, workspaceName } from "@/components/app/who-can-use";
 import { CopyText } from "@/components/app/copy";
 import { Pill } from "@/components/app/pill";
 import { act, api, send } from "../lib/api";
@@ -649,11 +649,13 @@ export default function AgentsPage() {
   const [making, setMaking] = useState(false);
   const open = making ? "" : rest[0] ?? null;
   // Also called when an answer comes back (an agent saved, one removed): not once the person is elsewhere.
-  // The workspace looked at alone, as the page's address says it (`?workspace=ID`): a new agent starts as that one's.
-  const looked = usableWorkspaces(orgRow).some((w) => w.id === query.workspace) ? query.workspace : "";
-  const setOpen = (id: string | null) => { setMaking(id === ""); placeHere(org, id ? place("agents", [org, id]) : place("agents", [], { workspace: looked })); };
+  // The workspace looked at stays in the address while one is open. A new agent starts as that workspace's.
+  const look = useLookedAt(), workspace = look.word;
+  const looked = workspace === NO_WORKSPACE ? "" : workspace;
+  const setOpen = (id: string | null) => { setMaking(id === ""); placeHere(org, id ? place("agents", [org, id], { workspace }) : place("agents", [], { workspace })); };
   const [n, setN] = useState(0);
   const agents: Agent[] = q.data?.agents ?? [];
+  const { shown: listed, left } = listedFor(look, agents);
   // The messages choice shows only where Workroom's agents carry the key.
   const messagesKnown = agents.some((a) => a.ok && "messages" in a);
   const kinds: any[] = q.data?.kinds ?? [];
@@ -665,7 +667,7 @@ export default function AgentsPage() {
   const work: Who | null = open !== null ? null : query.login ? { login: query.login }
     : query.agent ? { agent: query.agent, ...(query.life ? { life: query.life } : {}) } : query.unknown ? { unknown: "1" } : null;
   const toTop = useRef(true);
-  const showWork = (who: Who) => { logAction("agent.work", who); toTop.current = true; setMaking(false); placeHere(org, place("agents", [org], who)); };
+  const showWork = (who: Who) => { logAction("agent.work", who); toTop.current = true; setMaking(false); placeHere(org, place("agents", [org], { ...who, workspace })); };
   const panelOpen = work !== null || (open !== null && (open === "" || !!shown));
   const [savedAs, setSavedAs] = useState("");
   const show = (id: string | null) => { logAction("agent.open", { id }); toTop.current = true; setOpen(id); setN((x) => x + 1); setSavedAs(""); };
@@ -705,19 +707,20 @@ export default function AgentsPage() {
       purpose={<>The agents of <span className="font-semibold text-foreground">{orgName}</span>. Each one is a program with its account, model, tools and standing instructions chosen once, and a name. Your rules still decide what any of them may do.</>}
       actions={<Button id="ag-new" className="wb-glow wb-press h-9 rounded-full px-4" onClick={() => show("")}><Plus />New agent</Button>}>
       <OtherOrgs id="ag-elsewhere" org={org} orgs={orgs} count={(o) => o.agents.length} />
+      <LookAtWorkspace id="ag-left-out" look={look} left={left} one="agent" />
       <div className={cn("grid items-start gap-5", panelOpen && !isMobile && "@min-[48rem]/main:grid-cols-[minmax(17rem,22rem)_minmax(0,1fr)] @min-[48rem]/main:grid-rows-[auto_1fr]")}>
         <div id="named-agents" className="flex min-w-0 flex-col gap-3">
           {q.isError ? <div className="rounded-2xl border bg-card"><ErrorState name="agents" title="The agents didn’t load" body={(q.error as Error).message} onRetry={() => void q.refetch()} /></div>
             : !q.data ? <div className="rounded-2xl border bg-card"><LoadingRows rows={3} label="Reading the agents" /></div>
-            : !agents.length ? (
+            : !listed.length ? (
               <div className="rounded-2xl border bg-card">
-                <EmptyState icon={<Bot className="size-5" />} title={`No agents in ${orgName} yet`}
+                <EmptyState icon={<Bot className="size-5" />} title={looked ? `No agents for ${workspaceName(orgRow, looked)} yet` : left ? "No agents for the whole organization yet" : `No agents in ${orgName} yet`}
                   body="Make one for each way you like work done: a careful reviewer, a quick fixer, a writer that plans first. Each is a file you can also edit by hand."
                   action={<Button className="wb-press h-9 rounded-full" onClick={() => show("")}><Plus />New agent</Button>} />
               </div>
             ) : (
               <div className={cn("grid gap-3", !(panelOpen && !isMobile) && "grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))]")}>
-                {agents.map((a, i) => {
+                {listed.map((a, i) => {
                   const project = projectOf(st, org, a.workspace);
                   const canStart = project === undefined ? noProject(org, orgName, a.workspace && workspaceName(orgRow, a.workspace)) : null;
                   return <AgentCard key={a.id} org={org} orgRow={orgRow} onPause={setAsk} a={a} record={records?.agents.find((r) => r.current && r.agent === a.id)} kinds={kinds} accounts={accounts} selected={open === a.id} canStart={canStart} project={project} delay={Math.min(i, 8) * 30} onOpen={() => show(a.id)} />;

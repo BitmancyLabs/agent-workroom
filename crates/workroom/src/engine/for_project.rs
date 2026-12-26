@@ -238,6 +238,30 @@ pub(crate) fn lead_of(project: Option<&Value>) -> String {
         .to_string()
 }
 
+/// Why something cannot be, and where a person changes what it is about: `change` of an answer, which the page makes a way
+/// there of. Its `what` is `workflow` (the project's own, by its `id`), `coordinator`, `webhook` (by its `id`), `workspace`
+/// (what that one gives new tasks) or `project` (which workspace the project is in). None where no one place mends it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Stands {
+    pub text: String,
+    pub change: Option<Value>,
+}
+
+impl Stands {
+    pub(crate) fn at(text: String, what: &str, id: &str) -> Stands {
+        Stands {
+            text,
+            change: Some(json!({"what": what, "id": id})),
+        }
+    }
+}
+
+impl From<String> for Stands {
+    fn from(text: String) -> Stands {
+        Stands { text, change: None }
+    }
+}
+
 /// Whether the project in `dir` can go to a workspace of `org`, or to none: what it names for itself must be usable there,
 /// or no task of it could be made. That is its default workflow, the named agent of its coordinator (`lead`, empty for
 /// none) and the workflows of its webhooks. Else what stands in the way, with what to change first.
@@ -249,7 +273,7 @@ pub(crate) fn may_move(
     dir: &str,
     to: (&str, Option<&str>),
     lead: &str,
-) -> Result<(), String> {
+) -> Result<(), Stands> {
     let Some(root) = root else {
         return Ok(());
     };
@@ -267,10 +291,10 @@ pub(crate) fn may_move(
     };
     if let Some(id) = settings.project_workflow(dir) {
         flow(&id).map_err(|why| {
-            format!(
-                "the project names the workflow {id:?} for its new tasks, and {why}. Name one it can use there first \
-                 (workroom config project DIR set workflow ID), or none (unset workflow)"
-            )
+            let text = format!(
+                "the project names the workflow {id:?} for its new tasks, and {why}. Name one it can use there first, or none"
+            );
+            Stands::at(text, "workflow", &id)
         })?;
     }
     if !lead.is_empty() {
@@ -280,10 +304,11 @@ pub(crate) fn may_move(
             Ok(a) => may_be_used(Some(root), &Put::agent(&a), &at),
         };
         agent.map_err(|why| {
-            format!(
+            let text = format!(
                 "the project's coordinator runs as the named agent {lead:?}, and {why}. Choose another agent for the \
                  coordinator first, or turn it off, on the project's page"
-            )
+            );
+            Stands::at(text, "coordinator", lead)
         })?;
     }
     // One made for another organization makes nothing here already, and says so.
@@ -292,11 +317,12 @@ pub(crate) fn may_move(
     });
     for (id, hook) in hooks {
         flow(&hook.workflow).map_err(|why| {
-            format!(
+            let text = format!(
                 "the webhook {id:?} makes its items in this project on the workflow {:?}, and {why}. Give the webhook \
                  another workflow first",
                 hook.workflow
-            )
+            );
+            Stands::at(text, "webhook", &id)
         })?;
     }
     Ok(())
@@ -361,6 +387,37 @@ impl Engine {
             .filter(|id| *id != workflows::BUILTIN);
         let workspace = || self.workspace_gives(project, |w| w.workflow);
         first_said(named, own, workspace, org, workflows::BUILTIN)
+    }
+
+    /// Why a new task of a project that names no agent, and with `flow` no workflow either, would be refused: what the
+    /// project's new tasks get cannot be used.
+    pub(super) fn new_tasks_refused(&self, project: &Value, flow: bool) -> Option<Stands> {
+        let gets = self.new_tasks_get(project);
+        let words: &[&str] = if flow {
+            &["workflow", "agent"]
+        } else {
+            &["agent"]
+        };
+        words.iter().find_map(|word| {
+            let its = &gets[*word];
+            let why = its["problem"].as_str()?;
+            let name = project["name"].as_str().unwrap_or("");
+            let text =
+                format!("new tasks of the project {name:?} cannot get their usual {word}: {why}");
+            Some(match its["from"].as_str() {
+                Some("project") => Stands::at(text, "workflow", its["id"].as_str().unwrap_or("")),
+                // The workspace itself cannot be used, so it has no form in which another is chosen.
+                Some("workspace") if its["id"] == "" => {
+                    format!("{text}. Put that workspace right, or choose for the project itself")
+                        .into()
+                }
+                Some("workspace") => {
+                    let id = self.agents().workspaces.get(project.folder()).cloned();
+                    Stands::at(text, "workspace", &id.unwrap_or_default())
+                }
+                _ => text.into(),
+            })
+        })
     }
 
     /// What a project's new tasks get and who says it, for its settings: the agent (empty: none, so the project's own) and

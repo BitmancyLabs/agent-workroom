@@ -31,6 +31,7 @@ import { asideWords } from "../lib/putAside";
 import { MoveLine } from "../task/MoveLine";
 import { newTask } from "../lib/newTask";
 import { taskBody } from "../views/NewTask";
+import { AgentGiven } from "../views/newTaskGets";
 import { openProjectSettings } from "../lib/openSettings";
 import { OWN_COMMAND } from "../lib/ownWords";
 
@@ -406,7 +407,7 @@ export default function ProjectPage() {
             </Side>
             <Side id="pp-new-tasks" icon={Cpu} title="New tasks" edit={() => void openProjectSettings(p.id, "new-tasks")} editWords={runs ? "Change" : "Choose"}>
               {runs ? <p id="pp-new-tasks-runs" className="truncate text-xs" title={runs}>{runs}</p>
-                : <p className="text-xs text-muted-foreground">Workroom's default agent and model. Choose them here for every new task of this project.</p>}
+                : <AgentGiven project={p}><p className="text-xs text-muted-foreground">Workroom's default agent and model. Choose them here for every new task of this project.</p></AgentGiven>}
             </Side>
             <MemoryCard projectId={p.id} />
             <Side id="pp-shares" icon={FolderOpen} title="Shared folders" edit={() => void openProjectSettings(p.id, "shares")} editWords="Manage">

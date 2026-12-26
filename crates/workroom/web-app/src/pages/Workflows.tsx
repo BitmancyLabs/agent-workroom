@@ -14,15 +14,15 @@ import { cn } from "@/lib/utils";
 import { api, send } from "../lib/api";
 import { Field, FormDialog, NAME_FIRST, Refusal, TextInput } from "@/components/app/form";
 import { useAppState } from "../lib/appState";
-import { projectsIn, usableWorkspaces } from "../lib/here";
-import { canChoose, ForWorkspace, WHO, WhoCanUse, workspaceName } from "@/components/app/who-can-use";
+import { NO_WORKSPACE, projectsIn, usableWorkspaces, useLookedAt, type LookedAt } from "../lib/here";
+import { canChoose, ForWorkspace, listedFor, LookAtWorkspace, WHO, WhoCanUse, workspaceName } from "@/components/app/who-can-use";
 import { useOrgPlace, type Org } from "../lib/org";
 import { OtherOrgs } from "./OtherOrgs";
 import { queryClient } from "../lib/query";
 import { againAgents, useAccounts, useOrgAgents } from "../lib/queries";
 import { preferredLogin, readiness, signedIn, type Account } from "../lib/accounts";
 import { lower1 } from "../lib/words";
-import { useNav, useRoute } from "../lib/route";
+import { place, useNav, useRoute } from "../lib/route";
 import { toast } from "../lib/toast";
 import {
   againWorkflows, getsWords, WORKFLOW_KEYS, useWorkflowExamples, saidLine, useProjectsFor, useProjectWorkflows, useWorkflow, useWorkflows, useWorkflowsLive,
@@ -56,18 +56,19 @@ function useOrgProjects(org: string): Project[] {
 export default function WorkflowsPage() {
   const { org, orgs, rest, query, placeHere } = useOrgPlace("workflows");
   const o = orgs.find((x) => x.id === org);
-  // The workspace looked at alone, as the page's address says it (`?workspace=ID`): a new workflow starts as that one's.
-  const looked = usableWorkspaces(o).some((w) => w.id === query.workspace) ? query.workspace : "";
+  // The workspace looked at stays in the address while one is open. A new workflow starts as that workspace's.
+  const look = useLookedAt(), workspace = look.word;
+  const looked = workspace === NO_WORKSPACE ? "" : workspace;
   const open = rest[0] ?? null;
   const [making, setMaking] = useState<{ from: string } | null>(null);
   useWorkflowsLive(["workflows", "workflow", "workflow-items", "project-workflows", "prompts", "prompt"]);
   // Also called when an answer comes back (a workflow made, one removed): not once the person is elsewhere.
-  const openOne = (id: string | null) => placeHere(org, id ? workflowPlace(org, id) : "workflows");
+  const openOne = (id: string | null) => placeHere(org, id ? workflowPlace(org, id, { workspace }) : place("workflows", [], { workspace }));
   return (
     <>
       {open
         ? <Editor key={`${org}/${open}`} org={org} orgRow={o} id={open} onBack={() => openOne(null)} onCopy={(from) => setMaking({ from })} />
-        : <List org={org} orgName={o?.name ?? org} orgs={orgs} onOpen={openOne} onNew={(from) => setMaking({ from })} />}
+        : <List org={org} orgName={o?.name ?? org} orgs={orgs} look={look} asked={query.use ? { id: query.use, project: query.project ?? "" } : null} onAsked={() => openOne(null)} onOpen={openOne} onNew={(from) => setMaking({ from })} />}
       <NewWorkflow org={org} orgRow={o} looked={looked} from={making?.from ?? null} open={making !== null} onClose={() => setMaking(null)} onMade={(id) => { setMaking(null); openOne(id); }} />
     </>
   );
@@ -76,13 +77,28 @@ export default function WorkflowsPage() {
 // ---------------------------------------------------------------------------------------------------------------
 // The list.
 
-function List({ org, orgName, orgs, onOpen, onNew }: { org: string; orgName: string; orgs: Org[]; onOpen: (id: string) => void; onNew: (from: string) => void }) {
+// `asked`: a workflow that the address asks to use for a project (`?use=ID&project=N`), or to use no longer: that form opens.
+function List({ org, orgName, orgs, look, asked, onAsked, onOpen, onNew }: {
+  org: string; orgName: string; orgs: Org[]; look: LookedAt; asked: { id: string; project: string } | null; onAsked: () => void; onOpen: (id: string) => void; onNew: (from: string) => void;
+}) {
   const q = useWorkflows(org);
   const projects = useOrgProjects(org);
   const uses = useProjectWorkflows(org, projects);
   const [dialog, confirm] = useConfirm();
-  const [using, setUsing] = useState<Listed | null>(null);
+  const [using, setUsing] = useState<{ workflow: Listed; project?: string } | null>(null);
   const list = q.data?.workflows ?? [];
+  const { shown, left } = listedFor(look, list);
+  // Which one new tasks get where the page looks: the workspace's, where it names one that can be used.
+  const bench = usableWorkspaces(orgs.find((o) => o.id === org)).find((w) => w.id === look.word);
+  const isUsual = (w: Listed) => (bench?.workflow ? w.id === bench.workflow && !bench.workflow_problem : w.default);
+  const [use, useProject, read] = [asked?.id, asked?.project, !!q.data && !q.isFetching];
+  useEffect(() => {
+    if (!use || !read) return;
+    const workflow = list.find((w) => w.id === use);
+    if (workflow) setUsing({ workflow, project: useProject });
+    else toast("The workflow this project names is not there any more. Pick another in the list, with “Use for a project…”.", true);
+    onAsked();
+  }, [use, useProject, read]); // eslint-disable-line react-hooks/exhaustive-deps
   const usedBy = (id: string) => (uses.data ?? []).filter((p) => p.now === id);
   const remove = async (w: Listed) => {
     const yes = await confirm({
@@ -100,12 +116,13 @@ function List({ org, orgName, orgs, onOpen, onNew }: { org: string; orgName: str
     >
       {dialog}
       <OtherOrgs id="wf-elsewhere" org={org} orgs={orgs} count={q.data?.elsewhere ?? 0} />
+      <LookAtWorkspace id="wf-left-out" look={look} left={left} one="workflow" />
       <section className="overflow-hidden rounded-2xl border bg-card wb-lift" aria-label={`Workflows of ${orgName}`}>
         {q.isLoading ? <LoadingRows rows={3} label="Reading the workflows" />
           : q.isError ? <ErrorState name="workflows" title="The workflows didn’t load" body={(q.error as Error).message} onRetry={() => void q.refetch()} />
           : (
             <ul className="divide-y" id="wf-list">
-              {list.map((w) => (
+              {shown.map((w) => (
                 <li key={w.id} data-workflow={w.id} className="group flex items-center gap-3 px-4 py-3.5 hover:bg-muted/40 @min-[40rem]/main:px-5">
                   <span aria-hidden className={cn("grid size-9 shrink-0 place-items-center rounded-xl", w.ok ? "bg-primary/10 text-primary" : "bg-destructive/10 text-destructive")}>
                     <WorkflowIcon className="size-4" />
@@ -119,7 +136,7 @@ function List({ org, orgName, orgs, onOpen, onNew }: { org: string; orgName: str
                       {w.ok ? <span className="wb-num">{w.steps} step{w.steps === 1 ? "" : "s"}</span> : <span className="text-destructive">{w.problem}</span>}
                       <ForWorkspace org={orgs.find((o) => o.id === org)} id={w.workspace} />
                       {w.builtin && <span className="rounded-full bg-muted px-2 py-0.5 font-medium">Built in</span>}
-                      {w.default && <span className="rounded-full bg-primary/10 px-2 py-0.5 font-medium text-primary">New tasks get this</span>}
+                      {isUsual(w) && <span className="rounded-full bg-primary/10 px-2 py-0.5 font-medium text-primary">New tasks get this</span>}
                       {usedBy(w.id).length > 0 && (
                         <span className="inline-flex min-w-0 items-center gap-1"><FolderGit2 className="size-3.5 shrink-0" />
                           <span className="truncate">{usedBy(w.id).map((p) => p.name).join(", ")}</span></span>
@@ -134,7 +151,7 @@ function List({ org, orgName, orgs, onOpen, onNew }: { org: string; orgName: str
                     <DropdownMenuContent align="end" className="w-56">
                       <DropdownMenuItem onClick={() => onOpen(w.id)}><WorkflowIcon />Open</DropdownMenuItem>
                       <DropdownMenuItem disabled={!w.ok} onClick={() => onNew(w.id)}><Copy />Copy</DropdownMenuItem>
-                      <DropdownMenuItem disabled={!w.ok || !projects.length} onClick={() => setUsing(w)}><FolderGit2 />Use for a project…</DropdownMenuItem>
+                      <DropdownMenuItem disabled={!w.ok || !projects.length} onClick={() => setUsing({ workflow: w })}><FolderGit2 />Use for a project…</DropdownMenuItem>
                       {!w.builtin && <DropdownMenuSeparator />}
                       {!w.builtin && <DropdownMenuItem variant="destructive" onClick={() => void remove(w)}><Trash2 />Remove</DropdownMenuItem>}
                     </DropdownMenuContent>
@@ -149,16 +166,18 @@ function List({ org, orgName, orgs, onOpen, onNew }: { org: string; orgName: str
           </p>
         )}
       </section>
-      <UseFor org={org} workflow={using} projects={uses.data ?? []} onClose={() => setUsing(null)} />
+      <UseFor org={org} workflow={using?.workflow ?? null} asked={using?.project} projects={uses.data ?? []} onClose={() => setUsing(null)} />
     </Page>
   );
 }
 
-function UseFor({ org, workflow, projects, onClose }: { org: string; workflow: Listed | null; projects: ProjectWorkflow[]; onClose: () => void }) {
+// `asked`: the project it opens at. One that names this workflow is there too where it may not use it any more, to go back.
+function UseFor({ org, workflow, asked, projects, onClose }: { org: string; workflow: Listed | null; asked?: string; projects: ProjectWorkflow[]; onClose: () => void }) {
   const [pick, setPick] = useState("");
   const q = useProjectsFor(org, workflow?.id, projects);
-  const may = projects.filter((x) => q.data?.includes(x.id));
-  const first = may[0] ? String(may[0].id) : "";
+  const may = projects.filter((x) => q.data?.includes(x.id) || (q.data && String(x.id) === asked && x.workflow === workflow?.id));
+  const at = may.find((x) => String(x.id) === asked) ?? may[0];
+  const first = at ? String(at.id) : "";
   useEffect(() => setPick(first), [workflow, first]);
   const p = may.find((x) => String(x.id) === pick);
   // Named for this project, or none: what it gets without one of its own again.
@@ -383,7 +402,7 @@ function Editor({ org, orgRow, id, onBack, onCopy }: { org: string; orgRow: Org 
   const tab: WorkflowTab = at.view === "text" ? "text" : "graph";
   const keep = (p: { step?: string | null; tab?: WorkflowTab }) => {
     const now = getRoute().query;
-    replace(workflowPlace(org, id, { step: "step" in p ? p.step : now.step, tab: p.tab ?? (now.view === "text" ? "text" : "graph") }));
+    replace(workflowPlace(org, id, { workspace: now.workspace, step: "step" in p ? p.step : now.step, tab: p.tab ?? (now.view === "text" ? "text" : "graph") }));
   };
   const setSel = (step: string | null) => keep({ step });
   const setTab = (t: WorkflowTab) => keep({ tab: t });
