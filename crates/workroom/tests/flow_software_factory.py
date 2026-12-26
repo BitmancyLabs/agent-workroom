@@ -5,7 +5,7 @@ from flowlib import check, idle, new_repo, rested, Workroom
 
 
 # fits: crates/workroom/src/engine/examples.rs crates/workroom/src/engine/actions/project_check.rs
-# seconds: 55
+# seconds: 30
 def software_factory(base, others):
     """The template Software factory, written into an organization as a person would from New workflow, and run: a small
     request is built at once, a big one is planned and waits for the person, an unclear one comes to them, work that keeps
