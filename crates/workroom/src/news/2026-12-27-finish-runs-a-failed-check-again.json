@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-27",
+  "time": "04:18",
+  "kind": "improved",
+  "title": "Finish says that a failed check can run again",
+  "body": "When the project's check failed on the version you finish, Finish now says that you can run it again first, with “Run the check” in the task's details. You can still finish the work as it is.",
+  "open": "",
+  "moved": []
+}

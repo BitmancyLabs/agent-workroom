@@ -1,9 +1,15 @@
-// seconds: 15
+// seconds: 25
 // fits: crates/workroom/web-app/src/task/finish.tsx crates/workroom/web-app/src/lib/recordWords.ts
-// The question before Finish, of work whose check did not pass on it: it names the check first, and Finish still takes
-// the work in. The conversation and the record say so then. Of work whose check passed it says nothing of a check.
+// The question before Finish, of work whose check did not pass on it: it names the check first. Where that failed on this
+// version, it leads to "Run the check", and the work goes in once that has passed; the other way takes the work in as it
+// is, and the conversation and the record say so then. Of work whose check passed it says nothing of a check.
 //   node pages-finish-failed-check.mjs WORKROOM [PICTURE-FOLDER]
-import { startWorkroom, waitFor } from "./kitpage.mjs";
+import fs from "node:fs";
+import path from "node:path";
+import { FITS, startWorkroom, waitFor } from "./kitpage.mjs";
+
+// A check that ends as the test says, once it is told.
+const TOLD = 'touch at-gate; until test -s go; do sleep 0.05; done; said=$(cat go); rm at-gate go; test "$said" = pass';
 
 const w = await startWorkroom("pages-finish-failed-check");
 const { b, ok, get, post } = w;
@@ -35,9 +41,13 @@ try {
   const letter = await make("Write the letter", "a.txt");
   await checked(letter, "exit 1", "failed");
   const failed = await asks(letter);
-  ok(/^Add this task's work to main\?\s+The project's check failed on this version\. Finish takes the work in all the same\. The task's work as you read it/.test(failed),
-    "the question before Finish names the failed check first", failed);
+  ok(/^Add this task's work to main\?\s+The project's check failed on this version\. It can run again first: press “Run the check” in the task's details, and finish once it has passed\. Only what that check finds counts\. Or Finish takes the work in as it is, although its check failed\. The task's work as you read it/.test(failed),
+    "the question before Finish names the failed check first, and both ways on, a new check before the other", failed);
   await w.shot("finish-failed-check.png");
+  await b.viewport(390, 844);
+  ok(await b.evaluate(FITS), "on a phone the question fits");
+  await w.shot("finish-failed-check-phone.png");
+  await b.viewport();
   await w.answer("Not yet");
   await b.gone(ASK, 10000);
 
@@ -57,6 +67,40 @@ try {
   await w.open("record");
   await b.until("/Finished into main, with its check failed/.test(document.querySelector('#record-all-body')?.innerText)", "the record to say it", 15000);
   ok(true, "so does the record's sentence");
+
+  // The button that the question names, and Finish while that check runs: only what it finds counts.
+  const bill = await make("Pay the bill", "c.txt");
+  await checked(bill, "exit 1", "failed");
+  await post(`/api/projects/${pid}/check-command`, { command: TOLD, when: "asked", fix_rounds: 0 });
+  const taken = () => fs.existsSync(path.join(w.project.path, "c.txt"));
+  const inLine = async () => {
+    const named = /press “Run the check” in the task's details/.test(await asks(bill));
+    await w.answer("Not yet");
+    await b.gone(ASK, 10000);
+    await w.press("Run the check", "#details button");
+    const work = await w.atGate(bill);
+    await asks(bill);
+    await w.answer("Add to main");
+    await b.until("/In line to finish: waits for its check/.test(document.querySelector('[data-place-in-line]')?.innerText ?? '')", "the task to wait for its check", 15000);
+    return [work, named && !taken()];
+  };
+  let [work, waits] = await inLine();
+  fs.writeFileSync(`${work}/go`, "fail");
+  await waitFor(async () => (await get(`/api/tasks/${bill}`)).task.finish_line?.state === "left", "the task to leave the line");
+  ok(waits && !taken() && (await get(`/api/tasks/${bill}`)).task.state === "idle", "a check that fails again lets nothing in");
+  [work, waits] = await inLine();
+  fs.writeFileSync(`${work}/go`, "pass");
+  await waitFor(async () => (await get(`/api/tasks/${bill}`)).task.state === "merged", "the work to go in");
+  ok(waits && taken() && !(await get(`/api/tasks/${bill}/diff`)).not_passed, "once the check has passed, the work goes in by itself");
+
+  // The project has no check any more: nothing to run again.
+  const note = await make("Write the note", "d.txt");
+  await checked(note, "exit 1", "failed");
+  await post(`/api/projects/${pid}/check-command`, { command: "", when: "asked", fix_rounds: 0 });
+  const none = await asks(note);
+  ok(/failed on this version\. Finish takes the work in all the same\./.test(none) && !/Run the check/.test(none), "without a check in the project the question offers no new one", none);
+  await w.answer("Not yet");
+  await b.gone(ASK, 10000);
 
   const reply = await make("Write the reply", "b.txt");
   await checked(reply, "echo fine", "passed");

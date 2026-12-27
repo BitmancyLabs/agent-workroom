@@ -28,9 +28,17 @@ const commandsAfter = (diff: any, folder: string) =>
 const checkFirst = (diff: any) =>
   (diff?.check_first ? " First the project's full check runs on exactly this work, and the task waits in line for it. Once it has passed, the work goes in by itself; if it fails, nothing goes in." : "");
 
-// Work whose check did not pass on it goes in all the same when the person says so: named before anything else.
+/** Whether "Run the check" has something to run, by the task's view. Of a task that changes several projects the check may
+ *  be another project's: one that ran says so. */
+export const hasCheck = (v: any) => !!v.project.check_command || !!(v.task.also?.length && v.check);
+
+// Work whose check did not pass on it goes in all the same when the person says so: named before anything else. Where it
+// failed on this version and can run again (`again`, set in `useFinish`), that way comes first. It says to finish once the
+// check has passed, not that Finish waits: a check that fails before Finish arrives counts there as known.
 const checkStands = (diff: any, whose = "The project's check", goes = "takes the work in") =>
-  (diff?.not_passed ? `${whose} ${diff.not_passed.words}${diff.not_passed.current ? " on this version" : ""}. Finish ${goes} all the same. ` : "");
+  (!diff?.not_passed ? "" : `${whose} ${diff.not_passed.words}${diff.not_passed.current ? " on this version" : ""}. ` + (diff.again
+    ? `It can run again first: press “Run the check” in the task's details, and finish once it has passed. Only what that check finds counts. Or Finish ${goes} as it is, although its check failed. `
+    : `Finish ${goes} all the same. `));
 
 /** The projects a task's work goes into: how many files change in each, and where they go there. */
 export const changesByProject = (diff: any, base: string): { name: string; count: number; where: string }[] =>
@@ -141,7 +149,10 @@ export function useFinish(): [ReactNode, (id: number, base: string, head?: strin
   const [online, askOnline] = useOnlineAsk();
   const finish = useCallback(async (id: number, base: string, head?: string | null) => {
     let diff: any;
-    try { diff = await api("GET", `/api/tasks/${id}/diff`); } catch (e) { toast((e as Error).message, true); return false; }
+    try {
+      diff = await api("GET", `/api/tasks/${id}/diff`);
+      if (diff?.not_passed?.current && diff.not_passed.state === "failed") diff.again = hasCheck(await api("GET", `/api/tasks/${id}`));
+    } catch (e) { toast((e as Error).message, true); return false; }
     // It can't go in so: said at once, before anything is asked.
     if (diff?.online?.why) { toast(capital(diff.online.why), true); return false; }
     // What is named in the confirm is what is merged: the commit read, else the one the diff shows now.
