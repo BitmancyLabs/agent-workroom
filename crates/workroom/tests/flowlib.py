@@ -390,6 +390,12 @@ def rested(view):
     return not view["workflow"]["busy"] and view["task"]["state"] != "working"
 
 
+def whole_entries(record):
+    """The entries of a record's file, read beside a Workroom that may be writing: what stands after the last line's end is
+    an entry that is being written, or one that a kill cut off."""
+    return [json.loads(line) for line in record.read_bytes().split(b"\n")[:-1] if line]
+
+
 def persons_kept(base):
     """Every step of a person, in the record of every Workroom of this run, is kept with who did it (`person_id`), and it
     is somebody that Workroom's database has."""
@@ -401,7 +407,7 @@ def persons_kept(base):
             records.append(pathlib.Path(folder) / "ledger.ndjson")
     for record in sorted(records):
         db = record.parents[1] / "workroom.db"
-        steps = [e for e in map(json.loads, record.read_text().splitlines()) if "person" in (e["actor"], e["detail"].get("principal"))]
+        steps = [e for e in whole_entries(record) if "person" in (e["actor"], e["detail"].get("principal"))]
         if not steps or not db.is_file():
             continue
         with contextlib.closing(sqlite3.connect(f"file:{db}?mode=ro", uri=True)) as conn:
@@ -419,7 +425,7 @@ def persons_kept(base):
                 uids["workroom"] = conn.execute("SELECT uid FROM workroom").fetchone()[0]
             shown = [n for n, uid in uids.items() if conn.execute(
                 "SELECT 1 FROM frames WHERE instr(body, ?) LIMIT 1", (uid,)).fetchone()]
-        named = [e for e in map(json.loads, record.read_text().splitlines()) if e["subject"] in uids]
+        named = [e for e in whole_entries(record) if e["subject"] in uids]
         wrong = sorted({e["action"] for e in named if e["detail"].get("uid") != uids[e["subject"]]})
         check(not wrong, f"each step on a task, a project or Workroom in {record.parents[1].name}'s record names the id it has everywhere", wrong)
         check(not shown, f"no agent of {record.parents[1].name} was shown an id that is for other computers", shown)

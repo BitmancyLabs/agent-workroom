@@ -176,6 +176,18 @@ class TestATimeLimit(unittest.TestCase):
         self.assertIs(signal.getsignal(signal.SIGALRM), before, "what an alarm did before is not put back")
         time.sleep(0.6)  # an alarm left behind would go off here
 
+    def test_a_record_is_read_while_its_last_entry_is_being_written(self):
+        self.addCleanup((folder := tempfile.TemporaryDirectory()).cleanup)
+        record = pathlib.Path(folder.name) / "ledger.ndjson"
+        whole = '{"action":"note","said":"grün"}\n'.encode()
+        for cut in range(len(whole)):
+            record.write_bytes(whole + whole[:cut])
+            self.assertEqual([e["action"] for e in flowlib().whole_entries(record)], ["note"], cut)
+        # A damaged line before the last is not passed over.
+        record.write_bytes(whole[:9] + b"\n" + whole)
+        with self.assertRaises(ValueError):
+            flowlib().whole_entries(record)
+
     def test_the_limit_is_not_an_error_a_part_may_catch(self):
         self.assertFalse(issubclass(flowlib().TookTooLong, Exception))
 
