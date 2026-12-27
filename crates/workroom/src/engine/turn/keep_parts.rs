@@ -10,7 +10,7 @@
 //!
 //! What a person reads stands in the task's conversation. The record's entries are about the part, in the other project.
 
-use super::keep_work::{may_conclude, takeback_lines};
+use super::keep_work::{may_conclude, not_combined, takeback_lines};
 use super::*;
 use crate::engine::part_copies::{has_worktree, PartCopy, MORE};
 
@@ -27,6 +27,8 @@ pub(super) struct KeptParts {
     pub left_out: usize,
     /// Why work is still in the sandbox, when some is.
     pub pending: Option<String>,
+    /// The files with two versions that a message's turn left as they were, which is no problem of the turn.
+    pub open: Vec<String>,
 }
 
 impl Engine {
@@ -274,9 +276,27 @@ impl Engine {
             }
         }
         let message = self.turn_commit_message(ctx);
-        let concludes = may_conclude(ctx, ended_well).is_ok();
-        let commit = match self.commit_part(task_id, sid, (part, concludes), &message) {
-            Ok(done) => {
+        let (told, concludes) = (
+            ctx.extra.told_combine,
+            may_conclude(ctx, ended_well).is_ok(),
+        );
+        let touched = [&rep.written[..], &rep.removed[..]];
+        let done = stays_open(&part.worktree, told, concludes, &touched).and_then(|open| {
+            if !open.is_empty() && concludes {
+                // What this turn combined there is settled, though another file is not.
+                self.take_combined(part.id, sid, &rep.written, &rep.removed)?;
+                if told == Told::Message {
+                    kept.open
+                        .extend(open.iter().map(|f| Tree::of(part).named(f)));
+                    return Ok(None);
+                }
+            }
+            self.commit_part(task_id, sid, (part, &open), &message)
+                .map(Some)
+        });
+        let commit = match done {
+            Ok(None) => return String::new(),
+            Ok(Some(done)) => {
                 self.left_out_build_output(
                     task_id,
                     sid,
@@ -300,30 +320,20 @@ impl Engine {
     }
 
     /// Commit what is in a part's worktree, say so, and write down where its branch is. An update there that is not
-    /// concluded (`parts_update.rs`) is by this commit, when the turn may do that (`concludes`, [`may_conclude`]) and has
-    /// left no file with two versions.
+    /// concluded (`parts_update.rs`) is by this commit, when it has left no file with two versions `open`
+    /// ([`stays_open`]).
     fn commit_part(
         &self,
         task_id: i64,
         sid: i64,
-        (part, concludes): (&PartCopy, bool),
+        (part, open): (&PartCopy, &[String]),
         message: &str,
     ) -> Result<worktree::Committed, String> {
-        let merging = worktree::merge_head(&part.worktree);
-        if merging.is_some() {
-            let left = if concludes {
-                worktree::still_marked(&part.worktree)?
-            } else {
-                worktree::unmerged(&part.worktree)?
-            };
-            if !left.is_empty() {
-                let left: Vec<String> = left.iter().map(|f| Tree::of(part).named(f)).collect();
-                return Err(format!(
-                    "the two versions of these files are not combined yet: {}. Press Finish or Update to go on with it",
-                    left.join(", ")
-                ));
-            }
+        if !open.is_empty() {
+            let open: Vec<String> = open.iter().map(|f| Tree::of(part).named(f)).collect();
+            return Err(not_combined(&open));
         }
+        let merging = worktree::merge_head(&part.worktree);
         let done = worktree::commit_work(&part.worktree, message, &self.agent_id(task_id))?;
         if let Some(sha) = &done.commit {
             let short = &sha[..sha.len().min(10)];
@@ -413,7 +423,8 @@ impl Engine {
             let message = format!("T{task_id}: recovered after a stop mid-turn");
             let done = self
                 .drop_tokens(task_id, sid, &Tree::of(&part), &[])
-                .and_then(|_| self.commit_part(task_id, sid, (&part, false), &message));
+                .and_then(|_| stays_open(&part.worktree, Told::Nothing, false, &[]))
+                .and_then(|open| self.commit_part(task_id, sid, (&part, &open), &message));
             if let Err(why) = done {
                 self.tell_failed(
                     task_id,

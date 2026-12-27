@@ -44,7 +44,7 @@ impl Engine {
             self.save_attached(ctx.task_id, ctx.sid, live, &mut extra);
             self.marks_now(ctx.task_id, &mut extra);
             let mut content =
-                vec![json!({"type": "text", "text": ctx.words(&extra.text_after(&text))})];
+                vec![json!({"type": "text", "text": ctx.words(&extra.text_after(&text, true))})];
             content.extend(extra.images.iter().map(|(kind, data, _)| {
                 json!({"type": "image", "source": {"type": "base64", "media_type": kind, "data": data}})
             }));
@@ -570,7 +570,7 @@ impl Engine {
         });
         let user_message = || {
             let mut content = vec![
-                json!({"type": "text", "text": ctx.words(&ctx.extra.text_after(&ctx.prompt))}),
+                json!({"type": "text", "text": ctx.words(&ctx.extra.text_after(&ctx.prompt, ctx.persons_message()))}),
             ];
             content.extend(ctx.extra.images.iter().map(|(kind, data, _)| {
                 json!({"type": "image", "source": {"type": "base64", "media_type": kind, "data": data}})

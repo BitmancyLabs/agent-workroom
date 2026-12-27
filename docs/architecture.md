@@ -79,17 +79,29 @@ copy of your files. What it wrote comes back through one checked path, and you r
    goes to the agent after the choice. A file the project removed and the agent removed too, in a turn that ended well,
    is settled without a question, and the conversation says so; a file that is only not there is asked about.
    `crates/workroom/tests/flow_documents.py` and `flow_combined_once.py` hold all of this.
-   Which turn may end a combining is kept with the turn, and not read from its files (`turns.told_combine`,
-   `Extra::may_combine`): one that Workroom asked to combine, also where that request was joined to a step's turn, one
-   that a person's message began, and any start again of those. It ends the combining when it ended well
-   (`may_conclude` in `engine/turn/keep_work.rs`). A turn of the workflow, or one that another agent's message or a failed
-   check began, was told nothing of the other version: whatever it wrote stays in the task's copy, every file git lists
-   stays open, no commit is made there, and the turn ends as failed and names the files. The same holds in the task's
-   copies of other projects. Nothing that is saved outside a turn's end goes past such a file (`commit_rest`). The next
-   Update asks about them, and where such a file has no marks left its versions are put at `/opt/ref/both-versions` too,
-   as a document's are, for the agent to compare it with (`unsure_versions`; not for the copies of other projects). A
-   document that such a turn may have written counts as made of both only where the turn that
-   was asked changed it itself. `crates/workroom/tests/flow_told_to_combine.py` holds this.
+   While files with two versions are not combined, in the task's copy or in its copy of another project, **every turn
+   whose agent may write is told of them as it begins**, before what the turn is for (`engine/combining.rs`, called from
+   `engine/turn/begin.rs`): which files, where each version can be read, and to make one of both. Only the git folder of
+   the copy says whether that is so (`worktree::merging`, which starts no git program), so nothing is carried from one
+   waiting turn to the next. A turn that a message started, a person's or another agent's, is told in two
+   sentences that it need not. An agent that only reads or tries, and a command of the agent's own (`/compact`), are
+   told nothing. Workroom's own request to combine waits ahead of a step's start; that start takes its place where it
+   could begin now and is told, so one turn does both, and the write that begins the turn ends the request
+   (`Engine::start_instead`). Otherwise the request goes first, alone; and without a turn where the two are one by then.
+   Which turn may end a combining is kept with the turn, and not read from its files (`turns.told_combine`). One that
+   Workroom asked to combine, or that was asked so ahead of its step's part, settles every file with no marks left, also
+   one it left alone as right, and also when it was cut and goes on; one that a message started settles only the files it
+   changed itself; one that was told nothing settles none (`stays_open`, `may_conclude`). While a file is open no
+   commit is made there, what the turn wrote stays in the task's copy, and the turn ends as failed and names the files.
+   One that a message started ends as done, and a note names them; but nothing that the step says follows a turn is
+   carried out, as a next step would find the work without what is in no commit yet (`flow_turn_end`): the item stays,
+   says why, and keeps no outcome for later. All of this holds in the task's copies of other projects too, also for a
+   file with no marks left, whose versions the agent is not given there. Nothing that is saved outside a turn's end
+   goes past such a file (`commit_rest`). Where such a file has no marks left its versions are put at
+   `/opt/ref/both-versions` too, as a document's are, for the agent to compare it with (`unsure_versions`;
+   not for the copies of other projects). A document that a turn which was not told may have written counts as made of
+   both only where a turn that was told changed it itself.
+   `crates/workroom/tests/flow_told_on_the_way.py` and `flow_told_to_combine.py` hold this.
    A project may name files that a command writes, and that command (`projects.made_files`, `projects.made_command`;
    `engine/made.rs`, `worktree/src/made.rs`): a built page, a lock file. Only the person sets them, on the page
    (`project.made_files`); no workflow action or agent tool does. Where a task and the base both changed any of them,

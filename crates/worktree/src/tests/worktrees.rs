@@ -2,6 +2,33 @@
 
 use super::*;
 
+/// Made by hand, so that git itself would refuse both folders: a look that asked it would find no merge in them.
+#[test]
+fn a_merge_in_progress_is_seen_with_no_git_program() {
+    let temp = temp("merging");
+    let (copy, kept, plain) = (
+        temp.join("copy"),
+        temp.join("repo/worktrees/t1"),
+        temp.join("plain"),
+    );
+    for dir in [&copy, &kept, &plain.join(".git")] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    assert!(!merging(&copy), "no git folder at all");
+    for at in [kept.display().to_string(), "../repo/worktrees/t1".into()] {
+        std::fs::write(copy.join(".git"), format!("gitdir: {at}\n")).unwrap();
+        assert!(!merging(&copy), "{at}: no merge");
+        std::fs::write(kept.join("MERGE_HEAD"), "x\n").unwrap();
+        assert!(merging(&copy), "{at}");
+        assert_eq!(merge_head(&copy), None, "git does not know this folder");
+        std::fs::remove_file(kept.join("MERGE_HEAD")).unwrap();
+    }
+    assert!(!merging(&plain));
+    std::fs::write(plain.join(".git/MERGE_HEAD"), "x\n").unwrap();
+    assert!(merging(&plain), "a folder that is no worktree of another");
+    assert!(!merging(Path::new("")), "a task with no copy yet");
+}
+
 #[test]
 fn a_branch_is_deleted_only_when_the_base_holds_it_and_no_worktree_has_it() {
     let (_temp, dir, wt) = repo("branchgone");

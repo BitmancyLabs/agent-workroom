@@ -148,6 +148,7 @@ impl Engine {
             extra.not_writer = ctx.extra.not_writer;
             extra.for_person = ctx.extra.for_person;
         }
+        // Its agent is told anew where it was not for combining; a message is still one, whoever starts it again.
         extra.told_combine = ctx.extra.told_combine;
         let start = || self.begin_turn_with(ctx.sid, prompt, by, extra);
         let started = people::by(&ctx.person, || match &ctx.principal {

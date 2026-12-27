@@ -205,7 +205,7 @@ def kept_for_me(base, others):
         kept = [w.line(t).get("for") for t in four]
         needs = asks in h.ok("GET", "/api/state")["needs_you"]["tasks"]
 
-        # An Update pressed while there is no room was joined to the held turn: its combining stays when that turn goes.
+        # An Update pressed while there is no room waits ahead of the held turn: its combining stays when that turn goes.
         one = w.cfg.parent / "prompts" / "one.md"
         before = one.read_text()
         one.write_text("writenow a.txt ours\nonclash a.txt both\noutcome done\n")
@@ -225,7 +225,7 @@ def kept_for_me(base, others):
         h.move(clash, "todo")
         h.go(busy)
         h.wait(clash, lambda v: idle(v) and file.read_text().strip() == "both")
-        check("second-ran" not in says(h.task(clash)), "what an Update asked for is done, though the turn it was joined to is gone with its step")
+        check("second-ran" not in says(h.task(clash)), "what an Update asked for is done, though the turn that waited behind it is gone with its step")
         w.cfg.write_text(limits)
 
         setting("claude", None)

@@ -1,6 +1,7 @@
 //! The agent a step names: put on the task, started on its turn, and what its turn's end sets off.
 
 use super::*;
+use crate::engine::combining::Told;
 use crate::workflows::RUN_CHECK;
 
 impl Engine {
@@ -649,8 +650,6 @@ impl Engine {
             let at = with.ahead.as_ref().map_or(parts.len(), |_| own);
             parts.insert(at, format!("The person wrote:\n\n{comment}"));
             extra = with.clone();
-            // The turn is for their message, as one they start themselves (`Extra::may_combine`).
-            extra.told_combine = true;
             apart.said = Some((comment, with));
         }
         let persons = own..parts.len();
@@ -817,11 +816,25 @@ impl Engine {
             self.flow_keep_note(task_id, turn, said);
             self.flow_keep_ran(task_id);
         }
+        // A message's turn may leave two versions of files open (`combining.rs`): it is done, and what it changed is in no
+        // commit that a next step would find, so nothing follows it.
+        let open = turn
+            .as_ref()
+            .is_some_and(|t| t.state == "done" && t.told_combine == Told::Message as i64)
+            && self.combining(task_id);
         let reported = outcome_of_turn(said, silence);
         // The step's agent has said its word and the item waits for the check beside it (`beside.rs`): a turn that a
         // message of the person's set off meanwhile takes that word back only by another one.
         let waits = task_facts::is_check(&ran["action"]) && ran["said"].is_object();
-        if listens && waits && (state != "done" || reported.is_err()) {
+        if listens && open {
+            self.flow_stuck(
+                task_id,
+                "two versions of files in this task are not combined yet, and until they are, what this turn changed may be in \
+                 no commit. So what the step says follows a turn was not carried out, and an outcome the agent gave is not kept. \
+                 Have the two versions combined first: press Update, or write a message that asks for it. Then the step can go \
+                 on, or be run again",
+            );
+        } else if listens && waits && (state != "done" || reported.is_err()) {
             // The end of the hold on the item looks at the check.
         } else if listens
             && ran["beside"].is_object()

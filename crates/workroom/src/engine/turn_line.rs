@@ -44,8 +44,6 @@ pub(super) const IN_LINE: i64 = -1;
 /// How long the first in line waits for memory before its task says what holds it, in seconds.
 const STILL: u64 = 10 * 60;
 pub(super) const GB: u64 = 1 << 30;
-/// Between what Workroom asks for itself and the turn that waited already, in one prompt.
-pub(super) const THEN: &str = "\n\nThen go on with this:\n\n";
 
 /// A turn that takes room: on an account, and on the machine too unless it builds nothing (it only reads, or talks).
 #[derive(Clone, Debug, PartialEq)]
@@ -260,6 +258,8 @@ struct Entry {
     now: bool,
     /// They let it use the part of its account's plan they keep for themselves, with that or by writing to its task.
     let_go: bool,
+    /// It stands behind the task's first, and starts in its place ([`Engine::start_instead`]).
+    behind: bool,
     row: Value,
 }
 
@@ -271,6 +271,7 @@ impl Entry {
             access: Access::of_row(&row),
             now: row["now"] == json!(1),
             let_go: row["now"] != json!(0),
+            behind: false,
             row,
         }
     }
@@ -455,6 +456,30 @@ impl Engine {
         .map(Entry::of)
     }
 
+    /// The step's start that waits behind the request `ask` to combine two versions, and can start now in its place: its
+    /// agent may write, so it is told of them as it begins (`combining.rs`) and one turn does both. Any start can once
+    /// they are combined.
+    fn start_instead(&self, ask: &Entry) -> Option<Entry> {
+        if !turn_behind::asks_to_combine(&ask.row) {
+            return None;
+        }
+        let behind = self.turns_behind(ask.task_id);
+        let mut row = behind.into_iter().find(turn_behind::is_steps_start)?;
+        row["task_id"] = json!(ask.task_id);
+        row["since"] = ask.row["since"].clone();
+        if ask.let_go {
+            row["now"] = ask.row["now"].clone();
+        }
+        let start = Entry {
+            behind: true,
+            ..Entry::of(row)
+        };
+        let command = rest::is_agent_command(start.text("prompt"));
+        let told = !start.access.keeps_nothing() && !command;
+        let goes = told || !self.combining(ask.task_id);
+        (goes && self.line_held(&start).is_none()).then_some(start)
+    }
+
     /// Why something else than room keeps a task of the line from starting now.
     fn line_held(&self, e: &Entry) -> Option<Held> {
         if let Some(why) = self.task_held(e.task_id) {
@@ -550,9 +575,11 @@ impl Engine {
     /// is for it too. So is it for one that goes on where it was cut.
     pub(super) fn asked_for(&self, task_id: i64, by: &str, extra: &composer::Extra) -> bool {
         if extra.from_line {
-            return self
-                .line_entry(task_id)
-                .is_none_or(|e| e.let_go || kept_for_me::row_of_person(&e.row));
+            // One that takes the place of the first was looked at for that itself.
+            return extra.over_ask
+                || self
+                    .line_entry(task_id)
+                    .is_none_or(|e| e.let_go || kept_for_me::row_of_person(&e.row));
         }
         let goes_on = extra.front || extra.goes_on;
         goes_on
@@ -615,41 +642,58 @@ impl Engine {
             using.remove(task_id);
         }
         let running: Vec<Use> = using.into_values().collect();
-        let entries: Vec<(Entry, Option<Held>)> = self
+        let mut starts = Vec::new();
+        let mut entries: Vec<(Entry, Option<Held>)> = self
             .line_entries()?
             .into_iter()
             .filter(|e| !room.taking.contains_key(&e.task_id))
             .map(|e| {
+                starts.push(self.start_instead(&e));
                 let held = self.line_held(&e);
                 (e, held)
             })
             .collect();
-        let mut wants: Vec<Want> = entries
-            .iter()
-            .map(|(e, held)| Want {
-                takes: Use {
-                    account: Self::room_of_account(&agents, &e.account),
-                    builds: !e.access.read_only(),
-                },
-                // Talking waits for its model server alone, never for room.
-                now: e.now || self.never_waits(e.task_id),
-                held: held.is_some(),
-            })
-            .collect();
-        let at = coming.map(|(_, takes, front)| {
-            let at = if front { 0 } else { wants.len() };
-            wants.insert(
-                at,
-                Want {
-                    takes,
-                    now: false,
-                    held: false,
-                },
-            );
-            at
-        });
-        let mut verdicts = walk(&limits, &running, &wants);
-        let its = at.map(|at| verdicts.remove(at));
+        let want = |e: &Entry, held: bool| Want {
+            takes: Use {
+                account: Self::room_of_account(&agents, &e.account),
+                builds: !e.access.read_only(),
+            },
+            // Talking waits for its model server alone, never for room.
+            now: e.now || self.never_waits(e.task_id),
+            held,
+        };
+        let walked = |mut wants: Vec<Want>| {
+            let at = coming.clone().map(|(_, takes, front)| {
+                let at = if front { 0 } else { wants.len() };
+                wants.insert(
+                    at,
+                    Want {
+                        takes,
+                        now: false,
+                        held: false,
+                    },
+                );
+                at
+            });
+            let mut verdicts = walk(&limits, &running, &wants);
+            let its = at.map(|at| verdicts.remove(at));
+            (verdicts, its)
+        };
+        // A start has the place of the request before it only where there is room for it too: else that goes alone.
+        if starts.iter().any(Option::is_some) {
+            let either = entries.iter().zip(&starts).map(|((e, held), s)| match s {
+                Some(start) => want(start, false),
+                None => want(e, held.is_some()),
+            });
+            let (verdicts, _) = walked(either.collect());
+            for ((entry, start), v) in entries.iter_mut().zip(starts).zip(verdicts) {
+                if let Some(start) = start.filter(|_| v == Verdict::Goes) {
+                    *entry = (start, None);
+                }
+            }
+        }
+        let wants = entries.iter().map(|(e, held)| want(e, held.is_some()));
+        let (verdicts, its) = walked(wants.collect());
         let line = entries
             .into_iter()
             .zip(verdicts)
@@ -694,7 +738,8 @@ impl Engine {
                 let (look, _) = self.look_along(&room, None)?;
                 look.line
                     .iter()
-                    .any(|(e, _, v)| e.task_id == task_id && *v == Verdict::Goes)
+                    .find(|(e, ..)| e.task_id == task_id && e.behind == extra.over_ask)
+                    .is_some_and(|(_, _, v)| *v == Verdict::Goes)
             } else if self.room_limits(&room).none() {
                 true
             } else {
@@ -720,6 +765,9 @@ impl Engine {
     /// place, which it keeps whatever comes to it meanwhile.
     pub(super) fn line_up(&self, w: &Waiting) -> R<()> {
         // One that was to start from the line and has no room after all: it is there still.
+        if w.extra.over_ask {
+            return Ok(());
+        }
         if w.extra.from_line {
             self.db(|c| {
                 db::exec(
@@ -750,13 +798,14 @@ impl Engine {
             self.cut_into_line(w.task_id)?;
         }
         let before = self.line_entry(w.task_id);
-        // More than one turn of a task can wait while its agent is paused (`turn_behind.rs`).
+        // More than one turn of a task can wait (`turn_behind.rs`): behind what Workroom asks for itself, and while its
+        // agent is paused.
         let first_stays = !asks
-            && !began
             && before.as_ref().is_some_and(|e| {
-                e.row["stopped"] != json!(0)
-                    || (turn_behind::goes_on(&e.row) || turn_behind::is_ask(&e.row))
-                        && self.entry_paused(e).is_some()
+                turn_behind::is_ask(&e.row)
+                    || !began
+                        && (e.row["stopped"] != json!(0)
+                            || turn_behind::goes_on(&e.row) && self.entry_paused(e).is_some())
             });
         let had = before.as_ref().map_or("", |e| e.text("how"));
         let message = w.extra.queued.is_some() || w.extra.message;
@@ -789,26 +838,12 @@ impl Engine {
         };
         if !keeps {
             // What Workroom asks for itself (files both sides changed, to combine) does not take the place of what
-            // was to start: it goes first, and the rest with it.
-            let joined = before
-                .as_ref()
-                .filter(|_| how == "turn" && had == "turn" && w.by == "workroom")
-                .filter(|e| {
-                    !first_stays && !(paused && began) && !turn_behind::is_left(&e.row, &step)
-                });
-            let prompt = joined.map_or_else(
-                || own.0.to_string(),
-                |e| format!("{}{THEN}{}", w.prompt, e.text("prompt")),
-            );
-            // With what is asked first, which stays where the turn's step is left by hand (`turn_stays_behind`).
-            let extra = joined.map_or(stored.clone(), |e| {
-                let mut its: Value = serde_json::from_str(e.text("extra")).unwrap_or_default();
-                its["first"] = w.extra.stored_whole();
-                its.to_string()
+            // was to start: that waits behind it.
+            let goes_behind = before.as_ref().map(|e| &e.row).filter(|row| {
+                asks && had == "turn"
+                    && !turn_behind::is_ask(row)
+                    && !turn_behind::is_left(row, &step)
             });
-            let old = |key: &str, new: &str| {
-                joined.map_or_else(|| new.to_string(), |e| e.text(key).to_string())
-            };
             let (again, cut) = match (&w.extra.after_limit, &w.extra.after_restart) {
                 (Some(a), _) => ("limit", a.clone()),
                 (_, Some(a)) if w.extra.after_pause => (agent_pause::PAUSE, a.clone()),
@@ -817,11 +852,11 @@ impl Engine {
                 (_, Some(a)) => ("restart", a.clone()),
                 _ => ("", rest::AfterLimit::default()),
             };
-            // The step it is of: of none for a message, and for what Workroom asks for itself with no turn joined to it.
-            let step = match joined {
-                Some(e) => e.text("step"),
-                None if how == "turn" && !asks => step.as_str(),
-                None => "",
+            // The step it is of: of none for a message, and for what Workroom asks for itself.
+            let step = if how == "turn" && !asks {
+                step.as_str()
+            } else {
+                ""
             };
             let principal = acting::acting_for().unwrap_or_default();
             let person = self.person_for(w.by, &principal, w.task_id);
@@ -840,10 +875,8 @@ impl Engine {
                        chain = excluded.chain, hop = excluded.hop, person_id = excluded.person_id",
                     params![
                         w.task_id, w.sid, w.extra.front, now(), how, w.account, w.access.keeps_nothing(), queued,
-                        if how == "turn" { prompt.as_str() } else { "" },
-                        old("preface", own.1),old("request", &w.extra.request), old("by", w.by),
-                        old("principal", &principal), extra, again, cut.chain, cut.hop,
-                        old(people::FIELD, &person), w.access.tries()
+                        if how == "turn" { own.0 } else { "" }, own.1, w.extra.request, w.by,
+                        principal, stored, again, cut.chain, cut.hop, person, w.access.tries()
                     ],
                 )?;
                 // It goes on with this turn, before anything else of the task.
@@ -860,7 +893,9 @@ impl Engine {
                 if first_stays && how == "turn" {
                     turn_behind::write_behind_in(&tx, w.task_id, write)?;
                 } else {
-                    if paused && began {
+                    if let Some(row) = goes_behind {
+                        turn_behind::put_behind_in(&tx, w.task_id, row)?;
+                    } else if paused && began {
                         turn_behind::move_behind_in(&tx, w.task_id)?;
                     }
                     write(&tx)?;
@@ -1197,6 +1232,7 @@ impl Engine {
                         .contains(&e.text("again")),
                     anew: e.row["anew"] == json!(1),
                     from_line: true,
+                    over_ask: e.behind,
                     step: e.text("step").to_string(),
                     ..composer::Extra::stored_in(&e.row)
                 };
@@ -1234,7 +1270,13 @@ impl Engine {
                         .iter()
                         .all(|k| now.row[k] == e.row[k])
                 };
-                if !self.line_entry(task_id).is_some_and(its) || !self.leave_line(task_id) {
+                let left = if e.behind {
+                    // The request it was to take the place of goes alone now.
+                    self.drop_behind(task_id, turn_behind::is_steps_start)
+                } else {
+                    self.line_entry(task_id).is_some_and(its) && self.leave_line(task_id)
+                };
+                if !left {
                     return;
                 }
                 self.line_start_failed(task_id, e, &why);
@@ -1884,14 +1926,22 @@ mod tests {
             ("turn", "the workflow's words")
         );
         assert_eq!(e.queued(a.0).unwrap()[0]["text"], "and this");
-        // What Workroom asks for goes first, and the turn that waited with it.
-        line_up(&e, a, "Combine these files.", "workroom", plain());
+        // What Workroom asks for goes first, and the turn that waited stands behind it, with its own words.
+        let ask = composer::Extra {
+            ask: writer::Ask::Combine,
+            ..plain()
+        };
+        line_up(&e, a, "Combine these files.", "workroom", ask);
         let entry = e.line_entry(a.0).unwrap();
         assert_eq!(
-            entry.text("prompt"),
-            "Combine these files.\n\nThen go on with this:\n\nthe workflow's words"
+            (entry.text("prompt"), entry.text("by")),
+            ("Combine these files.", "workroom")
         );
-        assert_eq!(entry.text("by"), "workflow:o/w");
+        let behind = e.turns_behind(a.0);
+        assert_eq!(
+            (behind.len(), &behind[0]["prompt"]),
+            (1, &json!("the workflow's words"))
+        );
         assert_eq!(order(&e), [a.0, b.0]);
         // One a restart cut was under way before them.
         let restarted = composer::Extra {
@@ -2027,7 +2077,7 @@ mod tests {
         let its = e.line_entry(behind.0).unwrap();
         assert_eq!(its.row["queued"], e.queued(behind.0).unwrap()[0]["id"]);
         assert_eq!(its.text("prompt"), "");
-        // What an Update asks was joined to the turn that waited: it stays alone, as the person's.
+        // What an Update asks goes before the turn that waited: it stays, as the person's.
         let update = task(&e);
         line_up(&e, update, "the step's words", "workflow:o/w", plain());
         let ask = composer::Extra {
@@ -2066,11 +2116,16 @@ mod tests {
         };
         assert_eq!(hold(a, "a", from_line), restart::HELD);
         assert!(e.in_line(a.0) && !e.turn_held(a.0));
-        // What comes for a task of the line waits with it, at its place.
-        assert_eq!(hold(a, "Combine these.", plain()), IN_LINE);
+        // What comes for a task of the line waits with it, at its place, and the turn that waited there behind it.
+        let ask = composer::Extra {
+            ask: writer::Ask::Combine,
+            ..plain()
+        };
+        assert_eq!(hold(a, "Combine these.", ask), IN_LINE);
         assert!(!e.turn_held(a.0));
         let entry = e.line_entry(a.0).unwrap();
-        assert!(entry.text("prompt").starts_with("Combine these.\n"));
+        assert_eq!(entry.text("prompt"), "Combine these.");
+        assert!(e.db(|c| turn_behind::start_waits_in(c, a.0)).unwrap());
         // One held outside the line, with what the coordinator handed on, is no turn that runs: its room is free.
         let by_lead = composer::Extra {
             by_lead: true,
