@@ -62,6 +62,7 @@ try {
   await waitFor(async () => { const p = (await get("/api/state")).projects.find((x) => x.id === pid); return p?.check_needs === "" && !p.check_prepare && p.check_command === "sh ./check.sh"; }, "browsers to be taken back", 10000);
   // Changed and put back by hand is no change: what is set elsewhere then shows, and no later Save writes the old value over it.
   await b.until("document.querySelector('#ps-check-save').disabled", "the page to have read what was saved");
+  await b.settle(); // the page may show what was saved a moment before the Save itself is over
   await b.type("#ps-check-prepare", "false");
   await b.type("#ps-check-prepare", "");
   await post(`/api/projects/${pid}/check-command`, { command: "sh check.sh", prepare: "true" });
