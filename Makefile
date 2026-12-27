@@ -62,9 +62,12 @@ design:
 
 # The checks' own tests: each rule must refuse a planted example. A file at a time in a process of its own, CHECK_JOBS
 # side by side, the longest first (`# seconds: N` in a file says how long it takes; a file says it from 5 seconds up).
+# They too have no network, as in a task. Two that look at the place they run in go once more in this one as it is.
 CHECK_JOBS ?= 4
 test-checks:
-	$(PYTHON) scripts/side_by_side.py --jobs $(CHECK_JOBS) $(foreach f,$(sort $(wildcard tests/checks/test_*.py)),"$(PYTHON) -m unittest discover -s tests/checks -p $(notdir $(f))")
+	$(PYTHON) scripts/as_in_a_task.py $(PYTHON) scripts/side_by_side.py --jobs $(CHECK_JOBS) $(foreach f,$(sort $(wildcard tests/checks/test_*.py)),"$(PYTHON) -m unittest discover -s tests/checks -p $(notdir $(f))")
+	$(PYTHON) tests/checks/test_as_in_a_task.py
+	$(PYTHON) tests/checks/test_as_user.py
 
 # The page's React program is in crates/workroom/web-app, built into web/ui.js and the files beside it, which git ignores.
 # scripts/build_page.sh builds them when they are missing or older than their source; `make web` checks the types too.
@@ -101,7 +104,7 @@ test-web:
 rust:
 	cargo fmt --all --check
 	cargo clippy --locked --workspace --all-targets -- -D warnings
-	cargo test --locked --workspace
+	cargo test --locked --workspace --config 'target."cfg(target_os = \"linux\")".runner = ["$(CURDIR)/scripts/as_in_a_task.py", "--crate"]'
 
 # The sandbox, started for real and judged from outside it. Needs bubblewrap. Built with the workspace's features (one
 # build of the libraries both programs share, which `-p fence` alone would build a second time with fewer).
@@ -110,8 +113,8 @@ test-fence:
 	$(PYTHON) crates/fence/tests/live.py target/debug/workroom-fence
 
 # What a person does with a task, from the start to the merge, with a stand-in for the agent program. Needs bubblewrap and
-# socat. Its later parts run FLOW_JOBS - 1 at a time beside the first walk, each with a Workroom of its own; most of
-# their time is spent waiting, not computing. FLOW_JOBS=1 runs everything one after another, in one process.
+# socat. Its parts run FLOW_JOBS at a time, the first walk among them, each with a Workroom of its own; most of their
+# time is spent waiting, not computing. FLOW_JOBS=1 runs everything one after another, in one process.
 # FLOW_SHARD=K/N runs share K of N (CI splits the flow between runners, by the seconds each part says in its own file).
 FLOW_JOBS ?= 4
 FLOW_SHARD ?=

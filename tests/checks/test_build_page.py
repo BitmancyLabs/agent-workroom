@@ -29,6 +29,8 @@ CURL = """#!/bin/sh
 echo "curl $*" >> "$CALLS"
 while [ $# -gt 0 ]; do if [ "$1" = -o ]; then cp "$ARCHIVE" "$2"; fi; shift; done
 """
+# Asked of what was run, line by line: the word alone is now and then in the random name of a test's folder.
+NPM_RAN = r"(?m)^(the )?npm "
 MACHINES = {"x86_64": "x64", "aarch64": "arm64"}
 
 
@@ -143,7 +145,7 @@ class TestBuildPage(unittest.TestCase):
             r, calls = self.run_script("--packages")
             self.assertEqual(r.returncode, 1)
             self.assertIn("others can write in", r.stderr)
-            self.assertNotIn("npm", calls)
+            self.assertNotRegex(calls, NPM_RAN)
             folder.chmod(0o755)
         self.assertEqual(self.run_script("--packages")[0].returncode, 0)
 
@@ -173,7 +175,7 @@ class TestBuildPage(unittest.TestCase):
             self.assertIn("is not the one expected", r.stderr)
             self.assertIn("curl", calls)
             self.assertNotIn("node ", calls.replace("node-", ""))
-            self.assertNotIn("npm", calls)
+            self.assertNotRegex(calls, NPM_RAN)
             self.assertEqual([p for p in self.cache.rglob("*") if p.is_file()], [])
             self.assertFalse((self.web / "ui.js").exists())
 
@@ -195,7 +197,7 @@ class TestBuildPage(unittest.TestCase):
         self.assertEqual(self.run_script("--fresh")[0].returncode, 1)
         self.assertIn("npm run build", self.run_script()[1])
         self.assertEqual(self.run_script("--fresh")[0].returncode, 0)
-        self.assertNotIn("npm", self.run_script()[1])
+        self.assertNotRegex(self.run_script()[1], NPM_RAN)
         for change in (lambda: (self.app / "src/main.ts").write_text("two\n"), lambda: (self.app / "src/new.ts").write_text("new\n"),
                        lambda: (self.app / "src/new.ts").unlink(), lambda: (self.web / "design/theme.css").write_text("two\n"),
                        lambda: (self.web / "ui-graph.js").unlink(), lambda: (self.web / "ui.css").write_text("by hand\n")):

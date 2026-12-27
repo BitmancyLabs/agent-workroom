@@ -499,6 +499,7 @@ RULES = [
     ("scripts/flowparts.py", "flow:walk checks:ci_speed checks:quick_check"),
     ("scripts/quick_check_rules.py", "checks:quick_check"),
     ("scripts/quick_check_units.py", "checks:quick_check"),
+    ("scripts/in_memory.py", "checks:in_memory checks:quick_check checks:as_in_a_task"),
     ("scripts/install.sh", "install"),
     ("scripts/cc-lld", "checks:cc_lld"),
     (".cargo/*", "checks:cc_lld unit:workroom"),
