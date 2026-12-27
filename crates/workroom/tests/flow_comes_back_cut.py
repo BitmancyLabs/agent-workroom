@@ -27,3 +27,18 @@ def comes_back_cut(base, others):
         check(not sent[0]["resumes"] and sent[1]["resumes"] and {s["resumes"] for s in sent[1:]} == {sent[1]["resumes"]}
               and all(s.get(k) is True for s, k in zip(sent[1:], how)) and not any("A new conversation" in x for x in notes(v)),
               f"more than an hour later a cut turn goes on in its conversation ({', '.join(how)})", str(sent)[:900])
+
+    # A step begins a new conversation after that hour, a usage limit cuts it before its first word, and the item is moved
+    # to another step of the same agent: that start is told what the cut one was.
+    w.says_at("one", "say one-ran\noutcome done"); w.says_at("two", "say two-ran\noutcome done")
+    step = lambda id, to: step_yaml(id, id.title(), "active", agent="careful", prompt=f"prompts/{id}.md", on=WORKS, outcomes={"done": to})
+    w.flow("moved", step("one", "rest"), step_yaml("rest", "Resting", "waiting", outcomes={"done": "end"}), step("two", "end"))
+    t = h.new_task(w.p, "About bread.", title="Moved", workflow="moved")
+    w.later(-w.ahead); h.move(t, "one", message="No lard."); h.wait(t, lambda v: idle(v) and v["task"]["step"] == "rest")
+    w.later(4000); w.says_at("one", "limitnow 14400"); h.move(t, "one", message="Shorter.")
+    until(lambda: record_of(h, t, "account.rest"), "the limit to cut the turn"); h.wait(t, idle)
+    w.later(-w.ahead); h.move(t, "two", message="With rye."); w.later(20000)
+    w.ran(t, "two-ran"); sent = record_of(h, t, "prompt.send"); told = sent[-1]["text"]
+    words = ("The person's earlier words", "No lard.", "What you said yourself", "one-ran", "Shorter.", "With rye.")
+    check(len(sent) == 3 and not any(s["resumes"] for s in sent) and [told.count(x) for x in words] == [1] * len(words),
+          "after a limit cut its new conversation, the same agent is told the earlier words once in another step", told)

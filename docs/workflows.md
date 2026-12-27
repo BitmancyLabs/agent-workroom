@@ -693,7 +693,8 @@ It starts a new conversation, and is told the item from the beginning, where
   all of it would be read and paid for again. When a step that may change the work starts its agent, what you told it
   about this task before comes along: your messages on the task and your answers on question cards, each with its
   question (the newest 6,000 characters). An agent that had the task before is told them whenever such a step
-  starts it in a new conversation after another agent's turn, but not with `conversation: new`. One that did not write
+  starts it in an empty conversation, whatever emptied it, such as another agent's turn or a cut before its first word
+  (with its own last message, if no other agent worked since), but not with `conversation: new`. One that did not write
   the work last is known by its name only: renamed since, or on an account with another name, it is not told them. The
   new conversation begins also when no other agent worked in between, as after a long wait for you: an agent that wrote
   the work is then told that it did, in an earlier conversation, and its own last message comes along too (the last
