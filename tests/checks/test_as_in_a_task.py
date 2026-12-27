@@ -2,10 +2,11 @@
 # seconds: 2
 """`scripts/as_in_a_task.py`: the flow parts and the page tests have no network and no certificate authorities, as a test
 that a task's quick check runs has not, unless their own file says that they need them."""
-# fits: scripts/as_in_a_task.py scripts/side_by_side.py scripts/quick_check_rules.py crates/workroom/tests/flow.py
+# fits: scripts/as_in_a_task.py scripts/side_by_side.py scripts/quick_check_rules.py crates/workroom/tests/flow.py Makefile
 
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -127,6 +128,44 @@ class AsInATask(unittest.TestCase):
     def look(self):
         (self.top / "look.py").write_text(LOOK)
         return str(self.top / "look.py")
+
+    def test_a_crates_unit_tests_run_so_and_those_that_look_at_the_network_a_second_time(self):
+        if not can():
+            self.skipTest("this place cannot make a user namespace")
+        here = subprocess.run([sys.executable, self.look()], capture_output=True, text=True).stdout.strip()
+        so = f"no network no authorities {os.getuid()} True"
+
+        def run(crate, program, code=0):
+            (at := self.top / program).write_text(f"#!/bin/sh\n{sys.executable} '{self.look()}' && echo \"asked for: $*\"; exit {code}\n")
+            at.chmod(0o755)
+            r = subprocess.run([sys.executable, SCRIPT, "--crate", str(at)], capture_output=True, text=True, env=os.environ | {"CARGO_PKG_NAME": crate})
+            self.assertEqual(r.returncode, code, r.stderr)
+            return [line for line in r.stdout.splitlines() if not line.startswith("as_in_a_task: ")]
+
+        both = not as_in_a_task.is_so_already()
+        names = " ".join(as_in_a_task.BOTH_WAYS["workroom"])
+        self.assertEqual(run("ledger", "ledger-0123456789abcdef"), [so, "asked for: "])
+        self.assertEqual(run("fence", "network-0123456789abcdef"), [here, "asked for: "])
+        self.assertEqual(run("proxy", "proxy-0123456789abcdef"), [so, "asked for: "] + [here, "asked for: "] * both)
+        self.assertEqual(run("workroom", "workroom-0123456789abcdef"), [so, "asked for: "] + [here, f"asked for: {names}"] * both)
+        self.assertEqual(run("workroom", "wall-0123456789abcdef"), [so, "asked for: "])
+        # One that failed is not hidden by a second run that holds.
+        self.assertEqual(run("proxy", "proxy-0123456789abcdef", code=101), [so, "asked for: "])
+
+    def test_every_unit_test_that_looks_for_an_address_runs_both_ways(self):
+        for crate in sorted((ROOT / "crates").iterdir()):
+            words = as_in_a_task.BOTH_WAYS.get(crate.name)
+            if crate.name == as_in_a_task.AS_THEY_ARE or words == []:
+                continue
+            looking = []
+            for file in crate.glob("**/*.rs"):
+                # A test's text goes from its name to the next one's.
+                for name, text in re.findall(r"^ *(?:async )?fn (\w+)(.*?)(?=^ *#\[test\]|\Z)", file.read_text(), re.M | re.S):
+                    if '"192.0.2.1:9"' in text:
+                        looking.append(name)
+            self.assertEqual([n for n in looking if not any(w in n for w in words or [])], [], crate.name)
+            # And the words still name one.
+            self.assertEqual([w for w in words or [] if not any(w in n for n in looking)], [], crate.name)
 
     def test_in_ci_a_test_does_not_run_with_a_network_unsaid(self):
         if as_in_a_task.is_so_already():

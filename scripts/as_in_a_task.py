@@ -14,6 +14,7 @@ that holds without one, and looks at something more where there is one, says `# 
 It takes bubblewrap, as Workroom's own sandbox does. Everything else is as it was: the files, the user, the processes.
 
 usage: as_in_a_task.py COMMAND...     such as: as_in_a_task.py node crates/workroom/tests/pages-goals.mjs target/debug/workroom
+       as_in_a_task.py --crate PROGRAM...    what `make rust` has cargo run each program of unit tests by
 """
 import functools, os, re, shutil, socket, subprocess, sys
 
@@ -81,7 +82,27 @@ def before():
     return []
 
 
+# The crate whose unit tests run as they are: they start sandboxes themselves and judge them from outside.
+AS_THEY_ARE = "fence"
+# Unit tests that look at something more where this computer has an address on its network, so they run both ways: of these
+# programs all (no words), or those with these words in their name.
+BOTH_WAYS = {"proxy": [], "workroom": ["on_this_machines_network_address"]}
+
+
+def unit_tests(command, crate):
+    """Run one program of a crate's unit tests. Returns its exit code."""
+    words = [] if crate == AS_THEY_ARE else before()
+    code = subprocess.run([*words, *command]).returncode
+    program = re.sub(r"-[0-9a-f]{16}$", "", os.path.basename(command[0]))
+    if code or not words or program not in BOTH_WAYS:
+        return code
+    print(f"as_in_a_task: {program} once more, with a network", flush=True)
+    return subprocess.run([*command, *BOTH_WAYS[program]]).returncode
+
+
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--crate"]:
+        sys.exit(unit_tests(sys.argv[2:], os.environ["CARGO_PKG_NAME"]))
     if not sys.argv[1:]:
         sys.exit(__doc__.strip())
     if sys.argv[1:] == ["--is-so"]:

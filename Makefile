@@ -101,7 +101,7 @@ test-web:
 rust:
 	cargo fmt --all --check
 	cargo clippy --locked --workspace --all-targets -- -D warnings
-	cargo test --locked --workspace
+	cargo test --locked --workspace --config 'target."cfg(target_os = \"linux\")".runner = ["$(CURDIR)/scripts/as_in_a_task.py", "--crate"]'
 
 # The sandbox, started for real and judged from outside it. Needs bubblewrap. Built with the workspace's features (one
 # build of the libraries both programs share, which `-p fence` alone would build a second time with fewer).
@@ -110,8 +110,8 @@ test-fence:
 	$(PYTHON) crates/fence/tests/live.py target/debug/workroom-fence
 
 # What a person does with a task, from the start to the merge, with a stand-in for the agent program. Needs bubblewrap and
-# socat. Its later parts run FLOW_JOBS - 1 at a time beside the first walk, each with a Workroom of its own; most of
-# their time is spent waiting, not computing. FLOW_JOBS=1 runs everything one after another, in one process.
+# socat. Its parts run FLOW_JOBS at a time, the first walk among them, each with a Workroom of its own; most of their
+# time is spent waiting, not computing. FLOW_JOBS=1 runs everything one after another, in one process.
 # FLOW_SHARD=K/N runs share K of N (CI splits the flow between runners, by the seconds each part says in its own file).
 FLOW_JOBS ?= 4
 FLOW_SHARD ?=
