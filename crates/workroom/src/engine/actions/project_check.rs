@@ -388,7 +388,10 @@ impl Engine {
         if !self.waits_for_check(task_id) {
             return Ok(false);
         }
-        let _claim = self.flow_claim(task_id)?;
+        // While the check is being started the item is held, and the page offers Stop already.
+        let Some(_claim) = self.flow_claim_within(task_id, PRESS_WAIT) else {
+            return Err(no(409, self.busy_words(task_id)));
+        };
         if !self.waits_for_check(task_id) {
             return Ok(false);
         }
@@ -840,6 +843,36 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wait_is_stopped_also_while_its_check_is_being_started() {
+        let dir = testdir::TestDir::new("wr", "check-wait-stopped");
+        let e = crate::engine::tests::engine_in(&dir, "");
+        let flow = json!({"running": {"action": "run_check", "step": "check"}});
+        let task = e
+            .db(|c| {
+                let project = project_folder::for_a_test(c, "p", "/tmp/no-such-project")?;
+                db::insert(
+                    c,
+                    "INSERT INTO tasks (project_id, title, prompt, state, created_ts, workflow, workflow_sha, step, step_ts, flow) \
+                     VALUES (?1, 't', 'p', 'idle', 1, 'w', 'w1', 'check', 1, ?2)",
+                    params![project, flow.to_string()],
+                )
+            })
+            .unwrap();
+        // As a look holds the item while it starts the check.
+        let held = e.flow_claim(task).ok().unwrap();
+        let start = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+        assert!(e.stop_check_wait(task).ok().unwrap());
+        start.join().unwrap();
+        let flow = e.waited(task);
+        assert!(flow.is_null(), "{flow}");
+        // Nothing waits any more: there is nothing to stop.
+        assert!(!e.stop_check_wait(task).ok().unwrap());
+    }
 
     #[test]
     fn an_agent_is_told_what_failed_and_that_a_check_that_could_not_run_says_nothing() {
