@@ -1,7 +1,7 @@
 """Which unit tests of the crate `workroom` the quick check runs (scripts/quick_check.py), when all of them take minutes.
 
-Most of them take next to nothing, and all of those run every time. The rest stand in the few modules of SECONDS, where
-each test sets up a Workroom of its own. Of these it takes the ones nearest to the change, until their time is used up:
+Nine in ten take next to nothing, and all of those run every time: a change can break a test of a file it is far from. The
+rest are those of SECONDS, most of them of how work is finished. Of these it takes the ones nearest to the change, until their time is used up:
 those that failed last time, those the change writes or edits, those of the changed files, and then those of the files
 that use what a changed file defines, the ones that use most of it first.
 
@@ -11,36 +11,37 @@ import collections, functools, re
 
 SRC = "crates/workroom/src/"
 # How long one test takes, in seconds, by the beginning of its name; the longest that fits counts, and QUICK where none
-# does. Measured with 12 tests at a time beside other tasks' work, which is how a quick check runs. A wrong number only
-# makes the picking uneven: what is left out is always named.
-QUICK = 0.1
+# does. Measured with 12 tests at a time and their files in memory (in_memory.py), which is how a quick check runs them. A
+# module stands here when its tests take over a second and a half in the middle of them; a new one need not. A wrong number
+# only makes the picking uneven: what is left out is always named.
+QUICK = 0.3
 SECONDS = {
-    "api::tests::": 2, "db::folders::": 4, "db::tests::": 10, "db::tries::": 7, "database::tests::": 14, "database::said_index_tests::": 13,
-    "engine::tests::": 3, "engine::account_users::": 6, "engine::acting::": 9, "engine::actions::between::": 4,
-    "engine::actions::command_wait::": 6, "engine::aside_tests::": 5, "engine::chats::": 8, "engine::composer::tests::": 3,
-    "engine::composer::queue::": 5, "engine::disk_room::": 6, "engine::find_said::": 7, "engine::finish_combine::": 14,
-    "engine::finish_command::": 11, "engine::finish_line::tests::": 15, "engine::memory_watch::": 2, "engine::model_server::tests::": 1,
-    "engine::parts::tests::": 5, "engine::reach::": 9, "engine::ready::tests::": 2, "engine::ready::cargo_tests::": 5, "engine::said_upkeep::": 12,
-    "engine::saved::": 10, "engine::services::table::": 3, "engine::space::": 2, "engine::standing::": 5,
-    "engine::starts_after::": 1, "engine::stopping::": 5, "engine::together::": 8, "engine::tries::": 8, "engine::turn::tests::": 3,
-    "engine::turn_line::": 5, "engine::waits::": 10, "engine::who_runs::": 5, "engine::whose_move::": 9, "page_reads::": 3,
-    "project_folder::": 2, "recorder::": 2, "rows::": 3, "said_index::tests::": 6, "task_cli::client::": 3, "track::tests::": 5, "uid::": 4,
-    "web::page::": 1,
+    "engine::finish_combine::": 2, "engine::finish_command::": 2, "engine::finish_line::tests::": 3, "engine::finish_pull::": 4,
+    "engine::publish::sent::": 6, "engine::pull_failed::": 4, "engine::pull_key::": 2, "engine::pull_rules::": 5, "engine::pull_text::": 2,
+    "engine::ready::cargo_tests::": 5, "task_cli::client::": 2,
     # The few that take longest.
-    "database::said_index_tests::a_database_put_aside_with_broken_pages_of_the_index_goes_back": 180,
-    "engine::said_upkeep::tests::the_same_places_are_found_with_the_index_and_without_it": 145,
-    "engine::finish_line::tests::a_stop_at_any_point_of_going_in_puts_the_work_in_once_and_runs_what_follows_once": 81,
-    "engine::finish_line::tests::faults::a_half_done_change_stays_known_and_can_be_taken_back_whatever_became_of_its_task": 80,
-    "engine::finish_line::tests::a_stop_with_the_projects_folder_away_at_the_next_start_leaves_out_nothing_that_follows": 73,
-    "said_index::tests::whatever_is_damaged_events_are_written_and_it_is_built_again": 64,
-    "engine::finish_line::tests::faults::work_that_is_in_is_never_said_not_to_be_when_the_write_after_it_fails": 57,
-    "engine::finish_line::tests::faults::a_finish_brought_to_its_end_again_while_its_entry_waits_has_one_entry": 57,
-    "said_index::tests::the_parts_that_writes_add_are_merged_by_the_upkeep": 56,
+    "engine::finish_line::tests::a_stop_at_any_point_of_going_in_puts_the_work_in_once_and_runs_what_follows_once": 25,
+    "engine::finish_line::tests::faults::a_half_done_change_stays_known_and_can_be_taken_back_whatever_became_of_its_task": 23,
+    "engine::said_upkeep::tests::the_same_places_are_found_with_the_index_and_without_it": 21,
+    "engine::finish_line::tests::a_stop_with_the_projects_folder_away_at_the_next_start_leaves_out_nothing_that_follows": 21,
+    "engine::finish_line::tests::faults::work_that_is_in_is_never_said_not_to_be_when_the_write_after_it_fails": 20,
+    "engine::finish_pull::tests::a_stop_at_any_step_opens_no_second_pull_request_and_finishes_once": 19,
+    "engine::parts::tests::many_shells_share_what_is_followed": 17,
+    "engine::parts::tests::a_pipe_past_what_is_followed_is_judged_by_its_programs": 16,
+    "api::tests::what_comes_after_a_refusal_is_dropped_and_not_waited_for_long": 15,
+    "api::tests::a_request_that_never_comes_is_late_not_broken": 13,
+    "engine::parts::tests::a_loop_over_many_rows_is_judged_and_ends_in_good_time": 13,
+    "api::tests::a_request_that_comes_too_slowly_is_let_go": 12,
+    "api::tests::a_body_too_large_for_a_hook_that_comes_slowly_is_let_go": 11,
+    "engine::memory_watch::tests::real_programs_are_paused_and_go_on_and_none_is_left_paused": 10,
 }
 # All that are picked take this long together at most, one after another: divided by the tests that run at a time, their
 # time by the clock. And none that takes longer than ONE is picked, but for those the change edits and those that failed
 # last time.
-WHOLE, ONE = 240, 40
+WHOLE, ONE = 650, 18
+# Those nearest to the change run before all the others, as many as take this long: on a computer with few processors the
+# time is over before all have ended. More would leave processors with nothing to do while the last of them end.
+FIRST = 200
 
 
 def seconds(test):
@@ -100,19 +101,37 @@ def users_of(changed, root):
     return sorted((f for f, n in count.items() if n), key=lambda f: (-count[f], f))
 
 
-def pick(tests, changed, edited, failed, root, whole=WHOLE, one=ONE):
-    """Of `tests`, all there are: those to run, and those left out. `edited`: the names, without their module, of the
-    tests the change writes or edits, by file. `failed`: those that failed last time."""
+def nearest(tests, changed, edited, failed, root):
+    """Of `tests`, those that failed last time and those the change edits; and all that stand in a changed file or in one
+    that uses what a changed one defines, the nearest first."""
     files = modules(root)
     # Looked up once: for each file that uses what changed, it took 25 of the 70 seconds the tests have.
     stand = {t: file_of(t, files) for t in tests}
     mine = [t for t, file in stand.items() if t.rsplit("::", 1)[-1] in edited.get(file, ())]
-    first = dict.fromkeys([*(t for t in failed if t in set(tests)), *mine])
+    first = dict.fromkeys([*(t for t in failed if t in stand), *mine])
     near = [tests_of(path, stand, files) for path in changed]
     near += [tests_of(path, stand, files) for path in users_of(changed, root)]
+    return first, dict.fromkeys(t for some in near for t in sorted(some, key=seconds))
+
+
+def in_two(run, changed, edited, failed, root, whole=FIRST):
+    """The tests of `run` to begin with, and the others."""
+    first, near = nearest(run, changed, edited, failed, root)
+    begin, total = dict.fromkeys(first), sum(map(seconds, first))
+    for test in near:
+        if test not in begin and total + seconds(test) <= whole:
+            begin[test] = None
+            total += seconds(test)
+    return list(begin), [t for t in run if t not in begin]
+
+
+def pick(tests, changed, edited, failed, root, whole=WHOLE, one=ONE):
+    """Of `tests`, all there are: those to run, and those left out. `edited`: the names, without their module, of the
+    tests the change writes or edits, by file. `failed`: those that failed last time."""
+    first, near = nearest(tests, changed, edited, failed, root)
     run = [*first, *(t for t in tests if seconds(t) == QUICK and t not in first)]
     taken, total = set(run), sum(map(seconds, run))
-    for test in dict.fromkeys(t for some in near for t in sorted(some, key=seconds)):
+    for test in near:
         if test not in taken and seconds(test) <= one and total + seconds(test) <= whole:
             taken.add(test)
             total += seconds(test)

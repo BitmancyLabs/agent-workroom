@@ -187,6 +187,26 @@ class Picks(unittest.TestCase):
                 self.assertIn("far::tests::one", pick([units.SRC + "near.rs"], {}, ["far::tests::one", "gone::tests::x"], whole=0)[0])
                 self.assertIn("engine::tests::one", pick([units.SRC + "engine/near_tests.rs"], {}, [])[0])
 
+    def test_the_unit_tests_nearest_to_the_change_begin_and_each_is_counted_once(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            (root / units.SRC).mkdir(parents=True)
+            for name, text in {"near.rs": "pub fn only_here() {}\n", "user.rs": "fn f() { only_here() }\n", "far.rs": "", "also.rs": ""}.items():
+                (root / units.SRC / name).write_text(text)
+            tests = [f"{m}::tests::{n}" for m in ("also", "far", "near", "user") for n in ("one", "two")]
+            begin, then = units.in_two(tests, [units.SRC + "near.rs"], {}, ["far::tests::two"], root, whole=4 * units.QUICK + 0.01)
+            self.assertEqual(begin, ["far::tests::two", "near::tests::one", "near::tests::two", "user::tests::one"])
+            self.assertEqual(then, ["also::tests::one", "also::tests::two", "far::tests::one", "user::tests::two"])
+            program = root / "workroom"
+            program.write_text(f"#!{sys.executable}\nimport sys\nif '--list' in sys.argv: print(*(f'{{t}}: test' for t in {tests}), sep='\\n')\n"
+                               "else:\n    for t in sys.argv[2:]: print('test', t, '... ok')\n    print(f'test result: ok. {len(sys.argv[2:])} passed')\n")
+            program.chmod(0o755)
+            made = [{"manifest_path": "/x/crates/workroom/Cargo.toml", "profile": {"test": True}, "target": {"name": "workroom"}, "executable": str(program)}]
+            commands = qc.commands_of("unit:workroom", "", made, qc.Kept(d), lambda names: (begin, then) if names == tests else None)
+            self.assertEqual([c[2:] for c, _ in commands], [begin, then])
+            run = qc.Run("unit:workroom", commands, dict(os.environ), root / "said")
+            self.assertEqual((run.go(lambda *_: None), run.passed, run.fine), ("ok", 8, set(tests)))
+
     def test_each_slow_module_and_test_that_is_named_is_there(self):
         files = units.modules(ROOT)
         for begin in units.SECONDS:
@@ -410,6 +430,14 @@ class Runs(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("left for the full check, as the time was used up: flow: c, d; unit: b", end)
         self.assertIn("the 3 tests I ran (1 unit tests, 2 other", end, "the unit tests that had ended count")
+
+    def test_only_the_unit_tests_of_the_large_crate_have_their_files_in_memory_the_second_time_too(self):
+        where = "import os; print('FAILED in', os.environ.get('TMPDIR')); raise SystemExit(1)"
+        was = os.environ.get("TMPDIR")
+        _, ends, runs, _ = self.run_all({"unit:workroom": where, "unit:fence": where, "flow:a": where}, memory="/in-memory")
+        self.assertEqual({t: r.failed[0].split()[-1] for t, r in runs.items()}, {"unit:workroom": "/in-memory", "unit:fence": str(was), "flow:a": str(was)})
+        self.again(ends, runs, memory="/in-memory")
+        self.assertIn("/in-memory", runs["unit:workroom"].failed[0])
 
     def test_a_program_a_test_leaves_behind_does_not_hold_its_end(self):
         _, ends, _, took = self.run_all({"a": "import subprocess; subprocess.Popen(['sleep', '8']); print('done')"})

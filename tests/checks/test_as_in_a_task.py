@@ -16,6 +16,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import as_in_a_task
+import in_memory
 import quick_check
 import quick_check_rules
 
@@ -170,6 +171,12 @@ class AsInATask(unittest.TestCase):
         self.assertEqual(run("proxy", "proxy-0123456789abcdef"), [so, "asked for: "] + [here, "asked for: "] * both)
         self.assertEqual(run("workroom", "workroom-0123456789abcdef"), [so, "asked for: "] + [here, f"asked for: {names}"] * both)
         self.assertEqual(run("workroom", "wall-0123456789abcdef"), [so, "asked for: "])
+        # The files of the many tests of `workroom` are in memory, where there is some, and gone afterwards.
+        (at := self.top / "workroom-0123456789abcdef").write_text('#!/bin/sh\necho "files: $TMPDIR"; : > "$TMPDIR/left"\n')
+        r = subprocess.run([sys.executable, SCRIPT, "--crate", str(at)], capture_output=True, text=True, env=os.environ | {"CARGO_PKG_NAME": "workroom", "TMPDIR": str(self.top)})
+        files = pathlib.Path(r.stdout.split("files: ")[1].splitlines()[0])
+        with in_memory.folder() as memory:
+            self.assertEqual((files.parent, files.exists()) if memory else files, (pathlib.Path(in_memory.MEMORY), False) if memory else self.top)
         # One that failed is not hidden by a second run that holds.
         self.assertEqual(run("proxy", "proxy-0123456789abcdef", code=101), [so, "asked for: "])
         run("proxy", "proxy-0123456789abcdef")

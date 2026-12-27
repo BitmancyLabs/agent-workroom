@@ -17,7 +17,9 @@ the person's git signs each commit, it does not for the tests: what signs may be
 usage: as_in_a_task.py COMMAND...     such as: as_in_a_task.py node crates/workroom/tests/pages-goals.mjs target/debug/workroom
        as_in_a_task.py --crate PROGRAM...    what `make rust` has cargo run each program of unit tests by
 """
-import functools, os, re, shutil, socket, subprocess, sys
+import contextlib, functools, os, re, shutil, socket, subprocess, sys
+
+import in_memory
 
 NEEDS = re.compile(r"^(?:#|//) needs the network: \S.*$", re.M)
 TOO = re.compile(r"^# with a network too: \S.*$", re.M)
@@ -116,8 +118,9 @@ BOTH_WAYS = {"proxy": [], "workroom": ["on_this_machines_network_address"]}
 def unit_tests(command, crate):
     """Run one program of a crate's unit tests. Returns its exit code."""
     words = [] if crate == AS_THEY_ARE else before()
-    code = subprocess.run([*words, *command]).returncode
     program = re.sub(r"-[0-9a-f]{16}$", "", os.path.basename(command[0]))
+    with in_memory.folder() if program == in_memory.CRATE else contextlib.nullcontext() as memory:
+        code = subprocess.run([*words, *command], env=in_memory.env(os.environ, memory)).returncode
     if code or not words or program not in BOTH_WAYS:
         return code
     if not has_a_network():

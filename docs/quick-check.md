@@ -251,15 +251,16 @@ again stays one, and says so. A test that needs what its sandbox has not (certif
 person's, a browser) is named as not run, with why, and is no failure either.
 
 **It is made to end in 90 seconds.** It takes the tests nearest to the change first (what the change itself writes, then
-tests of the same name or with a line for that very file, then those for its folder) and stops picking when their time is
-used up, by the `# seconds:` in their files. Of the unit tests of `workroom` all the quick ones run, well over half,
-and of the slow ones those the change writes, those of the changed files and those of the files that use them
-(`scripts/quick_check_units.py`). 70 seconds after the programs are built (for the unit tests: after their own build,
-which ends later) it stops what still runs, but for the test files the change itself writes and those that failed last
-time. The unit tests of a package stop then whoever wrote them, unless some of that package failed last time. All that
-was left out is named, of unit tests cut that way their package, and for `workroom` how many of each module: the full
-check runs them. A change that writes long tests, a first build, and the second runs (45 seconds at most) can take it
-past the 90.
+tests of the same name or with a line for that very file, then those for its folder) and stops picking when their time
+is used up, by the `# seconds:` in their files. Of the unit tests of `workroom` all the quick ones run, nine in ten, and
+of the slow ones those the change writes, those of the changed files and those of the files that use them
+(`scripts/quick_check_units.py`), those nearest to the change before the others. Their files are in memory, where there
+is a gigabyte free in `/dev/shm` (`scripts/in_memory.py`): on a disk they take two and a half times as long. 70 seconds
+after the programs are built (for the unit tests: after their own build, which ends later) it stops what still runs, but
+for the test files the change itself writes and those that failed last time. The unit tests of a package stop then
+whoever wrote them, unless some of that package failed last time. All that was left out is named, of unit tests cut that
+way their package, and for `workroom` how many of each module: the full check runs them. A change that writes long
+tests, a first build, and the second runs (45 seconds at most) can take it past the 90.
 
 It ends with 0 when nothing failed twice, with 1 when something did or does not build, and with 2 when nothing ran or
 something it picked broke off (a program that could not be started, or that the system ended). When nothing ran only
