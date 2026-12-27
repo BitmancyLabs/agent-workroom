@@ -32,10 +32,15 @@ const WAKE: &str = "a message of another agent";
 pub(super) struct Kept {
     task_id: i64,
     turn: Value,
+    /// Its agent had not begun.
+    whole: Option<cut_before::Whole>,
 }
 
 /// Keep it in the line, before everything else that waits there. A turn of the task that waits already comes after it.
 pub(super) fn keep_in(c: &Connection, kept: &Kept) -> Result<(), String> {
+    if let Some(whole) = &kept.whole {
+        whole.messages_wait_in(c)?;
+    }
     turn_behind::move_behind_in(c, kept.task_id)?;
     turn_behind::put_in_line(c, kept.task_id, &kept.turn.to_string())?;
     turn_behind::to_the_front_in(c, kept.task_id)
@@ -104,14 +109,16 @@ struct Runs {
 impl Engine {
     // ------------------------------------------------------------------ the turn that is stopped
 
-    /// The turn `turn_id`, which the pause of its agent ended, as it is kept. `whole`: what it was started with, where its
-    /// agent was never given it. Else it goes on in its conversation, and is told what became of the turn.
+    /// The turn `turn_id`, which the pause of its agent ended, as it is kept: whole where its agent had not begun
+    /// (`cut_before.rs`). `given`: what it was started with, where its agent was not given it in the conversation it was to go
+    /// on in. Else it goes on in its conversation, and is told what became of the turn.
     pub(super) fn kept_turn(
         &self,
         task_id: i64,
         turn_id: i64,
-        whole: Option<(&str, &composer::Extra)>,
+        given: Option<(&str, &composer::Extra)>,
     ) -> R<Kept> {
+        let whole = self.whole_of(task_id, turn_id);
         let turn = self.row("turns", turn_id)?;
         let task = self.row("tasks", task_id)?;
         let text = |k: &str| turn[k].as_str().unwrap_or("");
@@ -120,8 +127,13 @@ impl Engine {
             .unwrap_or(text("prompt"));
         let access = Access::of_row(&turn);
         let (chain, hop) = self.chain_of(turn_id);
-        let (prompt, preface, extra) = match whole {
-            Some((prompt, extra)) => {
+        let (prompt, preface, extra) = match (&whole, given) {
+            (Some(whole), _) => (
+                text("prompt").to_string(),
+                whole.extra["preface"].as_str().unwrap_or("").to_string(),
+                whole.extra.to_string(),
+            ),
+            (None, Some((prompt, extra))) => {
                 let preface = [extra.messages.as_str(), extra.preface.as_str()]
                     .into_iter()
                     .filter(|p| !p.is_empty())
@@ -135,7 +147,7 @@ impl Engine {
                         .to_string(),
                 )
             }
-            None => {
+            (None, None) => {
                 let ask = self.ask_of(task_id, turn_id).stored_ask();
                 (
                     told_again(request, access, &self.questions_left(turn_id)),
@@ -150,7 +162,11 @@ impl Engine {
             "by": if text("by").is_empty() { "workroom" } else { text("by") }, "principal": text("principal"),
             "extra": extra, "again": agent_pause::PAUSE, "chain": chain, "hop": hop, people::FIELD: people::of(&turn),
             "stopped": turn_id, "step": Self::step_of_turn(&task), "anew": 0});
-        Ok(Kept { task_id, turn })
+        Ok(Kept {
+            task_id,
+            turn,
+            whole,
+        })
     }
 
     /// The questions of a turn that has ended which nobody answered.

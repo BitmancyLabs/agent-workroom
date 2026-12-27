@@ -27,10 +27,17 @@ impl Engine {
         }
         if let Some(s) = self.running_session(task_id)? {
             // Claude Code takes it into the running turn without stopping it; any other agent is stopped first.
-            let live = lock(&self.live)
-                .get(&s["id"].as_i64().unwrap_or(0))
-                .cloned();
-            if live.is_none_or(|live| live.went_in(self.steer(&live, Some(id))) == 0) {
+            let sid = s["id"].as_i64().unwrap_or(0);
+            let live = lock(&self.live).get(&sid).cloned();
+            // Not before the turn's conversation has a name: it goes in then (`turn/stream.rs`), or after the turn.
+            let goes_in_later = self.is_unnamed(sid)
+                && self
+                    .agent_of_task(task_id)
+                    .is_ok_and(|a| a.kind == AgentKind::Claude)
+                && !Extra::stored_in(&self.row("queued", id)?).after_turn;
+            if !goes_in_later
+                && live.is_none_or(|live| live.went_in(self.steer(&live, Some(id))) == 0)
+            {
                 self.stop(task_id)?;
             }
         } else if self.in_line(task_id) {

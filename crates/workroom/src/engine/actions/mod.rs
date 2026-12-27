@@ -536,7 +536,12 @@ fn flow_put_in(
 }
 
 /// Keep something with a task ([`Engine::flow_keep`]), with whatever else `c` writes.
-fn flow_keep_in(c: &Connection, task_id: i64, kind: &str, data: &Value) -> Result<(), String> {
+pub(super) fn flow_keep_in(
+    c: &Connection,
+    task_id: i64,
+    kind: &str,
+    data: &Value,
+) -> Result<(), String> {
     db::exec(
         c,
         "INSERT INTO workflow_kept (task_id, kind, data, ts) VALUES (?1, ?2, ?3, ?4) \

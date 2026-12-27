@@ -959,7 +959,8 @@ impl Engine {
         let prompt = |row: &Value| {
             let text = |k: &str| row[k].as_str().unwrap_or("");
             let prompt = text("prompt").to_string();
-            if text("why") == "restart" && row["held"] != json!(1) {
+            let whole = composer::Extra::stored_in(row).whole;
+            if text("why") == "restart" && row["held"] != json!(1) && !whole {
                 let why = why["cut_why"].as_str().unwrap_or("");
                 restart::told_cut_on_purpose(why, text("request"), prompt)
             } else {

@@ -304,7 +304,12 @@ def workflow_actions(base, others):
         h.wait(sl, running)
         mid = new("Mid turn", "loop", "sleep 40")
         move(mid, "build")
-        h.wait(mid, lambda v: v["task"]["state"] == "working" and (v["workflow"]["running"] or {}).get("action") == "start_agent")
+        # One is cut once its agent has named its conversation, and one before that.
+        h.wait(mid, lambda v: v["task"]["state"] == "working" and (v["workflow"]["running"] or {}).get("action") == "start_agent" and v["sessions"][0]["agent_session"])
+        early = new("Before it began", "loop", "unnamed go\nsleep 40")
+        move(early, "build")
+        sid = h.wait(early, lambda v: v["sessions"] and v["turns"])["sessions"][0]["id"]
+        until(lambda: list(h.home.glob(f"login/s{sid}/**/unnamed-go")), "the agent to have its prompt and no conversation yet")
         h.kill()
         for pid, _ in processes_of(h.home):
             try: os.kill(pid, signal.SIGKILL)
@@ -325,8 +330,17 @@ def workflow_actions(base, others):
               and not h.entries("workflow.interrupted", task=mid) and h.entries("task.move", task=mid)[-1]["actor"] == "person",
               "a turn the workflow had started goes on by itself as the workflow's, and no outcome is made up for it",
               json.dumps([vm["workflow"], [(t["state"], t["by"]) for t in vm["turns"]]])[:500])
-        h.ok("POST", f"/api/tasks/{mid}/stop")
-        h.wait(mid, lambda v: rested(v))
+        # The one whose agent had not begun is the workflow's too, and is asked the same as at first.
+        ve = h.wait(early, lambda v: len(v["turns"]) == 2 and v["turns"][1]["state"] == "running", secs=30)
+        first, again = ve["turns"]
+        check(ve["task"]["step"] == "build" and not ve["workflow"]["needs_person"] and (ve["workflow"]["running"] or {}).get("action") == "start_agent"
+              and first["state"] == "interrupted" and again["by"] == first["by"] and again["by"].startswith("workflow:") and again["prompt"] == first["prompt"]
+              and not h.entries("workflow.interrupted", task=early) and h.entries("task.move", task=early)[-1]["actor"] == "person",
+              "one cut before its agent began starts again whole, as the workflow's too, and no outcome is made up for it",
+              json.dumps([[(t["state"], t["by"], t["prompt"][:200]) for t in ve["turns"]], ve["workflow"]])[:900])
+        for t in (mid, early):
+            h.ok("POST", f"/api/tasks/{t}/stop")
+            h.wait(t, lambda v: rested(v))
         s, _ = pick(sl, "ok")
         check(s == 200 and row(sl)["step"] == "end", "the person goes on from there by hand")
 

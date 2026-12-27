@@ -374,6 +374,7 @@ impl Engine {
         self.flow_recover(Some(task_id));
         for t in &job.turns {
             let _ = self.db(|c| {
+                cut_before::drop_in(c, task_id)?;
                 db::exec(
                     c,
                     "UPDATE sessions SET state = ?1 WHERE id = ?2",
@@ -485,11 +486,12 @@ impl Engine {
         // A side question is never asked again by itself: the page says that it was cut, and offers it.
         let side = self.is_side(task_id);
         let given_up = !side && !on_purpose && cuts.unasked >= MOST_CUTS_IN_A_ROW;
+        let whole = self.whole_of(task_id, turn);
         let again = author
             && !side
             && !stopped
             && !given_up
-            && self.again_after_restart(cut, task_id, on_purpose, !commit.is_empty());
+            && self.again_after_restart(cut, task_id, on_purpose, !commit.is_empty(), &whole);
         let asks_again = author && !stopped && !again && on_purpose && self.room_waits_for(turn);
         // How the turn ended, as the page and `workroom task show` say it: how often it was cut, and what follows.
         let outcome = if stopped {
@@ -524,6 +526,8 @@ impl Engine {
             "Workroom was restarted before this was answered. Nothing goes on by itself: ask again if you still want to know."
         } else if asks_again {
             "Workroom was restarted while this turn ran. Its team chat asks the agent again by itself."
+        } else if again && whole.is_some() {
+            "Workroom was restarted as this turn started, and its agent had not begun. The turn starts again by itself, with everything it was asked."
         } else if author && access.tries() {
             said_of_tried(again, !asked.is_empty(), stopped, given_up)
         } else if author && again && !asked.is_empty() {
@@ -661,13 +665,15 @@ impl Engine {
 
     /// Write the start again of a turn a restart cut, at once, with what it asked first, for whoever started it and
     /// along its chain of messages. Not for a team chat's agent (its room decides who speaks), unless it was cut on
-    /// purpose in a turn of its own chat, which no room asks again. Says whether it was written.
+    /// purpose in a turn of its own chat, which no room asks again. `whole`: it starts as it did, since its agent had not
+    /// begun. Says whether it was written.
     fn again_after_restart(
         &self,
         cut: &CutTurn,
         task_id: i64,
         on_purpose: bool,
         committed: bool,
+        whole: &Option<cut_before::Whole>,
     ) -> bool {
         let (turn_id, sid) = (cut.turn, cut.sid);
         let in_room = self.task(task_id).map_or(true, |t| !t.room.is_empty());
@@ -692,24 +698,35 @@ impl Engine {
             .filter(|b| !b.is_empty())
             .unwrap_or_else(|| "workroom".to_string());
         let (chain, hop) = self.chain_of(turn_id);
-        let ask = self.with_the_steps_behind(task_id, self.ask_of(task_id, turn_id).stored_ask());
         let at = now();
-        // Read before the database is taken for the row: the checks of the agent's that ended with the stop.
-        let prompt = prompt_again(
-            &request,
-            cut.access,
-            committed,
-            &cut.asked,
-            &self.runs_cut(task_id),
-        );
+        let (prompt, extra) = match whole {
+            Some(whole) => (text("prompt"), whole.extra.to_string()),
+            // Read before the database is taken for the row: the checks of the agent's that ended with the stop.
+            None => (
+                prompt_again(
+                    &request,
+                    cut.access,
+                    committed,
+                    &cut.asked,
+                    &self.runs_cut(task_id),
+                ),
+                self.ask_of(task_id, turn_id).stored_ask(),
+            ),
+        };
+        let extra = self.with_the_steps_behind(task_id, extra);
         self.db(|c| {
+            let tx = db::write_tx(c)?;
+            if let Some(whole) = whole {
+                whole.messages_wait_in(&tx)?;
+            }
             db::exec(
-                c,
+                &tx,
                 "INSERT OR REPLACE INTO resume_after_limit (session_id, task_id, at, since, prompt, request, by, principal, chain, hop, tries, cut_turn, why, extra, person_id) \
                  VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, ?10, 'restart', ?11, ?12)",
                 params![sid, task_id, at, prompt, request, by, text("principal"),
-                    chain, hop, turn_id, ask, people::of(&t)],
-            )
+                    chain, hop, turn_id, extra, people::of(&t)],
+            )?;
+            tx.commit().map_err(|e| format!("database: {e}"))
         })
         .is_ok()
     }

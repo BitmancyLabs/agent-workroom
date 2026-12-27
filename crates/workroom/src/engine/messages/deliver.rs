@@ -103,6 +103,10 @@ impl Engine {
         if self.ended(&task) {
             return Err(format!("item {task_id} has ended"));
         }
+        // That turn is given them: another one now would take its place, and what it was asked would be lost.
+        if self.whole_waits(task_id) {
+            return Err(format!("item {task_id}'s last turn was cut before its agent had begun, and starts by itself"));
+        }
         // The next start wakes it (`flow_recover_waiting`).
         if self.starts_no_turns() {
             // Its place in line is kept.
@@ -358,35 +362,25 @@ impl Engine {
 
     /// The turn [`Engine::messages_for_turn`] gave messages to did not start: they wait again, for the next turn,
     /// and the turn's chain is gone with it. Nothing was said of them.
-    pub(in crate::engine) fn messages_back(&self, turn_id: i64, handed: &[(Value, &'static str)]) {
-        self.not_allowed_back(turn_id);
-        for (m, _) in handed {
-            let _ = self.db(|c| {
-                db::exec(
-                    c,
-                    "UPDATE messages SET state = 'waiting', delivered_turn = 0, delivered_ts = 0 \
-                     WHERE id = ?1 AND state = 'delivered' AND delivered_turn = ?2",
-                    params![m["id"].as_i64().unwrap_or(0), turn_id],
-                )
-            });
-        }
-        if !handed.is_empty() {
-            let _ = self.db(|c| {
-                db::exec(
-                    c,
-                    "DELETE FROM message_turns WHERE turn_id = ?1",
-                    params![turn_id],
-                )
-            });
-        }
+    pub(in crate::engine) fn messages_back(&self, turn_id: i64) {
+        let _ = self.db(|c| cut_before::messages_back_in(c, turn_id, &[]));
     }
 
     /// Give the messages that wait for a running Claude Code turn to it, as a person's message is given: it reads
     /// them in once its tool calls end. Returns how many went in.
     pub(in crate::engine) fn steer_messages(&self, live: &Live) -> usize {
+        self.steer_messages_until(live, None)
+    }
+
+    /// The same for those that came up to the second `until`. None goes in before the turn's conversation has a name: a turn
+    /// that is cut then starts again whole, with what it was started with (`cut_before.rs`).
+    pub(in crate::engine) fn steer_messages_until(&self, live: &Live, until: Option<i64>) -> usize {
         let Some(ctx) = lock(&live.steerable).clone() else {
             return 0;
         };
+        if ctx.resume.is_empty() && self.is_unnamed(ctx.sid) {
+            return 0;
+        }
         // A turn that is let finish while its agent is paused gets nothing new from another agent.
         if !self.receives(ctx.task_id) || self.paused_at_work(ctx.task_id).is_some() {
             return 0;
@@ -396,6 +390,7 @@ impl Engine {
             let awaiting = lock(&self.awaiting);
             self.waiting_for(ctx.task_id)
                 .into_iter()
+                .filter(|m| until.is_none_or(|ts| m["created_ts"].as_i64() <= Some(ts)))
                 .filter(|m| !awaiting.awaits(ctx.task_id, m["reply_to"].as_i64().unwrap_or(0)))
                 .collect()
         };

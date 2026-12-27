@@ -357,6 +357,7 @@ impl Engine {
                 "UPDATE permissions SET state = 'cancelled', answered_ts = ?1 WHERE turn_id = ?2 AND state = 'pending'",
                 params![now(), ctx.turn_id],
             )?;
+            cut_before::drop_in(c, ctx.task_id)?;
             // What was counted while it ran stands.
             crate::budgets::meter_cut_in(c, ctx.turn_id, "failed", now())
         };
