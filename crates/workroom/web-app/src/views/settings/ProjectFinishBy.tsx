@@ -1,10 +1,9 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "../../lib/api";
 import { goesOnline } from "../../lib/words";
-import { CardFoot, CardRow, useCardSave } from "./cards";
+import { CardFoot, CardRow, useCardSave, useField } from "./cards";
 
 /** Whether finished work can go in through a pull request, and where (`engine/finish_pull.rs`). */
 export type FinishBy = { online: boolean; rules: boolean; can: "github" | "elsewhere" | ""; repo: string; base: string };
@@ -33,9 +32,10 @@ function RulesThere({ projectId, base }: { projectId: number; base: string }) {
 type How = "" | "online" | "rules";
 export function ProjectFinishBy({ p, by }: { p: any; by: FinishBy }) {
   const saved: How = !goesOnline(p) ? "" : p.finish_merge === "rules" ? "rules" : "online";
-  const [how, setHow] = useState<How>(saved);
-  const [hold, setHold] = useState<string>(p.finish_hold ?? "");
-  const { why, edited, save } = useCardSave(`/api/projects/${p.id}/finish-by`);
+  const card = useCardSave(`/api/projects/${p.id}/finish-by`);
+  const [how, setHow] = useField<How>(card, saved);
+  const [hold, setHold] = useField<string>(card, p.finish_hold ?? "");
+  const { why, save } = card;
   const cannot = by.can !== "github" && !saved;
   return (
     <section className="settings-sec" data-section="finish-by" id="ps-by"><h3 className="text-balance">How finished work goes in</h3>
@@ -44,7 +44,7 @@ export function ProjectFinishBy({ p, by }: { p: any; by: FinishBy }) {
         : "This project has a copy online, but not on github.com. Sending finished work there as a pull request works only with GitHub so far."}</p>
       <CardRow name="finish_by" label="When you press Finish" htmlFor="ps-by-online"
         help="Into the project: the work goes into the project folder at once. Online: you see where it goes and send it as a pull request. Once it is merged there, by somebody or by GitHub itself as you choose here, it comes into the project folder and the task is finished. Workroom never merges it. A command after Finish runs once it is merged. A task that changed several projects cannot go in this way yet.">
-        <select id="ps-by-online" value={how} disabled={cannot} onChange={(e) => { setHow(e.target.value as How); edited(); }}>
+        <select id="ps-by-online" value={how} disabled={cannot} onChange={(e) => setHow(e.target.value as How)}>
           <option value="">It goes into the project</option>
           <option value="online">It goes online, and somebody merges it there</option>
           <option value="rules">It goes online, and GitHub merges it once its rules are met</option>
@@ -53,7 +53,7 @@ export function ProjectFinishBy({ p, by }: { p: any; by: FinishBy }) {
       {how === "rules" && by.can === "github" ? <RulesThere projectId={p.id} base={by.base} /> : null}
       {how === "rules" ? <CardRow name="finish_hold" label="Files a person merges" htmlFor="ps-by-hold"
         help="Work that changes one of these goes online too, but GitHub does not merge it by itself: somebody does that there. One file or folder a line, such as contracts/ or prices.csv, with * for any letters of a name. A name alone counts wherever it lies in the project.">
-        <Textarea id="ps-by-hold" className="min-h-20 w-72 max-w-full font-mono text-xs" rows={3} value={hold} spellCheck={false} placeholder={"none"} onChange={(e) => { setHold(e.target.value); edited(); }} />
+        <Textarea id="ps-by-hold" className="min-h-20 w-72 max-w-full font-mono text-xs" rows={3} value={hold} spellCheck={false} placeholder={"none"} onChange={(e) => setHold(e.target.value)} />
       </CardRow> : null}
       {/* Whose sign-in GitHub is asked with: the one of gh, or git's for this repository (`engine/pull_key.rs`). */}
       {how ? <p className="dim small" id="ps-by-key">{saved && p.finish_key === "git"

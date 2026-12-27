@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
-import { CardFoot, CardRow, CommandRow, useCardSave } from "./settings/cards";
+import { CardFoot, CardRow, CommandRow, useCardSave, useField } from "./settings/cards";
 
 // The files of a project that a command writes (a built page, a lock file), and that command: where a task and the
 // project both changed one, Workroom runs it on the two combined, and no agent is asked (`engine/made.rs`).
@@ -11,9 +11,10 @@ import { CardFoot, CardRow, CommandRow, useCardSave } from "./settings/cards";
 export function ProjectMadeFiles({ p, found }: { p: any; found: boolean }) {
   const saved = { files: p.made_files ?? "", command: p.made_command ?? "" };
   const [open, setOpen] = useState(!!(saved.files || saved.command));
-  const [files, setFiles] = useState<string>(saved.files);
-  const [command, setCommand] = useState<string>(saved.command);
-  const { why, edited, save } = useCardSave(`/api/projects/${p.id}/made-files`);
+  const card = useCardSave(`/api/projects/${p.id}/made-files`);
+  const [files, setFiles] = useField<string>(card, saved.files);
+  const [command, setCommand] = useField<string>(card, saved.command);
+  const { why, save } = card;
   const tidy = (t: string) => t.split("\n").map((l) => l.trim()).filter(Boolean).join("\n");
   const same = tidy(files) === saved.files && command.trim() === saved.command;
   // The answer names the files that are not there, which may be a slip: a warning, though it is saved.
@@ -37,10 +38,10 @@ export function ProjectMadeFiles({ p, found }: { p: any; found: boolean }) {
       </details>
       <CardRow name="made_files" label="Files" htmlFor="ps-made-files" help="One on each line, from the project's top folder. A folder means every file in it.">
         <Textarea id="ps-made-files" className="mono w-80 max-w-full" rows={3} value={files} placeholder={"e.g. package-lock.json\nweb/built"} autoComplete="off" spellCheck={false}
-          onChange={(e) => { setFiles(e.target.value); edited(); setOpen(true); }} />
+          onChange={(e) => { setFiles(e.target.value); setOpen(true); }} />
       </CardRow>
       <CommandRow name="made_command" id="ps-made-command" label="Command that writes them" help="What you would type in a terminal in the project's folder. Only you can set it, never an agent. Leave both empty for none."
-        value={command} placeholder="e.g. npm run build (none)" same={same} onChange={(v) => { setCommand(v); edited(); setOpen(true); }} onSave={onSave} />
+        value={command} placeholder="e.g. npm run build (none)" same={same} onChange={(v) => { setCommand(v); setOpen(true); }} onSave={onSave} />
       <CardFoot id="ps-made-save" words="Save these files" same={same} why={why} onSave={onSave} />
     </details></section>
   );
