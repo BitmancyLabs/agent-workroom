@@ -70,13 +70,17 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
   Where its check had not passed on what went in, the answer says so, and so do the task's conversation and the record.
   A check that fails while the task stands in line is not looked past, by a second `finish` or by `--anyway`: the task
   leaves the line first, with the reason. `finish` ends with 1 where the check it needs could not be started.
-  `--head COMMIT` finishes it only if its branch is still at the commit you looked at.
+  `--head COMMIT` finishes it only if its branch is still at the commit you looked at. `show` prints it so, on its line
+  `Commit:`, where the task has work of its own.
 - **`finish` in a project whose finished work goes online** (its setting *How finished work goes in*) sends nothing at
   first: it says which pull request it would open, where and with what title and text, and ends with 3. The command it
   prints, with `--head COMMIT`, `--online REPOSITORY` and `--draft NAME`, sends it with those words, and is refused once
   they have changed. Words of your own go in with `--title T --text-file F` in place of `--draft`; with neither, the pull
   request gets the task's title and one fixed sentence. The task is finished once somebody has merged it there: `wait` ends with 0 then,
   and with 3 when it does not go on without you, such as after a check failed there.
+- **To edit the drafted words**, `finish TASK --head COMMIT --save-draft FILE` writes the text to a new file, sends
+  nothing and ends with 3. Change the file, and run the command it prints: that has the title, to change there, and the
+  file. A file that is there already is left as it is, and it ends with 1; so it does where no pull request would be opened.
 - **`finish` and `update` may wait** until the machine has room to run the project's command that writes files again
   ([agents.md](agents.md#heavy-commands-wait-for-each-other)). They say so on standard error, and go on by themselves.
   With `--json` they say nothing meanwhile; `command_waits` of the task's status does.

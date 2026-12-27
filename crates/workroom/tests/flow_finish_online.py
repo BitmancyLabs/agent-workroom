@@ -1,6 +1,6 @@
 """The flow check's `finish_online` part, in a Workroom of its own: `flow.py WORKROOM --only finish_online` runs it alone.
 What the parts share is in flowlib.py."""
-import json, os, pathlib, subprocess
+import json, os, pathlib, shlex, subprocess
 from flowlib import check, git, idle, new_repo, says, step_yaml, until, workflow_yaml, Workroom, WORKROOM
 
 # The stand-in for gh and GitHub that this part puts on the PATH: what it does is said at its top.
@@ -126,10 +126,18 @@ def finish_online(base, others):
     check(status == 409 and "GitHub merges once its rules are met" in said["error"], "a request that says somebody merges it is refused", str(said))
     (there / "state").write_text("BLOCKED")
     (there / "down").write_text("no route to host\tpr merge")
-    (base / "fo-words.md").write_text("Of my own\n")
-    code, said = run(*command.split()[2:], "--title", "docs: my note", "--text-file", base / "fo-words.md")
+    # The draft is saved with the command alone, one line of it changed, and given back on the commit that `show` said.
+    drafts(note, "docs: Pat's note", "## Why\nFirst line\n\nLast line")
+    sent, words = len(pulls()), base / "fo-words.md"
+    shown = run("show", note)[1].split("  Commit:  ")[1].splitlines()[0]
+    code, said = run("finish", note, *shown.split(), "--save-draft", words)
+    check(code == 3 and shown == f"--head {head}" and words.read_text() == "## Why\nFirst line\n\nLast line\n" and len(pulls()) == sent, "the draft is saved as it is on the commit `show` names, and nothing is sent", f"{shown} {code} {said}")
+    words.write_text(words.read_text().replace("First line", "Of my own"))
+    again = run("finish", note, "--save-draft", words)
+    check(again[0] == 1 and "Of my own" in words.read_text(), "a file that is there keeps its words", str(again))
+    code, said = run(*shlex.split(said.splitlines()[-1])[2:])
     until(lambda: standing(note) == "online", "the note to be online")
-    check((pulls()[-1]["title"], pulls()[-1]["body"]) == ("docs: my note", "Of my own"), "with words of the caller's own it says those", f"{code} {said}")
+    check((pulls()[-1]["title"], pulls()[-1]["body"]) == ("docs: Pat's note", "## Why\nOf my own\n\nLast line"), "given back by the command it printed, the pull request has the title and the changed text", f"{code} {said}")
     h.kill(); (there / "down").unlink(); h.start()
     until(lambda: pulls()[-1].get("auto"), "GitHub to be told after the start")
     asked = [json.loads(line) for line in (there / "log").read_text().splitlines()]

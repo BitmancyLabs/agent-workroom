@@ -5,7 +5,7 @@
 //! Words for a person by default (`said.rs`); with `--json`, one JSON value on standard output, and a refusal as
 //! `{"error": WORDS}` on standard error.
 
-use std::io::{IsTerminal, Read};
+use std::io::{IsTerminal, Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -125,8 +125,8 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "finish",
-        usage: "TASK [--head COMMIT] [--online REPOSITORY [--draft NAME | --title T --text-file F]] [--anyway]",
-        valued: &["--head", "--online", "--draft", "--title", "--text-file"],
+        usage: "TASK [--head COMMIT] [--save-draft FILE | --online REPOSITORY [--draft NAME | --title T --text-file F]] [--anyway]",
+        valued: &["--head", "--save-draft", "--online", "--draft", "--title", "--text-file"],
         switches: &["--anyway"],
         run: finish,
     },
@@ -513,7 +513,16 @@ fn show(client: &Client, given: &Given) -> Done {
         .get(&format!("/api/tasks/{id}/clashes"))
         .unwrap_or_default();
     print(given, &status, || {
-        said::show(&status, text(&status, "page"))
+        // The commit that Finish compares with: the branch as it is now, also after a commit made by hand.
+        let diff = client
+            .get(&format!("/api/tasks/{id}/diff"))
+            .unwrap_or_default();
+        let has = |key: &str| diff[key].as_array().is_some_and(|all| !all.is_empty());
+        let mut shown = status.clone();
+        if has("files") || has("also") {
+            shown["commit"] = diff["head"].clone();
+        }
+        said::show(&shown, text(&status, "page"))
     });
     Ok(0)
 }
@@ -791,6 +800,12 @@ fn not_ready(id: i64, status: &Value) -> String {
 fn finish(client: &Client, given: &Given) -> Done {
     let id = only_task(given)?;
     let says = words_online(given)?;
+    let save = given.value("--save-draft");
+    if save.is_some() && given.value("--online").is_some() {
+        return Err(Fault::Wrong(
+            "--save-draft sends nothing: leave --online out".into(),
+        ));
+    }
     let now = status(client, id)?;
     // The page shows these before it asks; here nobody is asked, so they stop it unless the caller says so.
     // Work that is done and whose check still runs waits for that in the line, as on the page; so does what was sent back
@@ -810,13 +825,23 @@ fn finish(client: &Client, given: &Given) -> Done {
     let diff = client.get(&format!("/api/tasks/{id}/diff"))?;
     let head = given.value("--head").unwrap_or(text(&diff, "head"));
     let online = &diff["online"];
+    let goes_online = !text(online, "repo").is_empty();
+    if let Some(file) = save {
+        save_draft(file, &online["says"])?;
+        if !goes_online {
+            return Err(Fault::Failed(format!(
+                "the draft is saved in {file}, and nothing is sent: this Finish has no repository to send it to"
+            )));
+        }
+    }
     // Nothing goes online before the caller was told what goes, and where: the command that sends it names both.
+    // One that saves the draft always ends here.
     let named = given.value("--head").is_some() && given.value("--online").is_some();
-    if !text(online, "repo").is_empty() && !named {
+    if save.is_some() || (goes_online && !named) {
         print(
             given,
             &json!({"sent": false, "head": head, "online": online, "files": diff["files"]}),
-            || said::asks_to_send(id, head, online, &diff),
+            || said::asks_to_send(id, head, online, &diff, save, given.on("--anyway")),
         );
         return Ok(said::NEEDS_AN_ANSWER);
     }
@@ -852,6 +877,18 @@ fn finish(client: &Client, given: &Given) -> Done {
         out
     });
     Ok(0)
+}
+
+/// Write the drafted text to `file`, a new one: one that is there may hold the words somebody changed already.
+fn save_draft(file: &str, says: &Value) -> Result<(), Fault> {
+    let Some(text) = says["text"].as_str() else {
+        return Err(Fault::Failed(
+            "nothing is saved and nothing is sent: this Finish opens no pull request, so there is no draft".into(),
+        ));
+    };
+    std::fs::File::create_new(file)
+        .and_then(|mut f| f.write_all(format!("{text}\n").as_bytes()))
+        .map_err(|e| Fault::Failed(format!("the draft could not be saved in {file}: {e}")))
 }
 
 /// What the pull request is to say, from the command: the draft it was shown, a title and a text of its own, or nothing.
