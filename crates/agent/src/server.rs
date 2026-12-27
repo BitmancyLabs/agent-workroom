@@ -269,6 +269,8 @@ impl Scheme {
 pub struct PasswordAt {
     pub data: PathBuf,
     pub account: String,
+    /// The person's own yes to send it unencrypted to a server on a private network ([`password_may_go`]).
+    pub unencrypted: bool,
 }
 
 /// The header a password goes in, as `Bearer PASSWORD`: what vLLM's and llama.cpp's `--api-key` and LM Studio's tokens
@@ -282,14 +284,32 @@ pub fn this_computer(host: &str) -> bool {
     host == "localhost" || host.parse::<Ipv4Addr>().is_ok_and(|a| a.is_loopback())
 }
 
-/// May a password be sent to this address? Over HTTPS, or to this computer itself; else why not, and what to do.
-pub fn password_may_go(scheme: Scheme, host: &str) -> Result<(), String> {
+/// May a password be sent to this address? Over HTTPS, or to this computer itself; with the person's yes (`unencrypted`)
+/// also over plain HTTP on a private network. Else why not, and what to do. What address a name has is looked at once it
+/// is connected to (`proxy::plain_may_reach`).
+pub fn password_may_go(scheme: Scheme, host: &str, unencrypted: bool) -> Result<(), String> {
     if scheme == Scheme::Https || this_computer(host) {
         return Ok(());
     }
+    if unencrypted {
+        return match host.parse::<Ipv4Addr>() {
+            Ok(ip) if !proxy::on_private_network(ip.into()) => Err(format!(
+                "Workroom doesn't send a key to http://{host}: that is no address of a private network, and nothing is \
+                 encrypted on the way there. Use the server's https:// address"
+            )),
+            _ => Ok(()),
+        };
+    }
+    let far = host
+        .parse::<Ipv4Addr>()
+        .is_ok_and(|ip| !proxy::on_private_network(ip.into()));
+    let allow = match far {
+        true => " Use",
+        false => " On a private network you trust you can allow it: press “Find its models” in the account's form, which asks you. Or use",
+    };
     Err(format!(
         "Workroom doesn't send a key to http://{host}: nothing is encrypted on the way there, so others on the network \
-         could read it. Use the server's https:// address, if it has one, or reach it through an ssh tunnel \
+         could read it.{allow} the server's https:// address, if it has one, or an ssh tunnel \
          (ssh -N -L 8001:127.0.0.1:8000 {host}, with the server's port in place of 8000) and give http://127.0.0.1:8001"
     ))
 }
@@ -533,9 +553,16 @@ impl ModelServer {
     /// The same server, asked with the password kept at `at`. Refused for an address a password may not go to
     /// ([`password_may_go`]).
     pub fn with_password(mut self, at: PasswordAt) -> Result<ModelServer, String> {
-        password_may_go(self.scheme, &self.host)?;
+        password_may_go(self.scheme, &self.host, at.unencrypted)?;
         self.password = Some(at);
         Ok(self)
+    }
+
+    /// Whether its password goes to another computer with nothing encrypted, as the person allowed.
+    pub fn password_in_plain(&self) -> bool {
+        self.password.as_ref().is_some_and(|at| at.unencrypted)
+            && self.scheme == Scheme::Http
+            && !this_computer(&self.host)
     }
 
     /// The header that takes the account's key or password, which the proxy adds outside the sandbox. None: the server
@@ -1220,7 +1247,36 @@ mod tests {
         PasswordAt {
             data: "/data".into(),
             account: "ours".into(),
+            unencrypted: false,
         }
+    }
+
+    #[test]
+    fn with_a_yes_a_password_goes_unencrypted_to_a_private_network() {
+        let with = |url: &str| {
+            let yes = PasswordAt {
+                unencrypted: true,
+                ..at()
+            };
+            ModelServer::parse(url, "m").unwrap().with_password(yes)
+        };
+        let private = format!("http://{}:8000", Ipv4Addr::new(192, 168, 1, 53));
+        for (url, plain) in [
+            (private.as_str(), true),
+            ("http://gpu-box:8000", true),
+            ("http://127.0.0.1:8000", false),
+            ("https://gpu-box:8000", false),
+        ] {
+            assert_eq!(with(url).unwrap().password_in_plain(), plain, "{url}");
+        }
+        for url in ["http://192.0.2.7:8000", "http://0.0.0.0:8000"] {
+            let why = with(url).unwrap_err();
+            assert!(why.contains("no address of a private network"), "{why}");
+        }
+        assert!(ModelServer::parse(&private, "m")
+            .unwrap()
+            .with_password(at())
+            .is_err());
     }
 
     #[test]

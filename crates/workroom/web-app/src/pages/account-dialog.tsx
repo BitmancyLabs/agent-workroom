@@ -74,14 +74,15 @@ export const KEYS = [["accounts"], ["agent-programs"]];
 type Form = {
   way: Way; id: string; label: string; kind: string; login_dir: string; program: string;
   keyMode: "provider" | "gateway"; api: string; base_url: string; key_header: string; model: string; runs_on: string; context_tokens: string; key: string;
-  /** The key a model server asks for, as typed, and whether one that is kept stays. */
-  password: string; keepPassword: boolean;
+  /** The key a model server asks for, as typed, and whether one that is kept stays; `unencrypted`: the person lets it go to
+   *  the server of this address with nothing encrypted. */
+  password: string; keepPassword: boolean; unencrypted: boolean;
   /** An open ACP agent's own: the words after its program, its network list and its sign-in file. */
   args: string; egress: string; login_file: string;
   /** The organizations whose projects may use it, split at commas; empty for every one. */
   orgs: string;
 };
-const blank: Form = { way: "signin", id: "", label: "", kind: "claude", login_dir: "", program: "", keyMode: "provider", api: "anthropic", base_url: "", key_header: "", model: "", runs_on: "", context_tokens: "", key: "", password: "", keepPassword: false, args: "", egress: "", login_file: "", orgs: "" };
+const blank: Form = { way: "signin", id: "", label: "", kind: "claude", login_dir: "", program: "", keyMode: "provider", api: "anthropic", base_url: "", key_header: "", model: "", runs_on: "", context_tokens: "", key: "", password: "", keepPassword: false, unencrypted: false, args: "", egress: "", login_file: "", orgs: "" };
 
 function formOf(a: Account): Form {
   const way = wayOf(a);
@@ -89,7 +90,7 @@ function formOf(a: Account): Form {
     ...blank, way, id: a.id, label: a.label, kind: a.kind, login_dir: a.login_dir ?? "",
     keyMode: a.api ? "provider" : "gateway", api: a.api ?? "anthropic",
     base_url: a.api ? "" : (a.base_url ?? ""), key_header: a.api ? "" : (a.key_header ?? ""),
-    keepPassword: way === "server" && !!a.wants_password,
+    keepPassword: way === "server" && !!a.wants_password, unencrypted: !!a.key_unencrypted,
     model: a.model ?? "", runs_on: a.runs_on ?? "", context_tokens: a.context_tokens ? String(a.context_tokens) : "",
     // An ACP agent of a program Workroom does not know has its program written: the form starts with it, so an edit
     // of its other values is not refused for a program left out.
@@ -115,12 +116,18 @@ function bodyOf(f: Form, kinds: KindFacts[], apis: ApiFacts[]): Record<string, s
     model: f.way === "signin" ? "" : f.model.trim(),
     runs_on: f.way === "server" ? f.runs_on.trim() : "",
     context_tokens: f.way === "server" && f.context_tokens.trim() ? Number(f.context_tokens.trim()) : "",
-    wants_password: f.way === "server" && (f.keepPassword || f.password.trim()) ? "true" : "",
+    wants_password: f.way === "server" && (f.keepPassword || f.password.trim()) ? (f.unencrypted && !/^https:/i.test(f.base_url.trim()) ? "unencrypted" : "true") : "",
     args: open ? f.args.trim() : "",
     egress: open ? f.egress.trim() : "",
     login_file: open ? f.login_file.trim() : "",
     orgs: f.orgs,
   };
+}
+
+/** What a form changes of an account. Another address always says how its key goes there: a yes to send it unencrypted is
+ *  for one server, and is said again for the next. */
+function changedOf(now: Record<string, string | number>, before: Record<string, string | number>): Record<string, string | number> {
+  return Object.fromEntries(Object.entries(now).filter(([k, v]) => v !== before[k] || (k === "wants_password" && v !== "" && now.base_url !== before.base_url)));
 }
 
 /** The program a key account runs: the one that speaks its provider's API, and for a gateway the one the form names
@@ -225,7 +232,7 @@ export function AccountDialog({ account, programs, current, onClose }: { account
     const named = lastName.current;
     const name = suggestedName(p, (facts?.accounts ?? []).map((a) => a.label));
     lastName.current = name;
-    setF((s) => ({ ...s, base_url: p.base_url, model: p.model, context_tokens: p.context ? String(p.context) : "", password: p.password ?? s.password, runs_on: sameServer(s.base_url, p.base_url, true) ? s.runs_on : "", label: !s.label.trim() || s.label === named ? name : s.label }));
+    setF((s) => ({ ...s, base_url: p.base_url, model: p.model, context_tokens: p.context ? String(p.context) : "", password: p.password ?? s.password, unencrypted: s.unencrypted && sameServer(s.base_url, p.base_url, "port left out"), runs_on: sameServer(s.base_url, p.base_url, "any port") ? s.runs_on : "", label: !s.label.trim() || s.label === named ? name : s.label }));
     keepSaid(p);
   };
   // "Try it" makes a server load the model, and some say its size only then. It fills an empty field of a new account;
@@ -260,7 +267,7 @@ export function AccountDialog({ account, programs, current, onClose }: { account
     if (!account) return;
     setBusy(true); setRefused(null);
     const before = bodyOf(start, kinds, apis);
-    const changed = Object.fromEntries(Object.entries(bodyOf(f, kinds, apis)).filter(([k, v]) => v !== before[k]));
+    const changed = changedOf(bodyOf(f, kinds, apis), before);
     const { r, error } = await change({ ...changed, fresh: true });
     setBusy(false);
     if (!r) { setInUse(null); setRefused(error); return; }
@@ -290,7 +297,7 @@ export function AccountDialog({ account, programs, current, onClose }: { account
     let r: Saved | null, error: string | null;
     if (editing) {
       const before = bodyOf(start, kinds, apis);
-      const changed = Object.fromEntries(Object.entries(body).filter(([k, v]) => v !== before[k]));
+      const changed = changedOf(body, before);
       if (!Object.keys(changed).length && !password) { setBusy(false); onClose(); return; }
       ({ r, error } = Object.keys(changed).length ? await change(changed) : { r: {}, error: null });
       if (!r && inUseNow.current) { setBusy(false); return; }
@@ -384,7 +391,7 @@ export function AccountDialog({ account, programs, current, onClose }: { account
       {/* Before the other fields: a pick fills in most of them, the name too. */}
       {f.way === "server" && (
         <FindServers picked={{ base_url: f.base_url, model: f.model.trim(), context: f.context_tokens }} said={saidNow} adding={!editing} onPick={pick} errors={{ base_url: missing.base_url, password: missing.password }}
-          onAddress={(v) => set("base_url", v)} password={f.password} onPassword={(v) => set("password", v)} account={keptOf}
+          onAddress={(v) => setF((s) => ({ ...s, base_url: v, unencrypted: s.unencrypted && sameServer(s.base_url, v) }))} unencrypted={f.unencrypted} onUnencrypted={(v) => set("unencrypted", v)} password={f.password} onPassword={(v) => set("password", v)} account={keptOf}
           more={start.keepPassword && !f.password.trim() && <KeptPassword kept={f.keepPassword} elsewhere={elsewhere} onKeep={(v) => set("keepPassword", v)} />} />
       )}
 
@@ -479,7 +486,7 @@ export function AccountDialog({ account, programs, current, onClose }: { account
           {field("runs_on", { label: "Computer it runs on", optional: true, example: "Workstation",
             hint: "For an address that leads to another computer, such as a tunnel’s: what you call that computer. It is shown with the account." })}
           <TryIt kind={f.kind} base_url={f.base_url.trim()} model={f.model.trim()} password={f.password.trim()}
-            account={keptOf} onContext={triedContext} />
+            account={keptOf} key_unencrypted={f.unencrypted} onContext={triedContext} />
         </>
       )}
       <OrgsField value={f.orgs} onChange={(v) => set("orgs", v)} id={editing ? account?.id : undefined} />

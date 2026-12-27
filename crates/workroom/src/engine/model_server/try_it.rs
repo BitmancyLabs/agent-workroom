@@ -120,7 +120,9 @@ impl Engine {
     /// only to the server it was set for.
     pub(super) fn password_for(&self, server: &ModelServer, body: &Value) -> R<Option<Password>> {
         let word = |key: &str| body[key].as_str().unwrap_or("").trim();
-        if let Some(typed) = Password::typed(word("password"), server).map_err(bad_input)? {
+        if let Some(typed) =
+            Password::typed(word("password"), server, unencrypted(body)).map_err(bad_input)?
+        {
             return Ok(Some(typed));
         }
         let account = word("account");
@@ -130,10 +132,17 @@ impl Engine {
         let at = agent::server::PasswordAt {
             data: self.home.clone(),
             account: account.to_string(),
+            unencrypted: unencrypted(body),
         };
         let asked = server.clone().with_password(at).map_err(bad_input)?;
         Password::kept(&asked).map_err(bad_input)
     }
+}
+
+/// Whether the person lets the key of a form go unencrypted to its server (`"key_unencrypted": true`), as an account's own
+/// `wants_password = "unencrypted"` does.
+pub(super) fn unencrypted(body: &Value) -> bool {
+    body["key_unencrypted"] == true
 }
 
 /// Ask the question, and then the server about itself.
@@ -560,9 +569,12 @@ mod tests {
         assert_eq!(long.chars().count(), MAX_QUOTE + 1);
         assert_eq!(own_words(&json!({"error": {"message": 4}}), None), "");
         // A password that lies across the cut is out before it: no part of it is left.
-        let word = Password("made-up-word-of-many-letters".into());
+        let word = Password {
+            word: "made-up-word-of-many-letters".into(),
+            unencrypted: false,
+        };
         for before in [MAX_QUOTE - 40, MAX_QUOTE - 8, MAX_QUOTE - 1] {
-            let said = format!("{}{} is wrong", "é".repeat(before), word.0);
+            let said = format!("{}{} is wrong", "é".repeat(before), word.word);
             let own = own_words(&json!({"error": said}), Some(&word));
             assert!(own.contains("é…") && !own.contains('m'), "{own}");
         }
@@ -606,7 +618,7 @@ mod tests {
         let mut server = serve_to(WORD, vec![("/v1/chat/completions", 500, "", error)]);
         server.model = "m".into();
         let ask = |word: &str| {
-            let password = Password::typed(word, &server).unwrap();
+            let password = Password::typed(word, &server, false).unwrap();
             super::try_it(&server, password.as_ref(), Api::Chat, SERVER_TIME, &|| {
                 false
             })
@@ -627,11 +639,11 @@ mod tests {
         // In plain HTTP it goes to this computer alone.
         for other in ["http://192.0.2.7:8000", "http://localhost.example.org:8000"] {
             let other = ModelServer::parse(other, "m").unwrap();
-            assert!(Password::typed(WORD, &other)
+            assert!(Password::typed(WORD, &other, false)
                 .err()
                 .is_some_and(|why| why.contains("ssh -N -L")));
         }
-        assert!(Password::typed("two words", &server).is_err());
+        assert!(Password::typed("two words", &server, false).is_err());
     }
 
     #[test]

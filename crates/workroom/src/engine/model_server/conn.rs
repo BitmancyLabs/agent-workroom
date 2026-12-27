@@ -21,6 +21,8 @@ pub(super) enum NoConn {
     Silent,
     /// It took the connection and ended it with no word, as a tunnel does whose other end is gone.
     Ended,
+    /// A key was to go there unencrypted, and no address of its name is one it may go to (`proxy::plain_may_reach`).
+    NotPrivate,
     /// It is spoken to over TLS, and what is there speaks none.
     NoTls,
     /// Its certificate does not hold.
@@ -146,10 +148,15 @@ fn reach(
         .to_socket_addrs()
         .map_err(|_| NoConn::NoName)?;
     let may = |addr: &std::net::SocketAddr| {
-        password.is_none() || server.scheme == Scheme::Https || addr.ip().is_loopback()
+        server.scheme == Scheme::Https
+            || password.is_none_or(|p| proxy::plain_may_reach(addr.ip(), p.unencrypted))
     };
+    let mut addrs = addrs.filter(may).peekable();
+    if addrs.peek().is_none() {
+        return Err(NoConn::NotPrivate);
+    }
     let mut why = NoConn::Slow;
-    for (i, addr) in addrs.filter(may).enumerate() {
+    for (i, addr) in addrs.enumerate() {
         let wait = until.saturating_duration_since(Instant::now());
         if wait.is_zero() {
             return Err(NoConn::Slow);
@@ -247,6 +254,10 @@ impl NoConn {
                      {port} its port?{or}"
                 )
             }
+            NoConn::NotPrivate => format!(
+                "The key was not sent to {host}: it is not on a private network, and nothing is encrypted on the way there. \
+                 Use the server's https:// address."
+            ),
             NoConn::NoTls => format!(
                 "{place} answers, but not over https://. Try the address with http:// in front, or with nothing."
             ),
@@ -311,6 +322,23 @@ mod tests {
             .err()
             .unwrap();
         (why, why.said(&server))
+    }
+
+    /// The person's yes to send a key unencrypted is for a private network: another address isn't even connected to.
+    #[test]
+    fn a_key_in_plain_is_not_taken_to_an_address_of_the_internet() {
+        let server = ModelServer::parse("http://192.0.2.7:8000", "m").unwrap();
+        for unencrypted in [true, false] {
+            let word = "made-up".to_string();
+            let begun = Instant::now();
+            let key = Password { word, unencrypted };
+            let why = connect(&server, Some(&key), begun + SERVER_TIME).err();
+            assert_eq!(why, Some(NoConn::NotPrivate));
+            assert!(begun.elapsed() < Duration::from_secs(1));
+        }
+        assert!(NoConn::NotPrivate
+            .said(&server)
+            .contains("not on a private network"));
     }
 
     #[allow(deprecated)] // the provider the proxy uses too (`proxy::tls_config`)

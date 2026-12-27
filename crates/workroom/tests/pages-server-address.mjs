@@ -4,48 +4,25 @@
 // they type them, press Enter, and the model, its size and a name are filled in; with a key where the server wants one; and
 // where nothing is found the form says why. Changing the account later asks its server in the same way.
 //   node pages-server-address.mjs WORKROOM [PICTURE-FOLDER]
-import http from "node:http";
 import net from "node:net";
 import { startWorkroom, FITS } from "./kitpage.mjs";
+import { serverForm, standIn as vllm } from "./server-form.mjs";
 
 const WORD = `kk-${crypto.randomUUID()}`;
-const toolCall = { choices: [{ index: 0, finish_reason: "tool_calls", message: { role: "assistant", content: null,
-  tool_calls: [{ id: "1", type: "function", function: { name: "get_time", arguments: "{\"city\":\"Paris\"}" } }] } }] };
-// Stand-ins in the shape of vLLM's server. With `key`, one answers so only to who brings it.
-// `slow` holds its answers back while it is set.
+// `slow` holds the first one's answers back while it is set.
 let slow = null;
-const vllm = async (models, key) => {
-  const server = http.createServer((req, res) => {
-    req.resume(); req.on("end", async () => {
-      await slow;
-      const pages = { "/v1/models": { object: "list", data: models.map((id) => ({ id, owned_by: "vllm", max_model_len: 40960 })) }, "/v1/chat/completions": toolCall };
-      const [status, body] = key && req.headers.authorization !== `Bearer ${key}` ? [401, { error: "Unauthorized" }] : pages[req.url] ? [200, pages[req.url]] : [404, {}];
-      res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body));
-    });
-  });
-  await new Promise((r) => server.listen(0, "127.0.0.1", r));
-  return server;
-};
-const servers = { one: await vllm(["Qwen/Qwen3-Coder"]), two: await vllm(["big-one", "small-one"]), locked: await vllm(["kept-back"], WORD) };
+const servers = { one: await vllm(["Qwen/Qwen3-Coder"], { held: () => slow }), two: await vllm(["big-one", "small-one"]), locked: await vllm(["kept-back"], { key: WORD }) };
 // A port that nobody listens at, held so that nothing else takes it.
 const nobody = net.createServer(); await new Promise((r) => nobody.listen(0, "127.0.0.2", r));
 const at = (name) => `127.0.0.1:${servers[name].address().port}`;
 
 const w = await startWorkroom("pages-server-address", { env: { WORKROOM_TEST_MODEL_PORTS: String(servers.one.address().port) } });
 const { b, ok, get, press, noDialog } = w;
-const input = (name) => `#account-form input[name=${name}]`;
-const value = (name) => b.evaluate(`document.querySelector('${input(name)}').value`);
+const { input, value, openForm, answered, find } = serverForm(w);
 const form = async () => ({ address: await value("base_url"), model: await value("model"), context: await value("context_tokens"), name: await value("label") });
-const openForm = async () => {
-  await w.open("accounts");
-  await b.click("#account-add"); await b.wait("#account-form");
-  await b.click("[data-way=server]"); await b.wait("#find-models");
-};
-const answered = () => b.until("/Find its models/.test(document.querySelector('#find-models').innerText) && !!document.querySelector('#find-servers [data-server], #find-models-none, #find-refused')", "the answer to the address");
 // Asked while the server holds its answer back. Not `b.click`: that waits up to 3 s for the page to be still, and after 3 s
 // Workroom gives the server up, so the question could be over before anything looks at it.
 const begin = async () => { await b.evaluate("document.querySelector('#find-models').click()"); await b.wait("#find-models[aria-disabled=true]"); };
-const find = async (address) => { await b.type(input("base_url"), address); await b.click("#find-models"); await answered(); return b.text("#find-servers"); };
 
 let error;
 try {

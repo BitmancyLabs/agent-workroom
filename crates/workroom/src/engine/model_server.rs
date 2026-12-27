@@ -63,7 +63,11 @@ pub(super) fn key_usage(server: &ModelServer) -> Value {
 
 /// The password a question to a model server goes with. It is never printed: it has no `Debug`.
 #[derive(Clone)]
-struct Password(String);
+struct Password {
+    word: String,
+    /// The person's yes to send it unencrypted to a private network ([`agent::server::PasswordAt`]).
+    unencrypted: bool,
+}
 
 impl Password {
     /// The password kept for the server's account, for this place. None for a server that asks for none; an error says why
@@ -73,15 +77,20 @@ impl Password {
             return Ok(None);
         };
         let whose = keys::Owner::Login(&at.account);
-        keys::for_place(&at.data, whose, &bound).map(|word| Some(Password(word)))
+        let unencrypted = at.unencrypted;
+        keys::for_place(&at.data, whose, &bound).map(|word| Some(Password { word, unencrypted }))
     }
 
     /// One typed in a form for this server, not kept yet, or why it is not sent. None for an empty one.
-    fn typed(word: &str, server: &ModelServer) -> Result<Option<Password>, String> {
+    fn typed(
+        word: &str,
+        server: &ModelServer,
+        unencrypted: bool,
+    ) -> Result<Option<Password>, String> {
         if word.is_empty() {
             return Ok(None);
         }
-        agent::server::password_may_go(server.scheme, &server.host)?;
+        agent::server::password_may_go(server.scheme, &server.host, unencrypted)?;
         let bound = keys::Bound {
             host: server.host.clone(),
             port: server.port,
@@ -90,12 +99,15 @@ impl Password {
             own_server: true,
         };
         bound.accepts(word)?;
-        Ok(Some(Password(word.to_string())))
+        Ok(Some(Password {
+            word: word.to_string(),
+            unencrypted,
+        }))
     }
 
     /// Words of a server without the password, should it repeat it.
     fn out_of(&self, words: &str) -> String {
-        words.replace(&self.0, "…")
+        words.replace(&self.word, "…")
     }
 }
 
@@ -160,7 +172,7 @@ fn ask_on(
 ) -> Result<Answer, NoAnswer> {
     let left = || until.saturating_duration_since(Instant::now());
     let method = if sent.is_some() { "POST" } else { "GET" };
-    let token = password.map_or(PLACEHOLDER_TOKEN, |p| &p.0);
+    let token = password.map_or(PLACEHOLDER_TOKEN, |p| &p.word);
     let mut ask = format!(
         "{method} {path} HTTP/1.1\r\nHost: {place}\r\nAuthorization: Bearer {token}\r\nAccept: \
          application/json\r\nConnection: close\r\n"
@@ -264,7 +276,7 @@ pub(super) fn stands(server: &ModelServer) -> Stands {
         Ok(conn) => conn,
         Err(NoConn::Refused | NoConn::Ended) => return Stands::Off,
         Err(NoConn::Slow | NoConn::Silent | NoConn::NoName) => return Stands::Silent,
-        Err(NoConn::NoTls | NoConn::Cert(_)) => return Stands::Answers,
+        Err(NoConn::NoTls | NoConn::Cert(_) | NoConn::NotPrivate) => return Stands::Answers,
     };
     let (place, path, head) = (server.place(), "/v1/models", |_| false);
     match ask_on(conn, password, &place, path, None, until, None, head) {
@@ -1270,6 +1282,7 @@ pub(super) mod tests {
         let at = agent::server::PasswordAt {
             data: home.to_path_buf(),
             account: id.into(),
+            unencrypted: false,
         };
         server.clone().with_password(at).unwrap()
     }

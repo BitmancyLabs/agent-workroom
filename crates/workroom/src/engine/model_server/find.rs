@@ -690,7 +690,7 @@ mod tests {
             )],
         );
         assert!(look(&vllm, None).unwrap().password);
-        let password = Password::typed("made-up-word", &vllm).unwrap();
+        let password = Password::typed("made-up-word", &vllm, false).unwrap();
         let found = look(&vllm, password.as_ref()).unwrap();
         assert_eq!(names(&found), [("qwen", Some(40_960))]);
         assert_eq!((found.program, found.password), (Some("vLLM"), false));

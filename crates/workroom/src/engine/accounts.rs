@@ -227,6 +227,7 @@ fn static_json(a: &Account, text: &AccountText) -> Value {
         "api": text.api,
         "key_header": text.key_header,
         "wants_password": a.server.as_ref().is_some_and(|s| s.password.is_some()),
+        "key_unencrypted": a.server.as_ref().is_some_and(|s| s.password_in_plain()),
         "context_tokens": a.server.as_ref().and_then(|s| s.context_tokens).map(|n| n.get()),
         "args": text.args,
         "egress": text.egress,
@@ -389,7 +390,7 @@ impl Engine {
                             usage_of(row, said.as_ref().ok().map(String::as_str), &status, afresh);
                         self.plan_told(&row.id, &status, &usage, void);
                         let at = |p: &Option<PathBuf>| p.as_ref().map(|p| from_home(p, home.as_deref()));
-                        json!({
+                        let mut told = json!({
                             "id": row.id,
                             "label": row.label,
                             "kind": row.kind.word(),
@@ -447,7 +448,11 @@ impl Engine {
                             "new_work_default": new_work,
                             // Agents get no sign-in of it, whatever its program says (`agent.login_file = none`).
                             "sign_in_hidden": hidden,
-                        })
+                        });
+                        // Its password goes unencrypted to its server, on a private network, as the person allowed.
+                        told["key_unencrypted"] =
+                            json!(row.server.as_ref().is_some_and(|s| s.password_in_plain()));
+                        told
                     })
                 })
                 .collect();
@@ -647,7 +652,7 @@ impl Engine {
             return agent::server::address_in_full(&text.base_url, keyed, was).map_err(bad_input);
         }
         let typed = agent::server::address_typed(&text.base_url).map_err(bad_input)?;
-        self.found_out(&typed, was, !text.wants_password.is_empty())
+        self.found_out(&typed, was, text.wants_password == "true")
     }
 
     /// An account changed in place. A key the body leaves out stays as it is; an empty value takes it out. Asked from
@@ -671,6 +676,11 @@ impl Engine {
         let mut text = text_of(body, Some(&was));
         if let Some(address) = address {
             text.base_url = address;
+        }
+        // A yes to send the key unencrypted was given for one server.
+        let again = body[settings::WANTS_PASSWORD] == settings::UNENCRYPTED;
+        if text.base_url != was.base_url && !again {
+            text.key_elsewhere();
         }
         if text == was {
             let (account, text) = self.account_in(&before, id)?;
@@ -1025,6 +1035,7 @@ impl Engine {
             "id": id, "kind": was.kind, "label": was.label, "login_dir": was.login_dir, "program": was.program,
             "base_url": was.base_url, "model": was.model, "runs_on": was.runs_on, "api": was.api, "key_header": was.key_header,
             "context_tokens": was.context_tokens, "wants_password": !was.wants_password.is_empty(),
+            "key_unencrypted": was.wants_password == settings::UNENCRYPTED,
         });
         let file =
             self.save_accounts(&before, &after, "settings.account.remove", detail, Some(id))?;

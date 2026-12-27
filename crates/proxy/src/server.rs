@@ -40,8 +40,29 @@ pub struct Server {
 pub struct Password {
     /// The value of the `Authorization` header, asked for at each connection.
     pub value: KeyValue,
-    /// How TLS is spoken to the server ([`tls_config`]). None: plain HTTP, to this computer alone.
+    /// How TLS is spoken to the server ([`tls_config`]). None: plain HTTP, to this computer alone, or with
+    /// `unencrypted` to a private network too.
     pub tls: Option<Arc<rustls::ClientConfig>>,
+    /// The person's own yes that the password may be read on the way to a server of a private network.
+    pub unencrypted: bool,
+}
+
+/// Is this an address that only a network of somebody's own has, and no computer of the internet: those of RFC 1918, of
+/// a carrier's or an overlay network (100.64.0.0/10), and IPv6's unique local ones (fc00::/7)?
+pub fn on_private_network(ip: std::net::IpAddr) -> bool {
+    match ip.to_canonical() {
+        std::net::IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            v4.is_private() || (a == 100 && (64..128).contains(&b))
+        }
+        std::net::IpAddr::V6(v6) => v6.segments()[0] & 0xfe00 == 0xfc00,
+    }
+}
+
+/// May a password go to this address in plain HTTP? To this computer; and to a private network when the person said so.
+/// It is asked of the address a connection has, as which one a name has is a name service's word.
+pub fn plain_may_reach(ip: std::net::IpAddr, unencrypted: bool) -> bool {
+    ip.to_canonical().is_loopback() || (unencrypted && on_private_network(ip))
 }
 
 /// Is this the same model? Claude Code writes `[1m]` after a name to ask for the longer conversation, and leaves it
@@ -255,19 +276,24 @@ fn signed_lines(server: &Server, password: &Password, value: &str) -> String {
 }
 
 /// A connection to the server: to a listed place's address ([`reach_listed`]), and with a password in plain HTTP only
-/// to this computer's loopback. Which address a name has is a name service's word, and the password would be read by
+/// where it may go ([`plain_may_reach`]). Which address a name has is a name service's word, and the password would be read by
 /// whoever is there and on the way.
 fn reach(server: &Server) -> Result<TcpStream, String> {
     let far = reach_listed(&server.host, server.port)?;
-    let plain = server.password.as_ref().is_some_and(|p| p.tls.is_none());
-    if plain
-        && !far
-            .peer_addr()
-            .is_ok_and(|a| a.ip().to_canonical().is_loopback())
+    let Some(plain) = server.password.as_ref().filter(|p| p.tls.is_none()) else {
+        return Ok(far);
+    };
+    if !far
+        .peer_addr()
+        .is_ok_and(|a| plain_may_reach(a.ip(), plain.unencrypted))
     {
         return Err(format!(
-            "refused: the password of {} is sent in plain HTTP to this computer alone",
-            server.host
+            "refused: the password of {} is sent in plain HTTP to this computer alone{}",
+            server.host,
+            match plain.unencrypted {
+                true => ", or on a private network",
+                false => "",
+            }
         ));
     }
     Ok(far)

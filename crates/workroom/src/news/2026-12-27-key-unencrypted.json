@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-27",
+  "time": "06:00",
+  "kind": "new",
+  "title": "Use a key with a model server on your own network",
+  "body": "A model server at home or in the office often has no https address. If it asks for an API key, Find its models now asks whether Workroom may send the key unencrypted, and says what that means. It is off until you allow it, for each server.",
+  "open": "accounts",
+  "moved": []
+}

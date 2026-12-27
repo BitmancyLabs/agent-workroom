@@ -194,7 +194,11 @@ fn with_password(
         host: host.into(),
         port,
         model: model.map(str::to_string),
-        password: Some(Password { value, tls: None }),
+        password: Some(Password {
+            value,
+            tls: None,
+            unencrypted: false,
+        }),
     };
     Proxy::start_local(sock, vec![], Some(server), None, None).unwrap()
 }
@@ -317,6 +321,7 @@ fn over_tls_the_password_goes_only_to_a_server_whose_certificate_holds() {
             password: Some(Password {
                 value: Arc::new(|| Ok("Bearer over-tls".into())),
                 tls: Some(tls),
+                unencrypted: false,
             }),
         };
         let sock = place.0.join(format!("{name}.sock"));
@@ -350,5 +355,44 @@ fn over_tls_the_password_goes_only_to_a_server_whose_certificate_holds() {
             );
             assert!(seen.try_recv().is_err(), "nothing was sent");
         }
+    }
+}
+
+/// With the person's yes a password goes unencrypted to a private network, and still to no address of the internet.
+#[test]
+fn a_yes_to_send_a_password_unencrypted_is_for_private_networks_alone() {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+    let v4 = |a, b, c, d| IpAddr::V4(Ipv4Addr::new(a, b, c, d));
+    let v6 = |first| IpAddr::V6(Ipv6Addr::new(first, 0, 0, 0, 0, 0, 0, 1));
+    let mapped = |ip: Ipv4Addr| IpAddr::V6(ip.to_ipv6_mapped());
+    for here in [v4(127, 0, 0, 1), IpAddr::V6(Ipv6Addr::LOCALHOST)] {
+        assert!(plain_may_reach(here, false) && plain_may_reach(here, true));
+    }
+    for private in [
+        v4(10, 1, 2, 3),
+        v4(172, 16, 0, 1),
+        v4(172, 31, 255, 1),
+        v4(192, 168, 1, 53),
+        v4(100, 64, 0, 1),
+        v4(100, 127, 0, 1),
+        v6(0xfd12),
+        mapped(Ipv4Addr::new(10, 1, 2, 3)),
+    ] {
+        assert!(plain_may_reach(private, true), "{private}");
+        assert!(!plain_may_reach(private, false), "{private}");
+    }
+    for other in [
+        v4(192, 0, 2, 7),
+        v4(8, 8, 8, 8),
+        v4(172, 32, 0, 1),
+        v4(100, 63, 0, 1),
+        v4(100, 128, 0, 1),
+        v4(169, 254, 169, 254),
+        v4(0, 0, 0, 0),
+        v6(0x2001),
+        v6(0xfe80),
+        mapped(Ipv4Addr::new(8, 8, 8, 8)),
+    ] {
+        assert!(!plain_may_reach(other, true), "{other}");
     }
 }

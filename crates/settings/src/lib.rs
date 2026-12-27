@@ -256,7 +256,7 @@ pub const ACCOUNTS: &str = "accounts";
 /// with `key_header`, make a key account: where its key goes and in which header. The key itself is not among
 /// them and is refused here ([`NOT_IN_THE_FILE`]). `context_tokens` is how many tokens a local-model account's
 /// model takes: the one key that is written as a number. `wants_password` says that a local-model account's server asks
-/// for a password, written as `true`; the password is not among them either. `runs_on` is what the person calls the
+/// for a password, written as `true` (or [`UNENCRYPTED`]); the password is not among them either. `runs_on` is what the person calls the
 /// computer a local-model account's model runs on, for the page to show.
 pub const ACCOUNT_KEYS: [&str; 15] = [
     "kind",
@@ -346,6 +346,9 @@ pub const RUNS_ON: &str = "runs_on";
 /// The account key that says its model server asks for a password. In the file it is `true`; "true" in quotes is read
 /// too, and `false` is the same as leaving it out.
 pub const WANTS_PASSWORD: &str = "wants_password";
+/// Its value for a server of plain HTTP on a private network: the person's own yes that the password goes there with nothing
+/// encrypted, so that others on that network could read it.
+pub const UNENCRYPTED: &str = "unencrypted";
 
 /// Names a person might give a key in an account's table. Each is refused with where a key is kept instead.
 pub const NOT_IN_THE_FILE: [&str; 6] = ["key", "api_key", "apikey", "token", "secret", "password"];
