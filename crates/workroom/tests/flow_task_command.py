@@ -6,6 +6,7 @@ from flowlib import check, git, new_repo, step_yaml, workflow_yaml, Workroom, WO
 DOCS = pathlib.Path(__file__).resolve().parents[3] / "docs"
 
 
+# fits: docs/task-command.md docs/examples/run-task.sh
 # seconds: 25
 def task_command(base, others):
     """`workroom task`, as a script calls it: start a task, wait for it, answer what it asks, send it a message, bring
