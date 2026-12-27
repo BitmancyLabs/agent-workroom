@@ -45,6 +45,7 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
 | `answer TASK ANSWER...` | Answers what the agent asks: one answer for each question, in quotes |
 | `answer TASK --allow` or `--deny` | Answers a request to use a tool, or a plan. `--message WHY` goes with `--deny` |
 | `update TASK` | Brings newer work of the base branch into the task |
+| `check TASK` | Runs the project's check on the task's last commit, as "Run the check" on the page does. Use it when a check failed for a reason outside the work, such as a service that was down: only what the check then finds counts. It does not wait for the end; `wait` does. `--stop` stops the check that runs |
 | `finish TASK` | Merges it, as Finish on the page does. Closes one that changed no file |
 | `done TASK` | Closes a task that changed no file: there is nothing to bring in. Its answer stays readable, and `send` opens it again |
 | `hand-over TASK` | Gives the task to the person: the next move is theirs. `--why TEXT` says why, on the page too |
@@ -64,7 +65,8 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
   and ends with 0: it goes in by itself. `wait` then returns when the work is in, or with 3 when it was sent back
   ([architecture.md](architecture.md#the-path-of-a-task)). So it does where the project's check runs at Finish and has not
   run on this work: `finish` starts it ([quick-check.md](quick-check.md#after-each-turn-with-the-check-at-finish)).
-- **`finish` refuses** a task that is not ready, such as one whose check failed or whose quick check found something. `--anyway` finishes it as it is.
+- **`finish` refuses** a task that is not ready, such as one whose check failed or whose quick check found something.
+  Where the check failed and the work is not at fault, run `check` again first. `--anyway` finishes it as it is.
   Where its check had not passed on what went in, the answer says so, and so do the task's conversation and the record.
   A check that fails while the task stands in line is not looked past, by a second `finish` or by `--anyway`: the task
   leaves the line first, with the reason. `finish` ends with 1 where the check it needs could not be started.
