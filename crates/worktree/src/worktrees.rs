@@ -328,6 +328,21 @@ pub fn remove_branch_if_held(repo: &Path, branch: &str, base: &str) -> Result<bo
     Ok(true)
 }
 
+/// Whether a merge is in progress in this folder, by git's own files alone: no git program is started, so it may be asked
+/// at every turn.
+pub fn merging(dir: &Path) -> bool {
+    let dot = dir.join(".git");
+    let git_dir = match std::fs::read_to_string(&dot) {
+        // A worktree's is a file that says where its folder is.
+        Ok(text) => match text.trim().strip_prefix("gitdir:") {
+            Some(at) => dir.join(at.trim()),
+            None => return false,
+        },
+        Err(_) => dot,
+    };
+    dir.is_absolute() && git_dir.join("MERGE_HEAD").is_file()
+}
+
 /// The commit a merge in progress in this folder is bringing in, if there is one.
 pub fn merge_head(dir: &Path) -> Option<String> {
     one_line(dir, &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"])

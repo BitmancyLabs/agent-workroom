@@ -67,6 +67,36 @@ impl PartsUpdated {
 }
 
 impl Engine {
+    fn clash_in(&self, copy: &PartCopy, files: &[String], again: bool) -> R<PartClash> {
+        let part = self.row("tasks", copy.id)?;
+        let other = self.row("projects", part["project_id"].as_i64().unwrap_or(0))?;
+        let who = self.who_changed_words(&part, &other, files);
+        Ok(PartClash {
+            project: copy.project.clone(),
+            base: other.base_branch().to_string(),
+            who: format!("In {}: {who}", copy.project),
+            files: files
+                .iter()
+                .map(|f| format!("{}/{f}", copy.here()))
+                .collect(),
+            again,
+        })
+    }
+
+    /// The other projects of which the task's copy has files with two versions, as an update left them.
+    pub(super) fn parts_under_way(&self, task_id: i64) -> R<PartsUpdated> {
+        let mut under_way = PartsUpdated::default();
+        for copy in self.copies_of_parts(task_id)? {
+            if worktree::merging(&copy.worktree) {
+                let files = worktree::unmerged(&copy.worktree).map_err(|e| no(500, e))?;
+                if !files.is_empty() {
+                    under_way.clashes.push(self.clash_in(&copy, &files, true)?);
+                }
+            }
+        }
+        Ok(under_way)
+    }
+
     /// Bring each other project's newest files into the task's copy of it. The caller holds the task, which is at rest.
     pub(super) fn update_parts(&self, task_id: i64, by: &str) -> R<PartsUpdated> {
         let mut updated = PartsUpdated::default();
@@ -82,23 +112,6 @@ impl Engine {
             let (part, wt) = (self.row("tasks", copy.id)?, copy.worktree.as_path());
             let other = self.row("projects", part["project_id"].as_i64().unwrap_or(0))?;
             let base = other.base_branch();
-            let named = |files: &[String]| -> Vec<String> {
-                files
-                    .iter()
-                    .map(|f| format!("{}/{f}", copy.here()))
-                    .collect()
-            };
-            let clash = |files: Vec<String>, again: bool| PartClash {
-                project: copy.project.clone(),
-                base: base.to_string(),
-                who: format!(
-                    "In {}: {}",
-                    copy.project,
-                    self.who_changed_words(&part, &other, &files)
-                ),
-                files: named(&files),
-                again,
-            };
             let failed = |e: String| no(409, format!("in the project {:?}: {e}", copy.project));
             if let Some(tip) = worktree::merge_head(wt) {
                 let files = worktree::unmerged(wt).map_err(failed)?;
@@ -107,7 +120,7 @@ impl Engine {
                         .map_err(failed)?;
                     updated.moved = true;
                 } else {
-                    updated.clashes.push(clash(files, true));
+                    updated.clashes.push(self.clash_in(&copy, &files, true)?);
                 }
                 continue;
             }
@@ -161,7 +174,7 @@ impl Engine {
                         ));
                     }
                     self.part_updated(task_id, copy.id, by, (base, &tip), &files);
-                    updated.clashes.push(clash(files, false));
+                    updated.clashes.push(self.clash_in(&copy, &files, false)?);
                 }
             }
         }

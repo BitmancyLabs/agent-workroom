@@ -79,17 +79,29 @@ copy of your files. What it wrote comes back through one checked path, and you r
    goes to the agent after the choice. A file the project removed and the agent removed too, in a turn that ended well,
    is settled without a question, and the conversation says so; a file that is only not there is asked about.
    `crates/workroom/tests/flow_documents.py` and `flow_combined_once.py` hold all of this.
-   Which turn may end a combining is kept with the turn, and not read from its files (`turns.told_combine`,
-   `Extra::may_combine`): one that Workroom asked to combine, also where that request was joined to a step's turn, one
-   that a person's message began, and any start again of those. It ends the combining when it ended well
-   (`may_conclude` in `engine/turn/keep_work.rs`). A turn of the workflow, or one that another agent's message or a failed
-   check began, was told nothing of the other version: whatever it wrote stays in the task's copy, every file git lists
-   stays open, no commit is made there, and the turn ends as failed and names the files. The same holds in the task's
-   copies of other projects. Nothing that is saved outside a turn's end goes past such a file (`commit_rest`). The next
-   Update asks about them, and where such a file has no marks left its versions are put at `/opt/ref/both-versions` too,
-   as a document's are, for the agent to compare it with (`unsure_versions`; not for the copies of other projects). A
-   document that such a turn may have written counts as made of both only where the turn that
-   was asked changed it itself. `crates/workroom/tests/flow_told_to_combine.py` holds this.
+   While files with two versions are not combined, in the task's copy or in its copy of another project, **every turn
+   whose agent may write is told of them as it begins**, before what the turn is for (`engine/combining.rs`, called from
+   `engine/turn/begin.rs`): which files, where each version can be read, and to make one of both. Only the git folder of
+   the copy says whether that is so (`worktree::merging`, which starts no git program), so nothing is carried from one
+   waiting turn to the next. A turn that a message started, a person's or another agent's, is told in two
+   sentences that it need not. An agent that only reads or tries, and a command of the agent's own (`/compact`), are
+   told nothing. Workroom's own request to combine waits ahead of a step's start; that start takes its place where it
+   could begin now and is told, so one turn does both, and the write that begins the turn ends the request
+   (`Engine::start_instead`). Otherwise the request goes first, alone; and without a turn where the two are one by then.
+   Which turn may end a combining is kept with the turn, and not read from its files (`turns.told_combine`). One that
+   Workroom asked to combine, or that was asked so ahead of its step's part, settles every file with no marks left, also
+   one it left alone as right, and also when it was cut and goes on; one that a message started settles only the files it
+   changed itself; one that was told nothing settles none (`stays_open`, `may_conclude`). While a file is open no
+   commit is made there, what the turn wrote stays in the task's copy, and the turn ends as failed and names the files.
+   One that a message started ends as done, and a note names them; but nothing that the step says follows a turn is
+   carried out, as a next step would find the work without what is in no commit yet (`flow_turn_end`): the item stays,
+   says why, and keeps no outcome for later. All of this holds in the task's copies of other projects too, also for a
+   file with no marks left, whose versions the agent is not given there. Nothing that is saved outside a turn's end
+   goes past such a file (`commit_rest`). Where such a file has no marks left its versions are put at
+   `/opt/ref/both-versions` too, as a document's are, for the agent to compare it with (`unsure_versions`;
+   not for the copies of other projects). A document that a turn which was not told may have written counts as made of
+   both only where a turn that was told changed it itself.
+   `crates/workroom/tests/flow_told_on_the_way.py` and `flow_told_to_combine.py` hold this.
    A project may name files that a command writes, and that command (`projects.made_files`, `projects.made_command`;
    `engine/made.rs`, `worktree/src/made.rs`): a built page, a lock file. Only the person sets them, on the page
    (`project.made_files`); no workflow action or agent tool does. Where a task and the base both changed any of them,
@@ -604,7 +616,16 @@ copy of your files. What it wrote comes back through one checked path, and you r
    branch kept, since its work is nowhere else.
    A Discard lets nothing go before what lies in the task's copies is saved (`engine/discard_keeps.rs`): on the branch, or,
    while two versions of a file are not combined, as one commit beside it on a branch `kept/...`, which the conversation, the
-   record and the reopening name. Where that fails the Discard is refused, and names the folder.
+   record and the reopening name. Where that fails the Discard is refused, and names the folder, why, and what the next
+   press does; for a task that works in several projects, each copy that can't be saved. A folder in the copy that can't
+   be opened counts as such work, as git only warns of it and commits the rest, but not one the ignore rules or a task's
+   commits leave out. The next press looks and tries to save again. Where the same is still in the way, the copy is set
+   aside whole, as one that git can't read is (below), the task is discarded, and the conversation and the record say
+   where the folder is and why. What was told is kept in memory only, and a press counts as a first one again after another
+   reason or another copy, a turn, a restart, or a save that went through; so does one that came before the refusal was
+   given (a double click). Reasons are compared word for word, but for the names of git's own temporary files and the
+   numbers of processes. A full disk or a used-up quota is refused each time, since room can be made. A Discard of
+   Workroom's own (an attempt that was not chosen, a room that could not be made) is no press: it sets no such copy aside.
    A task's folder that git can't read any more (its `.git` is gone or points nowhere, or the project's folder was moved)
    may hold files that are nowhere else, so it is set aside and never deleted (`Engine::set_copy_aside`, `engine/tidy.rs`):
    moved whole to `unreadable-copies/` in the data folder, which only its owner can read. The conversation says where it is,
@@ -695,7 +716,14 @@ copy of your files. What it wrote comes back through one checked path, and you r
    The agent of a task in such a project is told the list at its start, up to a length, and again when it changed
    (`person_merges_note`, `engine/setup.rs`): it is told what follows and is not kept from changing them. A side question
    is told nothing. A task whose Finish is offered says on its page, and in `workroom task show` and `wait`, that a person
-   merges it and for which file.
+   merges it and for which file. Sent, it keeps those files in its row (`pull_requests.person_merges`), so no list asks git
+   for them and a later change of the setting changes nothing of what is said. While the checks on the pull request run it
+   waits as any other. Once they have passed, or none has shown for a minute, only the merge is missing: the task counts
+   as waiting for the person (the row's `way` is `person`), also where a program or a coordinator drives it, and they
+   are told once, with the address. Where the sign-in may not see the checks, that is so once GitHub itself says that
+   nothing is in the way; until then the task says that Workroom can't see them. The repository may still ask for a
+   review first, and the words say so. Nothing here merges it. Where somebody had GitHub merge such work by itself there,
+   the task says that GitHub merges it. Where somebody merges all of a project's work it asks nobody here.
    GitHub is told with `gh pr merge --auto` for
    exactly the commit that was sent (`--match-head-commit`), never `--admin`, so no rule of the repository is passed; one
    with no rules merges at once, which the setting says before it is saved. What others added there and nobody read here
@@ -726,7 +754,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    its end, and more of it goes there too. What follows a finish then happens as ever:
    the task is finished, its worktree goes, and the command after Finish runs, unless others added work nobody read
    here, in a commit or inside a merge. What the task did since it was sent stays with it as a new change. What is written online is shown as text and
-   given to no agent, but for a failed job's own lines, as said above. Only the page's requests and `workroom task finish` send work, take it back
+   sent to no agent, but for a failed job's own lines, as said above; a coordinator hears that a pull request needs the
+   person, without names or reasons from there. Names of checks and of who closed or merged it stand in the task's
+   conversation, which other agents of the project can read. Only the page's requests and `workroom task finish` send work, take it back
    (`finish-line/online-back`) or set this: no agent tool and no workflow action does, which a test in
    `engine/finish_line_tests.rs` holds. `crates/workroom/tests/flow_finish_online.py` walks it, and
    `flow_finish_online_failed.py` a check that fails there.
@@ -2423,9 +2453,15 @@ is added. This is the one place where the proxy reads what passes and adds to it
   is sent. Nothing switches that off. `WORKROOM_EXTRA_ROOTS` names a file of more authorities to trust; it only
   adds, and `workroom doctor` says when it is set. The machine's store is found as OpenSSL finds it, so
   `SSL_CERT_FILE` and `SSL_CERT_DIR` put another in its place, and `workroom doctor` says when either is set.
-  The key of a model server of the person's own (`wants_password`) goes over plain HTTP too, to this machine alone: the settings
+  The key of a model server of the person's own (`wants_password`) goes over plain HTTP too, to this machine: the settings
   refuse it for any other address (`agent::server::with_password`), and the proxy looks once more at the address it
-  joined, and sends nothing unless that is a loopback one. `crates/workroom/tests/flow_server_password.py` holds that
+  joined, and sends nothing unless that is a loopback one. The one exception is the person's own: `wants_password =
+  "unencrypted"`, a yes for one server on a private network, asked in the form after what it means is said, and named under
+  "Before you start". It opens the private ranges of RFC 1918, a carrier's or an overlay
+  network's (RFC 6598) and IPv6's unique local ones and nothing else
+  (`proxy::plain_may_reach`), asked again of the address of every connection, so a name that a name service points
+  elsewhere gets no key; and it ends when the account's address becomes another one. `flow_server_unencrypted.py` holds it.
+  `crates/workroom/tests/flow_server_password.py` holds that
   it is where a provider's key is and nowhere else, for every program that runs on such a server, and
   `flow_server_address.py` that Workroom's own questions to a server (below) keep to the same: one on another computer is
   asked over plain HTTP without the key.

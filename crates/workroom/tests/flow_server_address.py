@@ -92,13 +92,14 @@ def server_address(base, others):
         check([(s["password"], len(s["models"])) for s in said] == [(True, 0), (True, 0), (False, 1)],
               "a server that wants a key is told of, and shows its models to the right one alone", str(said)[:500])
 
-        # On another computer over plain http the key stays here, and the person is told why.
+        # On another computer over plain http the key stays here, and the person is told why: on a private network they may let
+        # it go all the same (server_unencrypted), elsewhere they are pointed to https.
         if not far_at:
             print("NOT RUN: this machine has no address but its own loopback, so what is sent to another computer was not looked at")
         else:
             far, far_open = elsewhere
             got, spoken = find(f"{far_at}:{far.port}", password=word), find(f"http://{far_at}:{far.port}", password=word)
-            check(all(g["servers"][0]["password"] is True and "nothing is encrypted" in g["said"] and "https://" in g["said"] for g in (got, spoken))
+            check(all(g["servers"][0]["password"] is True and "nothing is encrypted" in g["said"] and ("https://" in g["said"]) is not g["unencrypted"] for g in (got, spoken))
                   and far.asked and not any(word in (a or "") for _, a in far.asked),
                   "a key is not sent unencrypted to another computer, also not to look, and the person is told why", str((got, spoken)).replace(word, "THE KEY")[:600])
             got = find(f"{far_at}:{far_open.port}", password=word)
@@ -180,8 +181,8 @@ def server_address(base, others):
         h.ok("POST", "/api/accounts/safe/key", {"key": word})
         safe = row("safe")["usage"]
         check(safe.get("ok") is True and safe.get("model_listed") is True and safe.get("room") == 40960, "an https server's row says its model and size", str(safe))
-        h2 = Workroom(base / "h-address-2", {"WORKROOM_CONFIG": str(base / "address-settings-2" / "config.toml")})
-        h2.env.pop("WORKROOM_EXTRA_ROOTS", None); h2.start(); others.append(h2)
+        nobodys, *_ = signed_for(base / "address-tls-2", "DNS:elsewhere.example.org")
+        h2 = Workroom(base / "h-address-2", {"WORKROOM_CONFIG": str(base / "address-settings-2" / "config.toml"), "WORKROOM_EXTRA_ROOTS": str(nobodys)}).start(); others.append(h2)
         before = len(tls.asked)
         got = h2.ok("POST", "/api/model-servers/find", {"base_url": f"localhost:{tls.port}", "password": word})
         check(got["servers"] == [] and "not signed by an authority this computer trusts" in got["said"] and len(tls.asked) == before,

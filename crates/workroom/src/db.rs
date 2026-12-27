@@ -61,7 +61,7 @@ pub mod tries;
 /// (`sent`), the same two of each Finish that was sent to it before (`earlier`, as JSON), and the last one seen `there`, what is in its `way` and `why`, who merged or closed it (`ended_by`) and as
 /// which commit (`merged_as`), since when nothing could be read of it (`unread`), when its work began to go into the
 /// project here (`landed`), who sent it (`person_id`), and whether GitHub merges it by itself (`rules`, `rules_why`,
-/// `armed`, `rules_at`, `again`: `engine::pull_rules`).
+/// `armed`, `rules_at`, `again`: `engine::pull_rules`), or a person does for these files (`person_merges`).
 /// `pull_texts` holds the title and the text of a pull request that is not open yet (`engine::pull_text`): `by` the task's
 /// `agent`, as a draft, or as the `person` sent them, and the last turn there was then (`turn_id`).
 /// `finish_half` holds what a finish that was cut half way left staged in a project, until it is gone from there: whose
@@ -931,8 +931,9 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         ("turns", "read_only", "INTEGER NOT NULL DEFAULT 0"),
         ("turns", "tries", "INTEGER NOT NULL DEFAULT 0"),
         ("turn_line", "tries", "INTEGER NOT NULL DEFAULT 0"),
-        // 1 for a turn that may conclude a combining of two versions: it was told to combine them, or a person's message
-        // began it (`Extra::may_combine`). 0 for every other, and for one from before this was kept
+        // what its agent was told of files with two versions (`engine/combining.rs`, `Told`): 0 nothing, as in every turn
+        // from before this was kept, 1 it was asked to combine them, 2 the same ahead of what the turn is for, 3 in
+        // short, with a message that is about something else (a person's was 1 until 2026-12-26)
         ("turns", "told_combine", "INTEGER NOT NULL DEFAULT 0"),
         // the turn it goes on with, by its id, and whether it takes its agent from its file anew (`turn_line`, above)
         ("turn_line", "stopped", "INTEGER NOT NULL DEFAULT 0"),
@@ -1006,6 +1007,10 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         ("pull_requests", "again", "INTEGER NOT NULL DEFAULT 0"),
         // what is known of a check that failed there on what was sent, as JSON (`engine/pull_failed.rs`)
         ("pull_requests", "failed", "TEXT NOT NULL DEFAULT ''"),
+        // the files that have a person merge it, as they were told at Finish; empty for none, null where an earlier
+        // Workroom took the Finish (`engine/pull_files.rs`)
+        ("finish_line", "person_merges", "TEXT"),
+        ("pull_requests", "person_merges", "TEXT"),
     ] {
         if !has_col(tx, table, column)? {
             tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"))

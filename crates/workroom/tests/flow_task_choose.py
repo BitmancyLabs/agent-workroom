@@ -62,8 +62,12 @@ def task_choose(base, others):
           and json.loads(ran[1][1])["moved"] == {"step": "test", "agent_started": None}, "while its step still runs, it is not said that no agent started", str(ran))
     moves = len(h.entries("task.move", task=t))
     plain = h.new_task(p, "say hi", title="Built in")
-    no = [run("choose", t, "nope"), run("move", t, "nowhere"), run("move", t, "ask", "words"), run("choose", plain, "approve")]
-    check([c for c, _ in no] == [1] * 4 and "it has approve, rework" in no[0][1] and "has no step" in no[1][1] and "--again" in no[2][1]
+    no = [run("choose", t, "nope"), run("move", t, "nowhere"), run("move", t, "ask", "words"), run("choose", plain, "approve"), run("move", t, "Your word"), run("move", plain, "todo", "words")]
+    there = f'workroom task move: task {t} is in the step "ask" already, and nothing was done: --again runs it once more'
+    send = "; `workroom task send %s` reaches its agent\n"
+    check(no[2][1] == there + send % t and no[4][1] == there + "\n" and "already, and nothing was done" + send % plain in no[5][1],
+          "a move to the step the item is in is refused in the command's own words, which say what to type", str(no))
+    check([c for c, _ in no] == [1] * 6 and "it has approve, rework" in no[0][1] and "has no step" in no[1][1]
           and "built-in workflow" in no[3][1] and [run("choose", t)[0], run("move", t)[0]] == [2, 2] and len(h.entries("task.move", task=t)) == moves,
           "what the workflow does not offer is refused in Workroom's words, and nothing moves", str(no))
     code, said = run("choose", t, "approve")

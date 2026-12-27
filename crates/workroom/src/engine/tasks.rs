@@ -3,6 +3,7 @@
 
 use super::part_copies::has_worktree;
 use super::*;
+use std::time::Instant;
 
 /// The folder a person named for a project, by its real path: as a folder is named when a project is added any other
 /// way (`adding::real_folder`), so a path typed from the home folder (`~/code/app`) is taken here as it is there.
@@ -975,18 +976,14 @@ impl Engine {
         let for_the_agent =
             |t: &versions::TwoVersions| t.for_the_agent() || (look && t.can_be_looked_for());
         let mut ask_instead = None;
-        // Files with two versions and no marks in them, and as the agent is told of them.
+        // Files with two versions and no marks in them.
         let mut open: Vec<versions::TwoVersions> = Vec::new();
-        let mut unmarked = String::new();
-        // Files with no mark left that no turn which ended well combined: the turn at them was cut, or failed.
-        let mut unsure: Vec<String> = Vec::new();
         // Who changed the files too, or what is left of them, as the conversation says it.
         let mut who = String::new();
-        // What is combined is the version online, not the project's own (`finish_online.rs`).
-        let mut online = false;
         // The other projects the task changes too (`parts_update.rs`).
         let parts;
-        let (base, files, again) = 'merged: {
+        // The files, and what the agent is asked to do about them (`combining.rs`).
+        let (files, text) = 'merged: {
             let one_at_a_time = self.starting.of(task_id);
             if called_off() {
                 return self.task_view(task_id);
@@ -1026,40 +1023,26 @@ impl Engine {
                     // Settled whole, and Workroom stopped before it was committed.
                     self.end_update(task_id, wt)?;
                     if !parts.clashes.is_empty() {
-                        break 'merged (base.to_string(), Vec::new(), false);
+                        break 'merged (Vec::new(), parts.told());
                     }
                     self.name_parts(task_id, wt)?;
                     self.check_after_turn(task_id);
                     return self.task_view(task_id);
                 }
                 let mut left = without(all, &open);
-                let marked = worktree::still_marked(wt).map_err(|e| no(500, e))?;
-                unsure = left.clone();
-                unsure.retain(|f| !marked.contains(f));
                 if left.is_empty() && !open.iter().any(for_the_agent) {
                     self.ask_which_version(task_id, 0, &open);
                     return self.task_view(task_id);
                 }
-                let whole = self
-                    .unsure_versions(&task, &project, &unsure)
-                    .map_err(|e| no(500, e))?;
-                // All in one go: what was put there before is cleared.
-                self.put_versions(&task, &[open.clone(), whole.clone()].concat(), look)
-                    .map_err(|e| no(500, e))?;
-                let mut told = vec![
-                    Self::told_of_unsure(&whole),
-                    Self::told_of_versions(wt, &open, look),
-                ];
-                told.retain(|t| !t.is_empty());
-                unmarked = told.join("\n\n");
                 left.extend(open.iter().map(|t| t.file.clone()));
-                online = self.joins_online(&project, wt);
-                who = if online {
+                who = if self.joins_online(&project, wt) {
                     self.who_changed_words(&task, &project, &left)
                 } else {
                     format!("Not combined yet: {}", left.join(", "))
                 };
-                (base.to_string(), left, true)
+                let how = (true, look);
+                let text = self.words_to_combine(&task, &project, &left, &open, how, &parts)?;
+                (left, text)
             } else {
                 // Anything Workroom brought back and could not commit goes onto the branch first.
                 self.save_rest(task_id, wt, "work not yet committed, before an update")
@@ -1136,7 +1119,7 @@ impl Engine {
                 match outcome {
                     worktree::Updated::UpToDate if unmade.is_some() => {
                         ask_instead = unmade;
-                        (base.to_string(), due.files, false)
+                        (due.files, String::new())
                     }
                     worktree::Updated::UpToDate if added => {
                         // What others built on may have been newer than what the task started from.
@@ -1148,7 +1131,7 @@ impl Engine {
                             )
                         })?;
                         if !parts.clashes.is_empty() {
-                            break 'merged (base.to_string(), Vec::new(), false);
+                            break 'merged (Vec::new(), parts.told());
                         }
                         self.name_parts(task_id, wt)?;
                         self.check_after_turn(task_id);
@@ -1161,7 +1144,7 @@ impl Engine {
                             format!("The task's branch already has everything from this project's {base}.")
                         }}));
                         if !parts.clashes.is_empty() {
-                            break 'merged (base.to_string(), Vec::new(), false);
+                            break 'merged (Vec::new(), parts.told());
                         }
                         if parts.moved {
                             self.name_parts(task_id, wt)?;
@@ -1194,10 +1177,10 @@ impl Engine {
                         self.set_task(task_id, TaskState::Idle, &format!("updated from {base}"));
                         if unmade.is_some() {
                             ask_instead = unmade;
-                            break 'merged (base.to_string(), due.files, false);
+                            break 'merged (due.files, String::new());
                         }
                         if !parts.clashes.is_empty() {
-                            break 'merged (base.to_string(), Vec::new(), false);
+                            break 'merged (Vec::new(), parts.told());
                         }
                         self.name_parts(task_id, wt)?;
                         // What the merge made is new: the last check was of the work before it.
@@ -1235,10 +1218,10 @@ impl Engine {
                             );
                             return self.task_view(task_id);
                         }
-                        self.put_versions(&task, &open, look)
-                            .map_err(|e| no(500, e))?;
-                        unmarked = Self::told_of_versions(wt, &open, look);
-                        (base.to_string(), files, false)
+                        let how = (false, look);
+                        let text =
+                            self.words_to_combine(&task, &project, &files, &open, how, &parts)?;
+                        (files, text)
                     }
                 }
             }
@@ -1251,58 +1234,9 @@ impl Engine {
             );
             return self.task_view(task_id);
         }
-        let mut git =
-            "Do not run git: Workroom concludes the merge when your turn ends.".to_string();
-        let base = if online {
-            git.push_str(
-                " Your task was finished, and is taken up again only for this: its branch has all work that was finished \
-                 here, yours too, and what comes in is the version of the project that others made online meanwhile.",
-            );
-            format!("{base}, as it is online now,")
-        } else {
-            base
-        };
-        let mut marked = without(files.clone(), &open);
-        marked.retain(|f| !unsure.contains(f));
-        let pieces = if marked.is_empty() {
-            String::new()
-        } else {
-            let task = self.row("tasks", task_id)?;
-            let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
-            self.told_of_parts(&task, &project, &marked)
-        };
-        let not_yet = if again {
-            "it is not concluded yet: "
-        } else {
-            ""
-        };
-        let text = if marked.is_empty() {
-            format!(
-                "Workroom merged the branch {base} into your task's branch, and {not_yet}some files have two versions. \
-                 {git}{}\n\n{unmarked}",
-                self.due_told(task_id)
-            )
-        } else {
-            format!(
-                "Workroom merged the branch {base} into your task's branch, and {not_yet}these files have conflicts: {}.\n\
-                 In each of them both sides are marked with lines that start with <<<<<<<, ======= and >>>>>>>. Resolve every \
-                 conflict so that the result keeps what both sides meant, remove every marker line, and change nothing else. \
-                 Make a file that a build writes again with that build, from the combined sources, rather than by hand. \
-                 {git}{}{pieces}{}{unmarked}",
-                marked.join(", "),
-                self.due_told(task_id),
-                if unmarked.is_empty() { "" } else { "\n\n" },
-            )
-        };
         // The two versions are combined already, and only the command that writes the made files did not work.
         let only_unmade = ask_instead.is_some();
-        let mut text = ask_instead.unwrap_or(text);
-        // In its own project nothing clashes, or it does there too.
-        if files.is_empty() {
-            text = parts.told();
-        } else if !parts.clashes.is_empty() {
-            text = format!("{text}\n\n{}", parts.told());
-        }
+        let text = ask_instead.map_or(text, |ask| combining::with_more(ask, &parts.told()));
         // Who that is, where the task goes through several agents (`writer.rs`).
         let agent = self
             .who_combines(&self.row("tasks", task_id)?, None)
@@ -1545,9 +1479,20 @@ impl Engine {
     }
 
     /// Give a task up: its sandboxes and its worktree go, its branch stays in the project. For a task that
-    /// cannot be started, or whose work is not wanted.
+    /// cannot be started, or whose work is not wanted. The person pressed it: again after a refusal, it sets aside what
+    /// can't be saved (`discard_keeps.rs`).
     pub fn discard(&self, task_id: i64) -> R<Value> {
-        let done = self.discard_alone(task_id)?;
+        self.discard_pressed(task_id, Some(Instant::now()))
+    }
+
+    /// The same by Workroom itself: nobody reads the refusal, so work that can't be saved holds it back each time.
+    pub(super) fn discard_unasked(&self, task_id: i64) -> R<Value> {
+        self.discard_pressed(task_id, None)
+    }
+
+    /// `pressed`: when the person asked for it.
+    pub(super) fn discard_pressed(&self, task_id: i64, pressed: Option<Instant>) -> R<Value> {
+        let done = self.discard_alone(task_id, pressed)?;
         self.drop_sides(task_id);
         self.drop_parts(task_id);
         Ok(done)
@@ -1576,7 +1521,7 @@ impl Engine {
         Ok(true)
     }
 
-    fn discard_alone(&self, task_id: i64) -> R<Value> {
+    fn discard_alone(&self, task_id: i64, pressed: Option<Instant>) -> R<Value> {
         let _one_at_a_time = self.starting.of(task_id);
         let task = self.row("tasks", task_id)?;
         // The worktree in a side question's row is its task's: it never goes with the question (`aside_gone.rs`).
@@ -1604,11 +1549,11 @@ impl Engine {
         self.not_while_flowing(task_id)?;
         self.finish_not_owed(task_id)?;
         // First of all: where it can't be, nothing is let go.
-        let beside = self.save_copies(&task)?;
+        let beside = self.save_copies(&task, pressed)?;
         self.pull_let_go(task_id)?;
         let mut aside = None;
-        for copy in &beside.unreadable {
-            let at = self.set_copy_aside(copy);
+        for (copy, not_saved) in &beside.aside {
+            let at = self.set_copy_aside(copy, not_saved.as_deref());
             let at = at.map_err(|e| no(409, format!("The task was not discarded. {e}")))?;
             aside = aside.or(at.filter(|_| copy["id"] == task_id));
         }
@@ -1645,6 +1590,7 @@ impl Engine {
         };
         self.emit(task_id, 0, "note", beside.note(text));
         self.set_task(task_id, TaskState::Discarded, "discarded");
+        lock(&self.not_saved).remove(&task_id);
         Ok(json!({"ok": true}))
     }
 
@@ -1726,7 +1672,7 @@ fn in_files(files: &[String]) -> String {
 }
 
 /// `files` but those of `open`.
-fn without(mut files: Vec<String>, open: &[versions::TwoVersions]) -> Vec<String> {
+pub(super) fn without(mut files: Vec<String>, open: &[versions::TwoVersions]) -> Vec<String> {
     files.retain(|f| !open.iter().any(|t| t.file == *f));
     files
 }

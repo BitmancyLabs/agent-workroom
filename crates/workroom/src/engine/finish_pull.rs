@@ -173,6 +173,15 @@ fn upper(mut words: String) -> String {
     words
 }
 
+/// Who merges it there: GitHub, a person for the files `held`, or somebody.
+pub(super) fn who_merges_it(rules: bool, held: &str) -> String {
+    match (rules, held) {
+        (true, _) => "GitHub merges it by itself once its rules are met".into(),
+        (_, "") => "Somebody merges it there".into(),
+        (_, held) => format!("A person merges it online, because it changes {held}"),
+    }
+}
+
 /// How a task's pull request reads: in few words, and why.
 pub(super) fn words(row: &Value) -> (String, String) {
     let (it, by) = (named(row), text(row, "ended_by"));
@@ -220,6 +229,28 @@ pub(super) fn words(row: &Value) -> (String, String) {
             }
             if let Some(own) = pull_rules::words(row).or_else(|| pull_failed::words(row)) {
                 return own;
+            }
+            let held = text(row, "person_merges");
+            let person = who_merges_it(false, held);
+            let waits = match text(row, "way") {
+                pull_rules::PERSON => {
+                    return (
+                        format!("Waits for a person to merge it online, because it changes {held}"),
+                        "No check is in its way there. If GitHub asks for a review, that comes first. Merge it in its pull request".into(),
+                    )
+                }
+                pull_rules::BY_GITHUB => who_merges_it(true, held),
+                pull_rules::UNSEEN => format!(
+                    "{person}. Workroom can't see whether its checks there have ended: look at its pull request"
+                ),
+                "" if !held.is_empty() => {
+                    format!("{person}. Nothing is to be done while its checks run there")
+                }
+                _ => String::new(),
+            };
+            if !waits.is_empty() {
+                let here = "The project here stays as it is until it is merged";
+                return ("Waits online".into(), format!("{waits}. {here}"));
             }
             let (short, why) = match text(row, "way") {
                 "clash" => (
@@ -667,7 +698,8 @@ impl Engine {
         let before = self.pull_row(task_id);
         let (_, rules) = pull_rules::goes_where(text(row, "goes"));
         let words = Words::of(text(row, "says")).unwrap_or_else(|| pull_text::plain(&task));
-        let sent = self.pull_send(&task, project, &there, seen, rules, &words);
+        let who = (rules, row["person_merges"].as_str());
+        let sent = self.pull_send(&task, project, &there, seen, who, &words);
         if let Err(e) = &sent {
             self.pull_not_sent(task_id, before.as_ref())
                 .map_err(|_| no(e.status, e.text.clone()))?;
@@ -732,9 +764,10 @@ impl Engine {
                     db::exec(
                         c,
                         "UPDATE pull_requests SET state = ?1, seen = ?2, sent = ?3, earlier = ?4, branch = ?5, base = ?6, way = ?7, \
-                         why = ?8, ended_by = ?9, merged_as = ?10, url = ?11, number = ?12, rules = ?14, rules_why = ?15 WHERE task_id = ?13",
+                         why = ?8, ended_by = ?9, merged_as = ?10, url = ?11, number = ?12, rules = ?14, rules_why = ?15, \
+                         person_merges = ?16 WHERE task_id = ?13",
                         params![all[0], all[1], all[2], all[3], all[4], all[5], all[6], all[7], all[8], all[9], all[10],
-                            int(&b, "number"), task_id, all[11], all[12]],
+                            int(&b, "number"), task_id, all[11], all[12], b["person_merges"].as_str()],
                     )
                 })?;
             }
@@ -749,7 +782,7 @@ impl Engine {
         project: &Value,
         there: &There,
         seen: &str,
-        rules: bool,
+        (rules, held): (bool, Option<&str>),
         words: &Words,
     ) -> R<Value> {
         let task_id = int(task, "id");
@@ -861,17 +894,17 @@ impl Engine {
             db::exec(
                 c,
                 "INSERT INTO pull_requests (task_id, project_id, state, repo, base, branch, number, url, seen, sent, since, person_id, earlier, \
-                   rules, rules_at) \
-                 VALUES (?1, ?2, 'sending', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?10) \
+                   rules, rules_at, person_merges) \
+                 VALUES (?1, ?2, 'sending', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?10, ?14) \
                  ON CONFLICT (task_id) DO UPDATE SET state = 'sending', repo = excluded.repo, base = excluded.base, \
                    branch = excluded.branch, number = excluded.number, url = excluded.url, seen = excluded.seen, \
                    sent = excluded.sent, way = '', why = '', ended_by = '', unread = 0, landed = 0, \
                    merged_as = '', there = '', since = excluded.since, person_id = excluded.person_id, earlier = excluded.earlier, \
-                   rules = excluded.rules, rules_why = '', again = 0, \
+                   rules = excluded.rules, rules_why = '', again = 0, person_merges = excluded.person_merges, \
                    armed = CASE excluded.number WHEN 0 THEN '' ELSE armed END, rules_at = excluded.rules_at",
                 params![task_id, int(project, "id"), there.repo.words(), there.base(), branch, number,
                     row.as_ref().map_or("", |r| text(r, "url")), seen, sent, now(), people::at_hand(), json!(parts).to_string(),
-                    if rules { pull_rules::ON } else { "" }],
+                    if rules { pull_rules::ON } else { "" }, held],
             )
         })?;
         drop(told);
@@ -928,19 +961,22 @@ impl Engine {
             json!({"repo": there.repo.words(), "number": pull.number, "url": pull.url, "branch": branch, "into": there.base(),
                 "head": seen, "sent": sent, "again": number != 0, "rules": rules}),
         );
+        let who = who_merges_it(rules, held.unwrap_or(""));
         let text = if number == 0 {
             format!(
-                "Sent online as pull request #{} on {}: {}. {}{}The project here stays as it is until it is merged there; then \
+                "Sent online as pull request #{} on {}: {}. {}{who}. The project here stays as it is until it is merged there; then \
                  this task is finished by itself.",
                 pull.number,
                 there.repo.words(),
                 pull.url,
                 // Opened just before a stop, or by somebody there.
-                if was_there { "It was open there already and keeps its title and text: change them there. " } else { "" },
-                if rules { "GitHub merges it by itself once its rules are met. " } else { "" }
+                if was_there { "It was open there already and keeps its title and text: change them there. " } else { "" }
             )
         } else {
-            format!("Added to pull request #{}: {}.", pull.number, pull.url)
+            format!(
+                "Added to pull request #{}: {}. {who}.",
+                pull.number, pull.url
+            )
         };
         self.emit(task_id, 0, "note", json!({ "text": text }));
         self.read_settled_notices(task_id);
@@ -1165,6 +1201,9 @@ impl Engine {
         }
         let dir = Path::new(project.folder());
         let asked = |e: String| {
+            if !dir.is_dir() {
+                return no(409, format!("Nothing was done: the project's folder {} is not there, and {} is closed from it. Try it again once the folder is back.", dir.display(), named(&row)));
+            }
             no(
                 409,
                 format!(

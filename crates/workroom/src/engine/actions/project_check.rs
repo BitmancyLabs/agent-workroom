@@ -637,9 +637,13 @@ impl Engine {
     }
 
     /// What the conversation says came of a failed check since it ended: whether its agent has it, as a message to it
-    /// or a move of the item says, or not, as Workroom said why it sent none or its workflow stopped. None: nothing
-    /// came of it yet.
-    fn came_of_failure(&self, task_id: i64, check: &Value) -> R<Option<bool>> {
+    /// or a move of the item says, or not, as Workroom said why it sent none or, of one online, its workflow stopped.
+    /// None: nothing came of it yet.
+    pub(in crate::engine) fn came_of_failure(
+        &self,
+        task_id: i64,
+        check: &Value,
+    ) -> R<Option<bool>> {
         // After one that failed online only a message that tells of it counts, not one of the person's.
         let (mark, opening) = match check["online"].is_i64() {
             true => ("$.online", check_fix::ONLINE_OPENING),
@@ -656,7 +660,7 @@ impl Engine {
                    OR kind = 'note' AND COALESCE(json_extract(data, ?5 || '_fix'), json_extract(data, ?5 || '_held'), \
                      json_extract(data, ?5 || '_fix_done'), json_extract(data, ?5 || '_not_sent'), \
                      json_extract(data, '$.moved')) IS NOT NULL \
-                   OR kind = 'note' AND json_extract(data, '$.workflow.waiting') = 'flagged') ORDER BY id LIMIT 1",
+                   OR ?5 = '$.online' AND kind = 'note' AND json_extract(data, '$.workflow.waiting') = 'flagged') ORDER BY id LIMIT 1",
                 params![task_id, check["after"].as_i64(), check["id"].as_i64(), opening, mark],
             )
         })?;

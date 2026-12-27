@@ -20,7 +20,7 @@ class Combining(Ahead):
     words of a prompt file, which a test changes; in `talks` a message starts it by the step's own list."""
     def __init__(self, base, others, name, **more):
         super().__init__(base, others, name, **more)
-        self.made = 0
+        self.made, self.on = 0, "combines"
         self.does("")
         step = lambda id, on: step_yaml(id, id.title(), "active", agent="quick", prompt="prompts/write.md", on=on, outcomes={"done": "rest"})
         self.flow("combines", step("write", WORKS), step("talks", {"comment": ["start_agent"], "turn_end": ["use_outcome"]}),
@@ -39,7 +39,7 @@ class Combining(Ahead):
         lines = "\n".join(mine.values()) + more
         if workflow:
             self.does(lines)
-            t = self.h.new_task(p, "Work.", title="Two versions", workflow="combines", **also)
+            t = self.h.new_task(p, "Work.", title="Two versions", workflow=self.on, **also)
             self.h.move(t, "write")
             self.h.wait(t, lambda v: rested(v) and v["task"]["step"] == "rest")
         else:
@@ -62,8 +62,32 @@ class Combining(Ahead):
         assert v["turns"][-1]["state"] == "failed" and self.open(t), v["turns"][-1]
         return t
 
+    def in_two_projects(self, other="login"):
+        """An item whose copy of another project, named `other`, has a file with two versions, which its agent was asked to
+        combine and left as it is; and that copy."""
+        h, base = self.h, self.base
+        repo = new_repo(base / f"repo-{self.name}-{other}")
+        (repo / "b.txt").write_text("start\n"); git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "start")
+        login = h.ok("POST", "/api/projects", {"path": str(repo), "name": other})["id"]
+        app = h.ok("POST", "/api/projects", {"path": str(new_repo(base / f"repo-{self.name}-{other}-app")), "name": f"app of {other}"})["id"]
+        h.ok("POST", f"/api/projects/{app}/together", {"projects": [login]})
+        self.does(f"writenow ../more/{other}/b.txt task")
+        t = h.new_task(app, "Work.", title="In two projects", workflow=self.on, also=[login])
+        h.move(t, "write"); h.wait(t, lambda v: rested(v) and v["task"]["step"] == "rest")
+        (repo / "b.txt").write_text("project\n"); git(repo, "commit", "-q", "-a", "-m", "newer")
+        self.update(t)
+        with sqlite3.connect(f"file:{pathlib.Path(h.home) / 'workroom.db'}?mode=ro", uri=True) as db:
+            copy = pathlib.Path(db.execute("SELECT worktree FROM tasks WHERE part_of = ?", (t,)).fetchone()[0])
+        assert self.open(t, copy) == ["b.txt"], self.open(t, copy)
+        return t, copy
+
     def rerun(self, t, text, until_=lambda v: rested(v)):
-        """Run the step again, from wherever the item is, with an agent that is told of `text` alone."""
+        """Run the step again, from wherever the item is, with an agent that is told of `text` alone: a command of its own
+        takes no words of Workroom's with it."""
+        return self.run_again(t, "/as-written\n" + text, until_)
+
+    def run_again(self, t, text, until_=lambda v: rested(v)):
+        """The same with a step as any other, whose agent is told of the two versions too."""
         self.does(text)
         now = self.h.task(t)
         n = len(now["turns"])
@@ -171,20 +195,7 @@ def told_to_combine(base, others):
     piece("a document", document)
 
     def other_project():
-        repo = new_repo(base / "repo-tc-login")
-        (repo / "b.txt").write_text("start\n"); git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "start")
-        login = h.ok("POST", "/api/projects", {"path": str(repo), "name": "login"})["id"]
-        own = new_repo(base / "repo-tc-app")
-        app = h.ok("POST", "/api/projects", {"path": str(own), "name": "app"})["id"]
-        h.ok("POST", f"/api/projects/{app}/together", {"projects": [login]})
-        w.does("writenow ../more/login/b.txt task")
-        t = h.new_task(app, "Work.", title="In two projects", workflow="combines", also=[login])
-        h.move(t, "write"); h.wait(t, lambda v: rested(v) and v["task"]["step"] == "rest")
-        (repo / "b.txt").write_text("project\n"); git(repo, "commit", "-q", "-a", "-m", "newer")
-        w.update(t)
-        with sqlite3.connect(f"file:{pathlib.Path(h.home) / 'workroom.db'}?mode=ro", uri=True) as db:
-            copy = pathlib.Path(db.execute("SELECT worktree FROM tasks WHERE part_of = ?", (t,)).fetchone()[0])
-        assert w.open(t, copy) == ["b.txt"], w.open(t, copy)
+        t, copy = w.in_two_projects()
         v = w.rerun(t, "writenow ../more/login/b.txt whole b")
         check(v["turns"][-1]["state"] == "failed" and OPEN + "../more/login/b.txt." in v["turns"][-1]["outcome"] and w.open(t, copy) == ["b.txt"],
               "in another project of the task the file stays open too", json.dumps(v["turns"][-1])[:900])
@@ -311,9 +322,9 @@ def told_to_combine_ends(base, others):
             w.concluded(t, both, f"{kind}: so does one that its account's limit cut")
         piece(f"{kind}: a limit", limit)
 
-    def joined():
+    def with_the_step():
         w.later(-w.ahead); t = w.behind(more=combines)  # the clock ahead by hours, the step would begin a new conversation
-        w.does("say the step")
+        w.does("told\nsay the step")
         w.cfg.write_text(w.cfg.read_text() + '[machine]\nturns = "1"\n')
         first = w.new("say begun\nwaitfor go", "Has the place")
         w.ran(first, "begun")
@@ -323,10 +334,11 @@ def told_to_combine_ends(base, others):
         h.ok("POST", f"/api/tasks/{t}/update")
         h.go(first)
         v = h.wait(t, lambda v: len(v["turns"]) > n and rested(v))
-        check(len(v["turns"]) == n + 1 and "Then go on with this" in v["turns"][-1]["prompt"], "the request is joined to the step's turn", v["turns"][-1]["prompt"][:600])
-        w.concluded(t, both, "a step's turn that the request was joined to ends it")
+        check(len(v["turns"]) == n + 1 and v["turns"][-1]["prompt"].startswith("told\nsay the step") and any("these files have conflicts: a.txt, c.txt." in s for s in says(v)),
+              "the step's turn does what was asked on its way", json.dumps([v["turns"][-1]["prompt"], says(v)[-6:]])[:900])
+        w.concluded(t, both, "a step's turn that takes the request's place ends it")
         w.cfg.write_text(w.cfg.read_text().replace('turns = "1"', 'turns = "4"'))
-    piece("a request joined to a step's turn", joined)
+    piece("a step's turn in the place of the request", with_the_step)
 
     def stopped():
         t = w.behind(more=held)

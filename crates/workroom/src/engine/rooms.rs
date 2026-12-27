@@ -257,7 +257,7 @@ impl Engine {
             // Nothing half made is left, whichever step failed: the chats made so far go, and so does the room. A
             // second try makes the team chat once.
             for m in &members {
-                let _ = self.discard(*m);
+                let _ = self.discard_unasked(*m);
             }
             let _ = self.db(|c| {
                 db::exec(

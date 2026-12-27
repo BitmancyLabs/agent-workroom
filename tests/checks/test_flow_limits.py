@@ -176,6 +176,18 @@ class TestATimeLimit(unittest.TestCase):
         self.assertIs(signal.getsignal(signal.SIGALRM), before, "what an alarm did before is not put back")
         time.sleep(0.6)  # an alarm left behind would go off here
 
+    def test_a_record_is_read_while_its_last_entry_is_being_written(self):
+        self.addCleanup((folder := tempfile.TemporaryDirectory()).cleanup)
+        record = pathlib.Path(folder.name) / "ledger.ndjson"
+        whole = '{"action":"note","said":"grün"}\n'.encode()
+        for cut in range(len(whole)):
+            record.write_bytes(whole + whole[:cut])
+            self.assertEqual([e["action"] for e in flowlib().whole_entries(record)], ["note"], cut)
+        # A damaged line before the last is not passed over.
+        record.write_bytes(whole[:9] + b"\n" + whole)
+        with self.assertRaises(ValueError):
+            flowlib().whole_entries(record)
+
     def test_the_limit_is_not_an_error_a_part_may_catch(self):
         self.assertFalse(issubclass(flowlib().TookTooLong, Exception))
 
@@ -209,7 +221,9 @@ class TestATimeLimit(unittest.TestCase):
         began = time.time()
         r = subprocess.run([sys.executable, str(tests / "flow.py"), "/bin/true", *args], capture_output=True, text=True,
                            timeout=90, env={**os.environ, "FLOW_FOLDER": str(top), **(env or {})})
-        return r.stdout + r.stderr, r.returncode, time.time() - began, top.name
+        # What it says first where no sandbox can be made (scripts/as_in_a_task.py) is no word of the run.
+        said = "".join(line for line in r.stderr.splitlines(True) if not line.startswith("as_in_a_task: "))
+        return r.stdout + said, r.returncode, time.time() - began, top.name
 
     def left(self, token):
         return subprocess.run(["pgrep", "-f", f"time.sleep\\(600\\).*{token}"], capture_output=True, text=True).stdout

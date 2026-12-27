@@ -48,9 +48,6 @@ use std::time::Instant;
 const NAMED: usize = 3;
 /// What a copy of the person's edit is called when they have a cut finish taken back over it.
 const COPY: &str = "as it was at the restart";
-/// What comes of one that waits in a project whose finished work goes in online.
-const ONLINE_WHY: &str =
-    "It is sent by itself, as a pull request, and comes in once it is merged there";
 /// How a merge the person's own work is in the way of ends its advice.
 const GOES_ON: &str = "the line goes on by itself";
 /// How long a task that did not go in for a fault of Workroom's own (its database) is left before the next try, and how
@@ -258,6 +255,13 @@ pub(super) enum Landed {
 /// Whether its work goes online, as the person was shown when they finished it.
 fn online(row: &Value) -> bool {
     !text(row, "goes").is_empty()
+}
+
+/// What comes of one that is to go online, and who merges it there.
+fn online_why(row: &Value) -> String {
+    let (_, rules) = pull_rules::goes_where(text(row, "goes"));
+    let who = finish_pull::who_merges_it(rules, text(row, "person_merges"));
+    format!("It goes online by itself, as a pull request. {who}, and then it comes in here")
 }
 
 /// Whether what was noted for the task at this place in the line is younger than `holds`.
@@ -513,6 +517,7 @@ impl Engine {
         };
         let again = self.finish_failed_for(project_id) == Some(task_id);
         let goes = self.finish_goes_to(task_id, project);
+        let held = self.held_files(task_id, project);
         self.pull_words_sent(task_id, says)?;
         // An earlier Workroom writes none, and is refused by the database: it would take the task alone (`db/together.rs`).
         let parts = i64::try_from(self.parts_of(task_id)?.len()).unwrap_or(1);
@@ -559,11 +564,11 @@ impl Engine {
             )?;
             db::exec(
                 c,
-                "INSERT INTO finish_line (task_id, project_id, pos, since, run, state, seen, choices, checked, rounds, person_id, goes, parts, says) \
-                 VALUES (?1, ?2, COALESCE(?8, (SELECT COALESCE(MAX(pos), 0) + 1 FROM finish_line)), ?3, ?4, 'waits', ?5, ?6, ?7, ?9, ?10, ?11, ?12, ?13) \
+                "INSERT INTO finish_line (task_id, project_id, pos, since, run, state, seen, choices, checked, rounds, person_id, goes, parts, says, person_merges) \
+                 VALUES (?1, ?2, COALESCE(?8, (SELECT COALESCE(MAX(pos), 0) + 1 FROM finish_line)), ?3, ?4, 'waits', ?5, ?6, ?7, ?9, ?10, ?11, ?12, ?13, ?14) \
                  ON CONFLICT (task_id) DO UPDATE SET seen = excluded.seen, choices = excluded.choices, \
-                   kind = '', person_id = excluded.person_id, goes = excluded.goes, says = excluded.says",
-                params![task_id, project_id, now(), run, seen, choices, checked, pos, int(&shown, "rounds"), people::at_hand(), goes, parts, says],
+                   kind = '', person_id = excluded.person_id, goes = excluded.goes, says = excluded.says, person_merges = excluded.person_merges",
+                params![task_id, project_id, now(), run, seen, choices, checked, pos, int(&shown, "rounds"), people::at_hand(), goes, parts, says, held],
             )
         })?;
         Ok(())
@@ -2189,7 +2194,7 @@ impl Engine {
                 let (words, why, its) = match text(r, "state") {
                     "going" if online(r) && own.is_empty() => {
                         ahead += 1;
-                        ("Being sent online now".into(), String::new(), 0)
+                        ("Being sent online now".into(), online_why(r), 0)
                     }
                     "going" => {
                         ahead += 1;
@@ -2233,7 +2238,7 @@ impl Engine {
                                 format!("The line stands still: {why}")
                             }
                             (None, None) if still => "The line stands still".into(),
-                            (None, None) if online(r) => ONLINE_WHY.into(),
+                            (None, None) if online(r) => online_why(r),
                             (None, None) => "It goes in by itself".into(),
                         };
                         let words = if online(r) && held.is_none() && ahead == 1 {

@@ -100,12 +100,16 @@ fn told_in(copy: &Value) -> i64 {
 }
 
 impl Engine {
-    /// Move a task's copy that git can't read (`copy` is its row, or a part's) to `unreadable-copies` in the data folder,
-    /// for it may hold files that are nowhere else. The conversation and the record say where it is, whatever comes after.
-    /// Nothing deletes it: neither a failed move, nor a later look. A removal of Workroom's own has given the folder
-    /// another name first ([`ASIDE`]), so what stands under its own name is no such leftover. One with nothing in it is
-    /// deleted, and gives None.
-    pub(super) fn set_copy_aside(&self, copy: &Value) -> Result<Option<PathBuf>, String> {
+    /// Move a task's copy that git can't read, or whose work can't be saved for the reason `not_saved` (`copy` is its row,
+    /// or a part's), to `unreadable-copies` in the data folder, for it may hold files that are nowhere else. The
+    /// conversation and the record say where it is, whatever comes after. Nothing deletes it: neither a failed move, nor a
+    /// later look. A removal of Workroom's own has given the folder another name first ([`ASIDE`]), so what stands under
+    /// its own name is no such leftover. One with nothing in it is deleted, and gives None.
+    pub(super) fn set_copy_aside(
+        &self,
+        copy: &Value,
+        not_saved: Option<&str>,
+    ) -> Result<Option<PathBuf>, String> {
         let wt = Path::new(copy["worktree"].as_str().unwrap_or(""));
         let project = self.row("projects", copy["project_id"].as_i64().unwrap_or(0));
         let project = project.map_err(|e| e.text)?;
@@ -117,7 +121,10 @@ impl Engine {
         let (id, task_id) = (copy["id"].as_i64().unwrap_or(0), told_in(copy));
         let name = project["name"].as_str().filter(|_| id != task_id);
         let whose = name.map_or(String::new(), |name| format!(" for {name}"));
-        let what = format!("The task's folder{whose} could not be read");
+        let what = match not_saved {
+            Some(why) => format!("The work in the task's folder{whose} could not be saved: {why}"),
+            None => format!("The task's folder{whose} could not be read"),
+        };
         let dir = self.home.join("unreadable-copies");
         let moved = crate::fsutil::private_dir(&dir).and_then(|()| {
             let to = crate::fsutil::free_name(&dir, &format!("t{id}-{}", now()));
@@ -128,10 +135,11 @@ impl Engine {
             if e.contains("(os error 18)") {
                 e = format!("{} is on another disk than Workroom's own folder", wt.display());
             }
-            format!("{what}. It could not be set aside either, so it stays where it is, with everything in it: {e}")
+            format!("{what}. The folder could not be set aside either, so it stays where it is, with everything in it: {e}")
         })?;
         worktree::drop_joining(repo, wt);
-        let text = format!("{what}. It was set aside with everything in it, and is now at {}. Take from it what you still need: Workroom does not delete it by itself.", to.display());
+        // The place comes first: the page cuts a long reason short.
+        let text = format!("The task's folder{whose} was set aside with everything in it, and is now at {}. Take from it what you still need: Workroom does not delete it by itself. {what}.", to.display());
         self.emit(task_id, 0, "note", json!({"text": text, "set_aside": to}));
         let mut detail = json!({"what": "set aside", "folder": to, "was": wt, "why": what});
         if id != task_id {
@@ -153,7 +161,7 @@ impl Engine {
         if !can_read(Path::new(folder)) {
             return Err(no(409, format!("the project's folder {folder} can't be read now, so the task's folder was left as it is. Try again once the project's folder is back")));
         }
-        let moved = self.set_copy_aside(copy).map_err(|e| no(409, e));
+        let moved = self.set_copy_aside(copy, None).map_err(|e| no(409, e));
         moved.map(drop)
     }
 
@@ -294,7 +302,7 @@ impl Engine {
         let wt = Path::new(worktree);
         if !worktree.is_empty() && wt.is_dir() && !worktree::is_worktree(wt) {
             // While the project itself can't be read, the copy may be well again later.
-            let to = can_read(repo).then(|| self.set_copy_aside(task));
+            let to = can_read(repo).then(|| self.set_copy_aside(task, None));
             match to {
                 None => t.kept = Some("the project's folder can't be read now".to_string()),
                 Some(Ok(to)) => (t.set_aside, t.worktree_removed) = (to.is_some(), to.is_none()),

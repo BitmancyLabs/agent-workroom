@@ -591,6 +591,16 @@ fn a_local_model_account_can_say_that_its_server_asks_for_a_password() {
         let at = kept(read(&table(local, yes)).unwrap()).unwrap();
         assert_eq!((at.data.as_path(), at.account.as_str()), (data, "ours"));
     }
+    // The person's own yes to send it unencrypted is for a private network alone.
+    let private = format!("http://{}:8000", std::net::Ipv4Addr::new(192, 168, 1, 53));
+    let yes = "wants_password = \"unencrypted\"";
+    assert!(
+        kept(read(&table(&private, yes)).unwrap())
+            .unwrap()
+            .unencrypted
+    );
+    assert!(read(&table(&private, "wants_password = true")).is_err());
+    assert!(read(&table("http://192.0.2.7:8000", yes)).is_err());
     for no in ["", "wants_password = false", "wants_password = \"\""] {
         assert_eq!(kept(read(&table(local, no)).unwrap()), None, "{no}");
     }

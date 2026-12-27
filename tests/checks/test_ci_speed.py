@@ -260,7 +260,7 @@ class RunNobodyWaitsForTest(unittest.TestCase):
 
     def ends(self, event="merge_group", ref="refs/heads/gh-readonly-queue/main/pr-1", repo="there"):
         with tempfile.TemporaryDirectory() as folder:
-            git = ["git", "-c", "user.name=T", "-c", "user.email=t@example.com", "-C", f"{folder}/there"]
+            git = ["git", "-c", "commit.gpgsign=false", "-c", "user.name=T", "-c", "user.email=t@example.com", "-C", f"{folder}/there"]
             subprocess.run(["git", "init", "-q", "-b", "gh-readonly-queue/main/pr-1", f"{folder}/there"], check=True)
             subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "x"], check=True)
             env = {"PATH": os.environ["PATH"], "GITHUB_EVENT_NAME": event, "GITHUB_REF": ref,

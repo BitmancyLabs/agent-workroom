@@ -9,7 +9,7 @@ import { Picker } from "@/components/workbench";
 import { Field, Refusal, TextInput } from "@/components/app/form";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import { ServerPassword } from "./server-password";
+import { KeyUnencrypted, ServerPassword } from "./server-password";
 
 /** `context` is the size the server says; `said_once_loaded`: it says none yet, and does once the model is loaded. */
 type FoundModel = { name: string; context: number | null; said_once_loaded: boolean; cloud: boolean };
@@ -26,16 +26,16 @@ export type Picked = ContextSaid & { program: string | null; password: string | 
 const tokens = (n: number) => n.toLocaleString("en-US");
 const place = (url: string) => url.replace(/^http:\/\//, "");
 const hostPort = (url: string) => { const [host, port] = url.replace(/^https?:\/\//, "").split(":"); return [host, port ?? (url.startsWith("https:") ? "443" : "80")]; };
-/** Whether two addresses, as typed or in full, name one server. How it is spoken to counts only where both say it, and with
- *  `computer` so does the port, or not at all: another port is the same computer, but for this one's own address, where a
- *  port may lead to another. */
-export function sameServer(a: string, b: string, computer = false): boolean {
+/** Whether two addresses, as typed or in full, name one server. How it is spoken to counts only where both say it, and so
+ *  does the port with "port left out". With "any port" it is the computer that counts, but for this one's own address,
+ *  where a port may lead to another. */
+export function sameServer(a: string, b: string, loose?: "port left out" | "any port"): boolean {
   const [one, other] = [a, b].map((url) => {
     const [, scheme, place = ""] = /^(?:(https?):\/\/)?([^/]*)/.exec(url.trim().toLowerCase())!;
     const [host, port] = place.split(":");
     return { scheme, host, port: port || (scheme === "https" ? "443" : scheme ? "80" : "") };
   }) as [{ scheme?: string; host?: string; port: string }, { scheme?: string; host?: string; port: string }];
-  return one.host === other.host && (one.port === other.port || (computer && !(one.port && other.port && HERE.test(one.host ?? "")))) && (!one.scheme || !other.scheme || one.scheme === other.scheme);
+  return one.host === other.host && (one.port === other.port || (!!loose && !(one.port && other.port)) || (loose === "any port" && !HERE.test(one.host ?? ""))) && (!one.scheme || !other.scheme || one.scheme === other.scheme);
 }
 // The names a computer has for itself.
 const HERE = /^(localhost|127(\.\d+){3})$/;
@@ -92,20 +92,23 @@ function useEnds() {
 }
 
 /** What came of a look: at the address in the form (`typed`, as it was asked), or at this computer's usual places. `said`: why
- *  there is none, or why the key was not sent. */
-type Came = { servers: FoundServer[]; said: string | null; typed: { address: string; key: string; kept: boolean } | null };
+ *  there is none, or why the key was not sent; `unencrypted`: the person can let it go there unencrypted. */
+type Came = { servers: FoundServer[]; said: string | null; unencrypted: boolean; typed: { address: string; key: string; kept: boolean } | null };
 
 /** Where the person's server is: its address and, if it wants one, its key. "Find its models" asks it, and "Look for one on
  *  this computer" the usual places there. `said`: what is known of the context size of the model the form names now.
  *  `account`: one whose kept key is asked with. `more`: the fields for a key that is kept. */
-export function FindServers({ picked, said, password, account, errors, adding, onAddress, onPassword, onPick, more }: {
+export function FindServers({ picked, said, password, account, errors, adding, onAddress, onPassword, onPick, more, unencrypted, onUnencrypted }: {
   picked: { base_url: string; model: string; context: string }; said?: ContextSaid; password: string; account: string; errors: { base_url?: string; password?: string };
   adding: boolean; onAddress: (v: string) => void; onPassword: (v: string) => void; onPick: (p: Picked) => void; more?: React.ReactNode;
+  unencrypted: boolean; onUnencrypted: (yes: boolean) => void;
 }) {
   const [busy, setBusy] = useState<"typed" | "here" | null>(null);
   const [refused, setRefused] = useState<string | null>(null);
   const [came, setCame] = useState<Came | null>(null);
   const waits = useEnds();
+  // The address at which sending the key unencrypted was asked about: the question stays there, whatever is answered.
+  const [askedAt, setAskedAt] = useState(unencrypted ? picked.base_url : "");
   // The keys given here for servers that ask for one, by the server's address.
   const [passwords, setPasswords] = useState<Record<string, string>>({});
   const address = picked.base_url.trim(), key = password.trim();
@@ -113,8 +116,8 @@ export function FindServers({ picked, said, password, account, errors, adding, o
   useEffect(() => { if (busy === "typed") { waits.end(); setBusy(null); } }, [address, key, account]); // eslint-disable-line react-hooks/exhaustive-deps
   const typedNow = useRef(picked);
   useEffect(() => { typedNow.current = picked; });
-  const ask = (base_url: string, word: string, signal: AbortSignal, keptOf = "") =>
-    api<{ servers: FoundServer[]; said?: string | null }>("POST", "/api/model-servers/find", { base_url, password: word, account: keptOf }, signal);
+  const ask = (base_url: string, word: string, signal: AbortSignal, keptOf = "", plain = false) =>
+    api<{ servers: FoundServer[]; said?: string | null; unencrypted?: boolean }>("POST", "/api/model-servers/find", { base_url, password: word, account: keptOf, key_unencrypted: plain }, signal);
   // One server asked again with its key takes its own place in the list. What is wrong is said beside it.
   const unlock = async (base_url: string, word: string): Promise<string | null> => {
     const { signal } = waits.begin();
@@ -128,8 +131,8 @@ export function FindServers({ picked, said, password, account, errors, adding, o
       return null;
     } catch (e) { return signal.aborted ? null : (e as Error).message; }
   };
-  const look = async (where: "typed" | "here") => {
-    if (busy) return;
+  const look = async (where: "typed" | "here", plain = unencrypted) => {
+    if (busy && plain === unencrypted) return;
     if (where === "typed" && !address) { setCame(null); setRefused("Give the server’s address first, such as 192.0.2.50:8000."); return; }
     setBusy(where); setRefused(null); setCame(null); setPasswords({});
     const { signal } = waits.begin();
@@ -137,11 +140,12 @@ export function FindServers({ picked, said, password, account, errors, adding, o
     const typed = where === "typed" ? { address, key, kept: !!account } : null;
     let found: Came | null = null, why: string | null = null;
     try {
-      const r = typed ? await ask(address, key, signal, account) : await api<{ servers: FoundServer[] }>("POST", "/api/model-servers/find", undefined, signal);
-      found = { servers: r.servers, said: ("said" in r && (r.said as string | null)) || null, typed };
+      const r = typed ? await ask(address, key, signal, account, plain) : await api<{ servers: FoundServer[] }>("POST", "/api/model-servers/find", undefined, signal);
+      found = { servers: r.servers, said: ("said" in r && (r.said as string | null)) || null, unencrypted: "unencrypted" in r && r.unencrypted === true, typed };
     } catch (e) { why = (e as Error).message; }
     if (signal.aborted) return;
     setCame(found); setRefused(why); setBusy(null);
+    if (found?.unencrypted) setAskedAt(address);
     // One server with one model leaves nothing to choose. An account that is there keeps the model it names, and so does
     // a form where one, or its size, was typed meanwhile.
     const [s, ...others] = found?.servers ?? [];
@@ -163,6 +167,9 @@ export function FindServers({ picked, said, password, account, errors, adding, o
         <ServerPassword value={password} onChange={onPassword} onKeyDown={enter} kept={!!account} error={errors.password} />
       </div>
       {more}
+      {(unencrypted || (!!askedAt && sameServer(askedAt, address, "port left out"))) && (!!key || !!account) && !/^https:/i.test(address) && (
+        <KeyUnencrypted yes={unencrypted} onYes={(yes) => { onUnencrypted(yes); if (yes) void look("typed", true); else if (busy === "typed") { waits.end(); setBusy(null); } }} />
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <Button type="button" id="find-models" className="wb-press h-10 rounded-full px-4" aria-disabled={!!busy} onClick={() => void look("typed")}>
           {busy === "typed" ? <Loader2 className="motion-safe:animate-spin" /> : <Search />}{busy === "typed" ? "Asking…" : "Find its models"}
@@ -304,13 +311,13 @@ export function ContextWords({ said }: { said: ContextSaid }) {
 
 type Tried = { result: string; works: boolean | null; said: string; context: number | null };
 /** `password` is the key typed in the form; `account` one whose kept key is asked with. */
-type Asked = { kind: string; base_url: string; model: string; password: string; account: string };
+type Asked = { kind: string; base_url: string; model: string; password: string; account: string; key_unencrypted: boolean };
 const same = (a: Asked, b: Asked) => (Object.keys(a) as (keyof Asked)[]).every((k) => a[k] === b[k]);
 
 /** One short question with a tool in it, asked of what the form says now. The answer is shown only while the form still
  *  says it. */
-export function TryIt({ kind, base_url, model, password, account, onContext }: Asked & { onContext: (asked: Asked, context: number) => void }) {
-  const now: Asked = { kind, base_url, model, password, account };
+export function TryIt({ kind, base_url, model, password, account, key_unencrypted, onContext }: Asked & { onContext: (asked: Asked, context: number) => void }) {
+  const now: Asked = { kind, base_url, model, password, account, key_unencrypted };
   // The question on its way; another press on other values ends it and takes its place.
   const [asking, setAsking] = useState<Asked | null>(null);
   const waits = useEnds();

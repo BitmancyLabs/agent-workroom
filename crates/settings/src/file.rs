@@ -165,11 +165,12 @@ pub(super) fn check_accounts(item: &Item, path: &Path) -> Result<(), String> {
                     ));
                 }
             } else if key == WANTS_PASSWORD {
-                if !matches!(item.as_str(), Some("" | "true" | "false")) && item.as_bool().is_none()
+                if !matches!(item.as_str(), Some("" | "true" | "false" | UNENCRYPTED))
+                    && item.as_bool().is_none()
                 {
                     return Err(format!(
-                        "{at}: {key} in [{ACCOUNTS}.{id}] is true or false: whether the server asks for a password. \
-                         The password itself goes to `workroom config account {id} key`"
+                        "{at}: {key} in [{ACCOUNTS}.{id}] is true or false: whether the server asks for a password; or \
+                         \"{UNENCRYPTED}\", when it may be sent with nothing encrypted to a server on a private network. The password itself goes to `workroom config account {id} key`"
                     ));
                 }
             } else if item.as_str().is_none() {
@@ -431,6 +432,13 @@ impl AccountText {
     /// The organizations that may use it, each id once; none for every organization.
     pub fn org_ids(&self) -> Vec<String> {
         words_of(&self.orgs)
+    }
+
+    /// Its address is another one now: a yes to send its key unencrypted was given for the old one.
+    pub fn key_elsewhere(&mut self) {
+        if self.wants_password == UNENCRYPTED {
+            self.wants_password = "true".into();
+        }
     }
 
     pub fn pairs(&self) -> [(&'static str, &str); 15] {

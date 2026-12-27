@@ -27,7 +27,9 @@ jobs:
         # Ubuntu 22.04 on purpose: a program built against its older C library also runs on newer ones.
         runner: [ubuntu-22.04, ubuntu-22.04-arm]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    # Each runs the whole flow by itself, which CI splits, and it grows with every feature: in December 2026 one took 27
+    # minutes and the other had not ended after 30.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:

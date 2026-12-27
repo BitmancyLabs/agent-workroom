@@ -6,7 +6,7 @@
 //!
 //! - **Nobody**, while it goes on by itself, once it is closed, and before it is started.
 //! - **The person, always**, for what only they can answer: a request, a question, an item to let in, a workflow that
-//!   waits for them, two versions to choose from.
+//!   waits for them, two versions to choose from, finished work online that a person has to merge.
 //! - **Its maker first, the person after**, for a task at rest: its turn ended, failed or was cut, its check failed,
 //!   its answer is there to be read. A task somebody else made and drives is that one's to look at, and becomes the
 //!   person's when the maker has looked and left it, gave it to the person, or has gone quiet.
@@ -148,6 +148,10 @@ impl Engine {
         }
         if STOPS.contains(&word) {
             return yours(word, "stops");
+        }
+        // Only a person merges it, whoever drives the task.
+        if word == "online_back" && rows.pull(id)["way"] == pull_stands::PERSON {
+            return yours(word, "turn");
         }
         // One of several at the same work: what is done waits for the others, and then for the choice
         // (`attempts_row.rs`). What went wrong is told at once.

@@ -600,6 +600,32 @@ fn discarding_and_taking_back_close_it_there_first_and_not_when_it_was_merged() 
 }
 
 #[test]
+fn with_the_projects_folder_gone_that_is_what_is_missing_and_not_github() {
+    let o = Online::on("fp-folder-gone");
+    let t = o.p.task("a.txt", "two\n");
+    o.finish(t);
+    let (folder, away) = (o.folder(), o.p.dir.join("away"));
+    std::fs::rename(&folder, &away).unwrap();
+    for refused in [o.p.e.discard(t), o.p.e.pull_take_back(t)] {
+        let said = refused.unwrap_err().text;
+        let place = folder.to_string_lossy();
+        assert!(
+            said.contains(&format!("the project's folder {place} is not there"))
+                && !said.contains("GitHub"),
+            "{said}"
+        );
+    }
+    std::fs::rename(&away, &folder).unwrap();
+    assert!(o.wt(t).is_dir() && o.pulls().len() == 1);
+    std::fs::write(o.p.dir.join("down"), "gh: no route").unwrap();
+    let said = o.p.e.discard(t).unwrap_err().text;
+    assert!(
+        said.contains("GitHub could not be asked about pull request #"),
+        "{said}"
+    );
+}
+
+#[test]
 fn a_clash_goes_to_the_agent_and_nothing_is_sent() {
     let o = Online::on("fp-clash");
     let t = o.p.task("a.txt", "ours\n");

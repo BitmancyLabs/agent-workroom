@@ -157,7 +157,7 @@ impl Engine {
             // Never one attempt alone, or tasks that know nothing of each other.
             Err(e) => {
                 for task in made {
-                    let _ = self.discard(task);
+                    let _ = self.discard_unasked(task);
                 }
                 Err(e)
             }
@@ -497,7 +497,7 @@ impl Engine {
                 let _ = self.stop_running(task);
             }
             self.drop_resume(task);
-            let _ = self.discard(task);
+            let _ = self.discard_unasked(task);
         }
     }
 }

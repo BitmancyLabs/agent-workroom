@@ -21,6 +21,8 @@ pub(super) enum NoConn {
     Silent,
     /// It took the connection and ended it with no word, as a tunnel does whose other end is gone.
     Ended,
+    /// A key was to go there unencrypted, and no address of its name is one it may go to (`proxy::plain_may_reach`).
+    NotPrivate,
     /// It is spoken to over TLS, and what is there speaks none.
     NoTls,
     /// Its certificate does not hold.
@@ -36,6 +38,10 @@ pub(super) enum BadCert {
     OtherName,
     /// It is over, or does not begin yet.
     Time,
+    /// It could not be checked: this computer has no list of authorities.
+    NoList,
+    /// It could not be checked: the file of more authorities (`keys::extra_roots`) can't be used.
+    BadFile,
     Other,
 }
 
@@ -146,10 +152,15 @@ fn reach(
         .to_socket_addrs()
         .map_err(|_| NoConn::NoName)?;
     let may = |addr: &std::net::SocketAddr| {
-        password.is_none() || server.scheme == Scheme::Https || addr.ip().is_loopback()
+        server.scheme == Scheme::Https
+            || password.is_none_or(|p| proxy::plain_may_reach(addr.ip(), p.unencrypted))
     };
+    let mut addrs = addrs.filter(may).peekable();
+    if addrs.peek().is_none() {
+        return Err(NoConn::NotPrivate);
+    }
     let mut why = NoConn::Slow;
-    for (i, addr) in addrs.filter(may).enumerate() {
+    for (i, addr) in addrs.enumerate() {
         let wait = until.saturating_duration_since(Instant::now());
         if wait.is_zero() {
             return Err(NoConn::Slow);
@@ -168,11 +179,44 @@ fn reach(
     Err(why)
 }
 
-/// The TLS greeting, to its end: the server's certificate holds for `host`.
+/// The TLS greeting, to its end: the server's certificate holds for `host`. Where nothing can be checked, for want of
+/// authorities, it is begun all the same, trusting nobody, since a server that is off or speaks no TLS is to be told apart
+/// there too; it never ends in a connection then.
 fn greet(tcp: &TcpStream, host: &str, until: Instant) -> Result<rustls::ClientConnection, NoConn> {
-    let config = proxy::tls_config(keys::extra_roots().as_deref())
-        .map_err(|_| NoConn::Cert(BadCert::Unknown))?
-        .0;
+    let more = keys::extra_roots();
+    if let Ok((config, _)) = proxy::tls_config(more.as_deref()) {
+        return greet_with(config, tcp, host, until);
+    }
+    // A file that can be used is a list, so with one named it is the file that is wrong.
+    let unchecked = NoConn::Cert(match more {
+        Some(_) => BadCert::BadFile,
+        None => BadCert::NoList,
+    });
+    let config = trusting_nobody().ok_or(unchecked)?;
+    Err(match greet_with(config, tcp, host, until) {
+        Ok(_) | Err(NoConn::Cert(_)) => unchecked,
+        Err(why) => why,
+    })
+}
+
+/// With no authority in it, so that every certificate is refused.
+fn trusting_nobody() -> Option<Arc<rustls::ClientConfig>> {
+    #[allow(deprecated)] // the provider the proxy uses too (`proxy::tls_config`)
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .ok()?
+        .with_root_certificates(rustls::RootCertStore::empty())
+        .with_no_client_auth();
+    Some(Arc::new(config))
+}
+
+fn greet_with(
+    config: Arc<rustls::ClientConfig>,
+    tcp: &TcpStream,
+    host: &str,
+    until: Instant,
+) -> Result<rustls::ClientConnection, NoConn> {
     let name = rustls::pki_types::ServerName::try_from(host.to_string())
         .map_err(|_| NoConn::Cert(BadCert::OtherName))?;
     let mut tls = rustls::ClientConnection::new(config, name).map_err(|_| NoConn::NoTls)?;
@@ -247,6 +291,10 @@ impl NoConn {
                      {port} its port?{or}"
                 )
             }
+            NoConn::NotPrivate => format!(
+                "The key was not sent to {host}: it is not on a private network, and nothing is encrypted on the way there. \
+                 Use the server's https:// address."
+            ),
             NoConn::NoTls => format!(
                 "{place} answers, but not over https://. Try the address with http:// in front, or with nothing."
             ),
@@ -262,6 +310,15 @@ impl NoConn {
             NoConn::Cert(BadCert::Time) => format!(
                 "The certificate of {place} has run out, or is not valid yet. Renew it on the server, and check the \
                  clocks of both computers."
+            ),
+            NoConn::Cert(BadCert::NoList) => format!(
+                "Workroom can't check the certificate of {place}: the computer it runs on has no list of certificate \
+                 authorities. Install the package ca-certificates there, then try again."
+            ),
+            NoConn::Cert(BadCert::BadFile) => format!(
+                "Workroom can't check the certificate of {place}: the file of certificates that {0} names can't be \
+                 used. Correct the file, or start Workroom without {0}, then try again.",
+                keys::EXTRA_ROOTS
             ),
             NoConn::Cert(BadCert::Other) => {
                 format!("The certificate of {place} can't be used. Look at how https is set up on the server.")
@@ -279,20 +336,28 @@ mod tests {
     const OF_ITS_OWN: &str = "CONN_TEST_OF_ITS_OWN";
 
     /// Whether this is the test itself. If not, it has now run, in a process of its own that trusts an authority made for
-    /// it: on a computer with no authorities, as in a sandbox, no greeting is begun at all.
+    /// it: a computer may have none, as a sandbox does.
     fn with_an_authority(test: &str) -> bool {
+        let made = rcgen::generate_simple_self_signed(vec!["authority.example".to_string()]);
+        with_only(test, keys::EXTRA_ROOTS, &made.unwrap().cert.pem())
+    }
+
+    /// The same, where `named` alone, of all that names a file of authorities, names one, with this in it.
+    fn with_only(test: &str, named: &str, pem: &str) -> bool {
         if std::env::var_os(OF_ITS_OWN).is_some() {
             return true;
         }
         let dir = testdir::TestDir::new("wr", test);
         let roots = dir.join("roots.pem");
-        let made = rcgen::generate_simple_self_signed(vec!["authority.example".to_string()]);
-        std::fs::write(&roots, made.unwrap().cert.pem()).unwrap();
+        std::fs::write(&roots, pem).unwrap();
         let ran = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "--nocapture"])
             .arg(format!("engine::model_server::conn::tests::{test}"))
             .env(OF_ITS_OWN, "1")
-            .env(keys::EXTRA_ROOTS, &roots)
+            .env_remove("SSL_CERT_DIR")
+            .env_remove("SSL_CERT_FILE")
+            .env_remove(keys::EXTRA_ROOTS)
+            .env(named, &roots)
             .output()
             .unwrap();
         let out = String::from_utf8_lossy(&ran.stdout);
@@ -311,6 +376,23 @@ mod tests {
             .err()
             .unwrap();
         (why, why.said(&server))
+    }
+
+    /// The person's yes to send a key unencrypted is for a private network: another address isn't even connected to.
+    #[test]
+    fn a_key_in_plain_is_not_taken_to_an_address_of_the_internet() {
+        let server = ModelServer::parse("http://192.0.2.7:8000", "m").unwrap();
+        for unencrypted in [true, false] {
+            let word = "made-up".to_string();
+            let begun = Instant::now();
+            let key = Password { word, unencrypted };
+            let why = connect(&server, Some(&key), begun + SERVER_TIME).err();
+            assert_eq!(why, Some(NoConn::NotPrivate));
+            assert!(begun.elapsed() < Duration::from_secs(1));
+        }
+        assert!(NoConn::NotPrivate
+            .said(&server)
+            .contains("not on a private network"));
     }
 
     #[allow(deprecated)] // the provider the proxy uses too (`proxy::tls_config`)
@@ -388,6 +470,57 @@ mod tests {
                 "{said}"
             );
         }
+    }
+
+    /// With no authorities to check against it is said to be this computer's lack, not the certificate's, and what is
+    /// wrong with the server is told as ever.
+    #[test]
+    fn a_computer_with_no_list_of_authorities_is_said_to_have_none() {
+        // The list named here is taken for the computer's own, and there is nothing in it.
+        if !with_only(
+            "a_computer_with_no_list_of_authorities_is_said_to_have_none",
+            "SSL_CERT_FILE",
+            "",
+        ) {
+            return;
+        }
+        let port = own_certificate(&["localhost"]);
+        let server = ModelServer::parse(&format!("https://localhost:{port}"), "m").unwrap();
+        let (why, said) = no_conn(&format!("https://localhost:{port}"));
+        assert_eq!(why, NoConn::Cert(BadCert::NoList), "{said}");
+        assert!(
+            said.contains("Install the package ca-certificates"),
+            "{said}"
+        );
+        assert_eq!(stands(&server), Stands::Answers);
+        let plain = serve(Some(
+            "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n",
+        ));
+        let (why, _) = no_conn(&format!("https://127.0.0.1:{}", plain.port));
+        assert_eq!(why, NoConn::NoTls);
+        let door = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = door.local_addr().unwrap().port();
+        std::thread::spawn(move || door.incoming().for_each(drop));
+        let gone = ModelServer::parse(&format!("https://127.0.0.1:{port}"), "m").unwrap();
+        assert_eq!(stands(&gone), Stands::Off);
+    }
+
+    #[test]
+    fn a_file_of_authorities_that_cannot_be_used_is_said_to_be_what_is_wrong() {
+        if !with_only(
+            "a_file_of_authorities_that_cannot_be_used_is_said_to_be_what_is_wrong",
+            keys::EXTRA_ROOTS,
+            "",
+        ) {
+            return;
+        }
+        let port = own_certificate(&["localhost"]);
+        let (why, said) = no_conn(&format!("https://localhost:{port}"));
+        assert_eq!(why, NoConn::Cert(BadCert::BadFile), "{said}");
+        assert!(
+            said.contains(keys::EXTRA_ROOTS) && !said.contains("Install"),
+            "{said}"
+        );
     }
 
     /// A server that takes the connection and says nothing holds nobody longer than the time there is.

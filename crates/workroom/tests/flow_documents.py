@@ -245,7 +245,9 @@ def a_picture(d):
     n = len(d.h.task(t)["turns"])
     d.h.prompt(t, "writenow else.txt else")
     v = d.h.wait(t, lambda v: idle(v) and len(v["turns"]) > n)
-    check(waits(v), "a picture: a turn about something else does not settle it", str(v["turns"][-1]))
+    asked = [e["data"].get("ask_versions") for e in v["events"] if e["kind"] == "note"]
+    check(v["turns"][-1]["state"] == "done" and d.h.finish(t)[0] == 409 and ["logo.png"] in asked[-3:],
+          "a picture: a turn about something else has done what it was asked, does not settle it, and the choice is still offered", str([v["turns"][-1], asked]))
     d.h.ok("POST", f"/api/tasks/{t}/discard")
     check(d.put_out() == [] and (folder / "logo.png").read_bytes() == png(b"1"), "a picture: discarded, nothing is left over", str(d.put_out()))
 

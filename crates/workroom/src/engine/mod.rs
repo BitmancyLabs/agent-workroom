@@ -96,6 +96,7 @@ mod check_times;
 mod clash_count;
 mod clashing_files;
 mod clock;
+mod combining;
 mod command_memory;
 mod composer;
 mod conversation_file;
@@ -1151,7 +1152,7 @@ struct TurnEnd {
 ///   acquire `starting` and all below, and nobody waits for a mark.
 /// - `db`, `live`, `retried`, `refusal_told`, `cut_off_told`, `consent_word`, `agents`, `commands`, `making`, `intake`,
 ///   `backup_next`, `changed_files`, `clash_counts`, `restarting`, `servers_off`, `tidied`, `lead_settling`, `room_goes`,
-///   `paused_looks`, those in `disk_room` and in `moves`, and the marks in `starting` are leaf locks.
+///   `paused_looks`, `not_saved`, those in `disk_room` and in `moves`, and the marks in `starting` are leaf locks.
 /// - `plan_looks` acquires `db` and nothing else. The line takes it under `room` (`kept_found`).
 /// - `recorder` has locks of its own (`recorder.rs`), which are leaves too: it calls nothing of `Engine` under them.
 /// - Outside `Engine`, `SAVING_ORG_FILES` is always acquired before `SAVING_SETTINGS`. The lock of a press of Pause or Start
@@ -1302,6 +1303,8 @@ pub struct Engine {
     started_ts: i64,
     /// When merged tasks' worktrees and branches were last looked at (`tidy.rs`); 0 before the first look.
     tidied: Mutex<i64>,
+    /// What the person was told of each task whose Discard was refused (`discard_keeps.rs`).
+    not_saved: Mutex<HashMap<i64, discard_keeps::Told>>,
     /// What the looks for room on the disk keep between them (`disk_room.rs`).
     disk_room: disk_room::Room,
     /// Projects whose coordinator's news waits a while for more before it is told (`leads.rs`).

@@ -247,6 +247,27 @@ pub fn uncommitted_work(dir: &Path) -> Result<usize, String> {
         .count())
 }
 
+/// The folders in a worktree that can't be opened, each with why, but for those the ignore rules or [`commit_work`] leave
+/// out. Git only warns of one and commits the rest, so what is in it is in no commit.
+pub fn closed_folders(dir: &Path) -> Result<Vec<(String, String)>, String> {
+    // Unlike `git status`, this looks into every folder: that one stops at the first new file of a folder.
+    let args = ["ls-files", "-z", "--others", "--exclude-standard"];
+    let (code, _, err) = run(dir, &args)?;
+    if code != 0 {
+        return Err(format!("git ls-files failed: {}", err.trim()));
+    }
+    let mut seen = Seen::default();
+    let mut closed: Vec<_> = err
+        .lines()
+        .filter_map(|l| l.strip_prefix("warning: could not open directory '"))
+        .map(|l| l.rsplit_once("': ").unwrap_or((l, "")))
+        .filter(|(folder, _)| build_output_of(dir, folder, &mut seen).is_none())
+        .map(|(folder, why)| (folder.trim_end_matches('/').to_string(), why.to_string()))
+        .collect();
+    closed.sort();
+    Ok(closed)
+}
+
 /// The paths in a worktree that the ignore rules leave out of every commit and that are not build output (see
 /// [`BUILD_OUTPUT`]) nor below one of the folders of `also` (paths from the top, such as the folders a check carries
 /// in): a `.env` or a local settings file copied in by hand, say. [`uncommitted_work`] does not count them, yet they

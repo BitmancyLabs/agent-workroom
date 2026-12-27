@@ -1087,7 +1087,7 @@ impl Engine {
             self.pictures_as_files(ctx.task_id, ctx.sid, &mut extra);
             self.save_attached(ctx.task_id, ctx.sid, live, &mut extra);
         }
-        text.push_str(&extra.text_after(&ctx.prompt));
+        text.push_str(&extra.text_after(&ctx.prompt, ctx.persons_message()));
         let mut blocks = vec![json!({"type": "text", "text": ctx.words(&text)})];
         // A file the person pointed at with @: the agent is given where it is in its working folder.
         for path in &ctx.extra.mentions {

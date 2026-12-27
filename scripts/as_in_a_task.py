@@ -11,11 +11,15 @@ says so in its own file, above the test, in a line `# needs the network: WHY` (`
 is left out of a task's quick check, or has its failure excused there (NEEDS and LACKS, quick_check_rules.py). A flow part
 that holds without one, and looks at something more where there is one, says `# with a network too: WHAT`: it runs both ways.
 
-It takes bubblewrap, as Workroom's own sandbox does. Everything else is as it was: the files, the user, the processes.
+It takes bubblewrap, as Workroom's own sandbox does. Everything else is as it was: the files, the user, the processes. Where
+the person's git signs each commit, it does not for the tests: what signs may be on another computer.
 
 usage: as_in_a_task.py COMMAND...     such as: as_in_a_task.py node crates/workroom/tests/pages-goals.mjs target/debug/workroom
+       as_in_a_task.py --crate PROGRAM...    what `make rust` has cargo run each program of unit tests by
 """
-import functools, os, re, shutil, socket, subprocess, sys
+import contextlib, functools, os, re, shutil, socket, subprocess, sys
+
+import in_memory
 
 NEEDS = re.compile(r"^(?:#|//) needs the network: \S.*$", re.M)
 TOO = re.compile(r"^# with a network too: \S.*$", re.M)
@@ -44,16 +48,35 @@ def looks_at_the_network_too(path, part):
     return bool(TOO.search(said_of(path, part)))
 
 
-def is_so_already():
-    """Whether this place has neither, as in a task."""
-    if any(name in os.environ for name in ELSEWHERE) or any(os.path.exists(f"{folder}/{inside}") for folder, inside in (("/etc/ssl", "certs"), ("/etc/pki", "tls"), ("/etc/pki", "ca-trust"))):
-        return False
+def has_a_network():
+    """Whether this place has more than its own loopback."""
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         try:
             s.connect(("192.0.2.1", 9))  # an address nobody has; nothing is sent
         except OSError:
-            return True
-    return False
+            return False
+    return True
+
+
+def unsigned():
+    """The words that have git sign no commit, where the person's settings say that it does."""
+    asked = subprocess.run(["git", "config", "--type=bool", "--get", "commit.gpgsign"], capture_output=True, text=True) if shutil.which("git") else None
+    if not asked or asked.stdout.strip() != "true":
+        return []
+    n = int(os.environ.get("GIT_CONFIG_COUNT") or 0)
+    return ["--setenv", "GIT_CONFIG_COUNT", str(n + 1), "--setenv", f"GIT_CONFIG_KEY_{n}", "commit.gpgsign", "--setenv", f"GIT_CONFIG_VALUE_{n}", "false"]
+
+
+def is_so_already():
+    """Whether this place has neither, as in a task."""
+    return not any(name in os.environ for name in ELSEWHERE) and is_so_but_for_a_variable()
+
+
+def is_so_but_for_a_variable():
+    """Whether this place has no network and no such folder, whatever a variable names."""
+    if any(os.path.exists(f"{folder}/{inside}") for folder, inside in (("/etc/ssl", "certs"), ("/etc/pki", "tls"), ("/etc/pki", "ca-trust"))):
+        return False
+    return not has_a_network()
 
 
 @functools.cache
@@ -62,12 +85,16 @@ def before():
     be made so is a failure: the tests would pass there and prove less than they say."""
     if is_so_already():
         return []
+    if is_so_but_for_a_variable():
+        # An agent's own shell may be such a place, and no sandbox can be made in it.
+        return ["env", *(word for name in ELSEWHERE for word in ("-u", name))]
     words = ["bwrap", "--dev-bind", "/", "/", "--unshare-user", "--unshare-net"]
     for folder in AUTHORITIES:
         if os.path.isdir(folder):
             words += ["--tmpfs", folder]
     for name in ELSEWHERE:
         words += ["--unsetenv", name]
+    words += unsigned()
     why = "bubblewrap is not installed"
     if shutil.which("bwrap"):
         # It looks around in there: what starts itself again so (flow.py) must find that nothing is left to do.
@@ -81,7 +108,32 @@ def before():
     return []
 
 
+# The crate whose unit tests run as they are: they start sandboxes themselves and judge them from outside.
+AS_THEY_ARE = "fence"
+# Unit tests that look at something more where this computer has an address on its network, so they run both ways: of these
+# programs all (no words), or those with these words in their name.
+BOTH_WAYS = {"proxy": [], "workroom": ["on_this_machines_network_address"]}
+
+
+def unit_tests(command, crate):
+    """Run one program of a crate's unit tests. Returns its exit code."""
+    words = [] if crate == AS_THEY_ARE else before()
+    program = re.sub(r"-[0-9a-f]{16}$", "", os.path.basename(command[0]))
+    with in_memory.folder() if program == in_memory.CRATE else contextlib.nullcontext() as memory:
+        code = subprocess.run([*words, *command], env=in_memory.env(os.environ, memory)).returncode
+    if code or not words or program not in BOTH_WAYS:
+        return code
+    if not has_a_network():
+        # What they look at there would be looked at in neither run.
+        print(f"as_in_a_task: {'FAILED' if os.environ.get('CI') else 'NOT RUN'}: {program} once more, with a network: this computer has none", flush=True)
+        return int(bool(os.environ.get("CI")))
+    print(f"as_in_a_task: {program} once more, with a network", flush=True)
+    return subprocess.run([*command, *BOTH_WAYS[program]]).returncode
+
+
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--crate"]:
+        sys.exit(unit_tests(sys.argv[2:], os.environ["CARGO_PKG_NAME"]))
     if not sys.argv[1:]:
         sys.exit(__doc__.strip())
     if sys.argv[1:] == ["--is-so"]:

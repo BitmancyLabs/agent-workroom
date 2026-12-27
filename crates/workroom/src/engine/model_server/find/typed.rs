@@ -6,11 +6,15 @@
 //! - With no port either, the usual ones are asked ([`PLACES`], and 443 over TLS), all at once and without the key: any
 //!   program may be there. The key goes to the one of them that wants one, and to none where several do.
 //! - The key given with the address goes nowhere it could be read on the way (`agent::server::password_may_go`): such a
-//!   server is asked without it. One that then wants a key is told of, with why it was not sent.
+//!   server is asked without it. One that then wants a key is told of, with why it was not sent, and on a private network
+//!   the person can say that it may be (`unencrypted` in the answer, `key_unencrypted` in the next question).
 //! - Where nothing is found, the words say what is wrong and what to look at.
+
+use std::net::ToSocketAddrs;
 
 use agent::server::{address_typed, password_may_go, Typed};
 
+use super::super::try_it::unencrypted;
 use super::*;
 
 /// What came of asking at one place.
@@ -25,6 +29,14 @@ impl Asked {
     /// Whether it is a model server that wants a key, or another one.
     fn wants_key(&self) -> bool {
         self.found.as_ref().is_ok_and(|found| found.password)
+    }
+
+    fn in_plain_on_a_private_network(&self) -> bool {
+        let at = (self.server.host.as_str(), self.server.port);
+        self.server.scheme == Scheme::Http
+            && at
+                .to_socket_addrs()
+                .is_ok_and(|mut all| all.all(|a| proxy::on_private_network(a.ip())))
     }
 
     /// Why its key was kept back, of a model server that wants one.
@@ -48,7 +60,17 @@ impl Engine {
             }
         };
         let locked = asked.iter().filter(|one| one.wants_key()).count();
+        // The person may let their key go to it unencrypted, and is asked with what that means.
+        let plain = !unencrypted(body)
+            && asked
+                .iter()
+                .any(|one| one.wants_kept_back().is_some() && one.in_plain_on_a_private_network());
         let said = match asked.iter().find_map(Asked::wants_kept_back) {
+            Some(_) if plain => Some(format!(
+                "This server asks for a key, and yours was not sent: nothing is encrypted on the way to {}, so others \
+                 on the network could read it.",
+                typed.host
+            )),
             Some(why) => Some(why.clone()),
             None if locked > 1 && key_given(body) => Some(format!(
                 "More than one server on {0} wants a key, so yours was sent to none of them. Give the port of yours \
@@ -62,7 +84,7 @@ impl Engine {
             .into_iter()
             .filter_map(|one| one.found.ok().map(|found| told(&one.server, found)))
             .collect();
-        Ok(json!({"servers": servers, "said": said}))
+        Ok(json!({"servers": servers, "said": said, "unencrypted": plain}))
     }
 
     /// An address in full: how its server is spoken to, and at which port, is asked of it without a key where the person
@@ -95,7 +117,7 @@ impl Engine {
                 let (Err(Nope::NoConn(why)), Scheme::Http) = (found, server.scheme) else {
                     return Ok(server.base_url());
                 };
-                if key && password_may_go(server.scheme, &server.host).is_err() {
+                if key && password_may_go(server.scheme, &server.host, false).is_err() {
                     return Err(bad_input(format!(
                         "{} If it speaks https, you can give the address with https:// in front.",
                         why.said(&server)
@@ -130,7 +152,7 @@ impl Engine {
     fn ask_at(&self, typed: &Typed, scheme: Scheme, port: u16, body: &Value) -> R<Asked> {
         let server = server_at(&format!("{}://{}:{port}", scheme.word(), typed.host))?;
         self.may_be_asked(&server)?;
-        let mut kept_back = password_may_go(scheme, &server.host)
+        let mut kept_back = password_may_go(scheme, &server.host, unencrypted(body))
             .err()
             .filter(|_| key_given(body));
         let password = match kept_back {

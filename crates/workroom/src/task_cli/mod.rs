@@ -776,6 +776,18 @@ fn move_to(client: &Client, given: &Given) -> Done {
     go_on(client, given, "move")
 }
 
+/// Why a move to the step the item is in did nothing, and what does something. The built-in workflow runs no step again.
+fn already_there(id: i64, step: &str, flow: &Value, words: bool) -> String {
+    let mut out = format!("task {id} is in the step {step:?} already, and nothing was done");
+    if flow["builtin"] == json!(false) {
+        out.push_str(": --again runs it once more");
+    }
+    if words {
+        out.push_str(&format!("; `workroom task send {id}` reaches its agent"));
+    }
+    out
+}
+
 /// Choose an outcome or move an item, and say where it is then and whether an agent started.
 fn go_on(client: &Client, given: &Given, what: &str) -> Done {
     let again = given.on("--again");
@@ -789,22 +801,26 @@ fn go_on(client: &Client, given: &Given, what: &str) -> Done {
     let mut body = if again {
         json!({"step": flow["step"]["id"], "again": true})
     } else {
-        let want = given.words.get(1).ok_or_else(missing)?;
+        let want = given.words.get(1).ok_or_else(missing)?.trim();
         match what {
             "outcome" => json!({ "word": want }),
             _ => json!({"step": step_named(&flow["steps"], want).map_err(Fault::Failed)?}),
         }
     };
     let word = given.words.get(note);
-    if word.is_some() || given.value("--file").is_some() {
+    let words = word.is_some() || given.value("--file").is_some();
+    let stays = |step: &str| Fault::Failed(already_there(id, step, flow, words));
+    // Refused here: Workroom's own refusal is in the words of its API.
+    if !again && what == "move" && body["step"] == flow["step"]["id"] {
+        return Err(stays(text(&body, "step")));
+    }
+    if words {
         body["message"] = json!(text_of(given, word)?);
     }
     let done = post_words(client, given, &format!("/api/tasks/{id}/{what}"), body)?;
+    // It came into that step since it was looked at.
     if done["same"] == json!(true) {
-        return Err(Fault::Failed(format!(
-            "task {id} is in the step {:?} already, and nothing was done: --again runs it once more",
-            text(&done, "step")
-        )));
+        return Err(stays(text(&done, "step")));
     }
     let turns = |view: &Value| view["turns"].as_array().map_or(0, Vec::len);
     // Workroom answers before the step's own list has run: look until an agent started, or something else is known.
@@ -981,8 +997,11 @@ fn finish(client: &Client, given: &Given) -> Done {
             out.push_str("  Files changed by hand in its work copy were not committed, so they are not in it.\n");
         }
         if text(&status, "standing") == "line_to_finish" {
+            // Of one that goes online its place says who merges it there.
+            let online = status["finish_line"]["online"] == true;
+            let goes = if online { "" } else { "It goes in by itself. " };
             out.push_str(&format!(
-                "  It goes in by itself. See when it is in: workroom task wait {id}\n"
+                "  {goes}See when it is in: workroom task wait {id}\n"
             ));
         }
         if text(&status, "standing") == "online" {

@@ -613,7 +613,16 @@ impl Engine {
                     })
                 });
                 if bound.own_server {
-                    (None, Some(proxy::Password { value, tls }))
+                    let unencrypted = agent
+                        .server
+                        .as_ref()
+                        .is_some_and(agent::server::ModelServer::password_in_plain);
+                    let password = proxy::Password {
+                        value,
+                        tls,
+                        unencrypted,
+                    };
+                    (None, Some(password))
                 } else {
                     let keyed = proxy::Keyed {
                         host: bound.host.clone(),

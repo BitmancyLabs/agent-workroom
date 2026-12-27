@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-26",
+  "time": "20:50",
+  "kind": "fixed",
+  "title": "Every agent is told of files with two versions",
+  "body": "The request to combine two versions of a file could get lost when you ran a step again or moved the task. Now whichever agent starts next and may write is told of both, and one turn does both. A message of yours about something else may leave them; a note then names the files.",
+  "open": "",
+  "moved": []
+}

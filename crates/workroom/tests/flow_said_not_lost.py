@@ -252,8 +252,10 @@ def said_not_lost_room(base, others):
     piece("a stopped turn ahead of the step's start", stopped_first)
     w.says_at("writes", "onclash both.txt both-sides\nwritenow both.txt task-side\noutcome done")
 
-    def joined():
-        t = written("joined")
+    def in_its_place():
+        t = written("in its place")
+        # Not `told` alone, which stops where the step's part begins.
+        w.says_at("told", "told all\noutcome done")
         limit(1)
         first = holder("Has the place again")
         h.move(t, "work"); in_line(t); w.rerun(t, ONE)
@@ -262,12 +264,13 @@ def said_not_lost_room(base, others):
         until(lambda: any("combin" in x or "both" in x for x in notes(h.task(t))), "Update to ask for the files to be combined")
         h.go(first)
         v = h.wait(t, lambda v: len(v["turns"]) > n and rested(v))
-        text = v["turns"][n]["prompt"]
-        check(len(v["turns"]) == n + 1 and asks(v["turns"][n]) and text.count(ONE) == 1
-              and text.find("Then go on with this:") < text.find(ONE) < text.find("told\noutcome done"),
-              "joined to the step's turn, one turn does both and is told the note, ahead of the step's part", json.dumps([len(v["turns"]) - n, text])[:2500])
+        text = w.told(t)[-1]
+        check(len(v["turns"]) == n + 1 and text.count("Workroom merged the branch ") == 1 and text.count(ONE) == 1
+              and text.find("Workroom merged the branch ") < text.find(ONE) < text.rfind("told all\n"),
+              "the step's turn takes the request's place: one turn does both and is told the note, ahead of the step's part", json.dumps([len(v["turns"]) - n, text])[:2500])
+        w.says_at("told", "told\noutcome done")
         limit(0)
-    piece("Workroom's request joined to the step's turn", joined)
+    piece("the step's turn in the place of Workroom's request", in_its_place)
 
     def for_restart():
         limit(0)
