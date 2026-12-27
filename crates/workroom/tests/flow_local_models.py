@@ -367,7 +367,7 @@ def local_models(base, others):
         h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
         row = {a["id"]: a for a in h.ok("GET", "/api/accounts")["accounts"]}["shared"]
         check(row["usage"].get("at_once") == 1 and row["usage"].get("room") == 8192,
-              "Accounts says how many agents a model server answers at once, and the room each gets", json.dumps(row["usage"])[:400])
+              "Accounts says how many agents a model server answers at once, and the most one conversation may have", json.dumps(row["usage"])[:400])
         first = h.new_task(project, "sleep 6", title="Long survey", kind="shared", start=True)
         h.wait(first, lambda v: any(t["state"] == "running" for t in v["turns"]))
         h.ok("POST", "/api/orgs", {"id": "press", "name": "Press"})

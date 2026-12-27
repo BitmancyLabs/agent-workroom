@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorState, LoadingRows } from "@/components/workbench";
 import { Pill } from "@/components/app/pill";
 import { CopyText } from "@/components/app/copy";
-import { readiness, runNewWorkAs, wayOf, type Account } from "@/lib/accounts";
+import { readiness, runNewWorkAs, serverAddress, wayOf, type Account } from "@/lib/accounts";
 import { checkAgain, useAccounts, useAgentPrograms } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { AccountDialog, WAY } from "../pages/account-dialog";
@@ -23,7 +23,7 @@ export const ready = (a: Account) => readiness(a).tone === "green";
 /** Where it reaches, in a few words: the program, else its server and model. */
 function where(a: Account) {
   const way = wayOf(a);
-  if (way === "server") return [a.kind_name, a.base_url, a.model].filter(Boolean).join(" · ");
+  if (way === "server") return [a.kind_name, serverAddress(a), a.model].filter(Boolean).join(" · ");
   if (way === "key") return [a.api_name ?? a.base_url, a.model].filter(Boolean).join(" · ");
   return [a.default ? null : a.kind_name, a.version].filter(Boolean).join(" · ");
 }

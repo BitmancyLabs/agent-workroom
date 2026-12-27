@@ -131,6 +131,7 @@ fn a_task_on_an_account_gets_that_accounts_sign_in_and_never_another() {
         sign_in_none: false,
         default: String::new(),
         account_orgs: BTreeMap::new(),
+        account_computers: BTreeMap::new(),
         chats: "/data/chats".into(),
     };
     assert_eq!(agents.of_kind("/srv/x", "work").unwrap().id, "work");
@@ -537,6 +538,40 @@ fn a_local_model_account_names_a_server_and_a_model_and_no_sign_in() {
         Some(me.join("logins/work/.credentials.json"))
     );
     std::fs::remove_dir_all(me).unwrap();
+}
+
+/// `runs_on` says which computer an account's own model runs on. It is the person's word alone, for an account on a
+/// model server of their own; what a task is started with is the same with it and without.
+#[test]
+fn a_local_model_account_can_say_which_computer_its_model_runs_on() {
+    let data = Path::new("/data");
+    let local = "kind = \"claude\"\nbase_url = \"http://127.0.0.1:8002\"\nmodel = \"m\"\n";
+    let file = |more: &str| from(&format!("[accounts.far]\n{local}{more}")).unwrap();
+    let said = file("runs_on = \"The machine upstairs\"\n");
+    let agents = Agents::of(&said, None, data).unwrap();
+    assert_eq!(agents.account_computers["far"], "The machine upstairs");
+    let read = |s: &Settings| accounts_of(s, None, data, &[]);
+    assert_eq!(read(&said).unwrap(), read(&file("")).unwrap());
+    let none = Agents::of(&file(""), None, data).unwrap();
+    assert!(none.account_computers.is_empty());
+    // It is written back as it was read, and refused where it is no short line or there is no server of one's own.
+    let mut again = said.clone();
+    again.put_account("far", said.account_text("far").as_ref());
+    assert_eq!(again.doc.to_string(), said.doc.to_string());
+    let long = format!("runs_on = \"{}\"\n", "a".repeat(61));
+    let why = read(&file(&long)).unwrap_err();
+    assert!(why.contains("at most 60 characters"), "{why}");
+    for other in [
+        "kind = \"claude\"\n",
+        "kind = \"claude\"\napi = \"anthropic\"\n",
+    ] {
+        let s = from(&format!("[accounts.far]\n{other}runs_on = \"Attic\"\n")).unwrap();
+        let why = read(&s).unwrap_err();
+        assert!(
+            why.contains("runs_on is for a local-model account"),
+            "{why}"
+        );
+    }
 }
 
 /// `wants_password` says that a server asks for one: where it is kept is known then, and the file never holds it.

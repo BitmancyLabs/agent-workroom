@@ -67,7 +67,7 @@ pub fn accounts_of(
             )));
         }
         for (key, v) in text.pairs() {
-            let max = if key == "label" {
+            let max = if key == "label" || key == RUNS_ON {
                 agent::accounts::MAX_LABEL
             } else {
                 1024
@@ -92,6 +92,12 @@ pub fn accounts_of(
         let server = account_server(kind, &text)
             .and_then(|server| with_password(server, &text, data, &id))
             .map_err(at)?;
+        if !text.runs_on.is_empty() && !server.as_ref().is_some_and(|s| s.key.is_none()) {
+            return Err(at(format!(
+                "{RUNS_ON} is for a local-model account (base_url and model, with no api and no key_header): it says \
+                 which computer your own model runs on"
+            )));
+        }
         if kind.needs_model_server() && server.is_none() {
             return Err(at(if kind.takes("key") {
                 format!(
@@ -574,6 +580,8 @@ pub struct Agents {
     /// The accounts only some organizations may use (`orgs` of `[accounts.ID]`), with those organizations. An
     /// account not here may be used by every organization.
     pub account_orgs: BTreeMap<String, Vec<String>>,
+    /// Which computer an account's own model runs on, for those whose person says so (`runs_on` of `[accounts.ID]`).
+    pub account_computers: BTreeMap<String, String>,
     /// The folder of the quick chats, which is every organization's: each chat says its own ([`Agents::offered`]).
     pub chats: String,
 }
@@ -613,9 +621,18 @@ impl Agents {
                 (!only.is_empty()).then_some((id, only))
             })
             .collect();
+        let account_computers = settings
+            .account_ids()
+            .into_iter()
+            .filter_map(|id| {
+                let computer = settings.account_text(&id)?.runs_on;
+                (!computer.is_empty()).then_some((id, computer))
+            })
+            .collect();
         Ok(Agents {
             default,
             account_orgs,
+            account_computers,
             chats: data.join("chats").to_string_lossy().into_owned(),
             sign_in_none,
             budgets: settings.budgets()?,

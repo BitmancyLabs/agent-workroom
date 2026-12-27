@@ -8,7 +8,7 @@
 //! again, and none ran beside another. Nothing said so, to the agent that started them or to the person watching.
 //!
 //! - **Asked of the server**: llama.cpp's `GET /props` says how many requests it answers at once (`total_slots`) and
-//!   the room each gets (`n_ctx`); vLLM and SGLang say only the room, in their list of models. `model_server.rs` keeps
+//!   the most tokens one of them may have (`n_ctx`, its room); vLLM and SGLang say only the room, in their list of models. `model_server.rs` keeps
 //!   the answer a while ([`model_server::share_of`], [`model_server::room_of`]). Of what a server does not say,
 //!   nothing is said.
 //! - **The agent is told** the fact, beside where it runs ([`agent_note`]): that helpers it starts, and other tasks'
@@ -22,7 +22,8 @@ use agent::server::ModelServer;
 
 use super::*;
 
-/// How many requests a model server answers at once, and the room in tokens it gives each, as far as it says.
+/// How many requests a model server answers at once, and the most tokens one conversation may have there (its room, which
+/// may be shared with the others), as far as it says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::engine) struct Serving {
     pub at_once: Option<u32>,

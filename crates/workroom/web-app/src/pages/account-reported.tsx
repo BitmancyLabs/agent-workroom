@@ -103,7 +103,7 @@ function ServerReport({ a }: { a: Account }) {
   if (u.ok && u.model_listed === false) return <span className="acc-model-missing text-wb-s-amber">{modelNotListed(a.model, u.models)}</span>;
   const small = roomTooSmall(a.context_tokens, u);
   if (small) return <span className="acc-room-small text-wb-s-amber">{small}</span>;
-  const serving = servingWords(u);
+  const serving = servingWords(u, a.context_tokens);
   if (serving) return <span className="acc-serving">{serving}</span>;
   return <>Asked <span className="font-mono">/v1/models</span>: it answered {u.status}.</>;
 }
