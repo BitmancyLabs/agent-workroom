@@ -32,6 +32,9 @@ impl Extra {
         if self.front || self.goes_on {
             v["goes_on"] = json!(true);
         }
+        if self.whole {
+            v["whole"] = json!(true);
+        }
         self.ask_stored(&mut v);
         v
     }
@@ -165,6 +168,7 @@ impl Extra {
             },
             to_combine: String::new(),
             over_ask: false,
+            whole: v["whole"] == json!(true),
             apart: None,
             ahead: v["ahead"].as_str().map(str::to_string),
         }

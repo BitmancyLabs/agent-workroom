@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-27",
+  "time": "03:19",
+  "kind": "fixed",
+  "title": "Clearer sizes for your own model server",
+  "body": "Accounts now tells how long a conversation the server takes apart from how long your agents let theirs get. Edit the account to say which computer the model runs on.",
+  "open": "accounts",
+  "moved": []
+}

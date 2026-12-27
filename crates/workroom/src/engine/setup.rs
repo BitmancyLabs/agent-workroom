@@ -122,6 +122,46 @@ pub(super) fn setup_command(body: &Value) -> Result<String, String> {
 pub(super) const SETUP_FAILED_NOTE: &str = "\n- This time the setup did not end well, so what it installs may be missing or \
 half made in your work copy. If your work needs it, tell the person what failed instead of working around it.";
 
+/// How much of the list of files a person merges an agent is told, in bytes; of a longer one, how many lines more there
+/// are.
+const HELD_TOLD: usize = 3000;
+
+/// Which files a person merges (`pull_files.rs`), as the person wrote them, and what follows for the work. None where
+/// GitHub does not merge the project's finished work by itself (as `finish_pull::by_itself` says it, which stands in an
+/// area above this one: a test holds the two together), or where no file is named.
+fn person_merges_note(project: &Value) -> Option<String> {
+    let of = |key: &str| project[key].as_str().unwrap_or("");
+    let hold = of("finish_hold");
+    if hold.is_empty()
+        || of("finish_by") != super::finish_pull::ONLINE
+        || of("finish_merge") != super::pull_rules::RULES
+    {
+        return None;
+    }
+    let mut size = 0;
+    let told: Vec<&str> = hold
+        .lines()
+        .take_while(|line| {
+            size += line.len() + 1;
+            size <= HELD_TOLD
+        })
+        .collect();
+    let more = match hold.lines().count() - told.len() {
+        0 => String::new(),
+        n => format!(
+            "\n  (and {n} more, not shown here: Workroom goes by the whole list, which the person has in the project's \
+             settings)"
+        ),
+    };
+    Some(format!(
+        "\n- Some files of this project are merged by a person: work that changes one of them waits online until a person \
+         has merged it, and other work does not. Where the task can be done without changing one, leave them as they are. \
+         Where it needs one, or is about one, change it as asked, with no question first, and say in your last message \
+         which one and why. A name alone counts wherever it lies, and * is any letters in one name:\n  {}{more}",
+        told.join("\n  ")
+    ))
+}
+
 impl Engine {
     /// Set or clear a project's setup. An empty command means none.
     pub fn set_task_setup(&self, project_id: i64, body: &Value) -> R<Value> {
@@ -615,7 +655,20 @@ pub(super) fn work_note(project: &Value, tools: bool, newest: bool) -> Option<St
             lines.join("\n")
         ));
     }
+    let online = project["finish_by"] == super::finish_pull::ONLINE;
+    let then = match after.is_empty() {
+        true => String::new(),
+        false => format!(
+            "; then Workroom runs {after} in the project folder, outside any sandbox, as the person"
+        ),
+    };
     lines.push(match after.is_empty() {
+        _ if online => format!(
+            "- The person delivers the work: Finish opens a pull request into {base} online (or adds to the one that is \
+             open), and the work comes into the project once it is merged there{then}. You do not push or open pull \
+             requests yourself. A check your sandbox cannot run: say which ones you did not run, and why, in the first \
+             lines of your reply, before what you found; do not ask the person to run them."
+        ),
         false => format!(
             "- When the person presses Finish, Workroom merges the task into {base} and then runs {after} in the \
              project folder, outside any sandbox, as the person: that is how this project's work is delivered (a push, \
@@ -657,11 +710,19 @@ impl Engine {
         if project["kind"].as_str() == Some(chats::CHATS) {
             return None;
         }
+        // A side question changes nothing.
+        let held = person_merges_note(&project).filter(|_| task.side_of == 0);
+        // Model only is told no more than what the project asks (`acp_argv`).
+        if ctx.kind == AgentKind::Model {
+            return held;
+        }
         // As `after_failed_check` decides it.
         if let Ok(row) = self.row("tasks", ctx.task_id) {
-            project[FLOW_DECIDES] = json!(self.held_by_its_workflow(&row, &project).is_some());
+            project[FLOW_DECIDES] =
+                json!(self.held_by_its_workflow(&row, &project, false).is_some());
         }
         let mut note = work_note(&project, tools, tools && !ctx.access.keeps_nothing())?;
+        note.push_str(&held.unwrap_or_default());
         // A language version the project asks for that the sandbox has only older: said before the agent finds out
         // from a failed test.
         for gap in self.runtime_gaps(ctx) {
@@ -708,12 +769,84 @@ mod tests {
     }
 
     #[test]
+    fn where_finished_work_goes_online_the_agent_is_told_so_and_elsewhere_that_it_is_merged_here() {
+        let tail =
+            "You do not push or open pull requests yourself. A check your sandbox cannot run";
+        let told = |by: &str, after: &str| {
+            let p = json!({"base_branch": "main", "finish_by": by, "after_finish": after});
+            work_note(&p, true).unwrap()
+        };
+        let online = "- The person delivers the work: Finish opens a pull request into main online (or adds to the one that is \
+                      open), and the work comes into the project once it is merged there";
+        assert!(told("pull_request", "").contains(&format!("{online}. {tail}: say which ones")));
+        let then = "; then Workroom runs `ship-it` in the project folder, outside any sandbox, as the person";
+        let with = told("pull_request", "ship-it");
+        assert!(
+            with.contains(&format!("{online}{then}. {tail}: say which ones")),
+            "{with}"
+        );
+        for said in [told("pull_request", ""), with] {
+            assert!(
+                !said.contains("merges it into main")
+                    && !said.contains("merges the task into main")
+            );
+            assert!(!said.contains("Open draft PR"));
+        }
+        // Into the project folder: the words as they were, to the letter.
+        assert!(told("", "").contains(
+            "\n- The person delivers the work: Finish merges it into main, and the task's page has Push branch and Open \
+             draft PR. You do not push or open pull requests yourself. A check your sandbox cannot run: say which ones you \
+             did not run, and why, in the first lines of your reply, before what you found; do not ask the person to run \
+             them.\n"
+        ));
+        assert!(told("", "ship-it").contains(
+            "\n- When the person presses Finish, Workroom merges the task into main and then runs `ship-it` in the project \
+             folder, outside any sandbox, as the person: that is how this project's work is delivered (a push, a pull \
+             request, its own checks, a deploy). You do not push or open pull requests yourself. A check your sandbox \
+             cannot run is left to that step: say which ones you did not run, and why, in the first lines of your reply, \
+             before what you found; do not ask the person to run them.\n"
+        ));
+    }
+
+    #[test]
     fn a_turn_that_keeps_nothing_is_not_told_to_bring_in_the_newest_version() {
         for project in [json!({"base_branch": "main"}), json!({"history": "/h"})] {
             let told = |newest| super::work_note(&project, true, newest).unwrap();
             assert!(told(true).contains("bring_in_newest"));
             assert!(!told(false).contains("bring_in_newest"));
         }
+    }
+
+    #[test]
+    fn the_files_a_person_merges_are_told_where_github_merges_the_rest() {
+        let project = |by: &str, merge: &str, hold: &str| json!({"finish_by": by, "finish_merge": merge, "finish_hold": hold});
+        let told = person_merges_note(&project("pull_request", "rules", "prices.csv\ncontracts/"))
+            .unwrap();
+        assert!(
+            told.ends_with("in one name:\n  prices.csv\n  contracts/"),
+            "{told}"
+        );
+        for by in ["", "pull_request"] {
+            for merge in ["", "rules"] {
+                let p = project(by, merge, "prices.csv");
+                let is = crate::engine::finish_pull::by_itself(&p);
+                assert_eq!(person_merges_note(&p).is_some(), is, "{p}");
+                assert_eq!(person_merges_note(&project(by, merge, "")), None);
+            }
+        }
+        // 54 lines of about 25 letters are told whole; of the longest list that can be, what fits, in whole lines.
+        let lines = |n: usize, long: usize| {
+            let lines = (0..n).map(|i| format!("{i:0long$}"));
+            lines.collect::<Vec<_>>().join("\n")
+        };
+        let ours = person_merges_note(&project("pull_request", "rules", &lines(54, 25))).unwrap();
+        assert!(ours.ends_with(&format!("{:025}", 53)), "{ours}");
+        let long = person_merges_note(&project("pull_request", "rules", &lines(200, 200))).unwrap();
+        assert!(
+            long.contains(&format!("\n  {:0200}\n  (and 186 more", 13)),
+            "{long}"
+        );
+        assert!(long.len() < HELD_TOLD + 1000);
     }
 
     #[test]

@@ -3,6 +3,7 @@ of its own: `flow.py WORKROOM --only told_on_the_way` runs the first alone. They
 flow_told_to_combine.py has, and what is in flowlib.py."""
 import json, pathlib, signal, sqlite3
 from flow_agent_pause import notes, WORKS
+from flow_cut_before import whole
 from flow_said_not_lost import piece
 from flow_told_to_combine import AT, Combining, FILES, OPEN, shown, WHOLE
 from flowlib import check, git, idle, new_repo, rested, says, step_yaml, turn_end, until
@@ -201,15 +202,16 @@ def told_on_the_way_waits(base, others):
     h.kill(signal.SIGTERM)
 
 
-# fits: crates/workroom/src/engine/turn/mod.rs crates/workroom/src/engine/turn/begin.rs crates/workroom/src/engine/writer.rs crates/workroom/src/engine/actions/status.rs
-# seconds: 45
+# fits: crates/workroom/src/engine/turn/mod.rs crates/workroom/src/engine/turn/begin.rs crates/workroom/src/engine/writer.rs crates/workroom/src/engine/actions/status.rs crates/workroom/src/engine/cut_before.rs
+# seconds: 55
 def told_on_the_way_cut(base, others):
-    """A restart while both wait, and one between the turn's start and its agent's first word, neither lose the request nor
-    tell of it twice; a turn stopped before its agent had the words leaves them to the next. And the page names who
+    """A restart while both wait, one between the turn's start and its agent's first word, and one before the agent has named
+    its conversation, neither lose the request nor tell of it twice; a turn stopped before its agent had the words leaves them to the next. And the page names who
     combines."""
     w = OnTheWay(base, others, "cu", holds=("WRITTEN_HOLD",))
     h = w.h
-    t = w.several("a restart while both wait", "a restart before the first word", "stopped before the first word", "a request that was stopped", "who combines")
+    t = w.several("a restart while both wait", "a restart before the first word", "stopped before the first word",
+                  "a restart before its conversation has a name", "a request that was stopped", "who combines")
     behind = w.behind_others
 
     def waiting():
@@ -257,6 +259,30 @@ def told_on_the_way_cut(base, others):
             w.concluded(item, BOTH, "which makes one of the two")
         between("stopped before the first word", cut)
     piece("stopped before the first word", stopped)
+
+    def unnamed():
+        """Another agent takes the item over, so its conversation is new: the turn starts again whole, and what it is told of
+        the two versions is not a part of what is kept of it."""
+        what = "a restart before its conversation has a name"
+        item = t[what]
+        has_it = w.full()
+        w.does(f"unnamed named\n{STEP}")
+        w.asks(item, "other")
+        h.go(has_it)
+        until(lambda: list(h.home.glob("login/s*/**/unnamed-named")), "the agent to have its prompt")
+        with sqlite3.connect(f"file:{h.home / 'workroom.db'}?mode=ro", uri=True) as db:
+            kept = [x for x, in db.execute("SELECT data FROM workflow_kept WHERE task_id = ? AND kind = 'turn_whole'", (item,))]
+        check(len(kept) == 1 and MARKED not in kept[0], f"{what}: the turn is kept whole, without what it was told of the two versions", str(kept)[:1500])
+        h.kill(); h.start()
+        v = h.wait(item, lambda v: len(v["turns"]) == 3 and rested(v) and v["task"]["step"] == "rest", 60)
+        heard = w.told(item)
+        check(len(heard) == 1 and whole(heard[0], MARKED, "say did-step", f"The item: {what}") and heard[0].find(MARKED) < heard[0].find("say did-step") and v["turns"][-1]["prompt"] == v["turns"][-2]["prompt"],
+              f"{what}: the next turn has its own words whole, and is told of the two versions once, before them", json.dumps([heard, v["turns"][-1]["prompt"]])[:2500])
+        check(w.states(item)[-2:] == [2, 2], f"{what}: both were told on the way", str(w.states(item)))
+        w.concluded(item, BOTH, f"{what}: which makes one of the two")
+        w.does(STEP)
+        w.room(8)
+    piece("a restart before its conversation has a name", unnamed)
 
     def the_request_stopped():
         item = w.behind(more="\noncombine say asked\noncombine waitfor go")

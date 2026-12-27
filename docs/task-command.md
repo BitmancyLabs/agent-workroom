@@ -45,6 +45,7 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
 | `answer TASK ANSWER...` | Answers what the agent asks: one answer for each question, in quotes |
 | `answer TASK --allow` or `--deny` | Answers a request to use a tool, or a plan. `--message WHY` goes with `--deny` |
 | `update TASK` | Brings newer work of the base branch into the task |
+| `check TASK` | Runs the project's check on the task's last commit, as "Run the check" on the page does. Use it when a check failed for a reason outside the work, such as a service that was down: only what the check then finds counts. It does not wait for the end; `wait` does. `--stop` stops the check that runs |
 | `finish TASK` | Merges it, as Finish on the page does. Closes one that changed no file |
 | `done TASK` | Closes a task that changed no file: there is nothing to bring in. Its answer stays readable, and `send` opens it again |
 | `hand-over TASK` | Gives the task to the person: the next move is theirs. `--why TEXT` says why, on the page too |
@@ -64,7 +65,8 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
   and ends with 0: it goes in by itself. `wait` then returns when the work is in, or with 3 when it was sent back
   ([architecture.md](architecture.md#the-path-of-a-task)). So it does where the project's check runs at Finish and has not
   run on this work: `finish` starts it ([quick-check.md](quick-check.md#after-each-turn-with-the-check-at-finish)).
-- **`finish` refuses** a task that is not ready, such as one whose check failed or whose quick check found something. `--anyway` finishes it as it is.
+- **`finish` refuses** a task that is not ready, such as one whose check failed or whose quick check found something.
+  Where the check failed and the work is not at fault, run `check` again first. `--anyway` finishes it as it is.
   Where its check had not passed on what went in, the answer says so, and so do the task's conversation and the record.
   A check that fails while the task stands in line is not looked past, by a second `finish` or by `--anyway`: the task
   leaves the line first, with the reason. `finish` ends with 1 where the check it needs could not be started.
@@ -164,6 +166,7 @@ For one task also:
 | `note`, `queued`, `proposals` | The task's note, how many messages wait, the tasks its agent proposes |
 | `crossings` | The messages to another project its agent asks to send, each with its whole text, that wait for your yes on the page |
 | `branch`, `head`, `page` | Its branch, the branch's last commit, its address on the page |
+| `person_merges` | Of a task that rests with Finish on offer, whatever its `standing` says of it (also after a check that failed), in a project where GitHub merges finished work by itself: the file it changes that a person merges all the same, as `prices.csv and 2 more`. `null` otherwise |
 | `after_finish` | How the project's command after Finish went: `state`, `text`. `null` when there is none |
 | `finish_line` | Its place in the line of finished work: `state` (`waits`, `going`, `combines`: its agent puts it together with newer work, `left`, `online`: in a pull request, whose `url` and `number` it then has, and `newer` where the task has work that is not in it yet), `ahead`, `order` (the lower goes in first), `words`, `why`, `still`, `waits_for` (a command after Finish that the line waits for: `runs`, or `ended` and not well), `kind` (why it left; `combined`: it is combined and waits for you to look at it). `null` when it is not in it |
 | `merge_commit` | After `finish` only: the commit it made, `null` when it waits in line |

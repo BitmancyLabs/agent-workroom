@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-27",
+  "time": "05:00",
+  "kind": "improved",
+  "title": "Add your model server by its address and port",
+  "body": "Add account, Your own model server: type the address and the port, and an API key if the server wants one, then press Find its models. Workroom fills in the model, its size and a name, and says what to look at when nothing answers.",
+  "open": "accounts",
+  "moved": []
+}

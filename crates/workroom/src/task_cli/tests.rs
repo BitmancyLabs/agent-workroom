@@ -140,6 +140,27 @@ fn an_answer_never_goes_to_a_request_that_was_not_meant() {
 }
 
 #[test]
+fn finish_names_the_check_before_anyway_only_where_the_check_did_not_pass() {
+    assert_eq!(
+        not_ready(5, &json!({"standing": "check_failed"})),
+        "not finished: task 5 is not ready (its check did not pass). See `workroom task show 5`. \
+         If the work is not at fault, `workroom task check 5` runs the check again, and only what it then finds counts. \
+         --anyway brings the work in although its check did not pass"
+    );
+    assert_eq!(
+        not_ready(5, &json!({"standing": "check_unsure"})),
+        "not finished: task 5 is not ready (its check is not known to have passed: look at it). See `workroom task show 5`. \
+         If the work is not at fault, `workroom task check 5` runs the check again, and only what it then finds counts. \
+         --anyway brings the work in although its check is not known to have passed"
+    );
+    assert_eq!(
+        not_ready(5, &json!({"standing": "failed"})),
+        "not finished: task 5 is not ready (its last turn failed). See `workroom task show 5`. \
+         --anyway finishes it as it is"
+    );
+}
+
+#[test]
 fn every_command_is_in_the_usage_once() {
     let said = usage();
     for c in COMMANDS {

@@ -33,7 +33,7 @@ use super::*;
 use std::time::Instant;
 
 /// What `folders.finish_by` says where finished work goes in through a pull request; empty where it goes in here.
-const ONLINE: &str = "pull_request";
+pub(super) const ONLINE: &str = "pull_request";
 /// How long the fetch before a Finish may take. A person waits for it.
 pub(super) const FETCH: Duration = Duration::from_secs(60);
 /// How many of the project's own commits a refusal names.
@@ -218,7 +218,7 @@ pub(super) fn words(row: &Value) -> (String, String) {
                     format!("GitHub could not be asked for more than a day: {}. Workroom asks again by itself", text(row, "why")),
                 );
             }
-            if let Some(own) = pull_rules::words(row) {
+            if let Some(own) = pull_rules::words(row).or_else(|| pull_failed::words(row)) {
                 return own;
             }
             let (short, why) = match text(row, "way") {
@@ -365,8 +365,11 @@ impl Engine {
     /// work too has its place there.
     pub(super) fn pull_view(&self, view: &mut HashMap<i64, Value>) {
         let rows = self.db(|c| db::rows(c, &rows_sql("p.state != 'sending'"), []));
-        for r in rows.unwrap_or_default() {
+        for mut r in rows.unwrap_or_default() {
             let its = stands(&r);
+            if text(&r, "way") == pull_stands::GOES_BACK {
+                r["held"] = json!(self.task_held(int(&r, "task_id")).is_some());
+            }
             let (words, mut why) = words(&r);
             // Merged, it goes in as those in the line do: not before a command after Finish has ended, or while paused.
             let (merged, project_id) = (text(&r, "state") == "merged", int(&r, "project_id"));

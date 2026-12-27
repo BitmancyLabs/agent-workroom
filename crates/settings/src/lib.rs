@@ -256,14 +256,16 @@ pub const ACCOUNTS: &str = "accounts";
 /// with `key_header`, make a key account: where its key goes and in which header. The key itself is not among
 /// them and is refused here ([`NOT_IN_THE_FILE`]). `context_tokens` is how many tokens a local-model account's
 /// model takes: the one key that is written as a number. `wants_password` says that a local-model account's server asks
-/// for a password, written as `true`; the password is not among them either.
-pub const ACCOUNT_KEYS: [&str; 14] = [
+/// for a password, written as `true`; the password is not among them either. `runs_on` is what the person calls the
+/// computer a local-model account's model runs on, for the page to show.
+pub const ACCOUNT_KEYS: [&str; 15] = [
     "kind",
     "label",
     "login_dir",
     "program",
     "base_url",
     "model",
+    RUNS_ON,
     "api",
     "key_header",
     WANTS_PASSWORD,
@@ -336,6 +338,10 @@ fn numbered_words(v: &str, (what, most): Numbered) -> Result<Vec<(String, u64)>,
 
 /// The account key that says how many tokens the model takes. In the file it is a number; one in quotes is read too.
 pub const CONTEXT_TOKENS: &str = "context_tokens";
+
+/// The account key that says which computer its model runs on, in the person's own words. An address can't tell: one of
+/// this computer may be the near end of a tunnel to another. It is shown to people and changes nothing else.
+pub const RUNS_ON: &str = "runs_on";
 
 /// The account key that says its model server asks for a password. In the file it is `true`; "true" in quotes is read
 /// too, and `false` is the same as leaving it out.

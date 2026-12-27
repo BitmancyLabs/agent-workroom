@@ -504,7 +504,8 @@ fn a_server_that_has_no_such_page_or_says_nothing_is_not_known() {
     assert!(begun.elapsed() < SERVER_TIME * 2);
 }
 
-/// The password kept for the account goes with every question, and a server of a key account or over HTTPS is not asked.
+/// The password kept for the account goes with every question. A server that is spoken to over https and speaks none says
+/// nothing.
 #[test]
 fn a_server_with_a_password_is_asked_with_it() {
     const WORD: &str = "a-made-up-word";
@@ -523,8 +524,7 @@ fn a_server_with_a_password_is_asked_with_it() {
     assert!(matches!(thinking_lately(&ours), Thinks::Levels(_)));
     let brought = lock(&asked).clone();
     assert!(brought.len() > 5 && brought.iter().all(|(_, word)| word == WORD));
-    let mut over_tls = plain.clone();
+    let mut over_tls = super::super::tests::serve(Some("HTTP/1.1 400 Bad Request\r\n\r\n"));
     over_tls.scheme = Scheme::Https;
     assert_eq!(thinking_lately(&over_tls), Thinks::Unknown);
-    assert_eq!(lock(&asked).len(), brought.len());
 }

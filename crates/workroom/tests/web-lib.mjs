@@ -803,6 +803,25 @@ try {
       assert.deepEqual(kept, here);
     });
   }
+  const accounts = await load("accounts", { "./time": "export const dateTime = String, restEnds = String;", "./api": "export const send = async () => {};" });
+  check("a model server's sizes: the server's is what one conversation may have, perhaps shared, and the account's own is said beside it", () => {
+    const shared = "The server takes up to 262,144 tokens in one conversation; agents at work together may share that room.";
+    assert.equal(accounts.servingWords({ room: 262144 }, 131072), `${shared} Agents of this account keep to 131,072.`);
+    for (const own of [undefined, null, 262144]) assert.equal(accounts.servingWords({ room: 262144 }, own), shared);
+    assert.equal(accounts.servingWords({ at_once: 4 }, 131072), "Answers up to 4 agents at once; more wait their turn.");
+    assert.equal(accounts.servingWords({ at_once: 1, room: 4096 }).split(". ")[1], "The server takes up to 4,096 tokens in one conversation.");
+    assert.equal(accounts.servingWords({}, 131072), "");
+    assert.equal(accounts.roomTooSmall(131072, { room: 262144 }), "");
+    assert.match(accounts.roomTooSmall(131072, { room: 4096 }), /the server takes 4,096 at most: set its context size to 4,096/);
+  });
+  check("a model server is where the person says its model runs, else where its address leads", () => {
+    const at = "http://127.0.0.1:8002";
+    assert.equal(accounts.serverPlace({ base_url: at, runs_on: "Workstation" }), "On Workstation, uses no plan");
+    assert.equal(accounts.serverPlace({ base_url: at, runs_on: null }), "On this computer, uses no plan");
+    assert.equal(accounts.serverPlace({ base_url: "http://192.0.2.7:8000" }), "At 192.0.2.7, uses no plan");
+    assert.equal(accounts.serverAddress({ base_url: at, runs_on: "Workstation" }), `On Workstation, through ${at}`);
+    assert.equal(accounts.serverAddress({ base_url: at }), at);
+  });
   // The theme's role classes the page's source uses are built into ui.css: a class with no rule draws nothing (a
   // status pill with no fill) and nothing else says so.
   check("every class of a theme role the page uses (bg-wb-s-green-bg and the like) has a rule in the built ui.css", () => {

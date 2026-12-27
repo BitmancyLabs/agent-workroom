@@ -76,6 +76,8 @@ struct ToldFirst {
     given: String,
     /// That files of the session's last turn were put back for a token.
     tokens: Option<String>,
+    /// That the item moved to another account, with what was attached to the item.
+    moved: Option<(String, composer::Extra)>,
 }
 
 /// What a turn goes on from.
@@ -101,18 +103,74 @@ fn goes_on_from(session: &Value) -> GoesOnFrom {
     }
 }
 
-/// The words the turn sends. A waiting message goes as it was when it left the line (`taken`), with what the person
-/// changed in it until then: its attachments are put in `extra`.
-fn words_sent(taken: Option<&Value>, asked: &str, extra: &mut composer::Extra) -> String {
-    let Some(row) = taken else {
-        return asked.to_string();
-    };
-    let stored = composer::Extra::stored_in(row);
-    extra.images = stored.images;
-    extra.files = stored.files;
-    extra.docs = stored.docs;
-    extra.ahead = stored.ahead;
-    row["text"].as_str().unwrap_or(asked).to_string()
+/// Put together what the turn's agent is given besides its words, from the message as it left the line: what is attached,
+/// and what is told before the message: a preface its caller gave, else what a switch of agent tells, after a move to
+/// another account, after files put back for a token. It is part of the step that writes the turn, and so reads no database.
+fn put_together(
+    begun: &Begun,
+    task: &Value,
+    switch: &mut Option<actions::AgentSwitch>,
+    first: &mut ToldFirst,
+    extra: &mut composer::Extra,
+) {
+    // A waiting message goes as it was when it left the line, with what the person changed in it until then.
+    if let Some(row) = &begun.taken {
+        let stored = composer::Extra::stored_in(row);
+        extra.images = stored.images;
+        extra.files = stored.files;
+        extra.docs = stored.docs;
+        extra.ahead = stored.ahead;
+    }
+    if let Some((_, mut before)) = begun.before.clone() {
+        // Its files come first, as its words do.
+        std::mem::swap(&mut before.images, &mut extra.images);
+        std::mem::swap(&mut before.files, &mut extra.files);
+        std::mem::swap(&mut before.docs, &mut extra.docs);
+        extra.add(before);
+    }
+    let title = task["title"].as_str().unwrap_or("");
+    let prompt = task["prompt"].as_str().unwrap_or("");
+    // A move by the person to another agent (`set_runs_as`) is told as a move by `agent.fallback` is: the
+    // conversation is new. The agent has read nothing of the item either, so it is told what it is, with what was
+    // attached to it, unless a step's agent is told that below.
+    let taken_over = first.moved.take().map(|(told, mut attached)| {
+        if switch.is_some() {
+            return told;
+        }
+        // A turn that starts again whole may have them.
+        attached.images.retain(|f| !extra.images.contains(f));
+        attached.files.retain(|f| !extra.files.contains(f));
+        let has = |d: &composer::Doc| {
+            extra
+                .docs
+                .iter()
+                .any(|e| (&e.name, &e.data) == (&d.name, &d.data))
+        };
+        attached.docs.retain(|d| !has(d));
+        extra.add(attached);
+        let item = actions::item_told(title, prompt, &begun.prompt);
+        format!("{told}\n\n{item}")
+    });
+    if let Some(sw) = switch.as_mut() {
+        sw.told_before(title, prompt, &begun.prompt);
+    }
+    // The agent's last turn had files put back for a token: it is told first, whoever starts this turn.
+    extra.preface = preface_of(
+        std::mem::take(&mut first.given),
+        switch.as_ref().map(|sw| sw.told.as_str()),
+        taken_over,
+        first.tokens.take(),
+    );
+}
+
+/// What was told before the words that the person had said before the turn, ahead of what the turn itself is told.
+fn with_told_before(begun: &Begun, preface: &str) -> String {
+    match &begun.before {
+        Some((_, before)) if !before.preface.is_empty() => {
+            format!("{}\n\n{preface}", before.preface)
+        }
+        _ => preface.to_string(),
+    }
 }
 
 impl Engine {
@@ -208,10 +266,11 @@ impl Engine {
 
         // Who takes it. From here on, what is put on the item is given back on every way out without a turn.
         let mut put_on = self.before_the_choice(asked, &extra)?;
-        let first = ToldFirst {
+        let mut first = ToldFirst {
             given: std::mem::take(&mut extra.preface),
             // Read before this turn is written: it is about the session's last turn, which this one is not yet.
             tokens: self.tokens_note(sid),
+            moved: None,
         };
         let mut chosen = self
             .choose_agent(asked, &extra, &mut put_on)
@@ -259,9 +318,11 @@ impl Engine {
             .begin_from_there(&chosen.task, &mut chosen.session, &chosen.agent)
             .map_err(|e| put_on.give_back(e))?;
 
+        // That the person moved the item, which its next turn is told where this one does not run after all.
+        let moved = self.flow_kept(task_id, runs_as::MOVED_KEY);
         // The turn is written, with the lock held again until the end.
         let (budget, begun) = match self
-            .write_turn(asked, &chosen, &head, &extra)
+            .write_turn(asked, &mut chosen, &head, &mut first, &mut extra)
             .map_err(|e| put_on.give_back(e))?
         {
             Written::Begun(budget, begun) => (budget, *begun),
@@ -296,28 +357,16 @@ impl Engine {
         self.note_cut(begun.turn_id, &chosen.session, &chosen.task, &chosen.agent);
 
         // What its agent is told, and what the item and the record say of who takes it.
-        let own = words_sent(begun.taken.as_ref(), text, &mut extra);
         // The conversation shows a message that stands between other words as the person wrote it.
-        let own = extra.ahead.as_ref().map(|_| own);
-        let text = begun.prompt.clone();
-        let mut told_before = String::new();
-        if let Some((_, mut first)) = begun.before.clone() {
-            told_before = std::mem::take(&mut first.preface);
-            // Its files come first, as its words do.
-            std::mem::swap(&mut first.images, &mut extra.images);
-            std::mem::swap(&mut first.files, &mut extra.files);
-            std::mem::swap(&mut first.docs, &mut extra.docs);
-            extra.add(first);
-        }
+        let taken = begun.taken.as_ref().and_then(|t| t["text"].as_str());
+        let own = extra.ahead.as_ref().map(|_| taken.unwrap_or(text));
         let asked = Asked {
-            text: &text,
+            text: &begun.prompt,
             ..asked
         };
-        self.tell_first(asked, &mut chosen, first, &live, &mut extra);
-        if !told_before.is_empty() {
-            extra.preface = format!("{told_before}\n\n{}", extra.preface);
-        }
-        if let Some(told) = self.told_of_beginning(task_id, from_there, &text) {
+        self.tell_first(asked, &chosen, &live, &mut extra);
+        extra.preface = with_told_before(&begun, &extra.preface);
+        if let Some(told) = self.told_of_beginning(task_id, from_there, asked.text) {
             extra.preface = format!("{told}\n\n{}", extra.preface);
         }
         self.say_who_took_it(asked, &chosen);
@@ -328,7 +377,7 @@ impl Engine {
         let same_files =
             self.same_files_for_turn(task_id, chosen.access.keeps_nothing(), &mut extra);
         let ctx = Self::turn_ctx(asked, role, &chosen, &begun, head, extra, &live);
-        self.say_begun(&ctx, own.as_deref());
+        self.say_begun(&ctx, own);
         if let Some(two) = &on_the_way {
             let note = two.note(&self.speaker(task_id), chosen.told);
             self.emit(task_id, sid, "note", note);
@@ -341,7 +390,8 @@ impl Engine {
             if let Some(before) = &begun.before {
                 self.said_before_back(task_id, before);
             }
-            self.take_turn_back(&live, &ctx, begun.taken.as_ref(), &handed);
+            self.take_turn_back(&live, &ctx, begun.taken.as_ref());
+            self.flow_keep(task_id, runs_as::MOVED_KEY, &moved);
             put_on.give_back(no(500, ""));
             return Err(no(500, format!("the turn could not be started: {e}")));
         }
@@ -654,13 +704,15 @@ impl Engine {
 
     /// Write the turn: its session running, the task working and the waiting message it sends out of the line, in one
     /// step, so that nothing reading the task between them sees a turn running in an idle task, or the message
-    /// nowhere. Gives what the budgets let through, which is used and said only once the turn runs.
+    /// nowhere. What its agent is told is put together in that step ([`put_together`]), and kept with a turn that has no
+    /// conversation yet (`cut_before.rs`). Gives what the budgets let through, which is used and said only once the turn runs.
     fn write_turn(
         &self,
         asked: Asked,
-        chosen: &Chosen,
+        chosen: &mut Chosen,
         head: &str,
-        extra: &composer::Extra,
+        first: &mut ToldFirst,
+        extra: &mut composer::Extra,
     ) -> R<Written> {
         // Asked again, now that the lock is held until the turn is there: its project may have been paused while the
         // files were copied, and another task's turn may have used up a budget.
@@ -672,6 +724,12 @@ impl Engine {
         let person = self.person_for(asked.by, &principal, asked.task_id);
         // In the line, or held back for a restart.
         let waited = extra.from_line || extra.after_restart.is_some() && !extra.front;
+        let request = extra.request.clone();
+        // A fallback in the same turn tells of the person's move already.
+        let moved = chosen.moved.as_ref().map(Self::fallback_told);
+        first.moved = moved
+            .or_else(|| self.moved_told(asked.task_id))
+            .map(|told| (told, self.task_attached(asked.task_id)));
         let row = TurnRow {
             sid: asked.sid,
             task_id: asked.task_id,
@@ -684,7 +742,7 @@ impl Engine {
             by: asked.by,
             principal: &principal,
             person: &person,
-            request: &extra.request,
+            request: &request,
             // Not one that is none of the step's, nor a command of the agent's own (`/compact`), which would be none
             // behind other words. But a step may have one for its prompt: where its turn waited, what the person said for it
             // is kept apart from it, and goes after it.
@@ -710,6 +768,15 @@ impl Engine {
             let begun = begin_in(&tx, &row, |c| budget.take_allowed(c))?;
             if let Some(begun) = &begun {
                 metered(&tx, begun.turn_id)?;
+                put_together(begun, &chosen.task, &mut chosen.switch, first, extra);
+                if goes_on_from(&chosen.session).conversation.is_empty() {
+                    let mut whole = extra.stored_whole();
+                    whole["preface"] = json!(with_told_before(begun, &extra.preface));
+                    let ids = (asked.task_id, begun.turn_id);
+                    cut_before::keep_in(&tx, ids, &extra.woken, whole)?;
+                    // That the item was moved is told with it.
+                    actions::flow_keep_in(&tx, asked.task_id, runs_as::MOVED_KEY, &Value::Null)?;
+                }
             }
             tx.commit().map_err(|e| format!("database: {e}"))?;
             Ok(begun)
@@ -733,52 +800,16 @@ impl Engine {
         }
     }
 
-    /// Put together what the agent is told before the turn's message, from the message as it left the line: a preface
-    /// its caller gave, else what a switch of agent tells, after a move to another account, after files put back for a
-    /// token. What was attached is put where the agent finds it.
-    fn tell_first(
-        &self,
-        asked: Asked,
-        chosen: &mut Chosen,
-        first: ToldFirst,
-        live: &Live,
-        extra: &mut composer::Extra,
-    ) {
+    /// What was attached is put where the agent finds it, and it is told where that is and what it may do there, ahead of
+    /// what was put together for it as the turn was written ([`put_together`]).
+    fn tell_first(&self, asked: Asked, chosen: &Chosen, live: &Live, extra: &mut composer::Extra) {
         let task_id = asked.task_id;
-        let title = chosen.task["title"].as_str().unwrap_or("");
-        let prompt = chosen.task["prompt"].as_str().unwrap_or("");
-        // A move by the person to another agent (`set_runs_as`) is told as a move by `agent.fallback` is: the
-        // conversation is new. A fallback in the same turn tells it already. The agent has read nothing of the item
-        // either, so it is told what it is, with what was attached to it, unless a step's agent is told that below.
-        let taken_over = chosen
-            .moved
-            .as_ref()
-            .map(Self::fallback_told)
-            .or_else(|| self.moved_told(task_id))
-            .map(|told| {
-                if chosen.switch.is_some() {
-                    return told;
-                }
-                extra.add(self.task_attached(task_id));
-                let item = actions::item_told(title, prompt, asked.text);
-                format!("{told}\n\n{item}")
-            });
         // The item's files from earlier messages are put back first, so that each has the name it had.
         let there = self.files_back(task_id, asked.sid, live);
         // Attached files that are neither text nor pictures go into the work copy the agent sees, now that the turn
         // is there: the message names where.
         let with_it = self.save_attached(task_id, asked.sid, live, extra);
         self.marks_now(task_id, extra);
-        if let Some(sw) = chosen.switch.as_mut() {
-            sw.told_before(title, prompt, asked.text);
-        }
-        // The agent's last turn had files put back for a token: it is told first, whoever starts this turn.
-        extra.preface = preface_of(
-            first.given,
-            chosen.switch.as_ref().map(|sw| sw.told.as_str()),
-            taken_over,
-            first.tokens,
-        );
         // A command of the agent's own (`/compact`) takes the words after it as its own: it is told nothing.
         if super::super::rest::is_agent_command(asked.text) {
             extra.folders = String::new();
@@ -944,14 +975,8 @@ impl Engine {
 
     /// The turn was written, and its thread could not be started: what it took is given back, but for what was put on
     /// the item ([`PutOn`]).
-    fn take_turn_back(
-        &self,
-        live: &Arc<Live>,
-        ctx: &TurnCtx,
-        taken: Option<&Value>,
-        handed: &[(Value, &'static str)],
-    ) {
-        self.messages_back(ctx.turn_id, handed);
+    fn take_turn_back(&self, live: &Arc<Live>, ctx: &TurnCtx, taken: Option<&Value>) {
+        self.messages_back(ctx.turn_id);
         // The waiting message it was to send is put back in the line, where what sent it finds it and gives it
         // back to the person: it is not lost with a turn that never ran.
         if let Some(row) = taken {

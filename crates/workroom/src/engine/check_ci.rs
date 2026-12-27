@@ -109,6 +109,16 @@ pub(super) enum CiTold {
     Lasts,
 }
 
+/// How the checks of a commit stand that is in a pull request ([`Engine::ci_look`]).
+pub(super) enum CiStands {
+    /// Not all that was started for it has ended.
+    Runs,
+    /// These failed, by the names the person knows them by; and the jobs' own lines.
+    Failed(String, String),
+    /// All has ended, and no job of GitHub's own failed by itself: another service said so, or a run was cancelled.
+    NoJob,
+}
+
 /// What a check does until its run is found, as a person reads it.
 const GETS: &str = "getting the newest of the project's copy online";
 const ASKS: &str = "asking the project's copy online what is there";
@@ -685,18 +695,71 @@ impl Engine {
     }
 
     /// A failed check's line for the check's output, and what its log says failed (None: the log could not be read).
+    /// `gh`: the program that is asked, and the sign-in it uses in place of its own.
     fn ci_failed_words(
         &self,
-        dir: &Path,
+        (dir, (gh, key)): (&Path, (&str, Option<&str>)),
         (owner, repo): (&str, &str),
         (id, name, _, conclusion, page, _): &Run,
     ) -> (String, Option<String>) {
         let path = format!("repos/{owner}/{repo}/actions/jobs/{id}/logs");
-        let log = self.ci_run(dir, "gh", &["api", &path], MAX_LOG);
+        let log = self.ci_run_with(dir, gh, &["api", &path], MAX_LOG, key);
         (
             format!("\n== {name}: {conclusion} {page}\n"),
             log.ok().map(|log| log_words(&log)),
         )
+    }
+
+    /// How the checks stand of a commit that a pull request has, asked once. The jobs of GitHub's own Actions are
+    /// judged and read as those of a check here; what another service says of the commit only has to have ended. An
+    /// error: something could not be read.
+    pub(super) fn ci_look(
+        &self,
+        (dir, gh): (&Path, (&str, Option<&str>)),
+        (owner, repo): (&str, &str),
+        commit: &str,
+    ) -> Result<CiStands, String> {
+        let ask = |what: String, jq: &str| {
+            let path = format!("repos/{owner}/{repo}/{what}per_page=100");
+            let args = ["api", "--paginate", &path, "--jq", jq];
+            self.ci_run_with(dir, gh.0, &args, crate::ask::MAX_ANSWER, gh.1)
+        };
+        let runs = runs_of(&ask(format!("commits/{commit}/check-runs?"), RUNS_JQ)?)
+            .ok_or("GitHub's answer about the checks could not be read")?;
+        // A run that waits for a machine, or for an earlier job, has no check yet.
+        let made = ask(
+            format!("actions/runs?head_sha={commit}&"),
+            ".workflow_runs[] | .status",
+        )?;
+        let others = ask(format!("commits/{commit}/status?"), ".statuses[] | .state")?;
+        if runs.iter().any(|r| !r.2)
+            || made.lines().any(|l| l.trim() != "completed")
+            || others.lines().any(|l| l.trim() == "pending")
+        {
+            return Ok(CiStands::Runs);
+        }
+        let jobs: Vec<Run> = runs
+            .into_iter()
+            .filter(|r| workflow_run(r).is_some())
+            .collect();
+        let own = failed_apart(&jobs).0;
+        if own.is_empty() {
+            return Ok(CiStands::NoJob);
+        }
+        let mut said = String::new();
+        for (n, run) in own.iter().take(6).enumerate() {
+            // Its name is what somebody called it, and no agent is told that.
+            let mut run = (*run).clone();
+            let name = std::mem::replace(&mut run.1, format!("failed job {}", n + 1));
+            let (line, words) = self.ci_failed_words((dir, gh), (owner, repo), &run);
+            let words = words.ok_or(format!("what {name} wrote could not be read"))?;
+            said.push_str(&format!("{line}{words}\n"));
+        }
+        let names: Vec<&str> = own.iter().map(|r| r.1.as_str()).collect();
+        Ok(CiStands::Failed(
+            clip(&names.join(", "), 200),
+            tail(&redact(&said), 30 * 1024),
+        ))
     }
 
     /// The check was stopped: cancel every workflow run of its commit that has not ended, those whose jobs have not all
@@ -1326,7 +1389,8 @@ impl Engine {
                     .take(6)
                     .collect();
                 for run in new {
-                    let (line, words) = self.ci_failed_words(dir, (owner, repo), run);
+                    let (line, words) =
+                        self.ci_failed_words((dir, ("gh", None)), (owner, repo), run);
                     if read.is_empty() {
                         logs.0 = said.len();
                     }
@@ -1509,7 +1573,7 @@ impl Engine {
         }
         // Those read while the others still ran are in `said` already.
         for run in own.iter().filter(|r| !read.contains(&r.0)).take(6) {
-            let (line, words) = self.ci_failed_words(dir, (owner, repo), run);
+            let (line, words) = self.ci_failed_words((dir, ("gh", None)), (owner, repo), run);
             said.push_str(&line);
             said.push_str(
                 words

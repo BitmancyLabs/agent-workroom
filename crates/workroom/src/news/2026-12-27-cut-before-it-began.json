@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-27",
+  "time": "02:37",
+  "kind": "fixed",
+  "title": "A turn cut in its first seconds starts again whole",
+  "body": "When a restart, a usage limit or a pause cuts a turn before its agent has begun a conversation, the turn starts again with your words, pictures and files, and other agents' messages, unless you send another message first.",
+  "open": "",
+  "moved": []
+}

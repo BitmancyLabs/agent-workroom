@@ -107,6 +107,9 @@ pub(super) struct Extra {
     pub to_combine: String,
     /// The turn of the line waited behind what Workroom asks for itself, and takes its place (`Engine::start_instead`).
     pub over_ask: bool,
+    /// The turn is the start again of one that was cut before its agent began (`cut_before.rs`): it is told all of it, and
+    /// nothing of the cut.
+    pub whole: bool,
     /// The turn's words and attachments without the person's: what is kept of a turn that waits. Said of one start alone.
     pub apart: Option<Box<Apart>>,
     /// Of a message that waited while the person said more: what they had said before it and no agent was told. What was

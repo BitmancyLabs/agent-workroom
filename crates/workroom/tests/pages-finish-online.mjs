@@ -237,14 +237,39 @@ try {
   const prices = await make("Raise the prices", "prices.csv", "12");
   await openTask(prices);
   await b.until("!document.querySelector('#act-merge').hidden", "Finish to be offered");
+  // Before anything is pressed: by the line that says where it stands, on a phone too, and by the Finish under Changes.
+  const WHO = "A person merges it online, because it changes prices.csv.";
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    await b.viewport(width, height, width < 641); await b.wait("#t-person-merges", 10000); await b.settle();
+    const seen = await b.evaluate("(() => { const r = document.querySelector('#t-person-merges').getBoundingClientRect(); return r.width > 0 && r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; })()");
+    ok(seen && await b.text("#t-person-merges") === WHO && await b.evaluate(FITS), `a ready task says that a person merges it, and for which file, at ${width} wide`, await b.text("#t-person-merges"));
+    await w.shot(`finish-online-person-merges-${width}.png`);
+  }
+  await b.viewport();
+  await b.click("[data-tab=\"changes\"]"); await b.wait("#fin-person-merges", 10000);
+  ok(await b.text("#fin-person-merges") === WHO, "and so it does by the Finish under Changes", await b.text("#fin-person-merges"));
+  await b.click("[data-tab=\"session\"]"); await b.settle();
   await b.click("#act-merge"); await b.wait(ASK, 10000);
   const held = await b.text(ASK);
   ok(/It changes prices\.csv, which a person merges in this project/.test(held) && /until somebody merges it there/.test(held) && !/GitHub merges it by itself/.test(held), "work that changes such a file is merged by a person, and the question says why", held);
   await w.shot("finish-online-held-file.png");
   await press("Not yet", `${ASK} button`);
+  // Its check failed: the question that sends work online names both ways on too.
+  const command = (c) => post(`/api/projects/${pid}/check-command`, { command: c, when: "asked", fix_rounds: 0 });
+  await command("exit 1");
+  await post(`/api/tasks/${prices}/check`);
+  await waitFor(async () => (await get(`/api/tasks/${prices}`)).check?.state === "failed", "the check to fail");
+  await b.click("#act-merge"); await b.wait(ASK, 10000);
+  const again = await b.text(ASK);
+  ok(/check failed on this version\. It can run again first: press “Run the check”/.test(again) && /Or Finish sends the work as it is, although its check failed\./.test(again), "of work whose check failed it says that the check can run again first", again);
+  await w.shot("finish-online-failed-check.png");
+  await press("Not yet", `${ASK} button`);
+  await command("");
   const note = await make("Write the note", "note.txt", "hello");
   await openTask(note);
   await b.until("!document.querySelector('#act-merge').hidden", "Finish to be offered");
+  await b.until("!!document.querySelector('#d-files .f')", "its change to be read", 10000);
+  ok(!(await b.evaluate("!!document.querySelector('#t-person-merges')")), "one that changes no such file says nothing of it");
   await b.click("#act-merge"); await b.wait(ASK, 10000);
   ok(/GitHub merges it by itself once the rules of the repository are met, or at once where it has none/.test(await b.text(ASK)), "the question says that GitHub merges it by itself", await b.text(ASK));
   await w.shot("finish-online-rules-ask.png");

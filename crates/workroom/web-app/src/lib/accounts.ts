@@ -16,32 +16,39 @@ type AccountUsage = {
   /** The program is being asked again: a newer answer comes soon. */
   asking?: boolean;
   known: boolean; why?: string; source?: string; signed_in?: boolean; method?: string | null; expires?: string | null;
-  quotas?: Quota[]; server_answers?: boolean; status?: number; ok?: boolean; connects?: boolean;
+  quotas?: Quota[]; server_answers?: boolean; status?: number; ok?: boolean;
   /** The models a model server lists, and whether the account's model is one of them; absent when it lists none. */
   models?: string[]; model_listed?: boolean;
-  /** What is the matter with a model server's password: it asks for one and the account has none, it did not take the
+  /** What is the matter with a model server's key: it asks for one and the account has none, it did not take the
    *  account's, or the account says it asks and none is kept that may be given to it. */
   password?: "wanted" | "refused" | "missing";
-  /** How many requests a model server answers at once (llama.cpp's slots), and the room in tokens it gives each
-   *  (vLLM and SGLang say it too): each only when it says. */
+  /** How many requests a model server answers at once (llama.cpp's slots), and the most tokens one conversation on it may
+   *  have (vLLM and SGLang say it too): each only when it says. */
   at_once?: number; room?: number;
 };
 
-/** What a model server said of how many agents it answers at once and the room each gets, in a person's words; empty
- *  when it said neither. */
-export function servingWords(u: { at_once?: number; room?: number }): string {
-  const room = u.room ? `Each agent gets room for ${u.room.toLocaleString("en-US")} tokens.` : "";
+const tokens = (n: number) => n.toLocaleString("en-US");
+
+/** What a model server said of how many agents it answers at once and how long a conversation it takes, in a person's
+ *  words; empty when it said neither. What it says is the most ONE conversation may have, and never that each agent has as
+ *  much for itself: llama.cpp's slots draw on one pool when it is not told how many to have, vLLM's requests always do, and neither
+ *  says so. `contextTokens` is the account's own number, which its agents keep to: said beside the server's where it is less,
+ *  so that two sizes are never left for the person to explain. */
+export function servingWords(u: { at_once?: number; room?: number }, contextTokens?: number | null): string {
+  const shared = u.at_once === 1 ? "" : "; agents at work together may share that room";
+  const own = u.room && contextTokens && contextTokens < u.room ? ` Agents of this account keep to ${tokens(contextTokens)}.` : "";
+  const room = u.room ? `The server takes up to ${tokens(u.room)} tokens in one conversation${shared}.${own}` : "";
   if (!u.at_once) return room;
   const many = u.at_once === 1 ? "one agent at a time: other agents and helpers on it wait their turn"
     : `up to ${u.at_once} agents at once; more wait their turn`;
   return `Answers ${many}. ${room}`.trim();
 }
 
-/** When the account says its model takes more tokens than the server gives each agent: long conversations would be
- *  refused by the server instead of shortened first. */
+/** When the account lets a conversation have more tokens than the server takes: a long one would be refused by the server
+ *  instead of shortened first. */
 export function roomTooSmall(contextTokens: number | null | undefined, u: { room?: number }): string {
   if (!contextTokens || !u.room || contextTokens <= u.room) return "";
-  return `This account says its model takes ${contextTokens.toLocaleString("en-US")} tokens, but the server gives each agent room for ${u.room.toLocaleString("en-US")}: set its context size to ${u.room.toLocaleString("en-US")}, or a long conversation may be refused.`;
+  return `This account lets a conversation have ${tokens(contextTokens)} tokens, but the server takes ${tokens(u.room)} at most: set its context size to ${tokens(u.room)}, or a long conversation may be refused.`;
 }
 
 /** The words for a model server that does not list the account’s model. */
@@ -55,6 +62,8 @@ export type Account = {
   version: string | null; version_error: string | null; version_output?: string | null; login_dir: string | null; sign_in_file: string | null;
   signed_in: "yes" | "no" | "unknown" | "none"; base_url: string | null; model: string | null; api: string | null; api_name?: string | null;
   key_header: string | null; context_tokens: number | null;
+  /** Which computer its own model runs on, as the person calls it; null when they did not say. */
+  runs_on?: string | null;
   /** Its own model server asks for a password; `key` then tells of that. */
   wants_password?: boolean;
   /** The organizations whose projects may use it; empty for every one. */
@@ -147,13 +156,12 @@ export function readiness(a: Account): Readiness {
     return { tone: "amber", icon: CircleAlert, words: "No key yet", why: "Its account has no API key set yet: set one on Accounts." };
   }
   const u = a.usage;
-  if (a.wants_password && a.key?.set && !a.key.usable) return { tone: "red", icon: CircleAlert, words: "Password not usable", why: a.key.why ?? "" };
-  if (a.wants_password && !a.key?.set) return { tone: "amber", icon: CircleAlert, words: "No password yet", why: "Its model server asks for a password and none is kept: set it on Accounts." };
-  if (u.password === "refused") return { tone: "red", icon: CircleAlert, words: "Password refused", why: "The model server didn’t accept the password that is kept: replace it on Accounts." };
-  if (u.password === "wanted") return { tone: "amber", icon: CircleAlert, words: "Asks for a password", why: "The model server asks for a password: give the account one with Edit, on Accounts." };
+  if (a.wants_password && a.key?.set && !a.key.usable) return { tone: "red", icon: CircleAlert, words: "Key not usable", why: a.key.why ?? "" };
+  if (a.wants_password && !a.key?.set) return { tone: "amber", icon: CircleAlert, words: "No key yet", why: "Its model server asks for an API key and none is kept: set it on Accounts." };
+  if (u.password === "refused") return { tone: "red", icon: CircleAlert, words: "Key refused", why: "The model server didn’t accept the key that is kept: replace it on Accounts." };
+  if (u.password === "wanted") return { tone: "amber", icon: CircleAlert, words: "Asks for a key", why: "The model server asks for an API key: give the account one with Edit, on Accounts." };
   if (u.server_answers && u.ok && u.model_listed === false) return { tone: "amber", icon: CircleAlert, words: "Model not listed", why: modelNotListed(a.model, u.models) };
   if (u.server_answers) return { tone: u.ok ? "green" : "amber", icon: u.ok ? CircleCheck : CircleAlert, words: u.ok ? "Server answers" : `Server said ${u.status}`, why: u.source ?? "" };
-  if (u.connects !== undefined) return { tone: u.connects ? "green" : "red", icon: u.connects ? CircleCheck : CircleAlert, words: u.connects ? "Port open" : "No connection", why: u.why ?? "" };
   return { tone: "red", icon: CircleAlert, words: "Not answering", why: u.why ?? "" };
 }
 
@@ -163,11 +171,20 @@ export function programOption(kind: string, name: string, p: { found: boolean; v
     description: !p ? (kind === "acp" ? "Needs a program named in the settings" : undefined) : p.found ? (p.version ?? "Installed") : "Not installed on this machine" };
 }
 
+type Placed = { base_url: string | null; runs_on?: string | null };
+/** The address of an account's model server, led by the computer the person says its model runs on: the address may be this
+ *  computer's end of a tunnel. */
+export const serverAddress = (a: Placed) => (a.runs_on && a.base_url ? `On ${a.runs_on}, through ${a.base_url}` : a.base_url ?? "");
+
+/** How long a conversation of the account's agents may get, beside its server and model. */
+export const contextWords = (n: number) => `up to ${tokens(n)} tokens`;
+
 /** Where a model server of the person's own is, in words: whoever picks what an agent runs as is told which choice is the
  *  model on this computer, and that its work counts against no plan. Short: a narrow menu cuts it. */
-export function serverPlace(base_url: string): string {
+export function serverPlace({ base_url, runs_on }: Placed): string {
+  if (runs_on) return `On ${runs_on}, uses no plan`;
   let host = "";
-  try { host = new URL(base_url).hostname.replace(/^\[|\]$/g, ""); } catch { /* said as it is written */ }
+  try { host = new URL(base_url ?? "").hostname.replace(/^\[|\]$/g, ""); } catch { /* said as it is written */ }
   return /^(localhost|127(\.\d+){3}|::1)$/.test(host) ? "On this computer, uses no plan"
     : `At ${host || base_url}, uses no plan`;
 }
@@ -183,7 +200,7 @@ export function loginOptions(accounts: Account[]): PickOption[] {
     value: a.id, label: a.label, group: wayOf(a) === "server" ? "Your own models" : a.kind_name, icon: a.default ? Terminal : KeyRound, keywords: [a.kind, a.kind_name],
     // How it stands first, where a narrow menu still shows it; for a model server, where it is.
     description: [
-      wayOf(a) === "server" && a.base_url ? serverPlace(a.base_url) : null,
+      wayOf(a) === "server" && a.base_url ? serverPlace(a) : null,
       readiness(a).words, a.offered || a.always_offered ? null : "not offered for tasks yet",
       a.default ? "your own sign-in" : wayOf(a) === "server" ? `run by ${a.kind_name}` : a.api ? `API key (${a.api})` : a.login_dir,
     ].filter(Boolean).join(" · "),

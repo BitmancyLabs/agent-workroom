@@ -49,7 +49,9 @@ const A_WHILE: i64 = 60;
 /// In `armed` while GitHub is being told: it may have taken it, whatever comes back.
 const ASKED: &str = "asked";
 /// Why one does not go in by itself any more: they wrote, or somebody else added to it.
-const WROTE: &str = "you wrote to its agent";
+pub(super) const WROTE: &str = "you wrote to its agent";
+/// The same where its agent was given a check that failed there (`pull_failed.rs`).
+pub(super) const MENDS: &str = "a check failed there";
 const ADDED: &str = "somebody added to it online, and you have not read that here";
 /// How long the checks of one that was brought up to date hold up the others.
 const CHECKS: i64 = 2 * 60 * 60;
@@ -267,7 +269,11 @@ impl Engine {
             return false;
         }
         if rules == STILL {
-            let now = if why == WROTE { HELD } else { OFF };
+            let now = if [WROTE, MENDS].contains(&why) {
+                HELD
+            } else {
+                OFF
+            };
             self.pull_rules_set(&row, now, why);
         }
         !clear
@@ -411,28 +417,28 @@ impl Engine {
         Err("GitHub still merges it by itself".into())
     }
 
-    /// The person wrote to the task's agent: what they sent is not to go in by itself any more. GitHub is told so at
-    /// once, also while Workroom waits to restart, as that begins nothing.
-    pub(super) fn pull_hold(&self, task_id: i64) {
+    /// The task's agent works on it again (`why`: [`WROTE`] or [`MENDS`]): what was sent is not to go in by itself any
+    /// more. GitHub is told so at once, also while Workroom waits to restart, as that begins nothing.
+    pub(super) fn pull_hold(&self, task_id: i64, why: &'static str) {
         let held = self.db(|c| {
             db::exec(
                 c,
                 "UPDATE pull_requests SET rules = CASE armed WHEN '' THEN ?1 ELSE ?2 END, rules_why = ?3, rules_at = ?4, \
                    way = CASE WHEN way IN ('', 'queued') THEN ?5 ELSE way END \
                  WHERE task_id = ?6 AND rules = ?7 AND state = 'open'",
-                params![HELD, STILL, WROTE, now(), OFF_WAY, task_id, ON],
+                params![HELD, STILL, why, now(), OFF_WAY, task_id, ON],
             )?;
             // On its way, it has no place of its own yet.
             db::exec(
                 c,
                 "UPDATE pull_requests SET rules = CASE armed WHEN '' THEN ?1 ELSE ?2 END, rules_why = ?3, rules_at = ?4 \
                  WHERE task_id = ?5 AND rules = ?6 AND state = 'sending'",
-                params![HELD, STILL, WROTE, now(), task_id, ON],
+                params![HELD, STILL, why, now(), task_id, ON],
             )
         });
         let row = self
             .pull_row(task_id)
-            .filter(|r| text(r, "rules_why") == WROTE);
+            .filter(|r| text(r, "rules_why") == why);
         let (Ok(_), Some(row)) = (held, row) else {
             return;
         };

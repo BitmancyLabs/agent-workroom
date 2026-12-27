@@ -96,14 +96,14 @@ function KeyReport({ a }: { a: Account }) {
 function ServerReport({ a }: { a: Account }) {
   const u = a.usage;
   if (a.wants_password && a.key?.set && !a.key.usable && a.key.why) return <span className="text-destructive">{a.key.why}</span>;
-  if (a.wants_password && !a.key?.set) return <span className="acc-password text-wb-s-amber">Its server asks for a password and none is kept: choose Set password in its menu.</span>;
-  if (u.password === "refused") return <span className="acc-password text-destructive">The server didn’t accept the password: choose Replace password in its menu.</span>;
-  if (u.password === "wanted") return <span className="acc-password text-wb-s-amber">The server asks for a password: choose Edit in its menu and give it one.</span>;
+  if (a.wants_password && !a.key?.set) return <span className="acc-password text-wb-s-amber">Its server asks for an API key and none is kept: choose Set key in its menu.</span>;
+  if (u.password === "refused") return <span className="acc-password text-destructive">The server didn’t accept the key: choose Replace key in its menu.</span>;
+  if (u.password === "wanted") return <span className="acc-password text-wb-s-amber">The server asks for an API key: choose Edit in its menu and give it one.</span>;
   if (!u.server_answers) return <Why why={u.why} />;
   if (u.ok && u.model_listed === false) return <span className="acc-model-missing text-wb-s-amber">{modelNotListed(a.model, u.models)}</span>;
   const small = roomTooSmall(a.context_tokens, u);
   if (small) return <span className="acc-room-small text-wb-s-amber">{small}</span>;
-  const serving = servingWords(u);
+  const serving = servingWords(u, a.context_tokens);
   if (serving) return <span className="acc-serving">{serving}</span>;
   return <>Asked <span className="font-mono">/v1/models</span>: it answered {u.status}.</>;
 }

@@ -1577,7 +1577,7 @@ impl Engine {
     /// The person wrote to the task's agent: what they finished is not what they want any more.
     pub(super) fn finish_written_to(&self, task_id: i64) {
         self.finish_let_go(task_id, "you wrote to it");
-        self.pull_hold(task_id);
+        self.pull_hold(task_id, pull_rules::WROTE);
     }
 
     /// The task is closed with nothing to bring in: what is kept of its being sent back goes. One that waits in the line

@@ -29,6 +29,10 @@ pub(super) enum Stands {
 /// one, or was taken out again.
 pub(super) const ELSEWHERE: &str = "elsewhere";
 
+/// The same of one with a failed check whose lines are kept for the task's agent (`pull_failed.rs`), who gets them
+/// next.
+pub(super) const GOES_BACK: &str = "goes_back";
+
 /// In `pull_requests.rules`: GitHub is to merge it by itself (`pull_rules.rs`). Empty: somebody does.
 pub(super) const ON: &str = "on";
 
@@ -66,7 +70,7 @@ pub(super) fn stands(row: &Value) -> Stands {
         return Stands::MovedOn;
     }
     let yours = state == "closed"
-        || !(["", "queued"].contains(&text(row, "way")) || is_brought_up(row))
+        || !(["", "queued", GOES_BACK].contains(&text(row, "way")) || is_brought_up(row))
         || unknown(row);
     if yours {
         Stands::Yours

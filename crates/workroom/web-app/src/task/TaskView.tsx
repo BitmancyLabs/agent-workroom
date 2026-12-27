@@ -27,9 +27,9 @@ import { restEnds, spentWords, timeSpent, useNow } from "../lib/time";
 import { asItStands, isYours, moveOf } from "../lib/move";
 import { AsideLine, LaterMenu } from "./Later";
 import { CLOSE_TITLE, closeTask } from "./done";
-import { agentName, capital, checkWaits, choiceWaits, choiceWords, CLOSE_WORDS, combiner, combinesOf, commandWaits, isClosed, CUT_FINISH, cutWords, failWords, finishClash, finishLabel, finishLeft, finishPlace, finishTitle, finishWaits, finishWords, goesOnline, isResting, lineOf, restWhy, short, seconds, stageOf, turnCut, turnFailed } from "../lib/words";
+import { agentName, capital, checkWaits, choiceWaits, choiceWords, CLOSE_WORDS, combiner, combinesOf, commandWaits, isClosed, CUT_FINISH, cutWords, failWords, finishClash, finishLabel, finishLeft, finishPlace, finishTitle, finishWaits, finishWords, goesOnline, isResting, lineOf, personMerges, restWhy, short, seconds, stageOf, turnCut, turnFailed } from "../lib/words";
 import { CheckPill } from "./pills";
-import { TaskStatePill, useFinish } from "./finish";
+import { hasCheck, TaskStatePill, useFinish } from "./finish";
 import { cost } from "../lib/figures";
 import { AskCard } from "./Asks";
 import { chatView, contextOf, pastTasks, reportOf, steersIn, withChoice } from "./chatView";
@@ -346,7 +346,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
     merge: !chat && ready && !unchanged && !finishWaits({ finish_line: place }),
     // It left that line because newer work changed the same: this is what to do next, and Finish would meet it again.
     combine: !chat && finishClash({ ...task, line, finish_line: place }),
-    check: !chat && !!project.check_command && !!task.worktree && !isClosed(task) && check?.state !== "running",
+    check: !chat && hasCheck(v) && !!task.worktree && !isClosed(task) && check?.state !== "running",
     // While a turn runs, Update waits for it to end and happens then: no need to stop the agent or start a new task.
     update: !chat && !!task.worktree && (ready || running), discard: !running && !isClosed(task),
     carry: chat && task.state !== "new",
@@ -571,6 +571,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
         {place && !(heavy && place.state === "going") ? <FinishLine id={id} place={place} combines={combines} onFinish={ready ? () => void merge() : undefined} onDone={readAgain} /> : null}
         {heavy ? <PlaceInLine words={heavy.words} why={`${heavy.why}. It starts by itself.`} /> : null}
         <div id="t-note" className={`dim small${failed ? " bad" : ""}`}><Said text={line ? "" : note} /></div>
+        {show.merge && personMerges(diff.data) ? <div id="t-person-merges" className="dim small wrap-anywhere">{personMerges(diff.data)}</div> : null}
         <AsideLine task={read.task} />
         {restart ? <div id="t-restart" className="dim small">{restart}</div> : null}
         <div id="t-check" className="dim small">{!check ? null : <>

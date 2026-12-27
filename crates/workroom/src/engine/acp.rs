@@ -42,6 +42,9 @@ pub(super) fn commands_offered(update: &Value) -> Value {
     offers::commands_of(&update["availableCommands"], |c| c["input"]["hint"].clone())
 }
 
+/// Told a Model only conversation that was told of files a person merges, once there are none.
+const NONE_HELD: &str = "\n- No file of this project is kept for a person to merge now.";
+
 /// Where an ACP turn stands, kept between the lines the agent sends.
 #[derive(Default)]
 pub(super) struct AcpTurn {
@@ -90,8 +93,8 @@ pub(super) struct AcpTurn {
     /// (`sessions.told_work`).
     work_note: Option<String>,
     told: Option<String>,
-    /// The agent is told the project's note on its work at all (every kind but Model only, which has only its own
-    /// file and command tools, and is told where they work by itself).
+    /// The agent is told the project's note on its work: for Model only, which has only its own file and command tools
+    /// and is told where they work by itself, no more of it than which files a person merges.
     tells_work: bool,
     /// The agent takes images in a prompt.
     images: bool,
@@ -450,12 +453,19 @@ impl Engine {
         end.acp.cwd = lock(&live.fence).work_copy().to_string_lossy().into_owned();
         if agent.kind == AgentKind::Model {
             // Model only tells its model itself where its tools work (`chat-agent/src/tools.rs`), and what the task's
-            // tool servers say of theirs, Workroom's own among them: here it is told only who it is and what the
-            // project asks, when anyone said.
+            // tool servers say of theirs, Workroom's own among them: here it is told only who it is, what the
+            // project asks, and which files a person merges, when anyone said.
             let mut preamble = String::new();
-            for text in [self.named_agent_note(ctx), self.instructions_note(ctx)]
-                .into_iter()
-                .flatten()
+            let work = self.work_note_for(ctx, false);
+            end.acp.told = work.as_ref().map(|t| ledger::hex::sha256_hex(t.as_bytes()));
+            (end.acp.tells_work, end.acp.work_note) = (true, work.clone());
+            for text in [
+                self.named_agent_note(ctx),
+                self.instructions_note(ctx),
+                work,
+            ]
+            .into_iter()
+            .flatten()
             {
                 preamble.push_str(&text);
             }
@@ -778,7 +788,11 @@ impl Engine {
                         c,
                         "UPDATE sessions SET agent_session = ?1 WHERE id = ?2",
                         params![id, sid],
-                    )
+                    )?;
+                    if id.is_empty() {
+                        return Ok(());
+                    }
+                    cut_before::drop_in(c, ctx.task_id)
                 });
                 end.acp.session = id;
                 self.acp_offered(live, ctx, &v["result"], end);
@@ -1113,14 +1127,17 @@ impl Engine {
     /// settings, or Workroom gave the agent something new), it goes ahead of this prompt, said to be the note as it
     /// is now, so the agent does not go on by the old one.
     fn work_note_again(&self, ctx: &TurnCtx, end: &mut TurnEnd) {
-        let Some(note) = end.acp.work_note.clone() else {
-            return;
-        };
-        let digest = ledger::hex::sha256_hex(note.as_bytes());
         let told = self
             .row("sessions", ctx.sid)
             .map(|s| s["told_work"].as_str().unwrap_or("").to_string())
             .unwrap_or_default();
+        let note = match end.acp.work_note.clone() {
+            Some(note) => note,
+            // All that Model only was told is which files a person merges.
+            None if ctx.kind == AgentKind::Model && !told.is_empty() => NONE_HELD.into(),
+            None => return,
+        };
+        let digest = ledger::hex::sha256_hex(note.as_bytes());
         if told == digest {
             return;
         }
@@ -1771,5 +1788,46 @@ mod tests {
             {"type": "image", "data": "...."},
         ]);
         assert_eq!(text_of(&list), "ran\nchanged /w/a.txt");
+    }
+
+    #[test]
+    fn a_model_that_was_told_files_a_person_merges_is_told_once_that_there_are_none() {
+        let o = crate::engine::finish_pull::tests::Online::on("acp-model-files");
+        let e = &o.p.e;
+        let set = |hold: &str| {
+            let columns = "finish_by = 'pull_request', finish_merge = 'rules', finish_hold = ?1";
+            let sql = crate::project_folder::set(columns, 2);
+            e.db(|c| db::exec(c, &sql, params![hold, o.p.project]))
+                .unwrap();
+        };
+        let task_id = o.p.task("a.txt", "two\n");
+        let sql = "SELECT id FROM sessions WHERE task_id = ?1";
+        let row = e.db(|c| db::one(c, sql, params![task_id])).unwrap();
+        let ctx = TurnCtx {
+            task_id,
+            sid: row.unwrap()["id"].as_i64().unwrap(),
+            kind: AgentKind::Model,
+            ..TurnCtx::for_tests()
+        };
+        // What the conversation, which goes on, is told ahead of its next prompt.
+        let told = || {
+            let mut end = TurnEnd::default();
+            end.acp.work_note = e.work_note_for(&ctx, false);
+            e.work_note_again(&ctx, &mut end);
+            if let Some(told) = &end.acp.told {
+                let sql = "UPDATE sessions SET told_work = ?1 WHERE id = ?2";
+                e.db(|c| db::exec(c, sql, params![told, ctx.sid])).unwrap();
+            }
+            end.acp.preamble
+        };
+        assert_eq!(told(), "", "it was never told of any");
+        set("prices.csv");
+        assert!(told().contains("prices.csv"));
+        assert_eq!(told(), "");
+        set("");
+        assert!(told().contains("No file of this project is kept for a person to merge now"));
+        assert_eq!(told(), "");
+        set("prices.csv");
+        assert!(told().contains("prices.csv"));
     }
 }

@@ -694,7 +694,12 @@ copy of your files. What it wrote comes back through one checked path, and you r
    `online` in the request, and the line's `goes`, name it too (`OWNER/NAME:rules`). Work that changes a file or
    folder which the project keeps for a
    person (`projects.finish_hold`, `engine/pull_files.rs`) is never merged by GitHub itself: for it a Finish names the
-   repository alone, as where somebody merges, and what cannot be read counts as such a file. GitHub is told with `gh pr merge --auto` for
+   repository alone, as where somebody merges, and what cannot be read counts as such a file.
+   The agent of a task in such a project is told the list at its start, up to a length, and again when it changed
+   (`person_merges_note`, `engine/setup.rs`): it is told what follows and is not kept from changing them. A side question
+   is told nothing. A task whose Finish is offered says on its page, and in `workroom task show` and `wait`, that a person
+   merges it and for which file.
+   GitHub is told with `gh pr merge --auto` for
    exactly the commit that was sent (`--match-head-commit`), never `--admin`, so no rule of the repository is passed; one
    with no rules merges at once, which the setting says before it is saved. What others added there and nobody read here
    is not merged by itself: looked for each minute, it has GitHub told not to merge. Between two looks it can go in, as
@@ -705,7 +710,18 @@ copy of your files. What it wrote comes back through one checked path, and you r
    same rules, and only while its own checks have not failed and the project still has GitHub merge such work. Taken
    out for another reason, by a person or another program, or a second time, it waits for the person. A pull request that a rule wants up to date first
    GitHub brings up to date, one at a time. Workroom asks GitHub how those it sent stand (`engine/pull_follow.rs`: each minute for an hour, then each
-   five) and says it once when one needs the person: a failed check, asked changes, newer work in its way, closed. When
+   five) and says it once when one needs the person: a failed check, asked changes, newer work in its way, closed.
+   A check that failed there on exactly the commit that was sent goes first where a check that fails at Finish goes, by the same
+   rule (`failure_goes_back` in `engine/actions/project_check.rs`): to the workflow's step for `failed`, or to the task's agent,
+   within the same rounds and by the same setting. That waits until all that was started there for the commit has ended,
+   two hours after it was sent at most. The agent is given the failed jobs' own lines, as of a check in the project's CI
+   (`ci_look`, `engine/check_ci.rs`), and no name, title, comment or review from there; GitHub is told not to merge
+   by itself meanwhile. It is done once for each commit. The person has it, with the reason, where another service said
+   so, the lines cannot be read, or the project is paused (until it goes on), and with no reason of its own where
+   somebody added commits. What is known of it is kept in the column `pull_requests.failed` (`engine/pull_failed.rs`), as JSON: the
+   commit it is of, the names of the failed checks for the person, the lines, where in the conversation it was said, and
+   whether the agent was given it, or why not. An older Workroom does not know the column and leaves it alone: there a check
+   that fails online waits for the person, as it did before. When
    somebody merged it, the project here moves forward to the version online. The task is finished only when what was
    merged has all of what was sent (`worktree::last_merged`): merged a moment before more came, or after its branch was set
    back, the rest stays with the task and the person is told. One merged into another branch does not count until its work
@@ -713,9 +729,10 @@ copy of your files. What it wrote comes back through one checked path, and you r
    its end, and more of it goes there too. What follows a finish then happens as ever:
    the task is finished, its worktree goes, and the command after Finish runs, unless others added work nobody read
    here, in a commit or inside a merge. What the task did since it was sent stays with it as a new change. What is written online is shown as text and
-   given to no agent. Only the page's requests and `workroom task finish` send work, take it back
+   given to no agent, but for a failed job's own lines, as said above. Only the page's requests and `workroom task finish` send work, take it back
    (`finish-line/online-back`) or set this: no agent tool and no workflow action does, which a test in
-   `engine/finish_line_tests.rs` holds. `crates/workroom/tests/flow_finish_online.py` walks it.
+   `engine/finish_line_tests.rs` holds. `crates/workroom/tests/flow_finish_online.py` walks it, and
+   `flow_finish_online_failed.py` a check that fails there.
    A project may have a command for after Finish (`engine/after_finish.rs`), which only the person sets, in the
    project's settings (`project.after_finish`): once a Finish has merged, Workroom runs it in the project folder, on
    this machine, outside the sandbox, as the person, with Workroom's own environment and the task, branch, base, merge
@@ -2405,10 +2422,12 @@ is added. This is the one place where the proxy reads what passes and adds to it
   is sent. Nothing switches that off. `WORKROOM_EXTRA_ROOTS` names a file of more authorities to trust; it only
   adds, and `workroom doctor` says when it is set. The machine's store is found as OpenSSL finds it, so
   `SSL_CERT_FILE` and `SSL_CERT_DIR` put another in its place, and `workroom doctor` says when either is set.
-  The password of a model server of the person's own goes over plain HTTP too, to this machine alone: the settings
+  The key of a model server of the person's own (`wants_password`) goes over plain HTTP too, to this machine alone: the settings
   refuse it for any other address (`agent::server::with_password`), and the proxy looks once more at the address it
   joined, and sends nothing unless that is a loopback one. `crates/workroom/tests/flow_server_password.py` holds that
-  the password is where the key is and nowhere else, for every program that runs on such a server.
+  it is where a provider's key is and nowhere else, for every program that runs on such a server, and
+  `flow_server_address.py` that Workroom's own questions to a server (below) keep to the same: one on another computer is
+  asked over plain HTTP without the key.
 - **What the program sent as a credential does not pass.** `Authorization`, `X-Api-Key`, `Proxy-Authorization`
   and any header of the key's own name are taken out, `Host` is set to the place, and `Upgrade` is taken out so
   that every request on a connection passes the rewriting. A request whose framing could be read two ways (two
@@ -2445,9 +2464,11 @@ another agent's turn theirs. It is a courtesy between the person's own turns and
 a turn that runs is never cut for it.
 
 The form that adds a model server asks two things more, each only when the person presses its button, from this
-machine and outside any sandbox, with the placeholder for a token: which servers answer at five fixed addresses of
-`127.0.0.1` (`engine/model_server/find.rs`), and one short question to the model the form names
-(`engine/model_server/try_it.rs`). Neither saves anything or changes what a task reaches.
+machine and outside any sandbox, with the key given there or the placeholder: which servers answer at the usual ports of
+`127.0.0.1`, or at the address the person typed (`engine/model_server/find.rs`, `find/typed.rs`), and one short question to
+the model the form names (`engine/model_server/try_it.rs`). Neither saves anything or changes what a task reaches. An
+`https://` server is asked over TLS with its certificate checked as a key's place is (`engine/model_server/conn.rs`), by
+these and by what the Accounts page asks; nothing switches that off.
 
 Before each start of a turn on such an account, Workroom asks its server whether it is there (`model_server::stands`),
 in the part of the start that runs apart from the page. Which servers are off is kept in memory (`engine/own_servers.rs`),
