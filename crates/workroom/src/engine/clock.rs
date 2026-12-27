@@ -53,6 +53,9 @@ impl Engine {
                     // How much is used of the plans whose rest the person keeps, while turns wait for that, on threads of
                     // their own.
                     engine.plans_look();
+                    // What failed online in finished work, which its agent gets: before the line's look has GitHub
+                    // asked again, as only one of the two is at a project's pull requests.
+                    engine.online_failures_go();
                     // Turns that wait for room: a limit may have changed, or memory come free, with no turn ending.
                     engine.line_soon();
                     // Work that was combined at Finish, where its workflow says what follows: only here, since the end of

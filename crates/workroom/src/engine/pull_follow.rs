@@ -14,9 +14,13 @@
 //! - **More in it than was sent**: others added commits online. They are in, as whoever merged it wanted. But nobody read
 //!   them here, so the project's command after Finish does not run by itself then.
 //! - **Closed there, or in need of the person** (a clash, a failed check, a change somebody asked for): the task says so,
-//!   and the person is told once.
+//!   and the person is told once. A failed check on the very commit that was sent goes to the task's agent first, where
+//!   the project lets one that fails at Finish go back (`pull_failed.rs`).
 //!
-//! What GitHub says of names and reasons is shown as text and given to no agent.
+//! What GitHub says of names and reasons is shown as text and given to no agent. What an agent is given is the failed
+//! jobs' own lines, marked as text and no instructions, and nothing else from there: no comment, review, title or name.
+//! That is what it gets of a check in the project's CI (`check_ci.rs`), and for the same reason: the jobs ran on the
+//! commit that Workroom sent, which is this agent's own work.
 //!
 //! Area: Finish.
 
@@ -187,10 +191,15 @@ impl Engine {
                     let mut stood = Vec::new();
                     for r in its {
                         match found.get(&int(r, "number")) {
-                            Some(p) if !pull_rules::is_told(r) => self.pull_known(r, p),
                             Some(p) => {
-                                let (now, p) = self.pull_rule(&project, &repo, r, p);
-                                self.pull_known(&now, &p);
+                                let (now, p) = match pull_rules::is_told(r) {
+                                    true => self.pull_rule(&project, &repo, r, p),
+                                    false => (r.clone(), p.clone()),
+                                };
+                                self.pull_known(&now, &self.pull_failed(&project, &repo, &now, &p));
+                                if !pull_rules::is_told(r) {
+                                    continue;
+                                }
                                 stood.extend(self.pull_row(int(r, "task_id")));
                             }
                             None => self.pull_unknown(r, "GitHub does not find it any more"),
@@ -277,6 +286,10 @@ impl Engine {
         }
         // They wrote to its agent themselves: its place says what that did.
         if text(&row, "way") == pull_rules::OFF_WAY && text(&row, "rules") == pull_rules::HELD {
+            return;
+        }
+        // Its agent was given the check that failed: the end of that turn tells them.
+        if text(&row, "way") == "check" && pull_failed::kept(&row)["given"] == true {
             return;
         }
         let (short, why) = words(&row);

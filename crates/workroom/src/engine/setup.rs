@@ -718,7 +718,8 @@ impl Engine {
         }
         // As `after_failed_check` decides it.
         if let Ok(row) = self.row("tasks", ctx.task_id) {
-            project[FLOW_DECIDES] = json!(self.held_by_its_workflow(&row, &project).is_some());
+            project[FLOW_DECIDES] =
+                json!(self.held_by_its_workflow(&row, &project, false).is_some());
         }
         let mut note = work_note(&project, tools, tools && !ctx.access.keeps_nothing())?;
         note.push_str(&held.unwrap_or_default());

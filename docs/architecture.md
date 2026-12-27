@@ -698,7 +698,18 @@ copy of your files. What it wrote comes back through one checked path, and you r
    same rules, and only while its own checks have not failed and the project still has GitHub merge such work. Taken
    out for another reason, by a person or another program, or a second time, it waits for the person. A pull request that a rule wants up to date first
    GitHub brings up to date, one at a time. Workroom asks GitHub how those it sent stand (`engine/pull_follow.rs`: each minute for an hour, then each
-   five) and says it once when one needs the person: a failed check, asked changes, newer work in its way, closed. When
+   five) and says it once when one needs the person: a failed check, asked changes, newer work in its way, closed.
+   A check that failed there on exactly the commit that was sent goes first where a check that fails at Finish goes, by the same
+   rule (`failure_goes_back` in `engine/actions/project_check.rs`): to the workflow's step for `failed`, or to the task's agent,
+   within the same rounds and by the same setting. That waits until all that was started there for the commit has ended,
+   two hours after it was sent at most. The agent is given the failed jobs' own lines, as of a check in the project's CI
+   (`ci_look`, `engine/check_ci.rs`), and no name, title, comment or review from there; GitHub is told not to merge
+   by itself meanwhile. It is done once for each commit. The person has it, with the reason, where another service said
+   so, the lines cannot be read, or the project is paused (until it goes on), and with no reason of its own where
+   somebody added commits. What is known of it is kept in the column `pull_requests.failed` (`engine/pull_failed.rs`), as JSON: the
+   commit it is of, the names of the failed checks for the person, the lines, where in the conversation it was said, and
+   whether the agent was given it, or why not. An older Workroom does not know the column and leaves it alone: there a check
+   that fails online waits for the person, as it did before. When
    somebody merged it, the project here moves forward to the version online. The task is finished only when what was
    merged has all of what was sent (`worktree::last_merged`): merged a moment before more came, or after its branch was set
    back, the rest stays with the task and the person is told. One merged into another branch does not count until its work
@@ -706,9 +717,10 @@ copy of your files. What it wrote comes back through one checked path, and you r
    its end, and more of it goes there too. What follows a finish then happens as ever:
    the task is finished, its worktree goes, and the command after Finish runs, unless others added work nobody read
    here, in a commit or inside a merge. What the task did since it was sent stays with it as a new change. What is written online is shown as text and
-   given to no agent. Only the page's requests and `workroom task finish` send work, take it back
+   given to no agent, but for a failed job's own lines, as said above. Only the page's requests and `workroom task finish` send work, take it back
    (`finish-line/online-back`) or set this: no agent tool and no workflow action does, which a test in
-   `engine/finish_line_tests.rs` holds. `crates/workroom/tests/flow_finish_online.py` walks it.
+   `engine/finish_line_tests.rs` holds. `crates/workroom/tests/flow_finish_online.py` walks it, and
+   `flow_finish_online_failed.py` a check that fails there.
    A project may have a command for after Finish (`engine/after_finish.rs`), which only the person sets, in the
    project's settings (`project.after_finish`): once a Finish has merged, Workroom runs it in the project folder, on
    this machine, outside the sandbox, as the person, with Workroom's own environment and the task, branch, base, merge

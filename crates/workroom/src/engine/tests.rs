@@ -1348,6 +1348,10 @@ fn what_a_check_finds_in_an_item_whose_workflow_is_over_goes_to_its_agent_only_a
             );
         }
         run("DELETE FROM events", &[]);
+        // One that failed online was finished by the person, whenever the project's own check runs.
+        let (item, project) = (eng.row("tasks", task), eng.row("projects", one));
+        let online = eng.held_by_its_workflow(&item.unwrap(), &project.unwrap(), true);
+        assert_eq!(online.is_some(), step == "doing", "{when} {step} online");
         // Its work copy is not there, so what is not held by its workflow is by the next thing asked (`moved`).
         eng.after_failed_check(
             (task, check_fix::Which::Full),
