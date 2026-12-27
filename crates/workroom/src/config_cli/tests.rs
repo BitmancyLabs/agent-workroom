@@ -96,7 +96,7 @@ fn a_value_the_checks_refuse_leaves_the_file_as_it_was() {
     // refused with the checks the file is read with, and the file is not written.
     for (key, value) in [
         ("context_tokens", "10"),
-        ("base_url", "http://127.0.0.1:8010/v1"),
+        ("base_url", "http://127.0.0.1:8010/llm"),
         ("login_dir", "/srv/logins/x"),
     ] {
         let mut s = t.settings();

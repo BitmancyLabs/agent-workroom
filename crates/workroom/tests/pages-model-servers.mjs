@@ -5,7 +5,8 @@
 // two with none to use, three that never answer and one that answers rubbish), a pick fills the form with a name that
 // can be saved, the context size is filled in only where the server says it, and "Try it" says whether the model can use
 // tools, for as long as somebody waits for it. And what is shown when nothing answers.
-// A server that asks for a password is opened, tried and saved with it, and the account's row and menu tell of it.
+// A server that asks for a key is opened, tried and saved with it, and the account's row and menu tell of it. (An address typed
+// by the person: pages-server-address.)
 //   node pages-model-servers.mjs WORKROOM [PICTURE-FOLDER]
 import http from "node:http";
 import net from "node:net";
@@ -156,9 +157,9 @@ try {
   ok(/Ollama/.test(ollama) && !/says the server/.test(ollama) && ollama.match(/its size is known once the model is loaded/g)?.length === 2 && /runs on Ollama’s servers, not on this computer/.test(ollama),
     "a size the server does not say yet is said to come once the model is loaded, and a model that runs elsewhere is said so", ollama);
   ok(/LM Studio/.test(studio) && /16,384/.test(studio) && !/262,144|nomic/.test(studio), "LM Studio's size is the one it gives, not the most the model could take", studio);
-  ok(/^A server\b/.test(locked) && /There is a server here that asks for a password\. If it is your model server, give the password to see its models\./.test(locked),
+  ok(/^A server\b/.test(locked) && /There is a server here that asks for an API key\. If it is your model server, give the key to see its models\./.test(locked),
     "a server that only asks for a password is not called a model server", locked);
-  ok(/^llama\.cpp/.test(lockedLlama) && /There is a server here, and it asks for a password\. Give it to see its models\./.test(lockedLlama), "one that says what it is is named", lockedLlama);
+  ok(/^llama\.cpp/.test(lockedLlama) && /There is a server here, and it asks for an API key\. Give it to see its models\./.test(lockedLlama), "one that says what it is is named", lockedLlama);
   ok(/It has a model, but Workroom can’t use its name/.test(unnameable) && /--alias/.test(unnameable) && !/no model yet/.test(unnameable), "a model whose name no account can hold is not told as no model", unnameable);
   ok(/only help a search/.test(embeds) && !/no model yet/.test(embeds), "models that only make embeddings are told as that", embeds);
   await w.shot("servers-found.png");
@@ -292,9 +293,9 @@ try {
   };
   await openForm(); await look();
   await unlock("locked", "anything");
-  ok(/It didn’t accept this password\./.test(await b.text(card("locked"))), "a password that a server doesn't accept is said beside it", await b.text(card("locked")));
+  ok(/It didn’t accept this key\./.test(await b.text(card("locked"))), "a password that a server doesn't accept is said beside it", await b.text(card("locked")));
   await unlock("lockedLlama", "not-it");
-  ok(/It didn’t accept this password\./.test(await b.text(card("lockedLlama"))), "a wrong password can be typed again");
+  ok(/It didn’t accept this key\./.test(await b.text(card("lockedLlama"))), "a wrong password can be typed again");
   await b.type(`${card("lockedLlama")} input[name=found-password]`, "");
   await unlock("lockedLlama", WORD);
   ok(/kept-back/.test(await b.text(card("lockedLlama"))) && /24,576/.test(await b.text(card("lockedLlama"))), "with its password a server shows its models and its size, in its place in the list", await b.text(card("lockedLlama")));
@@ -305,9 +306,9 @@ try {
   ok(/It works/.test(opened) && asked.findLast((a) => a.what === "POST /v1/chat/completions").authorization === `Bearer ${WORD}`, "Try it asks with the password", opened);
   await b.type("#account-form input[name=password]", "not-it");
   ok(!(await b.evaluate("!!document.querySelector('#try-server-said')")), "what was said with one password is not shown for another");
-  ok(/didn't accept the password/.test(await tryIt()), "Try it says that the server didn't accept the password", await b.text("#try-server"));
+  ok(/didn't accept the key/.test(await tryIt()), "Try it says that the server didn't accept the password", await b.text("#try-server"));
   await b.type("#account-form input[name=password]", "");
-  ok(/asks for a password/.test(await tryIt()), "and that it asks for one", await b.text("#try-server"));
+  ok(/asks for an API key/.test(await tryIt()), "and that it asks for one", await b.text("#try-server"));
   await b.type("#account-form input[name=password]", "two words");
   await b.click("#account-form-save");
   ok(/one word, with no space/.test(await b.text("#account-form")), "a password with a space is not sent");
@@ -316,7 +317,7 @@ try {
   await w.shot("server-password.png");
   await b.click("#account-form-save");
   await b.until("/Account added/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '')", "the account to be added");
-  ok(/accepts it/.test(await b.text("[data-slot=dialog-content]")) && !/asks for a password/.test(await b.text("[data-slot=dialog-content]")), "saving says that the server accepts it", await b.text("[data-slot=dialog-content]"));
+  ok(/accepts it/.test(await b.text("[data-slot=dialog-content]")) && !/asks for an API key/.test(await b.text("[data-slot=dialog-content]")), "saving says that the server accepts it", await b.text("[data-slot=dialog-content]"));
   await press("Done"); await noDialog();
   const locked1 = (await get("/api/accounts")).accounts.find((a) => a.id === "locked");
   ok(locked1?.wants_password === true && locked1.key?.usable === true && locked1.usage?.model_listed === true && !JSON.stringify(locked1).includes(WORD), "the account asks with its password, and nothing tells it", JSON.stringify(locked1).replace(WORD, "THE WORD"));
@@ -324,7 +325,7 @@ try {
   // Its form again: the password is not shown, stays as it is, and is asked with; another address needs it again.
   const edit = async () => { await b.click("#account-list li[data-account=locked] button[aria-label^='More for']"); await b.click("#account-edit-locked"); await b.wait("#account-form"); };
   await edit();
-  ok((await value("password")) === "" && /A password is kept for it\./.test(await b.text("#account-form")), "the form says that a password is kept, and does not show it");
+  ok((await value("password")) === "" && /A key is kept for it\./.test(await b.text("#account-form")), "the form says that a password is kept, and does not show it");
   ok(/It works/.test(await tryIt()), "Try it asks with the kept one");
   await b.type("#account-form input[name=base_url]", url("studio"));
   await b.click("#account-form-save");
@@ -333,24 +334,24 @@ try {
   const row = () => b.text("#account-list li[data-account=locked]");
   const menu = async () => { await b.click("#account-list li[data-account=locked] button[aria-label^='More for']"); await b.click("#account-key-locked"); await b.wait("[data-slot=dialog-content] input[name=key]"); };
   await menu();
-  ok(/Replace the password of Locked/.test(await b.text("[data-slot=dialog-content]")), "the account's menu replaces the password");
+  ok(/Replace the key of Locked/.test(await b.text("[data-slot=dialog-content]")), "the account's menu replaces the password");
   await b.type("[data-slot=dialog-content] input[name=key]", "not-it");
-  await press("Keep password");
+  await press("Keep key");
   await b.until("/did not accept it/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '')", "the server's word on it");
   await press("Cancel"); await noDialog();
-  await b.until("/didn’t accept the password/.test(document.querySelector('#account-list li[data-account=locked]').innerText)", "the row to say so");
-  ok(/Password refused/.test(await row()), "a password that the server doesn't accept is said on the account's row", await row());
+  await b.until("/didn’t accept the key/.test(document.querySelector('#account-list li[data-account=locked]').innerText)", "the row to say so");
+  ok(/Key refused/.test(await row()), "a password that the server doesn't accept is said on the account's row", await row());
   await w.shot("password-refused.png");
   await menu();
   await b.type("[data-slot=dialog-content] input[name=key]", WORD);
-  await press("Keep password"); await noDialog();
-  await b.until("!/Password refused/.test(document.querySelector('#account-list li[data-account=locked]').innerText)", "the row to be well again");
+  await press("Keep key"); await noDialog();
+  await b.until("!/Key refused/.test(document.querySelector('#account-list li[data-account=locked]').innerText)", "the row to be well again");
   // The server asks for none any more.
   await edit();
   await b.click("#account-password-keep");
-  ok(/takes the password away/.test(await b.text("#account-form")), "the form says that saving takes the password away");
+  ok(/takes the key away/.test(await b.text("#account-form")), "the form says that saving takes the password away");
   await b.click("#account-form-save");
-  await b.until("/Asks for a password/.test(document.querySelector('#account-list li[data-account=locked]')?.innerText ?? '')", "the row to say that the server asks for one");
+  await b.until("/Asks for a key/.test(document.querySelector('#account-list li[data-account=locked]')?.innerText ?? '')", "the row to say that the server asks for one");
   ok((await get("/api/accounts")).accounts.find((a) => a.id === "locked").wants_password === false, "an account can go without its password again");
   if (await b.evaluate("!!document.querySelector('[data-slot=dialog-content]')")) { await press("Done"); await noDialog(); }
 
@@ -360,7 +361,7 @@ try {
   await look();
   const none = await b.text("#find-servers");
   const links = await b.evaluate("[...document.querySelectorAll('#find-servers-none a')].map((a) => a.href)");
-  ok(/No model server answered at the usual addresses on this computer, or near them \(ports 8001 to 8099\)\./.test(none) && /asks for a password may be left out: type its address below/.test(none) && JSON.stringify(links) === '["https://ollama.com/download","https://lmstudio.ai/download"]',
+  ok(/No model server answered at the usual addresses on this computer, or near them \(ports 8001 to 8099\)\./.test(none) && /asks for a key may be left out: type its address above/.test(none) && JSON.stringify(links) === '["https://ollama.com/download","https://lmstudio.ai/download"]',
     "when nothing answers it says so, with where to get Ollama or LM Studio", `${none} ${links}`);
   await w.shot("servers-none.png");
   // Nobody listens at another loopback address with a port that a stand-in still has at 127.0.0.1.

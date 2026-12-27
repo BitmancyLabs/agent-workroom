@@ -58,12 +58,12 @@ try {
   await b.type("#account-form input[name=label]", "Llama on this machine");
   await b.click("#account-form-save");
   ok(/Give the server’s address/.test(await dialogText()), "a missing address is said before anything is sent");
-  await b.type("#account-form input[name=base_url]", "http://127.0.0.1:8011/v1");
+  await b.type("#account-form input[name=base_url]", "http://127.0.0.1:8011/llm");
   await b.type("#account-form input[name=model]", "llama-3.3-70b");
   await b.type("#account-form input[name=context_tokens]", "65536");
   await b.click("#account-form-save");
-  await b.until("/no path/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '')", "the server's refusal in the dialog");
-  ok(/no path/.test(await dialogText()), "the server's refusal of an address with a path is shown in its own words", await dialogText());
+  await b.until("/behind a path/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '')", "the server's refusal in the dialog");
+  ok(/behind a path/.test(await dialogText()), "the server's refusal of an address with a path is shown in its own words", await dialogText());
   await b.type("#account-form input[name=base_url]", "http://127.0.0.1:8011");
   await b.click("#account-form-save");
   await b.until("/Account added/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '')", "the account to be added");

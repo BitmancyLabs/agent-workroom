@@ -16,10 +16,10 @@ type AccountUsage = {
   /** The program is being asked again: a newer answer comes soon. */
   asking?: boolean;
   known: boolean; why?: string; source?: string; signed_in?: boolean; method?: string | null; expires?: string | null;
-  quotas?: Quota[]; server_answers?: boolean; status?: number; ok?: boolean; connects?: boolean;
+  quotas?: Quota[]; server_answers?: boolean; status?: number; ok?: boolean;
   /** The models a model server lists, and whether the account's model is one of them; absent when it lists none. */
   models?: string[]; model_listed?: boolean;
-  /** What is the matter with a model server's password: it asks for one and the account has none, it did not take the
+  /** What is the matter with a model server's key: it asks for one and the account has none, it did not take the
    *  account's, or the account says it asks and none is kept that may be given to it. */
   password?: "wanted" | "refused" | "missing";
   /** How many requests a model server answers at once (llama.cpp's slots), and the most tokens one conversation on it may
@@ -156,13 +156,12 @@ export function readiness(a: Account): Readiness {
     return { tone: "amber", icon: CircleAlert, words: "No key yet", why: "Its account has no API key set yet: set one on Accounts." };
   }
   const u = a.usage;
-  if (a.wants_password && a.key?.set && !a.key.usable) return { tone: "red", icon: CircleAlert, words: "Password not usable", why: a.key.why ?? "" };
-  if (a.wants_password && !a.key?.set) return { tone: "amber", icon: CircleAlert, words: "No password yet", why: "Its model server asks for a password and none is kept: set it on Accounts." };
-  if (u.password === "refused") return { tone: "red", icon: CircleAlert, words: "Password refused", why: "The model server didn’t accept the password that is kept: replace it on Accounts." };
-  if (u.password === "wanted") return { tone: "amber", icon: CircleAlert, words: "Asks for a password", why: "The model server asks for a password: give the account one with Edit, on Accounts." };
+  if (a.wants_password && a.key?.set && !a.key.usable) return { tone: "red", icon: CircleAlert, words: "Key not usable", why: a.key.why ?? "" };
+  if (a.wants_password && !a.key?.set) return { tone: "amber", icon: CircleAlert, words: "No key yet", why: "Its model server asks for an API key and none is kept: set it on Accounts." };
+  if (u.password === "refused") return { tone: "red", icon: CircleAlert, words: "Key refused", why: "The model server didn’t accept the key that is kept: replace it on Accounts." };
+  if (u.password === "wanted") return { tone: "amber", icon: CircleAlert, words: "Asks for a key", why: "The model server asks for an API key: give the account one with Edit, on Accounts." };
   if (u.server_answers && u.ok && u.model_listed === false) return { tone: "amber", icon: CircleAlert, words: "Model not listed", why: modelNotListed(a.model, u.models) };
   if (u.server_answers) return { tone: u.ok ? "green" : "amber", icon: u.ok ? CircleCheck : CircleAlert, words: u.ok ? "Server answers" : `Server said ${u.status}`, why: u.source ?? "" };
-  if (u.connects !== undefined) return { tone: u.connects ? "green" : "red", icon: u.connects ? CircleCheck : CircleAlert, words: u.connects ? "Port open" : "No connection", why: u.why ?? "" };
   return { tone: "red", icon: CircleAlert, words: "Not answering", why: u.why ?? "" };
 }
 

@@ -83,7 +83,10 @@ impl Engine {
             .find(|k| k.word() == text("kind"))
             .filter(|k| k.takes("server"))
             .ok_or_else(|| bad_input("say which agent program is to run on the server (kind)"))?;
-        let server = ModelServer::parse(&text("base_url"), &text("model")).map_err(bad_input)?;
+        let key = !text("password").is_empty() || !text("account").is_empty();
+        let address = agent::server::address_typed(&text("base_url")).map_err(bad_input)?;
+        let server = ModelServer::parse(&self.found_out(&address, "", key)?, &text("model"))
+            .map_err(bad_input)?;
         self.may_be_asked(&server)?;
         let password = self.password_for(&server, body)?;
         let api = match kind {
@@ -104,12 +107,6 @@ impl Engine {
 
     /// Whether Workroom can ask the server at an address from a form itself.
     pub(super) fn may_be_asked(&self, server: &ModelServer) -> R<()> {
-        if server.scheme == Scheme::Https {
-            return Err(bad_input(
-                "a server with an https:// address can't be tried from here: Workroom asks only http:// servers \
-                 itself. You can save the account and give it a small task",
-            ));
-        }
         if self.is_this_page(&server.host, server.port) {
             return Err(bad_input(format!(
                 "{} is Workroom's own page, not a model server",
@@ -168,12 +165,9 @@ fn ask(
 ) -> Verdict {
     let place = server.place();
     // The connection is there at once or not at all; the time is for the model.
-    let Ok(conn) = connect(server, password, Instant::now() + SERVER_TIME) else {
-        return verdict(
-            "no_server",
-            Some(false),
-            format!("Nothing answers at {place}. Is the server running?"),
-        );
+    let conn = match connect(server, password, Instant::now() + SERVER_TIME) {
+        Ok(conn) => conn,
+        Err(why) => return verdict("no_server", Some(false), why.said(server)),
     };
     let until = Instant::now() + time;
     let (path, question) = question(api, &server.model);
@@ -207,7 +201,7 @@ fn ask(
         Ok(a) if password.is_some() && matches!(a.status, 401 | 403) => verdict(
             "password_refused",
             Some(false),
-            "The server didn't accept the password. Check it, and try again.",
+            "The server didn't accept the key. Check it, and try again.",
         ),
         Ok(a) => judge(
             api,
@@ -268,7 +262,7 @@ fn judge(
         return verdict(
             "password",
             Some(false),
-            "The server asks for a password. Give it above, and try again.",
+            "The server asks for an API key. Give it above, and try again.",
         );
     }
     if body.is_some_and(find::says_loading) {

@@ -24,7 +24,7 @@
 //!   request (`proxy`), so the fenced program holds a placeholder ([`PLACEHOLDER_KEYED`]) and speaks plain HTTP to
 //!   the bridge. Its network list is empty.
 
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 
@@ -254,6 +254,14 @@ impl Scheme {
             Scheme::Https => "https",
         }
     }
+
+    /// The port of an address that names none.
+    fn usual_port(self) -> u16 {
+        match self {
+            Scheme::Http => 80,
+            Scheme::Https => 443,
+        }
+    }
 }
 
 /// Whose password a model server is given, and the data folder it is kept in: where to read it, never the password.
@@ -280,9 +288,9 @@ pub fn password_may_go(scheme: Scheme, host: &str) -> Result<(), String> {
         return Ok(());
     }
     Err(format!(
-        "a password is not sent to http://{host}: anyone on the way there could read it. Give the server an https:// \
-         address, or reach it through an ssh tunnel (ssh -N -L 8001:127.0.0.1:8000 {host}, with the server's port in \
-         place of 8000) and give http://127.0.0.1:8001"
+        "Workroom doesn't send a key to http://{host}: nothing is encrypted on the way there, so others on the network \
+         could read it. Use the server's https:// address, if it has one, or reach it through an ssh tunnel \
+         (ssh -N -L 8001:127.0.0.1:8000 {host}, with the server's port in place of 8000) and give http://127.0.0.1:8001"
     ))
 }
 
@@ -334,46 +342,158 @@ pub fn parse_base_url(text: &str) -> Result<(Scheme, String, u16), String> {
             "give the server's host and port only, with no path: the program adds /v1/messages itself",
         );
     }
-    if place.contains(['[', ']']) {
-        return bad("an IPv6 address is not taken yet; give a host name or an IPv4 address");
+    match host_and_port(place) {
+        Ok((host, port)) => Ok((scheme, host, port.unwrap_or(scheme.usual_port()))),
+        Err(why) => bad(why),
+    }
+}
+
+/// A place written `HOST[:PORT]`, in lower case, or why it is none: the host is a plain name or an IPv4 address.
+fn host_and_port(place: &str) -> Result<(String, Option<u16>), &'static str> {
+    if place.contains(['[', ']'])
+        || place.matches(':').count() > 1 && place.parse::<Ipv6Addr>().is_ok()
+    {
+        return Err("an IPv6 address is not taken yet; give a host name or an IPv4 address");
     }
     let (host, port) = match place.rsplit_once(':') {
         Some((host, port)) => match port.parse::<u16>() {
-            Ok(n) if n != 0 && port.bytes().all(|b| b.is_ascii_digit()) => (host, n),
-            _ => return bad("the port is a number from 1 to 65535"),
+            Ok(n) if n != 0 && port.bytes().all(|b| b.is_ascii_digit()) => (host, Some(n)),
+            _ => return Err("the port is a number from 1 to 65535"),
         },
-        None => (
-            place,
-            match scheme {
-                Scheme::Http => 80,
-                Scheme::Https => 443,
-            },
-        ),
+        None => (place, None),
     };
     if host.is_empty() {
-        return bad("the host is missing");
+        return Err("the host is missing");
     }
     // The same rule as a place on a network list: letters, digits, dots and dashes. A list is read at its commas,
     // so a host with one would be read as several places: refused before it is read as one.
+    let plain = "the host is a plain name or an IPv4 address";
     if host.contains(',') {
-        return bad("the host is a plain name or an IPv4 address");
+        return Err(plain);
     }
-    let Ok(places) = proxy::parse_places(&format!("{host}:{port}")) else {
-        return bad("the host is a plain name or an IPv4 address");
+    let Ok(places) = proxy::parse_places(&format!("{host}:{}", port.unwrap_or(80))) else {
+        return Err(plain);
     };
-    let Some((host, port)) = places.into_iter().next() else {
-        return bad("the host is missing");
+    let Some((host, _)) = places.into_iter().next() else {
+        return Err("the host is missing");
     };
     if host.contains("..") || host.ends_with(['.', '-']) {
-        return bad("the host is a plain name or an IPv4 address");
+        return Err(plain);
     }
     let last = host.rsplit('.').next().unwrap_or("");
     if last.starts_with(|c: char| c.is_ascii_digit()) && host.parse::<Ipv4Addr>().is_err() {
-        return bad(
+        return Err(
             "a host that is a number is an IPv4 address written as four numbers, such as 127.0.0.1",
         );
     }
-    Ok((scheme, host, port))
+    Ok((host, port))
+}
+
+/// A server's address as a person types it ([`address_typed`]): what they left out is not known.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Typed {
+    pub scheme: Option<Scheme>,
+    pub host: String,
+    pub port: Option<u16>,
+}
+
+/// The ends of an address that other programs ask for and people copy along: they name the server's API, not another
+/// place.
+const API_PATHS: [&str; 8] = [
+    "v1",
+    "v1/models",
+    "v1/chat/completions",
+    "v1/completions",
+    "v1/responses",
+    "v1/messages",
+    "api",
+    "api/tags",
+];
+
+/// A server's address from the words a person types or pastes, or, in a sentence for them, why it is none: `HOST:PORT`,
+/// with or without `http://` or `https://` before it and the API's own path (`/v1`) behind it. Any other path is refused
+/// and not dropped: a server behind one is another place.
+pub fn address_typed(text: &str) -> Result<Typed, String> {
+    let text = text.trim();
+    let bad = |why: &str| Err(format!("“{}” can’t be used: {why}.", shown(text)));
+    if text.is_empty() {
+        return Err("Give the server’s address and port, such as 192.0.2.50:8000.".into());
+    }
+    if text.contains('@') {
+        // The words are not said back: one of them may be a password.
+        return Err(
+            "Leave the name or password out of the address: a key has a field of its own.".into(),
+        );
+    }
+    if text.len() > MAX_URL || text.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return bad("an address is one line with no spaces");
+    }
+    let lower = text.to_ascii_lowercase();
+    let (scheme, rest) = match lower.split_once("://") {
+        None => (None, lower.as_str()),
+        Some(("http", rest)) => (Some(Scheme::Http), rest),
+        Some(("https", rest)) => (Some(Scheme::Https), rest),
+        Some(_) => return bad("an address starts with http:// or https://, or with neither"),
+    };
+    let (place, path) = match rest.find(['/', '?', '#', '\\']) {
+        Some(at) => rest.split_at(at),
+        None => (rest, ""),
+    };
+    let path = path.trim_matches('/');
+    if !path.is_empty() && !API_PATHS.contains(&path) {
+        return bad(
+            "a server behind a path is not supported yet. Give its address and port alone, such as 192.0.2.50:8000",
+        );
+    }
+    match host_and_port(place) {
+        Ok((host, port)) => Ok(Typed { scheme, host, port }),
+        Err(why) => bad(why),
+    }
+}
+
+/// An account's address in full, from one as a person types it. With a provider's key (`keyed`) one that does not say how
+/// it is spoken to is taken as `https://`, the only way a key goes there. Of a model server's, the address it had before
+/// (`was`) says how, where it is the same server; and one with neither that nor a port names no server. None is none.
+pub fn address_in_full(text: &str, keyed: bool, was: &str) -> Result<String, String> {
+    if text.trim().is_empty() {
+        return Ok(String::new());
+    }
+    let mut typed = address_typed(text)?;
+    if keyed {
+        typed.scheme = typed.scheme.or(Some(Scheme::Https));
+    } else if typed.scheme.is_none() {
+        let Some(port) = typed.port else {
+            return Err(format!("Give the port too, such as {}:8000.", typed.host));
+        };
+        typed.scheme = ModelServer::parse(was, "any")
+            .ok()
+            .filter(|was| was.host == typed.host && was.port == port)
+            .map(|was| was.scheme);
+    }
+    Ok(typed.base_url())
+}
+
+/// The start of what somebody typed, for a sentence, without what follows a `?`: there may be a key in it.
+fn shown(text: &str) -> String {
+    let text = text.split(['?', '#']).next().unwrap_or_default();
+    let line: String = text.chars().filter(|c| !c.is_control()).take(80).collect();
+    match text.chars().count() > 80 {
+        true => format!("{line}…"),
+        false => line,
+    }
+}
+
+impl Typed {
+    /// The address in full, as an account has it. One that does not say how it is spoken to is taken as `http://`, which
+    /// model servers speak unless they are told otherwise, and at port 443 as `https://`.
+    pub fn base_url(&self) -> String {
+        let scheme = self.scheme.unwrap_or(match self.port {
+            Some(443) => Scheme::Https,
+            _ => Scheme::Http,
+        });
+        let port = self.port.map(|p| format!(":{p}")).unwrap_or_default();
+        format!("{}://{}{port}", scheme.word(), self.host)
+    }
 }
 
 /// Is this a model's name? One word of letters, digits and `. _ : / - @ +`, as servers name models
@@ -683,6 +803,128 @@ mod tests {
             assert!(said.contains(why), "{text}: {said}");
         }
         assert!(parse_base_url(&format!("http://{}:1", "a".repeat(400))).is_err());
+    }
+
+    #[test]
+    fn an_address_is_taken_as_a_person_types_it() {
+        use Scheme::{Http, Https};
+        for (text, scheme, host, port, full) in [
+            (
+                "192.0.2.50:8000",
+                None,
+                "192.0.2.50",
+                Some(8000),
+                "http://192.0.2.50:8000",
+            ),
+            (
+                " GPU-Box:8000 ",
+                None,
+                "gpu-box",
+                Some(8000),
+                "http://gpu-box:8000",
+            ),
+            (
+                "gpu-box.local",
+                None,
+                "gpu-box.local",
+                None,
+                "http://gpu-box.local",
+            ),
+            (
+                "llm.example.org:443",
+                None,
+                "llm.example.org",
+                Some(443),
+                "https://llm.example.org:443",
+            ),
+            (
+                "http://192.0.2.7:8000/v1",
+                Some(Http),
+                "192.0.2.7",
+                Some(8000),
+                "http://192.0.2.7:8000",
+            ),
+            (
+                "192.0.2.7:8000/v1/",
+                None,
+                "192.0.2.7",
+                Some(8000),
+                "http://192.0.2.7:8000",
+            ),
+            (
+                "HTTPS://llm.example.org/v1/chat/completions",
+                Some(Https),
+                "llm.example.org",
+                None,
+                "https://llm.example.org",
+            ),
+            (
+                "http://127.0.0.1:11434/api",
+                Some(Http),
+                "127.0.0.1",
+                Some(11434),
+                "http://127.0.0.1:11434",
+            ),
+        ] {
+            let typed = address_typed(text).unwrap();
+            assert_eq!(
+                typed,
+                Typed {
+                    scheme,
+                    host: host.into(),
+                    port
+                },
+                "{text}"
+            );
+            assert_eq!(typed.base_url(), full, "{text}");
+            assert!(parse_base_url(full).is_ok(), "{full}");
+        }
+        for (text, why) in [
+            ("", "address and port"),
+            ("ftp://192.0.2.7", "http:// or https://"),
+            ("192.0.2.7 8000", "no spaces"),
+            ("192.0.2.7:80a", "from 1 to 65535"),
+            ("192.0.2.7:", "from 1 to 65535"),
+            ("192.0.2:8000", "four numbers"),
+            ("http://:8000", "host is missing"),
+            ("[fd00::1]:8000", "IPv6"),
+            ("fd00::1", "IPv6"),
+            ("a,b:8000", "plain name"),
+            ("http://gw.example.org/llm/v1", "behind a path"),
+            ("http://gw.example.org/v1/../admin", "behind a path"),
+            ("http://gw.example.org/v1?key=x", "behind a path"),
+        ] {
+            let said = address_typed(text).unwrap_err();
+            assert!(said.contains(why), "{text}: {said}");
+        }
+        // In full, without asking: what it was before says how the same server is spoken to.
+        let full = |text, was| address_in_full(text, false, was);
+        assert_eq!(full("gpu:8000", "").unwrap(), "http://gpu:8000");
+        assert_eq!(
+            full("GPU:8000/v1", "https://gpu:8000").unwrap(),
+            "https://gpu:8000"
+        );
+        assert_eq!(
+            full("gpu:8001", "https://gpu:8000").unwrap(),
+            "http://gpu:8001"
+        );
+        assert!(full("gpu", "").unwrap_err().contains("Give the port too"));
+        assert_eq!(
+            address_in_full("gateway", true, "").unwrap(),
+            "https://gateway"
+        );
+        // Words that may be a password are not said back.
+        for text in [
+            "http://me:hunter2@192.0.2.7:8000",
+            "http://me:hunter2@192.0.2.7 :8000",
+            "ftp://me:hunter2@192.0.2.7",
+            "http://192.0.2.7:8000/v1?api_key=hunter2",
+            "ftp://192.0.2.7?key=hunter2",
+        ] {
+            let said = address_typed(text).unwrap_err();
+            assert!(!said.contains("hunter2"), "{said}");
+            assert_eq!(said.contains("field of its own"), text.contains('@'));
+        }
     }
 
     #[test]

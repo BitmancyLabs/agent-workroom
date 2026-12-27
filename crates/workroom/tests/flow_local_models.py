@@ -36,9 +36,9 @@ def local_models(base, others):
         # Adding: an address that is more than a host and a port, a sign-in beside it, or another program is refused.
         refused = []
         for body, why in (({"base_url": url, "model": "m", "login_dir": "~/logins/x"}, "not both"),
-                          ({"base_url": f"http://someone:word@127.0.0.1:{server.port}", "model": "m"}, "name or password"),
-                          ({"base_url": url + "/v1", "model": "m"}, "no path"),
-                          ({"base_url": f"127.0.0.1:{server.port}", "model": "m"}, "http://HOST:PORT"),
+                          ({"base_url": f"http://someone:word@127.0.0.1:{server.port}", "model": "m"}, "Leave the name or password out"),
+                          ({"base_url": url + "/llm/v1", "model": "m"}, "behind a path"),
+                          ({"base_url": "127.0.0.1:80a", "model": "m"}, "from 1 to 65535"),
                           ({"base_url": url}, "needs model"),
                           ({"model": "m"}, "needs base_url"),
                           ({"base_url": url, "model": "m", "context_tokens": 12}, "a whole number from 1024 to 10000000"),

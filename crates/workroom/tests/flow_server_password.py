@@ -48,7 +48,7 @@ def server_password(base, others):
 
         # An account that says nothing of a password is told that its server asks for one.
         added = h.ok("POST", "/api/accounts", {"id": "mine", "kind": "claude", "label": "Mine", "base_url": url, "model": "stand-in-qwen"})
-        check(added["model_check"] == {"model": "stand-in-qwen", "password": "wanted"} and "The server asks for a password" in added["said"]
+        check(added["model_check"] == {"model": "stand-in-qwen", "password": "wanted"} and "The server asks for an API key" in added["said"]
               and row("mine")["usage"].get("password") == "wanted" and row("mine")["wants_password"] is False,
               "an account whose server asks for a password is told so when it is added, and on its row", json.dumps(added)[:500])
 
@@ -56,7 +56,7 @@ def server_password(base, others):
         refused = []
         for place in ("http://192.0.2.7:8000", "http://localhost.example.org:8000", "http://127.0.0.1.example.org:8000"):
             status, said = h.call("POST", "/api/accounts", {"id": "far", "kind": "claude", "base_url": place, "model": "m", "wants_password": True})
-            refused.append(status == 400 and "password" in said.get("error", "") or (place, status, said))
+            refused.append(status == 400 and "doesn't send a key to http://" in said.get("error", "") or (place, status, said))
         status, said = h.call("POST", "/api/accounts", {"id": "far", "kind": "claude", "wants_password": True})
         refused.append(status == 400 and "base_url" in said.get("error", "") or (status, said))
         status, said = h.call("POST", "/api/accounts/claude/key", {"key": word})
@@ -71,7 +71,7 @@ def server_password(base, others):
         t = h.new_task(project, "model hello", title="With a password", kind="mine")
         status, said = h.call("POST", f"/api/tasks/{t}/start")
         check("wants_password = true" in cfg.read_text() and without["key"] == {"set": False, "usable": False} and without["usage"].get("password") == "missing"
-              and status == 409 and "has no password" in said.get("error", ""),
+              and status == 409 and "has no key" in said.get("error", ""),
               "an account whose password is not given yet says so, and its task does not start", json.dumps(without["usage"]) + f" {status} {said}"[:400])
         before = len(server.served)
         no = h.ok("POST", "/api/accounts/mine/key", {"key": wrong})
@@ -152,20 +152,20 @@ def server_password(base, others):
         # The account's server becomes another one: the password stays behind. And no wish for one, no password.
         h.ok("POST", "/api/accounts/mine", {"base_url": f"http://127.0.0.1:{other.port}"}); accept()
         moved = row("mine")
-        check(moved["key"]["usable"] is False and "set the password again" in moved["key"]["why"] and not any(word in json.dumps(a) for a in other.asked),
+        check(moved["key"]["usable"] is False and "set the key again" in moved["key"]["why"] and not any(word in json.dumps(a) for a in other.asked),
               "a password is not sent to another server that the account is changed to", json.dumps(moved["key"]))
         off = h.ok("POST", "/api/accounts/mine", {"wants_password": False})
-        check("password is removed" in off["said"] and not file.exists() and row("mine")["usage"].get("ok") is True and "wants_password" not in cfg.read_text().split("[accounts.mine]")[1].split("[")[0],
+        check("key is removed" in off["said"] and not file.exists() and row("mine")["usage"].get("ok") is True and "wants_password" not in cfg.read_text().split("[accounts.mine]")[1].split("[")[0],
               "an account whose server asks for none any more has its password removed", off["said"])
         gone = h.ok("POST", "/api/accounts/pq/remove")
-        check("Its password is removed" in gone["said"] and not (home / "keys" / "pq.json").exists(), "removing an account removes its password with it", gone["said"][:300])
+        check("Its key is removed" in gone["said"] and not (home / "keys" / "pq.json").exists(), "removing an account removes its password with it", gone["said"][:300])
         # The same in a terminal: without the wish for one no password stays behind, to be used again unseen.
         cli = lambda *words, give=None: subprocess.run([WORKROOM, "config", "account", "mo", *words], env=dict(h.env, WORKROOM_HOME=str(home)), input=give,
                                                        capture_output=True, text=True, timeout=30)
         file, removed = home / "keys" / "mo.json", lambda: len(h.entries("account.key.remove"))
         had, n = file.exists(), removed()
         off = cli("set", "wants_password", "false")
-        check(had and off.returncode == 0 and "password the account mo still had is removed" in off.stdout and not file.exists() and removed() == n + 1,
+        check(had and off.returncode == 0 and "key the account mo still had is removed" in off.stdout and not file.exists() and removed() == n + 1,
               "set to false in a terminal, the password is removed too, and that is in the record", off.stdout + off.stderr)
         cli("set", "wants_password", "true"); cli("key", give=word + "\n")
         there = file.exists()

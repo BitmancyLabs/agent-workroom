@@ -595,8 +595,7 @@ impl Engine {
                             no(
                                 409,
                                 format!(
-                                    "no TLS connection can be checked, so the {} is not sent: {why}",
-                                    bound.word()
+                                    "no TLS connection can be checked, so the key is not sent: {why}"
                                 ),
                             )
                         })?;

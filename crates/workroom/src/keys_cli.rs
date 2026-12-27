@@ -156,8 +156,7 @@ pub fn remove_recorded(
 fn set(place: &Place, whose: Owner) -> Result<String, String> {
     let Place { data, bound, .. } = place;
     let key = crate::password::read_secret(&format!(
-        "{} for the {whose} ({}), not shown: ",
-        if bound.own_server { "Password" } else { "Key" },
+        "Key for the {whose} ({}), not shown: ",
         bound.words()
     ))?;
     let key = key.trim();
@@ -169,9 +168,8 @@ fn set(place: &Place, whose: Owner) -> Result<String, String> {
         Owner::Tool(_) => place.append("tool.key.set", detail),
     })?;
     Ok(format!(
-        "{} kept for the {whose}{}, in {} (readable by you alone). It is sent only to {}, by Workroom itself; no \
+        "key kept for the {whose}{}, in {} (readable by you alone). It is sent only to {}, by Workroom itself; no \
          agent's sandbox holds it. A running Workroom uses it from the next {}.",
-        bound.word(),
         if held.last4.is_empty() {
             String::new()
         } else {
@@ -228,11 +226,11 @@ fn remove(place: &Place, whose: Owner) -> Result<String, String> {
         },
     )?;
     if !removed {
-        return Ok(format!("the {whose} had no {}", bound.word()));
+        return Ok(format!("the {whose} had no key"));
     }
     if bound.own_server {
         return Ok(format!(
-            "password of the {whose} removed. A running Workroom sends it nowhere from the next connection on"
+            "key of the {whose} removed. A running Workroom sends it nowhere from the next connection on"
         ));
     }
     Ok(format!(
@@ -261,8 +259,7 @@ pub fn remove_left_over(
         |detail| append(&data, "account.key.remove", detail),
     )?;
     Ok(Some(format!(
-        "the {} the {whose} still had is removed from this machine",
-        held.bound.word()
+        "the key the {whose} still had is removed from this machine"
     )))
 }
 
@@ -285,10 +282,9 @@ fn status(place: &Place, whose: Owner) -> Result<String, String> {
         }
     }
     Ok(match keys::status(data, whose)? {
-        None => format!("the {whose} has no {} ({})", bound.word(), bound.words()),
+        None => format!("the {whose} has no key ({})", bound.words()),
         Some(held) => format!(
-            "the {whose} has a {}{}, set at {} (seconds since 1970) for {}{}",
-            held.bound.word(),
+            "the {whose} has a key{}, set at {} (seconds since 1970) for {}{}",
             if held.last4.is_empty() {
                 String::new()
             } else {
@@ -300,10 +296,9 @@ fn status(place: &Place, whose: Owner) -> Result<String, String> {
                 String::new()
             } else {
                 format!(
-                    "; the {} now names {}, so the {} is not used until it is set again",
+                    "; the {} now names {}, so the key is not used until it is set again",
                     whose.word(),
-                    bound.words(),
-                    bound.word()
+                    bound.words()
                 )
             }
         ),

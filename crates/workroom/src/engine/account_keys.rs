@@ -83,11 +83,10 @@ pub(super) fn told(home: &Path, whose: Owner, bound: &keys::Bound) -> Value {
             told["usable"] = json!(held.bound == *bound);
             if held.bound != *bound {
                 told["why"] = json!(format!(
-                    "it was set for {}, and the {} now names {}: set the {} again",
+                    "it was set for {}, and the {} now names {}: set the key again",
                     held.bound.words(),
                     whose.word(),
-                    bound.words(),
-                    bound.word()
+                    bound.words()
                 ));
             }
             told
@@ -138,7 +137,7 @@ impl Engine {
             return Ok(json!({
                 "ok": true, "key": told, "usage": asked,
                 "said": format!(
-                    "Password kept for the account {id}, outside every sandbox. {}",
+                    "Key kept for the account {id}, outside every sandbox. {}",
                     password_said(&asked, &bound)
                 ),
             }));
@@ -179,17 +178,16 @@ impl Engine {
             },
         )
         .map_err(|why| no(500, why))?;
-        let word = bound.as_ref().map_or("key", keys::Bound::word);
         if !removed {
             return Ok(
                 json!({"ok": true, "same": true, "key": {"set": false, "usable": false},
-                "said": format!("The account {id} had no {word}.")}),
+                "said": format!("The account {id} had no key.")}),
             );
         }
-        if word == "password" {
+        if bound.is_some_and(|bound| bound.own_server) {
             return Ok(json!({
                 "ok": true, "key": {"set": false, "usable": false},
-                "said": format!("Password of the account {id} removed from this machine."),
+                "said": format!("Key of the account {id} removed from this machine."),
             }));
         }
         Ok(json!({
