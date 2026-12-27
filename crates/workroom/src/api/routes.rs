@@ -336,6 +336,8 @@ fn answer(
             };
             engine.task_status(id_of(id)?, wait)
         }
+        // Where its time and money went, only read (`engine::task_times`).
+        ("GET", ["api", "tasks", id, "times"]) => engine.task_times(id_of(id)?),
         ("GET", ["api", "tasks", id, "diff"]) => engine.diff_to_finish(id_of(id)?),
         // How many of its files clash with the newest version now, before an update (`engine::clash_count`).
         ("GET", ["api", "tasks", id, "clashes"]) => engine.clash_count(id_of(id)?),

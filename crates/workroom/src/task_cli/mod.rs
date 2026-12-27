@@ -96,6 +96,13 @@ const COMMANDS: &[Command] = &[
         run: wait,
     },
     Command {
+        name: "times",
+        usage: "TASK",
+        valued: &[],
+        switches: &[],
+        run: times,
+    },
+    Command {
         name: "send",
         usage: "TASK TEXT | - | --file FILE  [--anyway]",
         valued: &["--file"],
@@ -515,6 +522,13 @@ fn show(client: &Client, given: &Given) -> Done {
     print(given, &status, || {
         said::show(&status, text(&status, "page"))
     });
+    Ok(0)
+}
+
+fn times(client: &Client, given: &Given) -> Done {
+    let id = only_task(given)?;
+    let times = client.get(&format!("/api/tasks/{id}/times"))?;
+    print(given, &times, || said::times(&times));
     Ok(0)
 }
 

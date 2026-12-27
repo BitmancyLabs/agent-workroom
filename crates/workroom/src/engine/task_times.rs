@@ -1,0 +1,896 @@
+//! Where a task's time and money went (`GET /api/tasks/N/times`, `workroom task times`): one list from the moment the
+//! task was made until now, or until it ended. It only reads.
+//!
+//! **Every moment is in exactly one line** ([`lay`]), so the lines add up to the whole. A turn that works comes first,
+//! then a check that runs, then what the task waited for; what ran at the same time is said in the line (`beside`) and
+//! its time counts once. A turn that stood still for an answer, or that something else came between, is several lines:
+//! all but its last say `goes_on`, and the last has what it cost.
+//!
+//! **A reason is never guessed.** It comes from two places: the requests a turn stood still for (`permissions`), and the
+//! record, read as it was written ([`waits_said`]): an entry that begins a wait gives the reason, and any other entry
+//! about the task takes it away again, unless it is known to leave the wait as it is. What is left is "not known".
+//!
+//! In this order: [`run_of`] and [`lay`] turn what is kept into stretches, [`waits_said`] names the reason for a wait,
+//! [`told`] and [`costs`] add up. The words a person reads are the command's.
+//!
+//! The rows of a turn or check that Workroom's end cut say nothing of when that was, or only when the next start found
+//! them. The record's restarts say it ([`Down`]); after an end nobody asked for, the last event of the task's before it.
+//!
+//! Area: Views.
+
+use super::*;
+
+/// How many reasons for waiting the sums name.
+const NAMED: usize = 3;
+
+/// What a stretch in which nothing of the task ran waited for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Why {
+    Unknown,
+    Start,
+    Answer,
+    Choice,
+    TurnLine,
+    CheckLine,
+    FinishLine,
+    Online,
+    Restart,
+    Rest,
+    Pause,
+    Server,
+}
+
+impl Why {
+    /// Its word in the answer, null for not known. What a person reads for it is the command's (`task_cli/said.rs`).
+    fn word(self) -> Option<&'static str> {
+        Some(match self {
+            Why::Unknown => return None,
+            Why::Start => "start",
+            Why::Answer => "answer",
+            Why::Choice => "choice",
+            Why::TurnLine => "turn_line",
+            Why::CheckLine => "check_line",
+            Why::FinishLine => "finish_line",
+            Why::Online => "online",
+            Why::Restart => "restart",
+            Why::Rest => "rest",
+            Why::Pause => "pause",
+            Why::Server => "server",
+        })
+    }
+
+    /// Whether the task still waits for this after an entry that begins no wait itself. The record says each end of the
+    /// first three, so no other entry ends them.
+    fn outlasts(self, action: &str) -> bool {
+        let ends = [
+            "task.start",
+            "task.merge",
+            "task.pull_request_ended",
+            "task.pull_request_back",
+            "finish.line.out",
+            "finish.line.left",
+            "finish.line.combines",
+            "finish.line.combined",
+            "turn.line.out",
+        ];
+        // How a turn is got ready and its work brought back, and what goes on beside a wait. Not `session.stop`: a person
+        // who stops a task ends what it waited for.
+        let beside = [
+            "turn.",
+            "check.",
+            "agent.",
+            "work.",
+            "session.sandbox",
+            "session.git_view",
+            "prompt.queue",
+            "task.base_",
+        ];
+        !ends.contains(&action)
+            && (matches!(self, Why::Start | Why::FinishLine | Why::Online)
+                || beside.iter().any(|b| action.starts_with(b)))
+    }
+}
+
+/// A turn or a check: from when to when, and the times it stood still meanwhile ([`Run::why`]). `said` is what is told of it.
+struct Run {
+    turn: bool,
+    from: i64,
+    to: i64,
+    still: Vec<(i64, i64)>,
+    said: Value,
+}
+
+impl Run {
+    fn is_on(&self, at: i64) -> bool {
+        self.from <= at && at < self.to
+    }
+
+    fn works(&self, at: i64) -> bool {
+        self.is_on(at) && !self.still.iter().any(|(a, b)| *a <= at && at < *b)
+    }
+
+    fn why(&self) -> Why {
+        if self.turn {
+            Why::Answer
+        } else {
+            Why::CheckLine
+        }
+    }
+}
+
+/// An end of Workroom, and the start after it. No turn or check goes through one.
+struct Down {
+    stop: i64,
+    start: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum What {
+    Run(usize),
+    Wait(Why),
+}
+
+#[derive(Debug, PartialEq)]
+struct Line {
+    what: What,
+    from: i64,
+    to: i64,
+    beside: Vec<usize>,
+}
+
+fn int(v: &Value, key: &str) -> i64 {
+    v[key].as_i64().unwrap_or(0)
+}
+
+/// What the task waited for from when on, as the record's `entries` say it, oldest first. `turns`: when each began, which
+/// ends any wait. `cut`: the starts of Workroom before which a turn of the task was cut.
+fn waits_said(task: i64, entries: &[Value], turns: &[i64], cut: &[i64]) -> Vec<(i64, Why)> {
+    // The record counts in seconds. Of what stands in the second a turn began in, these come before it.
+    let first = |e: &Value| {
+        let a = e["action"].as_str().unwrap_or("");
+        a.starts_with("workroom.") || ["turn.line", "task.start", "agent.resume"].contains(&a)
+    };
+    let mut all: Vec<(i64, u8, Option<&Value>)> = entries
+        .iter()
+        .map(|e| (int(e, "ts"), if first(e) { 0 } else { 2 }, Some(e)))
+        .chain(turns.iter().map(|t| (*t, 1, None)))
+        .collect();
+    all.sort_by_key(|(ts, rank, _)| (*ts, *rank));
+    let (mut now, mut before, mut rest_over) = (Why::Start, None, i64::MAX);
+    let mut said = vec![(i64::MIN, now)];
+    for (ts, _, entry) in all {
+        if now == Why::Rest && ts > rest_over {
+            now = Why::Unknown;
+            said.push((rest_over, now));
+        }
+        let action = entry.map_or("", |e| e["action"].as_str().unwrap_or(""));
+        let detail = entry.map_or(&Value::Null, |e| &e["detail"]);
+        let names = |key: &str| {
+            let of = detail[key].as_array();
+            of.is_some_and(|l| l.contains(&json!(task)))
+        };
+        now = match action {
+            "" => Why::Unknown,
+            "workroom.restart" => {
+                before.get_or_insert(now);
+                Why::Restart
+            }
+            // A cut turn's own entry (`workroom.recover`) then says whether it goes on.
+            "workroom.start" => match before.take() {
+                _ if cut.contains(&ts) => Why::Restart,
+                was => was.unwrap_or(now),
+            },
+            "workroom.recover" if detail["starts_again"] == true => Why::Restart,
+            "turn.line" => match detail["for"].as_str() {
+                Some("account" | "turns" | "memory") => Why::TurnLine,
+                Some("paused") => Why::Pause,
+                Some("server") => Why::Server,
+                _ => Why::Unknown,
+            },
+            "finish.line" => Why::FinishLine,
+            "finish.line.combined" if detail["goes_in"] == true => Why::FinishLine,
+            "task.pull_request" => Why::Online,
+            "account.rest" if detail["starts_again"] == true => {
+                rest_over = int(detail, "until") + rest::AFTER_RESET_SECS + rest::WORTH_SAYING_SECS;
+                Why::Rest
+            }
+            "workflow.flag" => Why::Choice,
+            "workflow.action"
+                if detail["action"] == "wait_for_person" && detail["result"] == "waiting" =>
+            {
+                Why::Choice
+            }
+            "agent.pause" if names("stopped") => Why::Pause,
+            "agent.resume" if names("went_on") || names("waited") => Why::Unknown,
+            "agent.pause" | "agent.resume" => now,
+            other if now.outlasts(other) => now,
+            _ => Why::Unknown,
+        };
+        said.push((ts, now));
+    }
+    if now == Why::Rest {
+        said.push((rest_over, Why::Unknown));
+    }
+    said
+}
+
+/// The lines from `from` to `to`: each moment in one of them, and each run in at least one, also one of no length.
+fn lay(runs: &[Run], waits: &[(i64, Why)], from: i64, to: i64) -> Vec<Line> {
+    let edges = runs.iter().flat_map(|r| {
+        let still = r.still.iter().flat_map(|(a, b)| [*a, *b]);
+        [r.from, r.to].into_iter().chain(still)
+    });
+    let mut at: Vec<i64> = edges.chain(waits.iter().map(|w| w.0)).collect();
+    at.extend([from, to]);
+    at.retain(|t| (from..=to).contains(t));
+    at.sort_unstable();
+    at.dedup();
+    let mut lines: Vec<Line> = Vec::new();
+    for w in at.windows(2) {
+        let mut on: Vec<usize> = (0..runs.len()).filter(|i| runs[*i].works(w[0])).collect();
+        on.sort_by_key(|i| (!runs[*i].turn, runs[*i].from));
+        let still = || {
+            let mut still = runs.iter().filter(|r| r.is_on(w[0]));
+            let first = still.clone().find(|r| r.turn).or_else(|| still.next());
+            first.map(Run::why)
+        };
+        let recorded = || waits.iter().rev().find(|s| s.0 <= w[0]).map(|s| s.1);
+        let what = match on.first() {
+            Some(i) => What::Run(*i),
+            None => What::Wait(still().or_else(recorded).unwrap_or(Why::Unknown)),
+        };
+        let beside = on.get(1..).unwrap_or(&[]);
+        match lines.last_mut().filter(|l| l.what == what) {
+            Some(line) => {
+                line.to = w[1];
+                for i in beside {
+                    if !line.beside.contains(i) {
+                        line.beside.push(*i);
+                    }
+                }
+            }
+            None => lines.push(Line {
+                what,
+                from: w[0],
+                to: w[1],
+                beside: beside.to_vec(),
+            }),
+        }
+    }
+    for (i, run) in runs.iter().enumerate() {
+        if !lines
+            .iter()
+            .any(|l| l.what == What::Run(i) || l.beside.contains(&i))
+        {
+            // Where it began: one that asked at once stands before its wait.
+            let place = lines.iter().position(|l| l.from >= run.from);
+            let line = Line {
+                what: What::Run(i),
+                from: run.from,
+                to: run.from,
+                beside: Vec::new(),
+            };
+            lines.insert(place.unwrap_or(lines.len()), line);
+        }
+    }
+    lines
+}
+
+/// What a turn used.
+const USED: [&str; 3] = ["cost_usd", "no_cost", "tokens"];
+
+fn leave_out(said: &mut Value, keys: &[&str]) {
+    for key in keys {
+        if said.get(key).is_some() {
+            said[key] = Value::Null;
+        }
+    }
+}
+
+/// The lines as they are told, and their sums. `open`: the task goes on, and its last line with it.
+fn told(runs: &[Run], lines: &[Line], open: bool) -> (Vec<Value>, Value) {
+    let (mut worked, mut checked) = (0, 0);
+    let mut waited: Vec<(Why, i64)> = Vec::new();
+    let mut out = Vec::new();
+    for (n, line) in lines.iter().enumerate() {
+        let secs = line.to - line.from;
+        let mut one = match line.what {
+            What::Run(i) => {
+                *(if runs[i].turn {
+                    &mut worked
+                } else {
+                    &mut checked
+                }) += secs;
+                let mut one = runs[i].said.clone();
+                if lines[n + 1..].iter().any(|l| l.what == line.what) {
+                    one["goes_on"] = json!(true);
+                    leave_out(&mut one, &USED);
+                }
+                one
+            }
+            What::Wait(why) => {
+                match waited.iter_mut().find(|w| w.0 == why) {
+                    Some(w) => w.1 += secs,
+                    None => waited.push((why, secs)),
+                }
+                json!({"what": "wait", "for": why.word()})
+            }
+        };
+        one["from"] = json!(line.from);
+        one["to"] = json!(line.to);
+        one["seconds"] = json!(secs);
+        one["open"] = json!(open && n + 1 == lines.len());
+        // One that has a line of its own has what it used there.
+        let beside = line.beside.iter().map(|i| {
+            let mut other = runs[*i].said.clone();
+            if lines.iter().any(|l| l.what == What::Run(*i)) {
+                leave_out(&mut other, &USED);
+            }
+            other
+        });
+        one["beside"] = json!(beside.collect::<Vec<_>>());
+        out.push(one);
+    }
+    waited.sort_by_key(|w| std::cmp::Reverse(w.1));
+    let all: i64 = waited.iter().map(|w| w.1).sum();
+    let named = waited
+        .iter()
+        .take(NAMED)
+        .map(|(why, secs)| json!({"for": why.word(), "seconds": secs}));
+    let sums = json!({"agents_seconds": worked, "checks_seconds": checked, "waited_seconds": all,
+        "waited_for": named.collect::<Vec<_>>(), "all_seconds": worked + checked + all});
+    (out, sums)
+}
+
+/// What the turns cost together, as the task's page has it: null where no program said a cost, or none has yet, and how
+/// many ended without one.
+fn costs(turns: &[Value]) -> Value {
+    let known: Vec<f64> = turns
+        .iter()
+        .filter_map(|t| t["cost_usd"].as_f64())
+        .collect();
+    let missing = |t: &&Value| t["cost_usd"].is_null() && t["state"] != "running";
+    let without = turns.iter().filter(missing).count();
+    let mut why: Vec<&str> = turns.iter().filter_map(|t| t["no_cost"].as_str()).collect();
+    why.retain(|w| !w.is_empty());
+    why.sort_unstable();
+    why.dedup();
+    // Not `sum()`: of nothing at all that is -0.0.
+    let sum = known.iter().fold(0.0, |a, b| a + b);
+    let said = sum > 0.0 || (without == 0 && known.is_empty() == turns.is_empty());
+    json!({"cost_usd": said.then_some(sum), "turns_without_cost": without, "no_cost": why.join("; ")})
+}
+
+/// The end of Workroom that cut the turn or check of a row: it had not ended when the next start came.
+fn cut_by<'a>(row: &Value, downs: &'a [Down]) -> Option<&'a Down> {
+    let (from, ended) = (int(row, "started_ts"), int(row, "ended_ts"));
+    downs
+        .iter()
+        .find(|d| from < d.start && (ended == 0 || ended >= d.start))
+}
+
+/// The turn or check of a row: until `now` while it runs, and no longer than until the end of Workroom that cut it.
+/// `still` are the times it stood still, one that is not over with an end of 0.
+fn run_of(row: &Value, still: Vec<(i64, i64)>, said: Value, downs: &[Down], now: i64) -> Run {
+    let from = int(row, "started_ts").min(now);
+    let to = match (cut_by(row, downs), int(row, "ended_ts")) {
+        (Some(d), _) => d.stop,
+        (None, 0) if row["state"] == "running" => now,
+        (None, 0) => from,
+        (None, ended) => ended,
+    };
+    let to = to.clamp(from, now);
+    let until = |b: i64| if b == 0 { to } else { b.min(to) };
+    Run {
+        turn: said["what"] == "turn",
+        from,
+        to,
+        still: still.into_iter().map(|(a, b)| (a, until(b))).collect(),
+        said,
+    }
+}
+
+impl Engine {
+    /// `GET /api/tasks/N/times`: the lines, oldest first, and the sums. Of an attempt whose doer is hidden, neither who
+    /// did a turn nor what it used is in it.
+    pub fn task_times(&self, task_id: i64) -> R<Value> {
+        let task = self.row("tasks", task_id)?;
+        let (turns, asked, checks, over) = self.db(|c| {
+            Ok((
+                db::unknown_costs(db::rows(
+                    c,
+                    "SELECT t.id, t.session_id, t.state, t.started_ts, t.ended_ts, t.cost_usd, t.no_cost, m.workflow, m.step, m.account, \
+                       CASE WHEN COALESCE(m.input_tokens, m.output_tokens, m.cache_read_tokens, m.cache_write_tokens) IS NOT NULL \
+                         THEN COALESCE(m.input_tokens, 0) + COALESCE(m.output_tokens, 0) + COALESCE(m.cache_read_tokens, 0) \
+                           + COALESCE(m.cache_write_tokens, 0) END AS tokens, \
+                       (SELECT json_extract(e.data, '$.agent') FROM events e WHERE e.task_id = ?1 AND e.kind = 'prompt' \
+                         AND json_extract(e.data, '$.turn') = t.id LIMIT 1) AS agent \
+                     FROM turns t JOIN sessions s ON s.id = t.session_id LEFT JOIN meter m ON m.turn_id = t.id \
+                     WHERE s.task_id = ?1 ORDER BY t.id",
+                    params![task_id],
+                )?),
+                db::rows(
+                    c,
+                    "SELECT turn_id, asked_ts, answered_ts FROM permissions WHERE task_id = ?1",
+                    params![task_id],
+                )?,
+                // `begun`: when it had its place on the machine and its command started.
+                db::rows(
+                    c,
+                    "SELECT id, 0 AS quick, state, started_ts, ended_ts, (SELECT MIN(e.ts) FROM events e WHERE e.task_id = ?1 \
+                       AND e.kind = 'check' AND json_extract(e.data, '$.check') = k.id AND json_extract(e.data, '$.state') = 'running') AS begun \
+                     FROM checks k WHERE task_id = ?1 UNION ALL \
+                     SELECT id, 1, state, started_ts, ended_ts, (SELECT MIN(e.ts) FROM events e WHERE e.task_id = ?1 AND e.kind = 'note' \
+                       AND e.ts >= q.started_ts AND json_extract(e.data, '$.check_quick') = 'running' AND json_extract(e.data, '$.run') = q.run) \
+                     FROM quick_checks q WHERE task_id = ?1 ORDER BY 4",
+                    params![task_id],
+                )?,
+                db::one(
+                    c,
+                    // Since when it is in the state it is in: what is told of a closed task later is no part of it.
+                    "SELECT MIN(ts) AS ts FROM events WHERE task_id = ?1 AND kind = 'state' AND json_extract(data, '$.state') = ?2 \
+                       AND id > COALESCE((SELECT MAX(id) FROM events WHERE task_id = ?1 AND kind = 'state' \
+                         AND json_extract(data, '$.state') != ?2), 0)",
+                    params![task_id, task["state"].as_str()],
+                )?,
+            ))
+        })?;
+        let from = int(&task, "created_ts");
+        let closed = TaskState::is_closed(&task);
+        let ended = over.and_then(|e| e["ts"].as_i64()).filter(|_| closed);
+        let to = ended.unwrap_or_else(now).max(from);
+        let of_all = ["workroom.start", "workroom.restart"];
+        let subject = subject(task_id);
+        let (_, entries) = self.record_last(usize::MAX, &mut |e| {
+            let action = e["action"].as_str().unwrap_or("");
+            (from..=to).contains(&int(e, "ts"))
+                && (e["subject"] == json!(subject)
+                    || of_all.contains(&action)
+                    || ["agent.pause", "agent.resume"].contains(&action))
+        })?;
+        let downs = self.downs(task_id, &entries)?;
+
+        let hidden = self.hidden_attempt(task_id).is_some();
+        let mut runs = Vec::new();
+        for t in &turns {
+            let agent = t["agent"].as_str().filter(|a| !a.is_empty());
+            let account = || t["account"].as_str().map(|a| self.account_name(a));
+            let in_flow = t["workflow"].as_str().is_some_and(|w| !w.is_empty());
+            let mut said = json!({"what": "turn", "turn": t["id"], "state": t["state"], "step": if in_flow { t["step"].clone() } else { Value::Null },
+                "agent": agent.map(str::to_string).or_else(account), "cost_usd": t["cost_usd"], "no_cost": t["no_cost"], "tokens": t["tokens"]});
+            if hidden {
+                leave_out(&mut said, &["agent"]);
+                leave_out(&mut said, &USED);
+            }
+            let mine = asked.iter().filter(|p| p["turn_id"] == t["id"]);
+            let still = mine.map(|p| (int(p, "asked_ts"), int(p, "answered_ts")));
+            runs.push(run_of(t, still.collect(), said, &downs, to));
+        }
+        for k in &checks {
+            let said = json!({"what": "check", "check": k["id"], "quick": k["quick"] == 1, "state": k["state"]});
+            let still = vec![(int(k, "started_ts"), int(k, "begun"))];
+            runs.push(run_of(k, still, said, &downs, to));
+        }
+        let cut = turns.iter().filter_map(|t| cut_by(t, &downs));
+        let cut: Vec<i64> = cut.map(|d| d.start).collect();
+        let began: Vec<i64> = turns.iter().map(|t| int(t, "started_ts")).collect();
+        let waits = waits_said(task_id, &entries, &began, &cut);
+        let (lines, mut sums) = told(&runs, &lay(&runs, &waits, from, to), !closed);
+        let cost = if hidden {
+            json!({"cost_usd": null, "turns_without_cost": null, "no_cost": null})
+        } else {
+            costs(&turns)
+        };
+        for (key, value) in cost.as_object().into_iter().flatten() {
+            sums[key] = value.clone();
+        }
+        Ok(
+            json!({"id": task_id, "title": task["title"], "from": from, "to": to, "ended": closed, "hidden": hidden,
+            "lines": lines, "sums": sums}),
+        )
+    }
+
+    /// The ends of Workroom that the record's `entries` tell of. One that was asked for says when it was; of any other
+    /// the last sign of the task before the next start is all that is known.
+    fn downs(&self, task_id: i64, entries: &[Value]) -> R<Vec<Down>> {
+        let (mut downs, mut asked) = (Vec::new(), None);
+        for e in entries {
+            let ts = int(e, "ts");
+            if e["action"] == "workroom.restart" {
+                asked = Some(ts);
+            } else if e["action"] == "workroom.start" {
+                let sql =
+                    "SELECT COALESCE(MAX(ts), 0) AS ts FROM events WHERE task_id = ?1 AND ts < ?2";
+                let last = || self.db(|c| db::one(c, sql, params![task_id, ts]));
+                let stop = match asked.take() {
+                    Some(stop) => stop,
+                    None => int(&last()?.unwrap_or(Value::Null), "ts"),
+                };
+                downs.push(Down { stop, start: ts });
+            }
+        }
+        Ok(downs)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(turn: bool, id: i64, from: i64, to: i64, still: &[(i64, i64)]) -> Run {
+        let said = if turn {
+            json!({"what": "turn", "turn": id, "cost_usd": 1.5, "no_cost": "", "tokens": 10})
+        } else {
+            json!({"what": "check", "check": id, "quick": false, "state": "passed"})
+        };
+        Run {
+            turn,
+            from,
+            to,
+            still: still.to_vec(),
+            said,
+        }
+    }
+
+    fn entry(ts: i64, action: &str, detail: Value) -> Value {
+        json!({"ts": ts, "action": action, "detail": detail})
+    }
+
+    /// The lines from 0 to `to` as (what, from, to), held to the promise: one after the other, without a gap.
+    fn laid(runs: &[Run], waits: &[(i64, Why)], to: i64) -> Vec<(What, i64, i64)> {
+        let lines = lay(runs, waits, 0, to);
+        let mut at = 0;
+        for l in &lines {
+            assert_eq!(l.from, at, "{lines:?}");
+            at = l.to;
+        }
+        assert_eq!(at, to, "{lines:?}");
+        let (_, sums) = told(runs, &lines, true);
+        assert_eq!(sums["all_seconds"], to, "{sums}");
+        lines.iter().map(|l| (l.what, l.from, l.to)).collect()
+    }
+
+    #[test]
+    fn every_moment_is_in_one_line_and_what_no_entry_explains_is_not_known() {
+        let runs = [
+            run(true, 1, 10, 100, &[(20, 60)]),
+            run(false, 1, 130, 200, &[(130, 150)]),
+            run(true, 2, 200, 200, &[]),
+        ];
+        let waits = waits_said(5, &[], &[10, 200], &[]);
+        use What::{Run as R, Wait as W};
+        assert_eq!(
+            laid(&runs, &waits, 230),
+            [
+                (W(Why::Start), 0, 10),
+                (R(0), 10, 20),
+                (W(Why::Answer), 20, 60),
+                (R(0), 60, 100),
+                (W(Why::Unknown), 100, 130),
+                (W(Why::CheckLine), 130, 150),
+                (R(1), 150, 200),
+                (R(2), 200, 200),
+                (W(Why::Unknown), 200, 230),
+            ]
+        );
+        let (lines, sums) = told(&runs, &lay(&runs, &waits, 0, 230), true);
+        // What a turn cost is on its last line alone, and only the very last line is open.
+        assert_eq!(
+            (&lines[1]["cost_usd"], &lines[1]["goes_on"]),
+            (&Value::Null, &json!(true))
+        );
+        assert_eq!(
+            (&lines[3]["cost_usd"], &lines[3]["goes_on"]),
+            (&json!(1.5), &Value::Null)
+        );
+        assert_eq!(
+            lines[8],
+            json!({"what": "wait", "for": null, "from": 200, "to": 230, "seconds": 30, "open": true, "beside": []})
+        );
+        let open: Vec<bool> = lines.iter().map(|l| l["open"] == true).collect();
+        assert_eq!(open.iter().position(|o| *o), Some(8));
+        assert_eq!(
+            [
+                &sums["agents_seconds"],
+                &sums["checks_seconds"],
+                &sums["waited_seconds"]
+            ],
+            [50, 50, 130]
+        );
+        let named: Vec<_> = sums["waited_for"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| (w["for"].clone(), w["seconds"].clone()))
+            .collect();
+        assert_eq!(
+            named,
+            [
+                (Value::Null, json!(60)),
+                (json!("answer"), json!(40)),
+                (json!("check_line"), json!(20))
+            ]
+        );
+        // A turn that asked in the second it began has worked no time yet, and stands before its wait.
+        let asks = [run(true, 1, 5, 20, &[(5, 20)])];
+        assert_eq!(
+            laid(&asks, &[(0, Why::Start)], 20),
+            [(W(Why::Start), 0, 5), (R(0), 5, 5), (W(Why::Answer), 5, 20)]
+        );
+        // A task that never started, and one that ended: nothing is open then.
+        assert_eq!(
+            laid(&[], &waits_said(5, &[], &[], &[]), 9),
+            [(W(Why::Start), 0, 9)]
+        );
+        assert_eq!(
+            told(&runs, &lay(&runs, &waits, 0, 230), false).0[8]["open"],
+            false
+        );
+    }
+
+    #[test]
+    fn what_ran_at_the_same_time_counts_once_and_is_said_beside() {
+        let runs = [
+            run(false, 1, 0, 50, &[]),
+            run(true, 1, 20, 30, &[]),
+            run(false, 2, 22, 25, &[]),
+        ];
+        use What::Run as R;
+        assert_eq!(
+            laid(&runs, &[], 50),
+            [(R(0), 0, 20), (R(1), 20, 30), (R(0), 30, 50)]
+        );
+        let (lines, sums) = told(&runs, &lay(&runs, &[], 0, 50), true);
+        let beside: Vec<_> = lines[1]["beside"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| b["check"].clone())
+            .collect();
+        assert_eq!(beside, [1, 2]);
+        assert_eq!(
+            (&sums["agents_seconds"], &sums["checks_seconds"]),
+            (&json!(10), &json!(40))
+        );
+    }
+
+    #[test]
+    fn the_record_says_when_a_wait_begins_and_ends_and_nothing_is_guessed_after_it() {
+        let at = |entries: &[Value], turns: &[i64], cut: &[i64], t: i64| {
+            let said = waits_said(5, entries, turns, cut);
+            said.iter().rev().find(|s| s.0 <= t).unwrap().1
+        };
+        let line = [
+            entry(10, "turn.line", json!({"for": "turns"})),
+            entry(40, "finish.line", json!({})),
+            entry(45, "task.update", json!({})),
+            entry(50, "check.run", json!({"state": "passed"})),
+            entry(60, "task.pull_request", json!({})),
+            entry(70, "task.pull_request_ended", json!({"how": "closed"})),
+        ];
+        let of_line = |t| at(&line, &[10], &[], t);
+        assert_eq!(of_line(9), Why::Start);
+        // The turn began in the second it stood in line: nothing of the line is left after it.
+        assert_eq!(
+            [20, 41, 55, 65, 75].map(of_line),
+            [
+                Why::Unknown,
+                Why::FinishLine,
+                Why::FinishLine,
+                Why::Online,
+                Why::Unknown
+            ]
+        );
+        // A rest is over some time after its reset, whether or not anything says so; one of a turn that does not start
+        // again by itself is no reason.
+        let rest = |again: bool| {
+            [
+                entry(
+                    20,
+                    "account.rest",
+                    json!({"until": 1000, "starts_again": again}),
+                ),
+                entry(20, "turn.end", json!({})),
+            ]
+        };
+        assert_eq!(
+            [30, 1010, 2000].map(|t| at(&rest(true), &[5], &[], t)),
+            [Why::Rest, Why::Rest, Why::Unknown]
+        );
+        assert_eq!(at(&rest(false), &[5], &[], 30), Why::Unknown);
+        // The pause of another task's agent is none of this one's.
+        let pause = |task: i64| {
+            [
+                entry(20, "agent.pause", json!({"stopped": [task]})),
+                entry(90, "agent.resume", json!({"went_on": [task]})),
+            ]
+        };
+        assert_eq!(
+            [30, 95].map(|t| at(&pause(5), &[5], &[], t)),
+            [Why::Pause, Why::Unknown]
+        );
+        assert_eq!(at(&pause(6), &[5], &[], 30), Why::Unknown);
+        // A restart that cut nothing leaves the wait as it was.
+        let restart = [
+            entry(12, "finish.line", json!({})),
+            entry(20, "workroom.restart", json!({})),
+            entry(25, "workroom.start", json!({})),
+        ];
+        assert_eq!(
+            [15, 22, 30].map(|t| at(&restart, &[5], &[], t)),
+            [Why::FinishLine, Why::Restart, Why::FinishLine]
+        );
+        assert_eq!(at(&restart, &[5], &[25], 30), Why::Restart);
+        // The sandbox of the turn that goes on is made before it begins, a while before on a busy machine; a stop ends it.
+        let mut goes_on = vec![
+            restart[2].clone(),
+            entry(26, "workroom.recover", json!({"starts_again": true})),
+            entry(28, "session.sandbox", json!({})),
+        ];
+        assert_eq!(at(&goes_on, &[5, 40], &[25], 35), Why::Restart);
+        goes_on.push(entry(30, "session.stop", json!({})));
+        assert_eq!(at(&goes_on, &[5, 40], &[25], 35), Why::Unknown);
+        // Of the actions that wait, one asks a person; the others wait for a check or for what goes on beside.
+        let waits = |action: &str| {
+            let asks = [
+                entry(
+                    20,
+                    "workflow.action",
+                    json!({"action": action, "result": "waiting"}),
+                ),
+                entry(30, "task.move", json!({})),
+            ];
+            [25, 35].map(|t| at(&asks, &[5], &[], t))
+        };
+        assert_eq!(waits("wait_for_person"), [Why::Choice, Why::Unknown]);
+        for action in ["run_check", "use_outcome"] {
+            assert_eq!(waits(action), [Why::Unknown; 2], "{action}");
+        }
+        // Work that its agent combined stands in line again where it goes in by itself, and not where a person looks first.
+        let combined = |goes_in: bool| {
+            let line = [
+                entry(20, "finish.line", json!({})),
+                entry(30, "finish.line.combines", json!({})),
+                entry(50, "finish.line.combined", json!({"goes_in": goes_in})),
+            ];
+            [25, 45, 55].map(|t| at(&line, &[5, 40], &[], t))
+        };
+        assert_eq!(
+            combined(true),
+            [Why::FinishLine, Why::Unknown, Why::FinishLine]
+        );
+        assert_eq!(
+            combined(false),
+            [Why::FinishLine, Why::Unknown, Why::Unknown]
+        );
+    }
+
+    /// A task made at 100, with a turn from 110 on as `turn` says, in an engine of its own.
+    fn made(name: &str, turn: &str) -> (PathBuf, Arc<Engine>, i64) {
+        let dir = std::env::temp_dir().join(format!("workroom-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let e = crate::engine::tests::engine_in(&dir, "");
+        let id = e
+            .db(|c| {
+                let p = project_folder::for_a_test(c, "p", "/nonexistent/times")?;
+                let t = db::insert(c, "INSERT INTO tasks (project_id, title, prompt, state, created_ts) VALUES (?1, 't', 'p', 'idle', 100)", params![p])?;
+                let s = db::insert(c, "INSERT INTO sessions (task_id, role, agent, state, created_ts) VALUES (?1, 'author', 'claude', 'idle', 1)", params![t])?;
+                db::insert(c, &format!("INSERT INTO turns (session_id, prompt, state, started_ts, ended_ts, cost_usd, no_cost) VALUES (?1, 'p', {turn})"), params![s])?;
+                db::insert(c, "INSERT INTO events (ts, task_id, session_id, kind, data) VALUES (110, ?1, ?2, 'prompt', '{\"turn\": 1, \"agent\": \"Ada\"}')", params![t, s])?;
+                Ok(t)
+            })
+            .unwrap();
+        (dir, e, id)
+    }
+
+    #[test]
+    fn a_turn_a_stop_cut_ends_with_the_last_sign_of_it_and_the_rest_is_not_known() {
+        // Its row says that it ended when the next start brought its work back.
+        let (dir, e, id) = made("times-cut", "'interrupted', 110, 500, 0, ''");
+        let row = json!({"started_ts": 110, "ended_ts": 500, "state": "interrupted"});
+        let started = [entry(480, "workroom.start", json!({}))];
+        let downs = e.downs(id, &started).unwrap();
+        assert_eq!((downs[0].stop, downs[0].start), (110, 480));
+        let asked = [
+            entry(300, "workroom.restart", json!({})),
+            started[0].clone(),
+        ];
+        let downs = e.downs(id, &asked).unwrap();
+        let first = run_of(&row, vec![(290, 0)], json!({"what": "turn"}), &downs, 900);
+        assert_eq!(
+            (first.from, first.to, &first.still[..]),
+            (110, 300, &[(290, 300)][..])
+        );
+        // The turn that goes on began in the second of that start, and no end of Workroom cut it.
+        let again = json!({"started_ts": 480, "ended_ts": 0, "state": "running"});
+        assert_eq!(
+            run_of(&again, vec![], json!({"what": "turn"}), &downs, 900).to,
+            900
+        );
+        // One that had ended before a later start was cut by none, though nothing was said of the task after it.
+        let ended = json!({"started_ts": 110, "ended_ts": 150, "state": "done"});
+        let later = e.downs(id, &started).unwrap();
+        assert_eq!(
+            run_of(&ended, vec![], json!({"what": "turn"}), &later, 900).to,
+            150
+        );
+        // A cut check's row has no end of its own, and only the first start after it cut it.
+        let check = json!({"started_ts": 120, "ended_ts": 0, "state": "error"});
+        let two = [
+            asked[0].clone(),
+            asked[1].clone(),
+            entry(800, "workroom.start", json!({})),
+        ];
+        let two = e.downs(id, &two).unwrap();
+        assert_eq!(cut_by(&check, &two).map(|d| d.stop), Some(300));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_hidden_attempt_says_when_it_worked_and_neither_who_nor_what_it_cost() {
+        let (dir, e, id) = made("times-hidden", "'done', 110, 150, 0.25, ''");
+        let set = |sql: &str| e.db(|c| db::exec(c, sql, [])).unwrap();
+        let open = e.task_times(id).unwrap();
+        assert_eq!(
+            (&open["lines"][1]["agent"], &open["sums"]["cost_usd"]),
+            (&json!("Ada"), &json!(0.25))
+        );
+        set("INSERT INTO tries (project_id, title, base_sha, created_ts, hidden) VALUES (1, 'w', 'x', 1, 1)");
+        set("INSERT INTO attempts (task_id, try_id, place) VALUES (1, 1, 1)");
+        let hidden = e.task_times(id).unwrap();
+        assert!(
+            hidden["hidden"] == true && hidden["lines"][1]["seconds"] == 40,
+            "{hidden}"
+        );
+        assert!(
+            !hidden.to_string().contains("Ada") && !hidden.to_string().contains("0.25"),
+            "{hidden}"
+        );
+        assert_eq!(
+            hidden["sums"]["agents_seconds"],
+            open["sums"]["agents_seconds"]
+        );
+        // Ended, its lines stop there: what is told of it later is no part of it.
+        set("UPDATE tasks SET state = 'discarded'");
+        for ts in [200, 300] {
+            set(&format!("INSERT INTO events (ts, task_id, session_id, kind, data) VALUES ({ts}, 1, 0, 'state', '{{\"state\": \"discarded\"}}')"));
+        }
+        let over = e.task_times(id).unwrap();
+        assert_eq!(
+            (&over["to"], &over["ended"], &over["sums"]["all_seconds"]),
+            (&json!(200), &json!(true), &json!(100))
+        );
+        assert!(over["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|l| l["open"] == false));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_cost_no_program_said_is_not_known_and_never_nothing() {
+        let turn =
+            |cost: Value, why: &str| json!({"state": "done", "cost_usd": cost, "no_cost": why});
+        let none = costs(&[turn(Value::Null, "it names none")]);
+        assert_eq!(
+            none,
+            json!({"cost_usd": null, "turns_without_cost": 1, "no_cost": "it names none"})
+        );
+        let some = costs(&[turn(json!(0.5), ""), turn(Value::Null, "it names none")]);
+        assert_eq!(
+            (&some["cost_usd"], &some["turns_without_cost"]),
+            (&json!(0.5), &json!(1))
+        );
+        assert_eq!(costs(&[])["cost_usd"].to_string(), "0.0");
+        // A turn that runs has said no cost yet: alone it leaves the sum not known, and it is not counted as without one.
+        let runs = json!({"state": "running", "cost_usd": null, "no_cost": ""});
+        let first = costs(std::slice::from_ref(&runs));
+        assert_eq!(
+            (&first["cost_usd"], &first["turns_without_cost"]),
+            (&Value::Null, &json!(0))
+        );
+        assert_eq!(costs(&[turn(json!(0.5), ""), runs])["cost_usd"], 0.5);
+    }
+}

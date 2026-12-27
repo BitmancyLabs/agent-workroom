@@ -41,6 +41,7 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
 | `list` | The open tasks, newest first, in parts: those that wait for you, for someone else, and for nobody. `--all` adds the finished, closed, discarded and archived ones |
 | `show TASK` | Where it stands, what waits for an answer, the check, what went wrong, the agent's last reply |
 | `wait TASK` | Returns when the task needs someone or is done. `--timeout SECONDS` limits it |
+| `times TASK` | Where its time and money went, from its making until now or its end: each turn, each check, each wait and what it was for, then the sums. It only reads |
 | `send TASK TEXT` | Sends the agent a message. While a turn runs, the message waits for its end |
 | `answer TASK ANSWER...` | Answers what the agent asks: one answer for each question, in quotes |
 | `answer TASK --allow` or `--deny` | Answers a request to use a tool, or a plan. `--message WHY` goes with `--deny` |
@@ -86,6 +87,9 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
   another agent waits for, and one with a file in its folder that is not committed.
 - **`finish` on a task that changed no file** closes it at once, as `done` does: it takes no place in the line, and
   nothing in the line waits for it. Its `standing` is then `done`, and `merge_commit` is `null`.
+- **How to read `times`:** every moment is in exactly one line, so the lines add up to the whole. What ran at the same
+  time is named in the line ("at the same time"), and that time counts once: as the agent's where a turn ran beside a
+  check. A wait whose reason the record does not say reads "not known", as does a cost no program reported.
 - **The port** is the one of the settings; `--port N` names another.
 - **Your name** is `--as NAME`, or `WORKROOM_DRIVER` once for all your commands (below).
 
@@ -133,8 +137,9 @@ out meanwhile, it ends with 4 and says on standard error why it could not read t
 ## For a program: `--json`
 
 Every command takes `--json`. It then prints one JSON value on standard output. A refusal is `{"error": WORDS}` on
-standard error, with the same exit codes. `list` prints an array of tasks; every other command prints one task as it
-stands after the command.
+standard error, with the same exit codes. `list` prints an array of tasks, `times` its `lines` and
+`sums` (times in seconds since 1970, a wait's reason in `for`); every other command prints one task as it stands after
+the command.
 
 In both:
 
@@ -197,6 +202,7 @@ The command adds no rule of its own. A program can use the API itself:
 - `GET /api/tasks?project=N&all=1`: `{"tasks": [...]}`, both parameters optional
 - `GET /api/tasks/N/status?wait=SECONDS`: one task. With `wait` (at most 50), the answer comes when the task no longer
   goes on by itself, or when the time is up
+- `GET /api/tasks/N/times`: what `times --json` prints
 - `POST /api/tasks/N/done` closes a task that changed nothing, `POST /api/tasks/N/hand-over` with `{"why": TEXT}` gives
   it to the person
 - The header `Workroom-Driver: name:NAME` on any request says who calls (`script` for one with no name). Without it, it
