@@ -682,7 +682,12 @@ copy of your files. What it wrote comes back through one checked path, and you r
    `online` in the request, and the line's `goes`, name it too (`OWNER/NAME:rules`). Work that changes a file or
    folder which the project keeps for a
    person (`projects.finish_hold`, `engine/pull_files.rs`) is never merged by GitHub itself: for it a Finish names the
-   repository alone, as where somebody merges, and what cannot be read counts as such a file. GitHub is told with `gh pr merge --auto` for
+   repository alone, as where somebody merges, and what cannot be read counts as such a file.
+   The agent of a task in such a project is told the list at its start, up to a length, and again when it changed
+   (`person_merges_note`, `engine/setup.rs`): it is told what follows and is not kept from changing them. A side question
+   is told nothing. A task whose Finish is offered says on its page, and in `workroom task show` and `wait`, that a person
+   merges it and for which file.
+   GitHub is told with `gh pr merge --auto` for
    exactly the commit that was sent (`--match-head-commit`), never `--admin`, so no rule of the repository is passed; one
    with no rules merges at once, which the setting says before it is saved. What others added there and nobody read here
    is not merged by itself: looked for each minute, it has GitHub told not to merge. Between two looks it can go in, as

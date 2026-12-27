@@ -412,6 +412,11 @@ impl Engine {
                 params![id],
             )
         })?;
+        // One in an open pull request is finished already.
+        let finish_offered = TaskState::of(&task) == Some(TaskState::Idle)
+            && !GOES_ON.contains(&standing)
+            && (standing != "online_back"
+                || self.pull_row(id).is_some_and(|r| pull_stands::over(&r)));
         let mut out = json!({
             "crossings": crossings,
             "waiting": self.waits_for_answer(id, &task)?,
@@ -425,6 +430,8 @@ impl Engine {
             "queued": self.queued(id)?.len(),
             "proposals": proposals,
             "branch": task["branch"], "head": task["head_sha"],
+            // Of one that rests with Finish on offer, as the page offers it: the files that have a person merge it online.
+            "person_merges": if finish_offered { self.person_merges(&task) } else { None },
             // Of a finished task: that its check had not passed on what went in.
             "went_in_check": if after_merge { self.not_passed(id, task["head_sha"].as_str().unwrap_or("")) } else { Value::Null },
             "after_finish": if after.is_null() { Value::Null } else { json!({"state": after["after_finish"], "text": after["text"]}) },

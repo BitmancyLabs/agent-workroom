@@ -9,8 +9,19 @@ use crate::workflows::RUN_QUICK_CHECK;
 pub const NEEDS_AN_ANSWER: u8 = 3;
 pub const TIME_IS_UP: u8 = 4;
 
-/// Where a task stands, in words. What its next turn waits for is said as the page says it (`engine/waits.rs`).
+/// Where a task stands, in words; and, of one whose Finish is the person's to press, that a person merges it online.
 pub fn standing(status: &Value) -> String {
+    match plain(text(status, "person_merges")).as_str() {
+        "" => stands_at(status),
+        held => format!(
+            "{}; a person merges it online, because it changes {held}",
+            stands_at(status)
+        ),
+    }
+}
+
+/// What its next turn waits for is said as the page says it (`engine/waits.rs`).
+fn stands_at(status: &Value) -> String {
     // A task in line has its reason there, any other in `waits`.
     let waits = if status["line"].is_null() {
         &status["waits"]
@@ -760,6 +771,19 @@ mod tests {
             standing(&json!({"standing": "ready"})),
             "ready for you to finish"
         );
+    }
+
+    #[test]
+    fn a_task_a_person_merges_online_says_so_wherever_it_waits_for_them() {
+        for word in ["ready", "decide", "quick_check_found", "check_failed"] {
+            let mut status = json!({"standing": word, "person_merges": null});
+            let at = standing(&status);
+            status["person_merges"] = json!("prices.csv");
+            assert_eq!(
+                standing(&status),
+                format!("{at}; a person merges it online, because it changes prices.csv")
+            );
+        }
     }
 
     #[test]

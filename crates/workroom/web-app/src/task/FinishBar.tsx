@@ -3,7 +3,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useState, type ReactNode } from "react";
 import { isOpenAttempt, isTrial } from "../lib/attempts";
-import { capital, CUT_FINISH, goesOnline, short } from "../lib/words";
+import { capital, CUT_FINISH, goesOnline, personMerges, short } from "../lib/words";
 import { PutInProject } from "./ChatFiles";
 import { ClashingFiles, useClashes } from "./ClashCount";
 import { filesWord, type Size } from "./Diff";
@@ -42,6 +42,7 @@ export function FinishBar({ id, v, diff, diffError, size, looked, cut, offered }
           : several.length && !online ? <SeveralWords diff={diff} diffError={diffError} size={size} words={words} branch={v.project.base_branch} />
           : kept ? <FolderWords diff={diff} diffError={diffError} size={size} words={words} />
           : <CodeWords diff={diff} diffError={diffError} size={size} words={words} branch={v.project.base_branch} online={online} />}
+        {show.merge && personMerges(diff) ? <div id="fin-person-merges" className="small wrap-anywhere">{personMerges(diff)}</div> : null}
         <ClashingFiles id="fin-clashes" clashes={clashes} project={v.project} several={several.length > 0} className="small" />
       </div>
       <div className="row">

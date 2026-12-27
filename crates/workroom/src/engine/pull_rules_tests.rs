@@ -763,6 +763,87 @@ fn work_that_changes_a_file_a_person_merges_is_not_merged_by_github() {
 }
 
 #[test]
+fn a_ready_task_says_that_a_person_merges_it_and_its_agent_knew_the_files() {
+    let o = by_rules("pr-files-ready");
+    let e = &o.p.e;
+    let set = |rules: bool, hold: &str| {
+        let body = json!({"online": true, "rules": rules, "hold": hold});
+        e.set_finish_by(o.p.project, &body).unwrap();
+    };
+    let says = |t: i64| {
+        let status = e.task_status(t, 0).unwrap();
+        assert_eq!(status["standing"], "ready", "{status}");
+        status["person_merges"].clone()
+    };
+    let note = |t: i64, kind| {
+        let ctx = TurnCtx {
+            task_id: t,
+            kind,
+            ..TurnCtx::for_tests()
+        };
+        e.work_note_for(&ctx, true).unwrap_or_default()
+    };
+    let told = |t: i64| note(t, AgentKind::Claude).contains("merged by a person");
+    let (held, free) = (o.p.task("Makefile", "all:\n"), o.p.task("a.txt", "two\n"));
+    assert!(says(held).is_null() && !told(held));
+    assert_eq!(note(held, AgentKind::Model), "");
+    set(true, "Makefile\nb.txt");
+    assert_eq!((says(held), says(free)), (json!("Makefile"), Value::Null));
+    assert!(told(held) && told(free));
+    let model = note(held, AgentKind::Model);
+    assert!(model.ends_with("\n  Makefile\n  b.txt") && !model.contains("Finish"));
+    o.p.works(held, "b.txt", "x\n");
+    assert_eq!(says(held), "Makefile and 1 more");
+    // Wherever it rests with Finish on offer: in a step that waits for the person, or after what a quick check found. Not
+    // while something else is to come.
+    let flow = |id: i64, flow: &str| {
+        o.p.set(
+            &format!("UPDATE tasks SET flow = '{flow}' WHERE id = ?1"),
+            id,
+        )
+    };
+    let at = |t: i64| {
+        let status = e.task_status(t, 0).unwrap();
+        let of = |key: &str| text(&status, key).to_string();
+        (of("standing"), of("person_merges"))
+    };
+    let is = |standing: &str, files: &str| (standing.to_string(), files.to_string());
+    flow(held, r#"{"waiting":"asked"}"#);
+    flow(free, r#"{"waiting":"asked"}"#);
+    assert_eq!(at(held), is("decide", "Makefile and 1 more"));
+    assert_eq!(at(free), is("decide", ""));
+    flow(held, "");
+    flow(free, "");
+    o.p.set("UPDATE tasks SET state = 'working' WHERE id = ?1", held);
+    assert_eq!(at(held), is("working", ""));
+    o.p.set("UPDATE tasks SET state = 'idle' WHERE id = ?1", held);
+    // A list of tasks does not ask git for each.
+    let list = e.tasks_standing(None, false).unwrap();
+    assert!(list["tasks"][0].get("person_merges").is_none(), "{list}");
+    // Somebody merges everything there.
+    set(false, "Makefile");
+    assert!(says(held).is_null() && !told(held));
+    set(true, "Makefile");
+    // An attempt still to be chosen from is told, as its work may be the one that is kept, and says nothing of Finish.
+    e.db(|c| {
+        let sql = "INSERT INTO tries (project_id, title, created_ts) VALUES (?1, 't', 1)";
+        let id = db::insert(c, sql, params![o.p.project])?;
+        let sql = "INSERT INTO attempts (task_id, try_id, place) VALUES (?1, ?2, 1)";
+        db::exec(c, sql, params![held, id])
+    })
+    .unwrap();
+    assert!(e.task_status(held, 0).unwrap()["person_merges"].is_null() && told(held));
+    // A side question and a quick chat are told nothing.
+    o.p.set("UPDATE tasks SET side_of = 1 WHERE id = ?1", free);
+    assert!(!told(free));
+    o.p.set(
+        "UPDATE projects SET kind = 'chats' WHERE id = ?1",
+        o.p.project,
+    );
+    assert!(!told(held));
+}
+
+#[test]
 fn a_file_named_after_it_was_held_keeps_the_button_from_turning_it_on() {
     let o = by_rules("pr-files-later");
     let t = o.p.task("a.txt", "two\n");
