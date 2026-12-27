@@ -749,6 +749,163 @@ fn check_words(check: &Value, finished: bool) -> String {
     out
 }
 
+/// `1 h 9 min 5 s`: whole, so that the lines add up for whoever counts them.
+fn lasted(secs: &Value) -> String {
+    let secs = secs.as_i64().unwrap_or(0);
+    let parts = [
+        (secs / 3600, "h"),
+        (secs / 60 % 60, "min"),
+        (secs % 60, "s"),
+    ];
+    let mut said: Vec<String> = parts
+        .iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, unit)| format!("{n} {unit}"))
+        .collect();
+    if said.is_empty() {
+        said.push("0 s".into());
+    }
+    said.join(" ")
+}
+
+/// Dollars as the page writes them; what no program reported is said in its words, never as $0.
+fn dollars(cost: &Value) -> String {
+    match cost.as_f64() {
+        None => "not known".into(),
+        Some(n) if n > 0.0 && n < 0.1 => format!("${n:.4}"),
+        Some(n) => format!("${n:.2}"),
+    }
+}
+
+/// What a wait in [`times`] was for.
+fn waited_for(wait: &Value) -> &str {
+    match text(wait, "for") {
+        "" => "not known",
+        "start" => "its start",
+        "answer" => "a person's answer",
+        "choice" => "a person's choice in its workflow",
+        "turn_line" => "a place in the line for a turn",
+        "check_line" => "a place in the line for a check",
+        "finish_line" => "its place in the line to finish",
+        "online" => "its pull request online",
+        "restart" => "a restart of Workroom",
+        "rest" => "its account's rest",
+        "pause" => "its agent, which was paused",
+        "server" => "its model server",
+        // Of a Workroom of another version.
+        other => other,
+    }
+}
+
+/// A turn or a check in a line of [`times`]. `hidden`: who did it, and what it used, stays out.
+fn ran(one: &Value, hidden: bool) -> String {
+    let state = text(one, "state");
+    if one["what"] == "check" {
+        let which = if one["quick"] == true {
+            "the quick check"
+        } else {
+            "the project's check"
+        };
+        let how = match state {
+            "running" => "not over yet",
+            "nothing" => "found nothing",
+            "found" => "found something",
+            "unsure" => "not known to have passed",
+            "error" => "came to no end of its own",
+            "dropped" | "cut" => "was ended",
+            other => other,
+        };
+        return format!("{which}, {how}");
+    }
+    let mut out = format!("turn {}", one["turn"]);
+    if !text(one, "agent").is_empty() {
+        out.push_str(&format!(" by {}", plain(text(one, "agent"))));
+    }
+    if !text(one, "step").is_empty() {
+        out.push_str(&format!(" in the step {}", plain(text(one, "step"))));
+    }
+    if one["goes_on"] == true {
+        return out + ", which goes on below";
+    }
+    let how = if state == "running" {
+        "not over yet"
+    } else {
+        state
+    };
+    out.push_str(&format!(", {how}"));
+    if !hidden {
+        out.push_str(&format!(", cost {}", dollars(&one["cost_usd"])));
+        if let Some(tokens) = one["tokens"].as_i64() {
+            out.push_str(&format!(", {tokens} tokens"));
+        }
+    }
+    out
+}
+
+/// Where a task's time and money went: a line for each stretch, then the sums.
+pub fn times(v: &Value) -> String {
+    let hidden = v["hidden"] == true;
+    let when = |ts: &Value| crate::engine::rest::when(ts.as_i64().unwrap_or(0));
+    let mut out = format!(
+        "Task {} ({}), from {} until {}:\n\n",
+        v["id"],
+        plain(text(v, "title")).replace('\n', " "),
+        when(&v["from"]),
+        if v["ended"] == true {
+            format!("it ended, {}", when(&v["to"]))
+        } else {
+            "now".into()
+        }
+    );
+    for line in v["lines"].as_array().into_iter().flatten() {
+        let mut said = match text(line, "what") {
+            "wait" if line["for"].is_null() => "nothing ran; why is not known".into(),
+            "wait" => format!("waited for {}", waited_for(line)),
+            _ => ran(line, hidden),
+        };
+        for other in line["beside"].as_array().into_iter().flatten() {
+            said.push_str(&format!("; at the same time {}", ran(other, hidden)));
+        }
+        if line["open"] == true {
+            said.push_str(" (until now)");
+        }
+        let (from, lasted) = (when(&line["from"]), lasted(&line["seconds"]));
+        out.push_str(&format!("{from}  {lasted:>15}  {said}\n"));
+    }
+    let sums = &v["sums"];
+    let reasons: Vec<String> = sums["waited_for"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|w| format!("{} {}", lasted(&w["seconds"]), waited_for(w)))
+        .collect();
+    let most = if reasons.is_empty() {
+        String::new()
+    } else {
+        format!(" (most of it: {})", reasons.join(", "))
+    };
+    out.push_str(&format!(
+        "\nAgents worked: {}\nChecks ran:    {}\nWaited:        {}{most}\nIn all:        {}\n",
+        lasted(&sums["agents_seconds"]),
+        lasted(&sums["checks_seconds"]),
+        lasted(&sums["waited_seconds"]),
+        lasted(&sums["all_seconds"]),
+    ));
+    let without = sums["turns_without_cost"].as_i64().unwrap_or(0);
+    let mut cost = dollars(&sums["cost_usd"]);
+    if hidden {
+        cost = "hidden, as who did it is, until you choose".into();
+    } else if without > 0 && !sums["cost_usd"].is_null() {
+        let turns = if without == 1 { "turn" } else { "turns" };
+        cost.push_str(&format!(", and {without} {turns} not known"));
+    }
+    out.push_str(&format!("Cost in all:   {cost}\n"));
+    if !text(sums, "no_cost").is_empty() {
+        out.push_str(&indented(text(sums, "no_cost"), "  "));
+    }
+    out
+}
+
 /// The quick check that Workroom ran after a turn, which is no check: when the one of all the work comes is said with it.
 fn quick_words(quick: &Value) -> String {
     let mut out = format!(
@@ -783,6 +940,27 @@ mod tests {
             "{}",
             said(1_700_000_000)
         );
+    }
+
+    #[test]
+    fn where_the_time_went_is_said_line_by_line_and_a_hidden_attempt_names_nobody() {
+        let mut v = json!({"id": 5, "title": "T", "from": 0, "to": 4150, "ended": false, "hidden": false,
+            "lines": [
+                {"what": "turn", "turn": 7, "agent": "Ada", "step": "build", "state": "done", "cost_usd": null, "tokens": 12, "from": 0, "seconds": 4145,
+                 "beside": [{"what": "check", "quick": true, "state": "found"}]},
+                {"what": "wait", "for": null, "from": 4145, "seconds": 5, "open": true}],
+            "sums": {"agents_seconds": 4145, "checks_seconds": 0, "waited_seconds": 5, "all_seconds": 4150,
+                "waited_for": [{"for": null, "seconds": 5}], "cost_usd": 1.5, "turns_without_cost": 1, "no_cost": "it names none"}});
+        let said = times(&v);
+        for words in [
+            "1 h 9 min 5 s  turn 7 by Ada in the step build, done, cost not known, 12 tokens; at the same time the quick check, found something\n",
+            "5 s  nothing ran; why is not known (until now)\n",
+            "Waited:        5 s (most of it: 5 s not known)\nIn all:        1 h 9 min 10 s\nCost in all:   $1.50, and 1 turn not known\n  it names none\n",
+        ] {
+            assert!(said.contains(words), "{words}: {said}");
+        }
+        v["hidden"] = json!(true);
+        assert!(times(&v).contains("Cost in all:   hidden") && !times(&v).contains("tokens"));
     }
 
     #[test]
