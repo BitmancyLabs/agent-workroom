@@ -21,6 +21,8 @@ pub(super) enum NoConn {
     Silent,
     /// It took the connection and ended it with no word, as a tunnel does whose other end is gone.
     Ended,
+    /// A key was to go there unencrypted, and no address of its name is one it may go to (`proxy::plain_may_reach`).
+    NotPrivate,
     /// It is spoken to over TLS, and what is there speaks none.
     NoTls,
     /// Its certificate does not hold.
@@ -146,10 +148,15 @@ fn reach(
         .to_socket_addrs()
         .map_err(|_| NoConn::NoName)?;
     let may = |addr: &std::net::SocketAddr| {
-        password.is_none() || server.scheme == Scheme::Https || addr.ip().is_loopback()
+        server.scheme == Scheme::Https
+            || password.is_none_or(|p| proxy::plain_may_reach(addr.ip(), p.unencrypted))
     };
+    let mut addrs = addrs.filter(may).peekable();
+    if addrs.peek().is_none() {
+        return Err(NoConn::NotPrivate);
+    }
     let mut why = NoConn::Slow;
-    for (i, addr) in addrs.filter(may).enumerate() {
+    for (i, addr) in addrs.enumerate() {
         let wait = until.saturating_duration_since(Instant::now());
         if wait.is_zero() {
             return Err(NoConn::Slow);
@@ -247,6 +254,10 @@ impl NoConn {
                      {port} its port?{or}"
                 )
             }
+            NoConn::NotPrivate => format!(
+                "The key was not sent to {host}: it is not on a private network, and nothing is encrypted on the way there. \
+                 Use the server's https:// address."
+            ),
             NoConn::NoTls => format!(
                 "{place} answers, but not over https://. Try the address with http:// in front, or with nothing."
             ),

@@ -538,8 +538,8 @@ class ModelServer:
     `default_generation_settings.n_ctx`, `room`); those asks are kept apart, in `props_asked`. Once `password` is set, it
     answers 401 to every request without `Authorization: Bearer PASSWORD`, and what it serves is in `served`. It can be
     turned off and on again at its port (`down`, `up`); while `loading` it answers 503 to everything; the next `falls`
-    questions bring it down, unanswered; and while `hangs`, it hangs up on a question and says nothing to the rest."""
-    def __init__(self):
+    questions bring it down, unanswered; and while `hangs`, it hangs up on a question and says nothing to the rest. `host`: the address it listens at."""
+    def __init__(self, host="127.0.0.1"):
         import http.server
         asked = self.asked = []
         props = self.props_asked = []
@@ -620,7 +620,7 @@ class ModelServer:
                 self.end_headers(); self.wfile.write(data)
             do_GET = do_POST = answer
 
-        self.at = lambda port: http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
+        self.at = lambda port: http.server.ThreadingHTTPServer((host, port), Handler)
         self.httpd, self.port = None, 0
         self.up()
 

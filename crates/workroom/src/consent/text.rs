@@ -138,9 +138,14 @@ pub(super) fn choice_line(dir: &str, agent: &AgentEntry) -> String {
         )
     } else if let Some(server) = &agent.server {
         format!(
-            "connects only to your own model server {} (model {})",
+            "connects only to your own model server {} (model {}){}",
             server.base_url(),
-            server.model
+            server.model,
+            match server.password_in_plain() {
+                true =>
+                    ", which gets its key unencrypted: others on that network could read the key",
+                false => "",
+            }
         )
     } else if agent.egress.is_empty() {
         "no network at all".to_string()

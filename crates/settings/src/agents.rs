@@ -366,11 +366,16 @@ fn with_password(
     data: &Path,
     id: &str,
 ) -> Result<Option<agent::server::ModelServer>, String> {
-    match text.wants_password.as_str() {
+    let unencrypted = match text.wants_password.as_str() {
         "" => return Ok(server),
-        "true" => {}
-        _ => return Err(format!("{WANTS_PASSWORD} is true or left out")),
-    }
+        "true" => false,
+        UNENCRYPTED => true,
+        _ => {
+            return Err(format!(
+                "{WANTS_PASSWORD} is true, \"{UNENCRYPTED}\" or left out"
+            ))
+        }
+    };
     let Some(server) = server.filter(|s| s.key.is_none()) else {
         return Err(format!(
             "{WANTS_PASSWORD} is for a local-model account (base_url and model, with no api and no key_header): it \
@@ -380,6 +385,7 @@ fn with_password(
     let at = agent::server::PasswordAt {
         data: data.to_path_buf(),
         account: id.to_string(),
+        unencrypted,
     };
     server.with_password(at).map(Some)
 }

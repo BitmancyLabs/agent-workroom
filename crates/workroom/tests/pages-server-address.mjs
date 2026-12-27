@@ -6,6 +6,7 @@
 //   node pages-server-address.mjs WORKROOM [PICTURE-FOLDER]
 import http from "node:http";
 import net from "node:net";
+import os from "node:os";
 import { startWorkroom, FITS } from "./kitpage.mjs";
 
 const WORD = `kk-${crypto.randomUUID()}`;
@@ -14,7 +15,7 @@ const toolCall = { choices: [{ index: 0, finish_reason: "tool_calls", message: {
 // Stand-ins in the shape of vLLM's server. With `key`, one answers so only to who brings it.
 // `slow` holds its answers back while it is set.
 let slow = null;
-const vllm = async (models, key) => {
+const vllm = async (models, key, host = "127.0.0.1") => {
   const server = http.createServer((req, res) => {
     req.resume(); req.on("end", async () => {
       await slow;
@@ -23,10 +24,14 @@ const vllm = async (models, key) => {
       res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body));
     });
   });
-  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  await new Promise((r) => server.listen(0, host, r));
   return server;
 };
 const servers = { one: await vllm(["Qwen/Qwen3-Coder"]), two: await vllm(["big-one", "small-one"]), locked: await vllm(["kept-back"], WORD) };
+// This machine's own address on its network stands for another computer there.
+const FAR = Object.values(os.networkInterfaces()).flat().map((a) => a.address).find((a) => /^(10|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(a));
+if (!FAR && process.env.CI) throw new Error("this machine has no address on a private network");
+const far = FAR && await vllm(["far-away"], WORD, FAR);
 // A port that nobody listens at, held so that nothing else takes it.
 const nobody = net.createServer(); await new Promise((r) => nobody.listen(0, "127.0.0.2", r));
 const at = (name) => `127.0.0.1:${servers[name].address().port}`;
@@ -130,6 +135,31 @@ try {
   await b.until("/Account added/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '')", "the account to be added");
   await press("Done"); await noDialog();
 
+  // On another computer with no https: the key waits for a yes, which is asked with what it means.
+  if (far) {
+  await openForm();
+  const farAt = `${FAR}:${far.address().port}`;
+  await b.type(input("password"), WORD);
+  const asks = await find(farAt);
+  ok(/yours was not sent: nothing is encrypted on the way/.test(asks) && /Others on the same network could read the key/.test(await b.text("#key-unencrypted")),
+    "for a server with no https the key is held back, and the form asks with what it means", asks);
+  await w.shot("address-unencrypted.png");
+  await b.viewport(390, 844);
+  ok(await b.evaluate(FITS), "that fits a phone"); await w.shot("address-unencrypted-phone.png");
+  await b.viewport();
+  await b.type(input("base_url"), "192.0.2.7:8000");
+  ok(!(await b.evaluate("!!document.querySelector('#key-unencrypted')")), "it is not asked for another address");
+  await find(farAt);
+  await b.click("#key-unencrypted-yes");
+  await b.until(`document.querySelector('${input("model")}').value !== ""`, "the model to be filled in");
+  ok((await value("model")) === "far-away" && (await b.evaluate("document.querySelector('#key-unencrypted [role=switch]').getAttribute('aria-checked')")) === "true", "with the yes the models are read", await value("model") + await b.evaluate("document.querySelector('#key-unencrypted')?.outerHTML"));
+  await b.click("#account-form-save");
+  await b.until("/Account added/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '')", "the account to be added");
+  const away = (await get("/api/accounts")).accounts.find((a) => a.model === "far-away");
+  ok(away?.key_unencrypted === true && away.usage.ok === true, "and the account is saved with it", JSON.stringify(away?.usage));
+  await press("Done"); await noDialog();
+  } else console.log("NOT CHECKED: this machine has no address on a private network");
+
   // Its form later: the kept key is asked with, and the model it names stays.
   await b.click("#account-list li[data-account=locked] button[aria-label^='More for']"); await b.click("#account-edit-locked"); await b.wait("#account-form");
   ok(!(await b.evaluate("!!document.querySelector('#find-servers-look')")), "an account that is there is not looked for on this computer");
@@ -143,6 +173,6 @@ try {
 } catch (e) {
   error = e;
 }
-nobody.close();
+nobody.close(); if (far) servers.far = far;
 for (const s of Object.values(servers)) { s.closeAllConnections?.(); s.close(); }
 await w.done(error);

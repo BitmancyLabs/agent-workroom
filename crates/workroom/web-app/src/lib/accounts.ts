@@ -66,6 +66,8 @@ export type Account = {
   runs_on?: string | null;
   /** Its own model server asks for a password; `key` then tells of that. */
   wants_password?: boolean;
+  /** That key goes to its server with nothing encrypted, on a private network, as the person allowed. */
+  key_unencrypted?: boolean;
   /** The organizations whose projects may use it; empty for every one. */
   orgs?: string[];
   /** How many named agents of the other organizations run as it. */

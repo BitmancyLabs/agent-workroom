@@ -939,7 +939,12 @@ fn change_account(settings: &mut Settings, id: &str, key: &str, value: Option<&s
         "base_url" => {
             let keyed = !text.key_header.is_empty() || !text.api.is_empty();
             text.base_url = match agent::server::address_in_full(&v, keyed, &text.base_url) {
-                Ok(address) => address,
+                Ok(address) => {
+                    if address != text.base_url {
+                        text.key_elsewhere();
+                    }
+                    address
+                }
                 Err(why) => {
                     eprintln!("workroom config: not saved: {why}");
                     return ExitCode::FAILURE;

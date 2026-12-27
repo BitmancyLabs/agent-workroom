@@ -2398,9 +2398,15 @@ is added. This is the one place where the proxy reads what passes and adds to it
   is sent. Nothing switches that off. `WORKROOM_EXTRA_ROOTS` names a file of more authorities to trust; it only
   adds, and `workroom doctor` says when it is set. The machine's store is found as OpenSSL finds it, so
   `SSL_CERT_FILE` and `SSL_CERT_DIR` put another in its place, and `workroom doctor` says when either is set.
-  The key of a model server of the person's own (`wants_password`) goes over plain HTTP too, to this machine alone: the settings
+  The key of a model server of the person's own (`wants_password`) goes over plain HTTP too, to this machine: the settings
   refuse it for any other address (`agent::server::with_password`), and the proxy looks once more at the address it
-  joined, and sends nothing unless that is a loopback one. `crates/workroom/tests/flow_server_password.py` holds that
+  joined, and sends nothing unless that is a loopback one. The one exception is the person's own: `wants_password =
+  "unencrypted"`, a yes for one server on a private network, asked in the form after what it means is said, and named under
+  "Before you start". It opens the private ranges of RFC 1918, a carrier's or an overlay
+  network's (RFC 6598) and IPv6's unique local ones and nothing else
+  (`proxy::plain_may_reach`), asked again of the address of every connection, so a name that a name service points
+  elsewhere gets no key; and it ends when the account's address becomes another one. `flow_server_unencrypted.py` holds it.
+  `crates/workroom/tests/flow_server_password.py` holds that
   it is where a provider's key is and nowhere else, for every program that runs on such a server, and
   `flow_server_address.py` that Workroom's own questions to a server (below) keep to the same: one on another computer is
   asked over plain HTTP without the key.
