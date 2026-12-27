@@ -173,6 +173,14 @@ any project, also for the folders its ignore rules leave out. In one with 50,000
 packages it takes a second or so a run, less than the copying of those files does. The run after an update of
 Workroom from a version without this builds the project's own files once more.
 
+It is the same with a file that a run's own command changed or removed in the run's copy of the work, to see a test fail,
+say: to the next run, which has the file as the agent has it, that file is new. So is each file that was newer than it, as
+it may be made from one of those. Where Workroom can tell that the command wrote the same content again, only what was
+built before that writing is built again (a makefile counts as another one all the same while the task goes on from the
+ready-made build). What the ignore rules leave out is known by its time, its size and whether it may be run alone, so a
+file put back with those is as it was. A link that the command changed is not noticed, nor an installed package that it
+removed, as tools move those about.
+
 Files written while a run went keep their order among each other, so what was installed or generated then is not taken for
 older than what it was made from.
 

@@ -1326,6 +1326,7 @@ impl Engine {
                 keep.look_again(fence.work_copy());
                 copy
             } else {
+                keep.look_for_changes(fence.work_copy());
                 repo
             };
             let not_kept = (&handed[..], &keep.nobodys[..]);
