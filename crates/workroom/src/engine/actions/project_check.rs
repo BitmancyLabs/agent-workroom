@@ -56,7 +56,7 @@ pub(super) fn told_of(check: &Value) -> String {
     let text = |k: &str| check[k].as_str().unwrap_or("");
     let command = text("command");
     if check["online"].is_i64() {
-        return check_fix::online_told(command, text("output"));
+        return check_fix::online_told(command, text("output"), check["line"] == true);
     }
     match text("state") {
         "passed" => format!("The project's check `{command}` passed on the item's last commit."),
@@ -578,6 +578,7 @@ impl Engine {
             return self.check_failed_at_finish(task_id);
         }
         let which = match check["online"].is_i64() {
+            true if check["line"] == true => check_fix::Which::Line,
             true => check_fix::Which::Online,
             false => check_fix::Which::Full,
         };

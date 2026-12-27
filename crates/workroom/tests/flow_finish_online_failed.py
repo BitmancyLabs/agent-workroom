@@ -1,7 +1,8 @@
 """The flow check's parts of a check that fails online, each in a Workroom of its own: `finish_online_failed` (a workflow says
-where it goes), `finish_online_failed_agent` (no such workflow) and `finish_online_failed_nothing` (the agent finds nothing
-to mend). `flow.py WORKROOM --only finish_online_failed` runs one alone. What the parts share is in flowlib.py."""
-import json, os, pathlib, subprocess
+where it goes), `finish_online_failed_line` (it fails in GitHub's line for merging), `finish_online_failed_agent` (no such
+workflow) and `finish_online_failed_nothing` (the agent finds nothing to mend). `flow.py WORKROOM --only
+finish_online_failed` runs one alone. What the parts share is in flowlib.py."""
+import contextlib, json, os, pathlib, sqlite3, subprocess
 from flow_finish_check_follows import owed, wait
 from flowlib import check, git, idle, new_repo, rested, step_yaml, until, workflow_yaml, Workroom
 
@@ -57,15 +58,21 @@ class Online:
         until(lambda: self.standing(t) == "ready", f"{title} to be ready")
         return t
 
-    def online(self, t):
+    def online(self, t, goes="acme/widget"):
         """The person's Finish, and its work is online: the commit there."""
-        status, said = self.h.finish(t, online="acme/widget")
+        status, said = self.h.finish(t, online=goes)
         until(lambda: self.standing(t) == "online", f"task {t} to be online: {status} {said}")
         return git(self.there / "online.git", "rev-parse", self.pulls()[0]["branch"]).strip()
 
     def fails(self, log):
         self.act("ran", 7, json.dumps([["Spelling", "success", ""], ["Links", "failure", log]]))
         self.act("say", 7, "checks", "FAILURE")
+
+    def out(self):
+        """GitHub throws it out of its line, more than a minute after it was told to merge it."""
+        self.act("out", 7, "failed_checks")
+        with contextlib.closing(sqlite3.connect(self.h.home / "workroom.db", timeout=20, isolation_level=None)) as db:
+            db.execute("UPDATE pull_requests SET rules_at = rules_at - 60, since = since - 60")
 
     def merged(self, t):
         self.act("say", 7, "checks", "SUCCESS"); self.act("merge", 7, "squash", "ann")
@@ -114,6 +121,41 @@ def finish_online_failed(base, others):
     check(second != first and len(w.pulls()) == 1 and git(w.there / "online.git", "show", f"{second}:page.txt").strip() == "right", "the next Finish adds what was mended to the same pull request")
     w.merged(t)
     check((w.repo / "page.txt").read_text().strip() == "right" and begun()[0] == 0, "and merged there, it is in the project, and a wait ends well")
+
+
+# fits: crates/workroom/src/engine/pull_failed.rs crates/workroom/src/engine/pull_rules.rs crates/workroom/src/engine/actions/project_check.rs crates/workroom/src/engine/check_fix.rs
+# seconds: 30
+def finish_online_failed_line(base, others):
+    """Thrown out of GitHub's line for merging a second time, an item goes where `failed` leads with the lines of that run,
+    and what its agent mends goes in with the next Finish."""
+    w = Online(base, others, "ofl", workflow=True); h = w.h
+    (w.there / "state").write_text("BLOCKED")
+    h.ok("POST", f"/api/projects/{w.p}/finish-by", {"online": True, "rules": True})
+    t = h.new_task(w.p, "writenow page.txt wrong", title="Page", workflow="follows", mode="accept-edits")
+    h.move(t, "build")
+    h.wait(t, lambda v: rested(v) and v["task"]["step"] == "finished")
+    told_to = lambda: (w.there / "log").read_text().count('"--auto"')
+    first = w.online(t, "acme/widget:rules")
+    until(lambda: told_to() == 1, "GitHub to be told to merge it")
+    jobs = json.dumps([["Links", "failure", LOG.format("page.txt")]])
+    w.act("line", 7, "main", jobs); w.out()
+    until(lambda: told_to() == 2, "it to join the line once more")
+    check(not told(h.task(t)), "the first time its agent gets nothing")
+    begun = wait(h, t)
+    w.act("line", 7, "main", jobs); w.out()
+    until(lambda: told(h.task(t)), "its agent to get what failed in the line")
+    v = h.wait(t, lambda v: rested(v) and v["task"]["step"] == "finished")
+    words = told(v)[0]
+    check(len(told(v)) == 1 and "writenow page.txt right" in words and "GitHub's line for merging" in words and "An Update brings that version" in words and "Links" not in words,
+          "its agent gets the lines of that run once, where they come from, and no name from there", words)
+    said = begun()
+    check(owed(said, t, "a check failed online"), "a wait begun before says that the Finish did not go in", str(said))
+    second = w.online(t, "acme/widget:rules")
+    until(lambda: w.pulls()[0]["auto"], "GitHub to be told to merge what was mended")
+    begun = wait(h, t)
+    w.act("met", 7)
+    h.wait(t, lambda v: v["task"]["state"] == "merged")
+    check(first != second and (w.repo / "page.txt").read_text().strip() == "right" and begun()[0] == 0, "and what it mended goes in")
 
 
 # fits: crates/workroom/src/engine/pull_failed.rs crates/workroom/src/engine/pull_follow.rs crates/workroom/src/engine/actions/project_check.rs crates/workroom/src/engine/check_fix.rs

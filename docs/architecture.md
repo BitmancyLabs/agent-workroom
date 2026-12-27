@@ -732,8 +732,10 @@ copy of your files. What it wrote comes back through one checked path, and you r
    back until GitHub says so); after that, and after somebody turned it off online, only the person's press
    (`finish-line/online-rules`) or their next Finish turns it on again. One that GitHub itself took out of its merge
    queue, whose checks run on several changes together, joins it once more by itself (`again`): the same commit, by the
-   same rules, and only while its own checks have not failed and the project still has GitHub merge such work. Taken
-   out for another reason, by a person or another program, or a second time, it waits for the person. A pull request that a rule wants up to date first
+   same rules, and only while its own checks have not failed and the project still has GitHub merge such work. A second
+   time, what failed there goes back as a check that failed on the pull request does, below. Taken
+   out for another reason, or by a person or another program, it waits for the person. Out of the line and still open at
+   one look, nothing is concluded before the next, as GitHub takes it out a moment before it merges it. A pull request that a rule wants up to date first
    GitHub brings up to date, one at a time. Workroom asks GitHub how those it sent stand (`engine/pull_follow.rs`: each minute for an hour, then each
    five) and says it once when one needs the person: a failed check, asked changes, newer work in its way, closed.
    A check that failed there on exactly the commit that was sent goes first where a check that fails at Finish goes, by the same
@@ -743,8 +745,13 @@ copy of your files. What it wrote comes back through one checked path, and you r
    (`ci_look`, `engine/check_ci.rs`), and no name, title, comment or review from there; GitHub is told not to merge
    by itself meanwhile. It is done once for each commit. The person has it, with the reason, where another service said
    so, the lines cannot be read, or the project is paused (until it goes on), and with no reason of its own where
-   somebody added commits. What is known of it is kept in the column `pull_requests.failed` (`engine/pull_failed.rs`), as JSON: the
-   commit it is of, the names of the failed checks for the person, the lines, where in the conversation it was said, and
+   somebody added commits. A check that failed in GitHub's merge queue goes the same way once the work was thrown out of it a second
+   time, but only where the run tested this work on nothing but the project's own newest version. GitHub is asked once then
+   for its `merge_group` runs: the last one of this pull request begun since it joined again, whose branch is named
+   `gh-readonly-queue/BASE/pr-NUMBER-SHA`, with a SHA that the project's branch online has. With others' work in the run,
+   or a name that does not read so (GitHub's documentation promises only its beginning), it is the person's, and the
+   reason says so. What is known of it is kept in the column `pull_requests.failed` (`engine/pull_failed.rs`), as JSON: the
+   commit it is of, whether it failed in the merge queue (`line`), the names of the failed checks for the person, the lines, where in the conversation it was said, and
    whether the agent was given it, or why not. An older Workroom does not know the column and leaves it alone: there a check
    that fails online waits for the person, as it did before. When
    somebody merged it, the project here moves forward to the version online. The task is finished only when what was

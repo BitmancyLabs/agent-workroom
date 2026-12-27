@@ -309,7 +309,9 @@ impl Engine {
             return;
         }
         // Its agent was given the check that failed: the end of that turn tells them.
-        if text(&row, "way") == "check" && pull_failed::kept(&row)["given"] == true {
+        let still =
+            text(&row, "way") == pull_rules::OFF_WAY && text(&row, "rules") == pull_rules::STILL;
+        if (text(&row, "way") == "check" || still) && pull_failed::kept(&row)["given"] == true {
             return;
         }
         let (short, why) = words(&row);

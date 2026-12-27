@@ -65,7 +65,7 @@ fn it_goes_back_once_for_each_commit_also_after_a_restart() {
     assert_eq!(place["still"], false, "{place}");
     assert!(text(&place, "why").contains("Links of @ann"), "{place}");
     let check = o.p.e.online_failure(t).unwrap();
-    let told = check_fix::online_told("make test", text(&check, "output"));
+    let told = check_fix::online_told("make test", text(&check, "output"), false);
     assert!(told.contains("broken link: prices.html"), "{told}");
     assert!(told.contains("`make test` passed on this same work"));
     assert!(
@@ -204,7 +204,7 @@ fn the_rounds_and_the_setting_are_those_of_a_check_at_finish() {
     };
     // One of each: they count together.
     prompt(check_fix::fix_prompt("x", ("it failed", true), "", 1, 2));
-    prompt(check_fix::online_told("", LOG));
+    prompt(check_fix::online_told("", LOG, false));
     o.look();
     goes(&o, t);
     let said = o.said(t);
@@ -492,4 +492,238 @@ fn a_new_commit_is_asked_about_anew_and_a_closed_task_not_at_all() {
     o.look();
     goes(&o, t);
     assert_eq!((sent(&o, t), o.p.state(t)), (0, "merged".into()));
+}
+
+/// Work that GitHub merges by itself, thrown out of its line once, and in it again. Nobody but the test looks at it.
+fn in_line_again(name: &str) -> (Online, i64, pull_follow::Looking) {
+    let o = Online::on(name);
+    let rules = project_folder::set("finish_merge = 'rules'", 1);
+    o.p.set(&rules, o.p.project);
+    std::fs::write(o.p.dir.join("state"), "BLOCKED").unwrap();
+    let t = o.p.task("a.txt", "two\n");
+    o.finish(t);
+    o.look();
+    let alone = o.alone();
+    o.there(&["line", "7", "main", &links().to_string()]);
+    out(&o);
+    assert_eq!((row_int(&o, t, "again"), line_asks(&o)), (1, 0));
+    (o, t, alone)
+}
+
+/// A look of the test's own, which has the place.
+fn walk(o: &Online) {
+    o.p.e.pulls_walk(o.p.project);
+}
+
+/// The project is paused since `ts`, or goes on (0).
+fn pause(o: &Online, ts: i64) {
+    let sql = format!("UPDATE projects SET paused_ts = {ts} WHERE id = ?1");
+    o.p.set(&sql, o.p.project);
+}
+
+fn row_int(o: &Online, t: i64, key: &str) -> i64 {
+    o.row(t)[key].as_i64().unwrap()
+}
+
+/// GitHub throws it out, more than a minute after it was told, and Workroom looks.
+fn out(o: &Online) {
+    o.there(&["out", "7", "failed_checks"]);
+    let sql = "UPDATE pull_requests SET rules_at = rules_at - 60, since = since - 60 WHERE project_id = ?1";
+    o.p.set(sql, o.p.project);
+    walk(o);
+}
+
+/// The same a second time, after a run of it `on` that ended so. The second look is the one that decides.
+fn out_again(o: &Online, on: &str, jobs: &Value) {
+    o.there(&["line", "7", on, &jobs.to_string()]);
+    out(o);
+    walk(o);
+}
+
+/// How often GitHub was asked for the runs in its line.
+fn line_asks(o: &Online) -> usize {
+    let log = std::fs::read_to_string(o.p.dir.join("log")).unwrap();
+    log.matches("event=merge_group").count()
+}
+
+/// It is the person's, who may have GitHub merge it after all, with these words, and its agent has nothing of it.
+fn is_the_persons(o: &Online, t: i64, says: &str) {
+    goes(o, t);
+    let place = o.p.view(t);
+    let why = text(&place, "why");
+    assert_eq!((text(&place, "kind"), sent(o, t)), ("off", 0), "{place}");
+    assert!(
+        why.contains(says) && why.contains("once more by itself"),
+        "{why}"
+    );
+    assert_eq!(o.p.notices("pull-"), 1);
+}
+
+#[test]
+fn thrown_out_of_githubs_line_again_its_agent_gets_it_once_and_what_it_mends_goes_in() {
+    let (mut o, t, alone) = in_line_again("pf-line");
+    o.there(&["line", "7", "main", &links().to_string()]);
+    out(&o);
+    assert_eq!(
+        (way(&o, t), line_asks(&o)),
+        (String::new(), 0),
+        "one look decides nothing"
+    );
+    walk(&o);
+    assert_eq!((way(&o, t), o.p.notices("pull-")), (GOES_BACK.into(), 0));
+    let check = o.p.e.online_failure(t).unwrap();
+    let told = check_fix::online_told("", text(&check, "output"), check["line"] == true);
+    for says in [
+        "broken link: prices.html",
+        "GitHub's line for merging",
+        "the newest version of the project",
+        "An Update brings",
+    ] {
+        assert!(told.contains(says), "{told}");
+    }
+    assert!(
+        !told.contains("Links of") && !told.contains("exactly the work"),
+        "{told}"
+    );
+    // Workroom ends before it was sent: the next one has what was read. Paused meanwhile, so that its clock does not send
+    // it before the test looks.
+    drop(alone);
+    pause(&o, 5);
+    let _room = one_at_a_time(&mut o);
+    let alone = o.alone();
+    pause(&o, 0);
+    walk(&o);
+    walk(&o);
+    goes(&o, t);
+    assert_eq!(sent(&o, t), 1, "{}", o.said(t));
+    o.p.wait("GitHub to be told", || {
+        text(&o.row(t), "rules") == pull_rules::HELD
+    });
+    walk(&o);
+    goes(&o, t);
+    assert_eq!(
+        (sent(&o, t), line_asks(&o), o.p.notices("pull-")),
+        (1, 1, 0)
+    );
+    assert_eq!(o.pulls()[0]["auto"], Value::Null);
+    // Mended and finished again, it goes in.
+    drop(alone);
+    o.p.e.leave_line(t);
+    o.p.works(t, "a.txt", "two, better\n");
+    o.finish(t);
+    o.look();
+    assert_eq!(
+        (row_int(&o, t, "again"), &o.pulls()[0]["auto"]),
+        (0, &json!("squash"))
+    );
+    o.there(&["met", "7"]);
+    o.p.wait("it to come in", || {
+        o.look();
+        o.p.state(t) == "merged"
+    });
+    assert_eq!(o.p.read("a.txt"), "two, better\n");
+}
+
+#[test]
+fn finished_again_with_the_same_commit_what_failed_in_the_line_before_counts_for_nothing() {
+    let (o, t, _alone) = in_line_again("pf-line-same");
+    out_again(&o, "main", &links());
+    // Its agent had it, and found nothing to mend.
+    o.p.e.online_failure_over(t, true);
+    assert_eq!(kept(&o.row(t))["given"], true);
+    let before = o.row(t);
+    // An Update that changes none of its files moves the task on, and Finish sends the commit that is there already.
+    let empty = ["commit", "-q", "--allow-empty", "-m", "Update"];
+    let done = std::process::Command::new("git")
+        .args(["-c", "user.name=a", "-c", "user.email=a@example.invalid"])
+        .args(empty)
+        .current_dir(o.wt(t))
+        .status();
+    assert!(done.unwrap().success());
+    let head = worktree::head(&o.wt(t)).unwrap();
+    let sql = format!("UPDATE tasks SET head_sha = '{head}' WHERE id = ?1");
+    o.p.set(&sql, t);
+    o.finish(t);
+    let row = o.row(t);
+    assert_eq!(row["sent"], before["sent"]);
+    assert_ne!(row["seen"], before["seen"]);
+    walk(&o);
+    out(&o);
+    out_again(&o, "main", &links());
+    assert_eq!((way(&o, t), line_asks(&o)), (GOES_BACK.into(), 2));
+}
+
+#[test]
+fn what_failed_in_the_line_with_others_work_or_cannot_be_told_is_the_persons() {
+    let (o, t, _alone) = in_line_again("pf-line-others");
+    out_again(&o, "others", &links());
+    is_the_persons(&o, t, "others' work was tested together with it");
+    // Their press has it join again, and what failed before counts for nothing then.
+    o.p.e.pull_rules_again(t).unwrap();
+    assert!(kept(&o.row(t)).is_null());
+
+    let (o, t, _alone) = in_line_again("pf-line-name");
+    out_again(&o, "something-else", &links());
+    is_the_persons(&o, t, "can't tell for sure what was tested");
+
+    // Only runs of the time before this work was sent.
+    let (o, t, _alone) = in_line_again("pf-line-before");
+    o.p.set(
+        "UPDATE pull_requests SET since = since + 9000 WHERE task_id = ?1",
+        t,
+    );
+    out_again(&o, "main", &links());
+    is_the_persons(&o, t, "can't tell for sure what was tested");
+
+    // Another service's check failed there.
+    let (o, t, _alone) = in_line_again("pf-line-service");
+    out_again(&o, "main", &json!([]));
+    is_the_persons(&o, t, "GitHub has no lines of it");
+
+    // The sign-in may not read it: asked for a few times.
+    let (o, t, _alone) = in_line_again("pf-line-unread");
+    out_again(&o, "main", &json!([["links", "failure", null]]));
+    walk(&o);
+    assert_eq!((way(&o, t), o.p.notices("pull-")), (String::new(), 0));
+    walk(&o);
+    is_the_persons(&o, t, "could not be read");
+}
+
+#[test]
+fn with_a_commit_of_somebody_on_top_nothing_is_read_of_the_line() {
+    let (o, t, _alone) = in_line_again("pf-line-added");
+    o.there(&["add", "7", "b.txt", "of somebody"]);
+    out_again(&o, "main", &links());
+    goes(&o, t);
+    assert_eq!(
+        (text(&o.row(t), "rules"), sent(&o, t), line_asks(&o)),
+        (pull_rules::OFF, 0, 0)
+    );
+}
+
+#[test]
+fn what_failed_in_the_line_waits_while_the_project_is_paused() {
+    let (o, t, _alone) = in_line_again("pf-line-paused");
+    pause(&o, 5);
+    out_again(&o, "main", &links());
+    let why = text(&o.p.view(t), "why").to_string();
+    assert!(why.contains("while the project is paused"), "{why}");
+    assert_eq!((way(&o, t), line_asks(&o)), ("check".into(), 0));
+    pause(&o, 0);
+    walk(&o);
+    assert_eq!((way(&o, t), line_asks(&o)), (GOES_BACK.into(), 1));
+}
+
+#[test]
+fn what_failed_in_the_line_is_the_persons_where_the_settings_send_nothing_back() {
+    let (o, t, _alone) = in_line_again("pf-line-never");
+    let never = project_folder::set("check_fix = '0'", 1);
+    o.p.set(&never, o.p.project);
+    out_again(&o, "main", &links());
+    goes(&o, t);
+    walk(&o);
+    let place = o.p.view(t);
+    assert_eq!((text(&place, "kind"), sent(&o, t)), ("off", 0), "{place}");
+    assert!(text(&place, "why").contains("Links of @ann"), "{place}");
+    assert_eq!(o.p.notices("pull-"), 1);
 }
