@@ -27,7 +27,7 @@ use super::finish_pull::{said_no, There};
 use super::pull_files::{self, Merges};
 use super::pull_host::{Is, Pull, Repo};
 use super::pull_stands::is_brought_up;
-pub(super) use super::pull_stands::ON;
+pub(super) use super::pull_stands::{BY_GITHUB, ON, PERSON, UNSEEN};
 use super::*;
 
 /// What `folders.finish_merge` says where GitHub merges by itself; empty where somebody does.
@@ -98,6 +98,16 @@ pub(super) fn way_of(row: &Value, p: &Pull) -> &'static str {
             }
         }
         _ if p.queued => "queued",
+        (Is::Open, "") if !text(row, "person_merges").is_empty() => {
+            // For a moment GitHub may show no checks of what was sent, or those of the commit before it.
+            let settled = now() - int(row, "since") >= A_WHILE;
+            match p.passed && (settled || p.head == text(row, "sent")) || p.no_checks && settled {
+                _ if p.by_itself => BY_GITHUB,
+                true => PERSON,
+                false if p.unseen && !p.no_checks => UNSEEN,
+                false => "",
+            }
+        }
         (_, way) => way,
     }
 }

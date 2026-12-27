@@ -707,7 +707,14 @@ copy of your files. What it wrote comes back through one checked path, and you r
    The agent of a task in such a project is told the list at its start, up to a length, and again when it changed
    (`person_merges_note`, `engine/setup.rs`): it is told what follows and is not kept from changing them. A side question
    is told nothing. A task whose Finish is offered says on its page, and in `workroom task show` and `wait`, that a person
-   merges it and for which file.
+   merges it and for which file. Sent, it keeps those files in its row (`pull_requests.person_merges`), so no list asks git
+   for them and a later change of the setting changes nothing of what is said. While the checks on the pull request run it
+   waits as any other. Once they have passed, or none has shown for a minute, only the merge is missing: the task counts
+   as waiting for the person (the row's `way` is `person`), also where a program or a coordinator drives it, and they
+   are told once, with the address. Where the sign-in may not see the checks, that is so once GitHub itself says that
+   nothing is in the way; until then the task says that Workroom can't see them. The repository may still ask for a
+   review first, and the words say so. Nothing here merges it. Where somebody had GitHub merge such work by itself there,
+   the task says that GitHub merges it. Where somebody merges all of a project's work it asks nobody here.
    GitHub is told with `gh pr merge --auto` for
    exactly the commit that was sent (`--match-head-commit`), never `--admin`, so no rule of the repository is passed; one
    with no rules merges at once, which the setting says before it is saved. What others added there and nobody read here
@@ -738,7 +745,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    its end, and more of it goes there too. What follows a finish then happens as ever:
    the task is finished, its worktree goes, and the command after Finish runs, unless others added work nobody read
    here, in a commit or inside a merge. What the task did since it was sent stays with it as a new change. What is written online is shown as text and
-   given to no agent, but for a failed job's own lines, as said above. Only the page's requests and `workroom task finish` send work, take it back
+   sent to no agent, but for a failed job's own lines, as said above; a coordinator hears that a pull request needs the
+   person, without names or reasons from there. Names of checks and of who closed or merged it stand in the task's
+   conversation, which other agents of the project can read. Only the page's requests and `workroom task finish` send work, take it back
    (`finish-line/online-back`) or set this: no agent tool and no workflow action does, which a test in
    `engine/finish_line_tests.rs` holds. `crates/workroom/tests/flow_finish_online.py` walks it, and
    `flow_finish_online_failed.py` a check that fails there.

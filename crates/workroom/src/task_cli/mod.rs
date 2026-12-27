@@ -876,8 +876,11 @@ fn finish(client: &Client, given: &Given) -> Done {
             out.push_str("  Files changed by hand in its work copy were not committed, so they are not in it.\n");
         }
         if text(&status, "standing") == "line_to_finish" {
+            // Of one that goes online its place says who merges it there.
+            let online = status["finish_line"]["online"] == true;
+            let goes = if online { "" } else { "It goes in by itself. " };
             out.push_str(&format!(
-                "  It goes in by itself. See when it is in: workroom task wait {id}\n"
+                "  {goes}See when it is in: workroom task wait {id}\n"
             ));
         }
         if text(&status, "standing") == "online" {

@@ -231,6 +231,47 @@ fn the_rounds_and_the_setting_are_those_of_a_check_at_finish() {
     assert_eq!((sent(&o, t), way(&o, t)), (0, "check".into()));
 }
 
+#[test]
+fn the_tasks_coordinator_hears_of_it_without_a_name_from_online() {
+    let (o, t) = failed("pf-lead", &links(), "");
+    let lead = o.p.task("b.txt", "two\n");
+    let project = o.p.project;
+    let sql = format!("UPDATE tasks SET lead_of = {project} WHERE id = ?1");
+    o.p.set(&sql, lead);
+    let sql = format!("UPDATE projects SET lead_on = 1, lead_task = {lead} WHERE id = ?1");
+    o.p.set(&sql, project);
+    let sql = format!("UPDATE tasks SET source = 'lead:{lead}' WHERE id = ?1");
+    o.p.set(&sql, t);
+    o.look();
+    o.p.e.online_failure_over(t, false);
+    let one = |sql: &str| {
+        let row = o.p.e.db(|c| db::one(c, sql, []));
+        text(&row.unwrap().unwrap(), "said").to_string()
+    };
+    let told = one("SELECT body AS said FROM notices WHERE key LIKE 'pull-%'");
+    assert!(told.contains("Links of @ann"), "{told}");
+    let news = || one("SELECT group_concat(text, ' ') AS said FROM messages");
+    assert!(news().contains("A check failed online"), "{}", news());
+    // Nor of who closed it.
+    o.there(&["close", "7", "bob"]);
+    o.look();
+    let news = news();
+    assert!(news.contains("Closed online, not merged"), "{news}");
+    assert!(!news.contains("@ann") && !news.contains("bob"), "{news}");
+}
+
+#[test]
+fn a_workflow_that_stopped_has_seen_to_a_check_online_and_not_to_the_projects_own() {
+    let (o, t) = failed("pf-flagged", &links(), "");
+    o.look();
+    let online = o.p.e.online_failure(t).unwrap();
+    let own = json!({"id": 1});
+    let stopped = json!({"text": "The workflow stopped.", "workflow": {"waiting": "flagged"}});
+    o.p.e.emit(t, 0, "note", stopped);
+    let came = |check: &Value| o.p.e.came_of_failure(t, check).unwrap();
+    assert_eq!((came(&online), came(&own)), (Some(false), None));
+}
+
 /// The task, and `beside`, are on a workflow whose step `done` says that `failed` leads to `build`, which has `limit`.
 fn on_a_workflow(o: &Online, t: i64, limit: &str, beside: Option<i64>) {
     let parsed = format!(

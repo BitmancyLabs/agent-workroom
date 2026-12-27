@@ -16,17 +16,20 @@
 //! - **Closed there, or in need of the person** (a clash, a failed check, a change somebody asked for): the task says so,
 //!   and the person is told once. A failed check on the very commit that was sent goes to the task's agent first, where
 //!   the project lets one that fails at Finish go back (`pull_failed.rs`).
+//! - **Only a person's merge is missing**, for a file that the project keeps for one (`pull_files.rs`): once its checks
+//!   there are over it is the person's, and they are told once, where to merge it.
 //!
-//! What GitHub says of names and reasons is shown as text and given to no agent. What an agent is given is the failed
-//! jobs' own lines, marked as text and no instructions, and nothing else from there: no comment, review, title or name.
-//! That is what it gets of a check in the project's CI (`check_ci.rs`), and for the same reason: the jobs ran on the
-//! commit that Workroom sent, which is this agent's own work.
+//! What GitHub says of names and reasons is shown as text, and Workroom sends it to no agent, the task's coordinator
+//! neither. It stands in the task's conversation, which other agents of the project can read (`session_reading.rs`). What
+//! an agent is sent is the failed jobs' own lines, marked as text and no instructions, and nothing else from there: no
+//! comment, review, title or name. That is what it gets of a check in the project's CI (`check_ci.rs`), and for the same
+//! reason: the jobs ran on the commit that Workroom sent, which is this agent's own work.
 //!
 //! Area: Finish.
 
 use super::finish_pull::{earlier, repo_of, words, FETCH};
 use super::pull_host::{Is, Pull, Repo};
-use super::pull_stands::{over, stands, Stands, ELSEWHERE};
+use super::pull_stands::{over, stands, unknown, Stands, ELSEWHERE};
 use super::*;
 use std::time::Instant;
 
@@ -172,7 +175,21 @@ impl Engine {
         let Ok(project) = self.row("projects", project_id) else {
             return;
         };
-        let rows = self.pull_rows(project_id);
+        let mut rows = self.pull_rows(project_id);
+        // Sent by an earlier Workroom, which did not keep who merges it: looked up once.
+        for r in rows.iter_mut().filter(|r| {
+            let open = text(r, "state") == "open" && r["at"] == r["seen"];
+            open && r["person_merges"].is_null() && !pull_rules::is_told(r)
+        }) {
+            let (id, held) = (
+                int(r, "task_id"),
+                json!(self.held_files(int(r, "task_id"), &project)),
+            );
+            let sql =
+                "UPDATE pull_requests SET person_merges = ?1 WHERE task_id = ?2 AND sent = ?3";
+            let _ = self.db(|c| db::exec(c, sql, params![held.as_str(), id, text(r, "sent")]));
+            r["person_merges"] = held;
+        }
         let mut of: Vec<(Repo, Vec<&Value>)> = Vec::new();
         for r in rows.iter().filter(|r| text(r, "state") != "merged") {
             let Some(repo) = repo_of(r, &project) else {
@@ -185,7 +202,10 @@ impl Engine {
         }
         for (repo, its) in of {
             let numbers: Vec<i64> = its.iter().map(|r| int(r, "number")).collect();
-            let rules = its.iter().any(|r| pull_rules::is_told(r));
+            // Of one that a person merges too: they may have GitHub do it there.
+            let rules = its
+                .iter()
+                .any(|r| pull_rules::is_told(r) || !text(r, "person_merges").is_empty());
             match self.pulls_look(Path::new(project.folder()), &repo, &numbers, rules) {
                 Ok(found) => {
                     let mut stood = Vec::new();
@@ -293,16 +313,17 @@ impl Engine {
             return;
         }
         let (short, why) = words(&row);
+        // One look that failed is no news: what was known before it holds for a day.
+        let way = if unknown(&row) {
+            "unknown"
+        } else {
+            text(&row, "way")
+        };
         // Once for each commit that is there: the same thing in the way of newer work is news.
         let key = format!(
-            "pull-{task_id}-{}-{}-{}-{}",
+            "pull-{task_id}-{}-{}-{way}-{}",
             int(&row, "number"),
             text(&row, "state"),
-            if int(&row, "unread") > 0 {
-                "unknown"
-            } else {
-                text(&row, "way")
-            },
             text(&row, "sent")
         );
         let told = self.db(|c| {
@@ -315,21 +336,36 @@ impl Engine {
         if !matches!(told, Ok(None)) {
             return;
         }
-        self.emit(
-            task_id,
-            0,
-            "note",
-            json!({"text": format!("{short}: pull request #{}. {why}.", int(&row, "number")), "warn": true}),
-        );
+        // Nothing went wrong with one that waits for a person to merge it: they are told where.
+        let theirs = way == pull_rules::PERSON;
+        let (said, body) = if theirs {
+            let body = format!("{why}: {}", text(&row, "url"));
+            (format!("{short}. {body}"), body)
+        } else {
+            let number = int(&row, "number");
+            let said = format!("{short}: pull request #{number}. {why}.");
+            (said, format!("{why}."))
+        };
+        self.emit(task_id, 0, "note", json!({"text": said, "warn": !theirs}));
         let title = self.row("tasks", task_id).unwrap_or(Value::Null);
-        self.notice(notices::Notice {
+        let notice = notices::Notice {
             key,
-            kind: "failed",
+            kind: if theirs { "ready" } else { "failed" },
             task_id,
             room_id: 0,
             title: format!("{}: {short}", text(&title, "title")),
-            body: format!("{why}."),
-        });
+            body,
+        };
+        // The task's coordinator is an agent: it hears the same without the names and reasons from there.
+        let mut bare = row;
+        (bare["ended_by"], bare["failed"]) = (json!(""), json!(""));
+        if text(&bare, "state") == "open" {
+            for key in ["why", "rules_why"] {
+                bare[key] = json!("the task says why");
+            }
+        }
+        let (short, why) = words(&bare);
+        self.notice_told(notice, &format!("{short} ({why}.)"));
     }
 
     // ------------------------------------------------------------------ merged there

@@ -244,7 +244,9 @@ pub fn line(status: &Value) -> String {
     let (mut stands, mut more) = (at.clone(), String::new());
     if in_it && !text(place, "words").is_empty() {
         stands = plain(text(place, "words")).replace('\n', " ");
-        if place["still"] == true {
+        // Online, or on its way there: who merges it.
+        let online = place["state"] == "online" || place["online"] == true;
+        if place["still"] == true || online && !text(place, "why").is_empty() {
             more = format!("  {}.\n", plain(text(place, "why")));
         }
         if !text(place, "url").is_empty() {
@@ -1212,11 +1214,12 @@ mod tests {
         let said = asks_to_send(4, "abc", &online, &diff, None, false);
         assert!(said.contains("GitHub merges it there by itself once"));
         assert!(said.ends_with(" --head abc --online acme/widget:rules\n"));
-        let place = json!({"words": "Waits online", "why": "x", "still": false, "url": "https://github.com/acme/widget/pull/7"});
+        let place = json!({"state": "online", "words": "Waits online", "why": "x", "still": false, "url": "https://github.com/acme/widget/pull/7"});
         let status =
             json!({"task": 4, "title": "Plan", "standing": "online", "finish_line": place});
         assert!(
-            line(&status).contains("Waits online.\n  https://github.com/acme/widget/pull/7\n"),
+            line(&status)
+                .contains("Waits online.\n  x.\n  https://github.com/acme/widget/pull/7\n"),
             "{}",
             line(&status)
         );

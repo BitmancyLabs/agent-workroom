@@ -159,6 +159,22 @@ def finish_online(base, others):
     (shown, waited), other = (run("show", price), run("wait", price)), run("show", plain)
     check(shown[0] == waited[0] == 0 and words in shown[1] and words in waited[1] and "ready for you to finish" in shown[1], "`task show` and `task wait` say that a person merges it, and for which file", str((shown, waited)))
     check("ready for you to finish" in other[1] and "person merges" not in other[1], "one that changed no such file says nothing of it", other[1])
+    # Sent, it says so too: while its checks run there nothing is to be done, and once they passed it is the person's.
+    head = h.ok("GET", f"/api/tasks/{price}/diff")["head"]
+    code, said = run("finish", price, "--head", head, "--online", "acme/widget")
+    held = words.replace("a person", "A person", 1)
+    check(code == 0 and held in said and "It goes in by itself" not in said, "what Finish answers says who merges it online", f"{code} {said}")
+    until(lambda: standing(price) == "online", "the price to be online")
+    number = pulls()[-1]["number"]; act("say", number, "checks", "PENDING")
+    code, said = run("wait", price, "--timeout", "1")
+    check(code == 4 and "Waits online" in said and held in said and pulls()[-1]["url"] in said, "while its checks run online, a wait goes on and says who merges it", f"{code} {said}")
+    act("say", number, "checks", "SUCCESS")
+    (code, said), shown = run("wait", price, "--timeout", "60"), run("show", price)[1]
+    mine = "Waits for a person to merge it online, because it changes prices.csv."
+    check(code == 3 and mine in said and mine in shown and pulls()[-1]["url"] in said, "once they passed it waits for the person, and a wait ends with 3", f"{code} {said} {shown}")
+    noted = [e["data"].get("text", "") for e in h.task(price)["events"] if e["kind"] == "note"]
+    needs = h.ok("GET", "/api/state")["needs_you"]
+    check(price in needs["tasks"] and any(held in n for n in noted), "it is among what needs the person, and the conversation says who merges it", f"{needs} {noted}")
     # The last step of a workflow waits for the person: Finish is theirs to press there too.
     h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("read", "work",
         step_yaml("work", "Work", "active"),

@@ -61,6 +61,11 @@ pub(super) struct Pull {
     /// Its checks have not all ended; somebody has to look at it first.
     pub checks_run: bool,
     pub asks_review: bool,
+    /// All its checks passed; it has none so far, or none that this sign-in may see and GitHub would merge it.
+    pub passed: bool,
+    pub no_checks: bool,
+    /// This sign-in may not see its checks.
+    pub unseen: bool,
 }
 
 /// What a repository says of merging by itself.
@@ -186,6 +191,10 @@ fn of_answer(p: &Value) -> Option<Pull> {
         checks_run: ["PENDING", "EXPECTED"].contains(&checks.as_str().unwrap_or("")),
         asks_review: ["REVIEW_REQUIRED", "CHANGES_REQUESTED"]
             .contains(&p["reviewDecision"].as_str().unwrap_or("")),
+        passed: checks == "SUCCESS",
+        no_checks: checks.is_null()
+            && (p["commits"].is_object() || ["CLEAN", "HAS_HOOKS"].contains(&stands)),
+        unseen: p["commits"].is_null(),
     })
 }
 

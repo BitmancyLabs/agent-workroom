@@ -33,6 +33,13 @@ pub(super) const ELSEWHERE: &str = "elsewhere";
 /// next.
 pub(super) const GOES_BACK: &str = "goes_back";
 
+/// The same of one that waits for nothing but a person to merge it, for a file it changes (`pull_files.rs`).
+pub(super) const PERSON: &str = "person";
+
+/// Of the same work, while it waits: somebody had GitHub merge it there by itself; or the sign-in may not see its checks.
+pub(super) const BY_GITHUB: &str = "by_github";
+pub(super) const UNSEEN: &str = "unseen";
+
 /// In `pull_requests.rules`: GitHub is to merge it by itself (`pull_rules.rs`). Empty: somebody does.
 pub(super) const ON: &str = "on";
 
@@ -70,7 +77,8 @@ pub(super) fn stands(row: &Value) -> Stands {
         return Stands::MovedOn;
     }
     let yours = state == "closed"
-        || !(["", "queued", GOES_BACK].contains(&text(row, "way")) || is_brought_up(row))
+        || !(["", "queued", GOES_BACK, BY_GITHUB, UNSEEN].contains(&text(row, "way"))
+            || is_brought_up(row))
         || unknown(row);
     if yours {
         Stands::Yours

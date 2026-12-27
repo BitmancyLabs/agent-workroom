@@ -861,6 +861,253 @@ fn a_file_named_after_it_was_held_keeps_the_button_from_turning_it_on() {
     );
 }
 
+/// Work that changes `prices.csv`, which a person merges, sent online: its checks run there.
+fn for_a_person(name: &str) -> (Online, i64) {
+    let o = by_rules(name);
+    let set = json!({"online": true, "rules": true, "hold": "prices.csv"});
+    o.p.e.set_finish_by(o.p.project, &set).unwrap();
+    let t = o.p.task("prices.csv", "12\n");
+    let n = sent(&o, t).to_string();
+    o.there(&["say", &n, "checks", "PENDING"]);
+    o.look();
+    (o, t)
+}
+
+/// Where it stands, and what its place says.
+fn stands_as(o: &Online, t: i64) -> (&'static str, String) {
+    let place = o.p.view(t);
+    let said = format!("{}. {}.", text(&place, "words"), text(&place, "why"));
+    (o.p.e.standing_word(t), said)
+}
+
+const THEIRS: &str = "Waits for a person to merge it online, because it changes prices.csv. ";
+
+#[test]
+fn work_a_person_merges_is_theirs_once_its_checks_have_passed_and_they_are_told_once() {
+    let (o, t) = for_a_person("pr-person");
+    let (at, said) = stands_as(&o, t);
+    assert_eq!(at, "online");
+    let who = "A person merges it online, because it changes prices.csv. ";
+    assert!(said.starts_with(&format!("Waits online. {who}")), "{said}");
+    assert!(o.said(t).contains(who), "{}", o.said(t));
+    assert_eq!(o.p.notices("pull-"), 0);
+    // The list of such files may change: what was said of it stays.
+    let set = json!({"online": true, "rules": true, "hold": ""});
+    o.p.e.set_finish_by(o.p.project, &set).unwrap();
+    o.there(&["say", "7", "checks", "SUCCESS"]);
+    o.look();
+    let (at, said) = stands_as(&o, t);
+    assert_eq!(at, "online_back");
+    assert!(said.starts_with(THEIRS), "{said}");
+    // Theirs also where a program drives the task: it can't merge it.
+    let driven = format!("driver = 'name:ci', driver_ts = {}", now());
+    let driven = format!("UPDATE tasks SET {driven} WHERE id = ?1");
+    o.p.set(&driven, t);
+    assert_eq!(o.p.e.task_status(t, 0).unwrap()["needs_you"], true);
+    // They run again, and pass again: that is no news.
+    o.there(&["say", "7", "checks", "PENDING"]);
+    o.look();
+    assert_eq!(stands_as(&o, t).0, "online");
+    o.there(&["say", "7", "checks", "SUCCESS"]);
+    o.look();
+    let sql = "SELECT * FROM notices WHERE key LIKE 'pull-%'";
+    let told = o.p.e.db(|c| db::rows(c, sql, [])).unwrap();
+    assert_eq!((told.len(), &told[0]["kind"]), (1, &json!("ready")));
+    let url = "https://github.com/acme/widget/pull/7";
+    assert!(text(&told[0], "body").ends_with(url), "{told:?}");
+    assert_eq!(o.said(t).matches(THEIRS).count(), 1);
+    // Nobody had GitHub merge it.
+    assert!(!asked(&o).iter().any(|l| l.contains("pr merge")));
+    // Merged by way of GitHub's own line: there it waits for nobody here.
+    o.there(&["say", "7", "isInMergeQueue", "yes"]);
+    o.look();
+    assert_eq!(stands_as(&o, t).0, "online");
+    o.there(&["merge", "7", "squash"]);
+    o.look();
+    assert_eq!(o.p.state(t), "merged");
+}
+
+#[test]
+fn one_look_that_fails_does_not_tell_them_again_and_a_day_without_an_answer_does() {
+    let (o, t) = for_a_person("pr-person-down");
+    o.there(&["say", "7", "checks", "SUCCESS"]);
+    o.look();
+    assert_eq!(o.p.notices("pull-"), 1);
+    std::fs::write(o.p.dir.join("down"), "gh: no route").unwrap();
+    o.look();
+    assert!(int(&o.row(t), "unread") > 0);
+    let (at, said) = stands_as(&o, t);
+    assert!(at == "online_back" && said.starts_with(THEIRS), "{said}");
+    assert_eq!(o.p.notices("pull-"), 1);
+    assert_eq!(o.said(t).matches(THEIRS).count(), 1);
+    let sql = "UPDATE pull_requests SET unread = unread - 90000 WHERE task_id = ?1";
+    o.p.set(sql, t);
+    o.look();
+    o.look();
+    let sql = "SELECT * FROM notices WHERE key LIKE 'pull-%' ORDER BY id";
+    let told = o.p.e.db(|c| db::rows(c, sql, [])).unwrap();
+    assert_eq!((told.len(), &told[1]["kind"]), (2, &json!("failed")));
+    assert!(
+        text(&told[1], "title").contains("Not known how"),
+        "{told:?}"
+    );
+}
+
+#[test]
+fn what_tells_them_to_merge_it_online_does_not_say_to_finish_it() {
+    let (o, t) = for_a_person("pr-person-bell");
+    let parsed =
+        r#"{"steps": [{"id": "done", "name": "Finished", "category": "done", "final": true}]}"#;
+    let sql = "INSERT INTO workflow_versions (sha, workflow, text, parsed, created_ts) VALUES ('v1', 'mine', '', ?1, 1)";
+    o.p.e.db(|c| db::exec(c, sql, params![parsed])).unwrap();
+    let sql =
+        "UPDATE tasks SET workflow = 'mine', workflow_sha = 'v1', step = 'done' WHERE id = ?1";
+    o.p.set(sql, t);
+    o.there(&["say", "7", "checks", "SUCCESS"]);
+    o.look();
+    let task = o.p.e.row("tasks", t).unwrap();
+    assert!(matches!(o.p.e.finish_left(&task), Some((_, true))));
+    let now = || {
+        let all = o.p.e.notices_view(None).unwrap();
+        let all = all["notices"].as_array().unwrap().clone();
+        let of = |n: &&Value| text(n, "key").starts_with("pull-");
+        let n = all.iter().find(of).unwrap();
+        (n["kind"].clone(), n["now"].clone())
+    };
+    assert_eq!(now(), (json!("ready"), Value::Null));
+    o.there(&["merge", "7", "squash"]);
+    o.look();
+    assert_eq!(now().1, "merged");
+}
+
+#[test]
+fn more_work_is_not_theirs_on_the_checks_of_the_commit_before_it() {
+    let (o, t) = for_a_person("pr-person-more");
+    o.there(&["say", "7", "checks", "SUCCESS"]);
+    o.look();
+    assert_eq!(
+        (stands_as(&o, t).0, o.p.notices("pull-")),
+        ("online_back", 1)
+    );
+    let before = text(&o.row(t), "sent").to_string();
+    o.there(&["say", "7", "checks", "PENDING"]);
+    o.p.works(t, "prices.csv", "13\n");
+    o.finish(t);
+    // GitHub still shows the earlier commit, and that its checks passed.
+    let late = Pull {
+        number: 7,
+        head: before,
+        passed: true,
+        ..Pull::default()
+    };
+    o.p.e.pull_known(&o.row(t), &late);
+    assert_eq!((stands_as(&o, t).0, o.p.notices("pull-")), ("online", 1));
+    // With somebody's own commit on top it stays another one: a while later its checks count.
+    let mut row = o.row(t);
+    row["since"] = json!(now() - A_WHILE);
+    assert_eq!(way_of(&row, &late), PERSON);
+    o.there(&["say", "7", "checks", "SUCCESS"]);
+    o.look();
+    assert_eq!(
+        (stands_as(&o, t).0, o.p.notices("pull-")),
+        ("online_back", 2)
+    );
+}
+
+#[test]
+fn while_it_waits_it_says_what_is_so_there() {
+    // The sign-in may not see its checks, and GitHub says that something is missing.
+    let (o, t) = for_a_person("pr-person-unseen");
+    let down = o.p.dir.join("down");
+    std::fs::write(&down, "HTTP 403\tstatusCheckRollup").unwrap();
+    o.look();
+    let (at, said) = stands_as(&o, t);
+    assert_eq!(at, "online");
+    assert!(said.contains("because it changes prices.csv. Workroom can't see"));
+    assert!(!said.contains("checks run"), "{said}");
+    std::fs::remove_file(&down).unwrap();
+    // Somebody has GitHub merge it there.
+    let mut pulls = json!(o.pulls());
+    pulls[0]["auto"] = json!("squash");
+    std::fs::write(o.p.dir.join("pulls.json"), pulls.to_string()).unwrap();
+    o.there(&["say", "7", "checks", "SUCCESS"]);
+    o.look();
+    let (at, said) = stands_as(&o, t);
+    assert_eq!((at, o.p.notices("pull-")), ("online", 0));
+    assert!(said.contains("GitHub merges it by itself"), "{said}");
+    assert!(!said.contains("A person merges"), "{said}");
+}
+
+#[test]
+fn with_no_checks_it_is_theirs_after_a_moment_in_which_they_could_show() {
+    let (o, t) = for_a_person("pr-person-none");
+    let kept = o.p.dir.join("pulls.json");
+    let none = std::fs::read_to_string(&kept).unwrap();
+    std::fs::write(&kept, none.replace(", \"checks\": \"PENDING\"", "")).unwrap();
+    o.look();
+    assert_eq!(stands_as(&o, t).0, "online");
+    older(&o, A_WHILE);
+    o.look();
+    assert_eq!(stands_as(&o, t).0, "online_back");
+}
+
+#[test]
+fn a_check_that_fails_comes_before_the_person_who_merges() {
+    let (o, t) = for_a_person("pr-person-fails");
+    o.there(&["say", "7", "checks", "FAILURE"]);
+    let ran = |jobs: Value| o.there(&["ran", "7", &jobs.to_string()]);
+    let links = json!(["links", "failure", "broken"]);
+    // Another one still runs: nothing is known to have ended.
+    ran(json!([links, ["spelling", "", ""]]));
+    o.look();
+    assert_eq!((stands_as(&o, t).0, rules(&o, t).1), ("online", "".into()));
+    ran(json!([links]));
+    o.look();
+    assert_eq!(rules(&o, t).1, pull_stands::GOES_BACK);
+    assert_eq!(o.p.notices("pull-"), 0);
+}
+
+#[test]
+fn what_an_earlier_workroom_sent_gets_the_words_and_what_goes_on_is_a_task_again() {
+    let (o, t) = for_a_person("pr-person-old");
+    let before = "UPDATE pull_requests SET person_merges = NULL WHERE task_id = ?1";
+    o.p.set(before, t);
+    assert!(stands_as(&o, t).1.contains("Somebody merges it there"));
+    o.there(&["say", "7", "checks", "SUCCESS"]);
+    o.look();
+    let (at, said) = stands_as(&o, t);
+    assert!(at == "online_back" && said.starts_with(THEIRS), "{said}");
+    o.p.set("UPDATE tasks SET head_sha = 'newer' WHERE id = ?1", t);
+    let (at, said) = stands_as(&o, t);
+    assert!(!at.starts_with("online"), "{at}");
+    assert!(said.starts_with("An earlier part of it is online"));
+}
+
+#[test]
+fn what_github_or_somebody_merges_asks_nothing_of_the_person() {
+    // GitHub does, in the same project.
+    let (o, _) = for_a_person("pr-person-others");
+    let free = o.p.task("a.txt", "two\n");
+    o.finish(free);
+    o.there(&["say", "8", "mergeStateStatus", "BLOCKED"]);
+    o.there(&["say", "8", "checks", "SUCCESS"]);
+    o.look();
+    let (at, said) = stands_as(&o, free);
+    assert_eq!((at, rules(&o, free).0.as_str()), ("online", ON));
+    assert!(said.contains("GitHub merges it once its rules are met"));
+    // Somebody merges everything.
+    let o = Online::on("pr-person-all");
+    let t = o.p.task("prices.csv", "12\n");
+    o.finish(t);
+    o.there(&["say", "7", "checks", "SUCCESS"]);
+    older(&o, A_WHILE);
+    o.look();
+    let (at, said) = stands_as(&o, t);
+    assert_eq!((at, o.p.notices("pull-")), ("online", 0));
+    assert!(said.contains("Somebody merges it there"), "{said}");
+    assert!(o.said(t).contains("Somebody merges it there. The project"));
+}
+
 #[test]
 fn joining_again_waits_for_an_answer_and_goes_by_the_setting_of_now() {
     let out = |name: &str| {

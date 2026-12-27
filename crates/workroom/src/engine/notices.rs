@@ -71,6 +71,16 @@ impl Engine {
     /// Write a notice, once for its key. A failure to write one is not the caller's: what it tells of is in the
     /// record and on the item already.
     pub(super) fn notice(&self, n: Notice) {
+        let what = if n.body.trim().is_empty() {
+            n.title.clone()
+        } else {
+            format!("{} ({})", n.title, clip(n.body.trim(), 300))
+        };
+        self.notice_told(n, &what);
+    }
+
+    /// The same, with words of its own (`lead`) for the project's coordinator.
+    pub(super) fn notice_told(&self, n: Notice, lead: &str) {
         let made = self.keep_notice(&n);
         // Told already.
         if matches!(made, Ok(0)) {
@@ -79,12 +89,7 @@ impl Engine {
         // What a task of a project with a coordinator tells of is news for that coordinator too (`leads.rs`), also where
         // the notice itself could not be written.
         if n.task_id != 0 {
-            let what = if n.body.trim().is_empty() {
-                n.title.clone()
-            } else {
-                format!("{} ({})", n.title, clip(n.body.trim(), 300))
-            };
-            self.lead_news(n.task_id, n.kind, &what);
+            self.lead_news(n.task_id, n.kind, lead);
             // Whose move a task is that somebody else drives is seen when all that follows its turn is known: the clock's
             // next look, some seconds from now, tells the person of it, or leaves it to its maker
             // (`tell_what_is_theirs`). Until then what was written stays out of the bell and has no time, so it is not
@@ -499,12 +504,13 @@ impl Engine {
                 };
                 // Where an item a notice told was ready stands now, when that changed what is left for the person:
                 // `merged`, `discarded`, or `finish` (its workflow ended in a final step; Finish merges it into
-                // `into`). Null otherwise.
+                // `into`). Null otherwise, and where the notice is of its pull request: that work is sent already.
                 n["now"] = Value::Null;
                 if n["kind"] == "ready" && task != 0 {
                     if let Ok(t) = self.row("tasks", task) {
                         match t["state"].as_str() {
                             Some(s @ ("merged" | "done" | "discarded")) => n["now"] = json!(s),
+                            _ if key.starts_with("pull-") => {}
                             _ => {
                                 if let Some((base, true)) = self.finish_left(&t) {
                                     n["now"] = json!("finish");

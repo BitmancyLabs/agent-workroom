@@ -140,6 +140,14 @@ impl Engine {
         }
     }
 
+    /// The files (`some`) that have a person merge this task's work, to be kept with it once it is finished; empty for none.
+    pub(super) fn held_files(&self, task_id: i64, project: &Value) -> String {
+        match self.who_merges(task_id, project) {
+            Merges::Somebody(files) if !files.is_empty() => some(&files),
+            _ => String::new(),
+        }
+    }
+
     /// The files (`some`) that have a person merge this task's finished work, where GitHub merges the project's other
     /// work by itself; none for an attempt still to be chosen from. It asks git: for one task, never for each of a list.
     pub(super) fn person_merges(&self, task: &Value) -> Option<String> {

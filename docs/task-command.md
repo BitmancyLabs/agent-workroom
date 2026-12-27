@@ -84,7 +84,9 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
   prints, with `--head COMMIT`, `--online REPOSITORY` and `--draft NAME`, sends it with those words, and is refused once
   they have changed. Words of your own go in with `--title T --text-file F` in place of `--draft`; with neither, the pull
   request gets the task's title and one fixed sentence. The task is finished once somebody has merged it there: `wait` ends with 0 then,
-  and with 3 when it does not go on without you, such as after a check failed there.
+  and with 3 when it does not go on without you, such as after a check failed there. All of these
+  say who merges it: GitHub, somebody, or a person because of a file it changes that the project keeps for one. For such a
+  file `wait` goes on while the checks there run, and ends with 3 once only that person's merge is missing.
 - **To edit the drafted words**, `finish TASK --head COMMIT --save-draft FILE` writes the text to a new file, sends
   nothing and ends with 3. Change the file, and run the command it prints: that has the title, to change there, and the
   file. A file that is there already is left as it is, and it ends with 1; so it does where no pull request would be opened.
@@ -191,9 +193,9 @@ The words of `standing`:
 
 | `wait` | Words |
 |---|---|
-| goes on | `working`, `resting` (a usage limit), `restarting` (Workroom is restarting or was restarted, and the task goes on by itself), `starts_later` (a start was refused, and is tried again), `in_line` (it waits for room to start, or for what `line` says), `waits_for_tasks` (it starts once other tasks are finished), `waits_for_items` (tasks it made), `line_to_finish` (finished, and it goes into the project when its turn comes), `finishing` (the command after Finish runs), `online` (its work is in a pull request that somebody merges) |
+| goes on | `working`, `resting` (a usage limit), `restarting` (Workroom is restarting or was restarted, and the task goes on by itself), `starts_later` (a start was refused, and is tried again), `in_line` (it waits for room to start, or for what `line` says), `waits_for_tasks` (it starts once other tasks are finished), `waits_for_items` (tasks it made), `line_to_finish` (finished, and it goes into the project when its turn comes), `finishing` (the command after Finish runs), `online` (its work is in a pull request that somebody or GitHub merges, or whose checks run: `finish_line.why` says who merges it) |
 | ends with 0 | `ready`, `answer` (it changed no file: read `last_reply`), `ended` (its workflow is done, with nothing to merge), `answered` (a quick chat), `finished`, `done` (closed, with nothing to bring in) |
-| ends with 3 | `asks`, `before_you_start` ("Before you start" waits to be accepted on the page), `decide` (its workflow waits for you), `held` (work from outside, not let in yet), `not_started`, `sent_back` (finished, but it did not go in, also once its agent has mended it, or its agent combined it with newer work and you have not seen that yet), `online_back` (its pull request does not go on without you: something is in its way, it was closed, or it was merged into another branch), `check_unsure` (its check ended without an error and is not known to have passed: look at it), `agent_paused` (you [paused its agent](agents.md#pause-an-agent), and it goes on once you start that agent again), and `finished` when that is so of the command after Finish |
+| ends with 3 | `asks`, `before_you_start` ("Before you start" waits to be accepted on the page), `decide` (its workflow waits for you), `held` (work from outside, not let in yet), `not_started`, `sent_back` (finished, but it did not go in, also once its agent has mended it, or its agent combined it with newer work and you have not seen that yet), `online_back` (its pull request does not go on without you: something is in its way, only a person's merge is missing for a file that the project keeps for one, it was closed, or it was merged into another branch), `check_unsure` (its check ended without an error and is not known to have passed: look at it), `agent_paused` (you [paused its agent](agents.md#pause-an-agent), and it goes on once you start that agent again), and `finished` when that is so of the command after Finish |
 | ends with 1 | `failed`, `stopped`, `interrupted`, `check_failed`, `quick_check_found` (the quick check after its last turn found something, and the agent is sent it no more), `discarded` |
 
 ## Who may use it
