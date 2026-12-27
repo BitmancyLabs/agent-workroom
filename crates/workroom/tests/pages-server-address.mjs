@@ -42,6 +42,9 @@ const openForm = async () => {
   await b.click("[data-way=server]"); await b.wait("#find-models");
 };
 const answered = () => b.until("/Find its models/.test(document.querySelector('#find-models').innerText) && !!document.querySelector('#find-servers [data-server], #find-models-none, #find-refused')", "the answer to the address");
+// Asked while the server holds its answer back. Not `b.click`: that waits up to 3 s for the page to be still, and after 3 s
+// Workroom gives the server up, so the question could be over before anything looks at it.
+const begin = async () => { await b.evaluate("document.querySelector('#find-models').click()"); await b.wait("#find-models[aria-disabled=true]"); };
 const find = async (address) => { await b.type(input("base_url"), address); await b.click("#find-models"); await answered(); return b.text("#find-servers"); };
 
 let error;
@@ -90,16 +93,16 @@ try {
   // Words changed while the server is asked are the person's: its late answer writes over none of them.
   let letGo; slow = new Promise((r) => { letGo = r; });
   await b.type(input("model"), ""); await b.type(input("base_url"), at("one"));
-  await b.click("#find-models"); await b.wait("#find-models[aria-disabled=true]");
+  await begin();
   await b.type(input("base_url"), "192.0.2.50:8000");
   ok(/Find its models/.test(await b.text("#find-models")), "another address ends the question on its way");
-  await b.type(input("base_url"), at("one")); await b.click("#find-models"); await b.wait("#find-models[aria-disabled=true]");
+  await b.type(input("base_url"), at("one")); await begin();
   await b.type(input("model"), "my-own");
   slow = null; letGo(); await answered();
   const late = await form();
   ok(late.address === at("one") && late.model === "my-own", "a model typed meanwhile stays", JSON.stringify(late));
   await b.type(input("model"), ""); slow = new Promise((r) => { letGo = r; });
-  await b.click("#find-models"); await b.wait("#find-models[aria-disabled=true]");
+  await begin();
   await b.type(input("context_tokens"), "8192");
   slow = null; letGo(); await answered();
   ok((await value("context_tokens")) === "8192", "and so does a size");
