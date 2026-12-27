@@ -1,7 +1,7 @@
 """Which unit tests of the crate `workroom` the quick check runs (scripts/quick_check.py), when all of them take minutes.
 
 Most of them take next to nothing, and all of those run every time. The rest stand in the few modules of SECONDS, where
-each test sets up a Workroom of its own. Of these it takes the ones nearest to the change, until their time is used up:
+each test sets up a Workroom of its own (a test there that sets up nothing is named with QUICK, and runs every time too). Of these it takes the ones nearest to the change, until their time is used up:
 those that failed last time, those the change writes or edits, those of the changed files, and then those of the files
 that use what a changed file defines, the ones that use most of it first.
 
@@ -36,6 +36,10 @@ SECONDS = {
     "engine::finish_line::tests::faults::work_that_is_in_is_never_said_not_to_be_when_the_write_after_it_fails": 57,
     "engine::finish_line::tests::faults::a_finish_brought_to_its_end_again_while_its_entry_waits_has_one_entry": 57,
     "said_index::tests::the_parts_that_writes_add_are_merged_by_the_upkeep": 56,
+    # Two in a slow module that set up nothing: they read the source of every file for a call that only a few places
+    # may make, so a change far from their module can break them. Rated quick, they run every time.
+    "engine::finish_line::tests::nothing_but_the_persons_requests_finishes_work_or_moves_the_line": QUICK,
+    "engine::finish_line::tests::closing_a_task_has_no_call_that_brings_work_in": QUICK,
 }
 # All that are picked take this long together at most, one after another: divided by the tests that run at a time, their
 # time by the clock. And none that takes longer than ONE is picked, but for those the change edits and those that failed
