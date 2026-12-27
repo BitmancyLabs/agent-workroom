@@ -60,6 +60,14 @@ try {
   await b.evaluate("window.fetch = window.asBefore; 1");
   await b.click("#ps-check-save");
   await waitFor(async () => { const p = (await get("/api/state")).projects.find((x) => x.id === pid); return p?.check_needs === "" && !p.check_prepare && p.check_command === "sh ./check.sh"; }, "browsers to be taken back", 10000);
+  // Changed and put back by hand is no change: what is set elsewhere then shows, and no later Save writes the old value over it.
+  await b.until("document.querySelector('#ps-check-save').disabled", "the page to have read what was saved");
+  await b.type("#ps-check-prepare", "false");
+  await b.type("#ps-check-prepare", "");
+  await post(`/api/projects/${pid}/check-command`, { command: "sh check.sh", prepare: "true" });
+  await b.until("document.querySelector('#ps-check-command').value === 'sh check.sh'", "the card to show the command set elsewhere");
+  ok(await b.evaluate("document.querySelector('#ps-check-prepare').value === 'true' && document.querySelector('#ps-check-save').disabled"), "a value changed and put back by hand follows what is set elsewhere, and there is nothing to save");
+  await post(`/api/projects/${pid}/check-command`, { command: "sh check.sh", prepare: "" });
 
   // A task whose work fails the check: Workroom sends it back, the agent fixes it, the check passes.
   const id = (await post("/api/tasks", { project_id: pid, title: "Calc", prompt: "writenow calc.txt bug", mode: "accept-edits" })).id;
