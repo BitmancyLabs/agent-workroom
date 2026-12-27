@@ -14,6 +14,8 @@
 //! this connection again and again, so each search opens one of its own, in the same way: [`searching`].
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
+use std::panic::Location;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::{Mutex, PoisonError};
@@ -23,8 +25,49 @@ use rusqlite::{Connection, OpenFlags};
 
 thread_local! {
     static READING: Cell<bool> = const { Cell::new(false) };
+    /// The lock this thread took last for a database call and still holds (true: the one for reading), and where from.
+    static HELD: Cell<Option<(bool, &'static Location<'static>)>> = const { Cell::new(None) };
     /// The connection of the search this thread makes, while it makes one.
     static SEARCH: RefCell<Option<Rc<Connection>>> = const { RefCell::new(None) };
+}
+/// The refusals the log has, each once: whoever made the call may pass over its error, or try again without end.
+pub(crate) static SAID: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// How every refusal begins.
+pub(crate) const REFUSED: &str =
+    "this is a fault of Workroom's own, not of anything you did or entered: a database call (at ";
+
+/// A database call of this thread; gone, also when what runs in it panics, what was held before it is held again.
+pub(crate) struct Inside(Option<(bool, &'static Location<'static>)>);
+
+impl Inside {
+    /// Begin the call made at `at`, before it takes its connection's lock. It is refused where this thread holds that
+    /// lock, and would wait for itself for ever, and where it would take the one for everything while it holds the one
+    /// for reading: a thread that takes them the other way round, as a record's entry may, could wait for it.
+    pub fn begin(at: &'static Location<'static>) -> Result<Inside, String> {
+        let (held, reading) = (HELD.get(), READING.get());
+        if reading && SEARCH.with_borrow(Option::is_some) {
+            return Ok(Inside(held)); // A search's own connection has no lock.
+        }
+        if let Some((_, outer)) = held.filter(|(last, _)| *last || !reading) {
+            let why = format!(
+                "{REFUSED}{at}) was made inside another one (at {outer}). The inner call was refused, and changed nothing"
+            );
+            let mut said = SAID.lock().unwrap_or_else(PoisonError::into_inner);
+            if said.insert(why.clone()) {
+                eprintln!("workroom: {why}");
+            }
+            return Err(why);
+        }
+        HELD.set(Some((reading, at)));
+        Ok(Inside(held))
+    }
+}
+
+impl Drop for Inside {
+    fn drop(&mut self) {
+        HELD.set(self.0);
+    }
 }
 
 /// Set for as long as this is there, then as it was, also when what runs meanwhile panics.

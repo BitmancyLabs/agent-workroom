@@ -1413,7 +1413,11 @@ impl Engine {
         }
     }
 
+    /// What `f` gives of the database. Inside another such call it may be refused (`page_reads::Inside`).
+    #[track_caller]
     fn db<T>(&self, f: impl FnOnce(&Connection) -> Result<T, String>) -> R<T> {
+        let at = std::panic::Location::caller();
+        let _inside = page_reads::Inside::begin(at).map_err(|e| no(500, e))?;
         match self.reads.take(f) {
             Ok(read) => read,
             Err(f) => f(&lock(&self.db)),

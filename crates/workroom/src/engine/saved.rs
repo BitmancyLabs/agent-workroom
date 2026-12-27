@@ -3,7 +3,8 @@
 //! A write to the database waits up to `store::giving_way::WAIT` for another one. On a slow or busy disk that may not be
 //! enough, and most callers can then say so: a click is refused, and the person makes it again. What has happened already
 //! has nobody to refuse. So the end of a turn is saved through [`Engine::save`], which tries again until it is saved:
-//! passed over, the task would read as working until the next start, and what the turn cost and left would be lost.
+//! passed over, the task would read as working until the next start, and what the turn cost and left would be lost. Only a
+//! call refused as made inside another (`page_reads::REFUSED`) is given up and counted as not saved: it never succeeds.
 //!
 //! A line of a conversation that can't be saved is not tried again: every thread that says something waits behind it, and
 //! on a full disk the page would stand still, also for the click that makes room. Nor is the end of a turn that never ran,
@@ -112,11 +113,18 @@ impl Unsaved {
 }
 
 impl Engine {
-    /// Save what has happened, all of it or nothing at each try, and try again until it is saved. `what` names it, for the
-    /// log and the health check. Only for a thread that nobody waits for and that holds no lock.
+    /// Save what has happened, all of it or nothing at each try, and try again until it is saved, or refused as a call
+    /// inside another (`page_reads::REFUSED`): then it counts as not saved. `what` names it, for the log and the health
+    /// check. Only for a thread that nobody waits for and that holds no lock.
+    #[track_caller]
     pub(super) fn save(&self, what: &str, f: impl Fn(&Connection) -> Result<(), String>) {
         let n = self.unsaved.next.fetch_add(1, Ordering::Relaxed);
         while let Err(why) = self.try_to_save(&f) {
+            if why.contains(page_reads::REFUSED) {
+                // It would be refused each time.
+                lock(&self.unsaved.late).remove(&n);
+                return self.unsaved.lost(what, &why);
+            }
             self.unsaved.tried(n, what, why);
             std::thread::sleep(AGAIN);
         }
@@ -124,12 +132,14 @@ impl Engine {
     }
 
     /// The same where somebody waits: one try, all of it or nothing.
+    #[track_caller]
     pub(super) fn save_once(&self, what: &str, f: impl Fn(&Connection) -> Result<(), String>) {
         if let Err(why) = self.try_to_save(&f) {
             self.unsaved.lost(what, &why);
         }
     }
 
+    #[track_caller]
     fn try_to_save(&self, f: &impl Fn(&Connection) -> Result<(), String>) -> Result<(), String> {
         self.db(|c| {
             let tx = db::write_tx(c)?;
