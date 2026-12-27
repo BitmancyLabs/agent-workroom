@@ -77,6 +77,7 @@ What it does is written in the prompt, one command a line; other lines are ignor
   limit SECONDS [TEXT]     the first time in a conversation: end as the real program does when its account's usage
                            limit refused the turn, saying it resets in SECONDS; with TEXT, only where the sign-in
                            it was shown holds TEXT
+  limitnow SECONDS         the first time in a task: the same before anything is said, its conversation's name included
   limitalways SECONDS      the same, every time: an account whose limit never lets a turn through. Each time in a
                            conversation the reset is SECONDS further off than the time before
   ratelimit STATUS [OVERAGE] send a `rate_limit_event` whose status is STATUS (rejected, allowed, ...), resetting in a
@@ -631,6 +632,16 @@ while True:
             while not os.path.exists(name):
                 time.sleep(0.05)
             os.unlink(name)
+    for secs in [l.strip().partition(" ")[2] for l in prompt.split("\n") if l.strip().startswith("limitnow ")]:
+        marker = os.path.join(store, "limitnow")
+        if not os.path.exists(marker):
+            os.makedirs(store, exist_ok=True)
+            open(marker, "w").close()
+            out({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": int(time.time()) + int(secs),
+                 "rateLimitType": "five_hour", "overageStatus": "rejected", "isUsingOverage": False}, "session_id": sid})
+            out({"type": "result", "subtype": "success", "is_error": True, "result": "You've hit your limit · resets 3pm", "session_id": sid,
+                 "total_cost_usd": 0.0, "num_turns": 1, "duration_ms": 1})
+            sys.exit(1)
     turn_begins()
     state["turns"] += 1
     save_state(state)

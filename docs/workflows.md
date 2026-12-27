@@ -818,8 +818,9 @@ last message, which the next step can be shown as after any other step.
   that reads those files from its working folder by itself sees the item's version of them, as in a step that only reads.
 - **It needs the sandbox.** Where the sandbox is off for the project ([agents.md](agents.md#without-a-sandbox)), no turn
   starts in the step, and the item says why: turn the sandbox on for the project, or choose one of the other two.
-- As for every turn, the step the item is in when the turn begins says what it may do, also where your message waited in
-  line, or a usage limit or a restart cut the turn, while the item was in another step.
+- As for every turn, the step the item is in when the turn begins says what it may do. That is also so for your message, or
+  another agent's, that waited in line, or whose turn a usage limit or a restart cut, while the item was in another step.
+  A turn that a step started doesn't go on in another one ([Moving a task by hand](#moving-a-task-by-hand)).
 - When the same conversation goes on in a step that changes the work, its agent is told once, at its first turn there,
   that what it tried is not in its folder.
 
@@ -1012,7 +1013,7 @@ workflow is doing on an item is written to the item before it starts. A command 
 machine had not begun: it goes on waiting, runs once, and its list goes on after it, with what the commands before it said.
 A Workroom that starts and finds an item whose command was cut in the middle leaves it in its step, waiting for you, and says
 so, unless the action has `run_again_after_restart: true`: then it runs again from the start, on the same commit. An item that waits for the project's check goes on waiting, and a check the restart cut runs again (one that runs in the project's CI is read on from where it is). An
-agent's turn the restart cut goes on by itself in the same conversation, as every cut turn does,
+agent's turn the restart cut goes on by itself in the same conversation, as every cut turn does whose item stays in its step,
 and what follows its end (`use_outcome`, say) follows as if it had not been cut; only the third cut in a row of one
 conversation is left to you. What never ran is not held back: an item whose items all ended while Workroom was stopped, or just
 before it stopped, gets its `children_done` at the start, and an item whose blockers all ended meanwhile its `unblocked`. A
@@ -1264,6 +1265,23 @@ will. It is the person's move: the record gets `task.move` with the step it left
 and its hash, and the organization. The task's count of visits to the new step goes up by one, a wait is over, and
 the step's `enter` list runs. A turn that the step it left had waiting in line does not start any more, and neither does
 it after an outcome you choose; a message that waits stays, for the agent the task has then.
+
+**A step's cut turn ends when its item leaves the step**, whoever moves it and wherever to. A turn that a usage limit or a
+restart cut, and that was to start again by itself, is dropped at the move, and the task says so. What it had written is kept.
+
+- **Moved away and back**, the item has no cut turn left. While the account still rests, the step's new start is refused,
+  the item waits for you and says why, and nothing starts by itself at the reset: start the step again then. A step you run
+  again without leaving it keeps its cut turn, which goes on at the reset where the new start was refused.
+- **What you wrote and what other agents sent is no turn of the step.** It goes on after the move, with the agent of the
+  step the item is in then. So does what Workroom asks for itself.
+- **Your message in a step with a `comment` list that starts the agent** does start a turn of the step. Cut before its agent
+  began, your words and files stay with the item, and the next agent is told them once. Cut later, the turn ends with the step.
+- **Whatever a dropped turn was given before its agent began** is not lost: your words and files go to the next agent,
+  once, in the order you said them, and another agent's message waits with the item again.
+
+**Another agent's message that asks for an answer** and waits with the item starts the agent of the step you move it to, or
+that your outcome leads to, where nothing starts there by itself. Your own message goes first. In a step that waits for you,
+and in a final one, it waits on.
 
 Refused:
 

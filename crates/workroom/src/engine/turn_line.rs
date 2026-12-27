@@ -941,18 +941,14 @@ impl Engine {
         let cut = self.db(|c| {
             db::one(
                 c,
-                "SELECT r.extra, t.cut_why FROM resume_after_limit r LEFT JOIN turns t ON t.id = r.cut_turn WHERE r.task_id = ?1",
+                "SELECT t.cut_why FROM resume_after_limit r LEFT JOIN turns t ON t.id = r.cut_turn WHERE r.task_id = ?1",
                 params![task_id],
             )
         })?;
         let Some(why) = cut else {
             return Ok(());
         };
-        let step = turn_behind::step_of_cut(&why);
-        if !step.is_empty() && step != Self::step_of_turn(&self.row("tasks", task_id)?) {
-            self.drop_resume(task_id);
-            self.does_not_go_on(task_id);
-            self.say_left(task_id, &[json!({"again": "limit"})]);
+        if self.drop_cut(task_id, true) {
             return Ok(());
         }
         // As it is told when it starts again without a pause (`resume_tick`).

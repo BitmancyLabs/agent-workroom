@@ -335,7 +335,9 @@ resets; paid overage does not count). The turn ends, and Workroom:
   a team chat whose round was cut, and an agent another agent's message wakes. A turn that was to go on by itself and
   is put off for more than a minute, because its account rests, "Before you start" waits or Workroom is to restart, says
   so in the conversation, once, as the task's state does; a rest that then lasts longer is one more line. Where you have
-  paused its agent too, the line for the rest names both.
+  paused its agent too, the line for the rest names both. A turn that a workflow's step started goes on only while its item
+  is in that step: once the item leaves it, the cut turn is dropped, and the task says so
+  ([workflows.md](workflows.md#moving-a-task-by-hand)). Your messages and other agents' go on.
 
 **A turn that is cut before its agent has begun.** Until the agent's program has named its conversation nothing of the turn
 is anywhere but in the program that ended. So Workroom keeps what the turn was started with until then, and a turn that a
@@ -344,7 +346,8 @@ files, and with the messages of other agents, which wait again meanwhile. Its ag
 the running turn is given no message: another agent's, and one you send now, go in as soon as the conversation has its name,
 in the order they came, or after the turn. Two things are not covered: a message of yours that starts a turn before the kept
 one does takes its place, and a program spoken to over the Agent Client Protocol names its conversation just before it is
-given the turn's words, so a cut in between goes on as one in the middle of a turn.
+given the turn's words, so a cut in between goes on as one in the middle of a turn. Where it was a step's turn and the item
+leaves the step, the words and files of yours that it had, and the messages, stay with the item.
 
 **Going on with another account (`agent.fallback`).** Off unless you list accounts, in order: `claude,work,b`.
 An item whose account is in the list and rests goes on, before its next turn, with the next account of the list that

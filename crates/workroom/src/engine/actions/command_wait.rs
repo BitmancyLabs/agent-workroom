@@ -86,7 +86,12 @@ pub(in crate::engine) fn keep_said(
     let chose = row
         .and_then(|k| serde_json::from_str(k["data"].as_str()?).ok())
         .and_then(|choice| outcomes::choice_told(&choice));
-    let since = match (chose, said) {
+    keep_behind(c, task_id, in_order(chose, said))
+}
+
+/// The words of an outcome or a move and the message that goes with it, in the order they were said.
+pub(in crate::engine) fn in_order(chose: Option<String>, said: Option<Comment>) -> Option<Comment> {
+    match (chose, said) {
         (Some(chose), Some((text, extra))) if extra.ahead.is_some() => {
             Some((format!("{text}\n\n{chose}"), extra))
         }
@@ -95,8 +100,21 @@ pub(in crate::engine) fn keep_said(
         }
         (Some(chose), None) => Some((chose, composer::Extra::default())),
         (None, said) => said,
+    }
+}
+
+/// A turn that is kept as `row` is dropped: what the person said that it carried is with the item again, before all that
+/// they said since.
+pub(in crate::engine) fn said_goes_back(
+    c: &Connection,
+    id: i64,
+    row: &Value,
+) -> Result<(), String> {
+    let Some(Some(said)) = composer::Extra::stored_in(row).said else {
+        return Ok(());
     };
-    keep_behind(c, task_id, since)
+    let since = take_said_before(c, id)?.into_iter();
+    flow_keep_in(c, id, SAID, &comment_kept(&since.fold(*said, said_since)))
 }
 
 /// Keep that behind what was kept before; the words of an outcome or a move stay as they are.

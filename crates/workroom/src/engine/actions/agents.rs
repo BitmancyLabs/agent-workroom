@@ -684,6 +684,7 @@ impl Engine {
                 parts.insert(0, go_on());
             }
             apart.prompt = parts.join("\n\n");
+            apart.chose = chose.clone();
             waits_sha = ledger::hex::sha256_hex(&apart.prompt);
             extra.apart = Some(Box::new(apart));
         }

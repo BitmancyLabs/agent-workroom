@@ -141,7 +141,7 @@ const AGAIN: &str = "session_id, task_id, at, since, prompt, request, by, princi
 const BEHIND: &str = "behind";
 
 /// Whether a row of `resume_after_limit` is of a turn Workroom asked for, and the row of the step's it keeps.
-fn ask_and_behind(row: &Value) -> (bool, Value) {
+pub(super) fn ask_and_behind(row: &Value) -> (bool, Value) {
     let kept: Value = serde_json::from_str(text(row, "extra")).unwrap_or(Value::Null);
     let ask = composer::Extra::from_stored(&kept).ask != Ask::Nothing;
     (ask, kept[BEHIND].clone())

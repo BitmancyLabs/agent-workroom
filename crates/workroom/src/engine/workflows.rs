@@ -1285,7 +1285,7 @@ impl Engine {
             task_id,
             0,
             "state",
-            json!({"state": state, "note": task["note"], "step": to}),
+            json!({"state": state, "note": self.row("tasks", task_id)?["note"], "step": to}),
         );
         self.messages_to_ended(task_id);
         Ok(
@@ -1339,7 +1339,7 @@ impl Engine {
             None => ("", "", String::new()),
         };
         // Not where a turn of another step has the place by now.
-        self.db(|c| {
+        let gives = |c: &Connection| {
             if how.is_empty() {
                 let sql = "DELETE FROM turn_line WHERE task_id = ?1 AND how = 'turn' AND step = ?2";
                 return db::exec(c, sql, params![task_id, text("step")]);
@@ -1352,6 +1352,13 @@ impl Engine {
                  WHERE task_id = ?1 AND how = 'turn' AND step = ?6",
                 params![task_id, how, prompt, extra, row["message"].as_i64().unwrap_or(0), text("step")],
             )
+        };
+        self.db(|c| {
+            let tx = db::write_tx(c)?;
+            if gives(&tx)? > 0 {
+                actions::said_goes_back(&tx, task_id, &row)?;
+            }
+            tx.commit().map_err(|e| format!("database: {e}"))
         })?;
         self.does_not_go_on(task_id);
         self.line_changed();
