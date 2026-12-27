@@ -1,10 +1,11 @@
 """The flow check's `intake` part, in a Workroom of its own: `flow.py WORKROOM --only intake` runs it alone.
 What the parts share is in flowlib.py."""
 import json, os, signal, sqlite3, subprocess, time
-from flowlib import (answer_all, check, CONSENT, idle, new_repo, processes_of, rested, says, step_yaml, until,
+from flowlib import (answer_all, check, CONSENT, idle, new_repo, own_address, processes_of, rested, says, step_yaml, until,
     workflow_yaml, Workroom, WORKROOM)
 
 
+# with a network too: a hook is asked from another address of this computer than the loopback
 # seconds: 13
 def intake(base, others):
     """Work that starts by itself. Schedules are written in a workflow file and fire only where the machine's
@@ -240,11 +241,7 @@ def intake(base, others):
         p2 = h2.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-in-2"))})["id"]
         h2.ok("POST", "/api/hooks", {"id": "open", "project_id": p2})
         secret2 = h2.ok("POST", "/api/hooks/open/secret")["secret"]
-        try:
-            probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); probe.connect(("192.0.2.1", 9)); outward = probe.getsockname()[0]; probe.close()
-        except OSError:
-            outward = "127.0.0.1"
-        if outward.startswith("127."):
+        if not (outward := own_address()):
             print("NOT RUN: this machine has no address but its own loopback, so no request came from another address")
         else:
             far = lambda path, b=b"", hs=None, method="POST": post(path, b, hs, method=method, host=f"{outward}:{port2}", addr=outward, at=port2)

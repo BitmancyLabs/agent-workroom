@@ -367,6 +367,12 @@ impl<'a> Limits<'a> {
     }
 }
 
+/// The limit that the words of [`Limits::ran_out`] name ("45 minutes"), where a reason is those words.
+pub(super) fn time_limit(why: &str) -> Option<&str> {
+    why.strip_prefix("it ran longer than ")?
+        .strip_suffix(" and was ended")
+}
+
 /// [`SILENT_TIMEOUT`], or the milliseconds of `WORKROOM_TEST_SILENT_MS` (`test_hooks.rs`), for the flow check.
 fn silent_timeout() -> Duration {
     crate::test_hooks::number(test_hook!("WORKROOM_TEST_SILENT_MS"))
@@ -983,7 +989,18 @@ impl Engine {
             },
             None => end,
         };
-        let ms = clock.elapsed().as_millis() as i64;
+        // For a test: it took so much longer, with no wait.
+        let more = crate::test_hooks::number(test_hook!("WORKROOM_TEST_CHECK_MORE_MS"));
+        let ms = clock.elapsed().as_millis() as i64 + more.unwrap_or(0);
+        let end = if whole_check::times_compare(&checks) {
+            let of = (project["id"].as_i64().unwrap_or(0), command.as_str());
+            CheckEnd {
+                why: self.why_with_times(of, end.state, end.why, ms),
+                ..end
+            }
+        } else {
+            end
+        };
         // A check in the project's CI that ended before it came to push or to read (no gh, a refused push) has said
         // nothing yet of the one that was cut. One that was stopped is not said to run.
         if cut && reads_on.get().is_none() && !stop.asked() {

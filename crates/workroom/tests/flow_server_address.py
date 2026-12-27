@@ -1,7 +1,7 @@
 """The flow check's `server_address` part, in a Workroom of its own: `flow.py WORKROOM --only server_address` runs it alone.
 What the parts share is in flowlib.py."""
 import http.server, json, socket, ssl, subprocess, threading, time, uuid
-from flowlib import check, Workroom, WORKROOM
+from flowlib import check, own_address, Workroom, WORKROOM
 from weblib import signed_for
 
 
@@ -49,13 +49,7 @@ class Server:
         self.httpd.shutdown(); self.httpd.server_close()
 
 
-def own_address():
-    """This machine's address on its network, for a server that is not at the loopback. Nothing is sent."""
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-        s.connect(("192.0.2.1", 9))
-        return s.getsockname()[0]
-
-
+# with a network too: what is sent to another computer is looked at
 # seconds: 6
 def server_address(base, others):
     """A model server of the person's own is found from what they know of it: an address and a port, and a key if it wants
@@ -63,9 +57,9 @@ def server_address(base, others):
     help. A key is never sent over plain HTTP to another computer, also not to find that out."""
     word, far_at = "kk-" + uuid.uuid4().hex, own_address()
     ca, cert, key = signed_for(base / "address-tls", "DNS:localhost,IP:127.0.0.1")
-    made = [Server(), Server(word=word), Server(word=word, signed=(cert, key)), Server(at=far_at, word=word), Server(at=far_at),
-            Server(at="127.0.0.2", signed=(cert, key))]
-    plain, locked, tls, far, far_open, other_name = made
+    made = [Server(), Server(word=word), Server(word=word, signed=(cert, key)),
+            *([Server(at=far_at, word=word), Server(at=far_at)] if far_at else []), Server(at="127.0.0.2", signed=(cert, key))]
+    plain, locked, tls, *elsewhere, other_name = made
     moved = Server(to=f"http://127.0.0.1:{plain.port}"); made.append(moved)
     closed = socket.socket(); closed.bind(("127.0.0.1", 0))
     try:
@@ -99,13 +93,17 @@ def server_address(base, others):
               "a server that wants a key is told of, and shows its models to the right one alone", str(said)[:500])
 
         # On another computer over plain http the key stays here, and the person is told why.
-        got, spoken = find(f"{far_at}:{far.port}", password=word), find(f"http://{far_at}:{far.port}", password=word)
-        check(all(g["servers"][0]["password"] is True and "nothing is encrypted" in g["said"] and "https://" in g["said"] for g in (got, spoken))
-              and far.asked and not any(word in (a or "") for _, a in far.asked),
-              "a key is not sent unencrypted to another computer, also not to look, and the person is told why", str((got, spoken)).replace(word, "THE KEY")[:600])
-        got = find(f"{far_at}:{far_open.port}", password=word)
-        check(got["servers"][0]["models"][0]["name"] == "qwen-of-the-house" and got["said"] is None and not any(word in (a or "") for _, a in far_open.asked),
-              "a server there that wants no key is found, and is not sent the one that was typed", str(got)[:400])
+        if not far_at:
+            print("NOT RUN: this machine has no address but its own loopback, so what is sent to another computer was not looked at")
+        else:
+            far, far_open = elsewhere
+            got, spoken = find(f"{far_at}:{far.port}", password=word), find(f"http://{far_at}:{far.port}", password=word)
+            check(all(g["servers"][0]["password"] is True and "nothing is encrypted" in g["said"] and "https://" in g["said"] for g in (got, spoken))
+                  and far.asked and not any(word in (a or "") for _, a in far.asked),
+                  "a key is not sent unencrypted to another computer, also not to look, and the person is told why", str((got, spoken)).replace(word, "THE KEY")[:600])
+            got = find(f"{far_at}:{far_open.port}", password=word)
+            check(got["servers"][0]["models"][0]["name"] == "qwen-of-the-house" and got["said"] is None and not any(word in (a or "") for _, a in far_open.asked),
+                  "a server there that wants no key is found, and is not sent the one that was typed", str(got)[:400])
 
         # No port: the usual ones are asked, all at once.
         begun = time.monotonic()

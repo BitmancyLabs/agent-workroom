@@ -6,7 +6,7 @@ from flow_agent_pause import notes, WORKS
 from flow_cut_before import whole
 from flow_said_not_lost import piece
 from flow_told_to_combine import AT, Combining, FILES, OPEN, shown, WHOLE
-from flowlib import check, git, idle, new_repo, rested, says, step_yaml, turn_end, until
+from flowlib import check, git, idle, new_repo, record_of, rested, says, step_yaml, turn_end, until
 
 MARKED = "these files have conflicts: a.txt, c.txt."
 SHORT = "these files have two versions that are not combined yet: a.txt, c.txt. You need not combine them for this message"
@@ -206,8 +206,8 @@ def told_on_the_way_waits(base, others):
 # seconds: 55
 def told_on_the_way_cut(base, others):
     """A restart while both wait, one between the turn's start and its agent's first word, and one before the agent has named
-    its conversation, neither lose the request nor tell of it twice; a turn stopped before its agent had the words leaves them to the next. And the page names who
-    combines."""
+    its conversation, neither lose the request nor tell of it twice; a turn stopped before its agent had the words leaves them to the next.
+    An agent that comes back in a new conversation, as its last is too old, is told as any other. And the page names who combines."""
     w = OnTheWay(base, others, "cu", holds=("WRITTEN_HOLD",))
     h = w.h
     t = w.several("a restart while both wait", "a restart before the first word", "stopped before the first word",
@@ -283,6 +283,22 @@ def told_on_the_way_cut(base, others):
         w.does(STEP)
         w.room(8)
     piece("a restart before its conversation has a name", unnamed)
+
+    def comes_back():
+        """The step's own agent, whose last turn left the files open, is started again when that conversation is too old."""
+        what = "its own agent back after more than an hour"
+        item = w.left_open()
+        w.does(STEP)
+        w.later(4000)
+        h.move(item, "write")
+        w.does_both(item, what, n=2)
+        heard, sent, v = w.told(item), record_of(h, item, "prompt.send"), h.task(item)
+        check(sent[-2]["resumes"] and not sent[-1]["resumes"] and sum("its last one ended more than an hour ago" in x for x in notes(v)) == 1,
+              f"{what}: the turn is in a new conversation, and the item says why", json.dumps([[s["resumes"] for s in sent], notes(v)[-6:]])[:1500])
+        check(heard[0].count("The item: Two versions") == 1 and -1 < heard[0].find(MARKED) < heard[0].find("The item: Two versions") and w.states(item)[-1] == 2,
+              f"{what}: it is told of the two versions before all that its step tells an agent that starts anew", json.dumps([heard, w.states(item)])[:2500])
+        w.later(-w.ahead)
+    piece("its own agent back after more than an hour", comes_back)
 
     def the_request_stopped():
         item = w.behind(more="\noncombine say asked\noncombine waitfor go")

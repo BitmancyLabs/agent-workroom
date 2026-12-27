@@ -92,6 +92,7 @@ mod check;
 mod check_ci;
 mod check_fix;
 mod check_line;
+mod check_times;
 mod clash_count;
 mod clashing_files;
 mod clock;

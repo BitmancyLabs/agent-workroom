@@ -20,7 +20,7 @@ use super::combining::Told;
 use super::*;
 
 /// The key of the item's kept facts (`workflow_kept`) that says who wrote its work, and in which conversation.
-const WROTE: &str = "wrote";
+pub(super) const WROTE: &str = "wrote";
 /// The key that says what Workroom asked in the item's newest turn of that kind.
 const ASKED: &str = "workroom_asked";
 /// The key that names the conversations in which a turn tried things in a copy (`access: try`), each until its agent is
@@ -600,6 +600,21 @@ impl Engine {
             self.fall_back(task_id, &moved.to)?;
         }
         self.writer_goes_on(task_id, sid)
+    }
+
+    /// A step starts the agent that ran last on the item, and the last turn of its conversation ended too long ago to go
+    /// on in it ([`GOES_ON_SECS`]). Counted from the end of that turn, whatever it did. As today where the conversation is
+    /// new anyway, where the turn moves to another account, and in a step that only reads or tries things.
+    pub(super) fn ended_long_ago(&self, task_id: i64, sid: i64, access: Access) -> R<bool> {
+        let session = self.row("sessions", sid)?;
+        let new = text(&session, "agent_session").is_empty();
+        if new || access.keeps_nothing() || self.fallback_to(task_id).is_some() {
+            return Ok(false);
+        }
+        let sql = "SELECT MAX(ended_ts) AS ended FROM turns WHERE session_id = ?1";
+        let last = self.db(|c| db::one(c, sql, params![sid]))?;
+        let ended = last.and_then(|r| r["ended"].as_i64()).unwrap_or(0);
+        Ok(ended > 0 && crate::clock::clock() - ended > GOES_ON_SECS)
     }
 
     /// The turn `turn_id` has begun, on something Workroom asked for.

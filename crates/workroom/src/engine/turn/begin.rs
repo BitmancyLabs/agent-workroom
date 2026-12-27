@@ -370,6 +370,10 @@ impl Engine {
             extra.preface = format!("{told}\n\n{}", extra.preface);
         }
         self.say_who_took_it(asked, &chosen);
+        // Said of this start alone too: started again, the turn goes on in the conversation it has now.
+        if std::mem::take(&mut extra.fresh) {
+            self.tell(task_id, sid, actions::ENDED_LONG_AGO);
+        }
         if let Some(ask) = &chosen.ask {
             self.ask_kept(task_id, begun.turn_id, &extra, ask);
         }
@@ -526,6 +530,12 @@ impl Engine {
             (session, task) = self.session_and_task(asked)?;
         } else if asked.steps_agent_takes_it(extra) {
             switch = self.agent_for_turn(&task, asked.sid, asked.text)?;
+            (session, task) = self.session_and_task(asked)?;
+        }
+        if extra.fresh {
+            put_on.changed = true;
+            self.fresh_conversation(task_id, asked.sid)
+                .map_err(|e| no(500, e))?;
             (session, task) = self.session_and_task(asked)?;
         }
         // The item's account rests after its usage limit: where the person listed accounts to go on with
