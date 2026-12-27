@@ -259,6 +259,8 @@ def said_no_agent_more(base, others):
         with contextlib.closing(sqlite3.connect(h.home / "workroom.db")) as con:
             con.execute("INSERT OR REPLACE INTO workflow_kept (task_id, kind, data, ts) VALUES (?, 'choice', ?, 1)", (older, json.dumps({"word": "go", "message": ONE})))
             con.commit()
+            gone = con.execute("SELECT data FROM workflow_kept WHERE task_id = ? AND kind = 'said_dropped'", (came,)).fetchall()
+        check(ONE in str(gone), "a message that itself ends the item is remembered as one that no agent was told", str(gone))
         h.start()
         check(all(len(w.lines(t)) == n for t, n in said.items()) and w.lines(came) == [], "of words that an item's end drops nothing is said")
         for t in (final, closed, came, older):

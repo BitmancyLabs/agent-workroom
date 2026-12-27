@@ -64,11 +64,15 @@ class Told(Ahead):
         # Said a second time with the outcome behind it, which is no other turn.
         return [x[6:].replace(" | ", "\n") for x in says(self.h.task(t)) if x.startswith("told: ") and not x.endswith("OUTCOME: done")]
 
-    def once(self, t, what, *turns, last="rest", file=False):
-        """The item's turns are told these words, a list of them for each turn, once each and in this order; and nothing
-        else of what the person said."""
+    def once(self, t, what, *turns, last="rest", file=False, earlier=0):
+        """The item's turns are told these words, a list of them for each turn, once each and in this order; and nothing else
+        of what the person said, but that the turn `earlier`, of an agent back in a new conversation, has them as earlier words."""
         self.h.wait(t, lambda v: rested(v) and v["task"]["step"] == last, 60)
         heard = self.told(t)
+        if earlier:
+            del heard[earlier:earlier + (heard[earlier] == heard[earlier + 1])]  # the agent did what stood in those words again
+            heard[earlier], _, block = heard[earlier].partition("The person's earlier words")
+            check(all(x in block for x in sum(map(list, turns), [])) and "The person " not in block, f"{what}: then as earlier words", block[:900])
         order = lambda text: [x for _, x in sorted((text.find(x), x) for x in (ONE, TWO, THREE) if x in text)]
         whole = "\n".join(heard)
         check([order(x) for x in heard] == [list(x) for x in turns] and all(whole.count(x) == 1 for x in sum(map(list, turns), []))
@@ -307,7 +311,9 @@ def said_not_lost_room(base, others):
         h.go(t)
         h.wait(t, lambda v: rested(v) and v["task"]["step"] == "rest")
         new = [x["prompt"] for x in h.task(t)["turns"] if TWO in x["prompt"]]
-        check(len(new) == 1 and ONE not in new[0], "a turn that began and was cut was told: the next is not told it again", json.dumps([n, new])[:900])
+        ran, earlier = new[0], new[-1].partition("The person's earlier words")[2]  # the last is Quick's, who had the item before
+        check(len(new) == 2 and ONE not in ran and [new[1].count(x) for x in (ONE, TWO)] == [earlier.count(x) for x in (ONE, TWO)] == [1, 1],
+              "a turn that began and was cut was told: the next is not told it again, and another agent's once, as earlier words", json.dumps([n, new])[:1800])
     piece("words for a turn that a restart cut", cut)
     h.kill(signal.SIGTERM)
 
