@@ -6,6 +6,9 @@ A test acts as the people there with:
   DIR close N [WHO]                         close it
   DIR say N KEY VALUE                       what GitHub says of it (mergeStateStatus, reviewDecision, checks, isInMergeQueue,
                                             mergeCommit: none)
+  DIR ran N JOBS [STATE]                    the jobs of GitHub's own on the commit it is at now, as JSON: each [NAME, END, LOG],
+                                            END empty while it runs, LOG null where it cannot be read; and the STATE that
+                                            another service says of it. What `checks` says is said apart
   DIR add N FILE TEXT                       somebody adds a commit to its branch
   DIR update N                              GitHub's button: bring the base into its branch
   DIR onto N BRANCH                         it is to go into this branch now, made from main where it is not there
@@ -112,6 +115,8 @@ elif what == "close":
     p.update(state="CLOSED", by=args[1] if len(args) > 1 else "ann"); save()
 elif what == "say":
     of(args[0])["says"][args[1]] = args[2]; save()
+elif what == "ran":
+    p = of(args[0]); p["ran"] = {"at": tip(p), "jobs": json.loads(args[1]), "other": args[2] if len(args) > 2 else ""}; save()
 elif what == "add":
     commit(of(args[0])["branch"], "somebody's own", write(args[1], args[2]))
 elif what == "update":
@@ -220,6 +225,19 @@ elif what == "gh":
         for p in reversed(pulls):
             if "acme:" + p["branch"] == given["head"]:
                 line(p)
+    elif asked := re.search(r"repos/acme/widget/(?:commits/(\w+)/(check-runs|status)|actions/(runs)\?head_sha=(\w+))", text):
+        at, kind = asked.group(1) or asked.group(4), asked.group(2) or asked.group(3)
+        for p in (p for p in pulls if p.get("ran", {}).get("at") == at):
+            if kind == "status" and p["ran"]["other"]:
+                print(p["ran"]["other"])
+            for n, (name, end, _) in enumerate(p["ran"]["jobs"] if kind != "status" else []):
+                state, job = "completed" if end else "in_progress", p["number"] * 100 + n
+                print(state if kind == "runs" else f"{job}\t{name}\t{state}\t{end}\thttps://github.com/acme/widget/actions/runs/{p['number']}/job/{job}\t1000\t2000\t1")
+    elif asked := re.search(r"repos/acme/widget/actions/jobs/(\d+)/logs", text):
+        job = int(asked.group(1)); log = of(job // 100)["ran"]["jobs"][job % 100][2]
+        if log is None:
+            sys.stderr.write("gh: Resource not accessible by integration (HTTP 403)\n"); sys.exit(1)
+        print(log)
     elif args[:2] == ["api", "repos/acme/widget"]:
         print("false" if os.path.exists(os.path.join(here, "reader")) else "true")
     else:

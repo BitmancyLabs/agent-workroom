@@ -129,6 +129,9 @@ fn check_wrong(step: &str, check: &Value) -> String {
     } else {
         format!(" The end of what it wrote: {}", quoted_end(output))
     };
+    if check["online"] == true {
+        return format!("The last time, a check failed online.{wrote}");
+    }
     let said = if check["result"] == QUICK_FOUND {
         "quick check found something"
     } else {

@@ -456,6 +456,13 @@ machine or in the project's CI), so the command stands in one place:
   item for so long that the item cannot be moved, the conversation says so and names the step: move the item there
   yourself, with a note that the check failed (its card on the Board, Move it), or leave it as it is, and Workroom
   follows the failure at its next start.
+- **A check that fails online**, on finished work that went there as a pull request, takes the same way: the item is
+  still in the step it was finished in, so it goes where that step's `failed` leads, once all checks there have ended.
+  The agent gets what the failed check wrote, and is told so where the project's check passed at Finish on the same
+  work. What it mends goes into the same pull request when you finish again. Without `failed`, and with the workflow
+  over, the failure goes to the item's agent, as often as the project allows. Where it cannot be given to an agent
+  (another service said so, somebody added to the pull request, what it wrote cannot be read, the step it leads to has
+  had all its tries), the item waits for you.
 - <a id="combined-at-finish"></a>**Work that is combined at Finish** can go back to its reader. The approval was for the
   work before, and what is made of it and newer work of the project that changed the same lines has been read by nobody.
   Where the step the item is in when you press Finish names an outcome `combined`, the item goes where that leads:

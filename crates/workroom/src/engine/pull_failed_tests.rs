@@ -1,0 +1,413 @@
+//! Which check that failed online goes back to the task's agent, and how often, with the stand-in for GitHub of
+//! `finish_pull_tests.rs`.
+// fits: engine/pull_failed.rs engine/pull_follow.rs engine/check_ci.rs tests/fake_gh_pulls.py
+
+use super::super::finish_pull::tests::Online;
+use super::*;
+
+const LOG: &str =
+    "##[group]Run links\nbroken link: prices.html\n##[error]Process completed with exit code 1.";
+
+/// A task whose work is online, and whose checks there ended so.
+fn failed(name: &str, jobs: &Value, other: &str) -> (Online, i64) {
+    let o = Online::on(name);
+    let t = o.p.task("a.txt", "two\n");
+    o.finish(t);
+    o.there(&["say", "7", "checks", "FAILURE"]);
+    ran(&o, jobs, other);
+    (o, t)
+}
+
+fn ran(o: &Online, jobs: &Value, other: &str) {
+    o.there(&["ran", "7", &jobs.to_string(), other]);
+}
+
+fn links() -> Value {
+    json!([
+        ["spelling", "success", ""],
+        ["Links of @ann", "failure", LOG]
+    ])
+}
+
+/// How often the task's agent was sent it, or it was put in the line of turns, as the conversation says.
+fn sent(o: &Online, t: i64) -> usize {
+    o.said(t).matches("\"online_fix\":").count()
+}
+
+fn way(o: &Online, t: i64) -> String {
+    text(&o.row(t), "way").to_string()
+}
+
+/// Agents may start here, and there is room for one, which another task has: a turn that starts stands in the line.
+fn one_at_a_time(o: &mut Online) -> turn_line::Taken {
+    let gh = lock(&o.p.e.pulls.stands_in).clone();
+    o.p.e = crate::engine::tests::engine_in(&o.p.dir, "[machine]\nturns = \"1\"\n");
+    *lock(&o.p.e.pulls.stands_in) = gh;
+    let hash = crate::consent::hash(&o.p.e.facts());
+    o.p.e.accept_consent(&hash).unwrap();
+    let other = o.p.task("b.txt", "two\n");
+    let extra = composer::Extra::default();
+    o.p.e.place(other, "claude", true, &extra).unwrap().unwrap()
+}
+
+/// The clock's look, whose work is done here and not on a thread.
+fn goes(o: &Online, t: i64) {
+    o.p.e.online_failure_goes(t);
+}
+
+#[test]
+fn it_goes_back_once_for_each_commit_also_after_a_restart() {
+    let (mut o, t) = failed("pf-once", &links(), "");
+    let _room = one_at_a_time(&mut o);
+    o.look();
+    assert_eq!(way(&o, t), GOES_BACK);
+    let place = o.p.view(t);
+    assert_eq!(place["still"], false, "{place}");
+    assert!(text(&place, "why").contains("Links of @ann"), "{place}");
+    let check = o.p.e.online_failure(t).unwrap();
+    let told = check_fix::online_told("make test", text(&check, "output"));
+    assert!(told.contains("broken link: prices.html"), "{told}");
+    assert!(told.contains("`make test` passed on this same work"));
+    assert!(
+        !told.contains("Links of") && !told.contains("@ann"),
+        "{told}"
+    );
+    goes(&o, t);
+    assert_eq!(sent(&o, t), 1, "{}", o.said(t));
+    assert_eq!((way(&o, t), o.p.notices("pull-")), ("check".into(), 0));
+    o.look();
+    goes(&o, t);
+    // Stopped after it was sent and before the row said so: the next Workroom reads that in the conversation.
+    let cut = "UPDATE pull_requests SET way = 'goes_back', failed = json_remove(failed, '$.given') WHERE task_id = ?1";
+    o.p.set(cut, t);
+    o.p.e = crate::engine::finish_line::tests::open(&o.p.dir);
+    goes(&o, t);
+    assert_eq!((sent(&o, t), way(&o, t)), (1, "check".into()));
+    assert_eq!(kept(&o.row(t))["given"], true);
+}
+
+#[test]
+fn nothing_goes_back_while_one_still_runs() {
+    let runs = json!([["links", "failure", LOG], ["spelling", "", ""]]);
+    let (o, t) = failed("pf-runs", &runs, "");
+    let waits = |o: &Online| {
+        o.look();
+        goes(o, t);
+        assert_eq!((way(o, t), sent(o, t)), (String::new(), 0));
+        assert_eq!(o.p.e.standing_word(t), "online");
+    };
+    waits(&o);
+    // Another service's word on the commit is still to come.
+    ran(&o, &links(), "pending");
+    waits(&o);
+    ran(&o, &links(), "success");
+    o.look();
+    assert_eq!(way(&o, t), GOES_BACK);
+    // One that never ends does not hold it up for ever: then the person has it.
+    let (o, t) = failed("pf-runs-on", &runs, "");
+    let sql = "UPDATE pull_requests SET since = since - 8000 WHERE task_id = ?1";
+    o.p.set(sql, t);
+    o.look();
+    let place = o.p.view(t);
+    assert_eq!(place["still"], true, "{place}");
+    assert!(text(&place, "why").contains("have not ended"), "{place}");
+}
+
+#[test]
+fn what_no_agent_can_mend_is_the_persons_and_says_why() {
+    // Another service said so, or a run was cancelled: there are no lines to give.
+    let cancelled = json!([["links", "cancelled", ""]]);
+    for (n, (jobs, other)) in [(json!([]), "failure"), (cancelled, "")].iter().enumerate() {
+        let (o, t) = failed(&format!("pf-other-{n}"), jobs, other);
+        o.look();
+        goes(&o, t);
+        assert_eq!((way(&o, t), sent(&o, t)), ("check".into(), 0));
+        assert_eq!(o.p.e.standing_word(t), "online_back");
+        let why = text(&o.p.view(t), "why").to_string();
+        assert!(why.contains("GitHub has no lines of it"), "{why}");
+        assert_eq!(o.p.notices("pull-"), 1);
+    }
+    // The sign-in may not read what a job wrote: asked for a few times.
+    let (o, t) = failed("pf-unread", &json!([["links", "failure", null]]), "");
+    o.look();
+    o.look();
+    assert_eq!((way(&o, t), o.p.notices("pull-")), (String::new(), 0));
+    o.look();
+    goes(&o, t);
+    let why = text(&o.p.view(t), "why").to_string();
+    assert!(why.contains("could not be read"), "{why}");
+    assert_eq!((sent(&o, t), o.p.notices("pull-")), (0, 1));
+}
+
+#[test]
+fn a_commit_that_somebody_added_there_is_not_the_agents() {
+    let o = Online::on("pf-added");
+    let t = o.p.task("a.txt", "two\n");
+    o.finish(t);
+    o.there(&["add", "7", "b.txt", "of somebody"]);
+    o.there(&["say", "7", "checks", "FAILURE"]);
+    ran(&o, &links(), "");
+    o.look();
+    goes(&o, t);
+    assert_eq!((way(&o, t), sent(&o, t)), ("check".into(), 0));
+    assert!(o.p.e.online_failure(t).is_none());
+    assert_eq!(o.p.e.standing_word(t), "online_back");
+}
+
+#[test]
+fn the_rounds_and_the_setting_are_those_of_a_check_at_finish() {
+    let (o, t) = failed("pf-rounds", &links(), "");
+    let prompt = |text: String| {
+        o.p.e
+            .emit(t, 0, "prompt", json!({"by": "workroom", "text": text}))
+    };
+    // One of each: they count together.
+    prompt(check_fix::fix_prompt("x", ("it failed", true), "", 1, 2));
+    prompt(check_fix::online_told("", LOG));
+    o.look();
+    goes(&o, t);
+    let said = o.said(t);
+    assert!(
+        said.contains(
+            "A check failed again, this time online. Workroom sent it back to the agent 2 times"
+        ),
+        "{said}"
+    );
+    assert_eq!((sent(&o, t), way(&o, t)), (0, "check".into()));
+    assert_eq!(o.p.e.standing_word(t), "online_back");
+    assert_eq!(o.p.notices("pull-"), 1);
+
+    let (o, t) = failed("pf-never", &links(), "");
+    let never = project_folder::set("check_fix = '0'", 1);
+    o.p.set(&never, o.p.project);
+    o.look();
+    goes(&o, t);
+    let said = o.said(t);
+    assert!(
+        said.contains("settings say not to send a failed check back"),
+        "{said}"
+    );
+    assert_eq!((sent(&o, t), way(&o, t)), (0, "check".into()));
+}
+
+/// The task, and `beside`, are on a workflow whose step `done` says that `failed` leads to `build`, which has `limit`.
+fn on_a_workflow(o: &Online, t: i64, limit: &str, beside: Option<i64>) {
+    let parsed = format!(
+        r#"{{"steps": [{{"id": "build", "name": "Building", "category": "active", {limit}}},
+            {{"id": "done", "name": "Finished", "category": "done", "final": true, "outcomes": {{"failed": "build"}}}}]}}"#
+    );
+    let sql = "INSERT INTO workflow_versions (sha, workflow, text, parsed, created_ts) VALUES ('v1', 'mine', '', ?1, 1)";
+    o.p.e.db(|c| db::exec(c, sql, params![parsed])).unwrap();
+    let on = |id: i64, step: &str| {
+        let sql = format!(
+            "UPDATE tasks SET workflow = 'mine', workflow_sha = 'v1', step = '{step}', visits = '{{\"build\":1}}' WHERE id = ?1"
+        );
+        o.p.set(&sql, id);
+    };
+    on(t, "done");
+    if let Some(other) = beside {
+        on(other, "build");
+    }
+}
+
+/// How often the workflow followed it.
+fn followed(o: &Online, t: i64) -> usize {
+    o.said(t).matches("\"result\":\"failed\"").count()
+}
+
+#[test]
+fn a_workflow_whose_step_has_had_its_tries_stops_once_and_the_person_has_it() {
+    let (o, t) = failed("pf-capped", &links(), "");
+    on_a_workflow(&o, t, r#""max_visits": 1"#, None);
+    o.look();
+    goes(&o, t);
+    goes(&o, t);
+    let said = o.said(t);
+    assert_eq!(said.matches("The workflow stopped").count(), 1, "{said}");
+    assert!(said.contains("The last time, a check failed online. The end"));
+    assert_eq!((followed(&o, t), sent(&o, t)), (1, 0), "{said}");
+    assert_eq!(way(&o, t), "check");
+    assert_eq!(o.p.e.standing_word(t), "online_back");
+    let place = o.p.view(t);
+    let why = text(&place, "why");
+    assert!(why.contains("Its agent was not given that"), "{place}");
+    assert_eq!(o.p.notices("pull-"), 1);
+}
+
+/// One whose failed check leads to a step that is full, and the task that is in there.
+fn before_a_full_step(name: &str) -> (Online, i64, i64) {
+    let o = Online::on(name);
+    let rules = project_folder::set("finish_merge = 'rules'", 1);
+    o.p.set(&rules, o.p.project);
+    std::fs::write(o.p.dir.join("state"), "BLOCKED").unwrap();
+    let t = o.p.task("a.txt", "two\n");
+    o.finish(t);
+    o.look();
+    o.there(&["say", "7", "checks", "FAILURE"]);
+    ran(&o, &links(), "");
+    let other = o.p.task("b.txt", "two\n");
+    on_a_workflow(&o, t, r#""max_items": 1"#, Some(other));
+    // One that was in the step before comes back to it past the limit.
+    o.p.set("UPDATE tasks SET visits = '{}' WHERE id = ?1", t);
+    o.look();
+    goes(&o, t);
+    (o, t, other)
+}
+
+#[test]
+fn one_that_waits_for_room_keeps_no_look_from_the_projects_others() {
+    let (o, t, _) = before_a_full_step("pf-room-beside");
+    o.p.wait("GitHub to be told", || {
+        text(&o.row(t), "rules") == pull_rules::HELD
+    });
+    let beside = o.p.task("c.txt", "two\n");
+    o.finish(beside);
+    o.look();
+    o.there(&["merge", "8", "squash"]);
+    // The clock's look, in its order.
+    o.p.e.pull_look_now(o.p.project);
+    o.p.e.online_failures_go();
+    o.p.e.pulls_soon();
+    o.p.wait("the other one to come in", || o.p.state(beside) == "merged");
+    assert_eq!(way(&o, t), GOES_BACK);
+}
+
+#[test]
+fn where_the_step_is_full_it_waits_for_room_once_and_goes_when_there_is_some() {
+    let (o, t, other) = before_a_full_step("pf-room");
+    goes(&o, t);
+    let said = o.said(t);
+    assert_eq!((followed(&o, t), sent(&o, t)), (1, 0), "{said}");
+    assert_eq!(said.matches("Waits for room").count(), 1, "{said}");
+    assert_eq!(way(&o, t), GOES_BACK);
+    o.p.wait("GitHub to be told", || o.pulls()[0]["auto"].is_null());
+    // The other one leaves the step.
+    o.p.set("UPDATE tasks SET step = 'done' WHERE id = ?1", other);
+    o.p.e.room_soon();
+    o.p.wait("it to move", || {
+        o.said(t).contains("Moved from Finished to Building")
+    });
+    o.p.wait("the clock's look to find it moved", || {
+        o.p.e.online_failures_go();
+        way(&o, t) == "check"
+    });
+    assert_eq!(followed(&o, t), 1);
+    assert_eq!(kept(&o.row(t))["given"], true);
+}
+
+#[test]
+fn one_whose_workflow_has_it_already_is_not_sent_to_its_agent_too() {
+    let (o, t) = failed("pf-has-it", &links(), "");
+    on_a_workflow(&o, t, r#""max_visits": 3"#, None);
+    o.look();
+    // As a start or the end of a pause finds it, before the wait is taken up again.
+    let waits = json!({"running": {"action": "run_check", "step": "done", "trigger": "enter", "by": "online"}});
+    let sql = format!("UPDATE tasks SET flow = '{waits}' WHERE id = ?1");
+    o.p.set(&sql, t);
+    goes(&o, t);
+    let said = o.said(t);
+    assert!(!said.contains("\"online_"), "{said}");
+    assert_eq!(way(&o, t), GOES_BACK);
+}
+
+#[test]
+fn nothing_is_concluded_while_its_workflow_acts_on_it() {
+    let (o, t) = failed("pf-acts", &links(), "");
+    on_a_workflow(&o, t, r#""max_visits": 3"#, None);
+    o.look();
+    // In the middle of a move: the item is in its new step, and the conversation does not say so yet.
+    lock(&o.p.e.flowing).insert(t);
+    o.p.set("UPDATE tasks SET step = 'build' WHERE id = ?1", t);
+    goes(&o, t);
+    let said = o.said(t);
+    assert!(!said.contains("\"online_"), "{said}");
+    assert_eq!(way(&o, t), GOES_BACK, "not said to be the person's");
+    // Said, and the step's own actions still to come.
+    let moved =
+        json!({"text": "Moved.", "moved": {"from": "done", "to": "build", "by": "workflow"}});
+    o.p.e.emit(t, 0, "note", moved);
+    goes(&o, t);
+    assert_eq!(way(&o, t), GOES_BACK, "not said to be given");
+    lock(&o.p.e.flowing).remove(&t);
+    goes(&o, t);
+    assert_eq!(way(&o, t), "check");
+    assert_eq!(kept(&o.row(t))["given"], true);
+}
+
+#[test]
+fn in_a_paused_project_it_is_the_persons_until_that_goes_on() {
+    let (o, t) = failed("pf-paused", &links(), "");
+    let pause = |ts: i64| {
+        let sql = format!("UPDATE projects SET paused_ts = {ts} WHERE id = ?1");
+        o.p.set(&sql, o.p.project);
+    };
+    pause(5);
+    o.look();
+    let place = o.p.view(t);
+    assert_eq!(place["still"], true, "{place}");
+    assert!(
+        text(&place, "why").contains("while the project is paused"),
+        "{place}"
+    );
+    pause(0);
+    o.look();
+    assert_eq!(way(&o, t), GOES_BACK);
+    let why = || text(&o.p.view(t), "why").to_string();
+    assert!(why().ends_with("Its agent gets that next"), "{}", why());
+    // Paused only now, after its lines were read.
+    pause(5);
+    let once = "Its agent gets that once the project goes on";
+    assert!(why().ends_with(once), "{}", why());
+}
+
+#[test]
+fn github_does_not_merge_what_went_back() {
+    let mut o = Online::on("pf-held");
+    let _room = one_at_a_time(&mut o);
+    let rules = project_folder::set("finish_merge = 'rules'", 1);
+    o.p.set(&rules, o.p.project);
+    std::fs::write(o.p.dir.join("state"), "BLOCKED").unwrap();
+    let t = o.p.task("a.txt", "two\n");
+    o.finish(t);
+    o.look();
+    assert_eq!(o.pulls()[0]["auto"], "squash");
+    o.there(&["say", "7", "checks", "FAILURE"]);
+    ran(&o, &links(), "");
+    o.look();
+    goes(&o, t);
+    o.p.wait("GitHub to be told", || o.pulls()[0]["auto"].is_null());
+    o.look();
+    assert_eq!(text(&o.row(t), "rules"), pull_rules::HELD);
+    assert_eq!(o.pulls()[0]["state"], "OPEN");
+}
+
+#[test]
+fn a_new_commit_is_asked_about_anew_and_a_closed_task_not_at_all() {
+    let (o, t) = failed("pf-anew", &links(), "");
+    o.look();
+    goes(&o, t);
+    assert_eq!(way(&o, t), "check");
+    // More work of the task's is sent, and fails there too.
+    o.p.works(t, "a.txt", "three\n");
+    assert!(o.p.e.online_failure(t).is_none());
+    o.finish(t);
+    assert!(
+        kept(&o.row(t)).is_null(),
+        "what is kept is of the commit before"
+    );
+    ran(&o, &links(), "");
+    o.look();
+    assert_eq!(way(&o, t), GOES_BACK);
+    // Discarded before its agent got it, nothing is sent.
+    o.p.e.discard(t).unwrap();
+    goes(&o, t);
+    assert!(o.p.e.online_failure(t).is_none());
+    assert_eq!((sent(&o, t), o.p.state(t)), (0, "discarded".into()));
+    // Merged there all the same, failed check or not: it comes in, and nothing is sent.
+    let (o, t) = failed("pf-merged", &links(), "");
+    o.look();
+    o.there(&["merge", "7", "squash"]);
+    o.look();
+    goes(&o, t);
+    assert_eq!((sent(&o, t), o.p.state(t)), (0, "merged".into()));
+}

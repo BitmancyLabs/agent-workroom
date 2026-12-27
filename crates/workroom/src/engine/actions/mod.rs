@@ -126,6 +126,8 @@ fn actor_of(org: &str, workflow: &str) -> String {
 
 /// What a [`Cause`] is `by` where the project's check failed at Finish (`project_check.rs`).
 const BY_FINISH: &str = "finish";
+/// The same where one failed online, on what a Finish sent there.
+const BY_ONLINE: &str = "online";
 /// The same where the item's work was combined with newer work at Finish (`combined.rs`).
 const BY_COMBINED: &str = "combined";
 
@@ -1521,6 +1523,8 @@ impl Engine {
         // Why an item goes on that rested, finished by the person.
         let how = if chain.cause.by == BY_FINISH && chain.moves == 0 {
             format!("{how}, because the project's check failed at Finish")
+        } else if chain.cause.by == BY_ONLINE && chain.moves == 0 {
+            format!("{how}, because a check failed online")
         } else if chain.cause.by == BY_COMBINED && chain.moves == 0 {
             format!("{how}, because its work was combined with newer work at Finish")
         } else {
