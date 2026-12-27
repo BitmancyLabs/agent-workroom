@@ -525,6 +525,23 @@ impl Engine {
             .unwrap_or_else(|| self.speaker(task)))
     }
 
+    /// The last message on the item, in whichever turn, where the agent on it now said it; else empty. Not an error, such as
+    /// a usage limit's, which a program may say as a message too.
+    pub(super) fn own_last(&self, task: i64) -> R<String> {
+        let sql = "SELECT e.id, json_extract(e.data, '$.text') AS text FROM events e \
+             WHERE e.task_id = ?1 AND e.kind IN ('say', 'result') AND json_extract(e.data, '$.text') != '' \
+             AND NOT EXISTS (SELECT 1 FROM events r WHERE r.task_id = ?1 AND r.kind = 'result' AND r.id >= e.id \
+               AND json_extract(r.data, '$.is_error') = 1 AND trim(json_extract(r.data, '$.text'), char(9, 10, 13, 32)) \
+                 = trim(json_extract(e.data, '$.text'), char(9, 10, 13, 32))) \
+             ORDER BY e.id DESC LIMIT 1";
+        let Some(last) = self.db(|c| db::one(c, sql, params![task]))? else {
+            return Ok(String::new());
+        };
+        let own = self.who_spoke(task, last["id"].as_i64().unwrap_or(0))? == self.speaker(task);
+        let text = last["text"].as_str().filter(|_| own);
+        Ok(text.unwrap_or("").trim().to_string())
+    }
+
     fn role_of(&self, session: i64) -> R<Value> {
         let row = self.db(|c| {
             db::one(
@@ -633,6 +650,18 @@ mod tests {
 
     fn person(text: &str) -> Value {
         json!({"text": text, "by": "person", "role": "author", "agent": "Ada"})
+    }
+
+    #[test]
+    fn an_error_that_ends_in_a_line_break_is_not_the_agents_last_message() {
+        let dir = testdir::TestDir::new("wr", "own-last");
+        let e = crate::engine::tests::engine_in(&dir, "");
+        let t = task(&e, "Bread", "idle", 0);
+        event(&e, t, "say", json!({"text": "Built.\n"}));
+        event(&e, t, "say", json!({"text": "No credit.\r\n"}));
+        let refused = json!({"text": "No credit.", "is_error": true});
+        event(&e, t, "result", refused);
+        assert_eq!(e.own_last(t).unwrap(), "Built.");
     }
 
     #[test]
