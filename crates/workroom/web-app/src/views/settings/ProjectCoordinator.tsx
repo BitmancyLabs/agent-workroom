@@ -1,24 +1,24 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { useState } from "react";
 import { hide } from "../../lib/overlay";
 import { Choose, type Option } from "../../lib/Choose";
 import { Switch } from "@/components/ui/switch";
 import { ForOthers } from "@/components/app/who-can-use";
 import { useNamedAgents } from "../NewTask";
 import { go } from "../../lib/route";
-import { CardFoot, CardRow, useCardSave } from "./cards";
+import { CardFoot, CardRow, useCardSave, useField } from "./cards";
 
 // The project's coordinator, as a Claude project has one: an agent with a conversation of its own that starts this
 // project's tasks and steers them. Off until the person turns it on; it wakes on news of the project, never on a timer.
 export function ProjectCoordinator({ p, st }: { p: any; st: any }) {
   const { agents, others } = useNamedAgents(String(p.id));
-  const [on, setOn] = useState(p.lead_on === 1);
-  const [agent, setAgent] = useState<string>(p.lead_agent ?? "");
+  const card = useCardSave(`/api/projects/${p.id}/coordinator`);
+  const [on, setOn] = useField(card, p.lead_on === 1);
+  const [agent, setAgent] = useField<string>(card, p.lead_agent ?? "");
   // It only proposes until the person says it may start tasks: starting work, and spending on it, is theirs to choose.
   const savedMay = p.lead_may === "make" ? "make" : "propose";
-  const [may, setMay] = useState<string>(savedMay);
-  const [wakes, setWakes] = useState(String(p.lead_wakes ?? 24));
-  const { why, edited, save } = useCardSave(`/api/projects/${p.id}/coordinator`);
+  const [may, setMay] = useField<string>(card, savedMay);
+  const [wakes, setWakes] = useField(card, String(p.lead_wakes ?? 24));
+  const { why, save } = card;
   const lead = (st?.tasks ?? []).find((t: any) => t.id === p.lead_task && t.lead_of === p.id);
   const same = on === (p.lead_on === 1) && agent === (p.lead_agent ?? "") && may === savedMay
     && wakes === String(p.lead_wakes ?? 24);
@@ -35,17 +35,17 @@ export function ProjectCoordinator({ p, st }: { p: any; st: any }) {
     <section className="settings-sec" data-section="coordinator" id="ps-coordinator"><h3 className="text-balance">Coordinator</h3>
       <p className="dim small">An agent with a conversation of its own that keeps this project moving: it reads where each task stands (in short, not whole conversations), proposes tasks (or starts them, when you let it), messages their agents, and tells you what needs you. Workroom wakes it when a task it started ends a turn, fails or waits for you, and when any task ends: never on a timer, and not when nothing changed. It cannot answer a permission request, merge, finish or discard a task, or change a workflow, a rule or a setting.</p>
       <CardRow name="coordinator.on" label="On" htmlFor="ps-lead-on" help="Turned on, its conversation starts and it looks at the project. Turned off, it stops and its conversation stays as a quick chat.">
-        <Switch id="ps-lead-on" checked={on} onCheckedChange={(v) => { setOn(v); edited(); }} aria-label="Turn the project's coordinator on" />
+        <Switch id="ps-lead-on" checked={on} onCheckedChange={setOn} aria-label="Turn the project's coordinator on" />
       </CardRow>
       <CardRow name="coordinator.agent" label="Runs as" help="A named agent of this project's organization, or the project's own agent. A change applies to a new conversation.">
-        <Choose id="ps-lead-agent" name="ps-lead-agent" label="Runs as" variant="field" value={agentOptions.some(([v]) => v === agent) ? agent : ""} onChange={(v) => { setAgent(v); edited(); }} options={agentOptions} />
+        <Choose id="ps-lead-agent" name="ps-lead-agent" label="Runs as" variant="field" value={agentOptions.some(([v]) => v === agent) ? agent : ""} onChange={setAgent} options={agentOptions} />
         <ForOthers id="ps-lead-for-others" agents={others} />
       </CardRow>
       <CardRow name="coordinator.may" label="Work it finds" help="Whether it starts tasks itself, inside this project and its budgets, or only proposes them.">
-        <Choose id="ps-lead-may" name="ps-lead-may" label="Work it finds" variant="field" value={may} onChange={(v) => { setMay(v); edited(); }} options={mayOptions} />
+        <Choose id="ps-lead-may" name="ps-lead-may" label="Work it finds" variant="field" value={may} onChange={setMay} options={mayOptions} />
       </CardRow>
       <CardRow name="coordinator.wakes" label="News a day" htmlFor="ps-lead-wakes" help="How often in a day news of the project may start it (1 to 200). Past that, news waits for its next turn.">
-        <input id="ps-lead-wakes" type="number" min={1} max={200} className="mono" value={wakes} onChange={(e) => { setWakes(e.target.value); edited(); }}
+        <input id="ps-lead-wakes" type="number" min={1} max={200} className="mono" value={wakes} onChange={(e) => setWakes(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !same) onSave(); }} />
       </CardRow>
       <CardFoot id="ps-lead-save" words="Save the coordinator" same={same} why={why} onSave={onSave}>

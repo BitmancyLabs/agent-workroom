@@ -10,17 +10,22 @@ import { toast } from "../../lib/toast";
 type Said = string | { warning: string };
 
 // A card's Save: the last refusal goes, the change is sent, the page says that it is saved and reads its state again.
-// Refused, `why` holds the reason, for CardFoot to show, until the person changes something (`edited`) or saves again.
+// Refused, `why` holds the reason, for CardFoot to show, until the person changes something (`useField`) or saves again.
 // What a card does besides, it names where it saves:
 //   said        what the page says; a function where that depends on the server's answer
 //   beforeSaid  done as soon as the server took the change
 //   afterState  done once the page's state is read again
 export function useCardSave(path: string) {
   const [why, setWhy] = useState("");
+  // The saves are counted, for `useField`: `turn` is the one that takes what is changed now, `taken` the last that worked.
+  const [turn, setTurn] = useState(0);
+  const [taken, setTaken] = useState(-1);
   const save = async (body: unknown, { said, beforeSaid, afterState }: { said: Said | ((answer: any) => Said); beforeSaid?: () => void; afterState?: () => void }) => {
     setWhy("");
+    setTurn(turn + 1);
     try {
       const answer = await api("POST", path, body);
+      setTaken((last) => Math.max(last, turn));
       beforeSaid?.();
       const words = typeof said === "function" ? said(answer) : said;
       if (typeof words === "string") toast(words); else toast(words.warning, true);
@@ -28,7 +33,22 @@ export function useCardSave(path: string) {
       afterState?.();
     } catch (e) { setWhy((e as Error).message); }
   };
-  return { why, edited: () => setWhy(""), save };
+  return { why, edited: () => setWhy(""), save, turn, taken };
+}
+
+// A value of a card, as `useState`: what is saved now (`saved`), until the person changes it. When something else is saved
+// for it, here or elsewhere, the card shows that, but never in place of a change that is not saved yet: one made while a
+// Save is under way is newer than what the page then reads.
+export function useField<T>(card: ReturnType<typeof useCardSave>, saved: T): [T, (value: T) => void] {
+  const now = JSON.stringify(saved);
+  const [value, setValue] = useState(saved);
+  const [was, setWas] = useState(now);
+  const [changed, setChanged] = useState(-1); // the save that takes the person's last change of it; -1: none
+  if (was !== now) {
+    setWas(now);
+    if (changed <= card.taken) setValue(saved);
+  }
+  return [value, (v) => { setValue(v); setChanged(card.turn); card.edited(); }];
 }
 
 // A card's foot: its Save, and under it why the last one was refused. `same`: nothing is changed, so nothing to save.
