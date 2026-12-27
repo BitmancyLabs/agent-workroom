@@ -380,6 +380,19 @@ pub(super) struct AgentSwitch {
 /// What an agent is told that goes on in the conversation it wrote the item's work in.
 pub(super) const WROTE_IT: &str = "You wrote this item's work, in an earlier step of its workflow. It may have changed since: read a file again before you change it.";
 
+/// What it is told where that conversation ended too long ago to go on in it, and the step starts it in a new one.
+pub(super) const WROTE_IT_EARLIER: &str = "You wrote this item's work, in an earlier conversation. This one is new, because that one ended more than an hour ago. The work is in your working folder as you left it, but for what was changed there since. You have read none of it in this conversation: read a file before you change it.";
+
+/// What stands above the person's words from before it, and above the agent's own last ones.
+const PERSON_EARLIER: &str = "The person's earlier words on this item, from before this conversation, oldest first. They still hold; what the person says now comes after them and holds where the two differ:";
+const OWN_LAST: &str = "What you said yourself at the end of your last turn on this item, in the earlier conversation. These are your own words, not the person's:";
+/// The most characters told of each, with what stands above the person's.
+const MAX_PERSON_EARLIER: usize = 6000;
+const MAX_OWN_LAST: usize = 4000;
+
+/// What the person is told of that, once the turn has begun.
+pub(super) const ENDED_LONG_AGO: &str = "A new conversation: its last one ended more than an hour ago, and going on would have meant reading all of it again.";
+
 impl AgentSwitch {
     /// What the agent is told before `message` when that is what the turn sends after all: a waiting message is
     /// sent as it is when it leaves the line, which the person may have changed since it was picked to go.
