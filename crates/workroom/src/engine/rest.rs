@@ -37,6 +37,8 @@ pub const AFTER_RESET_SECS: i64 = 15;
 /// the person.
 const RETRY_SECS: i64 = 600;
 const MOST_TRIES: i64 = 6;
+/// A turn that goes on by itself and is put off for longer than this says so in the conversation.
+pub(super) const WORTH_SAYING_SECS: i64 = 60;
 /// How the outcome of a turn that a restart cut ends while it is to start again by itself (`recover.rs`), and what
 /// takes its place when that start is not to come any more. Kept in the database, so `database/put_back.rs` has both.
 pub(super) const GOES_ON: &str = "; it goes on by itself";
@@ -520,13 +522,18 @@ impl Engine {
 
     /// Why the last start of the task's kept turn was refused: `resume_tick` leaves it in the note that says so.
     pub(super) fn start_refused(&self, task_id: i64, since: Option<i64>) -> String {
+        self.last_noted(task_id, since, "$.start_refused")
+    }
+
+    /// What the last note of the task that has `key` in its data keeps there, since its kept turn waits.
+    pub(super) fn last_noted(&self, task_id: i64, since: Option<i64>, key: &str) -> String {
         self.db(|c| {
             db::one(
                 c,
-                "SELECT json_extract(data, '$.start_refused') AS why FROM events WHERE task_id = ?1 AND kind = 'note' \
-                 AND ts >= ?2 AND json_valid(data) AND json_extract(data, '$.start_refused') IS NOT NULL \
+                "SELECT json_extract(data, ?3) AS why FROM events WHERE task_id = ?1 AND kind = 'note' \
+                 AND ts >= ?2 AND json_valid(data) AND json_extract(data, ?3) IS NOT NULL \
                  ORDER BY id DESC LIMIT 1",
-                params![task_id, since.unwrap_or(0)],
+                params![task_id, since.unwrap_or(0), key],
             )
         })
         .ok()
@@ -544,10 +551,14 @@ impl Engine {
     ///
     /// While "Before you start" is not accepted nothing is tried and nothing given up: an update may ask for it in the
     /// night, and all of it goes on at the first look after the person accepted.
-    pub(super) fn resume_tick(self: &Arc<Self>, now: i64) {
+    ///
+    /// Returns the turns that wait for a later reset now, each with its task, its session and when it starts: whoever
+    /// calls has the conversation say so (`say_rests`).
+    pub(super) fn resume_tick(self: &Arc<Self>, now: i64) -> Vec<(i64, i64, i64)> {
+        let later = Mutex::new(Vec::new());
         // Workroom waits to restart: all of it waits for that.
         if self.starts_no_turns() {
-            return;
+            return Vec::new();
         }
         // A rest is kept for the margin after its reset too, so that what waited for it goes only then.
         let _ = self.db(|c| {
@@ -558,12 +569,12 @@ impl Engine {
             )
         });
         if self.require_consent().is_err() {
-            return;
+            return Vec::new();
         }
         let Ok(due) = self.db(|c| {
             db::rows(
                 c,
-                "SELECT r.session_id, r.task_id, r.prompt, r.request, r.by, r.principal, r.chain, r.hop, r.tries, r.why,
+                "SELECT r.session_id, r.task_id, r.at, r.prompt, r.request, r.by, r.principal, r.chain, r.hop, r.tries, r.why,
                    r.held, r.extra, r.person_id, r.cut_turn, r.since AS began, t.state AS task_state,
                    (SELECT COUNT(*) FROM turns u JOIN sessions s ON s.id = u.session_id
                      WHERE s.task_id = r.task_id AND u.started_ts >= r.since AND u.id > r.cut_turn) AS since
@@ -572,7 +583,7 @@ impl Engine {
                 params![now],
             )
         }) else {
-            return;
+            return Vec::new();
         };
         // Side by side, so that a small one does not wait for a large one's files to be copied; the last is waited for,
         // since the messages below go after the cut turns.
@@ -625,6 +636,11 @@ impl Engine {
                         params![until + AFTER_RESET_SECS, sid],
                     )
                 });
+                // The time before it tells what was said already, also after a restart: a few seconds more are no news.
+                let at = until + AFTER_RESET_SECS;
+                if at > r["at"].as_i64().unwrap_or(0).max(now) + WORTH_SAYING_SECS {
+                    lock(&later).push((task_id, sid, at));
+                }
                 return;
             }
             let text = |k: &str| r[k].as_str().unwrap_or("").to_string();
@@ -725,6 +741,7 @@ impl Engine {
                 self.send_queued(task_id);
             }
         });
+        later.into_inner().unwrap_or_default()
     }
 }
 

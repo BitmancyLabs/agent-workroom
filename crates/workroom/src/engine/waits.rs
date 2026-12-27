@@ -194,6 +194,71 @@ impl Engine {
         )
     }
 
+    /// Say in the conversation which turns `resume_tick` has just put off until a later reset. Where the agent is paused
+    /// too, the reset alone starts nothing: both are named, since nothing is said when one of them is over.
+    pub(super) fn say_rests(&self, later: Vec<(i64, i64, i64)>) {
+        for (id, sid, at) in later {
+            let task = self.row("tasks", id).unwrap_or_default();
+            let why = match self.pause_on_next(&task) {
+                Some(pause) => format!(
+                    "{}, and its account reached its usage limit. This task goes on once you start that agent again, but not before {}.",
+                    pause.why(),
+                    rest::when(at)
+                ),
+                None => limit(at)["why"].as_str().unwrap_or("").to_string(),
+            };
+            self.tell(id, sid, &why);
+        }
+    }
+
+    /// Say in the conversation what `resume_tick` stops at before it reads the kept turns: "Before you start", or a
+    /// restart that waits. Once each, for a turn that should have started more than a minute ago. The other waits are
+    /// said where they begin; so is the restart that a turn is held back for (`hold_turn`), and what Workroom asked for
+    /// in between stands in the conversation itself.
+    pub(super) fn say_put_off(&self, now: i64) {
+        let all = HoldsAll::default();
+        let over = if all.consent(self) {
+            consent(None)
+        } else if let Some(update) = all.restart(self) {
+            restarting(update)
+        } else {
+            return;
+        };
+        let [what, why] = ["for", "why"].map(|k| over[k].as_str().unwrap_or(""));
+        let due = self.db(|c| {
+            db::rows(
+                c,
+                "SELECT session_id, task_id, held, since FROM resume_after_limit \
+                 WHERE at + ?1 < ?2 AND (held = 0 OR ?3 = 'consent')",
+                params![rest::WORTH_SAYING_SECS, now, what],
+            )
+        });
+        for r in due.unwrap_or_default() {
+            let id = r["task_id"].as_i64().unwrap_or(0);
+            let Ok(task) = self.row("tasks", id) else {
+                continue;
+            };
+            let waits = task["state"] == TaskState::Idle
+                || r["held"] == 1 && task["state"] == TaskState::New;
+            if !waits
+                || self.in_line(id)
+                || self.asks_now(id)
+                || self.bringing_back(id)
+                || self.last_noted(id, r["since"].as_i64(), "$.put_off") == what
+            {
+                continue;
+            }
+            // Where its account rests or its agent is paused too, it does not go on right after this.
+            let more = self.rests_until(id).is_some() || self.pause_on_next(&task).is_some();
+            let said = match why.split_once(" This task") {
+                Some((first, _)) if more => first,
+                _ => why,
+            };
+            let sid = r["session_id"].as_i64().unwrap_or(0);
+            self.emit(id, sid, "note", json!({"text": said, "put_off": what}));
+        }
+    }
+
     /// A task's place in the line as it is told (`line_view`'s, or null). Nothing of the line starts while "Before you
     /// start" is not accepted or a restart waits, whatever room there is; what holds this task alone is said first.
     ///

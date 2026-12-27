@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-26",
+  "time": "22:12",
+  "kind": "fixed",
+  "title": "A turn that goes on later says why",
+  "body": "A turn that was to go on by itself, such as after a restart, and has to wait now says so in the conversation: that its account reached its usage limit and when it starts, that “Before you start” waits for you, or that Workroom is restarting.",
+  "open": "",
+  "moved": []
+}
