@@ -55,6 +55,9 @@ def empty_folder(base, others):
     goes_on(plain := task("Plain"), run(plain, "make", "helper mkdir out\n"))
     seen = run(plain, "ls out", "helper ls -A out\n")
     check((builds / f"a{plain}/out/a").exists() and "a\nb" in seen, "what is built is kept beside the agent's folder", seen)
+    own = [run(plain, x) for x in ("echo mine > a.txt; make; cat out/a", "make; cat out/a out/b", "make; echo done")]
+    check("mine" in own[0] and "built a" in own[1] and "built b" not in own[1] and "changed a\nfirst b\n" in own[1] and "built" not in own[2],
+          "what a run built from a file it changed only in its copy is built again in the next run, once", json.dumps(own))
     # The folder that has a file is the agent's own, and what a run builds in it is not kept. No file of it is lost.
     told = [run(plain, "ls out; make", before) for before in ("writenow out/mine x\n", "")]
     check(all("mine" in x and "built a" in x and "built b" in x for x in told), "a folder with a file in it is used as the agent has it, in each run", json.dumps(told))

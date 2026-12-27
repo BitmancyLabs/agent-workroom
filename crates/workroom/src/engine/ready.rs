@@ -897,6 +897,8 @@ pub(super) struct Kept {
     first: bool,
     /// The folders of the agent's work copy that count as if they were not there ([`check::nobodys`]), for this run.
     pub(super) nobodys: Vec<OsString>,
+    /// What git leaves out of a commit in this run's work, as [`settle`] takes it.
+    left_out: Set<String>,
 }
 
 impl Kept {
@@ -926,6 +928,7 @@ impl Kept {
             no_copy: None,
             first: false,
             nobodys: Vec::new(),
+            left_out: Set::new(),
         }
     }
 
@@ -980,12 +983,12 @@ impl Kept {
         let settled = ignored.and_then(|names| {
             // One that counts as not there is no folder of the task's to list, also where git does not name it.
             let nobodys = self.nobodys.iter().filter_map(|n| n.to_str());
-            let ignored = names
+            self.left_out = names
                 .into_iter()
                 .chain(nobodys.map(|n| format!("{n}/")))
                 .collect();
             let cargos = cargos::any_in(from);
-            settle(work, source, &old, self.touched, &ignored, cargos)
+            settle(work, source, &old, self.touched, &self.left_out, cargos)
                 .map_err(|e| format!("its files cannot be read: {e}"))
         });
         let (mut new, mut why_not, only_cargos) = settled.map_or_else(
@@ -1098,6 +1101,70 @@ impl Kept {
             let folder = path.ends_with('/') && !path.ends_with("//");
             if !folder && !as_given.contains(path) {
                 seen.sha = REWRITTEN.into();
+            }
+        }
+    }
+
+    /// A task's run has ended, and nothing runs in `work` any more. A file that the command changed there or took away is
+    /// new to the next run, which has the agent's: what was built may be from the other content. So its time in the list is
+    /// one after the build, and each that was later than it stays so: it may be what the file is made from. It costs a look
+    /// at each listed file, and reads only one that was touched and whose hash is listed. Links are not looked at,
+    /// and what git leaves out is known by its time, size and run bit alone: put back with those, it is as it was given.
+    pub(super) fn look_for_changes(&mut self, work: &Path) {
+        let Some(files) = &mut self.files else {
+            return;
+        };
+        let began = self.began.unwrap_or(ANOTHER);
+        let end = next(clock().max(self.before.unwrap_or(ANOTHER)));
+        let package = |p: &String| Some(p.strip_suffix(".cargo-checksum.json")?.to_string());
+        let vendored: Vec<String> = files.files.keys().filter_map(package).collect();
+        let top = std::fs::canonicalize(work).unwrap_or_default();
+        // Each by the time it was given, with the one from which on it is new.
+        let mut in_order: BTreeMap<Time, Vec<(&mut Seen, Option<Time>)>> = BTreeMap::new();
+        for (path, seen) in files.files.iter_mut().filter(|(p, _)| !p.ends_with("//")) {
+            let at = top.join(path);
+            let mut new = Some(end);
+            let meta = std::fs::symlink_metadata(&at).ok();
+            if path.ends_with('/') {
+                new = None;
+            } else if let Some(m) = meta.filter(|m| m.is_file()) {
+                let as_long = m.len() == seen.size && (m.mode() & 0o100 != 0) == seen.runs;
+                // The time of its last change of any kind: no command can set that one back, as it can the other.
+                let touched = (m.ctime(), m.ctime_nsec() as u32);
+                let time = time_of(&m);
+                // Nothing is read through a link that the command put on the way there.
+                let real = || std::fs::canonicalize(&at).is_ok_and(|a| a == at);
+                let same = || real() && hash_of(&at).is_ok_and(|h| h == seen.sha);
+                let own = seen.sha == OWN || self.left_out.contains(path);
+                if as_long && time == seen.given && (own || touched <= began) {
+                    new = None;
+                } else if as_long && seen.sha.len() == 64 && same() {
+                    // The same content again: what was built before that may be from another, what was built after it is
+                    // not. One that only got an older time was not written.
+                    new = (time == seen.given || time >= began).then_some(touched);
+                }
+            } else if seen.sha == OWN && Path::new(path).ancestors().any(holds_packages) {
+                // Tools move installed packages out of the way.
+                new = None;
+            }
+            // What no time can tell of (see `settle`) is listed as another one.
+            let untold = || {
+                files.ready && (is_makefile(path) || cargos::is_settings(path))
+                    || vendored.iter().any(|package| path.starts_with(package))
+            };
+            if new.is_some() && untold() {
+                seen.sha = REWRITTEN.into();
+            }
+            in_order.entry(seen.given).or_default().push((seen, new));
+        }
+        let mut last: Option<Time> = None;
+        for (given, those) in in_order {
+            let from = last.map_or(given, |t| given.max(next(t)));
+            for (seen, new) in those {
+                seen.given = new.map_or(from, |t| t.max(from));
+                if new.or(last).is_some() {
+                    last = last.max(Some(seen.given));
+                }
             }
         }
     }
@@ -2953,6 +3020,137 @@ mod tests {
         again.ended = Some((1200, 0));
         assert!(f.settle(&again, TOUCHED, &["gen/"]).1);
         assert_eq!(["back", "gen/back", "during"].map(|n| f.time(n)), given);
+    }
+
+    /// A run of a task in a copy of its files, in which the command does `change`: the list it leaves. Then the next run's
+    /// copy is laid out, with the times that one is given: can what was built be used there?
+    fn run_that(agent: &Folder, copy: &Folder, old: Files, change: &dyn Fn()) -> (Files, bool) {
+        let none = copy.0.path().join("none");
+        let mut kept = Kept::at(none.clone(), TOUCHED);
+        kept.files = Some(old);
+        let settle = |kept: &mut Kept| {
+            check::remove_tree(&copy.work());
+            let mut cp = Command::new("cp");
+            let cp = cp.arg("-a").args([agent.work(), copy.work()]);
+            assert!(cp.status().unwrap().success());
+            let ignored = Ok(vec!["gen/".to_string(), "ui.js".to_string()]);
+            kept.settle((&copy.work(), &agent.work()), &none, ignored)
+        };
+        settle(&mut kept);
+        // The file system's clock goes in steps: go on once it is past the run's beginning.
+        copy.put("../probe", "", ENDED);
+        while Some(copy.time("../probe")) <= kept.began {
+            std::fs::write(copy.work().join("../probe"), "").unwrap();
+        }
+        change();
+        kept.look_for_changes(&copy.work());
+        kept.ended();
+        let files = kept.files.clone().unwrap();
+        (files, settle(&mut kept) == Fit::Whole)
+    }
+
+    #[test]
+    fn a_file_that_a_run_changed_or_took_away_in_its_copy_is_new_to_the_next() {
+        let (f, copy) = (Folder::new("own-edit"), Folder::new("own-edit-copy"));
+        std::fs::create_dir_all(f.work().join("gen")).unwrap();
+        let names = ["edited", "back", "gone", "src/deep", "gen/own", "gen/gone"];
+        f.put("same", "one", (100, 0));
+        for name in names {
+            f.put(name, "one", (100, 0));
+        }
+        let first = run_that(&f, &copy, Files::unknown(None), &|| {}).0;
+        // Nothing was changed: nothing is new.
+        let second = run_that(&f, &copy, first, &|| {}).0;
+        for name in names {
+            assert_eq!(copy.time(name), (100, 0), "{name}");
+        }
+        let before = clock();
+        run_that(&f, &copy, second, &|| {
+            copy.put("edited", "two", (100, 0));
+            // Put back with the time it had.
+            copy.put("back", "two", (3000, 0));
+            copy.put("back", "one", (100, 0));
+            copy.put("gen/own", "two", (3000, 0));
+            std::fs::remove_file(copy.work().join("gone")).unwrap();
+            std::fs::remove_file(copy.work().join("gen/gone")).unwrap();
+            check::remove_tree(&copy.work().join("src"));
+        });
+        for name in names {
+            assert!(copy.time(name) > before, "{name}");
+        }
+        assert_eq!(copy.time("same"), (100, 0));
+    }
+
+    #[test]
+    fn what_a_run_made_anew_stays_older_than_what_the_agent_changed_after_it() {
+        for ready in [false, true] {
+            let (f, copy) = (Folder::new("own-order"), Folder::new("own-order-copy"));
+            for name in ["made", "back", "Makefile"] {
+                f.put(name, "one", (100, 0));
+            }
+            let mut old = f.built(ENDED);
+            (old.ready, old.apart) = (ready, !ready);
+            std::fs::create_dir_all(f.work().join("gen")).unwrap();
+            f.put("gen/made", "one", (1100, 0));
+            f.put("late", "two", (1500, 0));
+            let files = run_that(&f, &copy, old, &|| {}).0;
+            // Put back with an old time: only the one it is given says that it is the newest.
+            f.put("back", "three", (50, 0));
+            let files = run_that(&f, &copy, files, &|| {}).0;
+            let before = clock();
+            let write = |name| copy.put(name, "two", (3000, 0));
+            let made = || ["made", "gen/made"].into_iter().for_each(write);
+            let (files, fits) = run_that(&f, &copy, files, &made);
+            assert!(fits, "{ready}");
+            let times = ["made", "gen/made", "late", "back"].map(|n| copy.time(n));
+            assert!(before < times[0] && times.is_sorted_by(|a, b| a < b));
+            // No time tells of a makefile, where what was built began as a ready-made build.
+            assert_eq!(run_that(&f, &copy, files, &|| write("Makefile")).1, !ready);
+        }
+    }
+
+    /// As this repository's quick check does with the page's built files.
+    #[test]
+    fn what_git_leaves_out_is_as_it_was_given_once_a_run_put_it_back_with_its_time() {
+        // In a folder that git leaves out, and left out by its own name.
+        for name in ["gen/own", "ui.js"] {
+            let (f, copy) = (Folder::new("own-put"), Folder::new("own-put-copy"));
+            std::fs::create_dir_all(f.work().join("gen")).unwrap();
+            f.put(name, "one", (100, 0));
+            f.put("late", "one", (200, 0));
+            let listed = run_that(&f, &copy, Files::unknown(None), &|| {}).0;
+            let (files, _) = run_that(&f, &copy, listed.clone(), &|| {
+                let given = copy.time(name);
+                copy.put(name, "longer", (3000, 0));
+                copy.put(name, "one", given);
+            });
+            assert_eq!(files.files, listed.files);
+            let before = clock();
+            let longer = || copy.put(name, "longer", (100, 0));
+            run_that(&f, &copy, files, &longer);
+            assert!(before < copy.time(name) && copy.time(name) < copy.time("late"));
+        }
+    }
+
+    #[test]
+    fn a_file_that_a_run_wrote_anew_with_the_same_content_is_as_new_as_that_writing() {
+        let (f, copy) = (Folder::new("own-same"), Folder::new("own-same-copy"));
+        for name in ["made", "aged"] {
+            f.put(name, "one", (100, 0));
+        }
+        // As in a task whose build began as a ready-made one: the hashes are listed.
+        let (old, before) = (f.built(ENDED), clock());
+        let (files, _) = run_that(&f, &copy, old, &|| {
+            std::fs::write(copy.work().join("made"), "one").unwrap();
+            copy.put("aged", "one", (1, 0));
+        });
+        // What was built before it was written is older than it, and what was built after it is not.
+        let made = copy.time("made");
+        assert!(before < made && Some(made) <= files.ended);
+        assert_eq!(copy.time("aged"), (100, 0));
+        // It stays at that: no later run builds from it again.
+        run_that(&f, &copy, files, &|| {});
+        assert_eq!(copy.time("made"), made);
     }
 
     #[test]
