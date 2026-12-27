@@ -129,6 +129,7 @@ impl Engine {
             unsaved: saved::Unsaved::default(),
             started_ts: now(),
             tidied: Mutex::new(0),
+            not_saved: Mutex::default(),
             disk_room: disk_room::Room::default(),
             lead_settling: Mutex::new(HashSet::new()),
             after_looking: Mutex::new(HashSet::new()),

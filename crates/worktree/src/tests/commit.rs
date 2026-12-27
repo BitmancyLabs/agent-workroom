@@ -163,3 +163,49 @@ fn a_tracked_build_folder_is_the_projects_own_and_is_committed() {
         }
     );
 }
+
+#[test]
+fn a_folder_that_cant_be_opened_is_named_unless_a_commit_leaves_it_out_anyway() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_temp, dir, _wt) = repo("closed");
+    std::fs::write(dir.join(".gitignore"), "ignored/\n").unwrap();
+    std::fs::create_dir_all(dir.join("tracked")).unwrap();
+    std::fs::write(dir.join("tracked/a.txt"), "a\n").unwrap();
+    commit_all(&dir, "rules", "test").unwrap().unwrap();
+    // One beside a new file in a new folder, where `git status` would not look for it.
+    let shut = ["new/it's 1", "tracked", "ignored/in", "node_modules/x"];
+    for folder in shut {
+        std::fs::create_dir_all(dir.join(folder)).unwrap();
+        std::fs::write(dir.join(folder).join("f"), "f\n").unwrap();
+    }
+    std::fs::write(dir.join("new/z.txt"), "z\n").unwrap();
+    std::fs::write(dir.join("node_modules/.package-lock.json"), "{}\n").unwrap();
+    let mode = |to: u32| {
+        for folder in shut {
+            let to = std::fs::Permissions::from_mode(to);
+            std::fs::set_permissions(dir.join(folder), to).unwrap();
+        }
+    };
+    assert_eq!(closed_folders(&dir).unwrap(), []);
+    mode(0);
+    // Root opens every folder: CI runs these tests as root on the oldest git.
+    let opens_all = std::fs::read_dir(dir.join("tracked")).is_ok();
+    let closed = closed_folders(&dir);
+    // A turn's own commit goes on as before.
+    let work = commit_all(&dir, "work", "test");
+    mode(0o755);
+    let why = "Permission denied".to_string();
+    let named = [
+        ("new/it's 1".to_string(), why.clone()),
+        ("tracked".to_string(), why),
+    ];
+    let named = if opens_all { &[][..] } else { &named };
+    assert_eq!(closed.unwrap(), named);
+    // What is named is just what the commit lacks.
+    let work = work.unwrap().unwrap();
+    let saved = git(&dir, &["ls-tree", "-r", "--name-only", &work]).unwrap();
+    for file in ["new/it's 1/f", "tracked/f"] {
+        assert_eq!(saved.lines().any(|l| l == file), opens_all, "{file}");
+    }
+    assert!(saved.contains("new/z.txt"));
+}

@@ -182,6 +182,7 @@ RULES = [
     (ENGINE + "tries.rs", "unit:workroom flow:tries flow:tries_cut"),
     (ENGINE + "tries_tests.rs", "unit:workroom"),
     (ENGINE + "publish_tests.rs", "unit:workroom"),
+    (ENGINE + "discard_keeps_tests.rs", "unit:workroom"),
     (ENGINE + "finish_pull_tests.rs", "unit:workroom"),
     (ENGINE + "pull_key_tests.rs", "unit:workroom"),
     (ENGINE + "pull_rules_tests.rs", "unit:workroom"),

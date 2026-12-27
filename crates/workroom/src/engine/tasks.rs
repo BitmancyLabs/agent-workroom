@@ -3,6 +3,7 @@
 
 use super::part_copies::has_worktree;
 use super::*;
+use std::time::Instant;
 
 /// The folder a person named for a project, by its real path: as a folder is named when a project is added any other
 /// way (`adding::real_folder`), so a path typed from the home folder (`~/code/app`) is taken here as it is there.
@@ -1478,9 +1479,20 @@ impl Engine {
     }
 
     /// Give a task up: its sandboxes and its worktree go, its branch stays in the project. For a task that
-    /// cannot be started, or whose work is not wanted.
+    /// cannot be started, or whose work is not wanted. The person pressed it: again after a refusal, it sets aside what
+    /// can't be saved (`discard_keeps.rs`).
     pub fn discard(&self, task_id: i64) -> R<Value> {
-        let done = self.discard_alone(task_id)?;
+        self.discard_pressed(task_id, Some(Instant::now()))
+    }
+
+    /// The same by Workroom itself: nobody reads the refusal, so work that can't be saved holds it back each time.
+    pub(super) fn discard_unasked(&self, task_id: i64) -> R<Value> {
+        self.discard_pressed(task_id, None)
+    }
+
+    /// `pressed`: when the person asked for it.
+    pub(super) fn discard_pressed(&self, task_id: i64, pressed: Option<Instant>) -> R<Value> {
+        let done = self.discard_alone(task_id, pressed)?;
         self.drop_sides(task_id);
         self.drop_parts(task_id);
         Ok(done)
@@ -1509,7 +1521,7 @@ impl Engine {
         Ok(true)
     }
 
-    fn discard_alone(&self, task_id: i64) -> R<Value> {
+    fn discard_alone(&self, task_id: i64, pressed: Option<Instant>) -> R<Value> {
         let _one_at_a_time = self.starting.of(task_id);
         let task = self.row("tasks", task_id)?;
         // The worktree in a side question's row is its task's: it never goes with the question (`aside_gone.rs`).
@@ -1537,11 +1549,11 @@ impl Engine {
         self.not_while_flowing(task_id)?;
         self.finish_not_owed(task_id)?;
         // First of all: where it can't be, nothing is let go.
-        let beside = self.save_copies(&task)?;
+        let beside = self.save_copies(&task, pressed)?;
         self.pull_let_go(task_id)?;
         let mut aside = None;
-        for copy in &beside.unreadable {
-            let at = self.set_copy_aside(copy);
+        for (copy, not_saved) in &beside.aside {
+            let at = self.set_copy_aside(copy, not_saved.as_deref());
             let at = at.map_err(|e| no(409, format!("The task was not discarded. {e}")))?;
             aside = aside.or(at.filter(|_| copy["id"] == task_id));
         }
@@ -1578,6 +1590,7 @@ impl Engine {
         };
         self.emit(task_id, 0, "note", beside.note(text));
         self.set_task(task_id, TaskState::Discarded, "discarded");
+        lock(&self.not_saved).remove(&task_id);
         Ok(json!({"ok": true}))
     }
 

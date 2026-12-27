@@ -616,7 +616,16 @@ copy of your files. What it wrote comes back through one checked path, and you r
    branch kept, since its work is nowhere else.
    A Discard lets nothing go before what lies in the task's copies is saved (`engine/discard_keeps.rs`): on the branch, or,
    while two versions of a file are not combined, as one commit beside it on a branch `kept/...`, which the conversation, the
-   record and the reopening name. Where that fails the Discard is refused, and names the folder.
+   record and the reopening name. Where that fails the Discard is refused, and names the folder, why, and what the next
+   press does; for a task that works in several projects, each copy that can't be saved. A folder in the copy that can't
+   be opened counts as such work, as git only warns of it and commits the rest, but not one the ignore rules or a task's
+   commits leave out. The next press looks and tries to save again. Where the same is still in the way, the copy is set
+   aside whole, as one that git can't read is (below), the task is discarded, and the conversation and the record say
+   where the folder is and why. What was told is kept in memory only, and a press counts as a first one again after another
+   reason or another copy, a turn, a restart, or a save that went through; so does one that came before the refusal was
+   given (a double click). Reasons are compared word for word, but for the names of git's own temporary files and the
+   numbers of processes. A full disk or a used-up quota is refused each time, since room can be made. A Discard of
+   Workroom's own (an attempt that was not chosen, a room that could not be made) is no press: it sets no such copy aside.
    A task's folder that git can't read any more (its `.git` is gone or points nowhere, or the project's folder was moved)
    may hold files that are nowhere else, so it is set aside and never deleted (`Engine::set_copy_aside`, `engine/tidy.rs`):
    moved whole to `unreadable-copies/` in the data folder, which only its owner can read. The conversation says where it is,

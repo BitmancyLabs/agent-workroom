@@ -1201,6 +1201,9 @@ impl Engine {
         }
         let dir = Path::new(project.folder());
         let asked = |e: String| {
+            if !dir.is_dir() {
+                return no(409, format!("Nothing was done: the project's folder {} is not there, and {} is closed from it. Try it again once the folder is back.", dir.display(), named(&row)));
+            }
             no(
                 409,
                 format!(
