@@ -982,7 +982,11 @@ fn change_account(settings: &mut Settings, id: &str, key: &str, value: Option<&s
                 None => println!("[{ACCOUNTS}.{id}] {key} removed from {}", path.display()),
             }
             println!("{LIVE_NOTE}");
-            if key == WANTS_PASSWORD && value == Some(settings::UNENCRYPTED) {
+            let plain =
+                agent::server::parse_base_url(&text.base_url).is_ok_and(|(how, host, _)| {
+                    how == agent::server::Scheme::Http && !agent::server::this_computer(&host)
+                });
+            if key == WANTS_PASSWORD && value == Some(settings::UNENCRYPTED) && plain {
                 println!(
                     "Its key now goes to {} with nothing encrypted: others on the same network could read the key, and what \
                      your agents send and get. Allow it only on a network you trust. To take it back: `workroom config \

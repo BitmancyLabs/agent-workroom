@@ -304,12 +304,12 @@ pub fn password_may_go(scheme: Scheme, host: &str, unencrypted: bool) -> Result<
         .parse::<Ipv4Addr>()
         .is_ok_and(|ip| !proxy::on_private_network(ip.into()));
     let allow = match far {
-        true => "",
-        false => " On a private network you trust you can allow it: press “Find its models” in the account's form, which asks you.",
+        true => " Use",
+        false => " On a private network you trust you can allow it: press “Find its models” in the account's form, which asks you. Or use",
     };
     Err(format!(
         "Workroom doesn't send a key to http://{host}: nothing is encrypted on the way there, so others on the network \
-         could read it.{allow} Or use the server's https:// address, if it has one, or an ssh tunnel \
+         could read it.{allow} the server's https:// address, if it has one, or an ssh tunnel \
          (ssh -N -L 8001:127.0.0.1:8000 {host}, with the server's port in place of 8000) and give http://127.0.0.1:8001"
     ))
 }
