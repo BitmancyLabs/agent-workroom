@@ -1,0 +1,331 @@
+//! A connection to the person's model server, from this machine, outside any sandbox: plain, or over TLS, with the
+//! certificate checked as the proxy checks a key's place (`proxy::tls_config`: this computer's authorities, and those of
+//! `WORKROOM_EXTRA_ROOTS`). Nothing switches that check off.
+//!
+//! Why there is none is told apart ([`NoConn`]), since each has its own mending: nothing listens there, the computer is
+//! not to be reached, nobody knows its name, or its certificate is not one to trust ([`BadCert`]).
+
+use super::*;
+use rustls::{CertificateError, Error as TlsError};
+
+/// Why there is no connection to a server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NoConn {
+    /// Nothing listens at its address.
+    Refused,
+    /// It did not take the connection in time, or its network was not to be reached.
+    Slow,
+    /// No address is known for its name.
+    NoName,
+    /// It is spoken to over TLS, and what is there speaks none.
+    NoTls,
+    /// Its certificate does not hold.
+    Cert(BadCert),
+}
+
+/// What is the matter with a server's certificate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum BadCert {
+    /// No authority this computer trusts has signed it: one it made itself, or a company's own.
+    Unknown,
+    /// It is for another name than the one the server was asked under, an address often.
+    OtherName,
+    /// It is over, or does not begin yet.
+    Time,
+    Other,
+}
+
+/// A connection that is up.
+pub(super) struct Conn {
+    tcp: TcpStream,
+    tls: Option<Box<rustls::ClientConnection>>,
+}
+
+impl Conn {
+    pub(super) fn set_read_timeout(&self, time: Duration) -> std::io::Result<()> {
+        self.tcp.set_read_timeout(Some(time))
+    }
+
+    pub(super) fn set_write_timeout(&self, time: Duration) -> std::io::Result<()> {
+        self.tcp.set_write_timeout(Some(time))
+    }
+}
+
+impl Read for Conn {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match &mut self.tls {
+            None => self.tcp.read(buf),
+            Some(tls) => rustls::Stream::new(&mut **tls, &mut self.tcp).read(buf),
+        }
+    }
+}
+
+impl Write for Conn {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match &mut self.tls {
+            None => self.tcp.write(buf),
+            Some(tls) => rustls::Stream::new(&mut **tls, &mut self.tcp).write(buf),
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        match &mut self.tls {
+            None => self.tcp.flush(),
+            Some(tls) => rustls::Stream::new(&mut **tls, &mut self.tcp).flush(),
+        }
+    }
+}
+
+/// A socket whose every read and write ends at `until`, so that a server that sends its part of the TLS greeting byte by
+/// byte holds nobody longer.
+struct Until<'a>(&'a TcpStream, Instant);
+
+impl Until<'_> {
+    fn left(&self) -> std::io::Result<Option<Duration>> {
+        match self.1.saturating_duration_since(Instant::now()) {
+            Duration::ZERO => Err(std::io::ErrorKind::TimedOut.into()),
+            left => Ok(Some(left)),
+        }
+    }
+}
+
+impl Read for Until<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.0.set_read_timeout(self.left()?)?;
+        self.0.read(buf)
+    }
+}
+
+impl Write for Until<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.set_write_timeout(self.left()?)?;
+        self.0.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+
+/// A connection to the server, made before `until`. One that a password goes over in plain HTTP is made to the loopback
+/// alone: a name that says "this computer" can be given another address.
+pub(super) fn connect(
+    server: &ModelServer,
+    password: Option<&Password>,
+    until: Instant,
+) -> Result<Conn, NoConn> {
+    let tcp = reach(server, password, until)?;
+    let tls = match server.scheme {
+        Scheme::Http => None,
+        Scheme::Https => Some(Box::new(greet(&tcp, &server.host, until)?)),
+    };
+    Ok(Conn { tcp, tls })
+}
+
+fn reach(
+    server: &ModelServer,
+    password: Option<&Password>,
+    until: Instant,
+) -> Result<TcpStream, NoConn> {
+    let addrs = (server.host.as_str(), server.port)
+        .to_socket_addrs()
+        .map_err(|_| NoConn::NoName)?;
+    let may = |addr: &std::net::SocketAddr| {
+        password.is_none() || server.scheme == Scheme::Https || addr.ip().is_loopback()
+    };
+    let mut why = NoConn::Slow;
+    for (i, addr) in addrs.filter(may).enumerate() {
+        let wait = until.saturating_duration_since(Instant::now());
+        if wait.is_zero() {
+            return Err(NoConn::Slow);
+        }
+        match TcpStream::connect_timeout(&addr, wait) {
+            Ok(conn) => return Ok(conn),
+            // Refused only when every address of the name refuses.
+            Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => {
+                if i == 0 {
+                    why = NoConn::Refused;
+                }
+            }
+            Err(_) => why = NoConn::Slow,
+        }
+    }
+    Err(why)
+}
+
+/// The TLS greeting, to its end: the server's certificate holds for `host`.
+fn greet(tcp: &TcpStream, host: &str, until: Instant) -> Result<rustls::ClientConnection, NoConn> {
+    let config = proxy::tls_config(keys::extra_roots().as_deref())
+        .map_err(|_| NoConn::Cert(BadCert::Unknown))?
+        .0;
+    let name = rustls::pki_types::ServerName::try_from(host.to_string())
+        .map_err(|_| NoConn::Cert(BadCert::OtherName))?;
+    let mut tls = rustls::ClientConnection::new(config, name).map_err(|_| NoConn::NoTls)?;
+    while tls.is_handshaking() {
+        if let Err(e) = tls.complete_io(&mut Until(tcp, until)) {
+            use std::io::ErrorKind::{Interrupted, TimedOut, WouldBlock};
+            return Err(match e.kind() {
+                Interrupted => continue,
+                TimedOut | WouldBlock => NoConn::Slow,
+                _ => why_no_tls(&e),
+            });
+        }
+    }
+    Ok(tls)
+}
+
+fn why_no_tls(e: &std::io::Error) -> NoConn {
+    use CertificateError as C;
+    match e.get_ref().and_then(|e| e.downcast_ref::<TlsError>()) {
+        Some(TlsError::InvalidCertificate(why)) => NoConn::Cert(match why {
+            // A server that signs its own is at once its own authority, and used as neither.
+            C::UnknownIssuer | C::BadSignature => BadCert::Unknown,
+            C::NotValidForName | C::NotValidForNameContext { .. } => BadCert::OtherName,
+            C::Expired
+            | C::ExpiredContext { .. }
+            | C::NotValidYet
+            | C::NotValidYetContext { .. } => BadCert::Time,
+            // webpki's word for a certificate that is its own authority.
+            other if format!("{other:?}").contains("CaUsedAsEndEntity") => BadCert::Unknown,
+            _ => BadCert::Other,
+        }),
+        _ => NoConn::NoTls,
+    }
+}
+
+impl NoConn {
+    /// For the person who typed this address: what is wrong, and what to look at.
+    pub(super) fn said(self, server: &ModelServer) -> String {
+        let (host, port, place) = (&server.host, server.port, server.place());
+        match self {
+            NoConn::Refused if agent::server::this_computer(host) => {
+                format!("Nothing answers at {place}. Is the server running, and is {port} its port?")
+            }
+            NoConn::Refused => format!(
+                "The computer {host} answers, but nothing takes connections at port {port}. Check the port, and that \
+                 the server is running. Many model servers listen to their own computer alone until they are told \
+                 otherwise: vLLM and llama.cpp with --host 0.0.0.0, Ollama with OLLAMA_HOST=0.0.0.0, LM Studio with \
+                 “Serve on Local Network”."
+            ),
+            NoConn::Slow => format!(
+                "{place} doesn't answer. Check the address and the port, that the computer is on, and that its firewall \
+                 lets port {port} through."
+            ),
+            NoConn::NoName => format!(
+                "No computer named {host} was found. Check the name, or give the computer's IP address."
+            ),
+            NoConn::NoTls => format!(
+                "{place} answers, but not over https://. Try the address with http:// in front, or with nothing."
+            ),
+            NoConn::Cert(BadCert::Unknown) => format!(
+                "The certificate of {place} is not signed by an authority this computer trusts, so Workroom can't be \
+                 sure that it is your server. If your company or you made it, add its authority to the certificates \
+                 of the computer Workroom runs on, then try again."
+            ),
+            NoConn::Cert(BadCert::OtherName) => format!(
+                "The certificate of {place} is for another name than {host}. Give the address with the name the \
+                 certificate is for."
+            ),
+            NoConn::Cert(BadCert::Time) => format!(
+                "The certificate of {place} has run out, or is not valid yet. Renew it on the server, and check the \
+                 clocks of both computers."
+            ),
+            NoConn::Cert(BadCert::Other) => {
+                format!("The certificate of {place} can't be used. Look at how https is set up on the server.")
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{nobodys_port, serve};
+    use super::*;
+
+    fn no_conn(base_url: &str) -> (NoConn, String) {
+        let server = ModelServer::parse(base_url, "m").unwrap();
+        let why = connect(&server, None, Instant::now() + SERVER_TIME)
+            .err()
+            .unwrap();
+        (why, why.said(&server))
+    }
+
+    /// A stand-in that greets over TLS with a certificate for these names that it made itself.
+    #[allow(deprecated)] // the provider the proxy uses too (`proxy::tls_config`)
+    fn own_certificate(names: &[&str]) -> u16 {
+        let made = rcgen::generate_simple_self_signed(
+            names.iter().map(|n| n.to_string()).collect::<Vec<_>>(),
+        )
+        .unwrap();
+        let key = rustls::pki_types::PrivateKeyDer::try_from(made.signing_key.serialize_der());
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let config = rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![made.cert.der().clone()], key.unwrap())
+            .unwrap();
+        let config = Arc::new(config);
+        let door = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = door.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut conn in door.incoming().flatten() {
+                let mut tls = rustls::ServerConnection::new(config.clone()).unwrap();
+                while tls.is_handshaking() && tls.complete_io(&mut conn).is_ok() {}
+            }
+        });
+        port
+    }
+
+    #[test]
+    fn why_there_is_no_connection_is_told_apart() {
+        let (_held, port) = nobodys_port();
+        let (why, said) = no_conn(&format!("http://127.0.0.1:{port}"));
+        assert_eq!(why, NoConn::Refused);
+        assert!(
+            said.contains(&format!("is {port} its port?")) && !said.contains("0.0.0.0"),
+            "{said}"
+        );
+        // One of another computer may listen to its own computer alone.
+        let far = ModelServer::parse("http://192.0.2.7:8000", "m").unwrap();
+        assert!(NoConn::Refused.said(&far).contains("--host 0.0.0.0"));
+        let (why, said) = no_conn("http://no-such-computer.invalid:8000");
+        assert_eq!(why, NoConn::NoName);
+        assert!(
+            said.contains("No computer named no-such-computer.invalid"),
+            "{said}"
+        );
+        let plain = serve(Some(
+            "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n",
+        ));
+        let (why, said) = no_conn(&format!("https://127.0.0.1:{}", plain.port));
+        assert_eq!(why, NoConn::NoTls);
+        assert!(said.contains("not over https://"), "{said}");
+    }
+
+    /// A certificate is never let pass: one that a server made itself is said to be that.
+    #[test]
+    fn a_certificate_that_nobody_vouches_for_is_refused() {
+        for names in [&["localhost"][..], &["elsewhere.example.org"]] {
+            let port = own_certificate(names);
+            let (why, said) = no_conn(&format!("https://localhost:{port}"));
+            assert_eq!(why, NoConn::Cert(BadCert::Unknown), "{names:?}: {said}");
+            assert!(
+                said.contains("not signed by an authority this computer trusts"),
+                "{said}"
+            );
+        }
+    }
+
+    /// A server that takes the connection and says nothing holds nobody longer than the time there is.
+    #[test]
+    fn a_greeting_that_never_ends_is_given_up() {
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = silent.local_addr().unwrap().port();
+        let server = ModelServer::parse(&format!("https://127.0.0.1:{port}"), "m").unwrap();
+        let begun = Instant::now();
+        let why = connect(&server, None, begun + Duration::from_millis(300)).err();
+        assert_eq!(why, Some(NoConn::Slow));
+        assert!(begun.elapsed() < SERVER_TIME);
+    }
+}

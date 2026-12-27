@@ -82,7 +82,7 @@ pub struct Bound {
     pub url: String,
     /// The header's name, in lower case.
     pub header: String,
-    /// It goes to a model server of the person's own, which asks for a password: it is that, not a key.
+    /// It goes to a model server of the person's own, whose word it is (`wants_password`), not to a provider.
     pub own_server: bool,
 }
 
@@ -96,15 +96,6 @@ impl Bound {
             header: header.to_string(),
             own_server: server.key.is_none(),
         })
-    }
-
-    /// What it is called: a key or a password.
-    pub fn word(&self) -> &'static str {
-        if self.own_server {
-            "password"
-        } else {
-            "key"
-        }
     }
 
     /// The binding of a service's key. None for one that wants no key, and for a program.
@@ -130,7 +121,7 @@ impl Bound {
     /// chose it, and Workroom only passes it on.
     pub fn accepts(&self, key: &str) -> Result<(), String> {
         if self.own_server {
-            one_word("password", 1, key)
+            one_word("key", 1, key)
         } else {
             acceptable(key)
         }
@@ -367,19 +358,16 @@ pub fn status(home: &Path, whose: Owner) -> Result<Option<Held>, String> {
 pub fn for_place(home: &Path, whose: Owner, want: &Bound) -> Result<String, String> {
     let Some((held, key)) = read(home, whose)? else {
         return Err(format!(
-            "the {whose} has no {}: set it with `{}`",
-            want.word(),
+            "the {whose} has no key: set it with `{}`",
             whose.command()
         ));
     };
     if held.bound != *want {
         return Err(format!(
-            "the {} of the {whose} was set for {}, and the {} now names {}: set the {} again",
-            held.bound.word(),
+            "the key of the {whose} was set for {}, and the {} now names {}: set the key again",
             held.bound.words(),
             whose.word(),
-            want.words(),
-            want.word()
+            want.words()
         ));
     }
     Ok(key)
@@ -581,7 +569,7 @@ mod tests {
         };
         assert_eq!(
             for_place(&home, WORK, &to_server).unwrap_err(),
-            "the account work has no password: set it with `workroom config account work key`"
+            "the account work has no key: set it with `workroom config account work key`"
         );
         for bad in ["", "two words", "a\r\nb", "ünicode"] {
             assert!(set(&home, WORK, bad, &to_server, 1).is_err(), "{bad:?}");
@@ -592,11 +580,11 @@ mod tests {
         assert_eq!(status(&home, WORK), Ok(Some(held)));
         assert_eq!(for_place(&home, WORK, &to_server).as_deref(), Ok("abc"));
         let said = for_place(&home, WORK, &as_key).unwrap_err();
-        assert!(said.contains("the password of the account work"), "{said}");
+        assert!(said.contains("the key of the account work"), "{said}");
         set(&home, WORK, KEY, &as_key, 2).unwrap();
         let said = for_place(&home, WORK, &to_server).unwrap_err();
         assert!(
-            said.contains("set the password again") && !said.contains(KEY),
+            said.contains("set the key again") && !said.contains(KEY),
             "{said}"
         );
         std::fs::remove_dir_all(home).unwrap();

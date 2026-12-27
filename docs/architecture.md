@@ -2398,10 +2398,12 @@ is added. This is the one place where the proxy reads what passes and adds to it
   is sent. Nothing switches that off. `WORKROOM_EXTRA_ROOTS` names a file of more authorities to trust; it only
   adds, and `workroom doctor` says when it is set. The machine's store is found as OpenSSL finds it, so
   `SSL_CERT_FILE` and `SSL_CERT_DIR` put another in its place, and `workroom doctor` says when either is set.
-  The password of a model server of the person's own goes over plain HTTP too, to this machine alone: the settings
+  The key of a model server of the person's own (`wants_password`) goes over plain HTTP too, to this machine alone: the settings
   refuse it for any other address (`agent::server::with_password`), and the proxy looks once more at the address it
   joined, and sends nothing unless that is a loopback one. `crates/workroom/tests/flow_server_password.py` holds that
-  the password is where the key is and nowhere else, for every program that runs on such a server.
+  it is where a provider's key is and nowhere else, for every program that runs on such a server, and
+  `flow_server_address.py` that Workroom's own questions to a server (below) keep to the same: one on another computer is
+  asked over plain HTTP without the key.
 - **What the program sent as a credential does not pass.** `Authorization`, `X-Api-Key`, `Proxy-Authorization`
   and any header of the key's own name are taken out, `Host` is set to the place, and `Upgrade` is taken out so
   that every request on a connection passes the rewriting. A request whose framing could be read two ways (two
@@ -2438,9 +2440,11 @@ another agent's turn theirs. It is a courtesy between the person's own turns and
 a turn that runs is never cut for it.
 
 The form that adds a model server asks two things more, each only when the person presses its button, from this
-machine and outside any sandbox, with the placeholder for a token: which servers answer at five fixed addresses of
-`127.0.0.1` (`engine/model_server/find.rs`), and one short question to the model the form names
-(`engine/model_server/try_it.rs`). Neither saves anything or changes what a task reaches.
+machine and outside any sandbox, with the key given there or the placeholder: which servers answer at the usual ports of
+`127.0.0.1`, or at the address the person typed (`engine/model_server/find.rs`, `find/typed.rs`), and one short question to
+the model the form names (`engine/model_server/try_it.rs`). Neither saves anything or changes what a task reaches. An
+`https://` server is asked over TLS with its certificate checked as a key's place is (`engine/model_server/conn.rs`), by
+these and by what the Accounts page asks; nothing switches that off.
 
 Before each start of a turn on such an account, Workroom asks its server whether it is there (`model_server::stands`),
 in the part of the start that runs apart from the page. Which servers are off is kept in memory (`engine/own_servers.rs`),

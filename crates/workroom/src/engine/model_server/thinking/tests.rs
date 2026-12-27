@@ -504,7 +504,7 @@ fn a_server_that_has_no_such_page_or_says_nothing_is_not_known() {
     assert!(begun.elapsed() < SERVER_TIME * 2);
 }
 
-/// The password kept for the account goes with every question, and a server of a key account or over HTTPS is not asked.
+/// The password kept for the account goes with every question, and one that speaks no TLS is asked nothing over https.
 #[test]
 fn a_server_with_a_password_is_asked_with_it() {
     const WORD: &str = "a-made-up-word";

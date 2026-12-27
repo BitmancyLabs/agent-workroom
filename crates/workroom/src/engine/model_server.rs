@@ -13,12 +13,12 @@
 //! - [`key_usage`]: an account with a provider's key is not asked, and says why.
 //!
 //! A question to a server that asks for a password carries it as a task's requests do: the one kept for the account
-//! ([`Password::kept`]), or the one just typed in the form, over plain HTTP to this computer's loopback alone. It is in no
-//! answer here, nor in the words quoted from a server.
+//! ([`Password::kept`]), or the one just typed in the form; over plain HTTP it goes to this computer's loopback alone.
+//! It is in no answer here, nor in the words quoted from a server.
 //!
-//! An HTTPS server is not asked: this check speaks no TLS. [`server_answers`], [`find`] and [`try_it`] always ask: they
-//! say how the server is now. What the server says of itself on the way takes the kept answer's place
-//! ([`keep_newer`]), so tasks go by it at once, also after the server was started again with other settings. When it
+//! An HTTPS server is asked as a plain one is, once its certificate holds ([`conn`]). [`server_answers`], [`find`] and
+//! [`try_it`] always ask: they say how the server is now. What the server says of itself on the way takes the kept
+//! answer's place ([`keep_newer`]), so tasks go by it at once, also after the server was started again with other settings. When it
 //! says nothing, the kept answer is dropped where a person asked, or where nothing listens there any more; a server that
 //! was only slow to answer Workroom's own asking keeps it ([`Asker`]).
 
@@ -31,10 +31,12 @@ use agent::server::{ModelServer, Scheme, PLACEHOLDER_TOKEN};
 use super::*;
 use crate::keys;
 
+mod conn;
 mod find;
 mod thinking;
 mod try_it;
 
+use conn::{connect, Conn, NoConn};
 use thinking::Thought;
 pub(in crate::engine) use thinking::{thinking_lately, Thinks};
 
@@ -97,46 +99,6 @@ impl Password {
     }
 }
 
-/// Why there is no connection to a server.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum NoConn {
-    /// Nothing listens at its address.
-    Refused,
-    /// It did not take the connection in time, or its name or network was not to be reached.
-    Slow,
-}
-
-/// A connection to the person's model server, from this machine, outside any sandbox, made before `until`. One that a
-/// password goes over is made to the loopback alone: a name that says "this computer" can be given another address.
-fn connect(
-    server: &ModelServer,
-    password: Option<&Password>,
-    until: Instant,
-) -> Result<TcpStream, NoConn> {
-    let mut why = NoConn::Slow;
-    let addrs = (server.host.as_str(), server.port).to_socket_addrs();
-    let may = |addr: &std::net::SocketAddr| {
-        password.is_none() || server.scheme == Scheme::Https || addr.ip().is_loopback()
-    };
-    for (i, addr) in addrs.into_iter().flatten().filter(may).enumerate() {
-        let wait = until.saturating_duration_since(Instant::now());
-        if wait.is_zero() {
-            return Err(NoConn::Slow);
-        }
-        match TcpStream::connect_timeout(&addr, wait) {
-            Ok(conn) => return Ok(conn),
-            // Refused only when every address of the name refuses.
-            Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => {
-                if i == 0 {
-                    why = NoConn::Refused;
-                }
-            }
-            Err(_) => why = NoConn::Slow,
-        }
-    }
-    Err(why)
-}
-
 /// Why a server that took a connection gave no answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NoAnswer {
@@ -164,7 +126,7 @@ const LOOK_UP: Duration = Duration::from_millis(250);
 
 /// [`ask_on`] with a `GET`, and why there is no answer in words.
 fn get_on(
-    conn: TcpStream,
+    conn: Conn,
     password: Option<&Password>,
     place: &str,
     path: &str,
@@ -181,13 +143,13 @@ fn get_on(
     }
 }
 
-/// One request on a plain-HTTP connection to the server, with the password or a placeholder, read until `until`: a
+/// One request on a connection to the server, with the password or a placeholder, read until `until`: a
 /// `POST` of `sent` when there is one, else a `GET`. The body is read only when `body` says so of the status, until the
 /// server ends it, it is whole, or [`MAX_ANSWER`] is read. `gone` says that nobody waits for the answer any more: the
 /// connection is then ended, so that the server can stop its work too.
 #[allow(clippy::too_many_arguments)]
 fn ask_on(
-    mut conn: TcpStream,
+    mut conn: Conn,
     password: Option<&Password>,
     place: &str,
     path: &str,
@@ -213,8 +175,12 @@ fn ask_on(
     } else {
         ask.push_str("\r\n");
     }
-    let _ = conn.set_write_timeout(Some(left().max(Duration::from_millis(1))));
-    if conn.write_all(ask.as_bytes()).is_err() {
+    let _ = conn.set_write_timeout(left().max(Duration::from_millis(1)));
+    if conn
+        .write_all(ask.as_bytes())
+        .and_then(|()| conn.flush())
+        .is_err()
+    {
         return Err(NoAnswer::Closed);
     }
     let mut text = Vec::new();
@@ -234,7 +200,7 @@ fn ask_on(
             } else {
                 wait
             };
-            if conn.set_read_timeout(Some(wait)).is_err() {
+            if conn.set_read_timeout(wait).is_err() {
                 return Ok(false);
             }
             use std::io::ErrorKind::{Interrupted, TimedOut, WouldBlock};
@@ -272,7 +238,7 @@ fn ask_on(
 /// How a model server of the person's own stands for a turn that wants it (`server_off.rs`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Stands {
-    /// It gives an answer, whatever that says. An HTTPS server takes a connection: this check speaks no TLS.
+    /// It gives an answer, whatever that says, or has a certificate that does not hold: waiting helps with neither.
     Answers,
     /// Nothing listens at its address, or what does ends the connection without an answer.
     Off,
@@ -292,10 +258,12 @@ pub(super) fn stands(server: &ModelServer) -> Stands {
     };
     let password = password.as_ref();
     let conn = match connect(server, password, until) {
-        Ok(_) if server.scheme == Scheme::Https => return Stands::Answers,
+        // A provider is asked nothing without its key, and the key goes only with a task's requests.
+        Ok(_) if server.key.is_some() => return Stands::Answers,
         Ok(conn) => conn,
         Err(NoConn::Refused) => return Stands::Off,
-        Err(NoConn::Slow) => return Stands::Silent,
+        Err(NoConn::Slow | NoConn::NoName) => return Stands::Silent,
+        Err(NoConn::NoTls | NoConn::Cert(_)) => return Stands::Answers,
     };
     let (place, path, head) = (server.place(), "/v1/models", |_| false);
     match ask_on(conn, password, &place, path, None, until, None, head) {
@@ -340,29 +308,16 @@ pub(super) fn server_answers(server: &ModelServer, asker: Asker) -> Value {
         }
     };
     let password = password.as_ref();
-    let conn = connect(server, password, until);
-    if server.scheme == Scheme::Https {
-        return json!({
-            "known": false,
-            "source": source,
-            "connects": conn.is_ok(),
-            "why": "an HTTPS server is not asked: this check speaks no TLS. Only whether its port takes a \
-                    connection is told",
-        });
-    }
     let no =
         |why: String| json!({"known": true, "source": source, "server_answers": false, "why": why});
-    let conn = match conn {
+    let conn = match connect(server, password, until) {
         Ok(conn) => conn,
         Err(why) => {
             if why == NoConn::Refused {
                 drop_kept(server, asked);
             }
             nothing_said();
-            return no(format!(
-                "{place} took no connection within {} seconds",
-                SERVER_TIME.as_secs()
-            ));
+            return no(why.said(server));
         }
     };
     match get_on(conn, password, &place, "/v1/models", until, |s| {
@@ -435,9 +390,9 @@ fn is_llama(answer: &[u8]) -> bool {
         .unwrap_or(false)
 }
 
-/// What a plain-HTTP model server of the person's own with no key says of the model it serves: what llama.cpp's server
+/// What a model server of the person's own says of the model it serves: what llama.cpp's server
 /// answers to `GET /props` ([`props_until`]), or, where a server has no such page or says nothing there, the size its
-/// list of models gives ([`listed_size`]). [`Nothing`]: not known (it says neither, a key account, HTTPS, no answer, not JSON).
+/// list of models gives ([`listed_size`]). [`Nothing`]: not known (it says neither, a key account, no answer, not JSON).
 fn server_props(server: &ModelServer) -> Result<Value, Nothing> {
     let until = Instant::now() + SERVER_TIME;
     let password = Password::kept(server).map_err(|_| Nothing::Now)?;
@@ -497,7 +452,7 @@ fn props_until(
     password: Option<&Password>,
     until: Instant,
 ) -> Option<(u16, Option<Value>)> {
-    if server.scheme == Scheme::Https || server.key.is_some() || server.model.is_empty() {
+    if server.key.is_some() || server.model.is_empty() {
         return None;
     }
     // A model's name holds letters, digits and `. _ : / - @ +` (`agent::server::model_ok`); of these a query reads
@@ -1436,14 +1391,6 @@ pub(super) mod tests {
         assert_eq!(
             (&down["known"], &down["server_answers"]),
             (&json!(true), &json!(false))
-        );
-
-        let tls =
-            server_answers(&ModelServer::parse(&format!("https://127.0.0.1:{port}"), "m").unwrap());
-        assert_eq!(
-            (&tls["known"], &tls["connects"]),
-            (&json!(false), &json!(false)),
-            "{tls}"
         );
     }
 }

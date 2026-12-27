@@ -491,18 +491,13 @@ fn kept_keys(settings: &Settings, user_home: Option<&Path>, data: &Path) -> Vec<
         let (status, said, then) = match crate::keys::status(data, *whose) {
             Ok(Some(held)) if held.bound == *bound => (
                 Status::Pass,
-                format!(
-                    "a {} is kept for {}, outside every sandbox",
-                    bound.word(),
-                    bound.words()
-                ),
+                format!("a key is kept for {}, outside every sandbox", bound.words()),
                 vec![],
             ),
             Ok(Some(held)) => (
                 Status::Warn,
                 format!(
-                    "its {} was set for {}, and the {} now names {}; it is not used",
-                    bound.word(),
+                    "its key was set for {}, and the {} now names {}; it is not used",
                     held.bound.words(),
                     whose.word(),
                     bound.words()
@@ -511,11 +506,7 @@ fn kept_keys(settings: &Settings, user_home: Option<&Path>, data: &Path) -> Vec<
             ),
             Ok(None) => (
                 Status::Warn,
-                format!(
-                    "no {} is set for {}; {without}",
-                    bound.word(),
-                    bound.words()
-                ),
+                format!("no key is set for {}; {without}", bound.words()),
                 vec![set],
             ),
             Err(why) => (Status::Warn, why, vec![set]),

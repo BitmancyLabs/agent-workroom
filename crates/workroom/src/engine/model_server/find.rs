@@ -1,15 +1,15 @@
-//! Which model servers run on this machine: the form that adds an account asks when the person presses "Look for one
-//! on this computer", so that nobody has to type an address, a model's name and a context size.
+//! Which model servers answer, and with which models: on this machine when the person presses "Look for one on this
+//! computer" in the form that adds an account, or at the address they typed there ([`typed`]), so that nobody has to
+//! type a model's name and a context size.
 //!
-//! - Only `127.0.0.1` is asked, at the ports in [`PLACES`], which the five usual programs take unless they are told
-//!   another, and in [`NEAR`], where people put a second server or one beside another program. No other machine is asked
-//!   and no other port is tried, and nothing is asked before the person presses.
+//! - With no address only `127.0.0.1` is asked, at the ports in [`PLACES`], which the five usual programs take unless
+//!   they are told another, and in [`NEAR`], where people put a second server or one beside another program. No other
+//!   machine is asked and no other port is tried, and nothing is asked before the person presses.
 //! - Each place is asked for its list of models (`GET /v1/models`, [`LIST_TIME`]), all of them at once, and one that
 //!   gives a list is asked what it says of them ([`TELL_TIME`]).
 //! - A server that wants a password (401 or 403) is told of too, and so is one that is still loading its model. In
 //!   [`NEAR`] any program of the person's may want one, so there it is told of only when it says that it is a model
-//!   server. What answers in any other way is no model server. Given its address and password,
-//!   that one server is asked again.
+//!   server. What answers in any other way is no model server.
 //! - The context size of a model is told only where the server says what it really gives. The most a model could take
 //!   (Ollama's `/api/show`, LM Studio's `max_context_length`) is not that, and is not told.
 //!
@@ -19,6 +19,8 @@
 use agent::server::{model_ok, MAX_CONTEXT_TOKENS, MIN_CONTEXT_TOKENS};
 
 use super::*;
+
+mod typed;
 
 /// The usual ports, by their makers' own documentation (read 2026-12-24): Ollama, LM Studio, vLLM, SGLang, and
 /// llama.cpp's server, whose port was 8080 until October 2026 and is 9931 since; its older builds are still about.
@@ -60,18 +62,13 @@ pub(super) struct Found {
 }
 
 impl Engine {
-    /// `POST /api/model-servers/find`: the model servers that answer on this machine, at the usual places and near them; with
-    /// `{"base_url", "password"}` that one server alone, wherever it is, with the password (or, with `"account"` in its
-    /// place, the one kept for that account).
+    /// `POST /api/model-servers/find`: the model servers that answer on this machine, at the usual places and near them;
+    /// with `{"base_url", "password"}` the one at that address alone, wherever it is and as a person types it
+    /// ([`typed`]).
     pub fn find_model_servers(&self, body: &Value) -> R<Value> {
-        let base_url = body["base_url"].as_str().unwrap_or("").trim();
-        if !base_url.is_empty() {
-            let server = ModelServer::parse(base_url, "any").map_err(bad_input)?;
-            self.may_be_asked(&server)?;
-            let password = self.password_for(&server, body)?;
-            let found = look(&server, password.as_ref());
-            let servers: Vec<Value> = found.map(|f| told(&server, f)).into_iter().collect();
-            return Ok(json!({"servers": servers}));
+        let address = body["base_url"].as_str().unwrap_or("").trim();
+        if !address.is_empty() {
+            return self.find_typed(address, body);
         }
         let ports: Vec<u16> = ports()
             .into_iter()
@@ -152,28 +149,59 @@ fn in_the_cloud(name: &str) -> bool {
         .is_some_and(|(_, tag)| tag == "cloud" || tag.ends_with("-cloud"))
 }
 
+/// Why no model server was found at a place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Nope {
+    NoConn(NoConn),
+    /// It took the connection and gave no answer in time.
+    Silent,
+    /// What answers speaks no HTTP, or none in plain: a server spoken to over TLS ends the connection or says so.
+    NoHttp,
+    /// It answers, with this status, as a model server doesn't.
+    Other(u16),
+}
+
 /// What the server at this place says of itself now, asked with this password or none, or None when no model server
 /// answers there. What was kept of it makes way for what it says now (`keep_newer`).
 pub(super) fn look(server: &ModelServer, password: Option<&Password>) -> Option<Found> {
+    look_in(server, password, LIST_TIME).ok()
+}
+
+/// [`look`], with this long for the list of models, and why there is no server.
+fn look_in(
+    server: &ModelServer,
+    password: Option<&Password>,
+    time: Duration,
+) -> Result<Found, Nope> {
     forget(server);
     let get = |path: &str, until: Instant| {
-        let conn = connect(server, password, until).ok()?;
-        ask_on(
-            conn,
-            password,
-            &server.place(),
-            path,
-            None,
-            until,
-            None,
-            |_| true,
-        )
-        .ok()
-        .map(|answer| (answer.status, answer.text))
+        let conn = connect(server, password, until).map_err(Nope::NoConn)?;
+        let place = server.place();
+        ask_on(conn, password, &place, path, None, until, None, |_| true)
+            .map(|answer| (answer.status, answer.text))
+            .map_err(|why| match why {
+                NoAnswer::Slow | NoAnswer::LetGo => Nope::Silent,
+                NoAnswer::Closed | NoAnswer::NoHttp => Nope::NoHttp,
+            })
     };
-    let (status, answer) = get("/v1/models", Instant::now() + LIST_TIME)?;
-    split_answer(&answer)?;
-    let llama = is_llama(&answer);
+    let (status, answer) = get("/v1/models", Instant::now() + time)?;
+    said_of(server, password, status, &answer, |path, until| {
+        get(path, until).ok()
+    })
+    .ok_or(Nope::Other(status))
+}
+
+/// What a server says of itself, from its answer to the question for its models and to those that `get` asks it. None
+/// when that is no model server's.
+fn said_of(
+    server: &ModelServer,
+    password: Option<&Password>,
+    status: u16,
+    answer: &[u8],
+    get: impl Fn(&str, Instant) -> Option<(u16, Vec<u8>)>,
+) -> Option<Found> {
+    split_answer(answer)?;
+    let llama = is_llama(answer);
     let mut found = Found {
         program: llama.then_some("llama.cpp"),
         ..Found::default()
@@ -183,14 +211,14 @@ pub(super) fn look(server: &ModelServer, password: Option<&Password>) -> Option<
             found.password = true;
             return Some(found);
         }
-        503 if json_in(&answer).is_some_and(|v| says_loading(&v)) => {
+        503 if json_in(answer).is_some_and(|v| says_loading(&v)) => {
             found.loading = true;
             return Some(found);
         }
         200..=299 => {}
         _ => return None,
     }
-    let mut listed = entries(&json_in(&answer)?)?;
+    let mut listed = entries(&json_in(answer)?)?;
     let owner = |who: &str| listed.iter().any(|(_, m)| m["owned_by"] == who);
     let (vllm, llama) = (owner("vllm"), llama || owner("llamacpp"));
     let all = listed.len();

@@ -58,11 +58,11 @@ try {
   await b.type("#account-form input[name=label]", "Llama on this machine");
   await b.click("#account-form-save");
   ok(/Give the server’s address/.test(await dialogText()), "a missing address is said before anything is sent");
-  await b.type("#account-form input[name=base_url]", "http://127.0.0.1:8011/v1");
+  await b.type("#account-form input[name=base_url]", "http://127.0.0.1:8011/llm");
   await b.type("#account-form input[name=model]", "llama-3.3-70b");
   await b.type("#account-form input[name=context_tokens]", "65536");
   await b.click("#account-form-save");
-  await b.until("/no path/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '')", "the server's refusal in the dialog");
+  await b.until("/behind a path/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '')", "the server's refusal in the dialog");
   ok(/no path/.test(await dialogText()), "the server's refusal of an address with a path is shown in its own words", await dialogText());
   await b.type("#account-form input[name=base_url]", "http://127.0.0.1:8011");
   await b.click("#account-form-save");
@@ -75,7 +75,7 @@ try {
   ok(acc && acc.base_url === "http://127.0.0.1:8011" && acc.model === "llama-3.3-70b" && acc.context_tokens === 65536 && acc.signed_in === "none",
     "a model server added through the page is in GET /api/accounts with its address, model and context size", JSON.stringify(acc));
   await b.wait("#account-list li[data-account=llama-on-this-machine]");
-  ok(/Model server on this machine/i.test(await b.text("#account-list")), "it is listed as a model server on this machine");
+  ok(/Your own model server/i.test(await b.text("#account-list")), "it is listed as a model server of your own");
   // Offering it asks "Before you start" again: the page says so at once, with no reload.
   await b.until("!document.querySelector('#consent-banner').hidden", "the Before you start banner");
   ok((await get("/api/state")).consent_needed === true && /No agent starts until you read/.test(await b.text("#consent-banner")),

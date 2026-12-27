@@ -936,7 +936,16 @@ fn change_account(settings: &mut Settings, id: &str, key: &str, value: Option<&s
         "label" => text.label = v,
         "login_dir" => text.login_dir = v,
         "program" => text.program = v,
-        "base_url" => text.base_url = v,
+        "base_url" => {
+            let keyed = !text.key_header.is_empty() || !text.api.is_empty();
+            text.base_url = match agent::server::address_in_full(&v, keyed) {
+                Ok(address) => address,
+                Err(why) => {
+                    eprintln!("workroom config: not saved: {why}");
+                    return ExitCode::FAILURE;
+                }
+            };
+        }
         "model" => text.model = v,
         "api" => text.api = v,
         "key_header" => text.key_header = v,

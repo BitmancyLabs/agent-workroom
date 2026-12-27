@@ -174,7 +174,7 @@ fn model_check(server: &agent::server::ModelServer) -> Option<(String, Value)> {
     let asked = model_server::server_answers(server, model_server::Asker::Person);
     if asked["password"] == "wanted" {
         return Some((
-            "The server asks for a password: give it one with Edit, on Accounts.".into(),
+            "The server asks for an API key: give it one with Edit, on Accounts.".into(),
             json!({"model": server.model, "password": "wanted"}),
         ));
     }
@@ -531,7 +531,8 @@ impl Engine {
     /// `context_tokens` and `wants_password` for a local-model account (the password itself goes to `/key`). Without an id it is named after its label, with a number where
     /// that id is taken.
     pub fn add_account(self: &Arc<Self>, body: &Value, open: Option<&str>) -> R<Value> {
-        let text = text_of(body, None);
+        let mut text = text_of(body, None);
+        full_address(&mut text)?;
         let given = body["id"].as_str().map(str::trim).filter(|s| !s.is_empty());
         let mut id = match given {
             Some(id) => id.to_string(),
@@ -605,7 +606,7 @@ impl Engine {
                 server.base_url()
             )),
             Some(server) if server.password.is_some() => said.push(format!(
-                "It has no sign-in: its tasks reach {} and no other place, with a password that Workroom adds outside \
+                "It has no sign-in: its tasks reach {} and no other place, with a key that Workroom adds outside \
                  the sandbox.",
                 server.base_url()
             )),
@@ -644,7 +645,10 @@ impl Engine {
         let one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(unusable)?;
         let was = self.written(&before, id)?;
-        let text = text_of(body, Some(&was));
+        let mut text = text_of(body, Some(&was));
+        if text.base_url != was.base_url {
+            full_address(&mut text)?;
+        }
         if text == was {
             let (account, text) = self.account_in(&before, id)?;
             return Ok(json!({"ok": true, "same": true, "account": static_json(&account, &text)}));
@@ -778,7 +782,7 @@ impl Engine {
             {
                 said.push(if bound.own_server {
                     format!(
-                        "Its password was set for another server and is not used for {}: set the password again.",
+                        "Its key was set for another server and is not used for {}: set the key again.",
                         bound.words()
                     )
                 } else {
@@ -800,11 +804,11 @@ impl Engine {
                         keys_cli::SUBJECT,
                         json!({"account": id, "via": "page", "with": "wants_password"}),
                     );
-                    said.push("Its password is removed from this machine.".into());
+                    said.push("Its key is removed from this machine.".into());
                 }
                 Ok(false) => {}
                 Err(_) => said.push(
-                    "Its password file could not be removed: remove it by hand from the keys folder of the data folder."
+                    "The file of its key could not be removed: remove it by hand from the keys folder of the data folder."
                         .into(),
                 ),
             }
@@ -1004,11 +1008,6 @@ impl Engine {
         self.plan_void(id);
         let stopped = self.stop_working(&users);
         // A key goes with its account: one left behind would be given to an account of the same name made later.
-        let word = if was.wants_password.is_empty() {
-            "key"
-        } else {
-            "password"
-        };
         let key_said = match keys::remove(&self.home, keys::Owner::Login(id)) {
             Ok(true) => {
                 self.happened(
@@ -1017,12 +1016,11 @@ impl Engine {
                     keys_cli::SUBJECT,
                     json!({"account": id, "via": "page", "with": "the account"}),
                 );
-                format!(" Its {word} is removed from this machine.")
+                " Its key is removed from this machine.".to_string()
             }
             Ok(false) => String::new(),
-            Err(_) => format!(
-                " Its {word} file could not be removed: remove it by hand from the keys folder of the data folder."
-            ),
+            Err(_) => " The file of its key could not be removed: remove it by hand from the keys folder of the data folder."
+                .to_string(),
         };
         let stopped_said = if stopped.is_empty() {
             String::new()
@@ -1113,6 +1111,14 @@ fn id_of_name(label: &str, nth: usize) -> String {
         .take(accounts::MAX_ID - end.len())
         .collect();
     format!("{}{end}", start.trim_end_matches('-'))
+}
+
+/// The server's address of a form in full: a person types it as they know it (`agent::server::address_typed`), and the
+/// settings file has it whole.
+fn full_address(text: &mut AccountText) -> R<()> {
+    let keyed = !text.key_header.is_empty() || !text.api.is_empty();
+    text.base_url = agent::server::address_in_full(&text.base_url, keyed).map_err(bad_input)?;
+    Ok(())
 }
 
 /// An account's values from the page's JSON. With `was`, a key the body does not hold keeps its value.

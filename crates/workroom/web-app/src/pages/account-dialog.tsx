@@ -1,6 +1,6 @@
 // The form that adds or changes an account, and the one that sets its key: Accounts uses both, and setup's account
 // step uses the first. A sign-in is the person's own, in their own terminal: the form shows the command and never asks
-// for one. An API key, and the password that a model server of the person's own asks for, go to /key and are never shown
+// for one. A provider's key, and the one that a model server of the person's own asks for, go to /key and are never shown
 // back.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CircleAlert, KeyRound, LogIn, Server } from "lucide-react";
@@ -19,7 +19,7 @@ import { Button } from "@/components/ui/button";
 import { useHere, type Here } from "@/lib/here";
 import { useOrgs } from "@/lib/org";
 import { useQuery } from "@tanstack/react-query";
-import { ServerPassword } from "./server-password";
+import { KeptPassword } from "./server-password";
 import { ContextWords, FindServers, suggestedName, TryIt, type ContextSaid, type Picked } from "./model-servers";
 
 // Who uses an account, as the page says it: those of the open organization by name, and of the others only how many.
@@ -64,7 +64,7 @@ function OrgsField({ value, onChange, id }: { value: string; onChange: (v: strin
 export const WAY: Record<Way, { words: string; icon: typeof LogIn; about: string }> = {
   signin: { words: "Sign-in", icon: LogIn, about: "A program you sign in to with your own plan, in your own terminal." },
   key: { words: "API key", icon: KeyRound, about: "A provider’s key, or a gateway of your own. The key is kept outside every sandbox." },
-  server: { words: "Model server on this machine", icon: Server, about: "Your own model server, such as llama.cpp’s, Ollama’s or LM Studio’s." },
+  server: { words: "Your own model server", icon: Server, about: "On this computer or another: vLLM, llama.cpp, Ollama, LM Studio and the like." },
 };
 /** What a change to an account makes the page ask again. */
 export const KEYS = [["accounts"], ["agent-programs"]];
@@ -74,7 +74,7 @@ export const KEYS = [["accounts"], ["agent-programs"]];
 type Form = {
   way: Way; id: string; label: string; kind: string; login_dir: string; program: string;
   keyMode: "provider" | "gateway"; api: string; base_url: string; key_header: string; model: string; context_tokens: string; key: string;
-  /** The password a model server asks for, as typed, and whether one that is kept stays. */
+  /** The key a model server asks for, as typed, and whether one that is kept stays. */
   password: string; keepPassword: boolean;
   /** An open ACP agent's own: the words after its program, its network list and its sign-in file. */
   args: string; egress: string; login_file: string;
@@ -137,13 +137,13 @@ function missingIn(f: Form, kinds: KindFacts[], apis: ApiFacts[], start: Form): 
   const k = kinds.find((x) => x.kind === f.kind);
   if (f.way === "signin" && k && !k.program && !f.program.trim()) out.program = `Say which program: ${k.name} has no usual name.`;
   if (f.way === "server" || (f.way === "key" && f.keyMode === "gateway")) {
-    if (!f.base_url.trim()) out.base_url = "Give the server’s address, such as http://127.0.0.1:8010.";
+    if (!f.base_url.trim()) out.base_url = "Give the server’s address, such as 192.0.2.50:8000.";
   }
-  if (f.way === "server" && !f.model.trim()) out.model = "Give the model’s name as the server knows it.";
+  if (f.way === "server" && !f.model.trim()) out.model = "Press “Find its models” above, or type the model’s name as the server knows it.";
   if (f.way === "key" && keyKind(f, kinds, apis) === "model" && !f.model.trim()) out.model = "Give the model’s name, as the provider lists it.";
   if (f.way === "key" && f.keyMode === "gateway" && !f.key_header.trim()) out.key_header = "Say which header takes the key, such as authorization.";
   if (f.way === "server" && f.context_tokens.trim() && !/^\d+$/.test(f.context_tokens.trim())) out.context_tokens = "A whole number, such as 131072.";
-  if (f.way === "server" && /\s/.test(f.password.trim())) out.password = "A password here is one word, with no space in it.";
+  if (f.way === "server" && /\s/.test(f.password.trim())) out.password = "A key is one word, with no space in it.";
   else if (f.way === "server" && f.keepPassword && !f.password.trim() && f.base_url.trim() !== start.base_url) out.password = "The kept one is for the old address alone: give it again for this one.";
   return out;
 }
@@ -153,9 +153,9 @@ type Saved = { said?: string; account?: { id: string; sign_in_command: string | 
 /** `password`: the server asks for one, and says nothing of its models without it. */
 type ModelCheck = { model: string; listed?: boolean; offers?: string[]; password?: "wanted" };
 type PasswordKept = { said?: string; usage?: Account["usage"] };
-/** A password that the server refused is said in the form, where it is typed again, and not as something done. */
+/** A key that the server refused is said in the form, where it is typed again, and not as something done. */
 const unlessRefused = (r: PasswordKept) => (r.usage?.password === "refused" ? null : r.said || "Saved.");
-const checkWords = (c: ModelCheck) => (c.password === "wanted" ? "The server asks for a password, and none was given." : !c.listed ? modelNotListed(c.model, c.offers) : null);
+const checkWords = (c: ModelCheck) => (c.password === "wanted" ? "The server asks for an API key, and none was given." : !c.listed ? modelNotListed(c.model, c.offers) : null);
 
 // An ACP agent of any other program, in the server's words for it, as Settings offers it.
 const acpKind = (): PickOption => {
@@ -233,6 +233,8 @@ export function AccountDialog({ account, programs, current, onClose }: { account
     keepSaid({ base_url: asked.base_url, model: asked.model, context, said_once_loaded: false });
     if (!editing) setF((s) => s.base_url.trim() === asked.base_url && s.model.trim() === asked.model && !s.context_tokens.trim() ? { ...s, context_tokens: String(context) } : s);
   };
+  // The account whose kept key its server is asked with, while no other is typed.
+  const keptOf = f.keepPassword && !f.password.trim() ? account?.id ?? "" : "";
   // What Workroom knows of the program the form names now.
   const kind = kinds.find((k) => k.kind === f.kind);
 
@@ -308,8 +310,8 @@ export function AccountDialog({ account, programs, current, onClose }: { account
       const k = await send<PasswordKept>(`/api/accounts/${encodeURIComponent(id)}/key`, { key: password }, KEYS, unlessRefused);
       keyNote = k.r ? k.r.said ?? null : null;
       // The server was asked again with it: what it says now is what counts.
-      if (!k.r) modelNote = `The account is saved, but its password was not kept: ${k.error}`;
-      else if (k.r.usage?.password === "refused") { modelNote = k.r.said ?? "The server didn’t accept the password."; keyNote = null; }
+      if (!k.r) modelNote = `The account is saved, but its key was not kept: ${k.error}`;
+      else if (k.r.usage?.password === "refused") { modelNote = k.r.said ?? "The server didn’t accept the key."; keyNote = null; }
       else if (k.r.usage?.ok && k.r.usage.model_listed === false) modelNote = modelNotListed(f.model.trim(), k.r.usage.models);
     }
     setBusy(false);
@@ -377,8 +379,12 @@ export function AccountDialog({ account, programs, current, onClose }: { account
         <p className="flex items-center gap-2 text-sm text-muted-foreground">{(() => { const I = WAY[f.way].icon; return <I className="size-4" />; })()}{WAY[f.way].words} · <span className="font-mono">{account.id}</span></p>
       )}
 
-      {/* Before the fields: a pick fills in most of them, the name too. */}
-      {f.way === "server" && !editing && <FindServers picked={{ base_url: f.base_url.trim(), model: f.model.trim() }} said={saidNow} onPick={pick} />}
+      {/* Before the other fields: a pick fills in most of them, the name too. */}
+      {f.way === "server" && (
+        <FindServers picked={{ base_url: f.base_url, model: f.model.trim() }} said={saidNow} adding={!editing} onPick={pick} errors={{ base_url: missing.base_url, password: missing.password }}
+          onAddress={(v) => set("base_url", v)} password={f.password} onPassword={(v) => set("password", v)} account={keptOf}
+          more={start.keepPassword && !f.password.trim() && <KeptPassword kept={f.keepPassword} onKeep={(v) => set("keepPassword", v)} />} />
+      )}
 
       <div className="grid gap-4 sm:grid-cols-2">
         {field("label", { label: "Name", hint: "What you call it, shown where a task chooses its agent.", example: f.way === "server" ? "Local Qwen" : f.way === "key" ? (apis.find((a) => a.word === f.api)?.short ?? "My key") : "Work plan" })}
@@ -461,17 +467,15 @@ export function AccountDialog({ account, programs, current, onClose }: { account
             )}
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
-            {field("base_url", { label: "Server address", mono: true, example: "http://127.0.0.1:8010", hint: "http:// or https://, a host and a port, no path." })}
             {field("model", { label: "Model", mono: true, example: "qwen3-coder", hint: "Its name as the server knows it." })}
+            <div className="grid content-start gap-1.5">
+              {field("context_tokens", { label: "Context size in tokens", optional: true, mono: true, inputMode: "numeric", example: "131072",
+                hint: "What the server was started with (llama.cpp: --ctx-size). From 1024 to 10000000." })}
+              {saidNow && <ContextWords said={saidNow} />}
+            </div>
           </div>
-          <div className="grid gap-1.5">
-            {field("context_tokens", { label: "Context size in tokens", optional: true, mono: true, inputMode: "numeric", example: "131072",
-              hint: "What the server was started with (llama.cpp: --ctx-size). From 1024 to 10000000." })}
-            {saidNow && <ContextWords said={saidNow} />}
-          </div>
-          <ServerPassword value={f.password} onChange={(v) => set("password", v)} kept={f.keepPassword} had={start.keepPassword} onKeep={(v) => set("keepPassword", v)} error={missing.password} />
           <TryIt kind={f.kind} base_url={f.base_url.trim()} model={f.model.trim()} password={f.password.trim()}
-            account={f.keepPassword && !f.password.trim() ? account?.id ?? "" : ""} onContext={triedContext} />
+            account={keptOf} onContext={triedContext} />
         </>
       )}
       <OrgsField value={f.orgs} onChange={(v) => set("orgs", v)} id={editing ? account?.id : undefined} />
@@ -509,26 +513,26 @@ export function KeyDialog({ account, onClose }: { account: Account; onClose: () 
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const k = account.key;
-  // A model server's password is set in the same way as a key, and asks the server at once whether it takes it.
-  const word = account.wants_password ? "password" : "key";
+  // A model server's own key: the server is asked at once whether it takes it.
+  const own = account.wants_password;
   const save = async () => {
     setTried(true); setRefused(null);
     if (!key.trim()) return;
     setBusy(true);
     const { r, error } = await send<PasswordKept>(`/api/accounts/${encodeURIComponent(account.id)}/key`, { key: key.trim() }, KEYS, unlessRefused);
     setBusy(false);
-    if (r?.usage?.password === "refused") setRefused(r.said ?? "The server didn’t accept the password.");
+    if (r?.usage?.password === "refused") setRefused(r.said ?? "The server didn’t accept the key.");
     else if (r) { setKey(""); onClose(); } else setRefused(error);
   };
   return (
     <FormDialog id="key-form" open onOpenChange={(o) => !o && onClose()} busy={busy} onSubmit={() => void save()}
-      title={`${k?.set ? "Replace" : "Set"} the ${word} of ${account.label}`} submit={`Keep ${word}`}
+      title={`${k?.set ? "Replace" : "Set"} the key of ${account.label}`} submit="Keep key"
       description={<>It is sent only to <span className="font-mono">{k?.host ? `${k.host}:${k.port}` : account.base_url}</span>, by Workroom, outside the sandbox. The agent never holds it, and no page shows it again.</>}>
       {k?.set && (
-        <p className="text-sm text-muted-foreground">Now: a {word}{k.last4 ? <> ending in <span className="font-mono">{k.last4}</span></> : null}{k.set_at ? `, set ${dateTime(k.set_at)}` : ""}{k.usable ? "." : `, not usable: ${k.why}`}</p>
+        <p className="text-sm text-muted-foreground">Now: a key{k.last4 ? <> ending in <span className="font-mono">{k.last4}</span></> : null}{k.set_at ? `, set ${dateTime(k.set_at)}` : ""}{k.usable ? "." : `, not usable: ${k.why}`}</p>
       )}
-      <Field label={word === "key" ? "Key" : "Password"} error={tried && !key.trim() ? (word === "key" ? "Paste the key." : "Type the password.") : null}
-        hint={word === "key" ? "One word of 8 to 512 characters. Give the account a key with a spending limit, made for this use." : "The one the model server was started with (vLLM and llama.cpp: --api-key)."}>
+      <Field label="Key" error={tried && !key.trim() ? "Paste the key." : null}
+        hint={!own ? "One word of 8 to 512 characters. Give the account a key with a spending limit, made for this use." : "The one the model server was started with (vLLM and llama.cpp: --api-key)."}>
         {(p) => <TextInput {...p} name="key" type="password" mono autoComplete="new-password" spellCheck={false} value={key} onChange={(e) => setKey(e.target.value)} />}
       </Field>
       <Refusal text={refused} />
