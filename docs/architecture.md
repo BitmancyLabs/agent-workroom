@@ -604,8 +604,17 @@ copy of your files. What it wrote comes back through one checked path, and you r
    branch kept, since its work is nowhere else.
    A Discard lets nothing go before what lies in the task's copies is saved (`engine/discard_keeps.rs`): on the branch, or,
    while two versions of a file are not combined, as one commit beside it on a branch `kept/...`, which the conversation, the
-   record and the reopening name. Where that fails the Discard is refused, but for a copy that git can't read any more: it goes
-   as it is, since a task whose project is gone could never be discarded otherwise.
+   record and the reopening name. Where that fails the Discard is refused, and names the folder.
+   A task's folder that git can't read any more (its `.git` is gone or points nowhere, or the project's folder was moved)
+   may hold files that are nowhere else, so it is set aside and never deleted (`Engine::set_copy_aside`, `engine/tidy.rs`):
+   moved whole to `unreadable-copies/` in the data folder, which only its owner can read. The conversation says where it is,
+   and so does the record (`work.problem`, "set aside"). So it is at a Discard, which goes through, as a task whose project is
+   gone could never be discarded otherwise; when a task is taken up again or its keep is undone, which make the copy again;
+   and at the look at finished tasks. These three leave the folder as it is while the project itself can't be read, for it is
+   well again once the project is back. A folder with nothing in it is deleted. A removal of Workroom's own renames the
+   folder before it deletes a file (`.tN.removing-...`), and only what has such a name is cleared as its leftover. Where the
+   move fails, also because the folder is on another disk, nothing is deleted and the reason is said. Nothing clears
+   `unreadable-copies/`, and the look at disk room does not count it: a copy with its build output can take gigabytes.
    For a project whose remote takes work by pull request, Review & finish also offers Push branch and Open draft PR
    (`engine/publish.rs`): `git push REMOTE COMMIT:refs/heads/BRANCH`, and for the second `gh pr create --draft` after
    it. The commit is one for the whole work, in the person's name (`worktree::one_commit`), and a later one goes on top of

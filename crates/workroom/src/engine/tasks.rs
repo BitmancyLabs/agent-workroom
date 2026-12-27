@@ -823,7 +823,8 @@ impl Engine {
         if again.is_some() {
             // Removed by the time before, it is removed.
             let worktree = task["worktree"].as_str().unwrap_or("");
-            tidied.worktree_removed |= !worktree.is_empty() && !Path::new(worktree).exists();
+            tidied.worktree_removed |=
+                !tidied.set_aside && !worktree.is_empty() && !Path::new(worktree).exists();
             tidied.branch_removed |=
                 !branch.is_empty() && worktree::head_of(folder, branch).is_err();
         }
@@ -1393,19 +1394,11 @@ impl Engine {
         if wt.as_os_str().is_empty() {
             return Err(no(409, "this task has no worktree to go back to"));
         }
+        // A folder that is there but no working worktree (its `.git` is gone or points nowhere) makes way for a new one.
+        self.make_way(&task)?;
         // Sandboxes made before this hold the files as they were.
         self.drop_task_lives(task_id);
         self.parts_back(task_id)?;
-        // A folder that is there but no working worktree (a removal left it half done: its `.git` is gone or points
-        // nowhere) is as good as none: it is moved aside and deleted, and the worktree made again in its place.
-        if wt.is_dir() && !worktree::is_worktree(&wt) {
-            self.remove_worktree(&repo, &wt).map_err(|e| {
-                no(
-                    409,
-                    format!("the task's worktree is broken and could not be moved aside: {e}"),
-                )
-            })?;
-        }
         let brought_back = !wt.is_dir();
         if brought_back {
             worktree::worktree_readd(&repo, &wt, &branch, &base).map_err(|e| {
@@ -1475,10 +1468,17 @@ impl Engine {
             let base_sha = task["base_sha"].as_str().unwrap_or("").to_string();
             let (person, agent) = self.lies_beside(task_id)?.unwrap_or_else(|| {
                 let with = ", with the work it had";
-                (
-                    format!("{with} when the task was discarded."),
-                    format!("{with} then."),
-                )
+                match self.lies_aside(task_id) {
+                    // Not all of it was saved on the branch.
+                    Some(at) => (
+                        format!("{with} saved there. Its folder from before is at {at}."),
+                        format!("{with} saved there; files that were not saved are not in it."),
+                    ),
+                    None => (
+                        format!("{with} when the task was discarded."),
+                        format!("{with} then."),
+                    ),
+                }
             });
             (
                 format!("Reopened. The worktree is back on {branch}{person}"),
@@ -1606,6 +1606,12 @@ impl Engine {
         // First of all: where it can't be, nothing is let go.
         let beside = self.save_copies(&task)?;
         self.pull_let_go(task_id)?;
+        let mut aside = None;
+        for copy in &beside.unreadable {
+            let at = self.set_copy_aside(copy);
+            let at = at.map_err(|e| no(409, format!("The task was not discarded. {e}")))?;
+            aside = aside.or(at.filter(|_| copy["id"] == task_id));
+        }
         self.stop_runs(task_id);
         self.drop_task_lives(task_id);
         let (branch, worktree) = (
@@ -1615,13 +1621,25 @@ impl Engine {
         let removed = self.take_worktree(&task)?;
         self.drop_task_copies(task_id);
         self.clear_versions(task_id);
-        let mut detail = json!({"branch": branch, "worktree": worktree, "worktree_removed": removed, "branch_kept": !branch.is_empty()});
+        let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
+        let folder = project.folder();
+        let known = removed || tidy::can_read(Path::new(folder));
+        // Null where nobody can say.
+        let branch_kept = known.then_some(!branch.is_empty());
+        let mut detail = json!({"branch": branch, "worktree": worktree, "worktree_removed": removed, "branch_kept": branch_kept});
         if !beside.saved.is_empty() {
             detail["saved_beside"] = json!(beside.saved);
         }
         self.happened("person", "task.discard", &subject(task_id), detail);
         let text = if branch.is_empty() {
             "Task discarded.".to_string()
+        } else if !known {
+            let at = aside.map_or(String::new(), |at| {
+                format!(" The task's folder was set aside, at {}.", at.display())
+            });
+            format!("Task discarded.{at} The project's folder {folder} could not be read, so nothing was done there.")
+        } else if aside.is_some() {
+            format!("Task discarded. What was saved of its work before stays in the project, on the branch {branch} (git branch -D {branch} removes it).")
         } else {
             format!("Task discarded. Its worktree is removed; the branch {branch} stays in the project (git branch -D {branch} removes it).")
         };

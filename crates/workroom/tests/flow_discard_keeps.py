@@ -212,11 +212,11 @@ def discard_keeps_or_refuses(base, others):
         was = look()
         with Shut(w.repo):
             status, said = h.call("POST", f"/api/tasks/{t}/discard")
-            check(status == 409 and "nothing was discarded: the work not saved yet could not be saved: " in said["error"] and "ermission" in said["error"], "a Discard that can't save the work says why", json.dumps(said))
+            check(status == 409 and "nothing was discarded: the work not saved yet could not be saved: " in said["error"] and "ermission" in said["error"] and str(copy) in said["error"], "a Discard that can't save the work says why, and where the folder is", json.dumps(said))
             check(look() == was and not record_of(h, t, "task.discard"), "and the copy, the merge, the branch, the message that waits and the task are as they were", json.dumps(look()[1:], default=str)[:900])
             h.kill(signal.SIGTERM); h.env["WORKROOM_TEST_FREE_BYTES"] = "0"; h.start()
             status, said = h.call("POST", f"/api/tasks/{t}/discard")
-            check(status == 409 and "there is no room left on the disk" in said["error"] and w.open(t) == ["a.txt", "c.txt"], "on a full disk it says that room is missing", json.dumps(said))
+            check(status == 409 and "there is no room left on the disk" in said["error"] and str(copy) in said["error"] and w.open(t) == ["a.txt", "c.txt"], "on a full disk it says that room is missing", json.dumps(said))
         h.ok("POST", f"/api/tasks/{t}/discard")
         check(kept(w.repo) and not copy.exists(), "once it can be saved, the Discard goes through", str(kept(w.repo)))
         t = w.behind(workflow=False)
@@ -229,8 +229,11 @@ def discard_keeps_or_refuses(base, others):
         t = w.behind(workflow=False)
         copy = w.copy(t)
         (copy / ".git").unlink()
+        lay = lies_in(copy)
         h.ok("POST", f"/api/tasks/{t}/discard")
-        check(not copy.exists() and h.task(t)["task"]["state"] == "discarded", "a copy that git can't read any more goes, as before")
+        aside = [pathlib.Path(e["data"]["set_aside"]) for e in h.task(t)["events"] if e["data"].get("set_aside")]
+        check(not copy.exists() and h.task(t)["task"]["state"] == "discarded" and len(aside) == 1 and lies_in(aside[0]) == lay,
+              "a copy that git can't read any more holds no Discard back, and is set aside with its files", str(aside))
     piece("a broken copy", broken)
     h.kill(signal.SIGTERM)
 
