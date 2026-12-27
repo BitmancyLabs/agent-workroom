@@ -181,8 +181,8 @@ def server_address(base, others):
         h.ok("POST", "/api/accounts/safe/key", {"key": word})
         safe = row("safe")["usage"]
         check(safe.get("ok") is True and safe.get("model_listed") is True and safe.get("room") == 40960, "an https server's row says its model and size", str(safe))
-        h2 = Workroom(base / "h-address-2", {"WORKROOM_CONFIG": str(base / "address-settings-2" / "config.toml")})
-        h2.env.pop("WORKROOM_EXTRA_ROOTS", None); h2.start(); others.append(h2)
+        nobodys, *_ = signed_for(base / "address-tls-2", "DNS:elsewhere.example.org")
+        h2 = Workroom(base / "h-address-2", {"WORKROOM_CONFIG": str(base / "address-settings-2" / "config.toml"), "WORKROOM_EXTRA_ROOTS": str(nobodys)}).start(); others.append(h2)
         before = len(tls.asked)
         got = h2.ok("POST", "/api/model-servers/find", {"base_url": f"localhost:{tls.port}", "password": word})
         check(got["servers"] == [] and "not signed by an authority this computer trusts" in got["said"] and len(tls.asked) == before,
