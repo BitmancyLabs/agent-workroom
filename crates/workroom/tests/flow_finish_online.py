@@ -1,7 +1,7 @@
 """The flow check's `finish_online` part, in a Workroom of its own: `flow.py WORKROOM --only finish_online` runs it alone.
 What the parts share is in flowlib.py."""
 import json, os, pathlib, subprocess
-from flowlib import check, git, idle, new_repo, until, Workroom, WORKROOM
+from flowlib import check, git, idle, new_repo, says, step_yaml, until, workflow_yaml, Workroom, WORKROOM
 
 # The stand-in for gh and GitHub that this part puts on the PATH: what it does is said at its top.
 STAND_IN = pathlib.Path(__file__).with_name("fake_gh_pulls.py")
@@ -42,8 +42,8 @@ def finish_online(base, others):
 
     standing = lambda t: h.ok("GET", f"/api/tasks/{t}/status")["standing"]
 
-    def works(title, file):
-        t = h.new_task(project, f"writenow {file} {title.lower()}", title=title, mode="accept-edits", start=True)
+    def works(title, file, first=""):
+        t = h.new_task(project, f"{first}writenow {file} {title.lower()}", title=title, mode="accept-edits", start=True)
         h.wait(t, lambda v: idle(v) and v["turns"])
         # What follows its turn may go on for a moment: until that is over the command line says that it is not ready.
         until(lambda: standing(t) == "ready", f"{title} to be ready to finish")
@@ -90,7 +90,8 @@ def finish_online(base, others):
     h.wait(bill, lambda v: v["task"]["state"] == "merged")
     check((repo / "bill.txt").exists() and not (repo / "letter.txt").exists() and standing(letter) == "online", "the one that is merged first is in first, and the other waits on")
 
-    # Merged while Workroom is away.
+    # Merged while Workroom is away: stopped once the bill's command after Finish has ended, or how it ended is not known.
+    until(lambda: list((base / "h-fo").glob(f"**/after-finish/t{bill}-*/result")), "the command after Finish of the bill to end")
     h.kill()
     act("merge", pulls()[0]["number"], "merge", "ann")
     h.start()
@@ -136,3 +137,30 @@ def finish_online(base, others):
     act("met", pulls()[-1]["number"])
     code, said = run("wait", note, "--timeout", "60")
     check(code == 0 and (repo / "note.txt").exists(), "its rules met, GitHub merges it, and the task is finished", f"{code} {said}")
+
+    # Files a person merges all the same: an agent is told of them at its start, and again once the list changed; a task
+    # that is ready says that it waits for a person for one of them, and one that changed none says nothing of it.
+    told = lambda t: "\n".join(says(h.task(t)))
+    hold = lambda *lines: h.ok("POST", f"/api/projects/{project}/finish-by", {"online": True, "rules": True, "hold": "\n".join(lines)})
+    asked = works("Early", "early.txt", "argv\n")
+    check("merged by a person" not in told(asked), "with no such file named, an agent hears nothing of it")
+    hold("prices.csv", "contracts/")
+    price, plain = works("Price", "prices.csv", "argv\n"), works("Plain", "other.txt")
+    check("prices.csv" in told(price).split("merged by a person")[1] and "contracts/" in told(price), "an agent is told which files a person merges", told(price)[-900:])
+    words = "a person merges it online, because it changes prices.csv"
+    (shown, waited), other = (run("show", price), run("wait", price)), run("show", plain)
+    check(shown[0] == waited[0] == 0 and words in shown[1] and words in waited[1] and "ready for you to finish" in shown[1], "`task show` and `task wait` say that a person merges it, and for which file", str((shown, waited)))
+    check("ready for you to finish" in other[1] and "person merges" not in other[1], "one that changed no such file says nothing of it", other[1])
+    # The last step of a workflow waits for the person: Finish is theirs to press there too.
+    h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("read", "work",
+        step_yaml("work", "Work", "active"),
+        step_yaml("approve", "Approve", "waiting", on={"enter": ["wait_for_person"]}, outcomes={"done": "end"}),
+        step_yaml("end", "End", "done"))})
+    step = h.new_task(project, "writenow prices.csv 14", title="In a step", mode="accept-edits", workflow="read", start=True)
+    h.wait(step, lambda v: idle(v) and v["turns"]); h.move(step, "approve")
+    until(lambda: standing(step) == "decide", "the step that waits for the person")
+    shown, waited = run("show", step), run("wait", step)
+    check(waited[0] == 3 and words in shown[1] and words in waited[1], "one that waits for the person in its workflow says it too", str((shown, waited)))
+    hold("budget.csv")
+    h.prompt(price, "argv"); h.wait(price, lambda v: idle(v) and len(v["turns"]) == 2)
+    check("budget.csv" in told(price).rsplit("merged by a person", 1)[1], "in a conversation that goes on, its agent is told the list as it is now", told(price)[-900:])

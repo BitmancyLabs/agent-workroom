@@ -183,6 +183,8 @@ export const finishWords = (t: any, base?: string) =>
 // what came since of a `task` that has one open, also when the project's setting was turned off.
 export const goesOnline = (project: any, task?: any): boolean =>
   project?.finish_by === "pull_request" || (finishPlace(task)?.state === "online" && !pullOver(finishPlace(task)));
+// Of work that GitHub would merge by itself but for a file it changes (`diff.online.held`, engine/pull_files.rs).
+export const personMerges = (diff: any): string => (diff?.online?.held ? `A person merges it online, because it changes ${diff.online.held}.` : "");
 // `several`: the task changes other projects too, and goes into all of them or into none.
 export const finishLabel = (base: string, online = false, several = false) => (online ? "Finish: send online" : several ? "Finish: add to its projects" : `Finish: add to ${base}`);
 export const finishTitle = (base: string, online = false, several = false) => online

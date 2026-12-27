@@ -140,6 +140,17 @@ impl Engine {
         }
     }
 
+    /// The files (`some`) that have a person merge this task's finished work, where GitHub merges the project's other
+    /// work by itself; none for an attempt still to be chosen from. It asks git: for one task, never for each of a list.
+    pub(super) fn person_merges(&self, task: &Value) -> Option<String> {
+        let project = self.row("projects", task["project_id"].as_i64()?).ok()?;
+        if !by_itself(&project) || self.is_unkept_attempt(task["id"].as_i64()?) {
+            return None;
+        }
+        let ask = self.finish_online_ask(task, &project);
+        ask["held"].as_str().map(String::from)
+    }
+
     pub(super) fn github_merges(&self, task_id: i64, project: &Value) -> bool {
         matches!(self.who_merges(task_id, project), Merges::GitHub)
     }

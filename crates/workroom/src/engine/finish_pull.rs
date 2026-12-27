@@ -33,7 +33,7 @@ use super::*;
 use std::time::Instant;
 
 /// What `folders.finish_by` says where finished work goes in through a pull request; empty where it goes in here.
-const ONLINE: &str = "pull_request";
+pub(super) const ONLINE: &str = "pull_request";
 /// How long the fetch before a Finish may take. A person waits for it.
 pub(super) const FETCH: Duration = Duration::from_secs(60);
 /// How many of the project's own commits a refusal names.

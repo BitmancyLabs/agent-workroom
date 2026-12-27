@@ -164,6 +164,7 @@ For one task also:
 | `note`, `queued`, `proposals` | The task's note, how many messages wait, the tasks its agent proposes |
 | `crossings` | The messages to another project its agent asks to send, each with its whole text, that wait for your yes on the page |
 | `branch`, `head`, `page` | Its branch, the branch's last commit, its address on the page |
+| `person_merges` | Of a task that rests with Finish on offer, whatever its `standing` says of it (also after a check that failed), in a project where GitHub merges finished work by itself: the file it changes that a person merges all the same, as `prices.csv and 2 more`. `null` otherwise |
 | `after_finish` | How the project's command after Finish went: `state`, `text`. `null` when there is none |
 | `finish_line` | Its place in the line of finished work: `state` (`waits`, `going`, `combines`: its agent puts it together with newer work, `left`, `online`: in a pull request, whose `url` and `number` it then has, and `newer` where the task has work that is not in it yet), `ahead`, `order` (the lower goes in first), `words`, `why`, `still`, `waits_for` (a command after Finish that the line waits for: `runs`, or `ended` and not well), `kind` (why it left; `combined`: it is combined and waits for you to look at it). `null` when it is not in it |
 | `merge_commit` | After `finish` only: the commit it made, `null` when it waits in line |
