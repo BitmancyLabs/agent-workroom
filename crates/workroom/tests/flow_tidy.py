@@ -102,8 +102,8 @@ def tidy(base, others):
               "a message to the merged task makes its worktree and branch again from the base branch, and the work goes on", str(reopened) + str(d["files"]))
 
         # A removal left half done (by an earlier version: `git worktree remove` stopped part way) leaves a folder
-        # whose .git points nowhere. A message to the task still reopens it: the folder is moved aside and the
-        # worktree made again.
+        # whose .git points nowhere. A message to the task still reopens it: the worktree is made again, and the folder is
+        # set aside, for nobody can tell what is in it (flow_unreadable_copy.py).
         status, _ = h.finish(a)
         check(status == 200 and not wt_a.exists(), "the reopened task is merged again, and its worktree removed again", str(status))
         (wt_a / "left").mkdir(parents=True)
@@ -115,6 +115,8 @@ def tidy(base, others):
               and git(wt_a, "rev-parse", "--show-toplevel").strip() == str(wt_a),
               "a message to a merged task whose worktree folder a removal left half done makes the worktree again, in place of that folder",
               f"{s2} {said} {[e['data'] for e in v['events'][-3:]]}"[:600])
+        aside = [pathlib.Path(e["data"]["set_aside"]) for e in v["events"] if e["data"].get("set_aside")]
+        check(len(aside) == 1 and (aside[0] / "left" / "half.txt").read_text() == "x", "and the task says where that folder is now", str(aside))
 
         # Once the file is gone, the look after the next start clears what the merge kept. A task merged before
         # Workroom kept its last commit (head_sha) still shows its change once its branch is deleted.

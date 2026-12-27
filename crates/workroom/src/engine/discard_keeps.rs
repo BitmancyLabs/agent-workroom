@@ -19,6 +19,8 @@ pub(super) struct Beside {
     get: Vec<Value>,
     /// Each for the record: of which task or part, where, and which files hold two versions.
     pub saved: Vec<Value>,
+    /// The copies that git can't read: they are to be set aside whole (`Engine::set_copy_aside`).
+    pub unreadable: Vec<Value>,
 }
 
 impl Beside {
@@ -71,13 +73,17 @@ impl Beside {
 impl Engine {
     /// Save what is not committed yet in the task's copy and in its copies of other projects. An error means that one
     /// could not be saved, and that nothing was let go. A folder that is no working worktree any more has nothing git can
-    /// save: it goes as it is, since a task whose project is gone could never be discarded otherwise.
+    /// save, and a task whose project is gone could never be discarded otherwise: it is to be set aside as it is.
     pub(super) fn save_copies(&self, task: &Value) -> R<Beside> {
         let task_id = task["id"].as_i64().unwrap_or(0);
         let mut beside = Beside::default();
         for copy in [vec![task.clone()], self.parts_of(task_id)?].concat() {
             let wt = Path::new(copy["worktree"].as_str().unwrap_or(""));
-            if wt.as_os_str().is_empty() || !worktree::is_worktree(wt) {
+            if !wt.is_dir() {
+                continue;
+            }
+            if !worktree::is_worktree(wt) {
+                beside.unreadable.push(copy);
                 continue;
             }
             let id = copy["id"].as_i64().unwrap_or(0);
@@ -92,13 +98,24 @@ impl Engine {
                 } else {
                     e.split_once(" failed: ").map_or(&*e, |(_, said)| said)
                 };
-                no(409, format!("nothing was discarded: the work not saved yet{within} could not be saved: {why}"))
+                no(409, format!("nothing was discarded: the work not saved yet{within} could not be saved: {why}. The task's folder is {}", wt.display()))
             })?;
             if let Some(saved) = saved {
                 beside.add(id, &within, &project, &saved);
             }
         }
         Ok(beside)
+    }
+
+    /// Where the last Discard set the task's folder aside (`Engine::set_copy_aside`). One set aside before the task was
+    /// last taken up again, or its keep undone, says nothing of what that Discard saved.
+    pub(super) fn lies_aside(&self, task_id: i64) -> Option<String> {
+        let sql = "SELECT json_extract(data, '$.set_aside') AS at FROM events WHERE task_id = ?1 AND kind = 'note' \
+                   AND json_valid(data) AND json_extract(data, '$.set_aside') IS NOT NULL \
+                   AND id > (SELECT COALESCE(MAX(id), 0) FROM events WHERE task_id = ?1 AND kind = 'note' AND json_valid(data) \
+                   AND (json_extract(data, '$.reopened') = 1 OR json_extract(data, '$.unkept') = 1)) ORDER BY id DESC LIMIT 1";
+        let row = self.db(|c| db::one(c, sql, params![task_id])).ok()??;
+        row["at"].as_str().map(str::to_string)
     }
 
     fn save_copy(
