@@ -124,7 +124,7 @@ RULES = [
     (ENGINE + "offers.rs", "flow:local_models flow:accounts flow:acp_flow page:local-models page:switch-agent"),
     (ENGINE + "agents_page.rs", "flow:first_install page:first-install page:orgs"),
     (ENGINE + "model_server.rs", "flow:local_models flow:model_chat page:local-models"),
-    (ENGINE + "model_server/*", "flow:server_address flow:server_unencrypted page:server-address"),
+    (ENGINE + "model_server/*", "flow:server_address flow:server_unencrypted page:server-address page:server-unencrypted"),
     (ENGINE + "serving.rs", "flow:local_models flow:model_chat"),
     (ENGINE + "chats.rs", "flow:model_chat page:local-models"),
     (ENGINE + "budgets.rs", "page:accounts"),
@@ -486,6 +486,7 @@ RULES = [
     (TESTS + "browser.mjs", "page:frame page:kit checks:browser_find checks:page_reload"),
     (TESTS + "kitpage.mjs", "page:kit page:frame page:live"),
     (TESTS + "workflow_files.mjs", "web-lib.mjs"),
+    (TESTS + "server-form.mjs", "page:server-address page:server-unencrypted"),
     (TESTS + "overlap.mjs", "page:frame " + LAYOUT),
     (TESTS + "layout-check.mjs", LAYOUT),
     # Everything else in the repository.

@@ -12,6 +12,7 @@ def private_address():
     return next((a for a in own if any(ipaddress.ip_address(a) in n for n in private)), None)
 
 
+# needs the network: this machine's own address on a private network stands for another computer there
 # seconds: 5
 def server_unencrypted(base, others):
     """A key goes with nothing encrypted to a model server on a private network once the person said so, for that server
