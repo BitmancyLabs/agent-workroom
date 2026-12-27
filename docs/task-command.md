@@ -45,13 +45,17 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
 | `send TASK TEXT` | Sends the agent a message. While a turn runs, the message waits for its end |
 | `answer TASK ANSWER...` | Answers what the agent asks: one answer for each question, in quotes |
 | `answer TASK --allow` or `--deny` | Answers a request to use a tool, or a plan. `--message WHY` goes with `--deny` |
+| `choose TASK WORD [TEXT]` | Chooses that outcome of the workflow step the task is in, with words for the next agent if you like |
+| `move TASK STEP [TEXT]` or `move TASK --again [TEXT]` | Moves the task to that step of its workflow, by the step's id or name, or runs its present step once more |
 | `update TASK` | Brings newer work of the base branch into the task |
 | `check TASK` | Runs the project's check on the task's last commit, as "Run the check" on the page does. Use it when a check failed for a reason outside the work, such as a service that was down: only what the check then finds counts. It does not wait for the end; `wait` does. `--stop` stops the check that runs |
 | `finish TASK` | Merges it, as Finish on the page does. Closes one that changed no file |
 | `done TASK` | Closes a task that changed no file: there is nothing to bring in. Its answer stays readable, and `send` opens it again |
 | `hand-over TASK` | Gives the task to the person: the next move is theirs. `--why TEXT` says why, on the page too |
 
-- **The text** of `start` and `send` is an argument, `-` for standard input, or `--file FILE`.
+- **The text** of `start`, `send`, `choose` and `move` is an argument, `-` for standard input, or `--file FILE`.
+- **To send work back in a workflow**, use `move` or `choose`: at a step where a message starts nothing, `send` reaches
+  the task's agent but leaves the task in its step, so the steps after it do not run again.
 - **The project** is the one whose folder you are in, or `--project` with its name, folder or id.
 - **The agent** is one the project offers, by id or name: an agent program or account (`claude`, `"Claude Code"`), or
   a named agent of its organization. Without it, the project's own agent runs the task. A wrong name lists the right
@@ -93,7 +97,7 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
 - **`finish` and `update` may wait** until the machine has room to run the project's command that writes files again
   ([agents.md](agents.md#heavy-commands-wait-for-each-other)). They say so on standard error, and go on by themselves.
   With `--json` they say nothing meanwhile; `command_waits` of the task's status does.
-- **A key in the text** of `start`, `send`, `answer` or `hand-over` stops it: nothing is sent, and it ends with 1 and says
+- **A key in the text** of `start`, `send`, `choose`, `move`, `answer` or `hand-over` stops it: nothing is sent, and it ends with 1 and says
   so. Take the key out, or add `--anyway` to send it as it is ([agents.md](agents.md#a-key-in-a-message)).
 - **`done` refuses** a task that changed a file, one that still works or asks something, one that a message from
   another agent waits for, and one with a file in its folder that is not committed.
@@ -172,6 +176,8 @@ For one task also:
 | Field | What it holds |
 |---|---|
 | `waiting` | What waits for an answer. Each has a `kind`: `permission`, `plan` or `question` (with the number `request`), `folder` or `workflow` |
+| `workflow` | With `show`, `wait`, `answer`, `choose` and `move`: its `step`, the outcomes that step offers (`offered`: `word`, `to`), and all `steps`. `null` on the built-in workflow |
+| `moved` | After `choose` and `move`: the `step` it was put into, and `agent_started`: `false` when its step ended and started none, `null` while the step still runs and none has started yet |
 | `last_reply` | The agent's last words: `ts`, `text`. `null` before it said any |
 | `last_turn` | Its last turn that ended: `state`, `outcome` (of one that Workroom's end cut: how often, and whether it goes on by itself), `ended_ts` |
 | `clashes` | With `show` only: whether the project has anything the task does not have yet (`newer`), how many of the task's files clash with it (`count`), the first of them (`files`), and whether there were too many to look at them all (`more`) |
@@ -230,7 +236,7 @@ curl http://127.0.0.1:7480/api/tasks/12/start -H 'content-type: application/json
 ## What it does not do
 
 - **Discard, stop, archive:** on the page.
-- **Decide in a workflow, let in work from outside, pick a folder an agent asks for, start a proposed task:** `show`
+- **Let in work from outside, pick a folder an agent asks for, start a proposed task:** `show`
   says that it waits, and the page answers it. "Always allow" is on the page too.
 - **Show the diff:** `git diff` with the task's `branch`, or the page. For a plain folder, `finish` takes every
   changed file; choosing among them is on the page.
