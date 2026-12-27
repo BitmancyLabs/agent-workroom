@@ -1259,11 +1259,7 @@ impl Engine {
         };
         // Kept with the item until an agent is started on it, as a chosen outcome's message is: that agent is told
         // where the person put the item and why, whichever step starts it. An older one that no agent was told stays.
-        let how = if again {
-            format!("ran the step {:?} again", name(&to))
-        } else {
-            format!("moved the item from {:?} to {:?}", name(&from), name(&to))
-        };
+        let how = words_kept::moved_how(again, &name(&from), &name(&to));
         self.choice_made(
             task_id,
             if message.is_empty() {

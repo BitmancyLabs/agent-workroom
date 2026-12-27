@@ -65,7 +65,7 @@ mod command_wait;
 pub(super) use command_wait::{keep_said, take_said_before};
 mod limits;
 mod outcomes;
-pub(super) use outcomes::is_choice_told;
+pub(super) use super::words_kept::is_choice_told;
 mod project_check;
 mod quick_step;
 mod room;
