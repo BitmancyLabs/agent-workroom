@@ -792,6 +792,35 @@ fn a_finish_whose_check_cannot_be_started_says_only_that_it_left() {
     p.finish_at_once(t);
 }
 
+/// Nobody mended work that was combined and whose check could not start; and what a quick check found is told first.
+#[test]
+fn what_kept_a_finish_out_is_said_of_the_commit_it_was_about() {
+    let p = place("fl-kept-out", false);
+    let columns = "check_command = 'x', quick_check = 'q', check_when = 'finish'";
+    p.set(&project_folder::set(columns, 1), p.project);
+    let t = p.task("a.txt", "2\n");
+    p.check(t, "passed");
+    p.set("UPDATE tasks SET head_sha = 'both' WHERE id = ?1", t);
+    let row = json!({"task_id": t, "state": "combines", "seen": "old"});
+    p.set(
+        "INSERT INTO finish_line (task_id, project_id, pos, since, run, state, seen, choices) \
+         VALUES (?1, 1, 1, 1, 1, 'combines', 'old', '')",
+        t,
+    );
+    let why = "combined, but its check could not run: gone";
+    p.e.finish_leaves(&row, why, "check");
+    let said = p.e.task_status(t, 0).unwrap();
+    assert_eq!(said["kept_out"], json!({"why": why, "mended": false}));
+    // Its workflow has it: the line's row is gone.
+    p.e.finish_closed(t);
+    assert_eq!(p.e.standing_word(t), "sent_back");
+    p.set(
+        "INSERT INTO quick_checks (task_id, head, command, state, started_ts) VALUES (?1, 'both', 'q', 'found', 1)",
+        t,
+    );
+    assert_eq!(p.e.standing_word(t), "quick_check_found");
+}
+
 #[test]
 fn a_check_a_restart_cut_is_no_failed_check() {
     let p = place("fl-check-cut", false);

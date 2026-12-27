@@ -13,7 +13,8 @@
 //!   has no check, for a step that waits for nothing else.
 //! - **For one failure one of the two acts.** While an item waits here, a failed check is not sent back to its agent
 //!   (`check_fix.rs`): the workflow decides what follows. So it is where the check fails at Finish and the item's step,
-//!   its last one say, names an outcome `failed` ([`Engine::check_failed_at_finish`]).
+//!   its last one say, names an outcome `failed` ([`Engine::check_failed_at_finish`]). A check that failed online, on
+//!   what a Finish sent there, takes the same two ways ([`Engine::online_failures_go`]).
 //!
 //! The wait for the project's quick check (`run_quick_check`) is this one too; what is its own is in `quick_step.rs`.
 
@@ -54,6 +55,9 @@ pub(super) enum Look {
 pub(super) fn told_of(check: &Value) -> String {
     let text = |k: &str| check[k].as_str().unwrap_or("");
     let command = text("command");
+    if check["online"].is_i64() {
+        return check_fix::online_told(command, text("output"));
+    }
     match text("state") {
         "passed" => format!("The project's check `{command}` passed on the item's last commit."),
         "failed" => {
@@ -193,6 +197,12 @@ impl Engine {
         }
         let task_id = task["id"].as_i64().unwrap_or(0);
         let not_run = |check: Value, why: &str| Look::Said(CHECK_NOT_RUN, check, why.to_string());
+        if waits["by"] == BY_ONLINE {
+            return match self.online_failure(task_id) {
+                Some(check) => Look::Said(COMMAND_FAILED, check, String::new()),
+                None => not_run(Value::Null, "what failed online is of other work now"),
+            };
+        }
         let command = self.check_words_of(task);
         if command.is_empty() {
             let none = match waits["started"].is_null() {
@@ -378,7 +388,10 @@ impl Engine {
         if !self.waits_for_check(task_id) {
             return Ok(false);
         }
-        let _claim = self.flow_claim(task_id)?;
+        // While the check is being started the item is held, and the page offers Stop already.
+        let Some(_claim) = self.flow_claim_within(task_id, PRESS_WAIT) else {
+            return Err(no(409, self.busy_words(task_id)));
+        };
         if !self.waits_for_check(task_id) {
             return Ok(false);
         }
@@ -401,9 +414,10 @@ impl Engine {
 
     /// The item's check has ended: where it failed at Finish and the item's step says where `failed` leads, the item leaves
     /// the line of finished work and waits for this check as a step's `run_check` does, which has its answer already. So it
-    /// goes there at once, in a paused project once that goes on.
+    /// goes there at once, in a paused project once that goes on. The same where one failed online on what was sent
+    /// there, which stands in no line any more; where the workflow is busy then, the clock's next look asks again.
     pub(in crate::engine) fn check_failed_at_finish(self: &Arc<Self>, task_id: i64) {
-        let failed = || {
+        let last = || {
             self.db(|c| {
                 db::one(
                     c,
@@ -413,15 +427,17 @@ impl Engine {
             })
             .ok()
             .flatten()
-            .filter(|check| {
+        };
+        let failed = || {
+            self.online_failure(task_id).or_else(last).filter(|check| {
                 let (id, head) = (check["id"].as_i64(), check["head"].as_str());
                 check["state"] == "failed"
                     && self.failure_at_finish_leads(task_id, id.unwrap_or(0), head.unwrap_or(""))
             })
         };
-        if failed().is_none() {
+        let Some(first) = failed() else {
             return;
-        }
+        };
         let leads = self
             .row("tasks", task_id)
             .ok()
@@ -429,6 +445,9 @@ impl Engine {
             .map(|at| at.name_of(at.step["outcomes"][COMMAND_FAILED].as_str().unwrap_or("")))
             .unwrap_or_default();
         let Some(claim) = self.flow_claim_wait(task_id) else {
+            if first["online"].is_i64() {
+                return;
+            }
             // By a move with a note: a message to the step the item is in would have the work mended past the workflow.
             let text = format!(
                 "The project's check failed at Finish, so the work did not go in. The item was not moved for this, \
@@ -441,7 +460,12 @@ impl Engine {
             return;
         };
         // Again, now that nothing else can act on the item.
-        let (check, row) = (failed(), self.finish_row(task_id));
+        let check = failed();
+        let online = check.as_ref().is_some_and(|c| c["online"].is_i64());
+        let row = match online {
+            true => check.clone(),
+            false => self.finish_row(task_id),
+        };
         let task_step = self.row("tasks", task_id).map(|t| t["step"].clone());
         let (Some(check), Some(row), Ok(task_step)) = (check, row, task_step) else {
             return self.flow_done(claim);
@@ -451,11 +475,14 @@ impl Engine {
         } else {
             check_fix::DID_NOT_PASS
         };
-        self.finish_leaves(&row, why, "check");
+        if !online {
+            self.finish_leaves(&row, why, "check");
+        }
+        let by = if online { BY_ONLINE } else { BY_FINISH };
         let before = check["id"].as_i64().unwrap_or(0) - 1;
         self.flow_put(task_id, |f| {
             f["running"] = json!({"action": "run_check", "step": task_step, "trigger": "enter", "since": now(),
-                "from": before, "after": before, "by": BY_FINISH});
+                "from": before, "after": before, "by": by});
         });
         // The workflow sees to it, so it does not stand as sent back to the person any more. Only now: where Workroom
         // ends before the wait is kept, the next start finds the failure by this row (`finish_failures_again`).
@@ -463,6 +490,106 @@ impl Engine {
         self.flow_state(task_id);
         // The end of the hold on the item looks at that wait.
         people::by(people::of(&row), || self.flow_done(claim));
+    }
+
+    /// Each check that failed online and that the task's agent is to get (`pull_failed.rs`) goes the way of one that
+    /// failed at Finish. Nobody else looks at a project's pull requests meanwhile, so each goes once.
+    pub(in crate::engine) fn online_failures_go(self: &Arc<Self>) {
+        if self.starts_no_turns() {
+            return;
+        }
+        let rows = self.db(|c| {
+            db::rows(
+                c,
+                "SELECT task_id, project_id, rules FROM pull_requests WHERE state = 'open' AND way = ?1",
+                params![pull_stands::GOES_BACK],
+            )
+        });
+        for row in rows.unwrap_or_default() {
+            let task_id = row["task_id"].as_i64().unwrap_or(0);
+            if self.task_held(task_id).is_some() || self.bringing_back(task_id) {
+                continue;
+            }
+            // Nothing to do until it has moved, which may take days: the project's others are looked at meanwhile.
+            if row["rules"] != pull_stands::ON && self.online_waits_for_room(task_id) {
+                continue;
+            }
+            let Some(alone) = self.pulls_looking(row["project_id"].as_i64().unwrap_or(0)) else {
+                continue;
+            };
+            let me = self.clone();
+            let _ = std::thread::Builder::new()
+                .name(format!("flow-{task_id}"))
+                .spawn(move || {
+                    me.online_failure_goes(task_id);
+                    drop(alone);
+                });
+        }
+    }
+
+    /// One of them. The caller is the only one at the project's pull requests.
+    pub(in crate::engine) fn online_failure_goes(self: &Arc<Self>, task_id: i64) {
+        let Some(check) = self.online_failure(task_id) else {
+            return;
+        };
+        // As one moment: what came of it, and whether its workflow waits for this check, or for room in the step that
+        // follows. None while the workflow acts on it, which moves it before it says so: then the next look asks.
+        let look = || {
+            let (said, acted_on) = self
+                .with_acted_on(|| {
+                    let came = self.came_of_failure(task_id, &check)?;
+                    let waits = self.waits_for_check(task_id);
+                    Ok((came, waits, self.online_waits_for_room(task_id)))
+                })
+                .ok()?;
+            (!acted_on.has(&json!({ "id": task_id }))).then_some(said)
+        };
+        let mut now = look();
+        // A stop of Workroom may have come between what was done and the row that says so.
+        if now == Some((None, false, false)) {
+            // Before its agent begins, and not where that works on a message, which ends what a Finish asked for. The
+            // check's name came from online, and is not said here: agents read this.
+            if !self.on_a_message(task_id) {
+                self.finish_kept_out(task_id, "a check failed online");
+            }
+            self.failure_goes_back(task_id, &check);
+            now = look();
+        }
+        match now {
+            Some((Some(given), ..)) => self.online_failure_over(task_id, given),
+            Some((None, _, true)) => self.online_failure_held(task_id),
+            _ => {}
+        }
+    }
+
+    /// Whether its workflow follows a check that failed online once there is room in the step that leads to
+    /// (`room.rs`).
+    fn online_waits_for_room(&self, task_id: i64) -> bool {
+        let task = self.row("tasks", task_id);
+        task.is_ok_and(|t| task_facts::room_wait(&t)["by"] == BY_ONLINE)
+    }
+
+    /// The one rule for a check that failed at Finish, or online on what a Finish sent there: the item's workflow
+    /// follows it where its step says where that leads, else the task's agent gets it, as often as the project allows.
+    fn failure_goes_back(self: &Arc<Self>, task_id: i64, check: &Value) {
+        let text = |k: &str| check[k].as_str().unwrap_or("");
+        let id = check["id"].as_i64().unwrap_or(0);
+        if self.failure_at_finish_leads(task_id, id, text("head")) {
+            return self.check_failed_at_finish(task_id);
+        }
+        let which = match check["online"].is_i64() {
+            true => check_fix::Which::Online,
+            false => check_fix::Which::Full,
+        };
+        people::by(people::of(check), || {
+            self.after_failed_check(
+                (task_id, which),
+                (text("by"), text("head")),
+                (text("state"), text("why")),
+                text("command"),
+                text("output"),
+            )
+        });
     }
 
     /// At a start, before the waits for a check are looked at: a check that failed at Finish, and that the last Workroom
@@ -494,7 +621,8 @@ impl Engine {
             let cid = check["id"].as_i64().unwrap_or(0);
             if self.waits_for_check(id)
                 || !self.failed_at_finish(id, cid, check["head"].as_str().unwrap_or(""))
-                || self.failure_was_seen_to(id, cid)
+                // Not read counts as seen to: nothing is done twice.
+                || !matches!(self.came_of_failure(id, &check), Ok(None))
                 // Its reader gets the combined work with this failure (`combined.rs`).
                 || (self.combining_leads(id)
                     && !self.failure_at_finish_leads(id, cid, check["head"].as_str().unwrap_or("")))
@@ -504,40 +632,35 @@ impl Engine {
             let me = me.clone();
             let _ = std::thread::Builder::new()
                 .name(format!("flow-{id}"))
-                .spawn(move || {
-                    let text = |k: &str| check[k].as_str().unwrap_or("");
-                    if me.failure_at_finish_leads(id, cid, text("head")) {
-                        return me.check_failed_at_finish(id);
-                    }
-                    people::by(people::of(&check), || {
-                        me.after_failed_check(
-                            (id, check_fix::Which::Full),
-                            (text("by"), text("head")),
-                            (text("state"), text("why")),
-                            text("command"),
-                            text("output"),
-                        )
-                    });
-                });
+                .spawn(move || me.failure_goes_back(id, &check));
         }
     }
 
-    /// Whether the conversation says that something came of the failed check since it ended: a message went to the agent,
-    /// Workroom said why it sent none, or the item was moved. Not read counts as yes: nothing is done twice.
-    fn failure_was_seen_to(&self, task_id: i64, check: i64) -> bool {
-        self.db(|c| {
+    /// What the conversation says came of a failed check since it ended: whether its agent has it, as a message to it
+    /// or a move of the item says, or not, as Workroom said why it sent none or its workflow stopped. None: nothing
+    /// came of it yet.
+    fn came_of_failure(&self, task_id: i64, check: &Value) -> R<Option<bool>> {
+        // After one that failed online only a message that tells of it counts, not one of the person's.
+        let (mark, opening) = match check["online"].is_i64() {
+            true => ("$.online", check_fix::ONLINE_OPENING),
+            false => ("$.check", ""),
+        };
+        let said = self.db(|c| {
             db::one(
                 c,
-                "SELECT 1 AS n FROM events WHERE task_id = ?1 AND json_valid(data) \
-                 AND id > COALESCE((SELECT MAX(id) FROM events WHERE task_id = ?1 AND kind = 'check' \
-                   AND json_valid(data) AND json_extract(data, '$.check') = ?2), 0) \
-                 AND (kind = 'prompt' OR (kind = 'note' AND COALESCE(json_extract(data, '$.check_fix'), \
-                   json_extract(data, '$.check_held'), json_extract(data, '$.check_fix_done'), \
-                   json_extract(data, '$.check_not_sent'), json_extract(data, '$.moved')) IS NOT NULL)) LIMIT 1",
-                params![task_id, check],
+                "SELECT kind = 'prompt' OR COALESCE(json_extract(data, ?5 || '_fix'), json_extract(data, '$.moved')) \
+                   IS NOT NULL AS given FROM events WHERE task_id = ?1 AND json_valid(data) \
+                 AND id > COALESCE(?2, (SELECT MAX(id) FROM events WHERE task_id = ?1 AND kind = 'check' \
+                   AND json_valid(data) AND json_extract(data, '$.check') = ?3), 0) \
+                 AND (kind = 'prompt' AND substr(json_extract(data, '$.text'), 1, length(?4)) = ?4 \
+                   OR kind = 'note' AND COALESCE(json_extract(data, ?5 || '_fix'), json_extract(data, ?5 || '_held'), \
+                     json_extract(data, ?5 || '_fix_done'), json_extract(data, ?5 || '_not_sent'), \
+                     json_extract(data, '$.moved')) IS NOT NULL \
+                   OR kind = 'note' AND json_extract(data, '$.workflow.waiting') = 'flagged') ORDER BY id LIMIT 1",
+                params![task_id, check["after"].as_i64(), check["id"].as_i64(), opening, mark],
             )
-        })
-        .map_or(true, |seen| seen.is_some())
+        })?;
+        Ok(said.map(|r| r["given"] == 1))
     }
 
     /// The check has said `word`: the wait is over, and the item goes where its step says that leads. The caller holds
@@ -568,6 +691,7 @@ impl Engine {
             _ if why == check::STOPPED => format!("you stopped {the}"),
             _ if quick => quick_said(word, &check["state"]).to_string(),
             COMMAND_OK => "the project's check passed".to_string(),
+            COMMAND_FAILED if by == BY_ONLINE => "a check failed online".to_string(),
             COMMAND_FAILED => "the project's check failed".to_string(),
             _ if check["state"] == "unsure" => {
                 "it is not known whether the project's check passed".to_string()
@@ -594,7 +718,7 @@ impl Engine {
             task_id,
             "check",
             &json!({"step": at.step_id(), "result": word, "why": why, "output": check["output"], "ts": now(),
-                "quick": quick.then_some(id)}),
+                "quick": quick.then_some(id), "online": by == BY_ONLINE}),
         );
         // Its agent did not get to say a word (`beside.rs`).
         let cut = waits["cut"] == json!(true);
@@ -724,6 +848,36 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wait_is_stopped_also_while_its_check_is_being_started() {
+        let dir = testdir::TestDir::new("wr", "check-wait-stopped");
+        let e = crate::engine::tests::engine_in(&dir, "");
+        let flow = json!({"running": {"action": "run_check", "step": "check"}});
+        let task = e
+            .db(|c| {
+                let project = project_folder::for_a_test(c, "p", "/tmp/no-such-project")?;
+                db::insert(
+                    c,
+                    "INSERT INTO tasks (project_id, title, prompt, state, created_ts, workflow, workflow_sha, step, step_ts, flow) \
+                     VALUES (?1, 't', 'p', 'idle', 1, 'w', 'w1', 'check', 1, ?2)",
+                    params![project, flow.to_string()],
+                )
+            })
+            .unwrap();
+        // As a look holds the item while it starts the check.
+        let held = e.flow_claim(task).ok().unwrap();
+        let start = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+        assert!(e.stop_check_wait(task).ok().unwrap());
+        start.join().unwrap();
+        let flow = e.waited(task);
+        assert!(flow.is_null(), "{flow}");
+        // Nothing waits any more: there is nothing to stop.
+        assert!(!e.stop_check_wait(task).ok().unwrap());
+    }
 
     #[test]
     fn an_agent_is_told_what_failed_and_that_a_check_that_could_not_run_says_nothing() {

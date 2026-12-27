@@ -102,8 +102,18 @@ pub(super) struct Extra {
     /// The turn may conclude a combining of two versions that is under way ([`Extra::may_combine`]). Kept with the turn
     /// (`turns.told_combine`) and with every start again of it.
     pub told_combine: bool,
+    /// The turn is the start again of one that was cut before its agent began (`cut_before.rs`): it is told all of it, and
+    /// nothing of the cut.
+    pub whole: bool,
+    /// The turn begins a new conversation, as the last one ended too long ago (`writer.rs`). The old one stays until then.
+    pub fresh: bool,
     /// The turn's words and attachments without the person's: what is kept of a turn that waits. Said of one start alone.
     pub apart: Option<Box<Apart>>,
+    /// It starts again from its row in `resume_after_limit`: not where a move has taken that away since it was read.
+    pub has_row: bool,
+    /// Of a turn of a step that began: what the person said that it was told, if anything, which goes back to the item where
+    /// the turn is dropped (`actions::said_goes_back`). None for one that a Workroom kept without that.
+    pub said: Option<Option<Box<super::actions::Comment>>>,
     /// Of a message that waited while the person said more: what they had said before it and no agent was told. What was
     /// said since stands behind the message.
     pub ahead: Option<String>,
@@ -118,6 +128,8 @@ pub(super) struct Apart {
     pub extra: Extra,
     /// The message. The words of an outcome or a move are with the item already.
     pub said: Option<super::actions::Comment>,
+    /// Those words, as the turn tells them.
+    pub chose: Option<String>,
 }
 
 /// A file attached to a message that is neither text nor a picture a model reads: its bytes go into the agent's work
@@ -427,11 +439,16 @@ impl Engine {
         let in_line = self.in_line(task_id);
         // Workroom writes the project's made files again: the message goes to the result (`made.rs`).
         let making = self.is_making(task_id);
+        // Behind one that was promised to go by itself and has not gone yet, so that they go in the order written, and
+        // promised as that one is. Only what the person says: what Workroom asks for goes as soon as it can.
+        let behind = ask == super::writer::Ask::Nothing
+            && !extra.after_turn
+            && self.promised_waits(&task)?;
         // Messages held back after a turn that failed stay held: one written now, with nothing running, goes now.
-        if resting || running || restarts || in_line || making {
+        if resting || running || restarts || in_line || making || behind {
             // Waiting for the account's reset, the restart or a command, not for a turn: it goes after that, whatever
             // the item's last turn came to, as the person was told.
-            let rest = (resting || restarts || making) && !running && !in_line;
+            let rest = !running && (behind || (resting || restarts || making) && !in_line);
             return self.message_waits(task_id, &text, &extra, rest, &referred);
         }
         // Where the step the task is in says what a person's message sets off (`on: comment`), that is what
@@ -603,6 +620,87 @@ mod tests {
         let refused = e.starts_or_waits(1, 1, "more", Extra::default(), &[]);
         assert_eq!(refused.unwrap_err().status, 409);
         assert_eq!(e.queued(1).unwrap().len(), 1);
+    }
+
+    /// Task 1 at rest in a project whose folder is not there, so that a start is tried and refused.
+    pub(super) fn engine_with_a_task(dir: &testdir::TestDir) -> Arc<Engine> {
+        let e = crate::engine::tests::engine_in(dir, "");
+        let facts = crate::consent::Facts::of_agents(&e.agents(), &e.home);
+        e.accept_consent(&crate::consent::hash(&facts)).unwrap();
+        e.db(|c| {
+            c.execute_batch(
+                "INSERT INTO folders (id, name, path, base_branch) VALUES (1, 'p', '/nonexistent/p', 'main');
+                 INSERT INTO projects (id, name, main_folder, created_ts) VALUES (1, 'p', 1, 1);
+                 INSERT INTO tasks (id, project_id, title, prompt, state, created_ts) VALUES (1, 1, 't', 'p', 'idle', 1);
+                 INSERT INTO sessions (id, task_id, role, agent, state, created_ts) VALUES (1, 1, 'author', 'claude', 'idle', 1);",
+            )
+            .map_err(|e| e.to_string())
+        })
+        .unwrap();
+        e
+    }
+
+    /// What the person writes goes behind a message that was promised to go by itself, and is promised too. What Workroom
+    /// asks for, and its news of a shared folder, does not.
+    #[test]
+    fn only_what_the_person_says_goes_behind_a_promised_message() {
+        use crate::engine::writer::Ask;
+        let dir = testdir::TestDir::new("wr", "behind-promised");
+        let e = engine_with_a_task(&dir);
+        e.db(|c| queue_message(c, 1, "promised", "{}", true))
+            .unwrap();
+        // The account was reset a moment ago: the promised one waits out the margin, and all else may start.
+        let account = e.agent_id(1);
+        e.db(|c| {
+            db::exec(
+                c,
+                "INSERT INTO account_rest (account, until, kind, since) VALUES (?1, ?2, 'five_hour', 1)",
+                params![account, now() - 1],
+            )
+        })
+        .unwrap();
+        let waiting = || {
+            let rows = e.db(|c| db::rows(c, "SELECT text, rest FROM queued ORDER BY pos", []));
+            let rows = rows.unwrap().into_iter();
+            rows.map(|r| format!("{} {}", r["text"].as_str().unwrap(), r["rest"]))
+                .collect::<Vec<_>>()
+        };
+        for ask in [Ask::Mend, Ask::Combine] {
+            let refused = e.prompt_for(1, &json!({"text": "asked"}), ask);
+            assert!(refused.is_err(), "it was started at once");
+        }
+        let news = json!({"text": "news", "after_turn": true});
+        assert!(e.prompt_or_queue(1, &news).is_err());
+        assert_eq!(waiting(), ["promised 1"]);
+        e.prompt_or_queue(1, &json!({"text": "theirs"})).unwrap();
+        assert_eq!(waiting(), ["promised 1", "theirs 1"]);
+    }
+
+    /// An item from outside runs nothing until the person lets it in, whatever was promised.
+    #[test]
+    fn a_promised_message_starts_nothing_in_an_item_that_was_not_let_in() {
+        let dir = testdir::TestDir::new("wr", "promised-not-let-in");
+        let e = engine_with_a_task(&dir);
+        let waits = |waiting: &str| {
+            let flow = json!({ "waiting": waiting }).to_string();
+            e.db(|c| db::exec(c, "UPDATE tasks SET flow = ?1", params![flow]))
+                .unwrap();
+        };
+        let add = |rest: bool| {
+            e.db(|c| queue_message(c, 1, "m", "{}", rest)).unwrap();
+        };
+        let left = || {
+            e.send_queued(1);
+            e.queued(1).unwrap().len()
+        };
+        add(true);
+        waits("held");
+        assert_eq!(left(), 1);
+        // The same message in an item whose step asked: its start is tried, and refused here for want of a folder.
+        waits("asked");
+        assert_eq!(left(), 0);
+        add(false);
+        assert_eq!(left(), 1, "one that was not promised stays");
     }
 
     #[test]

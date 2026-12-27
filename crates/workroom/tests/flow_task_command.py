@@ -75,7 +75,13 @@ def task_command(base, others):
     code2, out2, _ = run("show", t)
     check(code == 0 and code2 == 0 and "Its last reply:" in out2 and "all done" in out2 and "Agent:   Claude Code, model opus" in out2,
           "a wait on work that is done ends with 0, and show has the last reply", out + out2)
-    code, done = js("finish", t)
+    head = h.ok("GET", f"/api/tasks/{t}/diff")["head"]
+    check(f"\n  Commit:  --head {head}\n" in out2 and "Commit:" not in run("show", made["id"])[1],
+          "show has the commit for --head where a task has work, and none where it changed nothing", out2)
+    saved = run("finish", t, "--save-draft", base / "draft.md")
+    check(saved[0] == 1 and "no draft" in saved[2] and not (base / "draft.md").exists() and js("show", t)[1]["standing"] == "ready",
+          "where no pull request is opened there is no draft to save, and the task is not finished", str(saved))
+    code, done = js("finish", t, "--head", head)
     check(code == 0 and done["standing"] == "finished" and done["merge_commit"] and (repo / "a.txt").exists() and (repo / "ran.txt").exists(),
           "finish merges it", json.dumps(done)[:400])
 

@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-27",
+  "time": "17:24",
+  "kind": "fixed",
+  "title": "A task's folder that can't be read is kept",
+  "body": "When a task's folder could not be read any more, Workroom deleted it with all its files. Now it is set aside, and the conversation says where it is. If Discard can't save a task's work, it names the folder too.",
+  "open": "",
+  "moved": []
+}

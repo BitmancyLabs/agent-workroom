@@ -37,9 +37,38 @@ try {
   await waitFor(async () => { const p = (await get("/api/state")).projects.find((x) => x.id === pid); return p?.check_command === "sh check.sh" && p?.check_needs === "browsers"; }, "the check to be saved", 10000);
   ok(true, "the check is saved with what it may use");
   await w.shot("check-fix-settings.png");
-  await b.click("#ps-check-browsers");
+  // What is changed between a Save and the page's next reading of the project stays, and is saved next: the page's answers
+  // are held back here, as on a slow line. (The card was drawn anew with what had been saved, and the change was gone.)
+  await b.until("document.querySelector('#ps-check-save').disabled", "the page to have read what was saved");
+  await b.evaluate(`(() => { const real = window.asBefore = window.fetch; const free = new Promise((go) => { window.letGo = go; });
+    window.fetch = async (...a) => { const r = await real(...a); if (String(a[0]?.url ?? a[0]).includes("/api/state")) await free; return r; }; })()`);
+  await b.type("#ps-check-prepare", "true");
   await b.click("#ps-check-save");
-  await waitFor(async () => (await get("/api/state")).projects.find((x) => x.id === pid)?.check_needs === "", "browsers to be taken back", 10000);
+  await waitFor(async () => (await get("/api/state")).projects.find((x) => x.id === pid)?.check_prepare === "true", "the prepare step to be saved", 10000);
+  await b.click("#ps-check-browsers");
+  await b.type("#ps-check-prepare", "");
+  await b.type("#ps-instructions-text", "Prices are in euros.");
+  await b.click("#ps-instructions-save");
+  await waitFor(async () => (await get("/api/state")).projects.find((x) => x.id === pid)?.instructions === "Prices are in euros.", "the instructions to be saved", 10000);
+  await b.type("#ps-instructions-text", "Prices are in euros. Ask before a change.");
+  // Set elsewhere meanwhile (another window, the terminal): the card shows that too once the page has read it.
+  await post(`/api/projects/${pid}/check-command`, { command: "sh ./check.sh", prepare: "true" });
+  await b.evaluate("window.letGo(); 1");
+  await b.until("document.querySelector('#ps-check-command').value === 'sh ./check.sh'", "the card to show what was set elsewhere");
+  const kept = await b.evaluate("[document.querySelector('#ps-check-browsers').checked, document.querySelector('#ps-check-prepare').value, document.querySelector('#ps-instructions-text').value, document.querySelector('#ps-check-save').disabled, document.querySelector('#ps-instructions-save').disabled].join('|')");
+  ok(kept === "false||Prices are in euros. Ask before a change.|false|false", "what is changed while a Save is under way stays as the person left it, with its Save on, and a change made elsewhere shows beside it", kept);
+  await b.evaluate("window.fetch = window.asBefore; 1");
+  await b.click("#ps-check-save");
+  await waitFor(async () => { const p = (await get("/api/state")).projects.find((x) => x.id === pid); return p?.check_needs === "" && !p.check_prepare && p.check_command === "sh ./check.sh"; }, "browsers to be taken back", 10000);
+  // Changed and put back by hand is no change: what is set elsewhere then shows, and no later Save writes the old value over it.
+  await b.until("document.querySelector('#ps-check-save').disabled", "the page to have read what was saved");
+  await b.settle(); // the page may show what was saved a moment before the Save itself is over
+  await b.type("#ps-check-prepare", "false");
+  await b.type("#ps-check-prepare", "");
+  await post(`/api/projects/${pid}/check-command`, { command: "sh check.sh", prepare: "true" });
+  await b.until("document.querySelector('#ps-check-command').value === 'sh check.sh'", "the card to show the command set elsewhere");
+  ok(await b.evaluate("document.querySelector('#ps-check-prepare').value === 'true' && document.querySelector('#ps-check-save').disabled"), "a value changed and put back by hand follows what is set elsewhere, and there is nothing to save");
+  await post(`/api/projects/${pid}/check-command`, { command: "sh check.sh", prepare: "" });
 
   // A task whose work fails the check: Workroom sends it back, the agent fixes it, the check passes.
   const id = (await post("/api/tasks", { project_id: pid, title: "Calc", prompt: "writenow calc.txt bug", mode: "accept-edits" })).id;

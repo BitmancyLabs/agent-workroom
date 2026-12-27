@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-27",
+  "time": "06:15",
+  "kind": "improved",
+  "title": "A failed check says when it took much longer",
+  "body": "When a project's check does not pass and took at least twice as long as the last time it passed, and at least a minute more, the task now says both times. Its agent is told them too. Not said for a check that runs online in the project's CI, nor for a task that changes several projects.",
+  "open": "",
+  "moved": []
+}

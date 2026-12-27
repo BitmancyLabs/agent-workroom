@@ -27,10 +27,17 @@ impl Engine {
         }
         if let Some(s) = self.running_session(task_id)? {
             // Claude Code takes it into the running turn without stopping it; any other agent is stopped first.
-            let live = lock(&self.live)
-                .get(&s["id"].as_i64().unwrap_or(0))
-                .cloned();
-            if live.is_none_or(|live| live.went_in(self.steer(&live, Some(id))) == 0) {
+            let sid = s["id"].as_i64().unwrap_or(0);
+            let live = lock(&self.live).get(&sid).cloned();
+            // Not before the turn's conversation has a name: it goes in then (`turn/stream.rs`), or after the turn.
+            let goes_in_later = self.is_unnamed(sid)
+                && self
+                    .agent_of_task(task_id)
+                    .is_ok_and(|a| a.kind == AgentKind::Claude)
+                && !Extra::stored_in(&self.row("queued", id)?).after_turn;
+            if !goes_in_later
+                && live.is_none_or(|live| live.went_in(self.steer(&live, Some(id))) == 0)
+            {
                 self.stop(task_id)?;
             }
         } else if self.in_line(task_id) {
@@ -171,7 +178,7 @@ impl Engine {
     /// On a workflow of the person's own the message goes as one written now would: not while the workflow acts on
     /// the item (the end of that run sends it, `flow_done`), and through the step's `comment` list where it has
     /// one. An item that waits for the person (its step asked, or the workflow stopped) keeps it in the line, shown,
-    /// until the person sends it.
+    /// until the person sends it; but one that was promised to go by itself (`rest`) goes there too, as their answer.
     pub(in crate::engine) fn send_queued(self: &Arc<Self>, task_id: i64) {
         // Workroom waits to restart: the message keeps its place in the line, and the next start sends it.
         if self.starts_no_turns() {
@@ -183,6 +190,16 @@ impl Engine {
         if !self.in_line(task_id) {
             self.send_waiting(task_id, None);
         }
+    }
+
+    /// Whether a message that was promised to go by itself waits in the task, for a new one to go behind. Not where the new
+    /// one is refused (a paused project, "Before you start"), nor before the item is let in, where it would only stand.
+    pub(super) fn promised_waits(&self, task: &Value) -> R<bool> {
+        let id = task["id"].as_i64().unwrap_or(0);
+        let refused = || self.task_held(id).is_some() || self.require_consent().is_err();
+        Ok(self.has_row(id, "queued", "rest = 1 AND held = 0")?
+            && actions::Flow::of(task).waiting_for_person() != "held"
+            && (self.takes_comment(task)? || !refused()))
     }
 
     /// The task's place in the line for room has come (`turn_line.rs`), with the person's message `queued` and what the
@@ -201,10 +218,18 @@ impl Engine {
     }
 
     /// The message that goes next in the task by itself ([`next_queued`]), `first` being the one its place in the line
-    /// for room is for (0 for none). A turn that failed or was stopped holds back what was written before it ended.
-    pub(in crate::engine) fn next_message(&self, task_id: i64, first: i64) -> R<Option<Value>> {
+    /// for room is for (0 for none). A turn that failed or was stopped holds back what was written before it ended, and
+    /// an item that waits for the person (`waits`) all that was not promised to go by itself.
+    pub(in crate::engine) fn next_message(
+        &self,
+        task_id: i64,
+        first: i64,
+        waits: bool,
+    ) -> R<Option<Value>> {
         let last = self.last_author_turn(task_id).unwrap_or(Value::Null);
-        let held_until = if last.is_null() || last["state"] == "done" {
+        let held_until = if waits {
+            Some(i64::MAX)
+        } else if last.is_null() || last["state"] == "done" {
             None
         } else {
             // 0 where the end was not kept: then all of it is held back.
@@ -222,6 +247,9 @@ impl Engine {
         if task["state"] != TaskState::Idle || !matches!(self.running_session(task_id), Ok(None)) {
             return;
         }
+        // Of two calls that both see the task idle, a test holds the first here.
+        let first = |f: &String| std::fs::read(f).is_ok_and(|said| said.is_empty());
+        crate::test_hooks::wait(test_hook!("WORKROOM_TEST_SEND_HOLD").filter(first));
         // Its project is paused or archived: the message waits in the line, to send once it is written to again.
         if self.task_held(task_id).is_some() {
             return;
@@ -236,7 +264,9 @@ impl Engine {
             return;
         }
         let first = from_line.map_or(0, |(q, _)| q);
-        let Ok(Some(next)) = self.next_message(task_id, first) else {
+        let flow = actions::Flow::of(&task);
+        let waits = from_line.is_none() && !flow.waiting_for_person().is_empty();
+        let Ok(Some(next)) = self.next_message(task_id, first, waits) else {
             return;
         };
         let now = next["now"].as_i64() == Some(1) || from_line.is_some();
@@ -248,7 +278,8 @@ impl Engine {
         if after_rest && self.just_reset(&account, crate::clock::clock()) {
             return;
         }
-        if !now && !actions::Flow::of(&task).waiting_for_person().is_empty() {
+        // An item from outside starts nothing until the person lets it in.
+        if !now && flow.waiting_for_person() == "held" {
             return;
         }
         let whose = people::of(&next);
@@ -270,10 +301,12 @@ impl Engine {
         let id = next["id"].as_i64().unwrap_or(0);
         let mut extra = Extra::whole_in(next);
         let text = next["text"].as_str().unwrap_or("").to_string();
+        // A turn that has begun since the task was seen idle: the message stays where it is, and goes after that turn.
+        let begun = || !matches!(self.running_session(task_id), Ok(None));
         if self.takes_comment(task).unwrap_or(false) {
             // The step's list is what happens with the message. The item is held for it before the message leaves
             // the line, so that no reader finds the message gone and nothing at work on the item.
-            let Ok(claim) = self.flow_claim(task_id) else {
+            let (Ok(claim), false) = (self.flow_claim(task_id), begun()) else {
                 return;
             };
             // What the list starts asks for room itself.
@@ -313,6 +346,9 @@ impl Engine {
             self.choice_went(task_id, turn, told);
         }
         if let Err(e) = started {
+            if e.status == 409 && begun() {
+                return;
+            }
             // Taken out of the line meanwhile, which keeps the message; else the task leaves the line with it.
             if from_line.is_some() {
                 if !self.leave_line(task_id) {
@@ -428,6 +464,34 @@ pub(in crate::engine) fn queued_in(c: &Connection, task_id: i64) -> Result<Vec<V
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A turn of the task began after the message was picked, whose place in the line for room had come: the message and
+    /// the place stay. Any other refusal gives the message back, and the place with it.
+    #[test]
+    fn a_message_that_a_turn_came_before_keeps_its_place_in_the_line() {
+        let dir = testdir::TestDir::new("wr", "turn-came-before");
+        let e = composer::tests::engine_with_a_task(&dir);
+        let id = e.db(|c| queue_message(c, 1, "m", "{}", false)).unwrap();
+        e.db(|c| {
+            c.execute_batch(
+                "INSERT INTO turn_line (task_id, session_id, pos, since, how, account, read_only, prompt, preface, request, by, principal,
+                   extra, again, chain, hop) VALUES (1, 1, 1, 1, 'message', 'claude', 0, '', '', '', 'person', '', '{}', '', 0, 0);",
+            )
+            .map_err(|e| e.to_string())
+        })
+        .unwrap();
+        let task = e.row("tasks", 1).unwrap();
+        let goes = |session: &str| {
+            let sql = "UPDATE sessions SET state = ?1";
+            e.db(|c| db::exec(c, sql, params![session])).unwrap();
+            if let Ok(next) = e.row("queued", id) {
+                e.send_now(&task, &next, Some((id, "")));
+            }
+            (e.queued(1).unwrap().len(), e.in_line(1))
+        };
+        assert_eq!(goes("running"), (1, true));
+        assert_eq!(goes("idle"), (0, false));
+    }
 
     #[test]
     fn a_message_that_is_held_back_does_not_hold_one_that_goes_by_itself() {

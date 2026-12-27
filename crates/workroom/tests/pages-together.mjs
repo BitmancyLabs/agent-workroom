@@ -96,6 +96,21 @@ try {
   const only = (await post("/api/tasks", { project_id: app, title: "Only there", mode: "accept-edits", also: [login], prompt: "writenow ../more/login/src/session.txt a week, again" })).id;
   await post(`/api/tasks/${only}/start`);
   await waitFor(async () => { const v = await task(only); return v.task.state === "idle" && v.check && v.check.state !== "running"; }, "its turn and its check", 40000);
+  // The check of that other project fails: the question leads to "Run the check", which is there though the task's own
+  // project has none.
+  const checks = async (command, state) => {
+    await post(`/api/projects/${login}/check-command`, { command, fix_rounds: 0 });
+    const last = (await task(only)).check.id;
+    await openTask(only); await b.until("document.querySelector('#act-check')?.hidden === false", "Run the check to be offered", 10000);
+    await b.click("#act-check");
+    await waitFor(async () => { const c = (await task(only)).check; return c.id > last && c.state === state; }, `the check to have ${state}`, 40000);
+  };
+  await checks("exit 1", "failed");
+  await b.click("#act-merge"); await b.wait("[role=alertdialog]", 10000); await b.settle();
+  const failed = await said("[role=alertdialog]");
+  ok(/The check of this task's work failed on this version\. It can run again first: press “Run the check”/.test(failed), "where another project's check failed, Finish says that it can run again", failed);
+  await w.answer("Not yet"); await b.gone("[role=alertdialog]", 10000);
+  await checks("grep -q week src/session.txt", "passed");
   await openTask(only); await b.click('[data-tab="changes"]'); await b.wait("#fin-merge", 10000); await b.settle();
   await b.click("#fin-merge"); await b.wait("[role=alertdialog]", 10000); await b.settle();
   const alone = await said("[role=alertdialog]");

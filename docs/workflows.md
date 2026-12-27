@@ -346,7 +346,7 @@ through it by hand. The built-in `simple` has no `on` anywhere, so a task on it 
 |---|---|
 | `enter` | the item comes into the step: you moved it, an action moved it, you chose an outcome, or it was made into the workflow's first step |
 | `turn_end` | a turn of the item's agent ended in this step, whoever started the turn. A turn that failed (also one that Workroom ended because its agent [went round](agents.md)) or that you stopped sets nothing off: the item waits for you, with the reason, or moves on by the step's `stall_after` |
-| `comment` | you wrote to the item while it is in this step. The step's list is what happens with your message, and only that; a step with no `comment` list passes your message to the step's agent as a follow-up ([Who gets your message](#who-gets-your-message)). A message written while a turn runs waits and goes when the turn ends, by the same rule, or when the workflow's actions that follow the turn have ended. It does not go by itself into an item that then waits for you (a `wait_for_person`, or a stop): it stays in the line, shown, until you send it. A message you send to an item that waits for you, in a step with no `comment` list, is your answer: the item waits for you no more, and what you queue during that turn goes when it ends |
+| `comment` | you wrote to the item while it is in this step. The step's list is what happens with your message, and only that; a step with no `comment` list passes your message to the step's agent as a follow-up ([Who gets your message](#who-gets-your-message)). A message written while a turn runs waits and goes when the turn ends, by the same rule, or when the workflow's actions that follow the turn have ended. It does not go by itself into an item that then waits for you (a `wait_for_person`, or a stop): it stays in the line, shown, until you send it. One you wrote while the account rested, Workroom waited to restart or the project's files were made again does go by itself, also into an item that waits for you ([agents.md](agents.md#messages-that-wait-for-something-else-than-a-turn)). A message you send to an item that waits for you, in a step with no `comment` list, is your answer: the item waits for you no more, and what you queue during that turn goes when it ends |
 | `children_done` | the items this one made have all ended: each is in a final step, or was merged or discarded. While a turn of the item's agent runs, the list waits, and runs when that turn has ended. While the item waits for you (its workflow stopped, a step asked you, or it waits to be let in), the list waits too, and runs once you go on: a move, an outcome or a message of yours. An item that comes into the step after its items have all ended runs the list then |
 | `unblocked` | every task linked as blocking this one ([links.md](links.md)), in any project, has ended: each is in a final step of its own workflow, or was merged or discarded. It waits as `children_done` does (for a turn, for you), and runs once for each set of blockers: a blocker linked later that has not ended makes the item wait again, and its end runs the list again. An item that comes into the step after its blockers have all ended runs the list then |
 
@@ -456,6 +456,13 @@ machine or in the project's CI), so the command stands in one place:
   item for so long that the item cannot be moved, the conversation says so and names the step: move the item there
   yourself, with a note that the check failed (its card on the Board, Move it), or leave it as it is, and Workroom
   follows the failure at its next start.
+- **A check that fails online**, on finished work that went there as a pull request, takes the same way: the item is
+  still in the step it was finished in, so it goes where that step's `failed` leads, once all checks there have ended.
+  The agent gets what the failed check wrote, and is told so where the project's check passed at Finish on the same
+  work. What it mends goes into the same pull request when you finish again. Without `failed`, and with the workflow
+  over, the failure goes to the item's agent, as often as the project allows. Where it cannot be given to an agent
+  (another service said so, somebody added to the pull request, what it wrote cannot be read, the step it leads to has
+  had all its tries), the item waits for you.
 - <a id="combined-at-finish"></a>**Work that is combined at Finish** can go back to its reader. The approval was for the
   work before, and what is made of it and newer work of the project that changed the same lines has been read by nobody.
   Where the step the item is in when you press Finish names an outcome `combined`, the item goes where that leads:
@@ -683,7 +690,15 @@ add. The same holds for a message of yours that goes to it after another agent's
 It starts a new conversation, and is told the item from the beginning, where
 
 - its last turn ended more than an hour ago: by then a model service has let go of what it kept of the conversation, and
-  all of it would be read and paid for again;
+  all of it would be read and paid for again. When a step that may change the work starts its agent, what you told it
+  about this task before comes along: your messages on the task and your answers on question cards, each with its
+  question (the newest 6,000 characters). An agent that had the task before is told them whenever such a step
+  starts it in a new conversation after another agent's turn, but not with `conversation: new`. One that did not write
+  the work last is known by its name only: renamed since, or on an account with another name, it is not told them. The
+  new conversation begins also when no other agent worked in between, as after a long wait for you: an agent that wrote
+  the work is then told that it did, in an earlier conversation, and its own last message comes along too (the last
+  4,000 characters). The item says why the conversation is new. A message of yours to the agent that worked last goes on
+  in its conversation, however old, and so does a turn that was cut and goes on by itself;
 - it runs with another account or another program now, or that conversation is gone. Where its account rests and the work
   was written on the next one of `agent.fallback`, it goes on there, in that conversation;
 - the step only reads (`access: read`) or tries things (`access: try`): its agent looks at the work afresh each time
@@ -803,8 +818,9 @@ last message, which the next step can be shown as after any other step.
   that reads those files from its working folder by itself sees the item's version of them, as in a step that only reads.
 - **It needs the sandbox.** Where the sandbox is off for the project ([agents.md](agents.md#without-a-sandbox)), no turn
   starts in the step, and the item says why: turn the sandbox on for the project, or choose one of the other two.
-- As for every turn, the step the item is in when the turn begins says what it may do, also where your message waited in
-  line, or a usage limit or a restart cut the turn, while the item was in another step.
+- As for every turn, the step the item is in when the turn begins says what it may do. That is also so for your message, or
+  another agent's, that waited in line, or whose turn a usage limit or a restart cut, while the item was in another step.
+  A turn that a step started doesn't go on in another one ([Moving a task by hand](#moving-a-task-by-hand)).
 - When the same conversation goes on in a step that changes the work, its agent is told once, at its first turn there,
   that what it tried is not in its folder.
 
@@ -997,7 +1013,7 @@ workflow is doing on an item is written to the item before it starts. A command 
 machine had not begun: it goes on waiting, runs once, and its list goes on after it, with what the commands before it said.
 A Workroom that starts and finds an item whose command was cut in the middle leaves it in its step, waiting for you, and says
 so, unless the action has `run_again_after_restart: true`: then it runs again from the start, on the same commit. An item that waits for the project's check goes on waiting, and a check the restart cut runs again (one that runs in the project's CI is read on from where it is). An
-agent's turn the restart cut goes on by itself in the same conversation, as every cut turn does,
+agent's turn the restart cut goes on by itself in the same conversation, as every cut turn does whose item stays in its step,
 and what follows its end (`use_outcome`, say) follows as if it had not been cut; only the third cut in a row of one
 conversation is left to you. What never ran is not held back: an item whose items all ended while Workroom was stopped, or just
 before it stopped, gets its `children_done` at the start, and an item whose blockers all ended meanwhile its `unblocked`. A
@@ -1250,6 +1266,23 @@ and its hash, and the organization. The task's count of visits to the new step g
 the step's `enter` list runs. A turn that the step it left had waiting in line does not start any more, and neither does
 it after an outcome you choose; a message that waits stays, for the agent the task has then.
 
+**A step's cut turn ends when its item leaves the step**, whoever moves it and wherever to. A turn that a usage limit or a
+restart cut, and that was to start again by itself, is dropped at the move, and the task says so. What it had written is kept.
+
+- **Moved away and back**, the item has no cut turn left. While the account still rests, the step's new start is refused,
+  the item waits for you and says why, and nothing starts by itself at the reset: start the step again then. A step you run
+  again without leaving it keeps its cut turn, which goes on at the reset where the new start was refused.
+- **What you wrote and what other agents sent is no turn of the step.** It goes on after the move, with the agent of the
+  step the item is in then. So does what Workroom asks for itself.
+- **Your message in a step with a `comment` list that starts the agent** does start a turn of the step. Cut before its agent
+  began, your words and files stay with the item, and the next agent is told them once. Cut later, the turn ends with the step.
+- **Whatever a dropped turn was given before its agent began** is not lost: your words and files go to the next agent,
+  once, in the order you said them, and another agent's message waits with the item again.
+
+**Another agent's message that asks for an answer** and waits with the item starts the agent of the step you move it to, or
+that your outcome leads to, where nothing starts there by itself. Your own message goes first. In a step that waits for you,
+and in a final one, it waits on.
+
 Refused:
 
 - a step the task's workflow (in the task's version) does not have;
@@ -1305,7 +1338,7 @@ said it, to the agent that starts next; where that is by a message of yours, its
 - An outcome's words at a step that starts no agent, and then a message of yours: that message's turn is told both, the
   words ahead of it. If that turn is refused, the message goes back in the box and the words stay.
 - An item that comes into a final step or is closed drops what is kept, and nothing is said of it. Taken up again, its
-  agent is not told it.
+  agent is not told it, also not among your earlier words in a new conversation.
 
 What you said counts as told once a turn that holds it has begun, not when that turn gets its place in the line. A turn
 can wait for a paused agent, for room, for a limit, for its model server or for a restart; when it is then replaced by

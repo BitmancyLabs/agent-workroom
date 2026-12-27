@@ -11,12 +11,20 @@ use crate::workflows::COMBINED;
 
 /// The row of an item that is moved for this, or that its workflow does not move.
 pub(super) fn row_goes(c: &Connection, task_id: i64) -> Result<(), String> {
-    db::exec(
+    let gone = db::exec(
         c,
         "DELETE FROM finish_line WHERE task_id = ?1 AND state = 'combines'",
         params![task_id],
-    )
-    .map(|_| ())
+    )?;
+    match gone {
+        0 => Ok(()),
+        _ => finish_line::kept_out(
+            c,
+            task_id,
+            "it had to be combined with newer work first",
+            "",
+        ),
+    }
 }
 
 impl Engine {

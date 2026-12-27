@@ -175,6 +175,18 @@ fn words_for_person(kind: &str, data: &Value) -> Option<String> {
     }
 }
 
+/// The person's answers on a question card, each with its question; empty for a no and for a request to use a tool.
+fn answers_told(data: &Value) -> String {
+    let given = data["answers"].as_object().into_iter().flatten();
+    let no = data["decision"] == "deny";
+    let each = given.filter_map(|(asked, answer)| {
+        let said = answer.as_str().filter(|a| !no && !a.trim().is_empty())?;
+        let asked = clip(asked, 500); // `persons_told` cuts the end, where the answer is
+        Some(format!("Asked \"{asked}\", the person answered: {said}"))
+    });
+    each.collect::<Vec<_>>().join("\n")
+}
+
 /// The text around a hit, on one line: at most `before` bytes of it, the words found, and at most `after` bytes.
 pub(super) fn around(
     text: &str,
@@ -439,6 +451,63 @@ impl Engine {
         Ok(found)
     }
 
+    /// For an agent whose conversation is let go: what the person said on the item until its last turn ended, their
+    /// answers on question cards too, oldest first and each with its time, and what the agent said last in that turn. By
+    /// the rule of the person's search. Not the item's own text, nor the start again of a cut turn, which has Workroom's
+    /// words around what was asked before. Nor what no agent was told, which waits or was dropped ([`words_kept::untold`]).
+    pub(super) fn said_until_now(&self, task_id: i64) -> R<(Vec<(i64, String)>, String)> {
+        let item = self.task(task_id)?.prompt;
+        let sql = "SELECT e.id, e.ts, e.kind, e.data, t.request != '' AND t.request != t.prompt AS again \
+             FROM events e LEFT JOIN turns t ON e.kind = 'prompt' AND t.id = json_extract(e.data, '$.turn') \
+             WHERE e.task_id = ?1 AND e.kind IN ('prompt', 'say', 'answer', 'result', 'note') ORDER BY e.id";
+        let events = self.db(|c| db::rows(c, sql, params![task_id]))?;
+        let mut untold = self.db(|c| words_kept::untold(c, task_id))?;
+        // Each with its event, that event's kind, and the message without the places it replied to.
+        let mut said: Vec<(i64, &str, String, (i64, String))> = Vec::new();
+        let (mut until, mut last) = (0, String::new());
+        for e in &events {
+            let (kind, data) = (e["kind"].as_str().unwrap_or(""), e["data"].as_str());
+            let mut data: Value = serde_json::from_str(data.unwrap_or("")).unwrap_or_default();
+            if kind == "prompt" && data["steered"] != json!(true) {
+                last.clear();
+            }
+            let text = match kind {
+                "answer" => answers_told(&data),
+                _ => words_for_person(kind, &data).unwrap_or_default(),
+            };
+            let text = text.trim();
+            if text.is_empty() || data["is_error"] == json!(true) {
+            } else if kind == "say" || kind == "result" {
+                last = text.to_string();
+            } else if e["again"] != json!(1)
+                && text != item.trim()
+                // A message whose turn starts again is said again.
+                && said.last().is_none_or(|s| [s.1, kind] != ["prompt"; 2] || s.3 .1 != text)
+            {
+                let n = |k: &str| e[k].as_i64().unwrap_or(0);
+                data["marks"] = Value::Null;
+                let bare = words_for_person(kind, &data).unwrap_or_default();
+                said.push((n("id"), kind, bare.trim().into(), (n("ts"), text.into())));
+            }
+            // What the person said after that turn is this round's. A card's turn has its answer, also one written down late.
+            if !["note", "answer"].contains(&kind) {
+                until = said.len();
+            }
+        }
+        let mut told = Vec::new();
+        // From the newest on: of the same words said twice, the older were told.
+        for (n, (id, kind, bare, one)) in said.into_iter().enumerate().rev() {
+            let mut texts = untold.iter_mut().filter(|(newest, _)| id <= *newest);
+            let mut is_untold = || texts.any(|(_, text)| words_kept::take_whole(text, &bare));
+            if kind == "answer" || !is_untold() && n < until {
+                told.push(one);
+            }
+        }
+        told.reverse();
+        told.dedup_by(|b, a| a.1 == b.1);
+        Ok((told, last))
+    }
+
     /// Who the agent's words at `entry` are from, as the conversation names them: whom the last prompt before them went
     /// to, else who speaks in the task now.
     fn who_spoke(&self, task: i64, entry: i64) -> R<String> {
@@ -564,6 +633,35 @@ mod tests {
 
     fn person(text: &str) -> Value {
         json!({"text": text, "by": "person", "role": "author", "agent": "Ada"})
+    }
+
+    #[test]
+    fn the_persons_earlier_words_are_those_an_agent_was_told() {
+        let dir = testdir::TestDir::new("wr", "earlier-words");
+        let e = crate::engine::tests::engine_in(&dir, "");
+        let t = task(&e, "Bread", "idle", 0);
+        let (two, last) = ("Two parts.\n\nNote: yes", "Then yes, go on");
+        let kept = "The person ran the step \"Work\" again: Blue.\n\nThe person chose done: Dark.";
+        // An empty one is a turn, told what stands before it. The last two wait still: the short word is no message there.
+        let all = "yes|Blue.||Blue.|Dark.|ends|Dark.|".split('|');
+        for one in all.chain([two, last, ""]) {
+            if one == "ends" {
+                e.flow_keep(t, words_kept::SAID, &json!({"text": kept}));
+                e.db(|c| words_kept::drop_said(c, t)).unwrap();
+            } else {
+                let kind = if one.is_empty() { "prompt" } else { "note" };
+                event(&e, t, kind, json!({"moved": {"message": one}}));
+            }
+        }
+        e.flow_keep(t, "choice", &json!({"earlier": two, "message": last}));
+        // A message kept for room: it waits still, or that wait is over and an agent was told it.
+        let sql = "UPDATE tasks SET flow = '{\"room\": {\"at\": 2}}'";
+        e.db(|c| db::exec(c, sql, [])).unwrap();
+        for (at, told) in [(2, "yes|Blue."), (1, "yes|Blue.|Dark.")] {
+            e.flow_keep(t, "room_message", &json!({"at": at, "text": "Dark."}));
+            let told: Vec<_> = told.split('|').map(|s| (7, s.to_string())).collect();
+            assert_eq!(e.said_until_now(t).unwrap().0, told);
+        }
     }
 
     /// The hits' entries.

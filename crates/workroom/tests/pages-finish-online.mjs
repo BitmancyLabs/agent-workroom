@@ -254,6 +254,17 @@ try {
   ok(/It changes prices\.csv, which a person merges in this project/.test(held) && /until somebody merges it there/.test(held) && !/GitHub merges it by itself/.test(held), "work that changes such a file is merged by a person, and the question says why", held);
   await w.shot("finish-online-held-file.png");
   await press("Not yet", `${ASK} button`);
+  // Its check failed: the question that sends work online names both ways on too.
+  const command = (c) => post(`/api/projects/${pid}/check-command`, { command: c, when: "asked", fix_rounds: 0 });
+  await command("exit 1");
+  await post(`/api/tasks/${prices}/check`);
+  await waitFor(async () => (await get(`/api/tasks/${prices}`)).check?.state === "failed", "the check to fail");
+  await b.click("#act-merge"); await b.wait(ASK, 10000);
+  const again = await b.text(ASK);
+  ok(/check failed on this version\. It can run again first: press “Run the check”/.test(again) && /Or Finish sends the work as it is, although its check failed\./.test(again), "of work whose check failed it says that the check can run again first", again);
+  await w.shot("finish-online-failed-check.png");
+  await press("Not yet", `${ASK} button`);
+  await command("");
   const note = await make("Write the note", "note.txt", "hello");
   await openTask(note);
   await b.until("!document.querySelector('#act-merge').hidden", "Finish to be offered");

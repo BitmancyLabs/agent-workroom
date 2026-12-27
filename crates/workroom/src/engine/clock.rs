@@ -33,7 +33,9 @@ impl Engine {
                     // What a choice between attempts left to do: before a cut turn of one that was not kept goes on.
                     engine.settle_tries();
                     seen.stamp(now());
-                    // A turn that its account's usage limit cut starts again once the limit has reset.
+                    // A turn that its account's usage limit cut starts again once the limit has reset, unless its item has
+                    // left the step it is of.
+                    engine.left_go();
                     engine.say_rests(engine.resume_tick(clock()));
                     engine.say_put_off(clock());
                     seen.stamp(now());
@@ -53,6 +55,9 @@ impl Engine {
                     // How much is used of the plans whose rest the person keeps, while turns wait for that, on threads of
                     // their own.
                     engine.plans_look();
+                    // What failed online in finished work, which its agent gets: before the line's look has GitHub
+                    // asked again, as only one of the two is at a project's pull requests.
+                    engine.online_failures_go();
                     // Turns that wait for room: a limit may have changed, or memory come free, with no turn ending.
                     engine.line_soon();
                     // Work that was combined at Finish, where its workflow says what follows: only here, since the end of

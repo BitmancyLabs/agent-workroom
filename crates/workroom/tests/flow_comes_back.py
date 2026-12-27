@@ -97,11 +97,16 @@ def comes_back(base, others):
 
     # More than an hour later the model service has let go of what it read: all of it would be read and paid again.
     ahead.write_text("3700")
+    build = root / "prompts" / "build.md"; plain = build.read_text(); build.write_text("ask Which oven?|Small|Big\n" + plain)
     h.ok("POST", f"/api/tasks/{t}/outcome", {"word": "changes", "message": "Once more."})
-    there(t, 6)
+    card = h.wait(t, lambda v: v["permissions"], secs=60)["permissions"][0]
+    h.ok("POST", f"/api/permissions/{card['id']}/answer", {"decision": "allow", "answers": {"Which oven?": "The big one"}})
+    build.write_text(plain); there(t, 6)
     new, told = [s["new_conversation"] for s in starts(t)], prompts(t)
-    check(new[4:] == [True, True] and not told[4][0] and "You wrote" not in told[4][1] and "Write the page about bread." in told[4][1],
-          "after an hour it starts a new conversation, and is told the item", json.dumps([new, told[4:]])[:900])
+    check(new[4:] == [True, True] and not told[4][0] and "You wrote" not in told[4][1] and "Write the page about bread." in told[4][1]
+          and 0 < told[4][1].find("The person's earlier words") < told[4][1].find("The end is weak.") < told[4][1].find("Once more.")
+          and told[4][1].count("Once more.") == 1 and "The person's earlier words" not in told[5][1],
+          "after an hour it starts a new conversation, and is told the item and the person's earlier words", json.dumps([new, told[4:]])[:900])
 
     # The person writes to it where it is the agent of the step the item rests in: after the reader's turn, the same.
     h.prompt(t, "say Shorter now")
@@ -110,6 +115,16 @@ def comes_back(base, others):
     check(prompts(t)[6][0] and took["new_conversation"] is False and "You wrote this item's work" in took["told"]
           and any("Builder takes this turn, in the conversation it wrote the work in" in e["data"].get("text", "") for e in v["events"] if e["kind"] == "note"),
           "a person's message to it goes on there as well, and the item says so", json.dumps([prompts(t)[6], took])[:900])
+
+    # The item waited for the person after the builder's own turn, and goes back to it: nobody else worked in between.
+    h.ok("POST", f"/api/tasks/{t}/outcome", {"word": "changes", "message": "A last time."})
+    v = there(t, 9)
+    new, told = starts(t)[-2]["new_conversation"], prompts(t)[7]
+    check(new is True and not told[0] and "You wrote this item's work, in an earlier conversation" in told[1]
+          and "Write the page about bread." in told[1] and 0 < told[1].find("The person's earlier words") < told[1].find("The end is weak.") < told[1].find("Once more.")
+          < told[1].find('Asked "Which oven?", the person answered: The big one') < told[1].find("What you said yourself") < told[1].rfind("Shorter now") < told[1].find("A last time.")
+          and any("its last one ended more than an hour ago" in e["data"].get("text", "") for e in v["events"] if e["kind"] == "note"),
+          "the same agent, started again by its step after an hour, starts a new conversation too, and the item says why", json.dumps([new, told])[:900])
 
     t, told, new = twice("Starts anew", "anew")
     check(new == [True] * 4 and "You wrote" not in told[2][1], "a step that wants a new conversation gets one each time", json.dumps([new, told])[:900])

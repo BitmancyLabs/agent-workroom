@@ -13,6 +13,8 @@
 //!   worktree is taken out of the repository at once and its folder
 //!   moved aside (`worktree::worktree_set_aside`); its files, gigabytes of build output maybe, are deleted after, on
 //!   a thread of their own, so nothing else waits for that (`delete_aside`);
+//! - a worktree that git can't read any more is not removed: it is moved to `unreadable-copies` in the data folder, and
+//!   the task says so (`set_copy_aside`, which a Discard, a reopening and the undo of a keep go through too);
 //! - the task's branch is deleted, but only when the base branch holds its last commit and no worktree has it
 //!   checked out.
 //!
@@ -86,9 +88,91 @@ pub(super) fn delete_now(aside: &Path) {
     }
 }
 
+/// Whether git can read a project's folder: a repository, or a plain folder whose history Workroom keeps.
+pub(super) fn can_read(repo: &Path) -> bool {
+    worktree::is_worktree(repo) || (worktree::is_kept(repo) && worktree::head(repo).is_ok())
+}
+
+/// The task whose conversation tells of a copy: the copy's own, or the one it is a part of.
+fn told_in(copy: &Value) -> i64 {
+    let of = copy["part_of"].as_i64().filter(|of| *of != 0);
+    of.or(copy["id"].as_i64()).unwrap_or(0)
+}
+
 impl Engine {
+    /// Move a task's copy that git can't read (`copy` is its row, or a part's) to `unreadable-copies` in the data folder,
+    /// for it may hold files that are nowhere else. The conversation and the record say where it is, whatever comes after.
+    /// Nothing deletes it: neither a failed move, nor a later look. A removal of Workroom's own has given the folder
+    /// another name first ([`ASIDE`]), so what stands under its own name is no such leftover. One with nothing in it is
+    /// deleted, and gives None.
+    pub(super) fn set_copy_aside(&self, copy: &Value) -> Result<Option<PathBuf>, String> {
+        let wt = Path::new(copy["worktree"].as_str().unwrap_or(""));
+        let project = self.row("projects", copy["project_id"].as_i64().unwrap_or(0));
+        let project = project.map_err(|e| e.text)?;
+        let repo = Path::new(project.folder());
+        if std::fs::remove_dir(wt).is_ok() {
+            worktree::prune_under(repo, wt.parent().unwrap_or(wt));
+            return Ok(None);
+        }
+        let (id, task_id) = (copy["id"].as_i64().unwrap_or(0), told_in(copy));
+        let name = project["name"].as_str().filter(|_| id != task_id);
+        let whose = name.map_or(String::new(), |name| format!(" for {name}"));
+        let what = format!("The task's folder{whose} could not be read");
+        let dir = self.home.join("unreadable-copies");
+        let moved = crate::fsutil::private_dir(&dir).and_then(|()| {
+            let to = crate::fsutil::free_name(&dir, &format!("t{id}-{}", now()));
+            worktree::worktree_set_aside(repo, wt, &to).map(|()| to)
+        });
+        let to = moved.map_err(|mut e| {
+            // EXDEV: a rename goes no further than its disk.
+            if e.contains("(os error 18)") {
+                e = format!("{} is on another disk than Workroom's own folder", wt.display());
+            }
+            format!("{what}. It could not be set aside either, so it stays where it is, with everything in it: {e}")
+        })?;
+        worktree::drop_joining(repo, wt);
+        let text = format!("{what}. It was set aside with everything in it, and is now at {}. Take from it what you still need: Workroom does not delete it by itself.", to.display());
+        self.emit(task_id, 0, "note", json!({"text": text, "set_aside": to}));
+        let mut detail = json!({"what": "set aside", "folder": to, "was": wt, "why": what});
+        if id != task_id {
+            detail["part_of"] = json!(task_id);
+        }
+        self.note(id, "workroom", "work.problem", detail);
+        Ok(Some(to))
+    }
+
+    /// Before a task's copy is made again: one that is there and that git can't read is set aside. Refused, with the copy
+    /// as it is, while the project itself can't be read: the copy may be well again once the project is back.
+    pub(super) fn make_way(&self, copy: &Value) -> R<()> {
+        let wt = Path::new(copy["worktree"].as_str().unwrap_or(""));
+        if !wt.is_dir() || worktree::is_worktree(wt) {
+            return Ok(());
+        }
+        let project = self.row("projects", copy["project_id"].as_i64().unwrap_or(0))?;
+        let folder = project.folder();
+        if !can_read(Path::new(folder)) {
+            return Err(no(409, format!("the project's folder {folder} can't be read now, so the task's folder was left as it is. Try again once the project's folder is back")));
+        }
+        let moved = self.set_copy_aside(copy).map_err(|e| no(409, e));
+        moved.map(drop)
+    }
+
+    /// Say in the conversation that a finished task's copy can't be set aside: once, though each daily look tries again.
+    fn say_it_stays(&self, copy: &Value, why: &str) {
+        let (task_id, wt) = (told_in(copy), copy["worktree"].as_str());
+        let sql =
+            "SELECT 1 AS n FROM events WHERE task_id = ?1 AND kind = 'note' AND json_valid(data) \
+                   AND json_extract(data, '$.stays') = ?2 LIMIT 1";
+        let said = self.db(|c| db::one(c, sql, params![task_id, wt]));
+        if matches!(said, Ok(None)) {
+            let note = json!({"text": why, "stays": wt, "error": true});
+            self.emit(task_id, 0, "note", note);
+        }
+    }
+
     /// Take a task's worktree away: out of the repository at once, its files deleted after, with no lock held
-    /// (`delete_aside`). Where it cannot be moved aside, it is removed as git removes it, here and now.
+    /// (`delete_aside`). Where it cannot be moved aside, it is removed as git removes it, here and now. Never one that git
+    /// can't read ([`Engine::set_copy_aside`]).
     pub(super) fn remove_worktree(&self, repo: &Path, wt: &Path) -> Result<(), String> {
         worktree::drop_joining(repo, wt);
         let aside = aside_of(wt);
@@ -153,6 +237,8 @@ impl Engine {
 pub(super) struct Tidied {
     pub worktree_removed: bool,
     pub branch_removed: bool,
+    /// Git could not read the worktree, and it was set aside: the conversation says where.
+    pub set_aside: bool,
     /// Why the worktree stays, when it does.
     pub kept: Option<String>,
 }
@@ -191,6 +277,8 @@ impl Tidied {
             s.push_str("; a message to this task makes them again from the base branch.");
         } else if let Some(why) = &self.kept {
             s.push_str(&format!(" Its worktree stays: {why}."));
+        } else if self.set_aside && self.branch_removed {
+            s.push_str(&format!(" The branch {branch} is deleted ({base} holds it); a message to this task makes it and a new worktree from the base branch."));
         }
         s
     }
@@ -205,10 +293,15 @@ impl Engine {
         let branch = task["branch"].as_str().unwrap_or("");
         let wt = Path::new(worktree);
         if !worktree.is_empty() && wt.is_dir() && !worktree::is_worktree(wt) {
-            // A folder a removal left half done: no worktree any more, and nothing in it a commit can hold.
-            match self.remove_worktree(repo, wt) {
-                Ok(()) => t.worktree_removed = true,
-                Err(e) => t.kept = Some(format!("it could not be removed: {e}")),
+            // While the project itself can't be read, the copy may be well again later.
+            let to = can_read(repo).then(|| self.set_copy_aside(task));
+            match to {
+                None => t.kept = Some("the project's folder can't be read now".to_string()),
+                Some(Ok(to)) => (t.set_aside, t.worktree_removed) = (to.is_some(), to.is_none()),
+                Some(Err(e)) => {
+                    self.say_it_stays(task, &e);
+                    t.kept = Some("it could not be set aside".to_string());
+                }
             }
         } else if !worktree.is_empty() && wt.is_dir() {
             match worktree::uncommitted_work(wt) {

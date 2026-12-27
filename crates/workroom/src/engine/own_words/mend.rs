@@ -154,7 +154,9 @@ impl Engine {
             || self
                 .db(|c| db::one(c, waits, params![task_id]))
                 .is_ok_and(|r| r.is_some())
-            || self.next_message(task_id, 0).is_ok_and(|m| m.is_some())
+            || self
+                .next_message(task_id, 0, false)
+                .is_ok_and(|m| m.is_some())
     }
 
     /// The trial is over, or there was nothing to try: rules with a problem go back to the agent. Else the person is told

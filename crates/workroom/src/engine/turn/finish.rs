@@ -14,8 +14,8 @@ struct Settled {
     retry: bool,
     /// The program could not find the conversation the turn was to go on in.
     lost: bool,
-    /// The account's usage limit refused the turn.
-    limit: Option<super::rest::Limit>,
+    /// The account's usage limit refused the turn, which starts again whole where its agent had not begun.
+    limit: Option<(super::rest::Limit, Option<cut_before::Whole>)>,
     /// The account's model server is off, which is what failed the turn.
     server_off: bool,
     /// What the agent is told in a turn of its own (`TurnEnd::follow_up`).
@@ -193,6 +193,7 @@ impl Engine {
             outcome = STOPPED_BY_PERSON.into();
         }
         let kept = kept.filter(|_| paused);
+        let limit = limit.map(|l| (l, self.whole_of(task_id, ctx.turn_id)));
 
         let followed = self.turn_is_followed(task_id, ctx.turn_id);
         let network = network_of(live);
@@ -233,6 +234,7 @@ impl Engine {
             if let Some(kept) = &kept {
                 agent_stop::keep_in(c, kept)?;
             }
+            cut_before::drop_in(c, task_id)?;
             crate::budgets::meter_end(c, ctx.turn_id, metered, &reported, now())
         });
         drop(early);
@@ -459,8 +461,8 @@ impl Engine {
                 extra: Box::default(),
             };
         }
-        if let Some(limit) = &limit {
-            return self.follows_limit(ctx, limit);
+        if let Some((limit, whole)) = &limit {
+            return self.follows_limit(ctx, limit, whole.as_ref());
         }
         // A side question does not wait for its server: the person asks it again.
         if server_off && !self.is_side(task_id) {
@@ -479,18 +481,29 @@ impl Engine {
     }
 
     /// What follows a turn that its account's usage limit cut.
-    fn follows_limit(&self, ctx: &TurnCtx, limit: &super::rest::Limit) -> TurnAfter {
+    fn follows_limit(
+        &self,
+        ctx: &TurnCtx,
+        limit: &super::rest::Limit,
+        whole: Option<&cut_before::Whole>,
+    ) -> TurnAfter {
         let (task_id, sid) = (ctx.task_id, ctx.sid);
-        let (said, again) = self.rest_after(ctx, &self.agent_id(task_id), limit);
+        let after = self.after_limit_of(ctx, whole);
+        let (said, again) = self.rest_after(ctx, &self.agent_id(task_id), limit, whole);
         // Another account of `agent.fallback` is free: the cut turn starts again now, on it, not at the reset.
         // Its start again at the reset stays until this one has begun (`begin_turn_with`): when the other
         // account refuses it after all, the turn still starts again at the reset.
         if again {
             if self.fallback_to(task_id).is_some() || self.ask_goes_on(ctx, None) {
                 return TurnAfter::Again {
-                    prompt: super::rest::again_prompt(super::rest::asked(ctx), true, ctx.access),
+                    prompt: match whole {
+                        Some(_) => ctx.prompt.clone(),
+                        None => {
+                            super::rest::again_prompt(super::rest::asked(ctx), true, ctx.access)
+                        }
+                    },
                     by: ctx.by.clone(),
-                    extra: Box::new(self.after_limit_of(ctx)),
+                    extra: Box::new(after),
                 };
             }
             self.emit(task_id, sid, "note", json!({"text": said, "error": true}));

@@ -1,9 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { useState } from "react";
 import { Switch } from "@/components/ui/switch";
 import { useHere } from "../../lib/here";
 import { isArchived } from "../../lib/archive";
-import { CardFoot, CardRow, useCardSave } from "./cards";
+import { CardFoot, CardRow, useCardSave, useField } from "./cards";
 
 // How many the server takes (`engine/together.rs`).
 const MOST = 5;
@@ -13,11 +12,12 @@ const MOST = 5;
 export function ProjectTogether({ p }: { p: any }) {
   const here = useHere();
   const saved: number[] = p.together;
-  const [picked, setPicked] = useState(saved);
-  const { why, edited, save } = useCardSave(`/api/projects/${p.id}/together`);
+  const card = useCardSave(`/api/projects/${p.id}/together`);
+  const [picked, setPicked] = useField(card, saved);
+  const { why, save } = card;
   const others = (here?.projects ?? []).filter((o: any) => o.id !== p.id && (!isArchived(o) || saved.includes(o.id)));
   const same = picked.length === saved.length && picked.every((id) => saved.includes(id));
-  const pick = (id: number, on: boolean) => { setPicked(on ? [...picked, id] : picked.filter((x) => x !== id)); edited(); };
+  const pick = (id: number, on: boolean) => setPicked(on ? [...picked, id] : picked.filter((x) => x !== id));
   const onSave = () => void save({ projects: picked }, { said: picked.length ? "Saved: a new task here can change those projects too, when you choose them for it." : "Saved: tasks here change this project alone." });
   return (
     <section className="settings-sec" data-section="together" id="ps-together"><h3 className="text-balance">Projects changed together</h3>

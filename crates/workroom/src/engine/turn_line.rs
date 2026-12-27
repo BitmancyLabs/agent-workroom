@@ -941,25 +941,22 @@ impl Engine {
         let cut = self.db(|c| {
             db::one(
                 c,
-                "SELECT r.extra, t.cut_why FROM resume_after_limit r LEFT JOIN turns t ON t.id = r.cut_turn WHERE r.task_id = ?1",
+                "SELECT t.cut_why FROM resume_after_limit r LEFT JOIN turns t ON t.id = r.cut_turn WHERE r.task_id = ?1",
                 params![task_id],
             )
         })?;
         let Some(why) = cut else {
             return Ok(());
         };
-        let step = turn_behind::step_of_cut(&why);
-        if !step.is_empty() && step != Self::step_of_turn(&self.row("tasks", task_id)?) {
-            self.drop_resume(task_id);
-            self.does_not_go_on(task_id);
-            self.say_left(task_id, &[json!({"again": "limit"})]);
+        if self.drop_cut(task_id, true) {
             return Ok(());
         }
         // As it is told when it starts again without a pause (`resume_tick`).
         let prompt = |row: &Value| {
             let text = |k: &str| row[k].as_str().unwrap_or("");
             let prompt = text("prompt").to_string();
-            if text("why") == "restart" && row["held"] != json!(1) {
+            let whole = composer::Extra::stored_in(row).whole;
+            if text("why") == "restart" && row["held"] != json!(1) && !whole {
                 let why = why["cut_why"].as_str().unwrap_or("");
                 restart::told_cut_on_purpose(why, text("request"), prompt)
             } else {
@@ -1064,7 +1061,7 @@ impl Engine {
         let its_own = self
             .line_entry(task_id)
             .and_then(|e| e.row["queued"].as_i64());
-        let next = self.next_message(task_id, its_own.unwrap_or(0))?;
+        let next = self.next_message(task_id, its_own.unwrap_or(0), false)?;
         Ok(next.is_some())
     }
 
@@ -2223,7 +2220,7 @@ mod tests {
             .unwrap();
         e.queued_drop(a.0, sent).unwrap();
         assert_eq!(order(&e), [a.0]);
-        let next = e.next_message(a.0, sent).unwrap().unwrap();
+        let next = e.next_message(a.0, sent, false).unwrap().unwrap();
         assert_eq!(next["text"], "and this");
         e.queued_drop(a.0, next["id"].as_i64().unwrap()).unwrap();
         assert!(order(&e).is_empty());

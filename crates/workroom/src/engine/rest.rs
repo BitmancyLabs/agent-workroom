@@ -411,8 +411,14 @@ impl Engine {
 
     /// A turn failed on its account's limit: the account rests, and the turn is started again once the limit has
     /// reset, unless it was such a start already (`ctx.extra.after_limit`). Returns what the item is told, and
-    /// whether the turn is to start again.
-    pub(super) fn rest_after(&self, ctx: &TurnCtx, account: &str, limit: &Limit) -> (String, bool) {
+    /// whether the turn is to start again. `whole` as for [`Engine::after_limit_of`].
+    pub(super) fn rest_after(
+        &self,
+        ctx: &TurnCtx,
+        account: &str,
+        limit: &Limit,
+        whole: Option<&cut_before::Whole>,
+    ) -> (String, bool) {
         let (task_id, sid) = (ctx.task_id, ctx.sid);
         let now = now();
         let said = rest_until(limit, crate::clock::clock());
@@ -427,15 +433,27 @@ impl Engine {
         if again {
             let request = asked(ctx);
             let (chain, hop) = self.chain_of(ctx.turn_id);
-            let extra = self.with_the_steps_behind(task_id, ctx.extra.stored_ask());
+            let (prompt, extra) = match whole {
+                Some(whole) => (ctx.prompt.clone(), whole.extra.to_string()),
+                None => (
+                    again_prompt(request, false, ctx.access),
+                    ctx.extra.stored_ask(),
+                ),
+            };
+            let extra = self.with_the_steps_behind(task_id, extra);
             let _ = self.db(|c| {
+                let tx = db::write_tx(c)?;
+                if let Some(whole) = whole {
+                    whole.messages_wait_in(&tx)?;
+                }
                 db::exec(
-                    c,
+                    &tx,
                     "INSERT OR REPLACE INTO resume_after_limit (session_id, task_id, at, since, prompt, request, by, principal, chain, hop, tries, cut_turn, extra, person_id) \
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0, ?11, ?12, ?13)",
-                    params![sid, task_id, until + AFTER_RESET_SECS, now, again_prompt(request, false, ctx.access), request, ctx.by,
+                    params![sid, task_id, until + AFTER_RESET_SECS, now, prompt, request, ctx.by,
                         ctx.principal.clone().unwrap_or_default(), chain, hop, ctx.turn_id, extra, ctx.person],
-                )
+                )?;
+                tx.commit().map_err(|e| format!("database: {e}"))
             });
         }
         self.note(
@@ -498,12 +516,18 @@ impl Engine {
     }
 
     /// What goes with the start again of a turn its account's usage limit cut, made at once on another account.
-    pub(super) fn after_limit_of(&self, ctx: &TurnCtx) -> composer::Extra {
+    /// `whole`: what that turn was started with, where its agent had not begun.
+    pub(super) fn after_limit_of(
+        &self,
+        ctx: &TurnCtx,
+        whole: Option<&cut_before::Whole>,
+    ) -> composer::Extra {
         let (chain, hop) = self.chain_of(ctx.turn_id);
+        let row = whole.map(|w| json!({"extra": w.extra.to_string()}));
         composer::Extra {
             after_limit: Some(AfterLimit { chain, hop }),
             request: asked(ctx).to_string(),
-            ..Default::default()
+            ..composer::Extra::whole_in(&row.unwrap_or_default())
         }
     }
 
@@ -650,7 +674,8 @@ impl Engine {
             // what that turn was, whatever the item's step is now.
             let prompt = text("prompt");
             // One cut on purpose, for an update, is told so: the start side cannot tell it from a crash.
-            let prompt = if restart && !held {
+            let whole = kept.whole;
+            let prompt = if restart && !held && !whole {
                 let why = self.cut_why(r["cut_turn"].as_i64().unwrap_or(0));
                 super::restart::told_cut_on_purpose(&why, &request, prompt)
             } else {
@@ -671,6 +696,7 @@ impl Engine {
                 // One a restart cut was under way before all that wait in line for room; a held one never began.
                 front: restart && !held,
                 request: request.clone(),
+                has_row: true,
                 ..kept
             };
             let start = || self.begin_turn_with(sid, &prompt, &by, extra);
@@ -688,6 +714,8 @@ impl Engine {
                     self.asked_again_in(task_id, turn);
                     let said = if held {
                         "Workroom started the turn it had kept while it waited to restart."
+                    } else if restart && whole {
+                        "Workroom has started again, and so has the turn that its agent had not begun, with everything it was asked."
                     } else if restart {
                         "Workroom has started again: the agent goes on with the turn the restart cut."
                     } else {

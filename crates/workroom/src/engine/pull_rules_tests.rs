@@ -134,7 +134,7 @@ fn a_message_to_its_agent_stops_it_and_a_press_lets_it_go_on() {
     let n = sent(&o, t).to_string();
     o.look();
     assert_eq!(o.pulls()[0]["auto"], "squash");
-    o.p.e.pull_hold(t);
+    o.p.e.pull_hold(t, WROTE);
     o.p.wait("GitHub to be told", || o.row(t)["armed"] == "");
     o.look();
     assert_eq!(o.pulls()[0]["auto"], Value::Null);
@@ -175,7 +175,7 @@ fn one_in_githubs_own_line_is_taken_out_of_it() {
     o.there(&["say", &n, "isInMergeQueue", "yes"]);
     o.look();
     assert_eq!(rules(&o, t), (ON.into(), "queued".into()));
-    o.p.e.pull_hold(t);
+    o.p.e.pull_hold(t, WROTE);
     o.p.wait("GitHub to be told", || o.row(t)["armed"] == "");
     assert_eq!(
         (
@@ -194,7 +194,7 @@ fn what_github_cannot_be_told_is_told_to_the_person_and_tried_again() {
     o.look();
     let down = o.p.dir.join("down");
     std::fs::write(&down, "no route to host\tmutation").unwrap();
-    o.p.e.pull_hold(t);
+    o.p.e.pull_hold(t, WROTE);
     o.p.wait("it to be tried", || {
         rules(&o, t) == (STILL.into(), OFF_WAY.into())
     });
@@ -538,7 +538,7 @@ fn written_to_while_github_takes_it_with_no_answer_it_is_told_not_to() {
     let (e, project) = (o.p.e.clone(), o.p.project);
     let walk = std::thread::spawn(move || e.pulls_walk(project));
     o.p.wait("it is taken", || o.p.dir.join("took").exists());
-    o.p.e.pull_hold(t);
+    o.p.e.pull_hold(t, WROTE);
     let words = text(&o.p.view(t), "words").to_string();
     assert!(words.contains("may still merge"), "{words}");
     go(&o);
@@ -664,7 +664,7 @@ fn held_while_workroom_waits_to_restart_github_is_told_all_the_same() {
     sent(&o, t);
     o.look();
     lock(&o.p.e.pulls.looking).insert(o.p.project);
-    o.p.e.pull_hold(t);
+    o.p.e.pull_hold(t, WROTE);
     o.p.wait("GitHub to be told", || o.pulls()[0]["auto"].is_null());
 }
 

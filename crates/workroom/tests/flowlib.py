@@ -1,7 +1,7 @@
 """What every part of the flow check (flow.py) shares: the check count and check(), the Workroom under test,
 git and process helpers, the stand-ins' paths, and every other name more than one part uses. The count lives
 here alone: a part calls check(); flow.py adds the counts of the parts it runs beside it to flowlib.checks."""
-import contextlib, http.client, json, os, pathlib, re, select, signal, sqlite3, subprocess, sys, threading, time, urllib.request, urllib.error
+import contextlib, http.client, json, os, pathlib, re, select, signal, socket, sqlite3, subprocess, sys, threading, time, urllib.request, urllib.error
 
 WORKROOM = str(pathlib.Path(sys.argv[1]).resolve())
 FAKE = str(pathlib.Path(__file__).resolve().parent / "fake_claude.py")
@@ -429,6 +429,18 @@ def persons_kept(base):
 def report(base):
     print(f"flow: {checks - len(failed)} of {checks} checks held" + ("" if not failed else f"; FAILED: {failed}"))
     return 1 if failed else 0
+
+
+def own_address():
+    """This machine's address on its network, for what is not at the loopback. Nothing is sent. None: it has no such
+    address, as in a task. A part that asks for it says `# with a network too: ...` above itself (scripts/as_in_a_task.py)."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("192.0.2.1", 9))
+            at = s.getsockname()[0]
+    except OSError:
+        return None
+    return None if at.startswith("127.") else at
 
 
 def new_repo(path):

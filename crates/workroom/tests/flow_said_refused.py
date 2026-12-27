@@ -123,7 +123,7 @@ def said_refused_more(base, others):
     w.once(t["An outcome, moved"], "an outcome's words, then a move to another step", [ONE], [])
     w.once(t["Two notes"], "a note, a refused start, then a second note", [ONE, TWO], [], [])
     w.once(talk, "two messages, both refused, then the step run again", [ONE, TWO], [], [], file=True)
-    w.once(ran["Written after"], "a refused message, then another once the agent can start", [], [], [ONE, TWO], [], [], file=True)
+    w.once(ran["Written after"], "a refused message, then another once the agent can start", [], [], [ONE, TWO], [], [], file=True, earlier=3)
     for k in ("Discarded", "In its last step"):
         w.write(ran[k], "told")
         h.wait(ran[k], lambda v: len(v["turns"]) >= 3 and rested(v))
@@ -144,7 +144,7 @@ def said_refused_more(base, others):
         allowed = h.ok("POST", "/api/budgets/none/allow", {"turns": 9, "item": x})["said"]
         check(allowed.endswith(". Run this step again to go on."), "more turns allowed: run the step again", allowed)
         w.rerun(x, step="gone")
-        w.once(x, "a budget that is used up, then the step run again", [], [], [ONE], [], [], file=True)
+        w.once(x, "a budget that is used up, then the step run again", [], [], [ONE], [], [], file=True, earlier=3)
         h.ok("POST", "/api/budgets/none", {"limit": 99})
     piece("a budget that is used up", budget)
 
@@ -186,6 +186,6 @@ def said_refused_more(base, others):
         check(said[0].endswith(f"{fits}run this step again.") and said[1].endswith(f"{fits}send your message again, or press again what you pressed."),
               "so does the line once it is small enough", json.dumps(said))
         w.rerun(x, step="gone")
-        w.once(x, "a copy that was too big, then the step run again", [], [], [ONE], [], [], file=True)
+        w.once(x, "a copy that was too big, then the step run again", [], [], [ONE], [], [], file=True, earlier=3)
     piece("a copy that is too big", too_big)
     h.kill(signal.SIGTERM)

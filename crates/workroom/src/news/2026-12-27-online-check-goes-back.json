@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-27",
+  "time": "03:32",
+  "kind": "improved",
+  "title": "A check that fails online goes back to the agent",
+  "body": "When a check fails on finished work that went online, the task's agent now gets what failed and mends it, as after a check that fails at Finish. You read which check it was. Finish again adds the mend to the same pull request.",
+  "open": "",
+  "moved": []
+}

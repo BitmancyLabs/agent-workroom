@@ -100,7 +100,7 @@ export function ProjectSettingsDialog() {
         {hasWorkspaces(here) ? <div hidden={!parts.workspace}><ProjectWorkspace v={v} here={here} onSaved={(nv) => { take(nv); afterSave(); }} /></div> : null}
         {project ? <div hidden={!parts.instructions}><ProjectInstructions key={project.id} p={project} /></div> : null}
         {project ? <div hidden={!parts["new-tasks"]}><ProjectNewTasks key={`nt${project.id}`} p={project} st={st} here={here} gets={v.new_tasks} onSaved={() => void api("GET", `/api/projects/${v.project}/settings`).then(take, () => {})} /></div> : null}
-        {project ? <div hidden={!parts.coordinator}><ProjectCoordinator key={`${project.id}\n${project.lead_on}\n${project.lead_agent}\n${project.lead_may}\n${project.lead_wakes}`} p={project} st={st} /></div> : null}
+        {project ? <div hidden={!parts.coordinator}><ProjectCoordinator key={project.id} p={project} st={st} /></div> : null}
         {project && here ? <div hidden={!parts.budgets}><ProjectBudgets p={project} here={here} /></div> : null}
         {groups.map(([k, title]) => (
           <section key={k} className="settings-sec" data-section={k}><h3 className="text-balance">{title}</h3>
@@ -128,22 +128,22 @@ export function ProjectSettingsDialog() {
             })}
           </section>
         ))}
-        {project ? <div hidden={!parts.setup}><ProjectSetup key={`setup:${project.id}\n${project.task_setup ?? ""}`} p={project} /></div> : null}
+        {project ? <div hidden={!parts.setup}><ProjectSetup key={project.id} p={project} /></div> : null}
         {project ? <div hidden={!parts.packages}><ProjectPackages key={`packages:${project.id}`} p={project} tools={v.settings.find((r: any) => r.key === "agent.tools")} onSettings={(nv) => { take(nv); afterSave(); }} /></div> : null}
-        {project ? <div hidden={!parts.check}><ProjectCheck key={`${project.id}\n${project.check_command}\n${project.check_prepare}\n${project.check_carry}\n${project.check_when}\n${project.check_fix}\n${project.check_needs}\n${project.check_ci}\n${project.check_ci_again}\n${project.quick_check}`} p={project} /></div> : null}
+        {project ? <div hidden={!parts.check}><ProjectCheck key={project.id} p={project} /></div> : null}
         {project ? <div hidden={!parts["own-words"]}><ProjectOwnWords key={`own:${project.id}\n${ownWordsOf(project)?.task ?? ""}`} p={project} st={st} /></div> : null}
-        {project ? <div hidden={!parts.made}><ProjectMadeFiles key={`made:${project.id}\n${project.made_files ?? ""}\n${project.made_command ?? ""}`} p={project} found={finding && parts.made} /></div> : null}
-        {project ? <div hidden={!parts["same-files"]}><ProjectSameFiles key={`same:${project.id}\n${project.same_files}`} p={project} /></div> : null}
-        {project ? <div hidden={!parts["old-notes"]}><ProjectMemoryDays key={`old:${project.id}\n${project.memory_days}`} p={project} /></div> : null}
-        {project?.together ? <div hidden={!parts.together}><ProjectTogether key={`together:${project.id}\n${project.together}`} p={project} /></div> : null}
+        {project ? <div hidden={!parts.made}><ProjectMadeFiles key={project.id} p={project} found={finding && parts.made} /></div> : null}
+        {project ? <div hidden={!parts["same-files"]}><ProjectSameFiles key={project.id} p={project} /></div> : null}
+        {project ? <div hidden={!parts["old-notes"]}><ProjectMemoryDays key={project.id} p={project} /></div> : null}
+        {project?.together ? <div hidden={!parts.together}><ProjectTogether key={project.id} p={project} /></div> : null}
         <section className="settings-sec" data-section="shares" id="ps-shares" hidden={!parts.shares}><h3 className="text-balance">Shared folders</h3>
           <p className="dim small">Folders every task of this project may read, such as another project's code or a folder of notes. Each is shown read-only at /opt/ref/NAME from the agent's next turn; it can never change them. An agent can also ask for a folder, and you allow it on a card. These are your answers, not settings: they do not change "Before you start".</p>
           <SharedFolders id="ps-share-list" projectId={v.project} st={st} />
         </section>
         {project ? <div hidden={!parts.directions}><ProjectDirections key={`directions:${project.id}`} id={project.id} /></div> : null}
-        {project && finishByShown(by.data) ? <div hidden={!parts["finish-by"]}><ProjectFinishBy key={`by:${project.id}\n${project.finish_by ?? ""}\n${project.finish_merge ?? ""}\n${project.finish_hold ?? ""}`} p={project} by={by.data!} /></div> : null}
-        {project ? <div hidden={!parts.after}><ProjectAfterFinish key={[project.id, project.after_finish, project.after_finish_waits, project.after_group, project.after_group_wait, project.after_group_waits].join("\n")} p={project} /></div> : null}
-        {project ? <div hidden={!parts.combine}><ProjectAfterCombine key={[project.id, project.after_combine, project.after_finish, project.after_group, project.finish_by].join("\n")} p={project} /></div> : null}
+        {project && finishByShown(by.data) ? <div hidden={!parts["finish-by"]}><ProjectFinishBy key={project.id} p={project} by={by.data!} /></div> : null}
+        {project ? <div hidden={!parts.after}><ProjectAfterFinish key={project.id} p={project} /></div> : null}
+        {project ? <div hidden={!parts.combine}><ProjectAfterCombine key={project.id} p={project} /></div> : null}
         <div hidden={!parts.intake}><ProjectIntake key={`${v.project}:${v.intake ?? ""}`} id={v.project} name="This project" word={v.intake ?? ""} onSaved={(nv) => { take(nv); afterSave(); }} /></div>
         {project ? <div hidden={!parts.pause}><ProjectPauseArchive key={`pa${project.id}`} p={project} /></div> : null}
         <div hidden={!parts.allowed}><ProjectAllowed id={v.project} list={v.allowed ?? []} reload={async () => take(await api("GET", `/api/projects/${v.project}/settings`))} /></div>

@@ -72,7 +72,12 @@ impl Engine {
             return;
         };
         match v["type"].as_str().unwrap_or("") {
-            "system" if v["subtype"] == "init" && !end.init_seen => self.on_init(ctx, &v, end),
+            "system" if v["subtype"] == "init" && !end.init_seen => {
+                self.on_init(ctx, &v, end);
+                if ctx.resume.is_empty() {
+                    self.what_waited_goes_in(live, ctx);
+                }
+            }
             "system" if v["subtype"] == "thinking_tokens" => self.on_hidden_thinking(ctx, end),
             // The last word on the account's limit is what holds: a refusal that a later event lifts (the
             // account allowed again, or going on on paid overage) is no limit of the turn.
@@ -115,7 +120,12 @@ impl Engine {
                 c,
                 "UPDATE sessions SET agent_session = ?1 WHERE id = ?2",
                 params![id, sid],
-            )
+            )?;
+            // From here on a turn that is cut goes on in it.
+            if id.is_empty() {
+                return Ok(());
+            }
+            cut_before::drop_in(c, task_id)
         });
         // A program kept ready says it started with every message it is given: it did not, and the kept-ready
         // note already said what the turn waits for.
@@ -150,6 +160,21 @@ impl Engine {
             // the model (on a server of the person's own, that server), which is all Workroom knows.
             json!({"text": text, "waiting": self.waiting_on(task_id, &ctx.prompt)}),
         );
+    }
+
+    /// The turn's new conversation has its name: what waited for that goes into the turn, in the order it came. That is
+    /// other agents' messages, and those the person asked to send now.
+    fn what_waited_goes_in(&self, live: &Live, ctx: &TurnCtx) {
+        if self.is_unnamed(ctx.sid) {
+            return;
+        }
+        let sql = "SELECT id, created_ts FROM queued WHERE task_id = ?1 AND now = 1 ORDER BY created_ts, id";
+        let now = self.db(|c| db::rows(c, sql, params![ctx.task_id]));
+        for m in now.unwrap_or_default() {
+            live.went_in(self.steer_messages_until(live, m["created_ts"].as_i64()));
+            live.went_in(self.steer(live, m["id"].as_i64()));
+        }
+        live.went_in(self.steer_messages(live));
     }
 
     /// The model thinks, and its words are not shown (Claude Code says only how much, as it goes): the line under the

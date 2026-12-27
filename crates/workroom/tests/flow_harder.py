@@ -1,7 +1,7 @@
 """The flow check's `harder` part, in a Workroom of its own: `flow.py WORKROOM --only harder` runs it alone.
 What the parts share is in flowlib.py."""
 import json, pathlib, signal, sqlite3, subprocess, tempfile, time
-from flowlib import (answer_all, check, CONSENT, git, idle, new_repo, processes_of, record_of, says, turn_end, until, Workroom,
+from flowlib import (answer_all, check, CONSENT, git, idle, new_repo, own_address, processes_of, record_of, says, turn_end, until, Workroom,
     WORKROOM)
 
 
@@ -1004,13 +1004,11 @@ true
         con.close()
         check(people == [(0, "just-made", ""), (1, me, "")] and whose.read_text().split()[0] == me,
               "and the person whose password it is runs the computer again, with the id they had", str(people))
-        try:
-            other = [a for a in socket.gethostbyname_ex(socket.gethostname())[2] if not a.startswith("127.")]
-        except OSError:
-            other = []
-        if other:
-            status, page, _ = raw("GET", "/", host=f"{other[0]}:{port}", addr=other[0])
-            check(status == 200 and "Page password" in page and raw("GET", "/api/state", host=f"{other[0]}:{port}", addr=other[0])[0] == 401,
+        if not (other := own_address()):
+            print("NOT RUN: this machine has no address but its own loopback, so no browser came to another one")
+        else:
+            status, page, _ = raw("GET", "/", host=f"{other}:{port}", addr=other)
+            check(status == 200 and "Page password" in page and raw("GET", "/api/state", host=f"{other}:{port}", addr=other)[0] == 401,
                   "a browser at this machine's other address is asked to sign in")
         status, out, gone = raw("POST", "/api/signout", host=away, cookie=token, body={}, extra={"Origin": f"http://{away}"})
         check(status == 200 and json.loads(out) == {"ok": True, "signed_in": False} and "Max-Age=0" in gone and raw("GET", "/api/state", host=away, cookie=token)[0] == 401, "signing out ends the session")
@@ -1528,6 +1526,7 @@ def harder_replies(base, others):
 
 
 # fits: crates/settings/src/* crates/workroom/src/engine/settings_page.rs crates/workroom/src/password.rs crates/workroom/src/doctor.rs
+# with a network too: a browser comes to another address of this computer than the loopback
 # seconds: 14
 def harder_settings(base, others):
     """What a person sets: the settings file and panel, the page password, their rules, a project's settings."""

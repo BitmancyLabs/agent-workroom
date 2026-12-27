@@ -64,6 +64,7 @@ class KeyServer:
         self.httpd.shutdown(); self.httpd.server_close()
 
 
+# needs the network: keys are sent only where there is a list of authorities to check a server by
 # seconds: 8
 def api_keys(base, others):
     """A key account: Claude Code pointed at a provider or a gateway that wants an API key. The key is kept in the data

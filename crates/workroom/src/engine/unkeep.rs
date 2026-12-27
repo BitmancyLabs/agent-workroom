@@ -45,6 +45,9 @@ impl Engine {
         )?;
         // What it has in common with a task whose keep was undone before this one is its own again.
         kept.was = self.counted_from(task_id, &kept.was, &project);
+        // The task gets its copy back below. One that is there and can't be read makes way first: where it can't, nothing
+        // in the folder has changed yet.
+        self.make_way(&task)?;
         let undone = worktree::undo_keep(
             &folder,
             &keep,
@@ -65,14 +68,7 @@ impl Engine {
         let copy = if branch.is_empty() || wt.as_os_str().is_empty() {
             Err("the task had no copy of its own".to_string())
         } else {
-            // One that is there but no working copy (a removal left it half done) is as good as none, as in a reopening.
-            let broken = wt.is_dir() && !worktree::is_worktree(&wt);
-            let moved = if broken {
-                self.remove_worktree(&folder, &wt).map(|_| ())
-            } else {
-                Ok(())
-            };
-            moved.and_then(|()| worktree::work_back(&folder, &wt, branch, base, &kept, &undone))
+            worktree::work_back(&folder, &wt, branch, base, &kept, &undone)
         };
         let (now_at, was) = match &copy {
             Ok(own) => (own.as_str(), kept.was.as_str()),

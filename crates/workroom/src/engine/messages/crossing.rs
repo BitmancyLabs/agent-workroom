@@ -395,17 +395,6 @@ impl Engine {
         ))
     }
 
-    /// The turn that was told what was not allowed did not start: the next one is told.
-    pub(super) fn not_allowed_back(&self, turn_id: i64) {
-        let _ = self.db(|c| {
-            db::exec(
-                c,
-                "UPDATE crossings SET told_turn = 0 WHERE told_turn = ?1",
-                params![turn_id],
-            )
-        });
-    }
-
     /// The name of the project a message that crossed came from: all its reader is told of where that was. It is the one
     /// the sender was of when the person allowed it: a coordinator may be off by now.
     pub(super) fn project_it_came_from(&self, m: &Value) -> String {

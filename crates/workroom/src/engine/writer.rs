@@ -19,7 +19,7 @@
 use super::*;
 
 /// The key of the item's kept facts (`workflow_kept`) that says who wrote its work, and in which conversation.
-const WROTE: &str = "wrote";
+pub(super) const WROTE: &str = "wrote";
 /// The key that says what Workroom asked in the item's newest turn of that kind.
 const ASKED: &str = "workroom_asked";
 /// The key that names the conversations in which a turn tried things in a copy (`access: try`), each until its agent is
@@ -141,7 +141,7 @@ const AGAIN: &str = "session_id, task_id, at, since, prompt, request, by, princi
 const BEHIND: &str = "behind";
 
 /// Whether a row of `resume_after_limit` is of a turn Workroom asked for, and the row of the step's it keeps.
-fn ask_and_behind(row: &Value) -> (bool, Value) {
+pub(super) fn ask_and_behind(row: &Value) -> (bool, Value) {
     let kept: Value = serde_json::from_str(text(row, "extra")).unwrap_or(Value::Null);
     let ask = composer::Extra::from_stored(&kept).ask != Ask::Nothing;
     (ask, kept[BEHIND].clone())
@@ -575,6 +575,32 @@ impl Engine {
             self.fall_back(task_id, &moved.to)?;
         }
         self.writer_goes_on(task_id, sid)
+    }
+
+    /// A step starts the agent that ran last on the item, and the last turn of its conversation ended too long ago to go
+    /// on in it ([`GOES_ON_SECS`]). Counted from the end of that turn, whatever it did. As today where the conversation is
+    /// new anyway, where the turn moves to another account, and in a step that only reads or tries things.
+    pub(super) fn ended_long_ago(&self, task_id: i64, sid: i64, access: Access) -> R<bool> {
+        let session = self.row("sessions", sid)?;
+        let new = text(&session, "agent_session").is_empty();
+        if new || access.keeps_nothing() || self.fallback_to(task_id).is_some() {
+            return Ok(false);
+        }
+        let sql = "SELECT MAX(ended_ts) AS ended FROM turns WHERE session_id = ?1";
+        let last = self.db(|c| db::one(c, sql, params![sid]))?;
+        let ended = last.and_then(|r| r["ended"].as_i64()).unwrap_or(0);
+        Ok(ended > 0 && crate::clock::clock() - ended > GOES_ON_SECS)
+    }
+
+    /// The agent on the item now had turns of it before. The one that wrote the work ([`WROTE`]) is known by its id,
+    /// whatever it is called by now; another only by the name its turns are shown with.
+    pub(super) fn was_here(&self, task_id: i64) -> R<bool> {
+        let (wrote, task) = (self.flow_kept(task_id, WROTE), self.row("tasks", task_id)?);
+        let wrote_it = wrote.is_object() && text(&wrote, "agent") == text(&task, "named_agent");
+        let sql = "SELECT id FROM events WHERE task_id = ?1 AND kind = 'prompt' AND json_extract(data, '$.agent') = ?2 LIMIT 1";
+        let name = self.speaker(task_id);
+        let had = self.db(|c| db::one(c, sql, params![task_id, name]))?;
+        Ok(wrote_it || had.is_some())
     }
 
     /// The turn `turn_id` has begun, on something Workroom asked for.

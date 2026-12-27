@@ -286,6 +286,36 @@ mod tests {
     use super::super::tests::{nobodys_port, serve};
     use super::*;
 
+    /// Set in the program a test starts: that test alone, in a process of its own.
+    const OF_ITS_OWN: &str = "CONN_TEST_OF_ITS_OWN";
+
+    /// Whether this is the test itself. If not, it has now run, in a process of its own that trusts an authority made for
+    /// it: on a computer with no authorities, as in a sandbox, no greeting is begun at all.
+    fn with_an_authority(test: &str) -> bool {
+        if std::env::var_os(OF_ITS_OWN).is_some() {
+            return true;
+        }
+        let dir = testdir::TestDir::new("wr", test);
+        let roots = dir.join("roots.pem");
+        let made = rcgen::generate_simple_self_signed(vec!["authority.example".to_string()]);
+        std::fs::write(&roots, made.unwrap().cert.pem()).unwrap();
+        let ran = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "--nocapture"])
+            .arg(format!("engine::model_server::conn::tests::{test}"))
+            .env(OF_ITS_OWN, "1")
+            .env(keys::EXTRA_ROOTS, &roots)
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&ran.stdout);
+        let said = String::from_utf8_lossy(&ran.stderr);
+        assert!(ran.status.success(), "{out}{said}");
+        assert!(
+            out.contains("1 passed"),
+            "this test has another name now: {out}"
+        );
+        false
+    }
+
     fn no_conn(base_url: &str) -> (NoConn, String) {
         let server = ModelServer::parse(base_url, "m").unwrap();
         let why = connect(&server, None, Instant::now() + SERVER_TIME)
@@ -344,6 +374,9 @@ mod tests {
 
     #[test]
     fn why_there_is_no_connection_is_told_apart() {
+        if !with_an_authority("why_there_is_no_connection_is_told_apart") {
+            return;
+        }
         let (_held, port) = nobodys_port();
         let (why, said) = no_conn(&format!("http://127.0.0.1:{port}"));
         assert_eq!(why, NoConn::Refused);
@@ -371,6 +404,9 @@ mod tests {
     /// A certificate is never let pass: one that a server made itself is said to be that.
     #[test]
     fn a_certificate_that_nobody_vouches_for_is_refused() {
+        if !with_an_authority("a_certificate_that_nobody_vouches_for_is_refused") {
+            return;
+        }
         for names in [&["localhost"][..], &["elsewhere.example.org"]] {
             let port = own_certificate(names);
             let (why, said) = no_conn(&format!("https://localhost:{port}"));
@@ -385,6 +421,9 @@ mod tests {
     /// A server that takes the connection and says nothing holds nobody longer than the time there is.
     #[test]
     fn a_greeting_that_never_ends_is_given_up() {
+        if !with_an_authority("a_greeting_that_never_ends_is_given_up") {
+            return;
+        }
         let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = silent.local_addr().unwrap().port();
         let server = ModelServer::parse(&format!("https://127.0.0.1:{port}"), "m").unwrap();
@@ -396,6 +435,9 @@ mod tests {
 
     #[test]
     fn a_tunnel_with_nothing_at_its_other_end_is_off() {
+        if !with_an_authority("a_tunnel_with_nothing_at_its_other_end_is_off") {
+            return;
+        }
         let door = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = door.local_addr().unwrap().port();
         std::thread::spawn(move || door.incoming().for_each(drop));

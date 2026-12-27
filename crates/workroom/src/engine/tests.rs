@@ -38,6 +38,66 @@ pub(crate) fn during_a_write<T>(e: &Engine, f: impl FnOnce() -> T) -> T {
     f()
 }
 
+/// Run `f`: a failure, and no wait without end, where it stands still.
+fn comes_back<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) {
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::spawn(move || tell.send(f()));
+    told.recv_timeout(Duration::from_secs(20))
+        .expect("it panicked, or waits for itself");
+}
+
+#[test]
+fn a_database_call_inside_another_is_refused_and_says_where() {
+    comes_back(|| {
+        let dir = testdir::TestDir::new("wr", "db-in-db");
+        let eng = engine_in(&dir, "");
+        let one = |_: &Connection| Ok(1);
+        let place = format!("{}:{}", file!(), line!() + 1);
+        let twice = || eng.db(|_| Ok(eng.db(one).unwrap_err())).unwrap();
+        for refused in [twice(), page_reads::reading(twice)] {
+            assert_eq!(refused.text.matches(&place).count(), 2, "{}", refused.text);
+            assert!(lock(&page_reads::SAID).contains(&refused.text), "not said");
+        }
+        // Tried again after another error, but not after a refusal.
+        let busy = std::cell::Cell::new(true);
+        eng.save("a call in a save", |_| match busy.replace(false) {
+            true => Err("busy".into()),
+            false => eng.db(one).map(drop).map_err(|e| e.text),
+        });
+        let saves = |_: &Connection| {
+            eng.save("a save in a call", |_| Ok(()));
+            Ok(())
+        };
+        eng.db(saves).unwrap();
+        assert_eq!(eng.unsaved.check(now()).1, 2, "what was not saved is said");
+        let panics = || eng.db(|_| -> Result<(), String> { panic!("on purpose") });
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(panics)).is_err());
+        assert_eq!(eng.db(one).unwrap(), 1, "the lock is free after it all");
+    });
+}
+
+#[test]
+fn an_entry_written_inside_a_database_call_loses_nothing() {
+    comes_back(|| {
+        let dir = testdir::TestDir::new("wr", "entry-in-db");
+        let (eng, id, _) = engine_with_two_projects(&dir);
+        let one = |_: &Connection| Ok(1);
+        let about = format!("project/{id}");
+        let write = || eng.entry("person", "project.after_finish", &about, json!({}));
+        let nested = |_: &Connection| {
+            assert_eq!(page_reads::reading(|| eng.db(one)).unwrap(), 1);
+            assert!(eng.db(one).is_err(), "the call around the read goes on");
+            Ok(write().detail)
+        };
+        let inside = eng.db(nested).unwrap();
+        assert!(inside.contains_key("org") && inside.contains_key(uid::FIELD));
+        assert_eq!(inside, write().detail);
+        // The locks the other way round: beside such an entry, two threads could wait for each other.
+        let turned = || eng.db(|_| Ok(page_reads::writing(|| eng.db(one)).is_err()));
+        assert!(page_reads::reading(turned).unwrap());
+    });
+}
+
 #[test]
 fn an_agents_lines_are_read_up_to_the_bound_and_a_longer_one_is_said() {
     let mut r = BufReader::new(&b"one\ntwo is long\nend"[..]);
@@ -1348,6 +1408,10 @@ fn what_a_check_finds_in_an_item_whose_workflow_is_over_goes_to_its_agent_only_a
             );
         }
         run("DELETE FROM events", &[]);
+        // One that failed online was finished by the person, whenever the project's own check runs.
+        let (item, project) = (eng.row("tasks", task), eng.row("projects", one));
+        let online = eng.held_by_its_workflow(&item.unwrap(), &project.unwrap(), true);
+        assert_eq!(online.is_some(), step == "doing", "{when} {step} online");
         // Its work copy is not there, so what is not held by its workflow is by the next thing asked (`moved`).
         eng.after_failed_check(
             (task, check_fix::Which::Full),
