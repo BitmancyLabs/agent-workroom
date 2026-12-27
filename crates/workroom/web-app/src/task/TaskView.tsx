@@ -29,7 +29,7 @@ import { AsideLine, LaterMenu } from "./Later";
 import { CLOSE_TITLE, closeTask } from "./done";
 import { agentName, capital, checkWaits, choiceWaits, choiceWords, CLOSE_WORDS, combiner, combinesOf, commandWaits, isClosed, CUT_FINISH, cutWords, failWords, finishClash, finishLabel, finishLeft, finishPlace, finishTitle, finishWaits, finishWords, goesOnline, isResting, lineOf, personMerges, restWhy, short, seconds, stageOf, turnCut, turnFailed } from "../lib/words";
 import { CheckPill } from "./pills";
-import { TaskStatePill, useFinish } from "./finish";
+import { hasCheck, TaskStatePill, useFinish } from "./finish";
 import { cost } from "../lib/figures";
 import { AskCard } from "./Asks";
 import { chatView, contextOf, pastTasks, reportOf, steersIn, withChoice } from "./chatView";
@@ -346,7 +346,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
     merge: !chat && ready && !unchanged && !finishWaits({ finish_line: place }),
     // It left that line because newer work changed the same: this is what to do next, and Finish would meet it again.
     combine: !chat && finishClash({ ...task, line, finish_line: place }),
-    check: !chat && !!project.check_command && !!task.worktree && !isClosed(task) && check?.state !== "running",
+    check: !chat && hasCheck(v) && !!task.worktree && !isClosed(task) && check?.state !== "running",
     // While a turn runs, Update waits for it to end and happens then: no need to stop the agent or start a new task.
     update: !chat && !!task.worktree && (ready || running), discard: !running && !isClosed(task),
     carry: chat && task.state !== "new",
