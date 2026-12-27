@@ -501,10 +501,10 @@ fn task_state(c: &Connection, task_id: i64, state: TaskState, note: &str) -> Res
     )?;
     // Nothing more starts on a closed task: it leaves the line of those that wait for room.
     if state.closed() {
-        // Nor is it put aside any more (`later.rs`).
+        // Nor is it put aside any more (`later.rs`), or owed another Finish.
         db::exec(
             c,
-            "UPDATE tasks SET later = '' WHERE id = ?1 AND later != ''",
+            "UPDATE tasks SET later = '', kept_out = '' WHERE id = ?1 AND (later != '' OR kept_out != '')",
             params![task_id],
         )?;
         db::exec(

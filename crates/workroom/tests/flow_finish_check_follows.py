@@ -1,14 +1,27 @@
 """The flow check's `finish_check_follows` part, in a Workroom of its own: `flow.py WORKROOM --only finish_check_follows`
 runs it alone. What the parts share is in flowlib.py."""
-import json
-from flowlib import at_gate, check, GATE, idle, new_repo, open_gate, rested,step_yaml, until, workflow_yaml, Workroom
+import json, subprocess
+from flowlib import at_gate, check, GATE, idle, new_repo, open_gate, rested,step_yaml, until, workflow_yaml, WORKROOM, Workroom
 
 # The check of all the work fails where the page says "wrong", and prints how the stand-in agent puts it right.
 ALL = """if grep -qx wrong page.txt; then echo "writenow page.txt right"; exit 1; fi"""
 
 
+def wait(h, t):
+    """`workroom task wait`, begun now. Called, it gives how that ended: its exit code and what it said."""
+    ran = subprocess.Popen([WORKROOM, "task", "wait", str(t), "--timeout", "60", "--port", h.url.rsplit(":", 1)[1]], env=h.env,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    return lambda: (ran.communicate(timeout=90)[0], ran.returncode)[::-1]
+
+
+def owed(said, t, why):
+    """Whether a wait ended as one of mended work whose Finish did not go in."""
+    code, words = said
+    return code == 3 and f"its Finish did not go in: {why}. It was mended since" in words and f"workroom task finish {t}\n" in words
+
+
 # fits: crates/workroom/src/engine/actions/project_check.rs crates/workroom/src/engine/check_fix.rs crates/workroom/src/engine/ended_early.rs
-# seconds: 35
+# seconds: 40
 def finish_check_follows(base, others):
     """A check that fails at Finish, on workflows of the person's own with a step that reads the work. Where the last step
     says where `failed` leads, the item goes there, its agent gets the failure once, and what it mends is read again
@@ -46,6 +59,7 @@ def finish_check_follows(base, others):
     t = finished("follows", outcomes={"failed": "build"})
     before = way(t)
     code, said = h.finish(t)
+    begun = wait(h, t)
     check(code == 200 and said.get("in_line") and before == ["build", "read", "finished"], "approved work waits for its check at Finish", json.dumps([before, said])[:500])
     until(lambda: len(way(t)) > 3, "the item to go where failed leads")
     v = h.wait(t, lambda v: rested(v) and v["task"]["step"] == "finished" and len(way(t)) == 6)
@@ -56,9 +70,15 @@ def finish_check_follows(base, others):
     left = "Left the line: its check did not pass. Nothing of it went in."
     check(texts(v).count(why) == 1 and texts(v).count(left) == 1 and texts(v).index(left) < texts(v).index(why), "its conversation says where it went, and why", json.dumps(texts(v)))
     row = listed(t)
-    check(row["ended_in"]["step"] == "finished" and row["ended_in"]["changed"] and v["task"]["finish_line"] is None, "then it is ready to finish again, not one that was sent back", json.dumps([row["ended_in"], v["task"]["finish_line"]]))
+    check(row["ended_in"]["step"] == "finished" and row["ended_in"]["changed"] and v["task"]["finish_line"] is None, "then it can be finished again, and has no place in the line", json.dumps([row["ended_in"], v["task"]["finish_line"]]))
+    waits = [begun(), wait(h, t)()]
+    check(all(owed(w, t, "its check did not pass") for w in waits), "a wait begun before the failure and one after the mend both say that the Finish did not go in", str(waits))
+    h.kill(); h.start()
+    said = wait(h, t)()
+    check(owed(said, t, "its check did not pass") and len(way(t)) == 6 and len(told(h.task(t))) == 1, "a restart keeps that, and sends nothing back again", str(said))
     code, said = h.finish(t)
-    h.wait(t, lambda v: v["task"]["state"] == "merged")
+    ended = wait(h, t)()
+    check(ended[0] == 0 and h.task(t)["task"]["state"] == "merged", "finished again, a wait ends well once the work is in", str(ended))
     check(code == 200 and ran(t) == ["failed", "passed"] and way(t)[6:] == [], "a second Finish takes the mended work in", json.dumps([said, ran(t)])[:500])
 
     # Work that clashes at Finish, where combined work goes in by itself: what its agent made of it fails the check.
@@ -98,6 +118,8 @@ def finish_check_follows(base, others):
     v = h.wait(t, lambda v: idle(v) and len(v["turns"]) == 3 and (v["task"]["finish_line"] or {}).get("state") == "left")
     check(fixes(v) == [(1, 2)] and len(told(v)) == 1 and way(t) == ["build", "read", "finished"] and any("1 of 2 in a row" in s for s in texts(v)),
           "with no such outcome the failure goes to the agent, which mends it in place", json.dumps([fixes(v), way(t), texts(v)])[:1500])
+    said = wait(h, t)()
+    check(owed(said, t, "its check did not pass"), "and a wait says the same of it", str(said))
     h.finish(t)
     h.wait(t, lambda v: v["task"]["state"] == "merged")
     check(ran(t) == ["failed", "passed"], "and that goes in at the next Finish", json.dumps(ran(t)))

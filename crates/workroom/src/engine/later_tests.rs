@@ -169,6 +169,24 @@ fn only_what_is_new_brings_it_back_early() {
     assert!(said(&e, id)["put_aside"].is_null());
 }
 
+/// Its workflow has the failure, so it has no place in the line: the task's own mark names which Finish it was.
+#[test]
+fn a_second_finish_that_did_not_go_in_brings_it_back() {
+    let (_dir, e) = engine("later-kept-out", "");
+    let id = at_rest(&e, project(&e), "");
+    let kept_out = |head: &str| {
+        let text = format!(
+            "UPDATE tasks SET kept_out = json_object('why', 'x', 'head', '{head}') WHERE id = ?1"
+        );
+        sql(&e, &text, id);
+        said(&e, id)
+    };
+    assert_eq!(kept_out("a")["why"], "sent_back");
+    later(&e, id, json!({}));
+    assert_eq!(kept_out("a")["who"], "");
+    assert_eq!(kept_out("b")["who"], "you");
+}
+
 /// What came between the look and the press the person has not seen: nothing is put aside with it.
 #[test]
 fn what_came_while_the_menu_was_open_is_not_put_aside_unseen() {

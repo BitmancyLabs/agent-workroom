@@ -86,6 +86,47 @@ fn it_goes_back_once_for_each_commit_also_after_a_restart() {
     assert_eq!(kept(&o.row(t))["given"], true);
 }
 
+/// What kept its Finish out, as the task keeps it.
+fn kept_out(o: &Online, t: i64) -> String {
+    text(&o.p.e.row("tasks", t).unwrap(), "kept_out").to_string()
+}
+
+#[test]
+fn one_that_fails_while_its_agent_is_on_a_message_owes_no_finish() {
+    let (o, t) = failed("pf-message", &links(), "");
+    o.look();
+    let waits = "INSERT INTO queued (task_id, text, created_ts) VALUES (?1, 'another thing', 1)";
+    o.p.set(waits, t);
+    goes(&o, t);
+    assert!(
+        o.said(t).contains("it was working on your message"),
+        "{}",
+        o.said(t)
+    );
+    assert_eq!((sent(&o, t), kept_out(&o, t)), (0, String::new()));
+}
+
+#[test]
+fn one_merged_there_after_the_mend_owes_no_finish() {
+    let (mut o, t) = failed("pf-merged", &links(), "");
+    let _room = one_at_a_time(&mut o);
+    o.look();
+    goes(&o, t);
+    assert!(kept_out(&o, t).contains("a check failed online"));
+    // Its agent mended it, and somebody merges what was sent all the same.
+    o.p.e.leave_line(t);
+    o.p.works(t, "a.txt", "two, better\n");
+    o.there(&["merge", "7", "squash"]);
+    o.look();
+    assert!(
+        o.said(t)
+            .contains("that part of this task is in the project"),
+        "{}",
+        o.said(t)
+    );
+    assert_eq!(kept_out(&o, t), "");
+}
+
 #[test]
 fn nothing_goes_back_while_one_still_runs() {
     let runs = json!([["links", "failure", LOG], ["spelling", "", ""]]);
