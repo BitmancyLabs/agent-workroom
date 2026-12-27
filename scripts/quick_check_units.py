@@ -69,13 +69,14 @@ def file_of(test, files):
     return max((f for f, m in files.items() if not m or test.startswith(m + "::")), key=lambda f: len(files[f]), default="")
 
 
-def tests_of(path, tests, files):
-    """The tests in a file and in the files of its own that hold only tests (`finish_line_tests.rs`)."""
+def tests_of(path, stand, files):
+    """The tests in a file and in the files of its own that hold only tests (`finish_line_tests.rs`). `stand`: the file
+    each test stands in."""
     module = files.get(path)
     if module is None:
         return []
     begin = f"{module}::tests::" if module else "tests::"
-    return [t for t in tests if t.startswith(begin) or file_of(t, files) == path]
+    return [t for t, file in stand.items() if file == path or t.startswith(begin)]
 
 
 @functools.cache
@@ -103,10 +104,12 @@ def pick(tests, changed, edited, failed, root, whole=WHOLE, one=ONE):
     """Of `tests`, all there are: those to run, and those left out. `edited`: the names, without their module, of the
     tests the change writes or edits, by file. `failed`: those that failed last time."""
     files = modules(root)
-    mine = [t for t in tests if t.rsplit("::", 1)[-1] in edited.get(file_of(t, files), ())]
+    # Looked up once: for each file that uses what changed, it took 25 of the 70 seconds the tests have.
+    stand = {t: file_of(t, files) for t in tests}
+    mine = [t for t, file in stand.items() if t.rsplit("::", 1)[-1] in edited.get(file, ())]
     first = dict.fromkeys([*(t for t in failed if t in set(tests)), *mine])
-    near = [tests_of(path, tests, files) for path in changed]
-    near += [tests_of(path, tests, files) for path in users_of(changed, root)]
+    near = [tests_of(path, stand, files) for path in changed]
+    near += [tests_of(path, stand, files) for path in users_of(changed, root)]
     run = [*first, *(t for t in tests if seconds(t) == QUICK and t not in first)]
     taken, total = set(run), sum(map(seconds, run))
     for test in dict.fromkeys(t for some in near for t in sorted(some, key=seconds)):
