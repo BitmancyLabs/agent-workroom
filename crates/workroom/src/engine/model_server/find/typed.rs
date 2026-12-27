@@ -65,12 +65,39 @@ impl Engine {
         Ok(json!({"servers": servers, "said": said}))
     }
 
-    /// An address in full: how its server is spoken to is asked of it, without a key, where the person did not say.
-    pub(in crate::engine) fn found_out(&self, typed: &Typed) -> R<String> {
+    /// An address in full: how its server is spoken to, and at which port, is asked of it without a key where the person
+    /// did not say. Where nothing answers it stays as it `was`, if that is the same server; and with a `key` to be sent
+    /// there it is not guessed.
+    pub(in crate::engine) fn found_out(&self, typed: &Typed, was: &str, key: bool) -> R<String> {
         match (typed.scheme, typed.port) {
+            (None, None) => {
+                let asked = self.ask_usual_ports(typed, &Value::Null)?;
+                let mut found = asked.iter().filter(|one| one.found.is_ok());
+                match (found.next(), found.next()) {
+                    (Some(one), None) => Ok(one.server.base_url()),
+                    (None, _) => Err(bad_input(why_none(typed, &asked))),
+                    _ => Err(bad_input(format!(
+                        "More than one server answers on {0}. Give the port of yours too, such as {0}:8000.",
+                        typed.host
+                    ))),
+                }
+            }
             (None, Some(port)) => {
-                let one = self.ask_either(typed, port, &Value::Null)?;
-                Ok(one.server.base_url())
+                let Asked { server, found, .. } = self.ask_either(typed, port, &Value::Null)?;
+                let (Err(Nope::NoConn(why)), Scheme::Http) = (found, server.scheme) else {
+                    return Ok(server.base_url());
+                };
+                let same = |was: &ModelServer| was.host == server.host && was.port == server.port;
+                if let Some(was) = server_at(was).ok().filter(same) {
+                    return Ok(was.base_url());
+                }
+                if key && password_may_go(server.scheme, &server.host).is_err() {
+                    return Err(bad_input(format!(
+                        "{} To save it all the same, give the address with https:// in front.",
+                        why.said(&server)
+                    )));
+                }
+                Ok(server.base_url())
             }
             _ => Ok(typed.base_url()),
         }

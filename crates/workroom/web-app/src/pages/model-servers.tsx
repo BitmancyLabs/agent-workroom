@@ -26,14 +26,15 @@ export type Picked = ContextSaid & { program: string | null; password: string | 
 const tokens = (n: number) => n.toLocaleString("en-US");
 const place = (url: string) => url.replace(/^http:\/\//, "");
 const hostPort = (url: string) => { const [host, port] = url.replace(/^https?:\/\//, "").split(":"); return [host, port ?? (url.startsWith("https:") ? "443" : "80")]; };
-/** Whether two addresses, as typed or in full, name one server. How it is spoken to counts only where both say it. */
-export function sameServer(a: string, b: string): boolean {
+/** Whether two addresses, as typed or in full, name one server. How it is spoken to counts only where both say it, and with
+ *  `anyPort` so does the port. */
+export function sameServer(a: string, b: string, anyPort = false): boolean {
   const [one, other] = [a, b].map((url) => {
     const [, scheme, place = ""] = /^(?:(https?):\/\/)?([^/]*)/.exec(url.trim().toLowerCase())!;
     const [host, port] = place.split(":");
     return { scheme, host, port: port || (scheme === "https" ? "443" : scheme ? "80" : "") };
   }) as [{ scheme?: string; host?: string; port: string }, { scheme?: string; host?: string; port: string }];
-  return one.host === other.host && one.port === other.port && (!one.scheme || !other.scheme || one.scheme === other.scheme);
+  return one.host === other.host && (one.port === other.port || (anyPort && !(one.port && other.port))) && (!one.scheme || !other.scheme || one.scheme === other.scheme);
 }
 // The names a computer has for itself.
 const HERE = /^(localhost|127(\.\d+){3})$/;
@@ -97,7 +98,7 @@ type Came = { servers: FoundServer[]; said: string | null; typed: { address: str
  *  this computer" the usual places there. `said`: what is known of the context size of the model the form names now.
  *  `account`: one whose kept key is asked with. `more`: the fields for a key that is kept. */
 export function FindServers({ picked, said, password, account, errors, adding, onAddress, onPassword, onPick, more }: {
-  picked: { base_url: string; model: string }; said?: ContextSaid; password: string; account: string; errors: { base_url?: string; password?: string };
+  picked: { base_url: string; model: string; context: string }; said?: ContextSaid; password: string; account: string; errors: { base_url?: string; password?: string };
   adding: boolean; onAddress: (v: string) => void; onPassword: (v: string) => void; onPick: (p: Picked) => void; more?: React.ReactNode;
 }) {
   const [busy, setBusy] = useState<"typed" | "here" | null>(null);
@@ -109,8 +110,8 @@ export function FindServers({ picked, said, password, account, errors, adding, o
   const address = picked.base_url.trim(), key = password.trim();
   // An answer about words that were changed since is not waited for: it would write over them.
   useEffect(() => { if (busy === "typed") { waits.end(); setBusy(null); } }, [address, key, account]); // eslint-disable-line react-hooks/exhaustive-deps
-  const model = useRef(picked.model);
-  useEffect(() => { model.current = picked.model; }, [picked.model]);
+  const typedNow = useRef(picked);
+  useEffect(() => { typedNow.current = picked; });
   const ask = (base_url: string, word: string, signal: AbortSignal, keptOf = "") =>
     api<{ servers: FoundServer[]; said?: string | null }>("POST", "/api/model-servers/find", { base_url, password: word, account: keptOf }, signal);
   // One server asked again with its key takes its own place in the list. What is wrong is said beside it.
@@ -131,7 +132,7 @@ export function FindServers({ picked, said, password, account, errors, adding, o
     if (where === "typed" && !address) { setCame(null); setRefused("Give the server’s address first, such as 192.0.2.50:8000."); return; }
     setBusy(where); setRefused(null); setCame(null); setPasswords({});
     const { signal } = waits.begin();
-    const before = model.current;
+    const before = typedNow.current;
     const typed = where === "typed" ? { address, key, kept: !!account } : null;
     let found: Came | null = null, why: string | null = null;
     try {
@@ -141,9 +142,9 @@ export function FindServers({ picked, said, password, account, errors, adding, o
     if (signal.aborted) return;
     setCame(found); setRefused(why); setBusy(null);
     // One server with one model leaves nothing to choose. An account that is there keeps the model it names, and so does
-    // a form where one was typed meanwhile.
+    // a form where one, or its size, was typed meanwhile.
     const [s, ...others] = found?.servers ?? [];
-    if (typed && s && !others.length && s.models.length === 1 && s.total === 1 && model.current === before && (adding || !before)) onPick(pickOf(s, s.models[0]!, null));
+    if (typed && s && !others.length && s.models.length === 1 && s.total === 1 && typedNow.current.model === before.model && typedNow.current.context === before.context && (adding || !before.model)) onPick(pickOf(s, s.models[0]!, null));
   };
   // What a typed address gave is shown while the form still has that address.
   const shown = came && (!came.typed || came.typed.address === address || came.servers.some((s) => s.base_url === address)) ? came : null;

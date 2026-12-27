@@ -84,8 +84,8 @@ impl Engine {
             .filter(|k| k.takes("server"))
             .ok_or_else(|| bad_input("say which agent program is to run on the server (kind)"))?;
         let address = agent::server::address_typed(&text("base_url")).map_err(bad_input)?;
-        let server =
-            ModelServer::parse(&self.found_out(&address)?, &text("model")).map_err(bad_input)?;
+        let server = ModelServer::parse(&self.found_out(&address, "", false)?, &text("model"))
+            .map_err(bad_input)?;
         self.may_be_asked(&server)?;
         let password = self.password_for(&server, body)?;
         let api = match kind {

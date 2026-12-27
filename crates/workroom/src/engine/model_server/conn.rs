@@ -237,10 +237,16 @@ impl NoConn {
                 "{place} takes a connection but doesn't answer. The server may be starting, or have much to do: try \
                  again in a while."
             ),
-            NoConn::Ended => format!(
-                "{place} takes a connection and ends it with no answer. Is the server behind it running, and is {port} \
-                 its port?"
-            ),
+            NoConn::Ended => {
+                let or = match server.scheme {
+                    Scheme::Http => "",
+                    Scheme::Https => " If it speaks no https, give the address with http:// in front.",
+                };
+                format!(
+                    "{place} takes a connection and ends it with no answer. Is the server behind it running, and is \
+                     {port} its port?{or}"
+                )
+            }
             NoConn::NoTls => format!(
                 "{place} answers, but not over https://. Try the address with http:// in front, or with nothing."
             ),

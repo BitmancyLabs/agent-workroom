@@ -31,7 +31,7 @@ const servers = { one: await vllm(["Qwen/Qwen3-Coder"]), two: await vllm(["big-o
 const nobody = net.createServer(); await new Promise((r) => nobody.listen(0, "127.0.0.2", r));
 const at = (name) => `127.0.0.1:${servers[name].address().port}`;
 
-const w = await startWorkroom("pages-server-address", { env: { WORKROOM_TEST_MODEL_PORTS: "9" } });
+const w = await startWorkroom("pages-server-address", { env: { WORKROOM_TEST_MODEL_PORTS: String(servers.one.address().port) } });
 const { b, ok, get, press, noDialog } = w;
 const input = (name) => `#account-form input[name=${name}]`;
 const value = (name) => b.evaluate(`document.querySelector('${input(name)}').value`);
@@ -98,7 +98,19 @@ try {
   slow = null; letGo(); await answered();
   const late = await form();
   ok(late.address === at("one") && late.model === "my-own", "a model typed meanwhile stays", JSON.stringify(late));
-  await b.type(input("model"), "");
+  await b.type(input("model"), ""); slow = new Promise((r) => { letGo = r; });
+  await b.click("#find-models"); await b.wait("#find-models[aria-disabled=true]");
+  await b.type(input("context_tokens"), "8192");
+  slow = null; letGo(); await answered();
+  ok((await value("context_tokens")) === "8192", "and so does a size");
+  await b.type(input("context_tokens"), "");
+
+  // With no port the usual ones are asked; what the computer is called stays with it.
+  await b.type(input("runs_on"), "Workstation");
+  await find("127.0.0.1");
+  const usual = await form();
+  ok(usual.address === `http://${at("one")}` && (await value("runs_on")) === "Workstation", "from a computer's address alone its server is found, and the computer keeps its name", JSON.stringify(usual));
+  await b.type(input("runs_on"), ""); await b.type(input("model"), ""); await b.type(input("context_tokens"), "");
 
   // A key: wanted, wrong, right.
   const wants = await find(at("locked"));

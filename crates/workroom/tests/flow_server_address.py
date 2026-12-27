@@ -38,6 +38,7 @@ class Server:
         self.httpd = Quiet((at, 0), Handler)
         if signed:
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.minimum_version = ssl.TLSVersion.TLSv1_2
             ctx.load_cert_chain(*map(str, signed))
             # The greeting is each connection's own: one that speaks no TLS holds up nobody else.
             self.httpd.socket = ctx.wrap_socket(self.httpd.socket, server_side=True, do_handshake_on_connect=False)
@@ -117,6 +118,18 @@ def server_address(base, others):
               and not any(word in (a or "") for _, a in plain.asked[strangers:]) and word not in (locked.asked[before][1] or "") and locked.asked[-1][1] == f"Bearer {word}",
               "a key given with no port goes to the one server that wants one, and to no other", str((plain.asked[strangers:], locked.asked[before:], got)).replace(word, "THE KEY")[:500])
 
+        again = Server(word=word); made.append(again)
+        two = Workroom(base / "h-address-two", {"WORKROOM_CONFIG": str(base / "address-settings-two" / "config.toml"),
+                                                "WORKROOM_TEST_MODEL_PORTS": f"{locked.port},{again.port}"}).start(); others.append(two)
+        before = len(locked.asked)
+        got = two.ok("POST", "/api/model-servers/find", {"base_url": "127.0.0.1", "password": word})
+        check([s["password"] for s in got["servers"]] == [True, True] and "More than one server on 127.0.0.1 wants a key" in got["said"]
+              and not any(word in (a or "") for _, a in locked.asked[before:] + again.asked), "where several want a key none is sent it, and the person is asked for the port", str(got)[:500])
+        refused = [two.call("POST", path, {"kind": "model", "base_url": "127.0.0.1", "model": "qwen-of-the-house", **more})
+                   for path, more in (("/api/accounts", {"id": "which"}), ("/api/model-servers/try", {"password": word}))]
+        check(all(status == 400 and "Give the port of yours too" in got["error"] for status, got in refused) and not any(word in (a or "") for _, a in again.asked),
+              "and with no port none of several is saved or tried", str(refused)[:500])
+
         # What is wrong, in words that help.
         wrong = []
         for typed, why in ((f"127.0.0.1:{closed.getsockname()[1]}", "Is the server running"), ("no-such-computer.invalid:8000", "No computer named no-such-computer.invalid"),
@@ -144,6 +157,19 @@ def server_address(base, others):
         out = subprocess.run([WORKROOM, "config", "account", "house", "set", "base_url", f"localhost:{plain.port}"], env=dict(h.env, WORKROOM_HOME=str(h.home)),
                              capture_output=True, text=True, timeout=30)
         check(out.returncode == 0 and f'base_url = "http://localhost:{plain.port}"\n' in cfg.read_text(), "and so it is in a terminal", out.stdout + out.stderr)
+
+        change = lambda id, address: (h.ok("POST", f"/api/accounts/{id}", {"base_url": address}), row(id)["base_url"])[1]
+        gone = Server(signed=(cert, key)); gone_at = f"localhost:{gone.port}"
+        h.ok("POST", "/api/accounts", {"id": "gone", "kind": "model", "base_url": gone_at, "model": "qwen-of-the-house"})
+        first = row("gone")["base_url"]; gone.close()
+        kept = change("gone", f"{gone_at}/v1")
+        check((first, kept) == (f"https://{gone_at}",) * 2, "a server that is off is spoken to as before when its address is typed again", str((first, kept)))
+        h.ok("POST", "/api/accounts", {"id": "bare", "kind": "model", "base_url": "http://127.0.0.1:9", "model": "small"})
+        status, got = h.call("POST", "/api/accounts/bare", {"base_url": "127.0.0.1"})
+        check(status == 400 and "More than one server answers on 127.0.0.1" in got["error"] and change("bare", f"127.0.0.1:{locked.port}") == f"http://127.0.0.1:{locked.port}",
+              "an account's address without a port is not taken as port 80", str((status, got)))
+        status, got = h.call("POST", "/api/accounts", {"id": "far", "kind": "model", "base_url": "no-such-computer.invalid:8000", "model": "m", "wants_password": True})
+        check(status == 400 and "No computer named" in got["error"] and "https:// in front" in got["error"], "one with a key that can't be reached is refused for that", str((status, got)))
 
         # An https server's account says how its server is, and a certificate that nobody vouches for is not let pass.
         h.ok("POST", "/api/accounts", {"id": "safe", "kind": "model", "base_url": f"https://localhost:{tls.port}", "model": "qwen-of-the-house", "wants_password": True})

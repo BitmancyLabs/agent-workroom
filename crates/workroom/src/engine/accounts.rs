@@ -536,7 +536,7 @@ impl Engine {
     /// that id is taken.
     pub fn add_account(self: &Arc<Self>, body: &Value, open: Option<&str>) -> R<Value> {
         let mut text = text_of(body, None);
-        text.base_url = self.full_address(&text)?;
+        text.base_url = self.full_address(&text, "")?;
         let given = body["id"].as_str().map(str::trim).filter(|s| !s.is_empty());
         let mut id = match given {
             Some(id) => id.to_string(),
@@ -639,13 +639,15 @@ impl Engine {
     }
 
     /// The server's address of a form in full: a person types it as they know it (`agent::server::address_typed`), and the
-    /// settings file has it whole. A model server is asked how it is spoken to where they did not say.
-    fn full_address(&self, text: &AccountText) -> R<String> {
+    /// settings file has it whole. A model server is asked how it is spoken to where they did not say; one
+    /// that does not answer now is spoken to as it `was`.
+    fn full_address(&self, text: &AccountText, was: &str) -> R<String> {
         let keyed = !text.key_header.is_empty() || !text.api.is_empty();
         if keyed || text.base_url.is_empty() {
-            return agent::server::address_in_full(&text.base_url, keyed).map_err(bad_input);
+            return agent::server::address_in_full(&text.base_url, keyed, was).map_err(bad_input);
         }
-        self.found_out(&agent::server::address_typed(&text.base_url).map_err(bad_input)?)
+        let typed = agent::server::address_typed(&text.base_url).map_err(bad_input)?;
+        self.found_out(&typed, was, !text.wants_password.is_empty())
     }
 
     /// An account changed in place. A key the body leaves out stays as it is; an empty value takes it out. Asked from
@@ -661,7 +663,7 @@ impl Engine {
         let new = text_of(body, Some(&now));
         let address = match new.base_url == now.base_url {
             true => None,
-            false => Some(self.full_address(&new)?),
+            false => Some(self.full_address(&new, &now.base_url)?),
         };
         let one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(unusable)?;

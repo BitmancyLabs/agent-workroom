@@ -225,7 +225,7 @@ export function AccountDialog({ account, programs, current, onClose }: { account
     const named = lastName.current;
     const name = suggestedName(p, (facts?.accounts ?? []).map((a) => a.label));
     lastName.current = name;
-    setF((s) => ({ ...s, base_url: p.base_url, model: p.model, context_tokens: p.context ? String(p.context) : "", password: p.password ?? s.password, runs_on: sameServer(s.base_url, p.base_url) ? s.runs_on : "", label: !s.label.trim() || s.label === named ? name : s.label }));
+    setF((s) => ({ ...s, base_url: p.base_url, model: p.model, context_tokens: p.context ? String(p.context) : "", password: p.password ?? s.password, runs_on: sameServer(s.base_url, p.base_url, true) ? s.runs_on : "", label: !s.label.trim() || s.label === named ? name : s.label }));
     keepSaid(p);
   };
   // "Try it" makes a server load the model, and some say its size only then. It fills an empty field of a new account;
@@ -383,7 +383,7 @@ export function AccountDialog({ account, programs, current, onClose }: { account
 
       {/* Before the other fields: a pick fills in most of them, the name too. */}
       {f.way === "server" && (
-        <FindServers picked={{ base_url: f.base_url, model: f.model.trim() }} said={saidNow} adding={!editing} onPick={pick} errors={{ base_url: missing.base_url, password: missing.password }}
+        <FindServers picked={{ base_url: f.base_url, model: f.model.trim(), context: f.context_tokens }} said={saidNow} adding={!editing} onPick={pick} errors={{ base_url: missing.base_url, password: missing.password }}
           onAddress={(v) => set("base_url", v)} password={f.password} onPassword={(v) => set("password", v)} account={keptOf}
           more={start.keepPassword && !f.password.trim() && <KeptPassword kept={f.keepPassword} elsewhere={elsewhere} onKeep={(v) => set("keepPassword", v)} />} />
       )}

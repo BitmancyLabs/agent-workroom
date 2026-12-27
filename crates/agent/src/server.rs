@@ -452,14 +452,23 @@ pub fn address_typed(text: &str) -> Result<Typed, String> {
 }
 
 /// An account's address in full, from one as a person types it. With a provider's key (`keyed`) one that does not say how
-/// it is spoken to is taken as `https://`, the only way a key goes there. None is none.
-pub fn address_in_full(text: &str, keyed: bool) -> Result<String, String> {
+/// it is spoken to is taken as `https://`, the only way a key goes there. Of a model server's, the address it had before
+/// (`was`) says how, where it is the same server; and one with neither that nor a port names no server. None is none.
+pub fn address_in_full(text: &str, keyed: bool, was: &str) -> Result<String, String> {
     if text.trim().is_empty() {
         return Ok(String::new());
     }
     let mut typed = address_typed(text)?;
     if keyed {
         typed.scheme = typed.scheme.or(Some(Scheme::Https));
+    } else if typed.scheme.is_none() {
+        let Some(port) = typed.port else {
+            return Err(format!("Give the port too, such as {}:8000.", typed.host));
+        };
+        typed.scheme = ModelServer::parse(was, "any")
+            .ok()
+            .filter(|was| was.host == typed.host && was.port == port)
+            .map(|was| was.scheme);
     }
     Ok(typed.base_url())
 }
@@ -888,6 +897,22 @@ mod tests {
             let said = address_typed(text).unwrap_err();
             assert!(said.contains(why), "{text}: {said}");
         }
+        // In full, without asking: what it was before says how the same server is spoken to.
+        let full = |text, was| address_in_full(text, false, was);
+        assert_eq!(full("gpu:8000", "").unwrap(), "http://gpu:8000");
+        assert_eq!(
+            full("GPU:8000/v1", "https://gpu:8000").unwrap(),
+            "https://gpu:8000"
+        );
+        assert_eq!(
+            full("gpu:8001", "https://gpu:8000").unwrap(),
+            "http://gpu:8001"
+        );
+        assert!(full("gpu", "").unwrap_err().contains("Give the port too"));
+        assert_eq!(
+            address_in_full("gateway", true, "").unwrap(),
+            "https://gateway"
+        );
         // Words that may be a password are not said back.
         for text in [
             "http://me:hunter2@192.0.2.7:8000",
