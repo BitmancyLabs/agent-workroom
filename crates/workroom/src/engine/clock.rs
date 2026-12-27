@@ -34,7 +34,8 @@ impl Engine {
                     engine.settle_tries();
                     seen.stamp(now());
                     // A turn that its account's usage limit cut starts again once the limit has reset.
-                    engine.resume_tick(clock());
+                    engine.say_rests(engine.resume_tick(clock()));
+                    engine.say_put_off(clock());
                     seen.stamp(now());
                     // Model servers that turns wait for: whether they answer again, on threads of their own.
                     engine.server_tick(clock());

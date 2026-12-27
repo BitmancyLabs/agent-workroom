@@ -331,7 +331,10 @@ resets; paid overage does not count). The turn ends, and Workroom:
   for another reason (a budget is used up), Workroom tries again every 10 minutes, six times. While "Before you start"
   waits for you, as after an update that changed it, nothing is tried and nothing given up: the cut turn, and one a
   restart cut, goes on within half a minute after you accept, however long that took, and so does a message that waits,
-  a team chat whose round was cut, and an agent another agent's message wakes.
+  a team chat whose round was cut, and an agent another agent's message wakes. A turn that was to go on by itself and
+  is put off for more than a minute, because its account rests, "Before you start" waits or Workroom is to restart, says
+  so in the conversation, once, as the task's state does; a rest that then lasts longer is one more line. Where you have
+  paused its agent too, the line for the rest names both.
 
 **Going on with another account (`agent.fallback`).** Off unless you list accounts, in order: `claude,work,b`.
 An item whose account is in the list and rests goes on, before its next turn, with the next account of the list that

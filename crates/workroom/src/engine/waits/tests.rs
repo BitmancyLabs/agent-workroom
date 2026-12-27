@@ -390,6 +390,127 @@ fn a_refused_start_names_what_refused_it_and_when_it_is_tried_again() {
     );
 }
 
+/// The notes in a task's conversation, each a plain one: no error, nothing else that asks for the person.
+fn notes(e: &Engine, id: i64) -> Vec<String> {
+    let events = e.task_view(id).unwrap()["events"].clone();
+    let events = events.as_array().unwrap().iter();
+    events
+        .filter(|x| x["kind"] == "note")
+        .map(|x| {
+            let data = x["data"].as_object().unwrap();
+            assert!(data.keys().all(|k| k == "text" || k == "put_off"), "{x}");
+            data["text"].as_str().unwrap().to_string()
+        })
+        .collect()
+}
+
+/// What each look at the clock does with the kept turns, a few times over.
+fn looks(e: &Arc<Engine>, at: i64) {
+    for look in 0..4 {
+        e.say_rests(e.resume_tick(at + look * 5));
+        e.say_put_off(at + look * 5);
+    }
+}
+
+/// With its agent paused too, the reset alone starts nothing: no line may promise a start at that time.
+#[test]
+fn a_paused_agents_turn_whose_account_rests_is_promised_no_start_at_the_reset() {
+    let (_dir, e) = engine("waits-said-paused");
+    accept(&e);
+    task(&e, 1, "idle", "interrupted", "");
+    kept(&e, 1, "restart", 0, now());
+    sql(
+        &e,
+        "UPDATE tasks SET named_agent = 'nia' WHERE id = 1;
+         INSERT INTO agent_pauses (org, agent, life, name, since, person_id) VALUES ('default', 'nia', 0, 'Nia', 1, '')",
+    );
+    let until = now() + 7200;
+    rests(&e, 1, until);
+    looks(&e, now());
+    let (what, _, why) = said(&e, 1);
+    assert_eq!(what, "paused");
+    let paused = why.split_once(". ").unwrap().0;
+    let at = rest::when(until + rest::AFTER_RESET_SECS);
+    let told = format!("{paused}, and its account reached its usage limit. This task goes on once you start that agent again, but not before {at}.");
+    assert_eq!(notes(&e, 1), std::slice::from_ref(&told));
+    // Started again while the account rests still: what was said holds, and nothing more is.
+    sql(&e, "DELETE FROM agent_pauses");
+    looks(&e, now());
+    assert_eq!(said(&e, 1).0, "limit");
+    assert_eq!(notes(&e, 1), [told]);
+}
+
+#[test]
+fn a_turn_put_off_by_its_accounts_rest_says_so_once_whatever_kept_it() {
+    let (_dir, e) = engine("waits-said-limit");
+    accept(&e);
+    // Cut by a restart, held back for one, and cut by the limit, which has moved since.
+    for (id, why, held) in [(1, "restart", 0), (2, "restart", 1), (3, "", 0)] {
+        task(&e, id, "idle", "interrupted", "");
+        kept(&e, id, why, held, now());
+    }
+    let until = now() + 7200;
+    rests(&e, 1, until);
+    looks(&e, now());
+    for id in 1..4 {
+        let why = said(&e, id).2;
+        assert!(why.contains(&rest::when(until + rest::AFTER_RESET_SECS)));
+        assert_eq!(notes(&e, id), [why]);
+    }
+    // The reset moves by a few seconds: no news. By more than a minute: one more line, with the new time.
+    let due = until + rest::AFTER_RESET_SECS;
+    rests(&e, 1, until + 40);
+    looks(&e, due);
+    assert_eq!(notes(&e, 1).len(), 1);
+    rests(&e, 1, until + 7200);
+    looks(&e, due + 40);
+    let told = notes(&e, 1);
+    assert_eq!(told.len(), 2);
+    assert_eq!(told[1], said(&e, 1).2);
+    assert_ne!(told[0], told[1]);
+}
+
+#[test]
+fn before_you_start_is_said_once_and_promises_nothing_while_the_account_rests_too() {
+    let (_dir, e) = engine("waits-said-consent");
+    task(&e, 1, "idle", "interrupted", "");
+    let at = now();
+    kept(&e, 1, "restart", 0, at);
+    looks(&e, at + 30);
+    assert!(notes(&e, 1).is_empty(), "not for less than a minute");
+    looks(&e, at + 90);
+    assert_eq!(notes(&e, 1), [said(&e, 1).2]);
+    // The account rests too: only what the person is to do now, and the limit's line once they did.
+    task(&e, 2, "idle", "interrupted", "");
+    kept(&e, 2, "restart", 0, at);
+    rests(&e, 2, at + 7200);
+    looks(&e, at + 90);
+    let first = "“Before you start” waits for you to read and accept it on Workroom's page.";
+    assert_eq!(notes(&e, 2), [first]);
+    accept(&e);
+    looks(&e, at + 120);
+    assert_eq!(notes(&e, 2), [first.to_string(), said(&e, 2).2]);
+}
+
+#[test]
+fn a_restart_that_is_waited_for_is_said_once_and_not_to_a_turn_held_back_for_it() {
+    let (_dir, e) = engine("waits-said-restart");
+    accept(&e);
+    let at = now();
+    for (id, held) in [(1, 0), (2, 1), (3, 0)] {
+        task(&e, id, "idle", "interrupted", "");
+        kept(&e, id, "restart", held, at);
+    }
+    // One whose task is finished goes on no more.
+    sql(&e, "UPDATE tasks SET state = 'discarded' WHERE id = 3");
+    e.restart_ask(restart::Ask::default(), restart::How::InPlace, 0)
+        .unwrap();
+    looks(&e, at + 90);
+    assert_eq!(notes(&e, 1), [said(&e, 1).2]);
+    assert!(notes(&e, 1)[0].starts_with("Workroom is restarting."));
+    assert!(notes(&e, 2).is_empty() && notes(&e, 3).is_empty());
+}
+
 #[test]
 fn nothing_is_tried_or_given_up_until_before_you_start_is_accepted() {
     let (_dir, e) = engine("waits-untried");
