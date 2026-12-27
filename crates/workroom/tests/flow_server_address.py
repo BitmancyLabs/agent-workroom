@@ -1,7 +1,7 @@
 """The flow check's `server_address` part, in a Workroom of its own: `flow.py WORKROOM --only server_address` runs it alone.
 What the parts share is in flowlib.py."""
 import http.server, json, socket, ssl, subprocess, threading, time, uuid
-from flowlib import check, Workroom, WORKROOM
+from flowlib import check, own_address, Workroom, WORKROOM
 from weblib import signed_for
 
 
@@ -47,18 +47,6 @@ class Server:
 
     def close(self):
         self.httpd.shutdown(); self.httpd.server_close()
-
-
-def own_address():
-    """This machine's address on its network, for a server that is not at the loopback. Nothing is sent. None: it has no
-    such address, as in a sandbox."""
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.connect(("192.0.2.1", 9))
-            at = s.getsockname()[0]
-    except OSError:
-        return None
-    return None if at.startswith("127.") else at
 
 
 # with a network too: what is sent to another computer is looked at

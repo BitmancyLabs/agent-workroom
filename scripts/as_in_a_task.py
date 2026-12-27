@@ -23,16 +23,24 @@ TOO = re.compile(r"^# with a network too: \S.*$", re.M)
 AUTHORITIES = ("/etc/ssl", "/etc/pki")
 
 
-def needs_the_network(path):
+def said_of(path, part):
+    """What the file `path` says: all of it for a page test, for a flow part the comment lines right above it."""
+    with open(path, errors="replace") as f:
+        text = f.read()
+    if part is None:
+        return text
+    above = re.search(rf"^((?:#.*\n)+)def {re.escape(part)}\(", text, re.M)
+    return above[1] if above else ""
+
+
+def needs_the_network(path, part=None):
     """Whether the test in the file `path` says that it needs one."""
-    with open(path, errors="replace") as f:
-        return bool(NEEDS.search(f.read()))
+    return bool(NEEDS.search(said_of(path, part)))
 
 
-def looks_at_the_network_too(path):
-    """Whether the flow part in the file `path` says that it looks at something more where there is one."""
-    with open(path, errors="replace") as f:
-        return bool(TOO.search(f.read()))
+def looks_at_the_network_too(path, part):
+    """Whether a flow part says that it looks at something more where there is one."""
+    return bool(TOO.search(said_of(path, part)))
 
 
 def is_so_already():

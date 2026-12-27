@@ -83,6 +83,9 @@ class AsInATask(unittest.TestCase):
         (tests / "flow_adding.py").write_text("def adding(*a):\n    pass\n")
         for name, line in (("plain", ""), ("must", "# needs the network: it asks another computer\n"), ("too", "# with a network too: it asks another computer\n")):
             (tests / f"flow_{name}.py").write_text(f"{look}\n\n{line}# seconds: 1\ndef {name}(base, others):\n    check(True, f'{name}: {{seen()}}')\n")
+        # What is said above one part holds for no other part of the file.
+        with (tests / "flow_must.py").open("a") as f:
+            f.write("\n\n# seconds: 1\ndef other(base, others):\n    check(True, f'other: {seen()}')\n")
         so = f"no network no authorities {os.getuid()} True"
         with_one = subprocess.run([sys.executable, self.look()], capture_output=True, text=True).stdout.strip()
 
@@ -91,7 +94,7 @@ class AsInATask(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             return sorted(line[7:] for line in r.stdout.splitlines() if line.startswith("ok     "))
 
-        self.assertEqual(run("--jobs", "2"), sorted([f"walk: {so}", f"plain: {so}", f"must: {with_one}", f"too: {so}", f"too: {with_one}"]))
+        self.assertEqual(run("--jobs", "2"), sorted([f"walk: {so}", f"plain: {so}", f"must: {with_one}", f"other: {so}", f"too: {so}", f"too: {with_one}"]))
         self.assertEqual(run("--only", "plain"), [f"plain: {so}"])
         self.assertEqual(run("--only", "too with a network"), [f"too: {with_one}"])
 
@@ -111,7 +114,7 @@ class AsInATask(unittest.TestCase):
         files = quick_check.test_files(ROOT)
         for test, (there, _) in quick_check_rules.NEEDS.items():
             if there == CERTS:
-                self.assertTrue(as_in_a_task.needs_the_network(files[test]), test)
+                self.assertTrue(as_in_a_task.needs_the_network(files[test], test.split(":")[1]), test)
 
 
 if __name__ == "__main__":

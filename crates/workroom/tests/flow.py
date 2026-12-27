@@ -73,7 +73,7 @@ def main():
             print(f"FAILED no flow_*.py here has a part {only}")
         return 1
     # Once: what it is then run as finds that it is so already.
-    if only and not asked.endswith(WITH) and not as_in_a_task.needs_the_network(file_of(only)) and (words := as_in_a_task.before()):
+    if only and not asked.endswith(WITH) and not as_in_a_task.needs_the_network(file_of(only), only) and (words := as_in_a_task.before()):
         sys.stdout.flush()
         os.execvp(words[0], [*words, sys.executable, *sys.argv])
     # Not under the checkout, where a unix socket's path can get too long, and not under /tmp, which the sandbox replaces.
@@ -93,7 +93,7 @@ def main():
             parts, walk = split(parts, seconds, n)[k - 1], k == 1
             print(f"flow: share {k} of {n}: {'the first walk and ' if walk else ''}{len(parts)} of {len(LATER)} later parts")
         if jobs > 1:
-            both = [part + WITH for part in parts if as_in_a_task.looks_at_the_network_too(file_of(part))]
+            both = [part + WITH for part in parts if as_in_a_task.looks_at_the_network_too(file_of(part), part)]
             for part in in_parallel(["walk"] * walk + parts + both, jobs):
                 part.result()
             again()
