@@ -1061,7 +1061,7 @@ impl Engine {
         let its_own = self
             .line_entry(task_id)
             .and_then(|e| e.row["queued"].as_i64());
-        let next = self.next_message(task_id, its_own.unwrap_or(0))?;
+        let next = self.next_message(task_id, its_own.unwrap_or(0), false)?;
         Ok(next.is_some())
     }
 
@@ -2220,7 +2220,7 @@ mod tests {
             .unwrap();
         e.queued_drop(a.0, sent).unwrap();
         assert_eq!(order(&e), [a.0]);
-        let next = e.next_message(a.0, sent).unwrap().unwrap();
+        let next = e.next_message(a.0, sent, false).unwrap().unwrap();
         assert_eq!(next["text"], "and this");
         e.queued_drop(a.0, next["id"].as_i64().unwrap()).unwrap();
         assert!(order(&e).is_empty());
