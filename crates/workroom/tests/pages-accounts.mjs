@@ -63,7 +63,7 @@ try {
   await b.type("#account-form input[name=context_tokens]", "65536");
   await b.click("#account-form-save");
   await b.until("/behind a path/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '')", "the server's refusal in the dialog");
-  ok(/no path/.test(await dialogText()), "the server's refusal of an address with a path is shown in its own words", await dialogText());
+  ok(/behind a path/.test(await dialogText()), "the server's refusal of an address with a path is shown in its own words", await dialogText());
   await b.type("#account-form input[name=base_url]", "http://127.0.0.1:8011");
   await b.click("#account-form-save");
   await b.until("/Account added/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '')", "the account to be added");
