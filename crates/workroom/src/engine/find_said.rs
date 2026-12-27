@@ -439,6 +439,43 @@ impl Engine {
         Ok(found)
     }
 
+    /// For an agent whose conversation is let go: what the person said on the item until its last turn ended, oldest first
+    /// and each with its time, and what the agent said last in that turn. By the rule of the person's search. Not the
+    /// item's own text, nor the start again of a cut turn, which has Workroom's words around what was asked before.
+    pub(super) fn said_until_now(&self, task_id: i64) -> R<(Vec<(i64, String)>, String)> {
+        let item = self.task(task_id)?.prompt;
+        let sql = "SELECT e.ts, e.kind, e.data, t.request != '' AND t.request != t.prompt AS again \
+             FROM events e LEFT JOIN turns t ON e.kind = 'prompt' AND t.id = json_extract(e.data, '$.turn') \
+             WHERE e.task_id = ?1 AND e.kind IN ('prompt', 'say', 'result', 'note') ORDER BY e.id";
+        let events = self.db(|c| db::rows(c, sql, params![task_id]))?;
+        let mut said: Vec<(i64, String)> = Vec::new();
+        let (mut until, mut last) = (0, String::new());
+        for e in &events {
+            let (kind, data) = (e["kind"].as_str().unwrap_or(""), e["data"].as_str());
+            let data: Value = serde_json::from_str(data.unwrap_or("")).unwrap_or_default();
+            if kind == "prompt" && data["steered"] != json!(true) {
+                last.clear();
+            }
+            let text = words_for_person(kind, &data).unwrap_or_default();
+            let text = text.trim();
+            if text.is_empty() || data["is_error"] == json!(true) {
+            } else if kind == "say" || kind == "result" {
+                last = text.to_string();
+            } else if e["again"] != json!(1)
+                && text != item.trim()
+                && said.last().is_none_or(|(_, before)| before != text)
+            {
+                said.push((e["ts"].as_i64().unwrap_or(0), text.to_string()));
+            }
+            // What the person said after that turn is this round's, and told as that.
+            if kind != "note" {
+                until = said.len();
+            }
+        }
+        said.truncate(until);
+        Ok((said, last))
+    }
+
     /// Who the agent's words at `entry` are from, as the conversation names them: whom the last prompt before them went
     /// to, else who speaks in the task now.
     fn who_spoke(&self, task: i64, entry: i64) -> R<String> {

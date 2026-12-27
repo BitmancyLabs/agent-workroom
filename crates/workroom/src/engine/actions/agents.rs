@@ -488,8 +488,15 @@ impl Engine {
         if comes_back {
             parts.push(WROTE_IT.to_string());
         }
+        // The same agent, whose conversation is too old to go on in: a new one too, once the turn begins (`Extra::fresh`).
+        let old = self.ended_long_ago(task_id, sid, access);
+        let long_ago = !put.switched && old.map_err(|r| r.text)?;
+        if long_ago && self.flow_kept(task_id, writer::WROTE)["agent"] == get("named_agent") {
+            parts.push(WROTE_IT_EARLIER.to_string());
+        }
         let session = self.row("sessions", sid).map_err(|r| r.text)?;
-        let told_item = comes_back || session["agent_session"].as_str().unwrap_or("").is_empty();
+        let new = long_ago || session["agent_session"].as_str().unwrap_or("").is_empty();
+        let told_item = comes_back || new;
         if told_item {
             parts.push(format!("The item: {}\n\n{}", text("title"), text("prompt")));
         }
@@ -510,6 +517,7 @@ impl Engine {
                 .as_array()
                 .is_some_and(|l| l.iter().any(|w| w == word))
         };
+        let before_shown = parts.len();
         // The note of a turn is told once in a start: by `since_last`, else by `last_message`, else among `notes`.
         let mut since = shows("since_last")
             .then(|| self.since_last(&now_task, at.step_id()))
@@ -608,6 +616,19 @@ impl Engine {
                 _ => {}
             }
         }
+        // What the old conversation knew, right before what the person says now.
+        if long_ago {
+            let (persons, last) = self.said_until_now(task_id).map_err(|r| r.text)?;
+            let last = crate::workflows::message_without_outcome(&last);
+            let there = format!("\n\n{last}");
+            let shown_already = parts[before_shown..].iter().any(|p| p.contains(&there));
+            parts.extend(persons_told(&persons));
+            if !last.is_empty() && !shown_already {
+                let over = last.chars().count().saturating_sub(MAX_OWN_LAST);
+                let end: String = last.chars().skip(over).collect();
+                parts.push(format!("{OWN_LAST}\n\n{end}"));
+            }
+        }
         // The person's reason for the outcome they chose by hand, when they gave one and no agent was told yet.
         let choice = self.flow_kept(task_id, "choice");
         let chose = outcomes::choice_told(&choice);
@@ -632,6 +653,7 @@ impl Engine {
             apart.extra = self.task_attached(task_id);
             extra.add(apart.extra.clone());
         }
+        (extra.fresh, apart.extra.fresh) = (long_ago, long_ago);
         let go_on = || format!("Go on with the item: {}", text("title"));
         if parts.is_empty() {
             parts.push(go_on());
@@ -698,7 +720,7 @@ impl Engine {
                         if get("agent_name").is_empty() { "the task's agent".to_string() } else { get("agent_name") }
                     ),
                     json!({"turn": turn, "session": sid, "agent": get("named_agent"), "runs": self.agent_id(task_id),
-                        "new_conversation": session["agent_session"].as_str().unwrap_or("").is_empty(),
+                        "new_conversation": new,
                         "prompt": prompt, "told_sha256": told_sha, "head": head, "shown": shown,
                         "access": access.word()}),
                 );
@@ -892,6 +914,24 @@ impl Engine {
     }
 }
 
+/// The person's earlier words for an agent that starts anew, each with its time: at most MAX_PERSON_EARLIER characters in
+/// all, the oldest left out first, and it says how many.
+fn persons_told(said: &[(i64, String)]) -> Option<String> {
+    let mut room = MAX_PERSON_EARLIER - PERSON_EARLIER.chars().count() - 60;
+    let mut told = String::new();
+    for (i, (ts, text)) in said.iter().rev().enumerate() {
+        // Cut so that one alone always has room.
+        let (at, text) = (crate::cron::utc_text(*ts), clip(text, 5000));
+        let one = format!("\n\n{at}:\n\n{text}");
+        let Some(left) = room.checked_sub(one.chars().count()) else {
+            told = format!("\n\n({} older left out for length){told}", said.len() - i);
+            break;
+        };
+        (room, told) = (left, one + &told);
+    }
+    (!said.is_empty()).then(|| format!("{PERSON_EARLIER}{told}"))
+}
+
 /// What `show: [notes]` tells an agent: the last note kept in each step the item has been in, oldest first, without
 /// those of the turns `elsewhere`, which `last_message` and `since_last` tell in the same start, at most
 /// MAX_SHOWN_NOTES characters in all (the oldest are left out first, and it says how many). Also the steps told, and
@@ -971,5 +1011,99 @@ mod tests {
         assert_eq!((steps, left), (vec![json!("c")], 2));
         assert!(told.unwrap().contains("(2 older left out for length)"));
         assert_eq!(notes_told(vec![], &[]), (None, vec![], 0));
+    }
+
+    #[test]
+    fn the_persons_oldest_words_are_left_out_for_length_and_counted() {
+        assert_eq!(persons_told(&[]), None);
+        for (long, left_out) in [(2500, "(1 older"), (9000, "(2 older")] {
+            let told = persons_told(&["a", "b", "c"].map(|s| (0, s.repeat(long)))).unwrap();
+            assert!(told.contains(left_out) && !told.contains("aa") && told.contains("cc"));
+            assert!(told.chars().count() <= MAX_PERSON_EARLIER);
+        }
+    }
+
+    /// The machine's one place is taken, so the turn waits in line, where what its agent is told can be read.
+    #[test]
+    fn a_step_starts_the_same_agent_in_a_new_conversation_once_its_last_ended_an_hour_ago() {
+        for (minutes, wrote) in [(61, "wrote"), (61, "other"), (59, "wrote")] {
+            let dir = testdir::TestDir::new("wr", "starts-again");
+            let e = crate::engine::tests::engine_in(&dir, "[machine]\nturns = \"1\"\n");
+            let facts = crate::consent::Facts::of_agents(&e.agents(), &e.home);
+            e.accept_consent(&crate::consent::hash(&facts)).unwrap();
+            // One of them shows the last message anyway.
+            let show = if wrote == "other" { "last_message" } else { "" };
+            let step = json!({"id": "build", "show": [show], "on": {"enter": ["start_agent"]}});
+            let parsed = json!({"steps": [step]});
+            let sql = format!(
+                "INSERT INTO workflow_versions (sha, workflow, text, parsed, created_ts) VALUES ('w1', 'w', '', '{parsed}', 1); \
+                 INSERT INTO tasks (id, project_id, title, prompt, state, created_ts, workflow, workflow_sha, step, worktree) \
+                 VALUES (1, 1, 'Bread', 'About bread.', 'idle', 1, 'w', 'w1', 'build', '{}'); \
+                 INSERT INTO sessions (id, task_id, role, agent, state, created_ts, agent_session) VALUES (1, 1, 'author', 'claude', 'idle', 1, 'old'); \
+                 INSERT INTO turns (session_id, prompt, request, state, started_ts, ended_ts) VALUES (1, 'Cut.', 'No lard.', 'done', 1, {});",
+                dir.display(),
+                now() - minutes * 60
+            );
+            e.db(|c| {
+                project_folder::for_a_test(c, "p", "/nonexistent/p")?;
+                c.execute_batch(&sql).map_err(|e| e.to_string())
+            })
+            .unwrap();
+            // When the work was written is not the time that counts.
+            e.flow_keep(1, wrote, &json!({"agent": "", "ts": 1}));
+            // Two earlier rounds with words of the person, a cut turn started again, its answer, and this round's words.
+            let asks = format!("{} Which oven?", "x".repeat(4000));
+            for (kind, data) in [
+                ("prompt", json!({"by": "person", "text": "No lard."})),
+                ("say", json!({"text": "Without lard."})),
+                ("note", json!({"moved": {"message": "Shorter."}})),
+                ("note", json!({"text": "A note of Workroom's."})),
+                ("prompt", json!({"by": "person", "turn": 1, "text": "Cut."})),
+                ("say", json!({"text": format!("{asks}\nOUTCOME: ask")})),
+                ("note", json!({"moved": {"message": "The big one."}})),
+            ] {
+                e.emit(1, 1, kind, data);
+            }
+            e.flow_keep(1, "note", &json!({"turn": 1, "text": asks}));
+            for access in [Access::Reads, Access::Tries] {
+                assert!(!e.ended_long_ago(1, 1, access).unwrap(), "as before");
+            }
+            let _taken = e.place(2, "claude", true, &Default::default()).unwrap();
+            let at = At {
+                task_id: 1,
+                actor: "workflow:default/w".into(),
+                workflow: "w".into(),
+                sha: "w1".into(),
+                step,
+                parsed,
+                trigger: "enter".into(),
+            };
+            let mut chain = Chain::new(Cause::person("move"));
+            e.act_start_agent(&at, &mut chain).unwrap();
+            let anew = minutes > 60;
+            let row = e.db(|c| db::one(c, "SELECT prompt, extra FROM turn_line", []));
+            let row = row.unwrap().expect("it waits in line");
+            let told = row["prompt"].as_str().unwrap();
+            // The person's earlier words in their order, and its own last ones once, whoever tells them.
+            for words in ["The item: Bread", "No lard.", "Shorter.", "Which oven?"] {
+                let times = told.matches(words).count();
+                assert_eq!(times, usize::from(anew), "{words}: {told}");
+            }
+            assert!(told.find("No lard.") <= told.find("Shorter."));
+            for words in ["Cut.", "Without lard.", "Workroom's", "The big one."] {
+                assert!(!told.contains(words), "{words}: {told}");
+            }
+            // One that did not write the work is not told that it did. Of a long last message the end is told.
+            let its_own = anew && wrote == "wrote";
+            for words in [WROTE_IT_EARLIER, OWN_LAST] {
+                assert_eq!(told.contains(words), its_own, "{told}");
+            }
+            assert_eq!(told.contains(&"x".repeat(4000)), anew && !its_own);
+            let kept = composer::Extra::whole_in(&row);
+            assert_eq!(kept.fresh, anew, "its start, later, clears it");
+            // Taken out of the line, it leaves the conversation there was: the next message goes on in it.
+            assert!(e.out_of_line(1).unwrap());
+            assert_eq!(e.row("sessions", 1).unwrap()["agent_session"], "old");
+        }
     }
 }

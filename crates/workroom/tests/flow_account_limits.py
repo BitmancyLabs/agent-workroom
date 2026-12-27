@@ -72,8 +72,8 @@ def account_limits(base, others):
               and [f["path"] for f in h.ok("GET", f"/api/tasks/{t}/diff")["files"]] == ["after.txt"],
               "once the limit has reset, the cut turn starts again by itself and finishes the work", str([x["state"] for x in v["turns"]]))
         sent = h.entries("prompt.send", task=t)
-        check(len(sent) == 2 and sent[-1]["actor"] == "person" and sent[-1]["detail"].get("after_limit") is True,
-              "the record names who asked the cut turn as who asked its start again, and says it is one",
+        check(len(sent) == 2 and sent[-1]["actor"] == "person" and sent[-1]["detail"].get("after_limit") is True and sent[-1]["detail"]["resumes"],
+              "the record names who asked the cut turn as who asked its start again, says it is one, and that it goes on in its conversation",
               str([(e["actor"], e["detail"].get("after_limit")) for e in sent]))
         v3 = h.wait(t3, lambda v: len(v["turns"]) == 2 and idle(v))
         check(v3["turns"][-1]["state"] == "done" and "later" in says(v3)[-1],

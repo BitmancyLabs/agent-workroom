@@ -690,7 +690,12 @@ add. The same holds for a message of yours that goes to it after another agent's
 It starts a new conversation, and is told the item from the beginning, where
 
 - its last turn ended more than an hour ago: by then a model service has let go of what it kept of the conversation, and
-  all of it would be read and paid for again;
+  all of it would be read and paid for again. When a step that may change the work starts its agent, this holds also
+  when no other agent worked in between, as after a long wait for you: an agent that wrote the work is told that it did, in
+  an earlier conversation, and what you told it about this task before and its own last message come along (the newest
+  6,000 characters of yours and the last 4,000 of its own). The item says why the conversation is new. A message of yours
+  to the agent that worked last goes on in its conversation, however old, and so does a turn that was cut and goes on by
+  itself;
 - it runs with another account or another program now, or that conversation is gone. Where its account rests and the work
   was written on the next one of `agent.fallback`, it goes on there, in that conversation;
 - the step only reads (`access: read`) or tries things (`access: try`): its agent looks at the work afresh each time
