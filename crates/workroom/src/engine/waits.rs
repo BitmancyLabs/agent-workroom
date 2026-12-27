@@ -340,14 +340,14 @@ impl Engine {
         if row["message_now"] == 1 {
             return true;
         }
-        if !actions::Flow::of(task).waiting_for_person().is_empty() {
-            return false;
-        }
-        let goes = || matches!(self.next_message(id, 0), Ok(Some(_)));
+        let flow = actions::Flow::of(task);
+        let for_person = !flow.waiting_for_person().is_empty();
+        let goes = || matches!(self.next_message(id, 0, for_person), Ok(Some(_)));
         if row["message_since"].is_i64() && (row["message_rest"] == 1 || goes()) {
-            return true;
+            return flow.waiting_for_person() != "held";
         }
-        row["told"] == 1
+        !for_person
+            && row["told"] == 1
             && all.restart(self).is_some()
             && !task_facts::waits_for_room(task)
             && self.message_wakes(id)

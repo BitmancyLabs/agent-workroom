@@ -17,7 +17,8 @@ prompts_of = lambda v: [x["prompt"] for x in v["turns"]]
 
 class Moved(Cut):
     """One whose clock can be moved, with an agent on a second account (`free`), and a workflow whose steps start an agent on
-    the first account (`one`, `two`), start nobody (`parked`, `desk`, `bench`, `spare`), or wait for the person (`asks`, `talk`)."""
+    the first account (`one`, `two`), start nobody (`parked`, `desk`, `bench`, `spare`), or wait for the person (`asks`, `talk`;
+    `ends` after a turn)."""
     def __init__(self, base, others, name, one, holds=()):
         self.clock, self.ahead = base / f"{name}-clock", 0
         self.clock.write_text("0")
@@ -29,7 +30,8 @@ class Moved(Cut):
         self.flow("steps", step("one", "careful", WORKS, "parked", prompt="prompts/one.md"), step("two", "quick", WORKS, prompt="prompts/two.md"),
                   step("other", "free", WORKS, prompt="prompts/two.md"),
                   step("talk", "careful", {"enter": ["wait_for_person"], "comment": ["start_agent"], "turn_end": ["use_outcome"]}, prompt="prompts/one.md"),
-                  step("asks", "careful", {"enter": ["wait_for_person"]}, "spare"), step("parked", None), step("desk", "careful"), step("bench", "careful"), step("spare", "free"))
+                  step("asks", "careful", {"enter": ["wait_for_person"]}, "spare"), step("parked", None), step("desk", "careful"), step("bench", "careful"), step("spare", "free"),
+                  step("ends", "careful", {"turn_end": ["wait_for_person"]}))
 
     later = Ahead.later
 
@@ -293,16 +295,30 @@ def moved_message(base, others):
     check("two-ran" in text and text.count(f"say asked-{starts}") == 1, "a step that starts its agent starts it once, with the message", text[-900:])
     check(w.quiet(hand, word, final, starts, note, still) == [2, 2, 1, 2, 1, 1], "a message that asks for no answer starts nobody, and nothing starts in a final step or in one that waits for the person")
 
-    # The person's own message, which waited for the reset, goes before it.
+    # The person's own message goes before it. One written while a turn ran is held back where the item then waits for them,
+    # and the move lets both go.
+    def mine_first(t, n, what):
+        w.ran(t, "mine-ran", 60)
+        v = h.wait(t, lambda v: idle(v) and rested(v))
+        check("say mine-ran" in v["turns"][n - 1]["prompt"] and w.sent(t, n).count(f"say asked-{t}") == 1 and w.quiet(t) == [n], what, json.dumps(prompts_of(v))[:900])
+    first = w.at_work("Mine and theirs")
+    h.move(first, "ends")
+    h.prompt(first, "waitfor go")
+    h.wait(first, lambda v: len(v["turns"]) == 2 and v["turns"][-1]["state"] == "running")
+    h.prompt(first, "say mine-ran")
+    h.go(first)
+    h.wait(first, lambda v: idle(v) and rested(v) and flow_of(v).get("waiting"))
+    w.tell(first, f"say asked-{first}", needs_reply=True)
+    check(w.quiet(first) == [2] and len(h.task(first)["queued"]) == 1, "a message of the person's and another agent's wait with an item that waits for the person")
+    h.move(first, "desk")
+    mine_first(first, 3, "the person's own message goes first after the move, and takes the other along")
+
+    # One that waited for the reset goes by itself then, with no move.
     first = waits("Theirs and mine")
     rests = w.new(f"limit {2 * HOUR}", "Rests")
     w.limited(rests)
     h.prompt(first, "say mine-ran")
     check(len(h.task(first)["queued"]) == 1, "a message of the person's waits for the reset")
     w.later(2 * HOUR + MARGIN + 5)
-    time.sleep(2)
-    h.move(first, "desk")
-    w.ran(first, "mine-ran", 60)
-    v = h.wait(first, lambda v: idle(v) and rested(v))
-    check("say mine-ran" in v["turns"][1]["prompt"] and w.sent(first, 2).count(f"say asked-{first}") == 1 and w.quiet(first) == [2], "the person's own message goes first, and takes the other along", json.dumps(prompts_of(v))[:900])
+    mine_first(first, 2, "the person's own message goes first at the reset, and takes the other along")
     h.kill(signal.SIGTERM)
