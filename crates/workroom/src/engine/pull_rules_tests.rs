@@ -221,6 +221,8 @@ fn turned_off_there_the_person_is_told_and_nothing_is_turned_on_by_itself() {
     );
     let sql = "UPDATE pull_requests SET rules_at = rules_at - 100 WHERE task_id = ?1";
     o.p.e.db(|c| db::exec(c, sql, params![t])).unwrap();
+    // One look says nothing yet: it may be merged in this moment.
+    o.look();
     o.look();
     assert_eq!(rules(&o, t), (OFF.into(), OFF_WAY.into()));
     let place = o.p.view(t).clone();
@@ -441,6 +443,8 @@ fn one_that_github_took_out_of_its_line_joins_it_once_more_by_itself() {
     // A second time it is the person's, and their press counts from the start.
     o.there(&["out", &n, "failed_checks"]);
     older(&o, A_WHILE);
+    // One look says nothing yet: it may be merged in this moment.
+    o.look();
     o.look();
     assert_eq!(told(&o, "pr merge"), 2);
     assert_eq!(rules(&o, t), (OFF.into(), OFF_WAY.into()));
@@ -461,6 +465,8 @@ fn one_that_a_person_took_out_or_whose_own_check_failed_does_not_join_again() {
     o.look();
     o.there(&["off", &n, "taken out"]);
     older(&o, A_WHILE);
+    // One look says nothing yet: it may be merged in this moment.
+    o.look();
     o.look();
     assert_eq!(rules(&o, t).0, OFF);
     o.p.e.pull_rules_again(t).unwrap();
@@ -468,6 +474,7 @@ fn one_that_a_person_took_out_or_whose_own_check_failed_does_not_join_again() {
     o.there(&["say", &n, "checks", "FAILURE"]);
     o.there(&["out", &n, "failed_checks"]);
     older(&o, A_WHILE);
+    o.look();
     o.look();
     assert_eq!(rules(&o, t), (OFF.into(), "check".into()));
     assert_eq!((told(&o, "pr merge"), int(&o.row(t), "again")), (2, 0));
@@ -1135,6 +1142,7 @@ fn joining_again_waits_for_an_answer_and_goes_by_the_setting_of_now() {
     let set = json!({"online": true, "rules": true, "hold": "*.txt"});
     o.p.e.set_finish_by(o.p.project, &set).unwrap();
     o.look();
+    o.look();
     assert_eq!((rules(&o, t).0.as_str(), told(&o, "pr merge")), (OFF, 1));
     let why = text(&o.p.view(t), "why").to_string();
     assert!(why.contains("checks failed while it waited"), "{why}");
@@ -1146,5 +1154,37 @@ fn joining_again_waits_for_an_answer_and_goes_by_the_setting_of_now() {
         "queue_cleared",
     ]);
     o.look();
+    o.look();
     assert_eq!((rules(&o, t).0.as_str(), told(&o, "pr merge")), (OFF, 1));
+}
+
+#[test]
+fn out_of_the_line_and_still_open_at_one_look_nothing_is_said_before_the_next() {
+    let o = by_rules("pr-out-merged");
+    let t = o.p.task("a.txt", "two\n");
+    let n = sent(&o, t).to_string();
+    o.look();
+    older(&o, A_WHILE);
+    // The clock looks at nothing in between.
+    let alone = o.alone();
+    let look = || o.p.e.pulls_walk(o.p.project);
+    o.there(&["say", &n, "isInMergeQueue", "yes"]);
+    look();
+    assert_eq!(rules(&o, t), (ON.into(), "queued".into()));
+    let before = o.said(t);
+    // GitHub takes it out, and gives no reason: a moment later it merges it.
+    o.there(&["off", &n, ""]);
+    o.there(&["say", &n, "isInMergeQueue", "no"]);
+    look();
+    assert_eq!(rules(&o, t), (ON.into(), String::new()));
+    assert_eq!(o.p.e.standing_word(t), "online");
+    assert_eq!((o.said(t), o.p.notices("pull-")), (before, 0));
+    o.there(&["merge", &n, "squash"]);
+    drop(alone);
+    o.p.wait("it to come in", || {
+        o.look();
+        o.p.state(t) == "merged"
+    });
+    assert_eq!(o.p.notices("pull-"), 0);
+    assert!(!o.said(t).contains("does not merge it by itself"));
 }

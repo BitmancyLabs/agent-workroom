@@ -17,7 +17,8 @@
 //! - **Turned off online**, or thrown out of GitHub's line: the person is told with GitHub's reason ([`OFF`]), and
 //!   nothing is turned on again before they say so ([`Engine::pull_rules_again`]). But for one time: where GitHub itself
 //!   took it out of its line, whose checks run on several changes together, it joins again by itself (`again`), the same
-//!   commit by the same rules. Mostly the failure is another change's. A second time it is the person's.
+//!   commit by the same rules. Mostly the failure is another change's. A second time what failed goes back to its agent
+//!   where the run held this work alone (`pull_failed.rs`); else it is the person's.
 //! - **Newer work online**: where a rule wants the branch up to date, GitHub brings it up to date, one pull request at a
 //!   time. All at once, each merge would have the checks of all the others run again.
 //!
@@ -228,6 +229,12 @@ impl Engine {
         });
     }
 
+    /// GitHub does not merge it by itself any more, and nothing here tells it to again before the person does.
+    pub(super) fn pull_off(&self, row: &Value, why: &str) {
+        self.pull_armed(row, "");
+        self.pull_rules_set(row, OFF, why);
+    }
+
     /// Have what GitHub was told about an open one be what the person wants. The row after that, and how it stands there.
     pub(super) fn pull_rule(
         &self,
@@ -299,19 +306,32 @@ impl Engine {
         let joins_again =
             armed && !told && !lately && first && self.github_merges(int(row, "task_id"), project);
         if armed && !joins_again {
+            if told {
+                lock(&self.pulls.out).remove(&int(row, "task_id"));
+            }
             if !told && !lately {
+                // GitHub takes it out of its line a moment before it merges it, and the reason it gives may be of an
+                // earlier time: the next look decides.
+                let at = int(row, "rules_at");
+                if lock(&self.pulls.out).insert(int(row, "task_id"), at) != Some(at) {
+                    return;
+                }
                 let why = match p.stopped.as_str() {
                     _ if p.thrown_out && int(row, "again") > 0 => {
-                        "it joined GitHub's line for merging once more by itself, and is not in it any more, as when checks fail there again"
+                        match self.line_failed(project, repo, row, p) {
+                            Some(why) => why,
+                            // Not known yet, or its agent gets that.
+                            None => return,
+                        }
                     }
-                    _ if p.thrown_out => "checks failed while it waited its turn there",
+                    _ if p.thrown_out => "checks failed while it waited its turn there".into(),
                     "" => {
                         "it was turned off there, or a check failed while it waited its turn there"
+                            .into()
                     }
-                    why => why,
+                    why => why.to_string(),
                 };
-                self.pull_armed(row, "");
-                self.pull_rules_set(row, OFF, why);
+                self.pull_off(row, &why);
             } else if told && self.pull_read_not(project, row, p) == Some(true) {
                 // GitHub merges whatever is in the branch once its rules are met, also what came after it was told.
                 self.pull_rules_set(row, STILL, ADDED);
@@ -511,12 +531,14 @@ impl Engine {
                     )));
                 }
             }
+            // What failed in GitHub's line before this press is of an earlier time.
+            let line = pull_failed::kept(&row)["line"] == true;
             self.db(|c| {
                 db::exec(
                     c,
-                    "UPDATE pull_requests SET rules = ?1, rules_why = '', way = '', rules_at = ?2, person_id = ?3, again = 0 \
-                     WHERE task_id = ?4",
-                    params![ON, now(), people::at_hand(), task_id],
+                    "UPDATE pull_requests SET rules = ?1, rules_why = '', way = '', rules_at = ?2, person_id = ?3, again = 0, \
+                       failed = CASE WHEN ?5 THEN '' ELSE failed END WHERE task_id = ?4",
+                    params![ON, now(), people::at_hand(), task_id, line],
                 )
             })?;
             self.happened(

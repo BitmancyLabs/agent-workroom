@@ -17,13 +17,16 @@ A test acts as the people there with:
   DIR met N                                 the repository's rules are met: GitHub merges it, where it was told to
   DIR off N WORDS                           GitHub does not merge it by itself any more, for this reason
   DIR out N WORDS                           GitHub takes it out of its line for merging, for this reason
+  DIR line N ON JOBS                        a run in that line, begun now, with these JOBS (as for `ran`): of N put on ON, `main`
+                                            for the newest version, `others` for somebody's work, else what stands there in the
+                                            name of its branch
 GitHub merges by itself (`gh pr merge --auto`) at once where mergeStateStatus is CLEAN, as it is until a test says other.
 A file DIR/state holds it for each one that is opened.
 With a file DIR/no-auto the repository does not allow that; DIR/rules holds the kinds of rules its branch has, as JSON.
 DIR/log holds each request; with a file DIR/down every request fails with its words, and a line `WORDS\\tPART` in it only
 those that contain PART. DIR/reader: the person may only read there. With a file DIR/key only a request with the sign-in it
 holds (GH_TOKEN) may change something there, and with DIR/none gh has no sign-in of its own; DIR/keys holds who asked: git's or its own."""
-import fcntl, json, os, re, subprocess, sys, tempfile
+import fcntl, json, os, re, subprocess, sys, tempfile, time
 
 here, what, args = sys.argv[1], sys.argv[2], sys.argv[3:]
 online, kept = os.path.join(here, "online.git"), os.path.join(here, "pulls.json")
@@ -54,6 +57,10 @@ def tip(p):
 
 def of(number):
     return next(p for p in pulls if p["number"] == int(number))
+
+def runs_of(p):
+    """What ran on its own commit, then each run it had in the line for merging."""
+    return [p.get("ran", {}), *p.get("line", [])]
 
 def line(p):
     state = {"OPEN": "open", "CLOSED": "closed", "MERGED": "merged"}[p["state"]]
@@ -117,6 +124,11 @@ elif what == "say":
     of(args[0])["says"][args[1]] = args[2]; save()
 elif what == "ran":
     p = of(args[0]); p["ran"] = {"at": tip(p), "jobs": json.loads(args[1]), "other": args[2] if len(args) > 2 else ""}; save()
+elif what == "line":
+    p, all_runs = of(args[0]), sum(len(p.get("line", [])) for p in pulls)
+    on = {"main": git("rev-parse", "main"), "others": "ab" * 20}.get(args[1], args[1])
+    p.setdefault("line", []).append({"branch": f"gh-readonly-queue/{p['base']}/pr-{p['number']}-{on}", "at": f"{all_runs + 1:040x}",
+                                     "made": int(time.time()), "jobs": json.loads(args[2]), "other": ""}); save()
 elif what == "add":
     commit(of(args[0])["branch"], "somebody's own", write(args[1], args[2]))
 elif what == "update":
@@ -227,14 +239,17 @@ elif what == "gh":
                 line(p)
     elif asked := re.search(r"repos/acme/widget/(?:commits/(\w+)/(check-runs|status)|actions/(runs)\?head_sha=(\w+))", text):
         at, kind = asked.group(1) or asked.group(4), asked.group(2) or asked.group(3)
-        for p in (p for p in pulls if p.get("ran", {}).get("at") == at):
-            if kind == "status" and p["ran"]["other"]:
-                print(p["ran"]["other"])
-            for n, (name, end, _) in enumerate(p["ran"]["jobs"] if kind != "status" else []):
-                state, job = "completed" if end else "in_progress", p["number"] * 100 + n
+        for p, r, run in ((p, r, run) for p in pulls for r, run in enumerate(runs_of(p)) if run.get("at") == at):
+            if kind == "status" and run["other"]:
+                print(run["other"])
+            for n, (name, end, _) in enumerate(run["jobs"] if kind != "status" else []):
+                state, job = "completed" if end else "in_progress", p["number"] * 100 + r * 10 + n
                 print(state if kind == "runs" else f"{job}\t{name}\t{state}\t{end}\thttps://github.com/acme/widget/actions/runs/{p['number']}/job/{job}\t1000\t2000\t1")
+    elif "repos/acme/widget/actions/runs?event=merge_group&" in text:
+        for run in (run for p in pulls for run in p.get("line", [])):
+            print(f"{run['branch']}\t{run['at']}\t{run['made']}")
     elif asked := re.search(r"repos/acme/widget/actions/jobs/(\d+)/logs", text):
-        job = int(asked.group(1)); log = of(job // 100)["ran"]["jobs"][job % 100][2]
+        job = int(asked.group(1)); log = runs_of(of(job // 100))[job // 10 % 10]["jobs"][job % 10][2]
         if log is None:
             sys.stderr.write("gh: Resource not accessible by integration (HTTP 403)\n"); sys.exit(1)
         print(log)

@@ -63,6 +63,9 @@ pub(super) struct Pulls {
     telling: Mutex<HashMap<i64, Arc<Mutex<()>>>>,
     /// Commits seen in a pull request that have nothing but what the person sent, each with what that was.
     pub(super) read: Mutex<HashSet<(String, String)>>,
+    /// The tasks whose pull request GitHub was found not to merge by itself any more, at one look so far, each with
+    /// when GitHub was told last.
+    pub(super) out: Mutex<HashMap<i64, i64>>,
     /// The program that stands in for `gh` in a test.
     #[cfg(test)]
     pub(super) stands_in: Mutex<Option<String>>,
@@ -890,6 +893,7 @@ impl Engine {
                 ))
             })?;
         }
+        // What failed in GitHub's line before counts for nothing now, also where the same commit goes there again.
         self.db(|c| {
             db::exec(
                 c,
@@ -901,7 +905,8 @@ impl Engine {
                    sent = excluded.sent, way = '', why = '', ended_by = '', unread = 0, landed = 0, \
                    merged_as = '', there = '', since = excluded.since, person_id = excluded.person_id, earlier = excluded.earlier, \
                    rules = excluded.rules, rules_why = '', again = 0, person_merges = excluded.person_merges, \
-                   armed = CASE excluded.number WHEN 0 THEN '' ELSE armed END, rules_at = excluded.rules_at",
+                   armed = CASE excluded.number WHEN 0 THEN '' ELSE armed END, rules_at = excluded.rules_at, \
+                   failed = CASE WHEN json_valid(failed) AND json_extract(failed, '$.line') THEN '' ELSE failed END",
                 params![task_id, int(project, "id"), there.repo.words(), there.base(), branch, number,
                     row.as_ref().map_or("", |r| text(r, "url")), seen, sent, now(), people::at_hand(), json!(parts).to_string(),
                     if rules { pull_rules::ON } else { "" }, held],

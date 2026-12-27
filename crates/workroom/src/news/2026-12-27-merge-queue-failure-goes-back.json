@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-27",
+  "time": "21:10",
+  "kind": "improved",
+  "title": "Agents hear when the last test online fails",
+  "body": "GitHub can test finished work once more, together with the newest version, just before it goes in. If that fails twice, and nobody else's work was tested with it, the task's agent now gets what failed and mends it. Then you finish the task again.",
+  "open": "",
+  "moved": []
+}

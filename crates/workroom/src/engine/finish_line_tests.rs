@@ -1411,6 +1411,7 @@ fn nothing_but_the_persons_requests_finishes_work_or_moves_the_line() {
         "finish_combine_tests.rs",
         "finish_pull_tests.rs",
         "pull_rules_tests.rs",
+        "pull_failed_tests.rs",
     ];
     callers.retain(|c| !tests.iter().any(|t| c.contains(t)));
     let want = [

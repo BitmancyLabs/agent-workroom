@@ -115,6 +115,13 @@ impl Online {
     /// A look at them of the test's own. The engine's looks go on beside it: one that asked GitHub before the test did
     /// something there is waited for, or it would keep what it heard over what this one hears.
     pub fn look(&self) {
+        let _alone = self.alone();
+        self.p.e.pulls_walk(self.p.project);
+    }
+
+    /// Nobody else looks at them until this is dropped, the engine's clock neither, which begins a look every few seconds:
+    /// for a test in which it matters how many looks there were. It looks with `pulls_walk` itself meanwhile.
+    pub fn alone(&self) -> pull_follow::Looking {
         self.p.wait("nobody is at the line", || {
             self.p.e.finish_is_free(self.p.project)
         });
@@ -123,7 +130,7 @@ impl Online {
             *looking.borrow_mut() = self.p.e.pulls_looking(self.p.project);
             looking.borrow().is_some()
         });
-        self.p.e.pulls_walk(self.p.project);
+        looking.into_inner().unwrap()
     }
 
     pub fn said(&self, id: i64) -> String {
