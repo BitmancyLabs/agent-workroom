@@ -193,6 +193,31 @@ fn a_message_that_goes_by_itself_is_told_behind_one_that_is_held_back() {
     goes("Workroom is restarting. This task goes on by itself afterwards.");
 }
 
+/// An item that waits for the person goes on by itself by a message that was promised to go, and by no other; one that was
+/// not let in does not.
+#[test]
+fn a_promised_message_is_told_in_an_item_that_waits_for_the_person() {
+    let (_dir, e) = engine("waits-promised-answer");
+    accept(&e);
+    task(&e, 1, "idle", "done", "");
+    let flow = |waiting: &str| {
+        let flow = json!({ "waiting": waiting });
+        sql(&e, &format!("UPDATE tasks SET flow = '{flow}'"));
+    };
+    flow("asked");
+    message(&e, 1, 0, 1);
+    assert_eq!(said(&e, 1).0, "");
+    assert_eq!(said(&e, 1).1, "decide");
+    message(&e, 1, 1, 1);
+    for waiting in ["asked", "flagged"] {
+        flow(waiting);
+        let restarted = "Workroom was restarted. This task goes on by itself.";
+        is_restart(said(&e, 1), restarted);
+    }
+    flow("held");
+    assert_eq!(said(&e, 1).0, "");
+}
+
 /// The words kept with a cut turn say that it goes on by itself only while it does.
 #[test]
 fn a_cut_turn_says_it_goes_on_by_itself_only_while_it_does() {

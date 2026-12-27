@@ -919,7 +919,7 @@ mod tests {
         }
     }
 
-    /// Each closed state ends the round it was of.
+    /// Each closed state ends the round it was of. That it was dropped is remembered (`words_kept::untold`).
     #[test]
     fn a_closed_item_keeps_nothing_said_before() {
         use crate::task_state::TaskState;
@@ -931,7 +931,8 @@ mod tests {
             )
             .unwrap();
             super::super::task_state(&c, 1, state, "").unwrap();
-            assert_eq!(count(&c, "SELECT COUNT(*) FROM workflow_kept"), 1);
+            let left = "SELECT COUNT(*) FROM workflow_kept WHERE kind != 'said_dropped'";
+            assert_eq!(count(&c, left), 1);
         }
     }
 

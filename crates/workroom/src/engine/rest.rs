@@ -442,16 +442,18 @@ impl Engine {
             };
             let extra = self.with_the_steps_behind(task_id, extra);
             let _ = self.db(|c| {
+                let tx = db::write_tx(c)?;
                 if let Some(whole) = whole {
-                    whole.messages_wait_in(c)?;
+                    whole.messages_wait_in(&tx)?;
                 }
                 db::exec(
-                    c,
+                    &tx,
                     "INSERT OR REPLACE INTO resume_after_limit (session_id, task_id, at, since, prompt, request, by, principal, chain, hop, tries, cut_turn, extra, person_id) \
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0, ?11, ?12, ?13)",
                     params![sid, task_id, until + AFTER_RESET_SECS, now, prompt, request, ctx.by,
                         ctx.principal.clone().unwrap_or_default(), chain, hop, ctx.turn_id, extra, ctx.person],
-                )
+                )?;
+                tx.commit().map_err(|e| format!("database: {e}"))
             });
         }
         self.note(
@@ -694,6 +696,7 @@ impl Engine {
                 // One a restart cut was under way before all that wait in line for room; a held one never began.
                 front: restart && !held,
                 request: request.clone(),
+                has_row: true,
                 ..kept
             };
             let start = || self.begin_turn_with(sid, &prompt, &by, extra);

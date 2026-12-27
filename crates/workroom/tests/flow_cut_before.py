@@ -15,12 +15,12 @@ FILES = [{"name": "shot.png", "type": "image/png", "data": PNG}, {"name": "notes
 
 class Cut(Pausing):
     """The same with a second account, and ways to stand a turn where its agent has not begun."""
-    def __init__(self, base, others, name, holds=()):
+    def __init__(self, base, others, name, holds=(), env=None):
         me = base / f"{name}-home"
         for login in (me / ".claude", me / "logins" / "b"):
             login.mkdir(parents=True)
             (login / ".credentials.json").write_text("sign-in\n")
-        super().__init__(base, others, name, ("WRITTEN_HOLD", *holds), env={"HOME": str(me), "WORKROOM_AGENT_LOGIN_FILE": ""},
+        super().__init__(base, others, name, ("WRITTEN_HOLD", *holds), env={"HOME": str(me), "WORKROOM_AGENT_LOGIN_FILE": "", **(env or {})},
                          settings='[agent]\nkinds = "claude,b"\n[accounts.b]\nkind = "claude"\nlabel = "Second"\nlogin_dir = "~/logins/b"\n')
 
     def rows(self, sql, *values):

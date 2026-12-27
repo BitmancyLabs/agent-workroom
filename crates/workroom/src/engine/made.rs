@@ -817,8 +817,8 @@ impl Engine {
         let waits = self.db(|c| {
             db::one(
                 c,
-                "SELECT prompt FROM turn_line WHERE task_id = ?1 AND how = 'turn' \
-                 UNION ALL SELECT prompt FROM resume_after_limit WHERE task_id = ?1 AND held = 1",
+                "SELECT prompt, since FROM turn_line WHERE task_id = ?1 AND how = 'turn' \
+                 UNION ALL SELECT prompt, since FROM resume_after_limit WHERE task_id = ?1 AND held = 1",
                 params![task_id],
             )
         });
@@ -835,12 +835,13 @@ impl Engine {
             left
         };
         if left.is_empty() {
-            // What the person wrote meanwhile was to go after that turn: it goes now.
+            // What the person wrote since it waits was to go after that turn: it goes now. Not what they wrote before,
+            // while another turn ran.
             let _ = self.db(|c| {
                 db::exec(
                     c,
-                    "UPDATE queued SET rest = 1 WHERE task_id = ?1",
-                    params![task_id],
+                    "UPDATE queued SET rest = 1 WHERE task_id = ?1 AND created_ts >= ?2",
+                    params![task_id, row["since"].as_i64()],
                 )
             });
             self.leave_line(task_id);
@@ -1217,6 +1218,29 @@ mod tests {
             Some("say more")
         );
         assert_eq!(without_unmade_ask("say more"), None);
+    }
+
+    /// A turn that is not needed any more lets go only what was written since it waits: not a message that an earlier
+    /// turn held back for the person.
+    #[test]
+    fn a_turn_not_needed_any_more_lets_go_only_what_was_written_since_it_waits() {
+        let dir = testdir::TestDir::new("wr", "unmade-no-more");
+        let e = crate::engine::tests::engine_in(&dir, "");
+        let ask = format!("{UNMADE_ASK}main, and so on");
+        e.db(|c| {
+            c.execute_batch(&format!(
+                "INSERT INTO tasks (id, project_id, title, prompt, state, created_ts) VALUES (1, 1, 't', 'p', 'idle', 1);
+                 INSERT INTO turn_line (task_id, session_id, pos, since, how, account, read_only, prompt, preface, request, by, principal,
+                   extra, again, chain, hop) VALUES (1, 1, 1, 100, 'turn', 'claude', 0, '{ask}', '', '', 'workroom', '', '{{}}', '', 0, 0);
+                 INSERT INTO queued (task_id, text, created_ts) VALUES (1, 'before', 99), (1, 'since', 100);"
+            ))
+            .map_err(|e| e.to_string())
+        })
+        .unwrap();
+        e.unmade_no_more(1);
+        let promised = e.db(|c| db::rows(c, "SELECT text FROM queued WHERE rest = 1", []));
+        assert_eq!(promised.unwrap(), [json!({"text": "since"})]);
+        assert!(!e.in_line(1));
     }
 
     #[test]

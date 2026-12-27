@@ -636,6 +636,18 @@ impl Engine {
                  still wanted."
             }
         };
+        // What a check there kept out is in now; a later Finish that did not go in is still owed.
+        let _ = match came.all {
+            false => self.db(|c| {
+                let why = "it was merged online without all of what was sent";
+                finish_line::kept_out(c, task_id, why, "")
+            }),
+            true => self.db(|c| {
+                let sql = "UPDATE tasks SET kept_out = '' WHERE id = ?1 AND kept_out != '' \
+                           AND json_extract(kept_out, '$.head') = ?2";
+                db::exec(c, sql, params![task_id, text(row, "seen")]).map(|_| ())
+            }),
+        };
         if self.pull_forget(task_id).is_err() {
             return;
         }

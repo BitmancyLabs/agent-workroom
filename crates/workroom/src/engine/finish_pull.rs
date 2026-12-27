@@ -914,6 +914,7 @@ impl Engine {
                 params![pull.number, pull.url, task_id],
             )?;
             // It is online: the line is through with it, in the same step.
+            finish_line::kept_out(c, task_id, "", "")?;
             db::exec(
                 c,
                 "DELETE FROM finish_line WHERE task_id = ?1",

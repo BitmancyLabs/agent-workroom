@@ -14,6 +14,8 @@ class Ahead(Pausing):
         super().__init__(base, others, name, env={"WORKROOM_TEST_CLOCK_FILE": str(self.clock)}, **more)
 
     def later(self, seconds):
+        """A turn's end is stamped by the machine's clock, not this one: more than an hour ahead, a step that starts the same
+        agent again begins a new conversation, which knows no earlier instructions. `w.later(-w.ahead)` before such a step."""
         self.ahead += seconds
         new = self.clock.with_suffix(".new")
         new.write_text(str(self.ahead)); new.replace(self.clock)

@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-27",
+  "time": "08:40",
+  "kind": "fixed",
+  "title": "A moved item leaves its old step's cut turn behind",
+  "body": "When you move an item to another step, a turn of the old step that a usage limit or a restart cut no longer starts again there. The item says so at the move, and your messages still go on.",
+  "open": "workflows",
+  "moved": []
+}

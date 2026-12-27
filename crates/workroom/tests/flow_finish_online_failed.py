@@ -2,6 +2,7 @@
 where it goes), `finish_online_failed_agent` (no such workflow) and `finish_online_failed_nothing` (the agent finds nothing
 to mend). `flow.py WORKROOM --only finish_online_failed` runs one alone. What the parts share is in flowlib.py."""
 import json, os, pathlib, subprocess
+from flow_finish_check_follows import owed, wait
 from flowlib import check, git, idle, new_repo, rested, step_yaml, until, workflow_yaml, Workroom
 
 # The stand-in for gh and GitHub that this part puts on the PATH: what it does is said at its top.
@@ -92,6 +93,7 @@ def finish_online_failed(base, others):
     h.wait(t, lambda v: rested(v) and v["task"]["step"] == "finished")
     first = w.online(t)
     check(h.task(t)["task"]["step"] == "finished", "work that waits online is still in its step")
+    begun = wait(h, t)
     w.fails(LOG.format("page.txt"))
     until(lambda: len(way(t)) >= 6, "the item to go where failed leads, and through its steps")
     v = h.wait(t, lambda v: rested(v) and v["task"]["step"] == "finished")
@@ -103,11 +105,15 @@ def finish_online_failed(base, others):
     check("A check failed online: Links." in said and "Moved from Finished to Building by the workflow (failed), because a check failed online." in said,
           "its conversation says which check failed, and where the item went", json.dumps(said))
     check(not h.ok("GET", f"/api/tasks/{t}")["task"]["finish_line"]["still"], "it stands as work with something newer than what is online")
+    waits, url = [begun(), wait(h, t)()], w.pulls()[0]["url"]
+    check(all(owed(said, t, "a check failed online") and url in said[1] and "Links" not in said[1] for said in waits),
+          "a wait begun before the failure and one after the mend say that the Finish did not go in, and where, and no name from there", str(waits))
     w.act("say", 7, "checks", "PENDING")
     second = w.online(t)
+    begun = wait(h, t)
     check(second != first and len(w.pulls()) == 1 and git(w.there / "online.git", "show", f"{second}:page.txt").strip() == "right", "the next Finish adds what was mended to the same pull request")
     w.merged(t)
-    check((w.repo / "page.txt").read_text().strip() == "right", "and merged there, it is in the project")
+    check((w.repo / "page.txt").read_text().strip() == "right" and begun()[0] == 0, "and merged there, it is in the project, and a wait ends well")
 
 
 # fits: crates/workroom/src/engine/pull_failed.rs crates/workroom/src/engine/pull_follow.rs crates/workroom/src/engine/actions/project_check.rs crates/workroom/src/engine/check_fix.rs
@@ -120,6 +126,11 @@ def finish_online_failed_agent(base, others):
     v = h.wait(t, lambda v: idle(v) and len(v["turns"]) == 2)
     check(len(told(v)) == 1 and "this is time 1" in told(v)[0] and any("sent what failed online to the agent to fix (1 of 2 in a row" in s for s in notes(v)),
           "with no such workflow the task's own agent gets it, within the project's rounds", json.dumps(notes(v)))
+    said = wait(h, t)()
+    check(owed(said, t, "a check failed online"), "and a wait says that its Finish did not go in", str(said))
+    h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "say more"})
+    h.wait(t, lambda v: idle(v) and len(v["turns"]) == 3)
+    check(wait(h, t)()[0] == 0, "the person's own message ends that")
     w.act("say", 7, "checks", "PENDING")
     w.online(t)
     w.merged(t)
