@@ -117,6 +117,13 @@ const COMMANDS: &[Command] = &[
         run: update,
     },
     Command {
+        name: "check",
+        usage: "TASK [--stop]",
+        valued: &[],
+        switches: &["--stop"],
+        run: check,
+    },
+    Command {
         name: "finish",
         usage: "TASK [--head COMMIT] [--online REPOSITORY [--draft NAME | --title T --text-file F]] [--anyway]",
         valued: &["--head", "--online", "--draft", "--title", "--text-file"],
@@ -733,6 +740,54 @@ fn update(client: &Client, given: &Given) -> Done {
     Ok(0)
 }
 
+/// Ask for the project's check on the task's work as it is, or stop the one that runs. Its end is not waited for.
+fn check(client: &Client, given: &Given) -> Done {
+    let id = only_task(given)?;
+    let said = if given.on("--stop") {
+        client.post(&format!("/api/tasks/{id}/check/stop"), &json!({}))?;
+        "Asked the check that runs to stop. A check that was stopped has not passed."
+    } else {
+        // One that waits for room on the machine counts as running too.
+        let runs = status(client, id)?["check"]["state"] == "running";
+        client.post(&format!("/api/tasks/{id}/check"), &json!({}))?;
+        if runs {
+            "A check of it runs already or waits for room. The one you asked for begins when that one has ended, \
+             unless the work has gone in by then: what the one that runs now finds still counts."
+        } else {
+            "Asked for the project's check of its last commit. Only what the check then finds counts."
+        }
+    };
+    let status = status(client, id)?;
+    print(given, &status, || {
+        format!(
+            "{said}\n{}  See how it ends: workroom task wait {id}\n",
+            said::line(&status)
+        )
+    });
+    Ok(0)
+}
+
+/// Why `finish` leaves a task that is not ready as it is, and what the caller can do.
+fn not_ready(id: i64, status: &Value) -> String {
+    let anyway = match text(status, "standing") {
+        "check_failed" => "--anyway brings the work in although its check did not pass",
+        "check_unsure" => {
+            "--anyway brings the work in although its check is not known to have passed"
+        }
+        _ => "--anyway finishes it as it is",
+    };
+    let again = match text(status, "standing") {
+        "check_failed" | "check_unsure" => format!(
+            " If the work is not at fault, `workroom task check {id}` runs the check again, and only what it then finds counts."
+        ),
+        _ => String::new(),
+    };
+    format!(
+        "not finished: task {id} is not ready ({}). See `workroom task show {id}`.{again} {anyway}",
+        said::stands(status)
+    )
+}
+
 fn finish(client: &Client, given: &Given) -> Done {
     let id = only_task(given)?;
     let says = words_online(given)?;
@@ -750,10 +805,7 @@ fn finish(client: &Client, given: &Given) -> Done {
         || ["ready", "answer", "ended", "sent_back", "line_to_finish"]
             .contains(&text(&now, "standing"));
     if !ready && !given.on("--anyway") {
-        return Err(Fault::Failed(format!(
-            "not finished: task {id} is not ready ({}). See `workroom task show {id}`; --anyway finishes it as it is",
-            said::stands(&now)
-        )));
+        return Err(Fault::Failed(not_ready(id, &now)));
     }
     let diff = client.get(&format!("/api/tasks/{id}/diff"))?;
     let head = given.value("--head").unwrap_or(text(&diff, "head"));
