@@ -26,7 +26,7 @@ away = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 try: away.connect(("192.0.2.1", 9)); net = "network"
 except OSError: net = "no network"
 here = socket.create_server(("127.0.0.1", 0)); socket.create_connection(here.getsockname()).close()
-print(net, "authorities" if os.path.exists("{CERTS}") else "no authorities", os.getuid(), os.path.exists({SCRIPT!r}))
+print(net, "authorities" if os.path.exists("{CERTS}") or "SSL_CERT_FILE" in os.environ or "SSL_CERT_DIR" in os.environ else "no authorities", os.getuid(), os.path.exists({SCRIPT!r}))
 """
 
 
@@ -52,6 +52,17 @@ class AsInATask(unittest.TestCase):
         r = subprocess.run([sys.executable, SCRIPT, sys.executable, "-c",
                             f"import sys; sys.path.insert(0, {str(ROOT / 'scripts')!r}); import as_in_a_task; print(as_in_a_task.before())"], capture_output=True, text=True)
         self.assertEqual(r.stdout.strip(), "[]", r.stderr)
+
+    def test_authorities_that_a_variable_names_are_not_there_either(self):
+        if not can():
+            self.skipTest("this place cannot make a user namespace")
+        for name in ("SSL_CERT_FILE", "SSL_CERT_DIR"):
+            env = {k: v for k, v in os.environ.items() if k not in as_in_a_task.ELSEWHERE} | {name: str(self.top)}
+            r = subprocess.run([sys.executable, SCRIPT, sys.executable, "-c", LOOK], capture_output=True, text=True, env=env)
+            self.assertEqual(r.stdout.strip(), f"no network no authorities {os.getuid()} True", r.stderr)
+            # A place with nothing else of the two is not yet as in a task.
+            r = subprocess.run([sys.executable, SCRIPT, "/usr/bin/env", f"{name}={self.top}", sys.executable, SCRIPT, "--is-so"], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1, r.stderr)
 
     def test_a_page_test_runs_so_and_one_that_says_why_not_does_not(self):
         if not can():
@@ -89,14 +100,29 @@ class AsInATask(unittest.TestCase):
         so = f"no network no authorities {os.getuid()} True"
         with_one = subprocess.run([sys.executable, self.look()], capture_output=True, text=True).stdout.strip()
 
-        def run(*words):
-            r = subprocess.run([sys.executable, str(tests / "flow.py"), "/bin/true", *words], capture_output=True, text=True, env={**os.environ, "FLOW_FOLDER": str(self.top)})
-            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            return sorted(line[7:] for line in r.stdout.splitlines() if line.startswith("ok     "))
+        def flow(*words, before=(), ci=""):
+            r = subprocess.run([*before, sys.executable, str(tests / "flow.py"), "/bin/true", *words], capture_output=True, text=True,
+                               env={**os.environ, "FLOW_FOLDER": str(self.top), "CI": ci})
+            return r.returncode, r.stdout + r.stderr
 
-        self.assertEqual(run("--jobs", "2"), sorted([f"walk: {so}", f"plain: {so}", f"must: {with_one}", f"other: {so}", f"too: {so}", f"too: {with_one}"]))
+        def run(*words):
+            code, said = flow(*words)
+            self.assertEqual(code, 0, said)
+            return sorted(line[7:] for line in said.splitlines() if line.startswith("ok     "))
+
+        # The place this runs in may have no network itself, as a task's.
+        second = [f"too: {with_one}"] if with_one.startswith("network") else []
+        self.assertEqual(run("--jobs", "2"), sorted([f"walk: {so}", f"plain: {so}", f"must: {with_one}", f"other: {so}", f"too: {so}", *second]))
         self.assertEqual(run("--only", "plain"), [f"plain: {so}"])
-        self.assertEqual(run("--only", "too with a network"), [f"too: {with_one}"])
+        # What it looks at with a network would be looked at by nobody where there is none: that is said, and fails in CI.
+        without = (sys.executable, SCRIPT)
+        self.assertEqual(flow("--only", "too with a network", before=without), (1, "FAILED too with a network: this machine has no address but its own loopback\n"))
+        code, said = flow("--jobs", "2", before=without)
+        self.assertEqual((code, "NOT RUN: too with a network: this machine has no address" in said), (0, True), said)
+        code, said = flow("--jobs", "2", before=without, ci="true")
+        self.assertEqual((code, "FAILED too with a network" in said), (1, True), said)
+        if second:
+            self.assertEqual(run("--only", "too with a network"), second)
 
     def look(self):
         (self.top / "look.py").write_text(LOOK)

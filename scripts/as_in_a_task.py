@@ -19,8 +19,9 @@ import functools, os, re, shutil, socket, subprocess, sys
 
 NEEDS = re.compile(r"^(?:#|//) needs the network: \S.*$", re.M)
 TOO = re.compile(r"^# with a network too: \S.*$", re.M)
-# Where a Linux system keeps its certificate authorities.
+# Where a Linux system keeps its certificate authorities, and what names another place for them (crates/proxy/src/keyed.rs).
 AUTHORITIES = ("/etc/ssl", "/etc/pki")
+ELSEWHERE = ("SSL_CERT_FILE", "SSL_CERT_DIR")
 
 
 def said_of(path, part):
@@ -45,7 +46,7 @@ def looks_at_the_network_too(path, part):
 
 def is_so_already():
     """Whether this place has neither, as in a task."""
-    if any(os.path.exists(f"{folder}/{inside}") for folder, inside in (("/etc/ssl", "certs"), ("/etc/pki", "tls"), ("/etc/pki", "ca-trust"))):
+    if any(name in os.environ for name in ELSEWHERE) or any(os.path.exists(f"{folder}/{inside}") for folder, inside in (("/etc/ssl", "certs"), ("/etc/pki", "tls"), ("/etc/pki", "ca-trust"))):
         return False
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         try:
@@ -65,12 +66,15 @@ def before():
     for folder in AUTHORITIES:
         if os.path.isdir(folder):
             words += ["--tmpfs", folder]
+    for name in ELSEWHERE:
+        words += ["--unsetenv", name]
     why = "bubblewrap is not installed"
     if shutil.which("bwrap"):
-        tried = subprocess.run([*words, "--", "true"], capture_output=True, text=True)
+        # It looks around in there: what starts itself again so (flow.py) must find that nothing is left to do.
+        tried = subprocess.run([*words, "--", sys.executable, os.path.abspath(__file__), "--is-so"], capture_output=True, text=True)
         if tried.returncode == 0:
             return [*words, "--"]
-        why = tried.stderr.strip()
+        why = tried.stderr.strip() or "bubblewrap leaves a network or certificate authorities"
     if os.environ.get("CI"):
         raise SystemExit(f"as_in_a_task: FAILED: a test cannot be run without a network here: {why}")
     print(f"as_in_a_task: run with this computer's network and certificate authorities, which a task does not have: {why}", file=sys.stderr)
@@ -80,4 +84,6 @@ def before():
 if __name__ == "__main__":
     if not sys.argv[1:]:
         sys.exit(__doc__.strip())
+    if sys.argv[1:] == ["--is-so"]:
+        sys.exit(not is_so_already())
     os.execvp((command := [*before(), *sys.argv[1:]])[0], command)

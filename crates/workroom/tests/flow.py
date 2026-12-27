@@ -72,6 +72,10 @@ def main():
         if only:
             print(f"FAILED no flow_*.py here has a part {only}")
         return 1
+    # Its second run is for what it looks at with a network. Without one that would be looked at in neither, and nobody told.
+    if asked and asked.endswith(WITH) and not flowlib.own_address():
+        print(f"FAILED {asked}: this machine has no address but its own loopback")
+        return 1
     # Once: what it is then run as finds that it is so already.
     if only and not asked.endswith(WITH) and not as_in_a_task.needs_the_network(file_of(only), only) and (words := as_in_a_task.before()):
         sys.stdout.flush()
@@ -94,6 +98,9 @@ def main():
             print(f"flow: share {k} of {n}: {'the first walk and ' if walk else ''}{len(parts)} of {len(LATER)} later parts")
         if jobs > 1:
             both = [part + WITH for part in parts if as_in_a_task.looks_at_the_network_too(file_of(part), part)]
+            if both and not flowlib.own_address() and not os.environ.get("CI"):
+                print(f"NOT RUN: {', '.join(both)}: this machine has no address but its own loopback, as in a task")
+                both = []
             for part in in_parallel(["walk"] * walk + parts + both, jobs):
                 part.result()
             again()
