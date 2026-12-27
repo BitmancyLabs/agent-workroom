@@ -1055,7 +1055,9 @@ fn with_no_checks_it_is_theirs_after_a_moment_in_which_they_could_show() {
     assert_eq!(stands_as(&o, t).0, "online");
     older(&o, A_WHILE);
     o.look();
-    assert_eq!(stands_as(&o, t).0, "online_back");
+    let (at, said) = stands_as(&o, t);
+    assert_eq!(at, "online_back");
+    assert!(said.contains("or none has shown so far"), "{said}");
 }
 
 #[test]

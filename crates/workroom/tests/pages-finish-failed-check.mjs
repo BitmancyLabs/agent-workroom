@@ -1,8 +1,9 @@
-// seconds: 25
+// seconds: 30
 // fits: crates/workroom/web-app/src/task/finish.tsx crates/workroom/web-app/src/lib/recordWords.ts
 // The question before Finish, of work whose check did not pass on it: it names the check first. Where that failed on this
 // version, it leads to "Run the check", and the work goes in once that has passed; the other way takes the work in as it
-// is, and the conversation and the record say so then. Of work whose check passed it says nothing of a check.
+// is, and the conversation and the record say so then. Of work whose check passed it says nothing of a check. A check
+// that fails while the question stands open keeps the work out.
 //   node pages-finish-failed-check.mjs WORKROOM [PICTURE-FOLDER]
 import fs from "node:fs";
 import path from "node:path";
@@ -92,6 +93,25 @@ try {
   fs.writeFileSync(`${work}/go`, "pass");
   await waitFor(async () => (await get(`/api/tasks/${bill}`)).task.state === "merged", "the work to go in");
   ok(waits && taken() && !(await get(`/api/tasks/${bill}/diff`)).not_passed, "once the check has passed, the work goes in by itself");
+
+  // The check fails while the question stands open, which says nothing against the work: what the person was not told
+  // keeps the work out, and the next question says it.
+  const plan = await make("Write the plan", "e.txt");
+  await post(`/api/tasks/${plan}/check`);
+  const at = await w.atGate(plan);
+  const open = await asks(plan);
+  fs.writeFileSync(`${at}/go`, "fail");
+  await waitFor(async () => (await get(`/api/tasks/${plan}`)).check?.state === "failed", "the check to fail");
+  await w.answer("Add to main");
+  await b.until("/Not finished: its check did not pass\\. It ended after you looked/.test(document.querySelector('#toast')?.innerText ?? '')", "the page to say why", 15000);
+  const stays = (await get(`/api/tasks/${plan}`)).task;
+  ok(!/check failed/.test(open) && stays.state === "idle" && stays.finish_line?.state !== "waits" && !fs.existsSync(path.join(w.project.path, "e.txt")),
+    "a check that fails while the question is open keeps the work out, and the page says why", open);
+  const told = await asks(plan);
+  ok(/^Add this task's work to main\?\s+The project's check failed on this version\./.test(told), "the next question names the failed check", told);
+  await w.answer("Add to main");
+  await waitFor(async () => (await get(`/api/tasks/${plan}`)).task.state === "merged", "the work to go in");
+  ok(true, "told of it, the person takes the work in all the same");
 
   // The project has no check any more: nothing to run again.
   const note = await make("Write the note", "d.txt");
