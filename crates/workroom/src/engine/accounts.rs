@@ -223,6 +223,7 @@ fn static_json(a: &Account, text: &AccountText) -> Value {
         "program": text.program,
         "base_url": text.base_url,
         "model": text.model,
+        "runs_on": text.runs_on,
         "api": text.api,
         "key_header": text.key_header,
         "wants_password": a.server.as_ref().is_some_and(|s| s.password.is_some()),
@@ -373,6 +374,7 @@ impl Engine {
                     let new_work = new_work == row.id;
                     // The organizations whose projects may use it; empty: every one.
                     let orgs = now.account_orgs.get(&row.id).cloned().unwrap_or_default();
+                    let computer = now.account_computers.get(&row.id).cloned();
                     scope.spawn(move || {
                         let (said, status) = probe(
                             row.kind,
@@ -407,6 +409,8 @@ impl Engine {
                             "signed_in": if row.server.is_some() { "none" } else { signed_in(&status) },
                             "base_url": row.server.as_ref().map(|s| s.base_url()),
                             "model": row.server.as_ref().map(|s| s.model.clone()).filter(|m| !m.is_empty()),
+                            // Which computer its model runs on, when the person says so.
+                            "runs_on": computer,
                             "api": row.server.as_ref().and_then(|s| s.key.as_ref()).and_then(|k| k.api),
                             "api_name": row.server.as_ref().and_then(|s| s.api()).map(|a| a.short),
                             "key_header": row.server.as_ref().and_then(|s| s.key.as_ref()).map(|k| k.header.clone()),
@@ -996,7 +1000,7 @@ impl Engine {
         }
         let detail = json!({
             "id": id, "kind": was.kind, "label": was.label, "login_dir": was.login_dir, "program": was.program,
-            "base_url": was.base_url, "model": was.model, "api": was.api, "key_header": was.key_header,
+            "base_url": was.base_url, "model": was.model, "runs_on": was.runs_on, "api": was.api, "key_header": was.key_header,
             "context_tokens": was.context_tokens, "wants_password": !was.wants_password.is_empty(),
         });
         let file =
@@ -1128,6 +1132,7 @@ fn text_of(body: &Value, was: Option<&AccountText>) -> AccountText {
         program: pick("program", was.map(|w| &w.program)),
         base_url: pick("base_url", was.map(|w| &w.base_url)),
         model: pick("model", was.map(|w| &w.model)),
+        runs_on: pick("runs_on", was.map(|w| &w.runs_on)),
         api: pick("api", was.map(|w| &w.api)),
         key_header: pick("key_header", was.map(|w| &w.key_header)),
         // Yes or no; "true" and "" as the file has it are read too.

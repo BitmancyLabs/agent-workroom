@@ -410,6 +410,8 @@ pub struct AccountText {
     pub program: String,
     pub base_url: String,
     pub model: String,
+    /// The computer its model runs on, as the person calls it.
+    pub runs_on: String,
     pub api: String,
     pub key_header: String,
     /// "true" when the model server asks for a password, else empty.
@@ -431,7 +433,7 @@ impl AccountText {
         words_of(&self.orgs)
     }
 
-    pub fn pairs(&self) -> [(&'static str, &str); 14] {
+    pub fn pairs(&self) -> [(&'static str, &str); 15] {
         [
             ("kind", &self.kind),
             ("label", &self.label),
@@ -439,6 +441,7 @@ impl AccountText {
             ("program", &self.program),
             ("base_url", &self.base_url),
             ("model", &self.model),
+            (RUNS_ON, &self.runs_on),
             ("api", &self.api),
             ("key_header", &self.key_header),
             (WANTS_PASSWORD, &self.wants_password),

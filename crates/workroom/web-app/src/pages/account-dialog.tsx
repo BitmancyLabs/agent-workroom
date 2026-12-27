@@ -64,7 +64,7 @@ function OrgsField({ value, onChange, id }: { value: string; onChange: (v: strin
 export const WAY: Record<Way, { words: string; icon: typeof LogIn; about: string }> = {
   signin: { words: "Sign-in", icon: LogIn, about: "A program you sign in to with your own plan, in your own terminal." },
   key: { words: "API key", icon: KeyRound, about: "A provider’s key, or a gateway of your own. The key is kept outside every sandbox." },
-  server: { words: "Model server on this machine", icon: Server, about: "Your own model server, such as llama.cpp’s, Ollama’s or LM Studio’s." },
+  server: { words: "Your own model server", icon: Server, about: "Such as llama.cpp’s, Ollama’s or LM Studio’s, on this computer or another of yours." },
 };
 /** What a change to an account makes the page ask again. */
 export const KEYS = [["accounts"], ["agent-programs"]];
@@ -73,7 +73,7 @@ export const KEYS = [["accounts"], ["agent-programs"]];
 
 type Form = {
   way: Way; id: string; label: string; kind: string; login_dir: string; program: string;
-  keyMode: "provider" | "gateway"; api: string; base_url: string; key_header: string; model: string; context_tokens: string; key: string;
+  keyMode: "provider" | "gateway"; api: string; base_url: string; key_header: string; model: string; runs_on: string; context_tokens: string; key: string;
   /** The password a model server asks for, as typed, and whether one that is kept stays. */
   password: string; keepPassword: boolean;
   /** An open ACP agent's own: the words after its program, its network list and its sign-in file. */
@@ -81,7 +81,7 @@ type Form = {
   /** The organizations whose projects may use it, split at commas; empty for every one. */
   orgs: string;
 };
-const blank: Form = { way: "signin", id: "", label: "", kind: "claude", login_dir: "", program: "", keyMode: "provider", api: "anthropic", base_url: "", key_header: "", model: "", context_tokens: "", key: "", password: "", keepPassword: false, args: "", egress: "", login_file: "", orgs: "" };
+const blank: Form = { way: "signin", id: "", label: "", kind: "claude", login_dir: "", program: "", keyMode: "provider", api: "anthropic", base_url: "", key_header: "", model: "", runs_on: "", context_tokens: "", key: "", password: "", keepPassword: false, args: "", egress: "", login_file: "", orgs: "" };
 
 function formOf(a: Account): Form {
   const way = wayOf(a);
@@ -90,7 +90,7 @@ function formOf(a: Account): Form {
     keyMode: a.api ? "provider" : "gateway", api: a.api ?? "anthropic",
     base_url: a.api ? "" : (a.base_url ?? ""), key_header: a.api ? "" : (a.key_header ?? ""),
     keepPassword: way === "server" && !!a.wants_password,
-    model: a.model ?? "", context_tokens: a.context_tokens ? String(a.context_tokens) : "",
+    model: a.model ?? "", runs_on: a.runs_on ?? "", context_tokens: a.context_tokens ? String(a.context_tokens) : "",
     // An ACP agent of a program Workroom does not know has its program written: the form starts with it, so an edit
     // of its other values is not refused for a program left out.
     program: a.kind === "acp" ? a.program ?? "" : "",
@@ -113,6 +113,7 @@ function bodyOf(f: Form, kinds: KindFacts[], apis: ApiFacts[]): Record<string, s
     base_url: f.way === "server" || (f.way === "key" && f.keyMode === "gateway") ? f.base_url.trim() : "",
     key_header: f.way === "key" && f.keyMode === "gateway" ? f.key_header.trim() : "",
     model: f.way === "signin" ? "" : f.model.trim(),
+    runs_on: f.way === "server" ? f.runs_on.trim() : "",
     context_tokens: f.way === "server" && f.context_tokens.trim() ? Number(f.context_tokens.trim()) : "",
     wants_password: f.way === "server" && (f.keepPassword || f.password.trim()) ? "true" : "",
     args: open ? f.args.trim() : "",
@@ -224,7 +225,7 @@ export function AccountDialog({ account, programs, current, onClose }: { account
     const named = lastName.current;
     const name = suggestedName(p, (facts?.accounts ?? []).map((a) => a.label));
     lastName.current = name;
-    setF((s) => ({ ...s, base_url: p.base_url, model: p.model, context_tokens: p.context ? String(p.context) : "", password: p.password, label: !s.label.trim() || s.label === named ? name : s.label }));
+    setF((s) => ({ ...s, base_url: p.base_url, model: p.model, context_tokens: p.context ? String(p.context) : "", password: p.password, runs_on: s.base_url.trim() === p.base_url ? s.runs_on : "", label: !s.label.trim() || s.label === named ? name : s.label }));
     keepSaid(p);
   };
   // "Try it" makes a server load the model, and some say its size only then. It fills an empty field of a new account;
@@ -466,9 +467,11 @@ export function AccountDialog({ account, programs, current, onClose }: { account
           </div>
           <div className="grid gap-1.5">
             {field("context_tokens", { label: "Context size in tokens", optional: true, mono: true, inputMode: "numeric", example: "131072",
-              hint: "What the server was started with (llama.cpp: --ctx-size). From 1024 to 10000000." })}
+              hint: "How long one conversation may get: at most what the server takes, and less where several agents share its room. From 1024 to 10000000." })}
             {saidNow && <ContextWords said={saidNow} />}
           </div>
+          {field("runs_on", { label: "Computer it runs on", optional: true, example: "Workstation",
+            hint: "For an address that leads to another computer, such as a tunnel’s: what you call that computer. It is shown with the account." })}
           <ServerPassword value={f.password} onChange={(v) => set("password", v)} kept={f.keepPassword} had={start.keepPassword} onKeep={(v) => set("keepPassword", v)} error={missing.password} />
           <TryIt kind={f.kind} base_url={f.base_url.trim()} model={f.model.trim()} password={f.password.trim()}
             account={f.keepPassword && !f.password.trim() ? account?.id ?? "" : ""} onContext={triedContext} />

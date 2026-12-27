@@ -19,6 +19,7 @@ impl Settings {
             program: s("program"),
             base_url: s("base_url"),
             model: s("model"),
+            runs_on: s(RUNS_ON),
             api: s("api"),
             key_header: s("key_header"),
             wants_password: match table.get(WANTS_PASSWORD).and_then(Item::as_bool) {

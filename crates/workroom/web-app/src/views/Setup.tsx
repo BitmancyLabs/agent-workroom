@@ -306,7 +306,7 @@ export function Setup() {
           </section>
           <section data-step="accounts" hidden={key !== "accounts"}>
             <h1 className="text-balance">What your agents run as</h1>
-            <p className="dim">An account is a login you already have (Claude Code, Copilot, Antigravity), an API key, or a model server on this machine, such as llama.cpp's. Pick the one new work runs as when nobody chooses, or add one.</p>
+            <p className="dim">An account is a login you already have (Claude Code, Copilot, Antigravity), an API key, or a model server of your own, such as llama.cpp's. Pick the one new work runs as when nobody chooses, or add one.</p>
             {key === "accounts" ? <AccountsStep key={n} onSaved={readV} /> : null}
           </section>
           <section data-step="consent" hidden={key !== "consent"}>

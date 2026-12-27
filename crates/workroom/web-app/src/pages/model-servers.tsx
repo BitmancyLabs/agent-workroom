@@ -53,7 +53,7 @@ const FEW = 5;
 const INSTALL = [["Ollama", "https://ollama.com/download"], ["LM Studio", "https://lmstudio.ai/download"]] as const;
 
 const sizeWords = (m: FoundModel) => [
-  m.context ? `room for ${tokens(m.context)} tokens, says the server` : m.said_once_loaded ? "its room is known once the model is loaded" : "",
+  m.context ? `takes conversations up to ${tokens(m.context)} tokens, says the server` : m.said_once_loaded ? "its size is known once the model is loaded" : "",
   m.cloud ? "runs on Ollama’s servers, not on this computer" : "",
 ].filter(Boolean).join("; ");
 
@@ -121,7 +121,7 @@ export function FindServers({ picked, said, onPick }: { picked: { base_url: stri
           <p id="find-servers-unlisted" className="text-xs text-muted-foreground">Is yours not listed? One that asks for a password may be left out: type its address below.</p>
         )}
         {chosen && !busy && (
-          <p id="find-servers-next" className="text-sm">The fields below are filled in. Next, press “Try it”{said.said_once_loaded ? ": it loads the model too, and then its room is known." : "."}</p>
+          <p id="find-servers-next" className="text-sm">The fields below are filled in. Next, press “Try it”{said.said_once_loaded ? ": it loads the model too, and then its size is known." : "."}</p>
         )}
       </div>
       <Refusal text={refused} />
@@ -225,7 +225,7 @@ function ServerFound({ s, picked, onPick, onUnlock }: {
 export function ContextWords({ said }: { said: ContextSaid }) {
   return (
     <p id="context-said" className="wb-num text-xs text-muted-foreground">
-      {said.context ? `Room for ${tokens(said.context)} tokens, says the server.`
+      {said.context ? `The server says it takes conversations up to ${tokens(said.context)} tokens.`
         : said.said_once_loaded ? "The server doesn’t say it yet: it is known once the model is loaded, which “Try it” does."
           : "The server doesn’t say; ask whoever set it up, or leave it empty."}
     </p>
