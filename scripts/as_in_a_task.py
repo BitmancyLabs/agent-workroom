@@ -11,7 +11,8 @@ says so in its own file, above the test, in a line `# needs the network: WHY` (`
 is left out of a task's quick check, or has its failure excused there (NEEDS and LACKS, quick_check_rules.py). A flow part
 that holds without one, and looks at something more where there is one, says `# with a network too: WHAT`: it runs both ways.
 
-It takes bubblewrap, as Workroom's own sandbox does. Everything else is as it was: the files, the user, the processes.
+It takes bubblewrap, as Workroom's own sandbox does. Everything else is as it was: the files, the user, the processes. Where
+the person's git signs each commit, it does not for the tests: what signs may be on another computer.
 
 usage: as_in_a_task.py COMMAND...     such as: as_in_a_task.py node crates/workroom/tests/pages-goals.mjs target/debug/workroom
        as_in_a_task.py --crate PROGRAM...    what `make rust` has cargo run each program of unit tests by
@@ -55,9 +56,23 @@ def has_a_network():
     return True
 
 
+def unsigned():
+    """The words that have git sign no commit, where the person's settings say that it does."""
+    asked = subprocess.run(["git", "config", "--type=bool", "--get", "commit.gpgsign"], capture_output=True, text=True) if shutil.which("git") else None
+    if not asked or asked.stdout.strip() != "true":
+        return []
+    n = int(os.environ.get("GIT_CONFIG_COUNT") or 0)
+    return ["--setenv", "GIT_CONFIG_COUNT", str(n + 1), "--setenv", f"GIT_CONFIG_KEY_{n}", "commit.gpgsign", "--setenv", f"GIT_CONFIG_VALUE_{n}", "false"]
+
+
 def is_so_already():
     """Whether this place has neither, as in a task."""
-    if any(name in os.environ for name in ELSEWHERE) or any(os.path.exists(f"{folder}/{inside}") for folder, inside in (("/etc/ssl", "certs"), ("/etc/pki", "tls"), ("/etc/pki", "ca-trust"))):
+    return not any(name in os.environ for name in ELSEWHERE) and is_so_but_for_a_variable()
+
+
+def is_so_but_for_a_variable():
+    """Whether this place has no network and no such folder, whatever a variable names."""
+    if any(os.path.exists(f"{folder}/{inside}") for folder, inside in (("/etc/ssl", "certs"), ("/etc/pki", "tls"), ("/etc/pki", "ca-trust"))):
         return False
     return not has_a_network()
 
@@ -68,12 +83,16 @@ def before():
     be made so is a failure: the tests would pass there and prove less than they say."""
     if is_so_already():
         return []
+    if is_so_but_for_a_variable():
+        # An agent's own shell may be such a place, and no sandbox can be made in it.
+        return ["env", *(word for name in ELSEWHERE for word in ("-u", name))]
     words = ["bwrap", "--dev-bind", "/", "/", "--unshare-user", "--unshare-net"]
     for folder in AUTHORITIES:
         if os.path.isdir(folder):
             words += ["--tmpfs", folder]
     for name in ELSEWHERE:
         words += ["--unsetenv", name]
+    words += unsigned()
     why = "bubblewrap is not installed"
     if shutil.which("bwrap"):
         # It looks around in there: what starts itself again so (flow.py) must find that nothing is left to do.

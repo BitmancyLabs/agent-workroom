@@ -24,6 +24,11 @@ def user():
         return None
 
 
+def root_of_all():
+    """Whether this is root, and not of a place that knows no other user (scripts/as_in_a_task.py makes one)."""
+    return os.geteuid() == 0 and any(int(line.split()[2]) > 1000 for line in pathlib.Path("/proc/self/uid_map").read_text().splitlines())
+
+
 def run(*command, **env):
     return subprocess.run([str(SCRIPT), *command], capture_output=True, text=True, timeout=300,
                           env={"PATH": os.environ["PATH"], **env})
@@ -37,7 +42,7 @@ class TestNotRoot(unittest.TestCase):
         self.assertEqual(got.stdout.split("\n")[:3], [str(os.geteuid()), str(ROOT), "kept as it was"])
 
 
-@unittest.skipUnless(os.geteuid() == 0 and user(), "needs root and a user with the id 1000")
+@unittest.skipUnless(root_of_all() and user(), "needs root and a user with the id 1000")
 class TestRoot(unittest.TestCase):
     def setUp(self):
         # Two stand-ins for the built programs: the script copies them and builds nothing.

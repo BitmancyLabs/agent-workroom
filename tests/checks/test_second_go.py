@@ -7,7 +7,7 @@ import json, os, pathlib, subprocess, sys, tempfile, unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
-import second_go
+import as_in_a_task, second_go
 
 TESTS = "crates/workroom/tests"
 
@@ -66,7 +66,7 @@ class Runners(unittest.TestCase):
         (self.repo / path).write_text(text)
 
     def git(self, *words):
-        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "core.hooksPath=/dev/null", *words],
+        return subprocess.run(["git", "-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "core.hooksPath=/dev/null", *words],
                               cwd=self.repo, check=True, capture_output=True, text=True).stdout.strip()
 
     def commit(self):
@@ -83,10 +83,10 @@ class Runners(unittest.TestCase):
     def ran(self, name):
         return len((self.runs / name).read_text().splitlines()) if (self.runs / name).exists() else 0
 
-    def run_it(self, kind, *words, path=""):
+    def run_it(self, kind, *words, path="", more={}):
         env = {k: v for k, v in os.environ.items() if not k.startswith(("GITHUB_", "SECOND_GO"))}
         env |= {"GITHUB_EVENT_PATH": str(self.event), "GITHUB_STEP_SUMMARY": str(self.top / "summary"), "PATH": path + env["PATH"], "FLOW_FOLDER": str(self.top)}
-        r = subprocess.run([sys.executable, *words], cwd=self.repo, env=env | ({"SECOND_GO": kind} if kind else {}), capture_output=True, text=True)
+        r = subprocess.run([sys.executable, *words], cwd=self.repo, env=env | more | ({"SECOND_GO": kind} if kind else {}), capture_output=True, text=True)
         self.said = r.stdout + r.stderr
         return r.returncode
 
@@ -201,7 +201,7 @@ class PageTest(Runners):
 
 
 class FlowTest(Runners):
-    def flow(self, walk="pass", **times):
+    def flow(self, walk="pass", more={}, **times):
         for f in ("flow.py", "flowlib.py"):
             self.write(f"{TESTS}/{f}", (ROOT / TESTS / f).read_text())
         self.write(f"{TESTS}/flow_walk.py", f"from flowlib import check\ndef flow(h, home, repo):\n    {walk}\n")
@@ -216,7 +216,7 @@ class FlowTest(Runners):
         for program in ("workroom", "workroom-fence"):
             self.write(f"bin/{program}", "#!/bin/sh\n"); (self.repo / "bin" / program).chmod(0o755)
         self.base_is(self.commit())
-        return self.run_it("flow", f"{TESTS}/flow.py", "bin/workroom", "--jobs", "3")
+        return self.run_it("flow", f"{TESTS}/flow.py", "bin/workroom", "--jobs", "3", more=more)
 
     def test_a_part_that_holds_the_second_time_counts_as_held_once(self):
         self.assertEqual(self.flow(goals_a=1, goals_b=0), 0, self.said)
@@ -266,7 +266,8 @@ class FlowTest(Runners):
         self.write("a", "")
         self.write(f"{TESTS}/flow_step_options.py", "import os, sys\nfrom flowlib import check\n\n\n# with a network too: it asks another computer\n# seconds: 1\n"
                    "def step_options(base, others):\n    check('a network' not in sys.argv[-1], 'it was in time')\n")
-        self.assertEqual(self.flow(), 1, self.said)
+        # In a place without a network the run is left out, but not in CI: there it fails by that, as it does here by its check.
+        self.assertEqual(self.flow(more={} if as_in_a_task.has_a_network() else {"CI": "true"}), 1, self.said)
         self.assertIn("second go: flow:step_options with a network gets none: it tests the sandbox, sign-in or permissions", self.said)
 
     def test_with_the_first_walk_failed_nothing_runs_again(self):

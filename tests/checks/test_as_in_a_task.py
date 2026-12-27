@@ -7,6 +7,7 @@ that a task's quick check runs has not, unless their own file says that they nee
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -64,6 +65,26 @@ class AsInATask(unittest.TestCase):
             # A place with nothing else of the two is not yet as in a task.
             r = subprocess.run([sys.executable, SCRIPT, "/usr/bin/env", f"{name}={self.top}", sys.executable, SCRIPT, "--is-so"], capture_output=True, text=True)
             self.assertEqual(r.returncode, 1, r.stderr)
+            # It is made so by taking the variable away, also where no sandbox can be made, as in an agent's own shell.
+            r = subprocess.run([sys.executable, SCRIPT, shutil.which("env"), f"{name}={self.top}", f"PATH={self.only('env')}", "CI=true", sys.executable, SCRIPT,
+                                sys.executable, "-c", LOOK], capture_output=True, text=True)
+            self.assertEqual(r.stdout.strip(), f"no network no authorities {os.getuid()} True", r.stderr)
+
+    def only(self, program):
+        """A folder with one program in it, to be the PATH."""
+        (folder := self.top / f"only-{program}").mkdir(exist_ok=True)
+        if not (at := folder / program).exists():
+            at.symlink_to(shutil.which(program))
+        return folder
+
+    def test_git_signs_no_commit_there_whatever_the_persons_settings_say(self):
+        if not can() or as_in_a_task.is_so_already():
+            self.skipTest("this place makes none")
+        (self.top / "config").write_text("[commit]\n\tgpgsign = yes\n[user]\n\tname = T\n")
+        for more in ({}, {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "user.name", "GIT_CONFIG_VALUE_0": "U"}):
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | {"GIT_CONFIG_GLOBAL": str(self.top / "config")} | more
+            asked = lambda key: subprocess.run([sys.executable, SCRIPT, "git", "config", "--get", key], cwd=self.top, capture_output=True, text=True, env=env).stdout.strip()
+            self.assertEqual((asked("commit.gpgsign"), asked("user.name")), ("false", "U" if more else "T"))
 
     def test_a_page_test_runs_so_and_one_that_says_why_not_does_not(self):
         if not can():

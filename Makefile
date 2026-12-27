@@ -62,9 +62,12 @@ design:
 
 # The checks' own tests: each rule must refuse a planted example. A file at a time in a process of its own, CHECK_JOBS
 # side by side, the longest first (`# seconds: N` in a file says how long it takes; a file says it from 5 seconds up).
+# They too have no network, as in a task. Two that look at the place they run in go once more in this one as it is.
 CHECK_JOBS ?= 4
 test-checks:
-	$(PYTHON) scripts/side_by_side.py --jobs $(CHECK_JOBS) $(foreach f,$(sort $(wildcard tests/checks/test_*.py)),"$(PYTHON) -m unittest discover -s tests/checks -p $(notdir $(f))")
+	$(PYTHON) scripts/as_in_a_task.py $(PYTHON) scripts/side_by_side.py --jobs $(CHECK_JOBS) $(foreach f,$(sort $(wildcard tests/checks/test_*.py)),"$(PYTHON) -m unittest discover -s tests/checks -p $(notdir $(f))")
+	$(PYTHON) tests/checks/test_as_in_a_task.py
+	$(PYTHON) tests/checks/test_as_user.py
 
 # The page's React program is in crates/workroom/web-app, built into web/ui.js and the files beside it, which git ignores.
 # scripts/build_page.sh builds them when they are missing or older than their source; `make web` checks the types too.
