@@ -5,29 +5,84 @@ its record. Each time costs next to nothing in memory and a few thousandths of a
 too: with 12 tests at a time all of them took 254 seconds on a disk and 101 in memory. What they prove is the same: none
 of them cuts the power.
 """
-import contextlib, os, shutil, tempfile
+import contextlib, fcntl, os, shutil, stat, tempfile
 
 CRATE = "workroom"
 MEMORY = "/dev/shm"
-# They hold 200 MB at most at a time.
+NAME = "workroom-tests-"
+# They hold 200 MB at a time, and several times that when many fail. So much is to be free: of the folder's size, and, twice
+# as much, of the computer's memory, which the folder's size says nothing about.
 ROOM = 1 << 30
+
+
+def free_memory():
+    """How much memory this computer can still give, in bytes; 0 where nobody knows."""
+    try:
+        with open("/proc/meminfo") as said:
+            return next((int(line.split()[1]) * 1024 for line in said if line.startswith("MemAvailable:")), 0)
+    except OSError:
+        return 0
+
+
+def remove(path):
+    """Remove a folder, also what a test shut (some make a folder that nobody may write in)."""
+    for top, folders, _ in os.walk(path):
+        for each in (os.path.join(top, name) for name in folders):
+            with contextlib.suppress(OSError):
+                if not os.path.islink(each):
+                    os.chmod(each, 0o700)
+    shutil.rmtree(path, ignore_errors=True)
+
+
+def held(path, wait):
+    """A handle that holds the folder `path` for as long as this program runs, however it ends; None where another holds it."""
+    handle = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+        return handle
+    except OSError:
+        os.close(handle)
+        return None
+
+
+def clear_left(memory):
+    """Remove the folders of this user's that a run left when it was killed: nobody holds them."""
+    for name in os.listdir(memory):
+        path = os.path.join(memory, name)
+        with contextlib.suppress(OSError):
+            it = os.lstat(path)
+            if name.startswith(NAME) and stat.S_ISDIR(it.st_mode) and it.st_uid == os.getuid() and (handle := held(path, wait=False)) is not None:
+                remove(path)
+                os.close(handle)
+
+
+def make(memory):
+    """A new folder and the handle that holds it."""
+    while True:
+        made = tempfile.mkdtemp(prefix=NAME, dir=memory)
+        handle = held(made, wait=True)
+        # Another run may have taken it for one that was left, in the moment before it was held.
+        if handle is not None and os.path.isdir(made):
+            return made, handle
+        if handle is not None:
+            os.close(handle)
 
 
 @contextlib.contextmanager
 def folder(memory=MEMORY, room=ROOM):
     """A new folder in memory, gone afterwards; None where there is no room for one, or none can be made."""
-    made = None
-    try:
+    made = handle = None
+    with contextlib.suppress(OSError):
+        clear_left(memory)
         free = os.statvfs(memory)
-        if free.f_bavail * free.f_frsize >= room:
-            made = tempfile.mkdtemp(prefix="workroom-tests-", dir=memory)
-    except OSError:
-        pass
+        if free.f_bavail * free.f_frsize >= room and free_memory() >= 2 * room:
+            made, handle = make(memory)
     try:
         yield made
     finally:
         if made:
-            shutil.rmtree(made, ignore_errors=True)
+            remove(made)
+            os.close(handle)
 
 
 def env(given, memory):
