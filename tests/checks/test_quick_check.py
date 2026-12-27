@@ -215,6 +215,16 @@ class Picks(unittest.TestCase):
             with self.subTest(begin):
                 self.assertTrue(files[file] and (files[file] in (name, f"{name}::tests") if begin.endswith("::") else f"fn {name.rsplit('::', 1)[1]}(" in (ROOT / file).read_text()))
 
+    def test_a_test_that_reads_every_source_file_runs_for_a_change_far_from_its_module(self):
+        # It failed a full check for a change in another file, which the quick check had passed (a new caller of what
+        # only a person's request may call).
+        guards = [t for t in units.SECONDS if t.startswith("engine::finish_line::tests::")
+                  and t.endswith(("finishes_work_or_moves_the_line", "has_no_call_that_brings_work_in"))]
+        self.assertEqual(len(guards), 2)
+        slow = "engine::finish_line::tests::a_stop_at_any_point_of_going_in_puts_the_work_in_once_and_runs_what_follows_once"
+        run, out = units.pick([*guards, slow], [units.SRC + "engine/acp.rs"], {}, [], ROOT, whole=0)
+        self.assertEqual((run, out), (guards, [slow]))
+
     def test_a_change_that_edits_a_test_already_there_is_told_apart_from_a_new_one(self):
         with tempfile.TemporaryDirectory() as d:
             env = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}

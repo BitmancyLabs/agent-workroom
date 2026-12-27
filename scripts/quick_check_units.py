@@ -1,9 +1,10 @@
 """Which unit tests of the crate `workroom` the quick check runs (scripts/quick_check.py), when all of them take minutes.
 
-Nine in ten take next to nothing, and all of those run every time: a change can break a test of a file it is far from. The
-rest are those of SECONDS, most of them of how work is finished. Of these it takes the ones nearest to the change, until their time is used up:
-those that failed last time, those the change writes or edits, those of the changed files, and then those of the files
-that use what a changed file defines, the ones that use most of it first.
+Nine in ten take next to nothing, and all of those run every time: a change can break a test of a file it is far from.
+The rest are those of SECONDS, most of them of how work is finished (a test there that is quick all the same is named
+with QUICK). Of these it takes the ones nearest to the change, until their time is used up: those that failed last time,
+those the change writes or edits, those of the changed files, and then those of the files that use what a changed file
+defines, the ones that use most of it first.
 
 Uses are read from the text and not from the compiler: a name counts when only one file defines it.
 """
@@ -34,6 +35,10 @@ SECONDS = {
     "api::tests::a_request_that_comes_too_slowly_is_let_go": 12,
     "api::tests::a_body_too_large_for_a_hook_that_comes_slowly_is_let_go": 11,
     "engine::memory_watch::tests::real_programs_are_paused_and_go_on_and_none_is_left_paused": 10,
+    # Two in a slow module that set up nothing: they read the source of every file for a call that only a few places
+    # may make, so a change far from their module can break them. Rated quick, they run every time.
+    "engine::finish_line::tests::nothing_but_the_persons_requests_finishes_work_or_moves_the_line": QUICK,
+    "engine::finish_line::tests::closing_a_task_has_no_call_that_brings_work_in": QUICK,
 }
 # All that are picked take this long together at most, one after another: divided by the tests that run at a time, their
 # time by the clock. And none that takes longer than ONE is picked, but for those the change edits and those that failed
