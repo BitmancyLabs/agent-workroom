@@ -95,6 +95,7 @@ mod check_line;
 mod clash_count;
 mod clashing_files;
 mod clock;
+mod combining;
 mod command_memory;
 mod composer;
 mod conversation_file;

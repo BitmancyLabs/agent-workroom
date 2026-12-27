@@ -32,17 +32,25 @@ struct Taken {
 }
 
 /// Whether the turn may conclude a combining that is under way, in the task's own copy or another project's; if not, why.
-/// The one place that says it: the turn was told to combine, or the person began it (`Extra::told_combine`), and it
-/// ended well. What its files look like says nothing: an agent that was not told may write one whole, without the marks
-/// and without the other side.
+/// The one place that says it: its agent was told of the two versions (`combining.rs`), and it ended well. What its files
+/// look like says nothing: an agent that was not told may write one whole, without the marks and without the other side.
+/// What such a turn settles then is [`stays_open`]'s to say.
 pub(super) fn may_conclude(ctx: &TurnCtx, ended_well: bool) -> Result<(), &'static str> {
-    if !ctx.extra.told_combine {
+    if ctx.extra.told_combine == Told::Nothing {
         Err("the agent was not asked to combine them")
     } else if !ended_well {
         Err("the turn did not end")
     } else {
         Ok(())
     }
+}
+
+/// That these files are still open, without its last full stop.
+pub(super) fn not_combined(files: &[String]) -> String {
+    format!(
+        "the two versions of these files are not combined yet: {}. Press Finish or Update to go on with it",
+        files.join(", ")
+    )
 }
 
 /// What went wrong with the task's own work, and then what did in the other projects' (`keep_parts.rs`). The files put
@@ -97,7 +105,7 @@ impl Engine {
             left_out,
             mut problem,
         } = self.take_back(live, ctx);
-        let parts = self.keep_parts(live, ctx, ended_well);
+        let mut parts = self.keep_parts(live, ctx, ended_well);
         if let Some(why) = &parts.pending {
             self.work_is_pending(sid, why);
         }
@@ -120,20 +128,25 @@ impl Engine {
         // may not conclude it: then every file git still lists stays open.
         let merging = worktree::merge_head(&ctx.worktree);
         let concludes = may_conclude(ctx, ended_well && problem.is_none());
-        let marked = worktree::still_marked(&ctx.worktree).unwrap_or_else(|e| {
+        let told = ctx.extra.told_combine;
+        // A message may be about something else, and leave them as they are.
+        let may_leave = told == Told::Message && concludes.is_ok();
+        let mut files = worktree::still_marked(&ctx.worktree).unwrap_or_else(|e| {
             unchecked.get_or_insert(e);
             Vec::new()
         });
-        let (mut left, mut files) = (Vec::new(), marked.clone());
+        // Those with no marks to show it, which a person can choose of once the agent is done with the others.
+        let mut left = Vec::new();
         if merging.is_some() && unchecked.is_none() {
-            let settled = self.agent_settled(task_id, sid, concludes, &brought, &removed);
+            let settled = self.agent_settled(task_id, sid, (concludes, told), &brought, &removed);
             let all = settled.and_then(|open| {
-                files.extend(open.iter().map(|t| t.file.clone()));
                 left = open;
-                match concludes {
-                    Ok(()) => Ok(files.clone()),
-                    Err(_) => worktree::unmerged(&ctx.worktree),
-                }
+                let touched = [&brought[..], &removed[..]];
+                let mut all = stays_open(&ctx.worktree, told, concludes.is_ok(), &touched)?;
+                all.extend(left.iter().map(|t| t.file.clone()));
+                all.sort();
+                all.dedup();
+                Ok(all)
             });
             match all {
                 Ok(all) => files = all,
@@ -159,19 +172,23 @@ impl Engine {
                 }
             }
             // A person is asked once the agent is done with it: for its own text files it goes on first.
-            let text = if marked.is_empty() && concludes.is_ok() {
-                self.ask_which_version(task_id, sid, &left)
+            let asked = (files.len() == left.len() && concludes.is_ok())
+                .then(|| self.ask_which_version(task_id, sid, &left));
+            if may_leave {
+                parts.open.splice(0..0, files);
             } else {
-                let text = format!("the two versions of these files are not combined yet: {}. Press Finish or Update to go on with it", files.join(", "));
-                self.emit(
-                    task_id,
-                    sid,
-                    "note",
-                    json!({"text": format!("Not done yet: {text}."), "error": true}),
-                );
-                text
-            };
-            problem.get_or_insert(text);
+                let text = asked.unwrap_or_else(|| {
+                    let text = not_combined(&files);
+                    self.emit(
+                        task_id,
+                        sid,
+                        "note",
+                        json!({"text": format!("Not done yet: {text}."), "error": true}),
+                    );
+                    text
+                });
+                problem.get_or_insert(text);
+            }
         } else {
             match self.commit_turn(ctx, &brought, merging.as_deref()) {
                 Ok(sha) => commit = sha,
@@ -179,6 +196,14 @@ impl Engine {
                     problem.get_or_insert(text);
                 }
             }
+        }
+        if !parts.open.is_empty() {
+            let text = format!(
+                "The two versions of these files are not combined yet: {}. What the agent changed in this turn is kept in \
+                 the task's copy, and is saved once they are. Press Finish or Update to go on with it.",
+                parts.open.join(", ")
+            );
+            self.tell(task_id, sid, &text);
         }
         // A file put back for holding a token is back in the worktree as it was, but the sandbox's copy still
         // has it as the agent wrote it. The next take-back would then read the agent's fix of it as "changed on

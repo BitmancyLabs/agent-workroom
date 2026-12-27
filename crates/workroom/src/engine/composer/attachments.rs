@@ -406,7 +406,7 @@ mod tests {
                 .len(),
             70
         );
-        let told = e.text_after("what is wrong here?");
+        let told = e.text_after("what is wrong here?", true);
         assert!(
             told.contains("[Picture attached by the person: screen.png, saved in your working folder at .workroom/attachments/screen.png (70 bytes, image/png). Your model cannot be given pictures here"),
             "{told}"
@@ -448,7 +448,7 @@ mod tests {
         assert_eq!(e.images[0].2, "ab.png");
         assert_eq!(e.files[0], ("n.txt".to_string(), "hi".to_string()));
         assert!(e
-            .text_after("do it")
+            .text_after("do it", true)
             .contains("[File attached by the person: n.txt]\nhi"));
         let shown = e.shown();
         assert!(
@@ -512,7 +512,7 @@ mod tests {
                 .last(),
             Some("*")
         );
-        let told = e.text_after("read the report");
+        let told = e.text_after("read the report", true);
         assert!(
             told.contains("[File attached by the person: report.pdf, saved in your working folder at .workroom/attachments/report.pdf"),
             "{told}"
@@ -551,7 +551,7 @@ mod tests {
             .all(|d| d.at.is_empty() && !d.why.is_empty()));
         assert!(std::fs::read_dir(outside.path()).unwrap().next().is_none());
         assert!(linked
-            .text_after("x")
+            .text_after("x", true)
             .contains("It could not be saved in your working folder"));
 
         // Larger than the limit, or not base64: refused before anything is kept.

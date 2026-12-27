@@ -1170,6 +1170,18 @@ impl Engine {
             ));
         }
         if from == to && !again {
+            // The note would reach nobody.
+            if !message.is_empty() {
+                let run_again = if workflow == BUILTIN {
+                    ""
+                } else {
+                    "\"again\": true runs the step again, with your note, and "
+                };
+                return Err(no(
+                    409,
+                    format!("this task is in the step {to:?} already, so nothing was done: {run_again}a message to the task reaches its agent"),
+                ));
+            }
             return Ok(json!({"ok": true, "same": true, "step": to}));
         }
         // An item that came from outside and was not let in has not run its step: running it "again" would run
@@ -1300,7 +1312,7 @@ impl Engine {
 
     /// The person moves an item by hand into another step, `to`: the turn its agent waited in line for (`turn_line.rs`)
     /// is of the step it leaves, and does not start any more. Where `to` starts its agent first of all, that turn takes the
-    /// place over instead. What Workroom itself asks for stays, also where it was joined to that turn, and so does a
+    /// place over instead. What Workroom itself asks for stays, and so does a
     /// message: one of the person's that waited behind the turn has its place now, or else one of another agent's that
     /// starts the item's agent, and goes to the agent the item has then. The caller holds `starting`.
     pub(super) fn turn_stays_behind(&self, task_id: i64, to: &Value) -> R<()> {
@@ -1314,33 +1326,26 @@ impl Engine {
     /// The turn of its agent that the item waits in line for does not start any more, and the item is in the step `to`: what
     /// waits with that turn has its place.
     pub(super) fn turn_gives_place(&self, task_id: i64, to: &Value) -> R<()> {
-        let sql = "SELECT prompt, extra, step, (SELECT id FROM queued WHERE task_id = ?1 AND held = 0 \
+        let sql = "SELECT how, extra, step, (SELECT id FROM queued WHERE task_id = ?1 AND held = 0 \
                    ORDER BY now DESC, pos, id LIMIT 1) AS message FROM turn_line WHERE task_id = ?1 AND how = 'turn'";
-        let asks = |extra: &Value| composer::Extra::from_stored(extra).ask != writer::Ask::Nothing;
         let Some(row) = self.db(|c| db::one(c, sql, params![task_id]))? else {
             return Ok(());
         };
         let text = |key: &str| row[key].as_str().unwrap_or("");
-        let extra: Value = serde_json::from_str(text("extra")).unwrap_or_default();
-        if asks(&extra) {
+        if turn_behind::is_ask(&row) {
             return Ok(());
         }
-        let first = text("prompt").split_once(turn_line::THEN);
         let on_enter = to["on"]["enter"].as_array();
         let waits_for_person =
             on_enter.is_some_and(|does| does.contains(&json!("wait_for_person")));
-        let (how, prompt, extra) = match first.filter(|_| asks(&extra["first"])) {
-            Some((asked, _)) => ("turn", asked, extra["first"].to_string()),
-            None if row["message"].is_i64() => ("message", "", String::new()),
+        let how = if row["message"].is_i64() {
+            "message"
+        } else if to["final"] != json!(true) && !waits_for_person && self.message_wakes(task_id) {
             // An ended item takes none, and one that waits for the person is given it once they have chosen: with a place
             // in the line it would not be among what needs them.
-            None if to["final"] != json!(true)
-                && !waits_for_person
-                && self.message_wakes(task_id) =>
-            {
-                ("wake", "", String::new())
-            }
-            None => ("", "", String::new()),
+            "wake"
+        } else {
+            ""
         };
         // Not where a turn of another step has the place by now.
         self.db(|c| {
@@ -1351,10 +1356,10 @@ impl Engine {
             // Workroom's from here on; and that the person let the old turn go is not said of another agent's message.
             db::exec(
                 c,
-                "UPDATE turn_line SET how = ?2, prompt = ?3, extra = ?4, queued = ?5, preface = '', request = '', again = '', \
+                "UPDATE turn_line SET how = ?2, prompt = '', extra = '', queued = ?3, preface = '', request = '', again = '', \
                  by = 'workroom', principal = '', stopped = 0, step = '', now = CASE ?2 WHEN 'wake' THEN 0 ELSE now END \
-                 WHERE task_id = ?1 AND how = 'turn' AND step = ?6",
-                params![task_id, how, prompt, extra, row["message"].as_i64().unwrap_or(0), text("step")],
+                 WHERE task_id = ?1 AND how = 'turn' AND step = ?4",
+                params![task_id, how, row["message"].as_i64().unwrap_or(0), text("step")],
             )
         })?;
         self.does_not_go_on(task_id);

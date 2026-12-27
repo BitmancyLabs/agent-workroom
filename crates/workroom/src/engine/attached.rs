@@ -3,6 +3,7 @@
 
 use serde_json::{json, Value};
 
+use super::combining::Told;
 use super::composer::{Doc, Extra};
 
 impl Extra {
@@ -35,10 +36,10 @@ impl Extra {
         v
     }
 
-    /// What Workroom asks for with the turn, put in what is kept of it, and that it may conclude a combining: nothing for
-    /// any other turn.
+    /// What Workroom asks for with the turn, put in what is kept of it, and that its words ask to combine: nothing for any
+    /// other turn.
     fn ask_stored(&self, v: &mut Value) {
-        if self.told_combine {
+        if self.told_combine == Told::Asked {
             v["told_combine"] = json!(true);
         }
         if self.ask != super::writer::Ask::Nothing {
@@ -49,7 +50,7 @@ impl Extra {
     }
 
     /// That alone, for a cut turn that starts again: what was attached to it was given already. Empty for a turn
-    /// Workroom asked nothing with and that may conclude no combining.
+    /// Workroom asked nothing with.
     pub(super) fn stored_ask(&self) -> String {
         let mut v = json!({});
         self.ask_stored(&mut v);
@@ -154,9 +155,16 @@ impl Extra {
             by_lead: v["by_lead"] == json!(true),
             ask: super::writer::Ask::of(v["ask"].as_str().unwrap_or("")),
             not_writer: v["not_writer"] == json!(true),
-            // Its own, or that of the request that was joined to it in the line (`Engine::line_up`).
-            told_combine: v["told_combine"] == json!(true)
-                || v["first"]["ask"] == json!(super::writer::Ask::Combine.word()),
+            // Until 2026-12-26 a request was joined to the turn that waited (`first`): such a row may wait still.
+            told_combine: if v["told_combine"] == json!(true)
+                || v["first"]["ask"] == json!(super::writer::Ask::Combine.word())
+            {
+                Told::Asked
+            } else {
+                Told::Nothing
+            },
+            to_combine: String::new(),
+            over_ask: false,
             apart: None,
             ahead: v["ahead"].as_str().map(str::to_string),
         }

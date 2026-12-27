@@ -11,6 +11,7 @@
 //!   only says so, and `begin_turn_steps` gives back.
 
 use super::*;
+use crate::engine::combining::OnTheWay;
 use crate::settings::sandbox_off::Runs;
 
 /// What a turn is started with, as its caller asked for it.
@@ -57,6 +58,9 @@ struct Chosen {
     other_kind: bool,
     /// The turn is something Workroom asks of whoever wrote the work (`writer.rs`).
     ask: Option<writer::ForAsk>,
+    /// What its agent is told of files with two versions (`combining.rs`), and that, where the turn is for something else.
+    told: Told,
+    on_the_way: Option<OnTheWay>,
 }
 
 /// What came of writing the turn.
@@ -142,7 +146,6 @@ impl Engine {
     ) -> R<i64> {
         // Every run of an agent comes through here: a follow-up, a workflow's step, an update and a retry as well as a start.
         self.require_consent()?;
-        extra.may_combine(by);
         // A session is one task's for good. The rest of its row is read under the lock.
         let task_id = self.row("sessions", sid)?["task_id"].as_i64().unwrap_or(0);
         let asked = Asked {
@@ -159,6 +162,9 @@ impl Engine {
         // The item has left the step this turn of the line is of, since the line was looked at: another has its place
         // there, or it goes (`turn_behind.rs`).
         if !extra.step.is_empty() && extra.step != Self::step_of_turn(&task) {
+            return Ok(turn_line::IN_LINE);
+        }
+        if self.ask_is_over(asked, &extra)? {
             return Ok(turn_line::IN_LINE);
         }
         // Workroom waits for the commands that run to end, to restart: no turn starts until it has. This one is kept and starts
@@ -210,6 +216,7 @@ impl Engine {
         let mut chosen = self
             .choose_agent(asked, &extra, &mut put_on)
             .map_err(|e| put_on.give_back(e))?;
+        extra.told_combine = chosen.told;
         if let Some(pause) = self.paused_on(&chosen.task, false) {
             put_on.give_back(no(409, ""));
             return self.waits_for_agent(start, asked, &pause, &first.given, &extra);
@@ -268,6 +275,10 @@ impl Engine {
         // Said of this start alone: the turn, started again later, is no message and in no line.
         extra.message = false;
         extra.from_line = false;
+        let on_the_way = chosen.on_the_way.take();
+        if let Some(two) = &on_the_way {
+            extra.to_combine = two.words.clone();
+        }
         // The turn is there and its program is not: a test holds it here.
         crate::test_hooks::wait(test_hook!("WORKROOM_TEST_WRITTEN_HOLD"));
         // Stopped before it was there: its thread reads this before it would start the program.
@@ -318,6 +329,10 @@ impl Engine {
             self.same_files_for_turn(task_id, chosen.access.keeps_nothing(), &mut extra);
         let ctx = Self::turn_ctx(asked, role, &chosen, &begun, head, extra, &live);
         self.say_begun(&ctx, own.as_deref());
+        if let Some(two) = &on_the_way {
+            let note = two.note(&self.speaker(task_id), chosen.told);
+            self.emit(task_id, sid, "note", note);
+        }
 
         // It runs. What it may need for its first test run is copied meanwhile, begun before it, so that its end finds it.
         self.copy_ahead(&ctx, self.disk_floor());
@@ -382,6 +397,31 @@ impl Engine {
             ));
         }
         Ok((task, role))
+    }
+
+    /// Whether the turn is a request to combine two versions that waited, and that are combined by now: it goes without
+    /// starting an agent, and what waits behind it comes up. Asked under the lock on the task's start.
+    fn ask_is_over(&self, asked: Asked, extra: &composer::Extra) -> R<bool> {
+        let task_id = asked.task_id;
+        // Not one that goes on at once with a turn that just ended.
+        if extra.ask != writer::Ask::Combine
+            || extra.front
+            || made::asks_about_made(asked.text)
+            || self.combining(task_id)
+        {
+            return Ok(false);
+        }
+        // What the person wrote meanwhile was to go after that turn: it goes now.
+        self.db(|c| {
+            let sql = "UPDATE queued SET rest = 1 WHERE task_id = ?1";
+            db::exec(c, sql, params![task_id])
+        })?;
+        self.leave_line(task_id);
+        self.ask_taken_up(task_id);
+        let words =
+            "The two versions of its files are combined by now, so no agent was asked for that.";
+        self.tell(task_id, asked.sid, words);
+        Ok(true)
     }
 
     /// A waiting message the turn is to send (`queued`) must wait still: one the person took back meanwhile starts
@@ -472,6 +512,9 @@ impl Engine {
             Some(_) => Access::Writes,
             None => self.step_access(&task)?,
         };
+        // Before the agent's folders are bound: each version of such a file is one of them.
+        let told = Self::told_of(asked.by, asked.text, access, extra);
+        let on_the_way = self.told_on_the_way(task_id, told)?;
         // Before every turn: the settings' folder is bound by its path each time the program starts.
         write_wall(&self.home).map_err(|e| no(500, e))?;
         let agent = self.task_agent_for(task_id, access.keeps_nothing())?;
@@ -490,6 +533,8 @@ impl Engine {
             moved,
             other_kind,
             ask,
+            told,
+            on_the_way,
         })
     }
 
@@ -647,6 +692,7 @@ impl Engine {
                 && (!super::super::rest::is_agent_command(asked.text)
                     || waited && asked.by.starts_with("workflow:")),
             told_combine: extra.told_combine,
+            over_ask: extra.over_ask,
         };
         // With the turn: whether its agent is paused, and its row of the meter, which says whose turn it is. So a pause that
         // comes in the same moment either keeps the turn from being written, or finds it there.

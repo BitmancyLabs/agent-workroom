@@ -204,19 +204,9 @@ pub(super) struct AtFinish {
     pub failed: Option<String>,
 }
 
-/// A waiting turn's prompt without what it asks about a command that failed, asked once or more: what was joined to it
-/// in line, or nothing. None when it does not ask that.
-fn without_unmade_ask(prompt: &str) -> Option<&str> {
-    let mut left = prompt.strip_prefix(UNMADE_ASK)?;
-    loop {
-        left = left
-            .split_once(turn_line::THEN)
-            .map_or("", |(_, rest)| rest);
-        match left.strip_prefix(UNMADE_ASK) {
-            Some(more) => left = more,
-            None => return Some(left),
-        }
-    }
+/// Whether these words of Workroom's ask to see to a command that failed: then no combining need be under way.
+pub(super) fn asks_about_made(prompt: &str) -> bool {
+    prompt.starts_with(UNMADE_ASK)
 }
 
 /// Some files in words: at most four are named.
@@ -811,30 +801,30 @@ impl Engine {
     }
 
     /// The command has written the files now. A turn that was to see to its failure ([`Engine::unmade_told`]) and has
-    /// not begun, in line for room or held for a restart, is not needed: it goes, and only what was joined to it
-    /// stays. Where a workflow waits for that turn's end, the turn stays too, and is told that this is done.
+    /// not begun, in line for room or held for a restart, is not needed: it goes. Where a workflow waits for that turn's
+    /// end, the turn stays, and is told that this is done.
     fn unmade_no_more(&self, task_id: i64) {
         let waits = self.db(|c| {
             db::one(
                 c,
-                "SELECT prompt FROM turn_line WHERE task_id = ?1 AND how = 'turn' \
-                 UNION ALL SELECT prompt FROM resume_after_limit WHERE task_id = ?1 AND held = 1",
+                "SELECT prompt, extra, EXISTS (SELECT 1 FROM turn_behind WHERE task_id = ?1) AS behind FROM \
+                 (SELECT prompt, extra FROM turn_line WHERE task_id = ?1 AND how = 'turn' \
+                 UNION ALL SELECT prompt, extra FROM resume_after_limit WHERE task_id = ?1 AND held = 1)",
                 params![task_id],
             )
         });
         let Ok(Some(row)) = waits else {
             return;
         };
-        let Some(left) = without_unmade_ask(row["prompt"].as_str().unwrap_or("")) else {
+        // One that a step's start was joined to, before an update of Workroom, goes as it is.
+        let joined = row["extra"]
+            .as_str()
+            .is_some_and(|e| e.contains("\"first\":{"));
+        if joined || !asks_about_made(row["prompt"].as_str().unwrap_or("")) {
             return;
-        };
-        let left = if left.is_empty() && self.flow_starts(task_id) {
-            "The files a command writes are written again now: nothing is left to do about them. Go on from where you \
-             were, and end your turn as your step asks."
-        } else {
-            left
-        };
-        if left.is_empty() {
+        }
+        // The step's own turn may wait behind it, and comes up then.
+        if !self.flow_starts(task_id) || row["behind"] == json!(1) {
             // What the person wrote meanwhile was to go after that turn: it goes now.
             let _ = self.db(|c| {
                 db::exec(
@@ -847,6 +837,8 @@ impl Engine {
             self.drop_resume(task_id);
             return;
         }
+        let left = "The files a command writes are written again now: nothing is left to do about them. Go on from where \
+                    you were, and end your turn as your step asks.";
         let _ = self.db(|c| {
             db::exec(
                 c,
@@ -1205,18 +1197,6 @@ mod tests {
         assert_eq!(Due::of(&json!({"made_due": due.text()})), due);
         assert_eq!(Due::default().text(), "");
         assert_eq!(Due::of(&json!({"made_due": ""})), Due::default());
-    }
-
-    #[test]
-    fn a_waiting_turn_keeps_only_what_was_joined_to_the_failed_command() {
-        let (ask, then) = (format!("{UNMADE_ASK}main, and so on"), turn_line::THEN);
-        assert_eq!(without_unmade_ask(&ask), Some(""));
-        assert_eq!(without_unmade_ask(&format!("{ask}{then}{ask}")), Some(""));
-        assert_eq!(
-            without_unmade_ask(&format!("{ask}{then}{ask}{then}say more")),
-            Some("say more")
-        );
-        assert_eq!(without_unmade_ask("say more"), None);
     }
 
     #[test]

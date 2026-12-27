@@ -16,6 +16,7 @@
 //! somebody else than the step's agent takes it, nor when it combines: the item stays where it was
 //! (`flow_turn_end`). An item on the built-in workflow has one agent, and nothing here is about it.
 
+use super::combining::Told;
 use super::*;
 
 /// The key of the item's kept facts (`workflow_kept`) that says who wrote its work, and in which conversation.
@@ -231,6 +232,30 @@ impl Engine {
                 free
             }
             None => writer,
+        })
+    }
+
+    /// The agent that combines the item's two versions now, where a turn that is for something else does it on the way
+    /// (`combining.rs`), whoever wrote the work.
+    pub(super) fn combines_now(&self, task: &Value) -> Option<Combines> {
+        let task_id = task["id"].as_i64()?;
+        if !Self::on_own_workflow(task) || !self.combining(task_id) {
+            return None;
+        }
+        self.db(|c| {
+            db::one(
+                c,
+                "SELECT 1 FROM turns t JOIN sessions s ON s.id = t.session_id \
+                 WHERE s.task_id = ?1 AND t.state = 'running' AND t.told_combine = ?2",
+                params![task_id, Told::OnTheWay as i64],
+            )
+        })
+        .ok()??;
+        Some(Combines {
+            agent: text(task, "named_agent").to_string(),
+            name: self.speaker(task_id),
+            of: "step",
+            instead: None,
         })
     }
 
@@ -586,15 +611,18 @@ impl Engine {
         );
     }
 
-    /// The same, for a start again of that turn, and whether it may conclude a combining.
+    /// The same, for a start again of that turn, and whether its words asked to combine.
     pub(super) fn ask_of(&self, task_id: i64, turn_id: i64) -> composer::Extra {
         let kept = self.asked_in(task_id, turn_id);
+        let turn = self.row("turns", turn_id).unwrap_or(Value::Null);
         composer::Extra {
             ask: Ask::of(text(&kept, "ask")),
             not_writer: kept["not_writer"] == json!(true),
-            told_combine: self
-                .row("turns", turn_id)
-                .is_ok_and(|t| t["told_combine"] == json!(1)),
+            told_combine: if turn["told_combine"] == json!(Told::Asked as i64) {
+                Told::Asked
+            } else {
+                Told::Nothing
+            },
             ..Default::default()
         }
     }

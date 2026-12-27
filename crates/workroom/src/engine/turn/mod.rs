@@ -3,6 +3,7 @@
 //! turn, step by step, `spawn` starts the program, `stream` reads what it says, `keep_work` brings the work back and
 //! commits it, `finish` says how the turn went and what follows it, and `after`, the turn's thread, begins that.
 
+use super::combining::{stays_open, Told};
 use super::not_kept::{Tree, TOKENS_NOT_KEPT};
 use super::*;
 use std::sync::atomic::AtomicU64;
@@ -123,13 +124,14 @@ pub(super) struct TurnRow<'a> {
     /// The turn is a step's or the person's own, which tells its agent what the person said and no agent was told
     /// (`actions/command_wait.rs`), unless a start of the step waits behind it still.
     pub tells_before: bool,
-    /// It may conclude a combining that is under way (`Extra::told_combine`).
-    pub told_combine: bool,
+    /// What its agent is told of files with two versions (`combining.rs`).
+    pub told_combine: Told,
+    /// It waited behind what Workroom asks for itself, and takes its place (`Engine::start_instead`).
+    pub over_ask: bool,
 }
 
-/// The words of a turn with what the person said before them, that no agent was told. `joined`: Workroom asks for something
-/// first, and the step's part, which those words are for, comes after that.
-fn with_before(before: Option<&actions::Comment>, by: &str, prompt: &str, joined: bool) -> String {
+/// The words of a turn with what the person said before them, that no agent was told.
+fn with_before(before: Option<&actions::Comment>, by: &str, prompt: &str) -> String {
     let Some((said, _)) = before else {
         return prompt.to_string();
     };
@@ -142,10 +144,7 @@ fn with_before(before: Option<&actions::Comment>, by: &str, prompt: &str, joined
     if rest::is_agent_command(prompt) {
         return format!("{prompt}\n\n{said}");
     }
-    match prompt.split_once(turn_line::THEN).filter(|_| joined) {
-        Some((ask, step)) => format!("{ask}{}{said}\n\n{step}", turn_line::THEN),
-        None => format!("{said}\n\n{prompt}"),
-    }
+    format!("{said}\n\n{prompt}")
 }
 
 /// The same for a message that waited while the person said more: `ahead` of it is what they had said by then.
@@ -208,16 +207,22 @@ fn begin_in(
         .as_ref()
         .and_then(|t| t["text"].as_str())
         .unwrap_or(row.prompt);
+    // The turn does what a waiting request to combine asks for: that ends here, with the start's own row.
+    if row.over_ask {
+        turn_behind::drop_in(tx, row.task_id, turn_behind::is_steps_start)?;
+    }
+    if row.over_ask || row.told_combine == Told::OnTheWay {
+        turn_behind::drop_in(tx, row.task_id, turn_behind::asks_to_combine)?;
+    }
     // They are for the step's start, where one waits still, and go with the turn that carries it.
     let before = match row.tells_before && !turn_behind::start_waits_in(tx, row.task_id)? {
         true => actions::take_said_before(tx, row.task_id)?,
         false => None,
     };
-    let joined = turn_behind::is_joined_in(tx, row.task_id)?;
     let ahead = taken.as_ref().map(|t| composer::Extra::stored_in(t).ahead);
     let prompt = &match (&before, ahead) {
         (Some((said, _)), Some(Some(ahead))) => said_around(said, &ahead, prompt),
-        _ => with_before(before.as_ref(), row.by, prompt, joined),
+        _ => with_before(before.as_ref(), row.by, prompt),
     };
     let allowed = take_allowed(tx)?;
     let turn_id = db::insert(
@@ -225,7 +230,7 @@ fn begin_in(
         "INSERT INTO turns (session_id, prompt, state, started_ts, head_start, read_only, by, principal, request, person_id, tries, told_combine) \
          VALUES (?1, ?2, 'running', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         params![row.sid, prompt, now(), row.head, row.access.keeps_nothing(), row.by, row.principal,
-            if row.request.is_empty() { prompt } else { row.request }, row.person, row.access.tries(), row.told_combine],
+            if row.request.is_empty() { prompt } else { row.request }, row.person, row.access.tries(), row.told_combine as i64],
     )?;
     db::exec(
         tx,
@@ -580,7 +585,7 @@ mod tests {
     use super::{begin_in_db, with_before, TurnRow};
     use super::{model_flag, said_of};
     use super::{tokens_note_of, TOKENS_NOT_KEPT};
-    use crate::engine::{composer, turn_line, Access};
+    use crate::engine::{combining::Told, composer, turn_behind, Access};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
     use std::time::Duration;
@@ -692,7 +697,8 @@ mod tests {
             person: "",
             request: "",
             tells_before: true,
-            told_combine: false,
+            told_combine: Told::Nothing,
+            over_ask: false,
         }
     }
 
@@ -872,25 +878,56 @@ mod tests {
 
     #[test]
     fn what_was_said_before_stands_where_the_agent_reads_it_as_the_persons() {
-        let told = |said: &str, prompt: &str, joined: bool| {
+        let told = |said: &str, prompt: &str| {
             let said = (said.to_string(), composer::Extra::default());
-            with_before(Some(&said), "workflow:o/w", prompt, joined)
+            with_before(Some(&said), "workflow:o/w", prompt)
         };
-        let then = turn_line::THEN;
-        assert_eq!(told("blue", "go", false), "The person wrote:\n\nblue\n\ngo");
+        assert_eq!(told("blue", "go"), "The person wrote:\n\nblue\n\ngo");
         assert_eq!(
-            told("The person chose ok: blue", "go", false),
+            told("The person chose ok: blue", "go"),
             "The person chose ok: blue\n\ngo"
-        );
-        assert_eq!(
-            told("blue", &format!("Combine.{then}go"), true),
-            format!("Combine.{then}The person wrote:\n\nblue\n\ngo")
         );
         // A command of the agent's own stays first, or it would be none.
         assert_eq!(
-            told("blue", "/review now", false),
+            told("blue", "/review now"),
             "/review now\n\nThe person wrote:\n\nblue"
         );
+    }
+
+    /// A step's start that takes the place of a waiting request to combine ends that one's row, and its own behind it, in
+    /// the write that begins its turn: a start that fails there leaves both, and what the person said for the step.
+    #[test]
+    fn a_start_that_takes_a_requests_place_ends_it_as_it_begins() {
+        let c = one_task_waiting();
+        c.execute_batch(
+            r#"INSERT INTO turn_line (task_id, session_id, pos, since, how, account, read_only, prompt, preface, request, by,
+                   principal, extra, again, chain, hop)
+                 VALUES (1, 1, 1, 1, 'turn', 'claude', 0, 'Combine.', '', '', 'workroom', '', '{"ask": "combine"}', '', 0, 0);
+               INSERT INTO workflow_kept (task_id, kind, data, ts) VALUES (1, 'said_before', '{"text": "make it blue"}', 1);"#,
+        )
+        .unwrap();
+        let start = serde_json::json!({"how": "turn", "stopped": 0, "again": "", "extra": "{}", "prompt": "Work."});
+        turn_behind::put_behind_in(&c, 1, &start).unwrap();
+        let row = || TurnRow {
+            prompt: "Work.",
+            told_combine: Told::OnTheWay,
+            over_ask: true,
+            ..waiting_row(None)
+        };
+        let waits = || {
+            count(
+                &c,
+                "SELECT (SELECT COUNT(*) FROM turn_line) * 10 + (SELECT COUNT(*) FROM turn_behind)",
+            )
+        };
+        assert!(begin_in_db(&c, &row(), |_| Err("over budget".into())).is_err());
+        assert_eq!(waits(), 11, "nothing is lost with a start that fails");
+        let begun = begin_in_db(&c, &row(), |_| Ok(Vec::new()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(waits(), 0, "and neither begins a second time");
+        assert_eq!(begun.prompt, "The person wrote:\n\nmake it blue\n\nWork.");
+        assert_eq!(count(&c, "SELECT told_combine FROM turns"), 2);
     }
 
     /// A message that waited while the person said more stands between what they said before it and since. Once that is

@@ -168,7 +168,7 @@ mod tests {
             marks,
             ..Extra::default()
         };
-        extra.text_after("Please.")
+        extra.text_after("Please.", true)
     }
 
     #[test]

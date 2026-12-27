@@ -665,6 +665,10 @@ check that you send back from the item's page.
 - Where it cannot run now (its file is gone, its account rests after its usage limit or is not signed in), the agent of
   the step the item is in takes the turn, or the item's own agent where the step names none or its agent only reads or tries things. One
   line in the conversation says so. That does not make it the one who wrote the work.
+- An agent that starts in the item for something else before the two are one, and may write, is told of both versions and
+  combines them on its way: one turn does both, and the item's page names that agent while it runs. A turn that a message
+  started, yours or another agent's, may leave them as they are; then it is done, but the item stays in its step and says
+  why: what follows a turn waits until the two are one, and an outcome the agent gave is not kept.
 - The agent of a step with `access: read` or `access: try` is never asked. One in plan mode shows you its plan first, as in any turn. The
   turn may change the work whatever the step's `access` says, which is about the step's own agent.
 - The item stays in the step it was in. The turn is none of the step's: its `turn_end` list does not run, no outcome is
@@ -1314,13 +1318,12 @@ stay with the item, and the conversation says so where the turn left the line an
 where a step's agent cannot start at all, for whatever reason (its file or the step's prompt file is missing or broken,
 the project is paused, a budget is used up): the line that says why the item stopped then says that your words are
 kept, and to run the step again where something else would ask you for them once more. What Workroom asks for itself,
-such as combining two versions, is not told them while the step's turn waits, unless it was joined to that turn: then
-they stand ahead of the step's part. A message of yours that waits in the line stays a turn of its own, after the
+such as combining two versions, is not told them while the step's turn waits: they go to that turn. A message of yours that waits in the line stays a turn of its own, after the
 step's. Where no agent of a step starts first, that turn is told your other words with it: those you said before the
 message ahead of it, those you said since behind it. The conversation shows the message as you wrote it.
 
-A move to the step the task is in changes nothing, unless it says `"again": true`: then the step is entered again,
-as if the task had just come into it. It is the way to run a step once more whose agent could not start (its model
+A move to the step the task is in changes nothing, and is refused with 409 where it has a `message`, which nobody would
+be told; unless it says `"again": true`: then the step is entered again, as if the task had just come into it. It is the way to run a step once more whose agent could not start (its model
 server failed, say) or whose command failed. A message to the task does not do that: it goes to the step's agent
 as a message, and sets off neither the step's prompt nor its `enter` list. Running it again is a move like any
 other in the record (`task.move` with `"again": true`, the same step as `from` and `to`), adds a visit, and is

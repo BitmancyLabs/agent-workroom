@@ -235,7 +235,7 @@ row_struct! {
         /// What its agent might do, with `tries`: the two are read together, in `engine/access.rs` alone.
         read_only: i64,
         tries: i64,
-        /// 1: it may conclude a combining of two versions (`Extra::may_combine`).
+        /// What its agent was told of files with two versions (`engine/combining.rs`, `Told`).
         told_combine: i64,
         /// Who started it (the record's actor), who set that off (empty when nothing did), and what was asked without
         /// the words a start again put around it.

@@ -22,6 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use base64ct::{Base64, Encoding};
 use worktree::{Choice, Clash, Side, Version};
 
+use super::combining::Told;
 use super::*;
 
 /// The folder the versions are in, below `shares::SHARE_ROOT`.
@@ -782,7 +783,7 @@ impl Engine {
     }
 
     /// Whether the person had the agent look for where the text of a removed file belongs, which was found nowhere.
-    fn asked_to_look(&self, task_id: i64, two: &TwoVersions) -> bool {
+    pub(super) fn asked_to_look(&self, task_id: i64, two: &TwoVersions) -> bool {
         let top = self.versions_dir(task_id);
         two.can_be_looked_for()
             && Self::names_of(two)
@@ -1102,12 +1103,13 @@ impl Engine {
     /// well, and give those still to be settled. `removed` are the files the agent itself removed in this turn: one the
     /// project removed too is settled, as both sides agree. A file that is only not there (a turn that was cut, a copy
     /// that had to be cleared) is not in it, and is asked about. `brought` are the files it changed. A turn that may not
-    /// conclude the update (`concludes`, `turn/keep_work.rs`) settles none.
+    /// conclude the update (`concludes`, `turn/keep_work.rs`) settles none, and one that a message started only files it
+    /// changed.
     pub(super) fn agent_settled(
         &self,
         task_id: i64,
         sid: i64,
-        concludes: Result<(), &'static str>,
+        (concludes, told): (Result<(), &'static str>, Told),
         brought: &[String],
         removed: &[String],
     ) -> Result<Vec<TwoVersions>, String> {
@@ -1136,11 +1138,12 @@ impl Engine {
                 self.say_both_removed(task_id, sid, &two);
                 continue;
             }
-            if !worktree::is_combined(&m.dir, &c) {
+            let changed = brought.contains(&c.file);
+            let left_alone = concludes.is_ok() && told == Told::Message && !changed;
+            if left_alone || !worktree::is_combined(&m.dir, &c) {
                 left.push(two);
                 continue;
             }
-            let changed = brought.contains(&c.file);
             let why = if concludes.is_err() {
                 concludes
             } else if !two.both_have_it() {

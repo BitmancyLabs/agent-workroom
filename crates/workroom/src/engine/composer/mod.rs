@@ -10,6 +10,7 @@ mod marks;
 mod queue;
 
 use super::attached_folder::{saved_dir, SAVED_DIR};
+use super::combining::Told;
 pub(super) use attachments::attachments_of;
 use attachments::doc_size;
 pub(super) use queue::{queue_message, queued_back, queued_in, take_queued};
@@ -99,9 +100,13 @@ pub(super) struct Extra {
     pub ask: super::writer::Ask,
     /// That agent was asked already, and its account turned out not to be signed in: the next one takes it.
     pub not_writer: bool,
-    /// The turn may conclude a combining of two versions that is under way ([`Extra::may_combine`]). Kept with the turn
-    /// (`turns.told_combine`) and with every start again of it.
-    pub told_combine: bool,
+    /// What the turn's agent is told of files with two versions (`combining.rs`), decided as the turn begins. That it was
+    /// asked to combine them is kept with a start again of it.
+    pub told_combine: Told,
+    /// The words of that, in a turn that is for something else: made as it begins, and kept with none that waits.
+    pub to_combine: String,
+    /// The turn of the line waited behind what Workroom asks for itself, and takes its place (`Engine::start_instead`).
+    pub over_ask: bool,
     /// The turn's words and attachments without the person's: what is kept of a turn that waits. Said of one start alone.
     pub apart: Option<Box<Apart>>,
     /// Of a message that waited while the person said more: what they had said before it and no agent was told. What was
@@ -144,24 +149,6 @@ pub(super) struct Doc {
 }
 
 impl Extra {
-    /// Say of a turn that `by` starts whether it may conclude a combining: Workroom asks for that with it, or it is a
-    /// person's message, as that is a way to end one by hand. A start again is what the turn was, whoever began that.
-    pub(super) fn may_combine(&mut self, by: &str) {
-        let again = self.from_line
-            || self.front
-            || self.after_limit.is_some()
-            || self.after_restart.is_some();
-        let message = by == "person" && (self.queued.is_some() || !again);
-        self.told_combine |= match self.ask {
-            super::writer::Ask::Combine => true,
-            super::writer::Ask::Mend => false,
-            super::writer::Ask::Nothing => message,
-        };
-        if let Some(apart) = &mut self.apart {
-            apart.extra.told_combine = self.told_combine;
-        }
-    }
-
     /// Whether the message has anything attached.
     pub fn attached(&self) -> bool {
         !self.images.is_empty() || !self.files.is_empty() || !self.docs.is_empty()
@@ -185,15 +172,15 @@ impl Extra {
         names
     }
 
-    /// The text of the attached files, put after the person's words.
-    pub fn text_after(&self, prompt: &str) -> String {
-        let mut text = if self.preface.is_empty() {
+    /// The turn's words `prompt` with what Workroom tells before them, and the text of the attached files after them.
+    /// `persons`: they are the person's own message, and stand below a heading that says so.
+    pub fn text_after(&self, prompt: &str, persons: bool) -> String {
+        let mut told = combining::with_more(self.preface.clone(), &self.to_combine);
+        let mut text = if told.is_empty() || !persons {
             prompt.to_string()
         } else {
-            format!(
-                "[Workroom] {}\n\n[The person's message]\n\n{prompt}",
-                self.preface
-            )
+            let told = std::mem::take(&mut told);
+            format!("[Workroom] {told}\n\n[The person's message]\n\n{prompt}")
         };
         text.push_str(&self.marks_told());
         let by = if self.by_lead {
@@ -237,11 +224,9 @@ impl Extra {
                 self.folders
             ));
         }
-        if !self.messages.is_empty() {
-            text = format!(
-                "[Workroom] {}\n\n[What started this turn]\n\n{text}",
-                self.messages
-            );
+        let first = combining::with_more(self.messages.clone(), &told);
+        if !first.is_empty() {
+            text = format!("[Workroom] {first}\n\n[What started this turn]\n\n{text}");
         }
         text
     }
@@ -407,6 +392,10 @@ impl Engine {
         // A finished or discarded task takes more work: the message reopens it, and the agent is told how.
         if let Some(preface) = self.reopen(task_id, &text)? {
             extra.preface = preface;
+            // That says what to do about files with two versions too.
+            if self.combining(task_id) {
+                extra.told_combine = Told::Asked;
+            }
         }
         let task = self.row("tasks", task_id)?;
         // While the item's account rests after its usage limit, and no account of `agent.fallback` can take the
@@ -526,46 +515,97 @@ impl Engine {
 mod tests {
     use super::*;
 
-    /// Which turns may conclude a combining, and that it is kept with one that waits or starts again.
+    /// What a turn that begins is told of files with two versions, and that only having been asked is kept with one that
+    /// waits or starts again: any other is told anew.
     #[test]
-    fn a_turn_may_combine_when_it_was_asked_to_or_a_message_began_it() {
-        use crate::engine::{rest::AfterLimit, writer::Ask};
-        let may = |by: &str, mut extra: Extra| {
-            extra.may_combine(by);
-            (
-                extra.told_combine,
-                Extra::from_stored(&extra.stored_whole()).told_combine,
-            )
-        };
+    fn a_turn_is_told_of_two_versions_by_what_it_is_for_and_what_its_agent_may_do() {
+        use crate::engine::{writer::Ask, Access, Engine};
+        let told = |by: &str, access, extra: &Extra| Engine::told_of(by, "do it", access, extra);
+        let kept = |extra: &Extra| Extra::from_stored(&extra.stored_whole());
         let asks = |ask| Extra {
             ask,
             ..Extra::default()
         };
-        for by in ["workroom", "workflow:default/a", "person"] {
-            assert_eq!(may(by, asks(Ask::Combine)), (true, true), "{by}");
-            assert_eq!(may(by, asks(Ask::Mend)), (false, false), "{by}");
-            let message = by == "person";
-            assert_eq!(may(by, Extra::default()), (message, message), "{by}");
+        for (by, else_) in [
+            ("workroom", Told::OnTheWay),
+            ("workflow:default/a", Told::OnTheWay),
+            ("agent:default/a", Told::OnTheWay),
+            ("person", Told::Message),
+        ] {
+            let of = |extra: &Extra| told(by, Access::Writes, extra);
+            assert_eq!(of(&Extra::default()), else_, "{by}");
+            assert_eq!(of(&asks(Ask::Combine)), Told::Asked, "{by}");
+            // A failed check to mend is no message of the person's own, also where they press the button.
+            assert_eq!(of(&asks(Ask::Mend)), Told::OnTheWay, "{by}");
+            for told_combine in [Told::OnTheWay, Told::Message, Told::Asked] {
+                let mut extra = asks(Ask::Nothing);
+                extra.told_combine = told_combine;
+                let again = match told_combine {
+                    Told::Asked => Told::Asked,
+                    _ => else_,
+                };
+                assert_eq!(of(&kept(&extra)), again, "{by} {told_combine:?}");
+            }
+            for access in [Access::Reads, Access::Tries] {
+                assert_eq!(told(by, access, &Extra::default()), Told::Nothing);
+            }
+            let command = Engine::told_of(by, "/compact", Access::Writes, &asks(Ask::Combine));
+            assert_eq!(command, Told::Nothing, "{by}");
         }
-        // A start again is what the turn was, also where a person had begun one that asked for something else.
-        for told_combine in [true, false] {
-            let again = Extra {
-                told_combine,
-                after_restart: Some(AfterLimit::default()),
-                ..Extra::default()
-            };
-            assert_eq!(may("person", again), (told_combine, told_combine));
-        }
-        // A message that waited in the line is still one.
-        let waited = Extra {
-            from_line: true,
-            queued: Some(7),
+        // A message that Workroom itself starts again at once is still one.
+        let message = Extra {
+            told_combine: Told::Message,
             ..Extra::default()
         };
-        assert!(may("person", waited).0);
-        // Joined in the line, the request is `first`.
+        assert_eq!(told("workroom", Access::Writes, &message), Told::Message);
+        // So is another agent's, but not a step's turn that one led to.
+        crate::engine::acting::with_principal("message:3", || {
+            let plain = Extra::default();
+            assert_eq!(told("workroom", Access::Writes, &plain), Told::Message);
+            let step = told("workflow:default/a", Access::Writes, &plain);
+            assert_eq!(step, Told::OnTheWay);
+        });
+        // Joined in the line before an update of Workroom, the request is `first`, and its words are in the prompt.
         let joined = |ask: &str| Extra::from_stored(&json!({"first": {"ask": ask}})).told_combine;
-        assert!(joined("combine") && !joined("mend"));
+        assert_eq!(
+            [joined("combine"), joined("mend")],
+            [Told::Asked, Told::Nothing]
+        );
+    }
+
+    #[test]
+    fn what_is_told_of_two_versions_stands_before_what_the_turn_is_for() {
+        let mut extra = Extra {
+            to_combine: "Combine a.".into(),
+            ..Extra::default()
+        };
+        let text = "[Workroom] Combine a.\n\n[The person's message]\n\ndo it";
+        assert_eq!(extra.text_after("do it", true), text);
+        extra.preface = "It is yours now.".into();
+        assert!(extra
+            .text_after("do it", true)
+            .starts_with("[Workroom] It is yours now.\n\nCombine a.\n\n["));
+        assert!(!extra.stored_whole().to_string().contains("Combine a."));
+        // What is not the person's message is not called so: one heading, whatever is told.
+        extra.messages = "From item 5: hello".into();
+        assert_eq!(
+            extra.text_after("do it", false),
+            "[Workroom] From item 5: hello\n\nIt is yours now.\n\nCombine a.\n\n[What started this turn]\n\ndo it"
+        );
+        let persons = |by: &str, ask| {
+            let mut ctx = crate::engine::TurnCtx::for_tests();
+            (ctx.by, ctx.extra.ask) = (by.into(), ask);
+            ctx.persons_message()
+        };
+        use crate::engine::writer::Ask;
+        assert!(persons("person", Ask::Nothing));
+        for (by, ask) in [
+            ("person", Ask::Mend),
+            ("workroom", Ask::Nothing),
+            ("workflow:default/a", Ask::Nothing),
+        ] {
+            assert!(!persons(by, ask), "{by} {ask:?}");
+        }
     }
 
     /// A message comes in just as another turn of the task starts, one Workroom starts by itself: whoever wrote it did

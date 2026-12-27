@@ -1,14 +1,15 @@
 //! Area: Workflow.
 //!
 //! The turns that wait behind a task's first in the line of turns (`turn_line.rs`), whole, in `turn_behind`. A task has one
-//! place in that line, and what comes to it meanwhile takes the place over or joins it. While its agent is paused
-//! (`agent_pause.rs`) that would lose work, so three things can stand one after the other for one task then, and no more
-//! of each than one:
+//! place in that line, and what comes to it meanwhile takes the place over. Where that would lose work, as while its agent
+//! is paused (`agent_pause.rs`), three things can stand one after the other for one task, and no more of each than one:
 //!
 //! - **a turn that was under way**: the pause stopped it (`turn_line.stopped`), or a usage limit or a restart had cut it
 //!   (`turn_line.again`). It goes on before anything new begins;
 //! - **what Workroom asks for itself** (`writer.rs`), which goes before both, as another agent may take it;
 //! - **the start of a step's agent**. A newer one of these takes the place of an older one that never began, as in the line.
+//!   Where it waits behind the request to combine two versions and could start now, it does so in that one's place, and
+//!   its agent is told of them on the way (`Engine::start_instead`).
 //!
 //! The next one comes up when the one before it has ended for good, or leaves the line with no turn (`Engine::come_up`).
 //!
@@ -43,7 +44,7 @@ pub(super) fn is_ask(row: &Value) -> bool {
 }
 
 /// Whether it is a start that never began, and none that Workroom asks for itself.
-fn is_steps_start(row: &Value) -> bool {
+pub(super) fn is_steps_start(row: &Value) -> bool {
     row["how"] == "turn" && !goes_on(row) && !is_ask(row)
 }
 
@@ -60,18 +61,20 @@ pub(super) fn start_waits_in(c: &Connection, task_id: i64) -> Result<bool, Strin
     }))
 }
 
-/// Whether the task's turn in the line is one that something Workroom asks for was joined to (`Engine::line_up`).
-pub(super) fn is_joined_in(c: &Connection, task_id: i64) -> Result<bool, String> {
-    let row = db::one(
-        c,
-        "SELECT 1 FROM turn_line WHERE task_id = ?1 AND how = 'turn' AND json_valid(extra) AND json_extract(extra, '$.first.ask') IS NOT NULL",
-        params![task_id],
-    )?;
-    Ok(row.is_some())
+/// Whether it is Workroom's request to combine two versions: not the one to see to a command that failed, which goes out
+/// the same way and is about something else.
+pub(super) fn asks_to_combine(row: &Value) -> bool {
+    row["how"] == "turn"
+        && composer::Extra::stored_in(row).ask == writer::Ask::Combine
+        && !made::asks_about_made(row["prompt"].as_str().unwrap_or(""))
 }
 
 /// Take the turns out that wait behind the task's first and that `which` says. Says how many.
-fn drop_in(c: &Connection, task_id: i64, which: impl Fn(&Value) -> bool) -> Result<usize, String> {
+pub(super) fn drop_in(
+    c: &Connection,
+    task_id: i64,
+    which: impl Fn(&Value) -> bool,
+) -> Result<usize, String> {
     let rows = db::rows(
         c,
         "SELECT id, turn FROM turn_behind WHERE task_id = ?1",
