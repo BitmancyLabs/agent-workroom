@@ -102,6 +102,9 @@ pub(super) struct Extra {
     /// The turn may conclude a combining of two versions that is under way ([`Extra::may_combine`]). Kept with the turn
     /// (`turns.told_combine`) and with every start again of it.
     pub told_combine: bool,
+    /// The turn is the start again of one that was cut before its agent began (`cut_before.rs`): it is told all of it, and
+    /// nothing of the cut.
+    pub whole: bool,
     /// The turn's words and attachments without the person's: what is kept of a turn that waits. Said of one start alone.
     pub apart: Option<Box<Apart>>,
     /// Of a message that waited while the person said more: what they had said before it and no agent was told. What was

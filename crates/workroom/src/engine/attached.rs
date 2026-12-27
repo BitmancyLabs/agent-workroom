@@ -31,6 +31,9 @@ impl Extra {
         if self.front || self.goes_on {
             v["goes_on"] = json!(true);
         }
+        if self.whole {
+            v["whole"] = json!(true);
+        }
         self.ask_stored(&mut v);
         v
     }
@@ -157,6 +160,7 @@ impl Extra {
             // Its own, or that of the request that was joined to it in the line (`Engine::line_up`).
             told_combine: v["told_combine"] == json!(true)
                 || v["first"]["ask"] == json!(super::writer::Ask::Combine.word()),
+            whole: v["whole"] == json!(true),
             apart: None,
             ahead: v["ahead"].as_str().map(str::to_string),
         }

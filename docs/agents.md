@@ -337,6 +337,15 @@ resets; paid overage does not count). The turn ends, and Workroom:
   so in the conversation, once, as the task's state does; a rest that then lasts longer is one more line. Where you have
   paused its agent too, the line for the rest names both.
 
+**A turn that is cut before its agent has begun.** Until the agent's program has named its conversation nothing of the turn
+is anywhere but in the program that ended. So Workroom keeps what the turn was started with until then, and a turn that a
+restart, the usage limit or a pause of its agent cuts in that time starts again whole: with the same words, pictures and
+files, and with the messages of other agents, which wait again meanwhile. Its agent is told nothing of the cut. In that time
+the running turn is given no message: another agent's, and one you send now, go in as soon as the conversation has its name,
+in the order they came, or after the turn. Two things are not covered: a message of yours that starts a turn before the kept
+one does takes its place, and a program spoken to over the Agent Client Protocol names its conversation just before it is
+given the turn's words, so a cut in between goes on as one in the middle of a turn.
+
 **Going on with another account (`agent.fallback`).** Off unless you list accounts, in order: `claude,work,b`.
 An item whose account is in the list and rests goes on, before its next turn, with the next account of the list that
 does not rest, whose server is not known to be off, and that `agent.kinds` offers for its project, going round from its own. Its cut turn starts again at

@@ -47,6 +47,8 @@ What it does is written in the prompt, one command a line; other lines are ignor
                            (the same conversation, resumed) does what was asked without sleeping again
   waitfor NAME             as sleep, until the check that runs this puts a file NAME in the working folder (flowlib's
                            Workroom.go); the file is taken away again
+  unnamed NAME             the first time in a task: before anything is said, its conversation's name included, wait until
+                           the check that runs this puts a file NAME in the working folder, as `waitfor` does
   patience SECONDS         from here on in this turn, give up on a call of Workroom's own tools after SECONDS, not 20
   net HOST PORT            try to reach HOST:PORT through the proxy and say what came back
   plain TARGET             send the proxy a plain request, `GET TARGET HTTP/1.1`, and say the first line that came back
@@ -621,6 +623,14 @@ while True:
             first = None
     content = first["message"]["content"]
     prompt = "".join(part.get("text", "") for part in content if part.get("type") == "text")
+    for name in [l.strip().partition(" ")[2] for l in prompt.split("\n") if l.strip().startswith("unnamed ")]:
+        marker = os.path.join(store, "unnamed-" + name)
+        if not os.path.exists(marker):
+            os.makedirs(store, exist_ok=True)
+            open(marker, "w").close()
+            while not os.path.exists(name):
+                time.sleep(0.05)
+            os.unlink(name)
     turn_begins()
     state["turns"] += 1
     save_state(state)
