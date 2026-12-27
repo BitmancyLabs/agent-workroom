@@ -3,7 +3,8 @@
 //!
 //! - Whether the server speaks `http://` or `https://` is found out: with neither in the address it is asked in plain
 //!   HTTP, as model servers speak unless they are told otherwise, and over TLS where that is no model server's answer.
-//! - With no port either, the usual ones are asked ([`PLACES`], and 443 over TLS), all at once.
+//! - With no port either, the usual ones are asked ([`PLACES`], and 443 over TLS), all at once and without the key: any
+//!   program may be there. The key goes to the one of them that wants one, and to none where several do.
 //! - The key given with the address goes nowhere it could be read on the way (`agent::server::password_may_go`): such a
 //!   server is asked without it. One that then wants a key is told of, with why it was not sent.
 //! - Where nothing is found, the words say what is wrong and what to look at.
@@ -21,10 +22,14 @@ struct Asked {
 }
 
 impl Asked {
-    /// Whether it is a model server that wants a key it was not sent.
+    /// Whether it is a model server that wants a key, or another one.
+    fn wants_key(&self) -> bool {
+        self.found.as_ref().is_ok_and(|found| found.password)
+    }
+
+    /// Why its key was kept back, of a model server that wants one.
     fn wants_kept_back(&self) -> Option<&String> {
-        let wants = self.found.as_ref().is_ok_and(|found| found.password);
-        self.kept_back.as_ref().filter(|_| wants)
+        self.kept_back.as_ref().filter(|_| self.wants_key())
     }
 }
 
@@ -36,27 +41,20 @@ impl Engine {
         let typed = address_typed(address).map_err(bad_input)?;
         let asked = match (typed.scheme, typed.port) {
             (None, None) => self.ask_usual_ports(&typed, body)?,
-            (None, Some(port)) if port != 443 => {
-                let plain = self.ask_at(&typed, Scheme::Http, port, body)?;
-                match plain.found {
-                    // Something is there, and speaks otherwise: over TLS, it may be.
-                    Err(Nope::NoHttp | Nope::Silent | Nope::Other(_)) => {
-                        let over_tls = self.ask_at(&typed, Scheme::Https, port, body)?;
-                        match over_tls.found {
-                            Err(Nope::NoConn(NoConn::NoTls | NoConn::Slow)) => vec![plain],
-                            _ => vec![over_tls],
-                        }
-                    }
-                    _ => vec![plain],
-                }
-            }
+            (None, Some(port)) => vec![self.ask_either(&typed, port, body)?],
             _ => {
                 let server = server_at(&typed.base_url())?;
                 vec![self.ask_at(&typed, server.scheme, server.port, body)?]
             }
         };
+        let locked = asked.iter().filter(|one| one.wants_key()).count();
         let said = match asked.iter().find_map(Asked::wants_kept_back) {
             Some(why) => Some(why.clone()),
+            None if locked > 1 && key_given(body) => Some(format!(
+                "More than one server on {0} wants a key, so yours was sent to none of them. Give the port of yours \
+                 too, such as {0}:8000.",
+                typed.host
+            )),
             None if asked.iter().any(|one| one.found.is_ok()) => None,
             None => Some(why_none(&typed, &asked)),
         };
@@ -67,16 +65,54 @@ impl Engine {
         Ok(json!({"servers": servers, "said": said}))
     }
 
+    /// An address in full: how its server is spoken to is asked of it, without a key, where the person did not say.
+    pub(in crate::engine) fn found_out(&self, typed: &Typed) -> R<String> {
+        match (typed.scheme, typed.port) {
+            (None, Some(port)) => {
+                let one = self.ask_either(typed, port, &Value::Null)?;
+                Ok(one.server.base_url())
+            }
+            _ => Ok(typed.base_url()),
+        }
+    }
+
+    /// Ask in plain HTTP, and over TLS where something else than a model server answers so.
+    fn ask_either(&self, typed: &Typed, port: u16, body: &Value) -> R<Asked> {
+        if port == 443 {
+            return self.ask_at(typed, Scheme::Https, port, body);
+        }
+        let plain = self.ask_at(typed, Scheme::Http, port, body)?;
+        use NoConn::{Ended, NoTls, Silent, Slow};
+        if !matches!(
+            plain.found,
+            Err(Nope::NoHttp | Nope::Other(_) | Nope::NoConn(Ended | Silent))
+        ) {
+            return Ok(plain);
+        }
+        let over_tls = self.ask_at(typed, Scheme::Https, port, body)?;
+        Ok(match over_tls.found {
+            Err(Nope::NoConn(NoTls | Slow | Ended | Silent)) => plain,
+            _ => over_tls,
+        })
+    }
+
     fn ask_at(&self, typed: &Typed, scheme: Scheme, port: u16, body: &Value) -> R<Asked> {
         let server = server_at(&format!("{}://{}:{port}", scheme.word(), typed.host))?;
         self.may_be_asked(&server)?;
-        let given = |key: &str| body[key].as_str().is_some_and(|v| !v.trim().is_empty());
-        let kept_back = password_may_go(scheme, &server.host)
+        let mut kept_back = password_may_go(scheme, &server.host)
             .err()
-            .filter(|_| given("password") || given("account"));
+            .filter(|_| key_given(body));
         let password = match kept_back {
             Some(_) => None,
-            None => self.password_for(&server, body)?,
+            None => match self.password_for(&server, body) {
+                Ok(password) => password,
+                Err(no) if typed_in(body, "password") => return Err(no),
+                // The key kept for an account is for another place: this one is asked without it.
+                Err(no) => {
+                    kept_back = Some(no.text);
+                    None
+                }
+            },
         };
         let found = look_in(&server, password.as_ref(), SERVER_TIME);
         Ok(Asked {
@@ -92,17 +128,33 @@ impl Engine {
             .chain([(Scheme::Https, 443)])
             .filter(|(_, port)| !self.is_this_page(&typed.host, *port))
             .collect();
-        std::thread::scope(|scope| {
+        let mut all: Vec<Asked> = std::thread::scope(|scope| {
             let asked: Vec<_> = places
                 .into_iter()
-                .map(|(scheme, port)| scope.spawn(move || self.ask_at(typed, scheme, port, body)))
+                .map(|(scheme, port)| {
+                    scope.spawn(move || self.ask_at(typed, scheme, port, &Value::Null))
+                })
                 .collect();
             asked
                 .into_iter()
                 .filter_map(|one| one.join().ok())
-                .collect()
-        })
+                .collect::<R<_>>()
+        })?;
+        let mut locked = all.iter_mut().filter(|one| one.wants_key());
+        if let (Some(one), None) = (locked.next(), locked.next()) {
+            *one = self.ask_at(typed, one.server.scheme, one.server.port, body)?;
+        }
+        Ok(all)
     }
+}
+
+/// Whether a form came with a key: one typed there, or the one kept for its account.
+fn key_given(body: &Value) -> bool {
+    typed_in(body, "password") || typed_in(body, "account")
+}
+
+fn typed_in(body: &Value, key: &str) -> bool {
+    body[key].as_str().is_some_and(|v| !v.trim().is_empty())
 }
 
 /// The ports asked at an address that names none.
@@ -124,6 +176,14 @@ fn why_none(typed: &Typed, asked: &[Asked]) -> String {
         return no(one).map_or_else(String::new, |why| why.said(&one.server));
     }
     let host = &typed.host;
+    // A server is there, and only its certificate stands in the way.
+    let cert = |one: &Asked| match no(one)? {
+        Nope::NoConn(why @ NoConn::Cert(_)) => Some(why.said(&one.server)),
+        _ => None,
+    };
+    if let Some(said) = asked.iter().find_map(cert) {
+        return said;
+    }
     let all = |why: NoConn| asked.iter().all(|one| no(one) == Some(Nope::NoConn(why)));
     if let Some(one) = asked.first().filter(|_| all(NoConn::NoName)) {
         return NoConn::NoName.said(&one.server);
@@ -145,10 +205,6 @@ impl Nope {
         let place = server.place();
         match self {
             Nope::NoConn(why) => why.said(server),
-            Nope::Silent => format!(
-                "{place} takes a connection but doesn't answer. The server may be starting, or have much to do: try \
-                 again in a while."
-            ),
             Nope::NoHttp => format!(
                 "Something answers at {place}, but not the way a model server does. Check the port."
             ),

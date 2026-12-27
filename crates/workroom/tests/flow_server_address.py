@@ -8,8 +8,8 @@ from weblib import signed_for
 class Server:
     """A stand-in in the shape of vLLM's server: its list of models with their size, a tool call for a question, and with
     `word` a 401 to whoever does not bring that key. `at`: the address it listens at. `signed`: a certificate and its key, for
-    one that is spoken to over TLS. `asked` has the path and the key of every request."""
-    def __init__(self, at="127.0.0.1", word=None, signed=None, models=("qwen-of-the-house",)):
+    one that is spoken to over TLS. `to`: it sends everybody on to there. `asked` has the path and the key of every request."""
+    def __init__(self, at="127.0.0.1", word=None, signed=None, models=("qwen-of-the-house",), to=None):
         me, self.asked = self, []
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -25,7 +25,9 @@ class Server:
                 if word and self.headers.get("authorization") != f"Bearer {word}":
                     status, body = 401, {"error": "Unauthorized"}
                 data = json.dumps(body).encode()
-                self.send_response(status)
+                self.send_response(302 if to else status)
+                if to:
+                    self.send_header("location", to + self.path)
                 self.send_header("content-type", "application/json"); self.send_header("content-length", str(len(data)))
                 self.end_headers(); self.wfile.write(data)
             do_GET = do_POST = answer
@@ -60,8 +62,10 @@ def server_address(base, others):
     help. A key is never sent over plain HTTP to another computer, also not to find that out."""
     word, far_at = "kk-" + uuid.uuid4().hex, own_address()
     ca, cert, key = signed_for(base / "address-tls", "DNS:localhost,IP:127.0.0.1")
-    made = [Server(), Server(word=word), Server(word=word, signed=(cert, key)), Server(at=far_at, word=word), Server(at=far_at)]
-    plain, locked, tls, far, far_open = made
+    made = [Server(), Server(word=word), Server(word=word, signed=(cert, key)), Server(at=far_at, word=word), Server(at=far_at),
+            Server(at="127.0.0.2", signed=(cert, key))]
+    plain, locked, tls, far, far_open, other_name = made
+    moved = Server(to=f"http://127.0.0.1:{plain.port}"); made.append(moved)
     closed = socket.socket(); closed.bind(("127.0.0.1", 0))
     try:
         cfg = base / "address-settings" / "config.toml"
@@ -107,15 +111,22 @@ def server_address(base, others):
         got = find("127.0.0.1")
         check([s["base_url"] for s in got["servers"]] == [f"http://127.0.0.1:{p}" for p in (locked.port, plain.port)] and time.monotonic() - begun < 8,
               "with no port the usual ones are asked", str(got)[:400])
+        strangers, before = len(plain.asked), len(locked.asked)
+        got = find("127.0.0.1", password=word)
+        check([(s["password"], len(s["models"])) for s in got["servers"]] == [(False, 1), (False, 1)] and got["said"] is None
+              and not any(word in (a or "") for _, a in plain.asked[strangers:]) and word not in (locked.asked[before][1] or "") and locked.asked[-1][1] == f"Bearer {word}",
+              "a key given with no port goes to the one server that wants one, and to no other", str((plain.asked[strangers:], locked.asked[before:], got)).replace(word, "THE KEY")[:500])
 
         # What is wrong, in words that help.
         wrong = []
         for typed, why in ((f"127.0.0.1:{closed.getsockname()[1]}", "Is the server running"), ("no-such-computer.invalid:8000", "No computer named no-such-computer.invalid"),
-                           (f"https://127.0.0.1:{plain.port}", "not over https://"), (h.url.replace("127.0.0.1", "localhost"), None)):
+                           (f"https://127.0.0.1:{plain.port}", "not over https://"),
+                           (f"https://127.0.0.2:{other_name.port}", "is for another name"), (f"127.0.0.2:{other_name.port}", "is for another name"),
+                           (f"127.0.0.1:{moved.port}", "sends on to another address"), (h.url.replace("127.0.0.1", "localhost"), None)):
             status, got = h.call("POST", "/api/model-servers/find", {"base_url": typed})
             if why is None and not (status == 400 and "own page" in got["error"]) or why and (got.get("servers") != [] or why not in got["said"]):
                 wrong.append((typed, status, got))
-        for typed, why in (("192.0.2.50:80a", "from 1 to 65535"), ("me:pw@gpu:8000", "field of its own"), ("gpu:8000/llm", "behind a path")):
+        for typed, why in (("192.0.2.50:80a", "from 1 to 65535"), ("me:pw@gpu:8000", "field of its own"), ("ftp://me:pw@gpu", "field of its own"), ("gpu:8000/llm", "behind a path")):
             status, got = h.call("POST", "/api/model-servers/find", {"base_url": typed})
             if status != 400 or why not in got["error"] or "me:pw" in got["error"]:
                 wrong.append((typed, status, got))
@@ -124,6 +135,10 @@ def server_address(base, others):
         # An account takes the address in the same way, and the settings file has it whole; so does a terminal.
         h.ok("POST", "/api/accounts", {"id": "house", "kind": "model", "base_url": f"127.0.0.1:{plain.port}/v1", "model": "qwen-of-the-house"})
         row = lambda id: next(a for a in h.ok("GET", "/api/accounts")["accounts"] if a["id"] == id)
+        h.ok("POST", "/api/accounts", {"id": "house-tls", "kind": "model", "base_url": f"localhost:{tls.port}", "model": "another-name", "wants_password": True})
+        tried = h.ok("POST", "/api/model-servers/try", {"kind": "model", "base_url": f"localhost:{tls.port}", "model": "qwen-of-the-house", "password": word})
+        check(row("house-tls")["base_url"] == f"https://localhost:{tls.port}" and tried["works"] is True,
+              "how a server is spoken to is found out for an account and for a try too", str((row("house-tls"), tried))[:500])
         check(f'base_url = "http://127.0.0.1:{plain.port}"\n' in cfg.read_text() and row("house")["usage"]["model_listed"] is True,
               "an account is saved from an address as it is typed", cfg.read_text()[-400:])
         out = subprocess.run([WORKROOM, "config", "account", "house", "set", "base_url", f"localhost:{plain.port}"], env=dict(h.env, WORKROOM_HOME=str(h.home)),

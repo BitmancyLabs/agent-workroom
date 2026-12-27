@@ -532,7 +532,7 @@ impl Engine {
     /// that id is taken.
     pub fn add_account(self: &Arc<Self>, body: &Value, open: Option<&str>) -> R<Value> {
         let mut text = text_of(body, None);
-        full_address(&mut text)?;
+        text.base_url = self.full_address(&text)?;
         let given = body["id"].as_str().map(str::trim).filter(|s| !s.is_empty());
         let mut id = match given {
             Some(id) => id.to_string(),
@@ -634,6 +634,16 @@ impl Engine {
         }))
     }
 
+    /// The server's address of a form in full: a person types it as they know it (`agent::server::address_typed`), and the
+    /// settings file has it whole. A model server is asked how it is spoken to where they did not say.
+    fn full_address(&self, text: &AccountText) -> R<String> {
+        let keyed = !text.key_header.is_empty() || !text.api.is_empty();
+        if keyed || text.base_url.is_empty() {
+            return agent::server::address_in_full(&text.base_url, keyed).map_err(bad_input);
+        }
+        self.found_out(&agent::server::address_typed(&text.base_url).map_err(bad_input)?)
+    }
+
     /// An account changed in place. A key the body leaves out stays as it is; an empty value takes it out. Asked from
     /// one organization (`open`), what uses it in the others is counted, not named.
     pub fn change_account(
@@ -642,12 +652,19 @@ impl Engine {
         body: &Value,
         open: Option<&str>,
     ) -> R<Value> {
+        // A new address is made whole first, outside the lock: its server may be asked, which can take a few seconds.
+        let now = self.written(&Settings::load().map_err(unusable)?, id)?;
+        let new = text_of(body, Some(&now));
+        let address = match new.base_url == now.base_url {
+            true => None,
+            false => Some(self.full_address(&new)?),
+        };
         let one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(unusable)?;
         let was = self.written(&before, id)?;
         let mut text = text_of(body, Some(&was));
-        if text.base_url != was.base_url {
-            full_address(&mut text)?;
+        if let Some(address) = address {
+            text.base_url = address;
         }
         if text == was {
             let (account, text) = self.account_in(&before, id)?;
@@ -1111,14 +1128,6 @@ fn id_of_name(label: &str, nth: usize) -> String {
         .take(accounts::MAX_ID - end.len())
         .collect();
     format!("{}{end}", start.trim_end_matches('-'))
-}
-
-/// The server's address of a form in full: a person types it as they know it (`agent::server::address_typed`), and the
-/// settings file has it whole.
-fn full_address(text: &mut AccountText) -> R<()> {
-    let keyed = !text.key_header.is_empty() || !text.api.is_empty();
-    text.base_url = agent::server::address_in_full(&text.base_url, keyed).map_err(bad_input)?;
-    Ok(())
 }
 
 /// An account's values from the page's JSON. With `was`, a key the body does not hold keeps its value.

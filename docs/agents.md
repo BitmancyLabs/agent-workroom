@@ -371,7 +371,9 @@ says it, and a name. You can still change each.
 - Nothing has to stand in front of the address: Workroom asks over `http://` first, as model servers speak unless they are
   told otherwise, and over `https://` where that is no model server's answer. With `http://` or `https://` in front only that
   is asked. The `/v1` that other programs want at the end is taken off.
-- With no port, the makers' default ports in the table below are asked at that address, and 443 over `https://`.
+- With nothing but a name or an IP address, the makers' default ports in the table below are asked there, and 443 over
+  `https://`, all without the key: it goes only to the one server among them that wants one. With `http://` or `https://` in
+  front and no port, that is port 80 or 443.
 - An `https://` server's certificate must hold: signed by an authority this computer trusts, for the name in the address.
 - Where no server is found, the form says what is wrong and what to look at: nothing listens at that port (many servers listen
   to their own computer alone until they are started with `--host 0.0.0.0`, Ollama with `OLLAMA_HOST=0.0.0.0`), the computer
@@ -549,8 +551,8 @@ goes on by itself:
 
 Off means that nothing listens at the address, that the connection is ended with no answer (a tunnel whose other end is
 gone), or that the server says it can't serve yet (502, 503 while it loads its model, 504). A server that refuses the password or
-doesn't know the model is there: waiting would not help, and the turn fails with its reason. Of an `https://` server
-only the connection is tried. A server that just says nothing for three seconds may be busy, so it holds no start back;
+doesn't know the model is there: waiting would not help, and the turn fails with its reason. An `https://` server
+whose certificate doesn't hold is there too. A server that just says nothing for three seconds may be busy, so it holds no start back;
 after a failed turn it is asked three times.
 
 You can take the task out of the line, or give it another account: it goes on there at once. With `agent.fallback` it

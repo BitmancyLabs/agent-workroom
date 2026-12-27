@@ -419,6 +419,12 @@ pub fn address_typed(text: &str) -> Result<Typed, String> {
     if text.is_empty() {
         return Err("Give the server’s address and port, such as 192.0.2.50:8000.".into());
     }
+    if text.contains('@') {
+        // The words are not said back: one of them may be a password.
+        return Err(
+            "Leave the name or password out of the address: a key has a field of its own.".into(),
+        );
+    }
     if text.len() > MAX_URL || text.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return bad("an address is one line with no spaces");
     }
@@ -429,12 +435,6 @@ pub fn address_typed(text: &str) -> Result<Typed, String> {
         Some(("https", rest)) => (Some(Scheme::Https), rest),
         Some(_) => return bad("an address starts with http:// or https://, or with neither"),
     };
-    if rest.contains('@') {
-        // The words are not said back: one of them may be a password.
-        return Err(
-            "Leave the name or password out of the address: a key has a field of its own.".into(),
-        );
-    }
     let (place, path) = match rest.find(['/', '?', '#', '\\']) {
         Some(at) => rest.split_at(at),
         None => (rest, ""),
@@ -464,8 +464,9 @@ pub fn address_in_full(text: &str, keyed: bool) -> Result<String, String> {
     Ok(typed.base_url())
 }
 
-/// The start of what somebody typed, for a sentence.
+/// The start of what somebody typed, for a sentence, without what follows a `?`: there may be a key in it.
 fn shown(text: &str) -> String {
+    let text = text.split(['?', '#']).next().unwrap_or_default();
     let line: String = text.chars().filter(|c| !c.is_control()).take(80).collect();
     match text.chars().count() > 80 {
         true => format!("{line}…"),
@@ -888,11 +889,17 @@ mod tests {
             assert!(said.contains(why), "{text}: {said}");
         }
         // Words that may be a password are not said back.
-        let said = address_typed("http://me:hunter2@192.0.2.7:8000").unwrap_err();
-        assert!(
-            said.contains("field of its own") && !said.contains("hunter2"),
-            "{said}"
-        );
+        for text in [
+            "http://me:hunter2@192.0.2.7:8000",
+            "http://me:hunter2@192.0.2.7 :8000",
+            "ftp://me:hunter2@192.0.2.7",
+            "http://192.0.2.7:8000/v1?api_key=hunter2",
+            "ftp://192.0.2.7?key=hunter2",
+        ] {
+            let said = address_typed(text).unwrap_err();
+            assert!(!said.contains("hunter2"), "{said}");
+            assert_eq!(said.contains("field of its own"), text.contains('@'));
+        }
     }
 
     #[test]

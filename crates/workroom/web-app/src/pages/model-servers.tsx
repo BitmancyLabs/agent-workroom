@@ -20,12 +20,21 @@ type FoundServer = {
 };
 /** What the server said of a model's context size, and for which address and model it said it. */
 export type ContextSaid = { base_url: string; model: string; context: number | null; said_once_loaded: boolean };
-/** What a pick puts in the form. */
-export type Picked = ContextSaid & { program: string | null; password: string };
+/** What a pick puts in the form. `password`: the key given in the list of this computer's servers; null leaves the form's own. */
+export type Picked = ContextSaid & { program: string | null; password: string | null };
 
 const tokens = (n: number) => n.toLocaleString("en-US");
 const place = (url: string) => url.replace(/^http:\/\//, "");
 const hostPort = (url: string) => { const [host, port] = url.replace(/^https?:\/\//, "").split(":"); return [host, port ?? (url.startsWith("https:") ? "443" : "80")]; };
+/** Whether two addresses, as typed or in full, name one server. How it is spoken to counts only where both say it. */
+export function sameServer(a: string, b: string): boolean {
+  const [one, other] = [a, b].map((url) => {
+    const [, scheme, place = ""] = /^(?:(https?):\/\/)?([^/]*)/.exec(url.trim().toLowerCase())!;
+    const [host, port] = place.split(":");
+    return { scheme, host, port: port || (scheme === "https" ? "443" : scheme ? "80" : "") };
+  }) as [{ scheme?: string; host?: string; port: string }, { scheme?: string; host?: string; port: string }];
+  return one.host === other.host && one.port === other.port && (!one.scheme || !other.scheme || one.scheme === other.scheme);
+}
 // The names a computer has for itself.
 const HERE = /^(localhost|127(\.\d+){3})$/;
 
@@ -77,7 +86,7 @@ function noneToPick(s: FoundServer): string {
 function useEnds() {
   const last = useRef<AbortController | null>(null);
   useEffect(() => () => last.current?.abort(), []);
-  return () => { last.current?.abort(); return (last.current = new AbortController()); };
+  return { begin: () => { last.current?.abort(); return (last.current = new AbortController()); }, end: () => last.current?.abort() };
 }
 
 /** What came of a look: at the address in the form (`typed`, as it was asked), or at this computer's usual places. `said`: why
@@ -98,11 +107,15 @@ export function FindServers({ picked, said, password, account, errors, adding, o
   // The keys given here for servers that ask for one, by the server's address.
   const [passwords, setPasswords] = useState<Record<string, string>>({});
   const address = picked.base_url.trim(), key = password.trim();
+  // An answer about words that were changed since is not waited for: it would write over them.
+  useEffect(() => { if (busy === "typed") { waits.end(); setBusy(null); } }, [address, key, account]); // eslint-disable-line react-hooks/exhaustive-deps
+  const model = useRef(picked.model);
+  useEffect(() => { model.current = picked.model; }, [picked.model]);
   const ask = (base_url: string, word: string, signal: AbortSignal, keptOf = "") =>
     api<{ servers: FoundServer[]; said?: string | null }>("POST", "/api/model-servers/find", { base_url, password: word, account: keptOf }, signal);
   // One server asked again with its key takes its own place in the list. What is wrong is said beside it.
   const unlock = async (base_url: string, word: string): Promise<string | null> => {
-    const { signal } = waits();
+    const { signal } = waits.begin();
     try {
       const { servers: [found], said: why } = await ask(base_url, word, signal);
       if (signal.aborted) return null;
@@ -117,7 +130,8 @@ export function FindServers({ picked, said, password, account, errors, adding, o
     if (busy) return;
     if (where === "typed" && !address) { setCame(null); setRefused("Give the server’s address first, such as 192.0.2.50:8000."); return; }
     setBusy(where); setRefused(null); setCame(null); setPasswords({});
-    const { signal } = waits();
+    const { signal } = waits.begin();
+    const before = model.current;
     const typed = where === "typed" ? { address, key, kept: !!account } : null;
     let found: Came | null = null, why: string | null = null;
     try {
@@ -126,9 +140,10 @@ export function FindServers({ picked, said, password, account, errors, adding, o
     } catch (e) { why = (e as Error).message; }
     if (signal.aborted) return;
     setCame(found); setRefused(why); setBusy(null);
-    // One server with one model leaves nothing to choose. An account that is there keeps the model it names.
+    // One server with one model leaves nothing to choose. An account that is there keeps the model it names, and so does
+    // a form where one was typed meanwhile.
     const [s, ...others] = found?.servers ?? [];
-    if (typed && s && !others.length && s.models.length === 1 && s.total === 1 && (adding || !picked.model)) onPick(pickOf(s, s.models[0]!, key));
+    if (typed && s && !others.length && s.models.length === 1 && s.total === 1 && model.current === before && (adding || !before)) onPick(pickOf(s, s.models[0]!, null));
   };
   // What a typed address gave is shown while the form still has that address.
   const shown = came && (!came.typed || came.typed.address === address || came.servers.some((s) => s.base_url === address)) ? came : null;
@@ -158,7 +173,7 @@ export function FindServers({ picked, said, password, account, errors, adding, o
       </div>
       <div role="status" className="grid gap-3 empty:hidden">
         {servers && !busy && servers.map((s) => (
-          <ServerFound key={s.base_url} s={s} picked={{ base_url: address, model: picked.model }} onPick={(m) => onPick(pickOf(s, m, shown?.typed ? shown.typed.key : passwords[s.base_url] ?? ""))}
+          <ServerFound key={s.base_url} s={s} picked={{ base_url: address, model: picked.model }} onPick={(m) => onPick(pickOf(s, m, shown?.typed ? null : passwords[s.base_url] ?? ""))}
             locked={!shown?.typed ? <Unlock s={s} onUnlock={(word) => unlock(s.base_url, word)} /> : (
               <p data-locked className="flex gap-2 text-sm text-muted-foreground"><Lock className="mt-0.5 size-4 shrink-0 text-wb-s-amber" aria-hidden /><span className="min-w-0 break-words">{shown.said
                 ?? (shown.typed.key || shown.typed.kept ? "The server didn’t accept the key. Check it above, then press “Find its models” again." : "This server asks for an API key. Give it above, then press “Find its models” again.")}</span></p>
@@ -181,7 +196,7 @@ export function FindServers({ picked, said, password, account, errors, adding, o
   );
 }
 
-const pickOf = (s: FoundServer, m: FoundModel, password: string): Picked =>
+const pickOf = (s: FoundServer, m: FoundModel, password: string | null): Picked =>
   ({ base_url: s.base_url, program: s.program, model: m.name, context: m.context, said_once_loaded: m.said_once_loaded, password });
 
 function NoneFound() {
@@ -303,7 +318,7 @@ export function TryIt({ kind, base_url, model, password, account, onContext }: A
   const go = async () => {
     if (busy) return;
     if (!base_url || !model) { setCame({ asked: now, refused: "Give the server’s address and the model’s name first." }); return; }
-    const { signal } = waits();
+    const { signal } = waits.begin();
     setAsking(now); setCame(null);
     let out: { asked: Asked; tried?: Tried; refused?: string };
     try { out = { asked: now, tried: await api<Tried>("POST", "/api/model-servers/try", now, signal) }; }

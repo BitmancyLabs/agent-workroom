@@ -102,9 +102,9 @@ impl Password {
 /// Why a server that took a connection gave no answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NoAnswer {
-    /// It ended the connection before it had read the request.
+    /// It ended the connection with no word of an answer.
     Closed,
-    /// What came is no HTTP answer, or the connection ended with none.
+    /// What came is no HTTP answer.
     NoHttp,
     /// The time was over before an answer began.
     Slow,
@@ -175,7 +175,7 @@ fn ask_on(
     } else {
         ask.push_str("\r\n");
     }
-    let _ = conn.set_write_timeout(left().max(Duration::from_millis(1)));
+    conn.set_write_time(left().max(Duration::from_millis(1)));
     if conn
         .write_all(ask.as_bytes())
         .and_then(|()| conn.flush())
@@ -200,9 +200,7 @@ fn ask_on(
             } else {
                 wait
             };
-            if conn.set_read_timeout(wait).is_err() {
-                return Ok(false);
-            }
+            conn.set_read_time(wait);
             use std::io::ErrorKind::{Interrupted, TimedOut, WouldBlock};
             match conn.read(&mut buf) {
                 Ok(n) => {
@@ -216,7 +214,10 @@ fn ask_on(
     };
     while !text.contains(&b'\n') && text.len() < 1024 && read(&mut text)? {}
     let Some(status) = status_of(&text) else {
-        return Err(NoAnswer::NoHttp);
+        return Err(match text.is_empty() {
+            true => NoAnswer::Closed,
+            false => NoAnswer::NoHttp,
+        });
     };
     let mut cut = false;
     if body(status) {
@@ -261,8 +262,8 @@ pub(super) fn stands(server: &ModelServer) -> Stands {
         // A provider is asked nothing without its key, and the key goes only with a task's requests.
         Ok(_) if server.key.is_some() => return Stands::Answers,
         Ok(conn) => conn,
-        Err(NoConn::Refused) => return Stands::Off,
-        Err(NoConn::Slow | NoConn::NoName) => return Stands::Silent,
+        Err(NoConn::Refused | NoConn::Ended) => return Stands::Off,
+        Err(NoConn::Slow | NoConn::Silent | NoConn::NoName) => return Stands::Silent,
         Err(NoConn::NoTls | NoConn::Cert(_)) => return Stands::Answers,
     };
     let (place, path, head) = (server.place(), "/v1/models", |_| false);

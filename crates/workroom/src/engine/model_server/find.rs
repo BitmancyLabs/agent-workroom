@@ -153,8 +153,6 @@ fn in_the_cloud(name: &str) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Nope {
     NoConn(NoConn),
-    /// It took the connection and gave no answer in time.
-    Silent,
     /// What answers speaks no HTTP, or none in plain: a server spoken to over TLS ends the connection or says so.
     NoHttp,
     /// It answers, with this status, as a model server doesn't.
@@ -180,8 +178,9 @@ fn look_in(
         ask_on(conn, password, &place, path, None, until, None, |_| true)
             .map(|answer| (answer.status, answer.text))
             .map_err(|why| match why {
-                NoAnswer::Slow | NoAnswer::LetGo => Nope::Silent,
-                NoAnswer::Closed | NoAnswer::NoHttp => Nope::NoHttp,
+                NoAnswer::Slow | NoAnswer::LetGo => Nope::NoConn(NoConn::Silent),
+                NoAnswer::Closed => Nope::NoConn(NoConn::Ended),
+                NoAnswer::NoHttp => Nope::NoHttp,
             })
     };
     let (status, answer) = get("/v1/models", Instant::now() + time)?;

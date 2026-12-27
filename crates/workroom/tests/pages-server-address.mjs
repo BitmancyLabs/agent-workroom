@@ -12,9 +12,12 @@ const WORD = `kk-${crypto.randomUUID()}`;
 const toolCall = { choices: [{ index: 0, finish_reason: "tool_calls", message: { role: "assistant", content: null,
   tool_calls: [{ id: "1", type: "function", function: { name: "get_time", arguments: "{\"city\":\"Paris\"}" } }] } }] };
 // Stand-ins in the shape of vLLM's server. With `key`, one answers so only to who brings it.
+// `slow` holds its answers back while it is set.
+let slow = null;
 const vllm = async (models, key) => {
   const server = http.createServer((req, res) => {
-    req.resume(); req.on("end", () => {
+    req.resume(); req.on("end", async () => {
+      await slow;
       const pages = { "/v1/models": { object: "list", data: models.map((id) => ({ id, owned_by: "vllm", max_model_len: 40960 })) }, "/v1/chat/completions": toolCall };
       const [status, body] = key && req.headers.authorization !== `Bearer ${key}` ? [401, { error: "Unauthorized" }] : pages[req.url] ? [200, pages[req.url]] : [404, {}];
       res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body));
@@ -84,6 +87,19 @@ try {
   const path = await find("gpu-box:8000/llm");
   ok(/behind a path is not supported yet/.test(path), "an address that can't be used is said to be one, with why", path);
 
+  // Words changed while the server is asked are the person's: its late answer writes over none of them.
+  let letGo; slow = new Promise((r) => { letGo = r; });
+  await b.type(input("model"), ""); await b.type(input("base_url"), at("one"));
+  await b.click("#find-models"); await b.wait("#find-models[aria-disabled=true]");
+  await b.type(input("base_url"), "192.0.2.50:8000");
+  ok(/Find its models/.test(await b.text("#find-models")), "another address ends the question on its way");
+  await b.type(input("base_url"), at("one")); await b.click("#find-models"); await b.wait("#find-models[aria-disabled=true]");
+  await b.type(input("model"), "my-own");
+  slow = null; letGo(); await answered();
+  const late = await form();
+  ok(late.address === at("one") && late.model === "my-own", "a model typed meanwhile stays", JSON.stringify(late));
+  await b.type(input("model"), "");
+
   // A key: wanted, wrong, right.
   const wants = await find(at("locked"));
   ok(/This server asks for an API key\. Give it above, then press “Find its models” again\./.test(wants), "a server that wants a key is said to", wants);
@@ -108,6 +124,10 @@ try {
   await b.click("#find-models"); await answered();
   ok(/kept-back/.test(await b.text("#find-servers [data-server]")) && (await value("password")) === "", "its server is asked with the key that is kept, which is not shown", await b.text("#find-servers"));
   await w.shot("address-edit.png");
+  await b.type(input("base_url"), at("locked"));
+  ok(/A key is kept for it\./.test(await b.text("#account-password-kept")), "the same address without its http:// is the same server's");
+  const other = await find(at("one"));
+  ok(/for the old address alone\./.test(await b.text("#account-password-kept")) && /Qwen3-Coder/.test(other), "at another address the kept key is said to be the old one's, and the server is asked without it", other);
 } catch (e) {
   error = e;
 }

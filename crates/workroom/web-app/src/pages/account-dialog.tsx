@@ -20,7 +20,7 @@ import { useHere, type Here } from "@/lib/here";
 import { useOrgs } from "@/lib/org";
 import { useQuery } from "@tanstack/react-query";
 import { KeptPassword } from "./server-password";
-import { ContextWords, FindServers, suggestedName, TryIt, type ContextSaid, type Picked } from "./model-servers";
+import { ContextWords, FindServers, sameServer, suggestedName, TryIt, type ContextSaid, type Picked } from "./model-servers";
 
 // Who uses an account, as the page says it: those of the open organization by name, and of the others only how many.
 function usersSaid(users: AccountUser[], here: Here | null) {
@@ -144,7 +144,7 @@ function missingIn(f: Form, kinds: KindFacts[], apis: ApiFacts[], start: Form): 
   if (f.way === "key" && f.keyMode === "gateway" && !f.key_header.trim()) out.key_header = "Say which header takes the key, such as authorization.";
   if (f.way === "server" && f.context_tokens.trim() && !/^\d+$/.test(f.context_tokens.trim())) out.context_tokens = "A whole number, such as 131072.";
   if (f.way === "server" && /\s/.test(f.password.trim())) out.password = "A key is one word, with no space in it.";
-  else if (f.way === "server" && f.keepPassword && !f.password.trim() && f.base_url.trim() !== start.base_url) out.password = "The kept one is for the old address alone: give it again for this one.";
+  else if (f.way === "server" && f.keepPassword && !f.password.trim() && !sameServer(f.base_url, start.base_url)) out.password = "The kept one is for the old address alone: give it again for this one.";
   return out;
 }
 
@@ -224,7 +224,7 @@ export function AccountDialog({ account, programs, current, onClose }: { account
     const named = lastName.current;
     const name = suggestedName(p, (facts?.accounts ?? []).map((a) => a.label));
     lastName.current = name;
-    setF((s) => ({ ...s, base_url: p.base_url, model: p.model, context_tokens: p.context ? String(p.context) : "", password: p.password, label: !s.label.trim() || s.label === named ? name : s.label }));
+    setF((s) => ({ ...s, base_url: p.base_url, model: p.model, context_tokens: p.context ? String(p.context) : "", password: p.password ?? s.password, label: !s.label.trim() || s.label === named ? name : s.label }));
     keepSaid(p);
   };
   // "Try it" makes a server load the model, and some say its size only then. It fills an empty field of a new account;
@@ -233,8 +233,9 @@ export function AccountDialog({ account, programs, current, onClose }: { account
     keepSaid({ base_url: asked.base_url, model: asked.model, context, said_once_loaded: false });
     if (!editing) setF((s) => s.base_url.trim() === asked.base_url && s.model.trim() === asked.model && !s.context_tokens.trim() ? { ...s, context_tokens: String(context) } : s);
   };
-  // The account whose kept key its server is asked with, while no other is typed.
-  const keptOf = f.keepPassword && !f.password.trim() ? account?.id ?? "" : "";
+  // The account whose kept key its server is asked with, while no other is typed and the address is still that server's.
+  const elsewhere = !sameServer(f.base_url, start.base_url);
+  const keptOf = f.keepPassword && !f.password.trim() && !elsewhere ? account?.id ?? "" : "";
   // What Workroom knows of the program the form names now.
   const kind = kinds.find((k) => k.kind === f.kind);
 
@@ -383,7 +384,7 @@ export function AccountDialog({ account, programs, current, onClose }: { account
       {f.way === "server" && (
         <FindServers picked={{ base_url: f.base_url, model: f.model.trim() }} said={saidNow} adding={!editing} onPick={pick} errors={{ base_url: missing.base_url, password: missing.password }}
           onAddress={(v) => set("base_url", v)} password={f.password} onPassword={(v) => set("password", v)} account={keptOf}
-          more={start.keepPassword && !f.password.trim() && <KeptPassword kept={f.keepPassword} onKeep={(v) => set("keepPassword", v)} />} />
+          more={start.keepPassword && !f.password.trim() && <KeptPassword kept={f.keepPassword} elsewhere={elsewhere} onKeep={(v) => set("keepPassword", v)} />} />
       )}
 
       <div className="grid gap-4 sm:grid-cols-2">

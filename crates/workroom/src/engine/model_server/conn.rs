@@ -17,6 +17,10 @@ pub(super) enum NoConn {
     Slow,
     /// No address is known for its name.
     NoName,
+    /// It took the connection and said nothing in time.
+    Silent,
+    /// It took the connection and ended it with no word, as a tunnel does whose other end is gone.
+    Ended,
     /// It is spoken to over TLS, and what is there speaks none.
     NoTls,
     /// Its certificate does not hold.
@@ -35,49 +39,55 @@ pub(super) enum BadCert {
     Other,
 }
 
-/// A connection that is up.
+/// A connection that is up. A read or a write lasts at most as long as was last said for it, over TLS too: there one read
+/// takes several of the connection's own, until a whole piece is there.
 pub(super) struct Conn {
     tcp: TcpStream,
     tls: Option<Box<rustls::ClientConnection>>,
+    read_time: Duration,
+    write_time: Duration,
 }
 
 impl Conn {
-    pub(super) fn set_read_timeout(&self, time: Duration) -> std::io::Result<()> {
-        self.tcp.set_read_timeout(Some(time))
+    pub(super) fn set_read_time(&mut self, time: Duration) {
+        self.read_time = time;
     }
 
-    pub(super) fn set_write_timeout(&self, time: Duration) -> std::io::Result<()> {
-        self.tcp.set_write_timeout(Some(time))
+    pub(super) fn set_write_time(&mut self, time: Duration) {
+        self.write_time = time;
     }
 }
 
 impl Read for Conn {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let mut tcp = Until(&self.tcp, Instant::now() + self.read_time);
         match &mut self.tls {
-            None => self.tcp.read(buf),
-            Some(tls) => rustls::Stream::new(&mut **tls, &mut self.tcp).read(buf),
+            None => tcp.read(buf),
+            Some(tls) => rustls::Stream::new(&mut **tls, &mut tcp).read(buf),
         }
     }
 }
 
 impl Write for Conn {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let mut tcp = Until(&self.tcp, Instant::now() + self.write_time);
         match &mut self.tls {
-            None => self.tcp.write(buf),
-            Some(tls) => rustls::Stream::new(&mut **tls, &mut self.tcp).write(buf),
+            None => tcp.write(buf),
+            Some(tls) => rustls::Stream::new(&mut **tls, &mut tcp).write(buf),
         }
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
+        let mut tcp = Until(&self.tcp, Instant::now() + self.write_time);
         match &mut self.tls {
-            None => self.tcp.flush(),
-            Some(tls) => rustls::Stream::new(&mut **tls, &mut self.tcp).flush(),
+            None => tcp.flush(),
+            Some(tls) => rustls::Stream::new(&mut **tls, &mut tcp).flush(),
         }
     }
 }
 
-/// A socket whose every read and write ends at `until`, so that a server that sends its part of the TLS greeting byte by
-/// byte holds nobody longer.
+/// A socket whose every read and write ends at `until`, so that a server that sends its answer byte by byte holds nobody
+/// longer.
 struct Until<'a>(&'a TcpStream, Instant);
 
 impl Until<'_> {
@@ -119,7 +129,12 @@ pub(super) fn connect(
         Scheme::Http => None,
         Scheme::Https => Some(Box::new(greet(&tcp, &server.host, until)?)),
     };
-    Ok(Conn { tcp, tls })
+    Ok(Conn {
+        tcp,
+        tls,
+        read_time: SERVER_TIME,
+        write_time: SERVER_TIME,
+    })
 }
 
 fn reach(
@@ -163,10 +178,14 @@ fn greet(tcp: &TcpStream, host: &str, until: Instant) -> Result<rustls::ClientCo
     let mut tls = rustls::ClientConnection::new(config, name).map_err(|_| NoConn::NoTls)?;
     while tls.is_handshaking() {
         if let Err(e) = tls.complete_io(&mut Until(tcp, until)) {
-            use std::io::ErrorKind::{Interrupted, TimedOut, WouldBlock};
+            use std::io::ErrorKind as Kind;
             return Err(match e.kind() {
-                Interrupted => continue,
-                TimedOut | WouldBlock => NoConn::Slow,
+                Kind::Interrupted => continue,
+                Kind::TimedOut | Kind::WouldBlock => NoConn::Silent,
+                Kind::UnexpectedEof
+                | Kind::ConnectionReset
+                | Kind::ConnectionAborted
+                | Kind::BrokenPipe => NoConn::Ended,
                 _ => why_no_tls(&e),
             });
         }
@@ -214,6 +233,14 @@ impl NoConn {
             NoConn::NoName => format!(
                 "No computer named {host} was found. Check the name, or give the computer's IP address."
             ),
+            NoConn::Silent => format!(
+                "{place} takes a connection but doesn't answer. The server may be starting, or have much to do: try \
+                 again in a while."
+            ),
+            NoConn::Ended => format!(
+                "{place} takes a connection and ends it with no answer. Is the server behind it running, and is {port} \
+                 its port?"
+            ),
             NoConn::NoTls => format!(
                 "{place} answers, but not over https://. Try the address with http:// in front, or with nothing."
             ),
@@ -250,13 +277,8 @@ mod tests {
         (why, why.said(&server))
     }
 
-    /// A stand-in that greets over TLS with a certificate for these names that it made itself.
     #[allow(deprecated)] // the provider the proxy uses too (`proxy::tls_config`)
-    fn own_certificate(names: &[&str]) -> u16 {
-        let made = rcgen::generate_simple_self_signed(
-            names.iter().map(|n| n.to_string()).collect::<Vec<_>>(),
-        )
-        .unwrap();
+    fn greeter(made: &rcgen::CertifiedKey<rcgen::KeyPair>) -> Arc<rustls::ServerConfig> {
         let key = rustls::pki_types::PrivateKeyDer::try_from(made.signing_key.serialize_der());
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let config = rustls::ServerConfig::builder_with_provider(provider)
@@ -265,7 +287,16 @@ mod tests {
             .with_no_client_auth()
             .with_single_cert(vec![made.cert.der().clone()], key.unwrap())
             .unwrap();
-        let config = Arc::new(config);
+        Arc::new(config)
+    }
+
+    /// A stand-in that greets over TLS with a certificate for these names that it made itself.
+    fn own_certificate(names: &[&str]) -> u16 {
+        let made = rcgen::generate_simple_self_signed(
+            names.iter().map(|n| n.to_string()).collect::<Vec<_>>(),
+        )
+        .unwrap();
+        let config = greeter(&made);
         let door = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = door.local_addr().unwrap().port();
         std::thread::spawn(move || {
@@ -325,7 +356,74 @@ mod tests {
         let server = ModelServer::parse(&format!("https://127.0.0.1:{port}"), "m").unwrap();
         let begun = Instant::now();
         let why = connect(&server, None, begun + Duration::from_millis(300)).err();
-        assert_eq!(why, Some(NoConn::Slow));
+        assert_eq!(why, Some(NoConn::Silent));
         assert!(begun.elapsed() < SERVER_TIME);
+    }
+
+    #[test]
+    fn a_tunnel_with_nothing_at_its_other_end_is_off() {
+        let door = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = door.local_addr().unwrap().port();
+        std::thread::spawn(move || door.incoming().for_each(drop));
+        for scheme in ["http", "https"] {
+            let server = ModelServer::parse(&format!("{scheme}://127.0.0.1:{port}"), "m").unwrap();
+            assert_eq!(stands(&server), Stands::Off, "{scheme}");
+        }
+        assert_eq!(
+            no_conn(&format!("https://127.0.0.1:{port}")).0,
+            NoConn::Ended
+        );
+    }
+
+    /// Over TLS a piece of an answer that comes byte by byte is no reason to wait longer than was said.
+    #[test]
+    fn an_answer_byte_by_byte_over_tls_is_given_up_in_time() {
+        let made = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
+        let (config, mut roots) = (greeter(&made), rustls::RootCertStore::empty());
+        roots.add(made.cert.der().clone()).unwrap();
+        let door = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let tcp = TcpStream::connect(door.local_addr().unwrap()).unwrap();
+        let (mut far, _) = door.accept().unwrap();
+        std::thread::spawn(move || {
+            let mut tls = rustls::ServerConnection::new(config).unwrap();
+            while tls.is_handshaking() && tls.complete_io(&mut far).is_ok() {}
+            tls.writer().write_all(&[b'x'; 200]).unwrap();
+            let mut sealed = Vec::new();
+            tls.write_tls(&mut sealed).unwrap();
+            for byte in sealed {
+                if far.write_all(&[byte]).is_err() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(15));
+            }
+        });
+        #[allow(deprecated)] // the provider the proxy uses too (`proxy::tls_config`)
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let trusts = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        let mut tls =
+            rustls::ClientConnection::new(Arc::new(trusts), "localhost".try_into().unwrap())
+                .unwrap();
+        while tls.is_handshaking() {
+            tls.complete_io(&mut &tcp).unwrap();
+        }
+        let mut conn = Conn {
+            tcp,
+            tls: Some(Box::new(tls)),
+            read_time: Duration::from_millis(300),
+            write_time: SERVER_TIME,
+        };
+        let begun = Instant::now();
+        let mut answer = [0; 300];
+        use std::io::ErrorKind::{TimedOut, WouldBlock};
+        let why = conn.read(&mut answer).unwrap_err().kind();
+        assert!(matches!(why, TimedOut | WouldBlock), "{why:?}");
+        assert!(begun.elapsed() < Duration::from_secs(3));
+        // What had come by then counts: read on, it is whole.
+        conn.set_read_time(Duration::from_secs(60));
+        assert_eq!(conn.read(&mut answer).unwrap(), 200);
     }
 }
