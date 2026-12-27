@@ -312,7 +312,7 @@ def told_to_combine_ends(base, others):
         piece(f"{kind}: a limit", limit)
 
     def joined():
-        t = w.behind(more=combines)
+        w.later(-w.ahead); t = w.behind(more=combines)  # the clock ahead by hours, the step would begin a new conversation
         w.does("say the step")
         w.cfg.write_text(w.cfg.read_text() + '[machine]\nturns = "1"\n')
         first = w.new("say begun\nwaitfor go", "Has the place")

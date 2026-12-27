@@ -105,6 +105,8 @@ pub(super) struct Extra {
     /// The turn is the start again of one that was cut before its agent began (`cut_before.rs`): it is told all of it, and
     /// nothing of the cut.
     pub whole: bool,
+    /// The turn begins a new conversation, as the last one ended too long ago (`writer.rs`). The old one stays until then.
+    pub fresh: bool,
     /// The turn's words and attachments without the person's: what is kept of a turn that waits. Said of one start alone.
     pub apart: Option<Box<Apart>>,
     /// Of a message that waited while the person said more: what they had said before it and no agent was told. What was

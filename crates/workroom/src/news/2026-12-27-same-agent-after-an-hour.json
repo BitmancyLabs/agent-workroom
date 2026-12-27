@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-27",
+  "time": "08:43",
+  "kind": "improved",
+  "title": "Less to pay after a long wait",
+  "body": "When a workflow gives a task back to the same agent for more work after over an hour, the agent starts a new conversation instead of reading the whole old one again. It still gets the work, what you told it about this task before and its own last message.",
+  "open": "",
+  "moved": []
+}

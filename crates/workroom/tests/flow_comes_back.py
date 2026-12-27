@@ -111,6 +111,16 @@ def comes_back(base, others):
           and any("Builder takes this turn, in the conversation it wrote the work in" in e["data"].get("text", "") for e in v["events"] if e["kind"] == "note"),
           "a person's message to it goes on there as well, and the item says so", json.dumps([prompts(t)[6], took])[:900])
 
+    # The item waited for the person after the builder's own turn, and goes back to it: nobody else worked in between.
+    h.ok("POST", f"/api/tasks/{t}/outcome", {"word": "changes", "message": "A last time."})
+    v = there(t, 9)
+    new, told = starts(t)[-2]["new_conversation"], prompts(t)[7]
+    check(new is True and not told[0] and "You wrote this item's work, in an earlier conversation" in told[1]
+          and "Write the page about bread." in told[1] and 0 < told[1].find("The person's earlier words") < told[1].find("The end is weak.") < told[1].find("Once more.")
+          < told[1].find("What you said yourself") < told[1].rfind("Shorter now") < told[1].find("A last time.")
+          and any("its last one ended more than an hour ago" in e["data"].get("text", "") for e in v["events"] if e["kind"] == "note"),
+          "the same agent, started again by its step after an hour, starts a new conversation too, and the item says why", json.dumps([new, told])[:900])
+
     t, told, new = twice("Starts anew", "anew")
     check(new == [True] * 4 and "You wrote" not in told[2][1], "a step that wants a new conversation gets one each time", json.dumps([new, told])[:900])
 
