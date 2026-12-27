@@ -494,6 +494,12 @@ impl Engine {
         if long_ago && self.flow_kept(task_id, writer::WROTE)["agent"] == get("named_agent") {
             parts.push(WROTE_IT_EARLIER.to_string());
         }
+        // It had the item before another agent's turn, and does not go on in its own conversation, whatever the reason.
+        let back_anew = put.switched
+            && !comes_back
+            && !access.keeps_nothing()
+            && at.step["conversation"] != crate::workflows::CONVERSATION_NEW
+            && self.was_here(task_id).map_err(|r| r.text)?;
         let session = self.row("sessions", sid).map_err(|r| r.text)?;
         let new = long_ago || session["agent_session"].as_str().unwrap_or("").is_empty();
         let told_item = comes_back || new;
@@ -616,14 +622,14 @@ impl Engine {
                 _ => {}
             }
         }
-        // What the old conversation knew, right before what the person says now.
-        if long_ago {
+        // What the old conversation knew, right before what the person says now. `last` may be another agent's (`back_anew`).
+        if long_ago || back_anew {
             let (persons, last) = self.said_until_now(task_id).map_err(|r| r.text)?;
             let last = crate::workflows::message_without_outcome(&last);
             let there = format!("\n\n{last}");
             let shown_already = parts[before_shown..].iter().any(|p| p.contains(&there));
             parts.extend(persons_told(&persons));
-            if !last.is_empty() && !shown_already {
+            if long_ago && !last.is_empty() && !shown_already {
                 let over = last.chars().count().saturating_sub(MAX_OWN_LAST);
                 let end: String = last.chars().skip(over).collect();
                 parts.push(format!("{OWN_LAST}\n\n{end}"));
@@ -1023,44 +1029,124 @@ mod tests {
         }
     }
 
-    /// The machine's one place is taken, so the turn waits in line, where what its agent is told can be read.
+    /// An item in `step`, whose one turn ended so many minutes ago.
+    fn rested(dir: &Path, step: &Value, minutes: i64) -> Arc<Engine> {
+        let e = crate::engine::tests::engine_in(dir, "[machine]\nturns = \"1\"\n");
+        let facts = crate::consent::Facts::of_agents(&e.agents(), &e.home);
+        e.accept_consent(&crate::consent::hash(&facts)).unwrap();
+        let parsed = json!({"steps": [step]});
+        let sql = format!(
+            "INSERT INTO workflow_versions (sha, workflow, text, parsed, created_ts) VALUES ('w1', 'w', '', '{parsed}', 1); \
+             INSERT INTO tasks (id, project_id, title, prompt, state, created_ts, workflow, workflow_sha, step, worktree) \
+             VALUES (1, 1, 'Bread', 'About bread.', 'idle', 1, 'w', 'w1', 'build', '{}'); \
+             INSERT INTO sessions (id, task_id, role, agent, state, created_ts, agent_session) VALUES (1, 1, 'author', 'claude', 'idle', 1, 'old'); \
+             INSERT INTO turns (session_id, prompt, request, state, started_ts, ended_ts) VALUES (1, 'Cut.', 'No lard.', 'done', 1, {});",
+            dir.display(),
+            now() - minutes * 60
+        );
+        e.db(|c| {
+            project_folder::for_a_test(c, "p", "/nonexistent/p")?;
+            c.execute_batch(&sql).map_err(|e| e.to_string())
+        })
+        .unwrap();
+        e
+    }
+
+    /// The step's turn waits in line, as the caller has taken the machine's one place: what its agent is told can be read.
+    fn started(e: &Arc<Engine>, step: Value) -> Value {
+        let at = At {
+            task_id: 1,
+            actor: "workflow:default/w".into(),
+            workflow: "w".into(),
+            sha: "w1".into(),
+            parsed: json!({"steps": [step]}),
+            step,
+            trigger: "enter".into(),
+        };
+        let mut chain = Chain::new(Cause::person("move"));
+        e.act_start_agent(&at, &mut chain).unwrap();
+        let row = e.db(|c| db::one(c, "SELECT prompt, extra FROM turn_line", []));
+        row.unwrap().expect("it waits in line")
+    }
+
+    #[test]
+    fn an_agent_that_starts_anew_after_anothers_turn_is_told_the_persons_earlier_words() {
+        // Known by its name, or, renamed since, as the one that wrote the work: that goes on only where a conversation is kept.
+        for (minutes, conversation, known, earlier) in [
+            (61, "own", "name", true),
+            (59, "own", "name", true),
+            (61, "new", "name", false),
+            (61, "own", "wrote", true),
+            (59, "own", "wrote", true),
+            (59, "own", "goes on", false),
+            (61, "own", "", false),
+        ] {
+            let dir = testdir::TestDir::new("wr", "back-again");
+            let step = json!({"id": "build", "conversation": conversation, "on": {"enter": ["start_agent"]}});
+            let e = rested(&dir, &step, minutes);
+            let shown = e.speaker(1);
+            let first = if known == "name" { &shown } else { "Planner" };
+            if ["wrote", "goes on"].contains(&known) {
+                let there = if known == "wrote" { "" } else { "old" };
+                let wrote = json!({"agent": "", "ts": now() - minutes * 60, "conversation": there,
+                    "account": e.agent_id(1), "program": "claude"});
+                e.flow_keep(1, "wrote", &wrote);
+            }
+            for (kind, data) in [
+                ("prompt", json!({"agent": first, "turn": 1})),
+                ("answer", json!({"answers": {"Which oven?": "Big."}})),
+                ("say", json!({"text": "Built."})),
+                ("note", json!({"moved": {"message": "No lard."}})),
+                ("prompt", json!({"agent": "Reviewer", "turn": 2})),
+                ("say", json!({"text": "Fine."})),
+                ("note", json!({"moved": {"message": "Shorter."}})), // this round's
+            ] {
+                e.emit(1, 1, kind, data);
+            }
+            let sql = "UPDATE tasks SET named_agent = 'reviewer', agent_name = 'Reviewer', own_agent = '{\"kind\": \"\"}'";
+            e.db(|c| db::exec(c, sql, [])).unwrap();
+            let _taken = e.place(2, "claude", true, &Default::default()).unwrap();
+            let row = started(&e, step);
+            let told = row["prompt"].as_str().unwrap();
+            assert_eq!(told.contains(WROTE_IT), known == "goes on", "{told}");
+            for words in ["the person answered: Big.", "No lard."] {
+                let times = told.matches(words).count();
+                assert_eq!(times, usize::from(earlier), "{words}: {told}");
+            }
+            assert!(told.contains("The item: Bread"), "{told}");
+            for words in ["Shorter.", "Built.", "Fine.", OWN_LAST] {
+                assert!(!told.contains(words), "{words}: {told}");
+            }
+            assert!(e.out_of_line(1).unwrap());
+        }
+    }
+
     #[test]
     fn a_step_starts_the_same_agent_in_a_new_conversation_once_its_last_ended_an_hour_ago() {
         for (minutes, wrote) in [(61, "wrote"), (61, "other"), (59, "wrote")] {
             let dir = testdir::TestDir::new("wr", "starts-again");
-            let e = crate::engine::tests::engine_in(&dir, "[machine]\nturns = \"1\"\n");
-            let facts = crate::consent::Facts::of_agents(&e.agents(), &e.home);
-            e.accept_consent(&crate::consent::hash(&facts)).unwrap();
             // One of them shows the last message anyway.
             let show = if wrote == "other" { "last_message" } else { "" };
             let step = json!({"id": "build", "show": [show], "on": {"enter": ["start_agent"]}});
-            let parsed = json!({"steps": [step]});
-            let sql = format!(
-                "INSERT INTO workflow_versions (sha, workflow, text, parsed, created_ts) VALUES ('w1', 'w', '', '{parsed}', 1); \
-                 INSERT INTO tasks (id, project_id, title, prompt, state, created_ts, workflow, workflow_sha, step, worktree) \
-                 VALUES (1, 1, 'Bread', 'About bread.', 'idle', 1, 'w', 'w1', 'build', '{}'); \
-                 INSERT INTO sessions (id, task_id, role, agent, state, created_ts, agent_session) VALUES (1, 1, 'author', 'claude', 'idle', 1, 'old'); \
-                 INSERT INTO turns (session_id, prompt, request, state, started_ts, ended_ts) VALUES (1, 'Cut.', 'No lard.', 'done', 1, {});",
-                dir.display(),
-                now() - minutes * 60
-            );
-            e.db(|c| {
-                project_folder::for_a_test(c, "p", "/nonexistent/p")?;
-                c.execute_batch(&sql).map_err(|e| e.to_string())
-            })
-            .unwrap();
+            let e = rested(&dir, &step, minutes);
             // When the work was written is not the time that counts.
             e.flow_keep(1, wrote, &json!({"agent": "", "ts": 1}));
             // Two earlier rounds with words of the person, a cut turn started again, its answer, and this round's words.
             let asks = format!("{} Which oven?", "x".repeat(4000));
+            let card = |said: &str, answers: Value| json!({"decision": said, "answers": answers});
+            let two = json!({"Which flour?": "Rye.", "How long?": "An hour."});
             for (kind, data) in [
                 ("prompt", json!({"by": "person", "text": "No lard."})),
                 ("say", json!({"text": "Without lard."})),
                 ("note", json!({"moved": {"message": "Shorter."}})),
+                ("answer", card("allow", two)),
+                ("answer", card("deny", json!({"Which nuts?": "None."}))),
+                ("answer", json!({"tool": "Bash", "answers": {}})),
                 ("note", json!({"text": "A note of Workroom's."})),
                 ("prompt", json!({"by": "person", "turn": 1, "text": "Cut."})),
                 ("say", json!({"text": format!("{asks}\nOUTCOME: ask")})),
                 ("note", json!({"moved": {"message": "The big one."}})),
+                ("answer", card("allow", json!({"Salt?": "A pinch."}))), // written down late
             ] {
                 e.emit(1, 1, kind, data);
             }
@@ -1069,28 +1155,21 @@ mod tests {
                 assert!(!e.ended_long_ago(1, 1, access).unwrap(), "as before");
             }
             let _taken = e.place(2, "claude", true, &Default::default()).unwrap();
-            let at = At {
-                task_id: 1,
-                actor: "workflow:default/w".into(),
-                workflow: "w".into(),
-                sha: "w1".into(),
-                step,
-                parsed,
-                trigger: "enter".into(),
-            };
-            let mut chain = Chain::new(Cause::person("move"));
-            e.act_start_agent(&at, &mut chain).unwrap();
+            let row = started(&e, step);
             let anew = minutes > 60;
-            let row = e.db(|c| db::one(c, "SELECT prompt, extra FROM turn_line", []));
-            let row = row.unwrap().expect("it waits in line");
             let told = row["prompt"].as_str().unwrap();
-            // The person's earlier words in their order, and its own last ones once, whoever tells them.
-            for words in ["The item: Bread", "No lard.", "Shorter.", "Which oven?"] {
+            // The person's earlier words in their order, answers too, and its own last ones once, whoever tells them.
+            let flour = "Asked \"Which flour?\", the person answered: Rye.";
+            let long = "Asked \"How long?\", the person answered: An hour.";
+            let salt = "Asked \"Salt?\", the person answered: A pinch.";
+            let others = ["The item: Bread", "No lard.", "Shorter.", "Which oven?"];
+            for words in others.into_iter().chain([flour, long, salt]) {
                 let times = told.matches(words).count();
                 assert_eq!(times, usize::from(anew), "{words}: {told}");
             }
             assert!(told.find("No lard.") <= told.find("Shorter."));
-            for words in ["Cut.", "Without lard.", "Workroom's", "The big one."] {
+            assert!(told.find("Shorter.") <= told.find("Rye."));
+            for words in "Cut.|Without lard.|Workroom's|The big one.|Which nuts?|Bash".split('|') {
                 assert!(!told.contains(words), "{words}: {told}");
             }
             // One that did not write the work is not told that it did. Of a long last message the end is told.

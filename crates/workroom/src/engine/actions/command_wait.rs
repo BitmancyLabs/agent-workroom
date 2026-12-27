@@ -662,7 +662,7 @@ impl Engine {
     /// Keep the message `said` and the words of an outcome or a move ([`keep_said`]). A turn that runs may be telling the
     /// words of the choice just now (`choice_went`), so they stay as they are then; and nothing is kept for an item that was
     /// closed meanwhile.
-    fn said_is_kept(&self, task_id: i64, said: Option<Comment>) {
+    pub(super) fn said_is_kept(&self, task_id: i64, said: Option<Comment>) {
         let runs = !matches!(self.running_session(task_id), Ok(None));
         let kept = self.db(|c| {
             let tx = db::write_tx(c)?;

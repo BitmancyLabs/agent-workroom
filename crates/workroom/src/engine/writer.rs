@@ -592,6 +592,17 @@ impl Engine {
         Ok(ended > 0 && crate::clock::clock() - ended > GOES_ON_SECS)
     }
 
+    /// The agent on the item now had turns of it before. The one that wrote the work ([`WROTE`]) is known by its id,
+    /// whatever it is called by now; another only by the name its turns are shown with.
+    pub(super) fn was_here(&self, task_id: i64) -> R<bool> {
+        let (wrote, task) = (self.flow_kept(task_id, WROTE), self.row("tasks", task_id)?);
+        let wrote_it = wrote.is_object() && text(&wrote, "agent") == text(&task, "named_agent");
+        let sql = "SELECT id FROM events WHERE task_id = ?1 AND kind = 'prompt' AND json_extract(data, '$.agent') = ?2 LIMIT 1";
+        let name = self.speaker(task_id);
+        let had = self.db(|c| db::one(c, sql, params![task_id, name]))?;
+        Ok(wrote_it || had.is_some())
+    }
+
     /// The turn `turn_id` has begun, on something Workroom asked for.
     pub(super) fn ask_kept(&self, task_id: i64, turn_id: i64, extra: &composer::Extra, f: &ForAsk) {
         self.flow_keep(

@@ -18,9 +18,54 @@ use super::*;
 /// an agent, and a message that a move or an outcome takes along. It is of the item's present round ([`drop_said`]).
 pub(super) const SAID: &str = "said_before";
 
+/// What the person said and no agent was told: what [`drop_said`] dropped, with the newest event it can be in, and what
+/// waits now (for room: only in the wait it was kept for), with `i64::MAX`. An empty line joins several ([`take_whole`]).
+pub(super) fn untold(c: &Connection, task_id: i64) -> Result<Vec<(i64, String)>, String> {
+    let sql = "SELECT json_extract(v.value, '$.entry') AS entry, json_extract(v.value, '$.text') AS text \
+         FROM workflow_kept k, json_each(k.data) v WHERE k.task_id = ?1 AND k.kind = 'said_dropped' \
+         UNION ALL SELECT 9223372036854775807, group_concat(v.value, char(10, 10)) \
+         FROM workflow_kept k, json_each(k.data) v WHERE k.task_id = ?1 AND v.key IN ('text', 'earlier', 'message') \
+         AND (k.kind IN ('said_before', 'choice') OR k.kind = 'room_message' AND json_extract(k.data, '$.at') = \
+           (SELECT CASE WHEN json_valid(flow) THEN json_extract(flow, '$.room.at') END FROM tasks WHERE id = ?1))";
+    let one = |r: &Value| Some((r["entry"].as_i64()?, r["text"].as_str()?.to_string()));
+    let all = db::rows(c, sql, params![task_id])?;
+    Ok(all.iter().filter_map(one).collect())
+}
+
+/// Take the message `said` out of such a text, the last one like it; whether it was there. Only a whole one: between the
+/// joins, or behind what `outcomes::choice_told` says the person did. The same words in a longer message are others.
+pub(super) fn take_whole(text: &mut String, said: &str) -> bool {
+    let end = said.rsplit_once("… ("); // the conversation has only the beginning of a long one (`clip`)
+    let cut = end.filter(|(_, end)| end.ends_with(" more bytes not shown)"));
+    let said = cut.map_or(said, |(begin, _)| begin);
+    let headed = |line: &str| {
+        let did = line.strip_suffix(": ").unwrap_or("");
+        did.starts_with("The person chose ") && did.matches(' ').count() == 3
+            || did.starts_with("The person moved the item ") && did.ends_with('"')
+            || did.starts_with("The person ran the step ") && did.ends_with("\" again")
+    };
+    let whole = |at: &usize| {
+        let (before, after) = (&text[..*at], &text[at + said.len()..]);
+        let begins = before.rsplit("\n\n").next().unwrap_or("");
+        (begins.is_empty() || headed(begins))
+            && (cut.is_some() || after.is_empty() || after.starts_with("\n\n"))
+    };
+    let at = text.rmatch_indices(said).map(|(at, _)| at).find(whole);
+    if let Some(at) = at {
+        text.replace_range(at..at + said.len(), "");
+    }
+    at.is_some()
+}
+
 /// The item's round is over: it was closed, came into a final step, or is taken up again. What the person said in it and
-/// no agent was told goes.
+/// no agent was told goes, and is never told as their earlier words either ([`untold`]).
 pub(super) fn drop_said(c: &Connection, task_id: i64) -> Result<(), String> {
+    if let Some((_, text)) = untold(c, task_id)?.iter().find(|w| w.0 == i64::MAX) {
+        let sql = "INSERT INTO workflow_kept (task_id, kind, ts, data) SELECT ?1, 'said_dropped', ?2, json_array(json_object( \
+             'text', ?3, 'entry', (SELECT IFNULL(MAX(id), 0) FROM events WHERE task_id = ?1))) WHERE true \
+             ON CONFLICT (task_id, kind) DO UPDATE SET data = json_insert(data, '$[#]', json(json_extract(excluded.data, '$[0]')))";
+        db::exec(c, sql, params![task_id, now(), text])?;
+    }
     db::exec(
         c,
         "DELETE FROM workflow_kept WHERE task_id = ?1 AND kind IN ('said_before', 'choice', 'room_message')",

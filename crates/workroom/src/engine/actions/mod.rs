@@ -1162,8 +1162,9 @@ impl Engine {
                     return self.flow_stuck(task_id, &why);
                 }
             };
-            // A task that has ended runs nothing more; the item that made it may be waiting for that.
+            // A task that has ended runs nothing more, and drops what was still to tell; who made it may wait for that.
             if at.step["final"] == json!(true) || TaskState::is_closed(&task) {
+                self.said_is_kept(task_id, chain.comment.take());
                 self.came_to_its_end(task_id, &acting_for().unwrap_or_default());
                 return;
             }
