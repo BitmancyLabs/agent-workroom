@@ -404,6 +404,8 @@ says it, and a name. You can still change each.
 - Where no server is found, the form says what is wrong and what to look at: nothing listens at that port (many servers listen
   to their own computer alone until they are started with `--host 0.0.0.0`, Ollama with `OLLAMA_HOST=0.0.0.0`), the computer
   doesn't answer, nobody knows its name, its certificate doesn't hold, or something else answers there.
+  Where the computer Workroom runs on has no list of certificate authorities (a small container often), it says that
+  instead: install the package `ca-certificates` there.
 - Any server with the OpenAI API's list of models (`GET /v1/models`) is found. The same button in Edit asks an account's server
   again.
 
