@@ -111,6 +111,14 @@ sends a failure back to the agent; for that, `ci.yml` must run on pushes to `wor
 no secret (the agent's code runs there). The agent's own runs of the tests it is fixing (`run_check`) stay on the
 machine.
 
+**A test does without a network.** Where Workroom runs a task's tests there is no network but the computer's own
+loopback, and no list of certificate authorities; CI's machines have both. A test that needed one once passed in CI and
+then sent back every task whose quick check picked it. So the flow parts and the page tests run without them everywhere,
+CI included (`scripts/as_in_a_task.py`, which also runs any other command so by hand). A test talks to 127.0.0.1 and
+brings its own authority (`WORKROOM_EXTRA_ROOTS`). One that cannot do without says so in its own file, with why:
+`# needs the network: ...`; a flow part that only looks at something more where there is one says
+`# with a network too: ...` and runs both ways.
+
 ## 9. A flaky check is a bug
 
 A check that fails and then passes on a second run is a bug, most often in the server and not in the test: under four

@@ -61,6 +61,7 @@ def own_address():
     return None if at.startswith("127.") else at
 
 
+# with a network too: what is sent to another computer is looked at
 # seconds: 6
 def server_address(base, others):
     """A model server of the person's own is found from what they know of it: an address and a port, and a key if it wants

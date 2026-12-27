@@ -5,6 +5,7 @@ from flowlib import (answer_all, check, CONSENT, idle, new_repo, processes_of, r
     workflow_yaml, Workroom, WORKROOM)
 
 
+# with a network too: a hook is asked from another address of this computer than the loopback
 # seconds: 13
 def intake(base, others):
     """Work that starts by itself. Schedules are written in a workflow file and fire only where the machine's

@@ -124,7 +124,7 @@ def altered(root=ROOT):
     return {f for f in said.stdout.split("\0") if f} if said.returncode == 0 else None
 
 
-RUNNERS = ("scripts/second_go.py", "scripts/side_by_side.py", "scripts/flowparts.py")
+RUNNERS = ("scripts/second_go.py", "scripts/as_in_a_task.py", "scripts/side_by_side.py", "scripts/flowparts.py")
 
 
 def is_shared(path):

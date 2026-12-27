@@ -9,12 +9,16 @@ line `// seconds: N` (`# seconds: N` in Python); a wrong number makes the split 
 --shard K/N the commands are split in N shares of about the same time and only share K runs, so N machines together run
 each command exactly once.
 
+A page test (a command that names a .mjs file under crates/workroom/tests) has no network but the loopback and no certificate authorities, as in a task,
+unless its own file says that it needs them (as_in_a_task.py).
+
 With --second-go, where CI asks for it (second_go.py), a page test that failed runs once more at the end, alone; one that
 holds then counts as held and is named on the run's page.
 
 usage: side_by_side.py [--jobs N] [--shard K/N] [--second-go] COMMAND...
 """
 import concurrent.futures, os, re, shlex, subprocess, sys, threading, time
+import as_in_a_task
 
 SECONDS = re.compile(r"^(?:#|//) seconds: (\d+)$", re.M)
 # The time a test that does not say one counts as.
@@ -57,6 +61,12 @@ def command_weight(command):
     return next((seconds_of(os.path.join(folder, w)) for w in words if w.endswith((".mjs", ".py"))), UNLISTED)
 
 
+def place(command):
+    """What goes before a command so that a page test runs as in a task."""
+    page = next((w for w in shlex.split(command) if re.search(r"(^|/)crates/workroom/tests/[^/]+\.mjs$", w)), None)
+    return as_in_a_task.before() if page and not as_in_a_task.needs_the_network(page) else []
+
+
 def main(argv):
     jobs, shard, again = 4, None, False
     while argv[:1] and argv[0] in ("--jobs", "--shard", "--second-go"):
@@ -78,7 +88,7 @@ def main(argv):
 
     def one(command):
         began = time.time()
-        r = subprocess.run(shlex.split(command), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        r = subprocess.run(place(command) + shlex.split(command), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         with lock:
             print(f"---- {command} ({time.time() - began:.0f} s, exit code {r.returncode})\n{r.stdout}", end="", flush=True)
         return command, r.returncode, r.stdout
@@ -91,7 +101,7 @@ def main(argv):
     # Each command that failed, with the checks it said failed again below it: the end of a long run's output is
     # often all that is kept (a CI log's last lines, Workroom's check), and it should name what to fix.
     for c, output in failed:
-        print(f"side_by_side: FAILED {c}", file=sys.stderr)
+        print(f"side_by_side: FAILED {c}" + (" (run it by hand with scripts/as_in_a_task.py before it, as here)" if place(c) else ""), file=sys.stderr)
         for line in failed_lines(output):
             print(f"  {line}", file=sys.stderr)
     return 1 if failed else 0

@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+# seconds: 2
+"""`scripts/as_in_a_task.py`: the flow parts and the page tests have no network and no certificate authorities, as a test
+that a task's quick check runs has not, unless their own file says that they need them."""
+# fits: scripts/as_in_a_task.py scripts/side_by_side.py scripts/quick_check_rules.py crates/workroom/tests/flow.py
+
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+import as_in_a_task
+import quick_check
+import quick_check_rules
+
+SCRIPT = str(ROOT / "scripts/as_in_a_task.py")
+CERTS = "/etc/ssl/certs"
+# What a test finds there, in a line.
+LOOK = f"""
+import os, socket
+away = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+try: away.connect(("192.0.2.1", 9)); net = "network"
+except OSError: net = "no network"
+here = socket.create_server(("127.0.0.1", 0)); socket.create_connection(here.getsockname()).close()
+print(net, "authorities" if os.path.exists("{CERTS}") else "no authorities", os.getuid(), os.path.exists({SCRIPT!r}))
+"""
+
+
+def can():
+    """Whether this place can be made so (a container's root often may not), or is so already."""
+    env = {k: v for k, v in os.environ.items() if k != "CI"}
+    r = subprocess.run([sys.executable, SCRIPT, "true"], capture_output=True, text=True, env=env)
+    return r.returncode == 0 and "run with this computer's network" not in r.stderr
+
+
+class AsInATask(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup((folder := tempfile.TemporaryDirectory()).cleanup)
+        self.top = pathlib.Path(folder.name)
+
+    def test_a_command_has_the_loopback_alone_no_authorities_and_all_else_as_it_was(self):
+        if not can():
+            self.assertFalse(os.environ.get("CI"), "CI's machines can")
+            self.skipTest("this place cannot make a user namespace")
+        r = subprocess.run([sys.executable, SCRIPT, sys.executable, "-c", LOOK], capture_output=True, text=True)
+        self.assertEqual(r.stdout.strip(), f"no network no authorities {os.getuid()} True", r.stderr)
+        # From inside it finds that nothing is left to do, so a flow part does not start itself again and again.
+        r = subprocess.run([sys.executable, SCRIPT, sys.executable, "-c",
+                            f"import sys; sys.path.insert(0, {str(ROOT / 'scripts')!r}); import as_in_a_task; print(as_in_a_task.before())"], capture_output=True, text=True)
+        self.assertEqual(r.stdout.strip(), "[]", r.stderr)
+
+    def test_a_page_test_runs_so_and_one_that_says_why_not_does_not(self):
+        if not can():
+            self.skipTest("this place cannot make a user namespace")
+        tests = self.top / "crates/workroom/tests"
+        tests.mkdir(parents=True)
+        for name, line in (("pages-a", ""), ("pages-b", "// needs the network: it asks another computer\n"), ("pages-c", "// needs the network:\n")):
+            (tests / f"{name}.mjs").write_text(line)
+        r = subprocess.run([sys.executable, str(ROOT / "scripts/side_by_side.py"), "--jobs", "1",
+                            *[f"{sys.executable} '{self.look()}' crates/workroom/tests/pages-{n}.mjs" for n in "abc"]], cwd=self.top, capture_output=True, text=True)
+        found = dict(zip("abc", [line for line in r.stdout.splitlines() if "authorities" in line and "----" not in line]))
+        here = subprocess.run([sys.executable, self.look()], capture_output=True, text=True).stdout.strip()
+        so = f"no network no authorities {os.getuid()} True"
+        # A line that does not say why is none.
+        self.assertEqual(found, {"a": so, "b": here, "c": so}, r.stdout + r.stderr)
+
+    def test_a_flow_part_runs_so_and_a_second_time_with_a_network_where_it_says_so(self):
+        if not can():
+            self.skipTest("this place cannot make a user namespace")
+        tests = self.top / "crates/workroom/tests"
+        tests.mkdir(parents=True)
+        (self.top / "scripts").symlink_to(ROOT / "scripts")
+        here = ROOT / "crates/workroom/tests"
+        # The first walk starts a Workroom, and there is none here.
+        (tests / "flow.py").write_text((here / "flow.py").read_text().replace("                h.start()\n", ""))
+        (tests / "flowlib.py").write_text((here / "flowlib.py").read_text())
+        look = f"import subprocess, sys\nfrom flowlib import check\nseen = lambda: subprocess.run([sys.executable, {self.look()!r}], capture_output=True, text=True).stdout.strip()\n"
+        (tests / "flow_walk.py").write_text(look + "def flow(h, home, repo):\n    check(True, f'walk: {seen()}')\n")
+        (tests / "flow_adding.py").write_text("def adding(*a):\n    pass\n")
+        for name, line in (("plain", ""), ("must", "# needs the network: it asks another computer\n"), ("too", "# with a network too: it asks another computer\n")):
+            (tests / f"flow_{name}.py").write_text(f"{look}\n\n{line}# seconds: 1\ndef {name}(base, others):\n    check(True, f'{name}: {{seen()}}')\n")
+        so = f"no network no authorities {os.getuid()} True"
+        with_one = subprocess.run([sys.executable, self.look()], capture_output=True, text=True).stdout.strip()
+
+        def run(*words):
+            r = subprocess.run([sys.executable, str(tests / "flow.py"), "/bin/true", *words], capture_output=True, text=True, env={**os.environ, "FLOW_FOLDER": str(self.top)})
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            return sorted(line[7:] for line in r.stdout.splitlines() if line.startswith("ok     "))
+
+        self.assertEqual(run("--jobs", "2"), sorted([f"walk: {so}", f"plain: {so}", f"must: {with_one}", f"too: {so}", f"too: {with_one}"]))
+        self.assertEqual(run("--only", "plain"), [f"plain: {so}"])
+        self.assertEqual(run("--only", "too with a network"), [f"too: {with_one}"])
+
+    def look(self):
+        (self.top / "look.py").write_text(LOOK)
+        return str(self.top / "look.py")
+
+    def test_in_ci_a_test_does_not_run_with_a_network_unsaid(self):
+        if as_in_a_task.is_so_already():
+            self.skipTest("this place is so already")
+        for ci, code in (("true", 1), ("", 0)):
+            r = subprocess.run([sys.executable, SCRIPT, "/bin/echo", "it ran"], capture_output=True, text=True, env={"PATH": str(self.top), "CI": ci})
+            self.assertEqual((r.returncode, "it ran" in r.stdout), (code, not code), r.stderr)
+            self.assertIn("bubblewrap is not installed", r.stderr)
+
+    def test_a_test_the_quick_check_leaves_out_for_its_place_says_so_in_its_own_file(self):
+        files = quick_check.test_files(ROOT)
+        for test, (there, _) in quick_check_rules.NEEDS.items():
+            if there == CERTS:
+                self.assertTrue(as_in_a_task.needs_the_network(files[test]), test)
+
+
+if __name__ == "__main__":
+    unittest.main()
