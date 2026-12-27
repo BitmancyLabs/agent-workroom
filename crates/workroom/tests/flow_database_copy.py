@@ -4,7 +4,7 @@ import hashlib, json, os, re, signal, socket, sqlite3, subprocess, urllib.error,
 from flowlib import answer_all, check, CONSENT, idle, new_repo, until, Workroom, WORKROOM
 
 
-# fits: crates/workroom/src/db.rs crates/workroom/src/database/* crates/workroom/src/api/starting.rs crates/workroom/src/api/mod.rs crates/workroom/web/starting.html crates/workroom/web/starting.js
+# fits: crates/workroom/src/db.rs crates/workroom/src/database/* crates/workroom/src/api/starting.rs crates/workroom/src/api/mod.rs crates/workroom/src/task_cli/mod.rs crates/workroom/src/task_cli/client.rs crates/workroom/web/starting.html crates/workroom/web/starting.js
 # seconds: 8
 def database_copy(base, others):
     """A new version that has to change the database keeps a copy first and says so on the page; one that cannot go on
