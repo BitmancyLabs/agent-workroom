@@ -117,6 +117,20 @@ const COMMANDS: &[Command] = &[
         run: answer,
     },
     Command {
+        name: "choose",
+        usage: "TASK WORD [TEXT | - | --file FILE] [--anyway]",
+        valued: &["--file"],
+        switches: &["--anyway"],
+        run: choose,
+    },
+    Command {
+        name: "move",
+        usage: "TASK STEP | --again  [TEXT | - | --file FILE] [--anyway]",
+        valued: &["--file"],
+        switches: &["--again", "--anyway"],
+        run: move_to,
+    },
+    Command {
         name: "update",
         usage: "TASK",
         valued: &[],
@@ -512,7 +526,7 @@ fn only_task(given: &Given) -> Result<i64, Fault> {
 
 fn show(client: &Client, given: &Given) -> Done {
     let id = only_task(given)?;
-    let mut status = status(client, id)?;
+    let mut status = with_flow(client, status(client, id)?);
     // A Workroom of another version may not say it: the task is shown all the same.
     let restart = client.get("/api/restart").unwrap_or_default();
     status["restart"] = said::of_restart(&restart, id);
@@ -575,7 +589,7 @@ fn wait(client: &Client, given: &Given) -> Done {
                 (ever, lost, updating) = (true, None, None);
                 let up = until.is_some_and(|u| Instant::now() >= u);
                 if up || said::wait_code(&status) != said::TIME_IS_UP {
-                    break paged(client, status);
+                    break with_flow(client, paged(client, status));
                 }
             }
             // It is there and at work, however long that takes.
@@ -714,12 +728,103 @@ fn answer(client: &Client, given: &Given) -> Done {
     let (one, body) = answer_for(&before, given)?;
     let path = format!("/api/permissions/{}/answer", one["request"]);
     post_words(client, given, &path, body.clone())?;
-    let status = status(client, id)?;
+    let status = with_flow(client, status(client, id)?);
     print(given, &status, || {
         // What was asked since the caller looked is not what the caller saw: the answer says what it was given to.
         let next = said::waiting(&status, text(&status, "page"));
         said::answered(id, one, &body) + &next
     });
+    Ok(0)
+}
+
+/// The task as the page reads it, without its conversation: the status does not say what its step offers.
+fn view(client: &Client, id: i64) -> Result<Value, Refused> {
+    client.get(&format!("/api/tasks/{id}?after={}", i64::MAX))
+}
+
+/// The status with where the task is in a workflow of the person's own: `null` on the built-in one, or when unknown.
+fn with_flow(client: &Client, mut status: Value) -> Value {
+    let view = view(client, status["id"].as_i64().unwrap_or(0)).unwrap_or_default();
+    let flow = &view["workflow"];
+    status["workflow"] = Value::Null;
+    if flow["builtin"] == json!(false) {
+        for key in ["step", "steps", "offered", "held"] {
+            status["workflow"][key] = flow[key].clone();
+        }
+    }
+    status
+}
+
+/// The step that is meant, by its id or its name. One the workflow does not have is Workroom's to refuse.
+fn step_named(steps: &Value, want: &str) -> Result<String, String> {
+    let all = steps.as_array().into_iter().flatten();
+    let named = |s: &&Value| text(s, "name").eq_ignore_ascii_case(want);
+    let by_name: Vec<&Value> = all.clone().filter(named).collect();
+    match by_name[..] {
+        _ if all.clone().any(|s| s["id"] == want) => Ok(want.into()),
+        [] => Ok(want.into()),
+        [one] => Ok(text(one, "id").into()),
+        _ => Err(format!("two steps are called {want:?}: name the id")),
+    }
+}
+
+fn choose(client: &Client, given: &Given) -> Done {
+    go_on(client, given, "outcome")
+}
+
+fn move_to(client: &Client, given: &Given) -> Done {
+    go_on(client, given, "move")
+}
+
+/// Choose an outcome or move an item, and say where it is then and whether an agent started.
+fn go_on(client: &Client, given: &Given, what: &str) -> Done {
+    let again = given.on("--again");
+    // Where the text for the next agent stands, which may be left out.
+    let note = if again { 1 } else { 2 };
+    given.at_most(note + 1).map_err(Fault::Wrong)?;
+    let id = given.task().map_err(Fault::Wrong)?;
+    let missing = || Fault::Wrong("say which: a word of the step's, or a step to move to".into());
+    let before = view(client, id)?;
+    let flow = &before["workflow"];
+    let mut body = if again {
+        json!({"step": flow["step"]["id"], "again": true})
+    } else {
+        let want = given.words.get(1).ok_or_else(missing)?;
+        match what {
+            "outcome" => json!({ "word": want }),
+            _ => json!({"step": step_named(&flow["steps"], want).map_err(Fault::Failed)?}),
+        }
+    };
+    let word = given.words.get(note);
+    if word.is_some() || given.value("--file").is_some() {
+        body["message"] = json!(text_of(given, word)?);
+    }
+    let done = post_words(client, given, &format!("/api/tasks/{id}/{what}"), body)?;
+    if done["same"] == json!(true) {
+        return Err(Fault::Failed(format!(
+            "task {id} is in the step {:?} already, and nothing was done: --again runs it once more",
+            text(&done, "step")
+        )));
+    }
+    let turns = |view: &Value| view["turns"].as_array().map_or(0, Vec::len);
+    // Workroom answers before the step's own list has run: look until an agent started, or something else is known.
+    let until = Instant::now() + Duration::from_secs(10);
+    let started = loop {
+        let now = view(client, id)?;
+        let flow = &now["workflow"];
+        let runs = text(&flow["running"], "action");
+        let started = turns(&now) > turns(&before);
+        let busy = flow["busy"] == json!(true);
+        let comes = busy && matches!(runs, "" | "start_agent");
+        if started || !comes || now["task"]["line"].is_object() || Instant::now() >= until {
+            // While the step still runs, that no agent started is not known: `null`.
+            break (started || !busy).then_some(started);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let mut status = with_flow(client, status(client, id)?);
+    status["moved"] = json!({"step": done["step"], "agent_started": started});
+    print(given, &status, || said::moved(&status));
     Ok(0)
 }
 

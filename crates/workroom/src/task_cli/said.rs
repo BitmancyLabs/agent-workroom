@@ -448,12 +448,76 @@ pub fn waiting(status: &Value, page: &str) -> String {
                 indented(text(w, "why"), "  ")
             )),
             _ => out.push_str(&format!(
-                "Its workflow waits for you:\n{}  Decide on the page: {page}\n",
-                indented(text(w, "what"), "  ")
+                "Its workflow waits for you:\n{}{}",
+                indented(text(w, "what"), "  "),
+                choices(status, page)
             )),
         }
     }
     out
+}
+
+/// How a choice in the workflow is made: a command for each outcome the step offers, and moving the item by hand. An item
+/// from outside is let in on the page.
+fn choices(status: &Value, page: &str) -> String {
+    let (id, flow) = (&status["id"], &status["workflow"]);
+    if flow.is_null() || flow["held"] == true {
+        return format!("  Decide on the page: {page}\n");
+    }
+    let mut out = String::new();
+    for o in flow["offered"].as_array().into_iter().flatten() {
+        let (word, to) = (text(o, "word"), step_name(flow, text(o, "to")));
+        out.push_str(&format!(
+            "  Choose: workroom task choose {id} {word}   (goes on to {to})\n"
+        ));
+    }
+    out + &format!(
+        "  Move it: workroom task move {id} STEP   (or --again: its step once more)\n  \
+         Words for the next agent go at the end of either, in quotes.\n"
+    )
+}
+
+/// A step's name, as the page shows it.
+fn step_name(flow: &Value, id: &str) -> String {
+    let mut steps = flow["steps"].as_array().into_iter().flatten();
+    let name = steps.find(|s| s["id"] == id).map(|s| text(s, "name"));
+    plain(name.filter(|n| !n.is_empty()).unwrap_or(id))
+}
+
+/// The item's step, and those it can be moved to where they fit in a line.
+fn steps(status: &Value) -> String {
+    let flow = &status["workflow"];
+    let at = text(&flow["step"], "id");
+    let closed = ["finished", "finishing", "done", "discarded"].contains(&text(status, "standing"));
+    if at.is_empty() || closed {
+        return String::new();
+    }
+    let steps = flow["steps"].as_array().into_iter().flatten();
+    let others = steps.filter(|s| s["manual"] != false && s["id"] != at);
+    let mut others = others.map(|s| text(s, "id")).collect::<Vec<_>>().join(", ");
+    if others.len() > 100 {
+        others = format!("see `workroom task show {} --json`", status["id"]);
+    }
+    let name = step_name(flow, at);
+    format!("  Step:    {name} ({at})\n  Move to: {others}\n")
+}
+
+/// What a chosen outcome or a move did: where the item went, where it is now, and whether an agent started.
+pub fn moved(status: &Value) -> String {
+    let (flow, moved) = (&status["workflow"], &status["moved"]);
+    let id = &status["id"];
+    let agent = match moved["agent_started"].as_bool() {
+        Some(true) => "An agent started on it.".into(),
+        Some(false) => "No agent started on it.".into(),
+        None => format!("Its step still runs, and no agent has started yet.\n  Follow it: workroom task wait {id}"),
+    };
+    format!(
+        "Task {id} was put into {}, and is in {} now. {agent}\n{}{}",
+        step_name(flow, text(moved, "step")),
+        step_name(flow, text(&flow["step"], "id")),
+        line(status),
+        waiting(status, text(status, "page"))
+    )
 }
 
 /// What an answer was given to, and what it was: `body` is the answer as Workroom got it.
@@ -524,6 +588,7 @@ pub fn show(status: &Value, page: &str) -> String {
         "  Project: {}\n  Agent:   {who}\n  Page:    {page}\n",
         plain(text(status, "project"))
     ));
+    out.push_str(&steps(status));
     // Only of a task with work of its own.
     if !text(status, "commit").is_empty() {
         out.push_str(&format!("  Commit:  --head {}\n", text(status, "commit")));
@@ -940,6 +1005,18 @@ mod tests {
             "{}",
             said(1_700_000_000)
         );
+    }
+
+    #[test]
+    fn a_move_does_not_hide_a_finish_that_is_owed_and_what_is_from_outside_is_let_in_on_the_page() {
+        let mut status = json!({"id": 5, "title": "T", "standing": "sent_back", "kept_out": {"why": "its check failed"},
+            "moved": {"step": "a", "agent_started": false}, "waiting": [{"kind": "workflow", "what": "Read it"}],
+            "workflow": {"step": {"id": "a"}, "steps": [{"id": "a", "name": "Reading"}], "offered": [{"word": "ok", "to": "a"}]}});
+        let said = moved(&status);
+        assert!(said.contains("workroom task finish 5\n"), "{said}");
+        assert!(said.contains("task choose 5 ok   (goes on to Reading)\n"));
+        status["workflow"]["held"] = json!(true);
+        assert!(waiting(&status, "PAGE").ends_with("Decide on the page: PAGE\n"));
     }
 
     #[test]
