@@ -179,7 +179,7 @@ export function useFinish(): [ReactNode, (id: number, base: string, head?: strin
     // Or it was sent back at once (its check could not be started), or its agent combines it first: neither goes in by itself.
     const place = (done: any) => finishPlace(done)?.state ?? "";
     const said = (done: any) => place(done) === "left" ? toast(`${finishPlace(done)?.words}.`, true)
-      : toast(done.closed ? CLOSED : done.in_line ? `${finishPlace(done)?.words ?? "In line to finish"}.${place(done) === "combines" ? "" : finishPlace(done)?.online ? " The task says when it is there." : " It goes in by itself."}`
+      : toast(done.closed ? CLOSED : done.in_line ? `${finishPlace(done)?.words ?? "In line to finish"}.${place(done) === "combines" ? "" : finishPlace(done)?.online ? ` ${finishPlace(done)?.why}.` : " It goes in by itself."}`
       : done.changed === false ? "Finished. There was nothing new to add." : ok);
     if (merged) { said(merged); sentWords(id); }
     // The base has newer work on the same files: the agent combines the two in the task, when the person says so.

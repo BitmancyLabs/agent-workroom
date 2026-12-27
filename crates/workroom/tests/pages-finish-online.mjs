@@ -265,6 +265,27 @@ try {
   await w.shot("finish-online-failed-check.png");
   await press("Not yet", `${ASK} button`);
   await command("");
+  // Sent, the task still says who merges it; once its checks there have passed it needs the person, and says why.
+  await b.click("#act-merge"); await b.wait(ASK, 10000); await press("Open the pull request", `${ASK} button`);
+  await lineSays("Waits online");
+  const priced = String(pulls().at(-1).number);
+  ok((await b.text(LINE)).includes(WHO) && !(await get("/api/state")).needs_you.tasks.includes(prices), "sent, it says that a person merges it, and nothing is to be done yet", await b.text(LINE));
+  there("say", priced, "checks", "SUCCESS");
+  const MINE = "Waits for a person to merge it online, because it changes prices.csv";
+  await lineSays(MINE);
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    await b.viewport(width, height, width < 641);
+    await openTask(prices); await lineSays(MINE);
+    ok(JSON.stringify(await buttons()) === JSON.stringify([`Open pull request #${priced}`, "Take it back"]) && await b.evaluate(FITS), `its page says so and has the way there, and no button that merges it, at ${width} wide`, JSON.stringify(await buttons()));
+    await w.shot(`finish-online-person-${width}.png`);
+    await b.goto(`${w.url}?needs=${width}`); await w.open("overview");
+    const card = `[data-task="${prices}"][data-finish-line=online]`;
+    await b.wait(card, 20000);
+    const mine = await b.text(card);
+    ok(/Waits for you online/.test(mine) && mine.includes(`${MINE}.`) && await b.evaluate(FITS), `and so does Needs you at ${width} wide`, mine);
+    await w.shot(`finish-online-person-needs-${width}.png`);
+  }
+  await b.viewport();
   const note = await make("Write the note", "note.txt", "hello");
   await openTask(note);
   await b.until("!document.querySelector('#act-merge').hidden", "Finish to be offered");
