@@ -1,6 +1,8 @@
 """The flow check's `budgets` part, in a Workroom of its own: `flow.py WORKROOM --only budgets` runs it alone.
 What the parts share is in flowlib.py."""
 import json, sqlite3, subprocess, time
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from flowlib import check, FAKE_ACP, idle, new_repo, rested, step_yaml, turn_end, workflow_yaml, Workroom, WORKROOM
 
 
@@ -52,9 +54,11 @@ def budgets(base, others):
         check(u["by"] == "account" and len(u["usage"]) == 1 and a["account"] == "claude" and a["turns"] == 2 and abs(a["cost_usd"] - 0.251) < 1e-9
               and a["input_tokens"] == 24 and a["output_tokens"] == 600 and a["cache_read_tokens"] == 4376 and a["turns_without_cost"] == 0,
               "GET /api/usage adds the meter up by account", str(u)[:500])
+        # The days the turns began on, in a zone: two of them where the part ran past midnight.
+        days = lambda zone: sorted({datetime.fromtimestamp(r["started_ts"], zone).strftime("%Y-%m-%d") for r in meter()})
         by = {k: h.ok("GET", f"/api/usage?by={k}&since=2020-01-01")["usage"] for k in ("org", "item", "day")}
         check([x["org"] for x in by["org"]] == ["default"] and [(x["item"], x["title"], x["turns"]) for x in by["item"]] == [(t, "Metered", 2)]
-              and len(by["day"]) == 1 and by["day"][0]["day"] == time.strftime("%Y-%m-%d", time.gmtime()) and by["day"][0]["turns"] == 2,
+              and sorted(x["day"] for x in by["day"]) == days(timezone.utc) and sum(x["turns"] for x in by["day"]) == 2,
               "and by organization, by item and by day", str(by)[:500])
         status, said = h.call("GET", "/api/usage?by=model")
         check(status == 200 and [(x["model"], x["turns"]) for x in said.get("usage", [])] == [("stand-in-model", 2)],
@@ -64,11 +68,9 @@ def budgets(base, others):
         check(h.ok("GET", f"/api/usage?since={int(time.time()) + 3600}")["usage"] == [], "since leaves out what started before it")
         # The days are those of a time zone the asker names (the page sends the browser's): 14 hours ahead of UTC and
         # 11 behind, one of which is on another date than UTC at any hour.
-        from datetime import datetime
-        from zoneinfo import ZoneInfo
         for zone in ("Pacific/Kiritimati", "Pacific/Pago_Pago"):
             u = h.ok("GET", f"/api/usage?by=day&since=2020-01-01&tz={zone}")
-            check(u.get("tz") == zone and [x["day"] for x in u["usage"]] == [datetime.now(ZoneInfo(zone)).strftime("%Y-%m-%d")],
+            check(u.get("tz") == zone and sorted(x["day"] for x in u["usage"]) == days(ZoneInfo(zone)),
                   f"by day with tz={zone} counts the days of that zone", str(u)[:400])
         machine = h.ok("GET", "/api/usage?by=day&since=2020-01-01")
         status, said = h.call("GET", "/api/usage?by=day&since=2020-01-01&tz=Nowhere/Zone")

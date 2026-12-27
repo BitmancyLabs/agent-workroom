@@ -70,7 +70,8 @@ def note_origins(base, others):
     text; a note past its time is marked until the person says that it is still true."""
     n = Notes(base, others, "origins")
     h = n.h
-    today = time.strftime("%Y-%m-%d")
+    # Asked of the time the note itself has: this part may run past midnight.
+    day = lambda ts: time.strftime("%Y-%m-%d", time.localtime(ts))
 
     # A note from before this was kept, as an older Workroom left it: a file, and nothing beside it.
     old = h.home / "memory" / str(n.project) / "before.md"
@@ -86,12 +87,14 @@ def note_origins(base, others):
     n.writes(prices, "prices.md", "Prices go up in May.\n")
     n.writes(prices, "MEMORY.md", "- prices.md\n")
     o, line, read, told = n.origin("prices.md"), n.listed("prices.md"), n.read("prices.md"), n.told()
+    at = n.origin("MEMORY.md")["ts"]
+    wrote, index = day(o["ts"]), day(at)
     check((o["by"], o["task"], o["title"], o["old"], o["after"]) == ("agent", prices, "Price list 2027", False, "") and abs(o["ts"] - time.time()) < 60,
           "the page has the agent's task, its title and the time", json.dumps(o))
-    check(f'; written by the agent on task {prices} "Price list 2027", {today}): "Prices go up in May."' in line
-          and f'[Workroom, of prices.md: written by the agent on task {prices} "Price list 2027", {today}. {ACCOUNT}' in read and read.rstrip().endswith("\n\nPrices go up in May."),
+    check(f'; written by the agent on task {prices} "Price list 2027", {wrote}): "Prices go up in May."' in line
+          and f'[Workroom, of prices.md: written by the agent on task {prices} "Price list 2027", {wrote}. {ACCOUNT}' in read and read.rstrip().endswith("\n\nPrices go up in May."),
           "memory_list and memory_read say it, before the note's own words, and that it is the agent's account", line + "\n" + read)
-    check(ACCOUNT in told and f"Its index, MEMORY.md (by the agent on task {prices}, {today}):" in told and "by agents: prices.md" in told
+    check(abs(at - time.time()) < 60 and ACCOUNT in told and f"Its index, MEMORY.md (by the agent on task {prices}, {index}):" in told and "by agents: prices.md" in told
           and told.index("by agents: prices.md") < told.index("Its index"), "and so does the start of a turn, before the notes' text", told[:1500])
     n.person_writes("prices.md", "Prices go up in June.\n")
     o = n.origin("prices.md")
@@ -130,7 +133,8 @@ def note_origins(base, others):
           "what the person did not read is not confirmed", str([s, s2, s3, said]))
     check([n.still_true(x)[0] for x in ("claims.md", "before.md")] == [200, 200], "the person says that both are still true")
     o, b, line = n.origin("claims.md"), n.origin("before.md"), n.listed("claims.md")
-    check((o["old"], b["old"], o["by"], b["by"]) == (False, False, "agent", "") and o["confirmed_ts"] and f"; the person said on {today} it is still true" in line
+    said_on = day(o["confirmed_ts"])
+    check((o["old"], b["old"], o["by"], b["by"]) == (False, False, "agent", "") and abs(o["confirmed_ts"] - time.time()) < 60 and f"; the person said on {said_on} it is still true" in line
           and [(e["actor"], e["detail"]["name"]) for e in h.entries("memory.confirm")] == [("person", "claims.md"), ("person", "before.md")],
           "then it is not marked, still says who wrote it, and the person's word is there with its day and in the record", json.dumps([o, b]) + line)
     n.writes(prices, "claims.md", "Changed again.\n")
