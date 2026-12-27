@@ -66,9 +66,17 @@ impl Engine {
     }
 
     /// An address in full: how its server is spoken to, and at which port, is asked of it without a key where the person
-    /// did not say. Where nothing answers it stays as it `was`, if that is the same server; and with a `key` to be sent
-    /// there it is not guessed.
+    /// did not say. One that `was` spoken to over TLS stays so, whatever answers now: only `http://` typed in front takes
+    /// that away. With a `key` to be sent there, one that does not answer is not guessed.
     pub(in crate::engine) fn found_out(&self, typed: &Typed, was: &str, key: bool) -> R<String> {
+        let same = |was: &ModelServer| {
+            was.scheme == Scheme::Https
+                && was.host == typed.host
+                && typed.port.is_none_or(|port| port == was.port)
+        };
+        if let (None, Some(was)) = (typed.scheme, server_at(was).ok().filter(same)) {
+            return Ok(was.base_url());
+        }
         match (typed.scheme, typed.port) {
             (None, None) => {
                 let asked = self.ask_usual_ports(typed, &Value::Null)?;
@@ -87,13 +95,9 @@ impl Engine {
                 let (Err(Nope::NoConn(why)), Scheme::Http) = (found, server.scheme) else {
                     return Ok(server.base_url());
                 };
-                let same = |was: &ModelServer| was.host == server.host && was.port == server.port;
-                if let Some(was) = server_at(was).ok().filter(same) {
-                    return Ok(was.base_url());
-                }
                 if key && password_may_go(server.scheme, &server.host).is_err() {
                     return Err(bad_input(format!(
-                        "{} To save it all the same, give the address with https:// in front.",
+                        "{} If it speaks https, you can give the address with https:// in front.",
                         why.said(&server)
                     )));
                 }

@@ -27,14 +27,15 @@ const tokens = (n: number) => n.toLocaleString("en-US");
 const place = (url: string) => url.replace(/^http:\/\//, "");
 const hostPort = (url: string) => { const [host, port] = url.replace(/^https?:\/\//, "").split(":"); return [host, port ?? (url.startsWith("https:") ? "443" : "80")]; };
 /** Whether two addresses, as typed or in full, name one server. How it is spoken to counts only where both say it, and with
- *  `anyPort` so does the port. */
-export function sameServer(a: string, b: string, anyPort = false): boolean {
+ *  `computer` so does the port, or not at all: another port is the same computer, but for this one's own address, where a
+ *  port may lead to another. */
+export function sameServer(a: string, b: string, computer = false): boolean {
   const [one, other] = [a, b].map((url) => {
     const [, scheme, place = ""] = /^(?:(https?):\/\/)?([^/]*)/.exec(url.trim().toLowerCase())!;
     const [host, port] = place.split(":");
     return { scheme, host, port: port || (scheme === "https" ? "443" : scheme ? "80" : "") };
   }) as [{ scheme?: string; host?: string; port: string }, { scheme?: string; host?: string; port: string }];
-  return one.host === other.host && (one.port === other.port || (anyPort && !(one.port && other.port))) && (!one.scheme || !other.scheme || one.scheme === other.scheme);
+  return one.host === other.host && (one.port === other.port || (computer && !(one.port && other.port && HERE.test(one.host ?? "")))) && (!one.scheme || !other.scheme || one.scheme === other.scheme);
 }
 // The names a computer has for itself.
 const HERE = /^(localhost|127(\.\d+){3})$/;

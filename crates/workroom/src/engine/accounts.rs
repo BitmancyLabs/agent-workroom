@@ -639,8 +639,8 @@ impl Engine {
     }
 
     /// The server's address of a form in full: a person types it as they know it (`agent::server::address_typed`), and the
-    /// settings file has it whole. A model server is asked how it is spoken to where they did not say; one
-    /// that does not answer now is spoken to as it `was`.
+    /// settings file has it whole. A model server is asked how it is spoken to where they did not say,
+    /// unless it `was` spoken to over TLS before.
     fn full_address(&self, text: &AccountText, was: &str) -> R<String> {
         let keyed = !text.key_header.is_empty() || !text.api.is_empty();
         if keyed || text.base_url.is_empty() {

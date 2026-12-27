@@ -164,12 +164,18 @@ def server_address(base, others):
         first = row("gone")["base_url"]; gone.close()
         kept = change("gone", f"{gone_at}/v1")
         check((first, kept) == (f"https://{gone_at}",) * 2, "a server that is off is spoken to as before when its address is typed again", str((first, kept)))
+        # What stands in front of a server whose TLS is broken answers in plain; a port that has none, as before.
+        now_plain = change("house-tls", f"http://127.0.0.1:{moved.port}"), change("house-tls", f"https://127.0.0.1:{moved.port}"), change("house-tls", f"127.0.0.1:{moved.port}"), change("house-tls", "127.0.0.1")
+        check(now_plain == (f"http://127.0.0.1:{moved.port}", *(f"https://127.0.0.1:{moved.port}",) * 3),
+              "and so is one that answers otherwise now: only http:// in front makes it unencrypted", str(now_plain))
         h.ok("POST", "/api/accounts", {"id": "bare", "kind": "model", "base_url": "http://127.0.0.1:9", "model": "small"})
         status, got = h.call("POST", "/api/accounts/bare", {"base_url": "127.0.0.1"})
         check(status == 400 and "More than one server answers on 127.0.0.1" in got["error"] and change("bare", f"127.0.0.1:{locked.port}") == f"http://127.0.0.1:{locked.port}",
               "an account's address without a port is not taken as port 80", str((status, got)))
         status, got = h.call("POST", "/api/accounts", {"id": "far", "kind": "model", "base_url": "no-such-computer.invalid:8000", "model": "m", "wants_password": True})
         check(status == 400 and "No computer named" in got["error"] and "https:// in front" in got["error"], "one with a key that can't be reached is refused for that", str((status, got)))
+        status, got = h.call("POST", "/api/model-servers/try", {"kind": "model", "base_url": "no-such-computer.invalid:8000", "model": "m", "password": word})
+        check(status == 400 and "No computer named" in got["error"], "and tried with the same words", str((status, got)).replace(word, "THE KEY"))
 
         # An https server's account says how its server is, and a certificate that nobody vouches for is not let pass.
         h.ok("POST", "/api/accounts", {"id": "safe", "kind": "model", "base_url": f"https://localhost:{tls.port}", "model": "qwen-of-the-house", "wants_password": True})
