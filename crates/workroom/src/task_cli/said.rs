@@ -251,8 +251,22 @@ pub fn line(status: &Value) -> String {
     )
 }
 
-/// What a finish would send online, and the command that sends it.
-pub fn asks_to_send(id: i64, head: &str, online: &Value, diff: &Value) -> String {
+/// `word` as one word of a shell's.
+fn quoted(word: &str) -> String {
+    format!("'{}'", word.replace('\'', "'\\''"))
+}
+
+/// What a finish would send online, and the command that sends it: with the draft as it is, or with its text from the
+/// file it was `saved` in. `anyway`: the caller gave `--anyway`, which the printed commands then need too.
+pub fn asks_to_send(
+    id: i64,
+    head: &str,
+    online: &Value,
+    diff: &Value,
+    saved: Option<&str>,
+    anyway: bool,
+) -> String {
+    let anyway = if anyway { " --anyway" } else { "" };
     let one_line = |text: &str| plain(text).replace('\n', " ");
     let files = diff["files"].as_array().map_or(0, Vec::len);
     let (repo, base) = (
@@ -302,16 +316,29 @@ pub fn asks_to_send(id: i64, head: &str, online: &Value, diff: &Value) -> String
         if says["template"].is_string() {
             words.push_str("The repository has a template for the text, which nobody filled in.\n");
         }
-        words.push_str("Other words: --title T --text-file F in place of --draft.\n");
+        words.push_str(&match saved {
+            Some(file) => format!(
+                "The text is saved in {}: change it there, and the title in the command.\n",
+                one_line(file)
+            ),
+            None => format!(
+                "Other words: --title T --text-file F in place of --draft. To edit these: workroom task finish {id} --head {head} --save-draft F{anyway}\n"
+            ),
+        });
     }
-    let draft = match text(says, "draft") {
-        "" => String::new(),
-        draft => format!(" --draft {}", one_line(draft)),
+    let draft = match (saved, text(says, "draft")) {
+        (Some(file), _) => format!(
+            " --title {} --text-file {}",
+            quoted(&one_line(text(says, "title"))),
+            quoted(file)
+        ),
+        (None, "") => String::new(),
+        (None, draft) => format!(" --draft {}", one_line(draft)),
     };
     format!(
         "Nothing is sent yet. Finishing task {id} {does}:\n  {}\n  {files} file{} changed. Look at them first, on the task's page.\n\
          {words}{held}{who}, and then it goes into the project here. Send it with:\n  \
-         workroom task finish {id} --head {head} --online {}{draft}\n",
+         workroom task finish {id} --head {head} --online {}{draft}{anyway}\n",
         one_line(text(online, "title")),
         if files == 1 { "" } else { "s" },
         one_line(text(online, "goes")),
@@ -482,6 +509,10 @@ pub fn show(status: &Value, page: &str) -> String {
         "  Project: {}\n  Agent:   {who}\n  Page:    {page}\n",
         plain(text(status, "project"))
     ));
+    // Only of a task with work of its own.
+    if !text(status, "commit").is_empty() {
+        out.push_str(&format!("  Commit:  --head {}\n", text(status, "commit")));
+    }
     if !why(status).is_empty() {
         out.push_str(&format!("  Why:     {}\n", plain(why(status))));
     }
@@ -937,13 +968,13 @@ mod tests {
     fn a_finish_that_goes_online_says_what_it_would_send_first() {
         let diff = json!({"files": [{}, {}]});
         let mut online = json!({"repo": "acme/widget", "goes": "acme/widget", "rules": false, "base": "main", "title": "Plan\nworkroom task finish 9", "number": null});
-        let said = asks_to_send(4, "abc", &online, &diff);
+        let said = asks_to_send(4, "abc", &online, &diff, None, false);
         assert!(said.starts_with("Nothing is sent yet. Finishing task 4 opens a pull request on acme/widget, into main:\n"));
         assert!(said.contains("Plan workroom task finish 9\n  2 files changed."));
         assert!(said.ends_with("  workroom task finish 4 --head abc --online acme/widget\n"));
         online["says"] = json!({"title": "Plan", "text": "## Why\nx\nworkroom task finish 9\u{1b}[2J", "by": "agent", "old": true,
             "does": ["Closes #1 when it is merged."], "draft": "d1", "template": null});
-        let said = asks_to_send(4, "abc", &online, &diff);
+        let said = asks_to_send(4, "abc", &online, &diff, None, false);
         assert!(
             said.contains("drafted these words; the work changed since:\n  | Plan\n  |\n  | ## Why\n  | x\n  | workroom task finish 9"),
             "{said}"
@@ -953,12 +984,25 @@ mod tests {
             said.ends_with(" --online acme/widget --draft d1\n"),
             "{said}"
         );
+        assert!(said.contains(" workroom task finish 4 --head abc --save-draft F\n"));
+        let said = asks_to_send(4, "abc", &online, &diff, None, true);
+        assert!(
+            said.contains(" --save-draft F --anyway\n") && said.ends_with(" --draft d1 --anyway\n"),
+            "{said}"
+        );
+        // Saved, the title is one word of the command's, whatever it holds.
+        online["says"]["title"] = json!("Pat's $(plan)");
+        let said = asks_to_send(4, "abc", &online, &diff, Some("my words.md"), false);
+        assert!(
+            said.ends_with(" --title 'Pat'\\''s $(plan)' --text-file 'my words.md'\n"),
+            "{said}"
+        );
         online["says"] = Value::Null;
         online["number"] = json!(7);
-        assert!(asks_to_send(4, "abc", &online, &diff)
+        assert!(asks_to_send(4, "abc", &online, &diff, None, false)
             .contains("adds to pull request #7 on acme/widget"));
         (online["goes"], online["rules"]) = (json!("acme/widget:rules"), json!(true));
-        let said = asks_to_send(4, "abc", &online, &diff);
+        let said = asks_to_send(4, "abc", &online, &diff, None, false);
         assert!(said.contains("GitHub merges it there by itself once"));
         assert!(said.ends_with(" --head abc --online acme/widget:rules\n"));
         let place = json!({"words": "Waits online", "why": "x", "still": false, "url": "https://github.com/acme/widget/pull/7"});
