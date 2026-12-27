@@ -37,6 +37,13 @@ pub(super) fn command_words(all: &[OneCheck]) -> String {
     }
 }
 
+/// Whether how long it took can be compared with an earlier run. Not where the task changes several projects: a time limit
+/// is one project's and the length is all of theirs. Nor in a project's CI, where it mostly waits for another machine.
+pub(super) fn times_compare(all: &[OneCheck]) -> bool {
+    all.iter()
+        .all(|c| c.name.is_empty() && !check_ci::in_ci(&c.project))
+}
+
 /// How each of several ended, for the record: a project by its number alone, as an entry about one names no other. Null
 /// where there is one.
 pub(super) fn for_the_record(all: &[OneCheck], ends: &[(String, CheckEnd)]) -> Value {
@@ -197,6 +204,20 @@ mod tests {
             one.output,
             "== login: passed\ngood\n\n== docs: unsure\n?\n\n== app: failed\nbroken"
         );
+    }
+
+    #[test]
+    fn times_are_compared_only_of_one_projects_check_on_this_machine() {
+        let one = |name: &str, ci: &str| OneCheck {
+            name: name.into(),
+            project: json!({"check_command": "make", "check_ci": ci}),
+            worktree: PathBuf::new(),
+            head: String::new(),
+            key: String::new(),
+        };
+        assert!(times_compare(&[one("", "")]));
+        assert!(!times_compare(&[one("", "github")]));
+        assert!(!times_compare(&[one("app", ""), one("login", "")]));
     }
 
     #[test]
