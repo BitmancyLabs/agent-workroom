@@ -52,15 +52,17 @@ pub(super) fn messages_back_in(c: &Connection, turn: i64, woken: &[i64]) -> Resu
     db::exec(c, sql, params![turn]).map(|_| ())
 }
 
-/// The pictures, texts and other files of a stored `extra`.
+/// The pictures, texts and other files of a stored `extra`, and those of the person's words it keeps apart.
 fn attached(extra: &mut Value) -> Vec<&mut Value> {
     let Some(all) = extra.as_object_mut() else {
         return Vec::new();
     };
     all.iter_mut()
-        .filter(|(key, _)| ["images", "files", "docs"].contains(&key.as_str()))
-        .filter_map(|(_, list)| list.as_array_mut())
-        .flatten()
+        .flat_map(|(key, its)| match key.as_str() {
+            "images" | "files" | "docs" => its.as_array_mut().into_iter().flatten().collect(),
+            "said" => its.get_mut(1).map_or(Vec::new(), attached),
+            _ => Vec::new(),
+        })
         .collect()
 }
 

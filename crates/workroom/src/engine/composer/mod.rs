@@ -109,6 +109,11 @@ pub(super) struct Extra {
     pub fresh: bool,
     /// The turn's words and attachments without the person's: what is kept of a turn that waits. Said of one start alone.
     pub apart: Option<Box<Apart>>,
+    /// It starts again from its row in `resume_after_limit`: not where a move has taken that away since it was read.
+    pub has_row: bool,
+    /// Of a turn of a step that began: what the person said that it was told, if anything, which goes back to the item where
+    /// the turn is dropped (`actions::said_goes_back`). None for one that a Workroom kept without that.
+    pub said: Option<Option<Box<super::actions::Comment>>>,
     /// Of a message that waited while the person said more: what they had said before it and no agent was told. What was
     /// said since stands behind the message.
     pub ahead: Option<String>,
@@ -123,6 +128,8 @@ pub(super) struct Apart {
     pub extra: Extra,
     /// The message. The words of an outcome or a move are with the item already.
     pub said: Option<super::actions::Comment>,
+    /// Those words, as the turn tells them.
+    pub chose: Option<String>,
 }
 
 /// A file attached to a message that is neither text nor a picture a model reads: its bytes go into the agent's work

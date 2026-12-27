@@ -1675,9 +1675,10 @@ it was before. What is promised of them:
   the branch stayed at. **An older Workroom keeps nothing of such a turn either**: the turn's row, its place in the line
   and the step stored with the task say "reads" in the words it knows, with a mark of their own beside it (`tries`), and
   the mark by itself says nothing. What a turn may do is said by the step the item is in as it begins, also where it
-  waited in line or was cut; what comes back of a turn that ran, by that turn's own row. A plan approved in a turn that
-  tries things is approved for that turn alone: the task stays in plan mode. The tests are
-  `crates/workroom/tests/flow_try_step.py`, `flow_try_step_cut.py`, `flow_try_step_tools.py` and `flow_step_decides.py`.
+  waited in line or was cut (a message's turn: one that a step started ends with its step); what comes back of a turn
+  that ran, by that turn's own row. A plan approved in a turn that tries things is approved for that turn alone: the task
+  stays in plan mode. The tests are `crates/workroom/tests/flow_try_step.py`, `flow_try_step_cut.py`,
+  `flow_try_step_tools.py` and `flow_step_decides.py`.
 - **What one agent wrote reaches the next only where the step says so, and as what it is.** A step's `show`
   adds to its agent's prompt the change on the task's branch (`worktree::diff` against the task's base commit,
   cut at 60 KB, with token shapes taken out), the note of the last finished turn (the agent's last message
@@ -1714,7 +1715,10 @@ it was before. What is promised of them:
   and not after the third end in a row that nobody asked for. A copy of the database that is put back
   runs neither by itself, nor does a daily backup copied back by hand, which is made with those commands stopped. A turn
   the workflow had started goes on too: like every turn a restart cuts, it goes on by itself in the same conversation
-  (below), and the workflow carries out what follows its end.
+  (below), and the workflow carries out what follows its end. It does so only while its item is in the step that started it:
+  the move that takes the item out drops it, with a word in the task, and gives back the person's words and other agents'
+  messages that it had taken before its agent began (`engine/turn_behind.rs`, `Engine::drop_cut`; the tests are
+  `crates/workroom/tests/flow_cut_moved.py`).
 - **A restart does not lose work under way.** An agent's turn that a restart cuts (an update, a crash, a restart from
   the page) has its work brought back and committed, and starts again by itself as soon as Workroom is up, in the
   same conversation, for whoever started it, with the request as it first was (`workroom.recover` says

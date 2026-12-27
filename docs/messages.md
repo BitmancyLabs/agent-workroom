@@ -349,6 +349,9 @@ A message goes to the agent of the step the item is in, as your own message woul
   budgets. The record says Workroom started it, because of that message.
 - **After a restart**, a message that would have started an idle item and did not (it came as Workroom stopped, or
   the item could not start then) starts it when Workroom starts again.
+- **After a move**, by hand or by an outcome the person chooses, a message that waited for an answer with an item that
+  waited for the person starts the agent of the step the item came to, where nothing starts there by itself. Not in a
+  final step, nor in one that waits for the person.
 - **Anything else waits**: a note that asks for nothing, an item that waits for you or is running a workflow's
   actions, or an item that was never started. It is given at the item's next turn, or when its agent calls
   `read_messages`.
