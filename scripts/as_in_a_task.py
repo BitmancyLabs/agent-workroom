@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Run a test with what a task's sandbox has: no network but this computer's own loopback, and no list of certificate
+authorities.
+
+CI's machines have both, and a task that Workroom runs on this repository has neither. A test that needed one passed in
+CI, went into main, and then sent back every task whose quick check picked it, for a fault that was not the task's. So the
+flow parts and the page tests run like this wherever they run (flow.py, side_by_side.py), and such a test fails before it is in.
+
+A test should do without: it brings an authority of its own (`WORKROOM_EXTRA_ROOTS`) and talks to 127.0.0.1. One that cannot
+says so in its own file, above the test, in a line `# needs the network: WHY` (`//` in a page test). It then runs as it is, and
+is left out of a task's quick check, or has its failure excused there (NEEDS and LACKS, quick_check_rules.py). A flow part
+that holds without one, and looks at something more where there is one, says `# with a network too: WHAT`: it runs both ways.
+
+It takes bubblewrap, as Workroom's own sandbox does. Everything else is as it was: the files, the user, the processes.
+
+usage: as_in_a_task.py COMMAND...     such as: as_in_a_task.py node crates/workroom/tests/pages-goals.mjs target/debug/workroom
+"""
+import functools, os, re, shutil, socket, subprocess, sys
+
+NEEDS = re.compile(r"^(?:#|//) needs the network: \S.*$", re.M)
+TOO = re.compile(r"^# with a network too: \S.*$", re.M)
+# Where a Linux system keeps its certificate authorities, and what names another place for them (crates/proxy/src/keyed.rs).
+AUTHORITIES = ("/etc/ssl", "/etc/pki")
+ELSEWHERE = ("SSL_CERT_FILE", "SSL_CERT_DIR")
+
+
+def said_of(path, part):
+    """What the file `path` says: all of it for a page test, for a flow part the comment lines right above it."""
+    with open(path, errors="replace") as f:
+        text = f.read()
+    if part is None:
+        return text
+    above = re.search(rf"^((?:#.*\n)+)def {re.escape(part)}\(", text, re.M)
+    return above[1] if above else ""
+
+
+def needs_the_network(path, part=None):
+    """Whether the test in the file `path` says that it needs one."""
+    return bool(NEEDS.search(said_of(path, part)))
+
+
+def looks_at_the_network_too(path, part):
+    """Whether a flow part says that it looks at something more where there is one."""
+    return bool(TOO.search(said_of(path, part)))
+
+
+def is_so_already():
+    """Whether this place has neither, as in a task."""
+    if any(name in os.environ for name in ELSEWHERE) or any(os.path.exists(f"{folder}/{inside}") for folder, inside in (("/etc/ssl", "certs"), ("/etc/pki", "tls"), ("/etc/pki", "ca-trust"))):
+        return False
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.connect(("192.0.2.1", 9))  # an address nobody has; nothing is sent
+        except OSError:
+            return True
+    return False
+
+
+@functools.cache
+def before():
+    """The words to put before a command, or none where the place is so already or cannot be made so. In CI that it cannot
+    be made so is a failure: the tests would pass there and prove less than they say."""
+    if is_so_already():
+        return []
+    words = ["bwrap", "--dev-bind", "/", "/", "--unshare-user", "--unshare-net"]
+    for folder in AUTHORITIES:
+        if os.path.isdir(folder):
+            words += ["--tmpfs", folder]
+    for name in ELSEWHERE:
+        words += ["--unsetenv", name]
+    why = "bubblewrap is not installed"
+    if shutil.which("bwrap"):
+        # It looks around in there: what starts itself again so (flow.py) must find that nothing is left to do.
+        tried = subprocess.run([*words, "--", sys.executable, os.path.abspath(__file__), "--is-so"], capture_output=True, text=True)
+        if tried.returncode == 0:
+            return [*words, "--"]
+        why = tried.stderr.strip() or "bubblewrap leaves a network or certificate authorities"
+    if os.environ.get("CI"):
+        raise SystemExit(f"as_in_a_task: FAILED: a test cannot be run without a network here: {why}")
+    print(f"as_in_a_task: run with this computer's network and certificate authorities, which a task does not have: {why}", file=sys.stderr)
+    return []
+
+
+if __name__ == "__main__":
+    if not sys.argv[1:]:
+        sys.exit(__doc__.strip())
+    if sys.argv[1:] == ["--is-so"]:
+        sys.exit(not is_so_already())
+    os.execvp((command := [*before(), *sys.argv[1:]])[0], command)

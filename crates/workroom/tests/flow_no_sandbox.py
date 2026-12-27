@@ -5,6 +5,7 @@ from flowlib import answer_all, check, FAKE_ACP, git, idle, ModelServer, new_rep
 
 
 # fits: crates/fence/src/none.rs crates/fence/src/pause.rs crates/settings/src/sandbox_off.rs crates/workroom/src/engine/how_runs.rs crates/workroom/src/engine/session.rs crates/workroom/src/engine/turn/begin.rs crates/workroom/src/engine/turn/spawn.rs crates/agent/src/mcp.rs crates/workroom/src/tools_bridge.rs
+# needs the network: an account with a key is started, and Workroom sends no key with no list of authorities to check a server by
 # seconds: 20
 def no_sandbox(base, others):
     """An agent with no sandbox, where the person chose that: it runs as the person, with their files and network in
