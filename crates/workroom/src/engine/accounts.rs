@@ -678,7 +678,8 @@ impl Engine {
             text.base_url = address;
         }
         // A yes to send the key unencrypted was given for one server.
-        if text.base_url != was.base_url && body.get(settings::WANTS_PASSWORD).is_none() {
+        let again = body[settings::WANTS_PASSWORD] == settings::UNENCRYPTED;
+        if text.base_url != was.base_url && !again {
             text.key_elsewhere();
         }
         if text == was {

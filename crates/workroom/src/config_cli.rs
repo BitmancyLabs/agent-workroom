@@ -982,6 +982,14 @@ fn change_account(settings: &mut Settings, id: &str, key: &str, value: Option<&s
                 None => println!("[{ACCOUNTS}.{id}] {key} removed from {}", path.display()),
             }
             println!("{LIVE_NOTE}");
+            if key == WANTS_PASSWORD && value == Some(settings::UNENCRYPTED) {
+                println!(
+                    "Its key now goes to {} with nothing encrypted: others on the same network could read the key, and what \
+                     your agents send and get. Allow it only on a network you trust. To take it back: `workroom config \
+                     account {id} set {WANTS_PASSWORD} false`, which removes the key",
+                    text.base_url
+                );
+            }
             // A password goes with the wish for one, as on the page.
             if no_password_now {
                 match crate::keys_cli::remove_left_over(settings, None, id) {

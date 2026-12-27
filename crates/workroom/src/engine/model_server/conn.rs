@@ -294,6 +294,23 @@ mod tests {
         (why, why.said(&server))
     }
 
+    /// The person's yes to send a key unencrypted is for a private network: another address isn't even connected to.
+    #[test]
+    fn a_key_in_plain_is_not_taken_to_an_address_of_the_internet() {
+        let server = ModelServer::parse("http://192.0.2.7:8000", "m").unwrap();
+        for unencrypted in [true, false] {
+            let word = "made-up".to_string();
+            let begun = Instant::now();
+            let key = Password { word, unencrypted };
+            let why = connect(&server, Some(&key), begun + SERVER_TIME).err();
+            assert_eq!(why, Some(NoConn::NotPrivate));
+            assert!(begun.elapsed() < Duration::from_secs(1));
+        }
+        assert!(NoConn::NotPrivate
+            .said(&server)
+            .contains("not on a private network"));
+    }
+
     #[allow(deprecated)] // the provider the proxy uses too (`proxy::tls_config`)
     fn greeter(made: &rcgen::CertifiedKey<rcgen::KeyPair>) -> Arc<rustls::ServerConfig> {
         let key = rustls::pki_types::PrivateKeyDer::try_from(made.signing_key.serialize_der());

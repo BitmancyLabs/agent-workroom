@@ -31,12 +31,12 @@ const servers = { one: await vllm(["Qwen/Qwen3-Coder"]), two: await vllm(["big-o
 // This machine's own address on its network stands for another computer there.
 const FAR = Object.values(os.networkInterfaces()).flat().map((a) => a.address).find((a) => /^(10|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(a));
 if (!FAR && process.env.CI) throw new Error("this machine has no address on a private network");
-const far = FAR && await vllm(["far-away"], WORD, FAR);
+const far = FAR && await vllm(["far-away"], WORD, FAR), next = FAR && await vllm(["next-door"], WORD, FAR);
 // A port that nobody listens at, held so that nothing else takes it.
 const nobody = net.createServer(); await new Promise((r) => nobody.listen(0, "127.0.0.2", r));
 const at = (name) => `127.0.0.1:${servers[name].address().port}`;
 
-const w = await startWorkroom("pages-server-address", { env: { WORKROOM_TEST_MODEL_PORTS: String(servers.one.address().port) } });
+const w = await startWorkroom("pages-server-address", { env: { WORKROOM_TEST_MODEL_PORTS: [servers.one, ...(next ? [next] : [])].map((s) => s.address().port).join(",") } });
 const { b, ok, get, press, noDialog } = w;
 const input = (name) => `#account-form input[name=${name}]`;
 const value = (name) => b.evaluate(`document.querySelector('${input(name)}').value`);
@@ -153,11 +153,28 @@ try {
   await b.click("#key-unencrypted-yes");
   await b.until(`document.querySelector('${input("model")}').value !== ""`, "the model to be filled in");
   ok((await value("model")) === "far-away" && (await b.evaluate("document.querySelector('#key-unencrypted [role=switch]').getAttribute('aria-checked')")) === "true", "with the yes the models are read", await value("model") + await b.evaluate("document.querySelector('#key-unencrypted')?.outerHTML"));
+  const yes = "#key-unencrypted [role=switch]";
+  await b.click(yes);
+  ok((await b.evaluate(`document.querySelector('${yes}').getAttribute('aria-checked')`)) === "false", "taken back, the question stays to be answered again");
+  await b.click(yes); await b.wait(`${yes}[aria-checked=true]`); await answered();
   await b.click("#account-form-save");
   await b.until("/Account added/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '')", "the account to be added");
   const away = (await get("/api/accounts")).accounts.find((a) => a.model === "far-away");
   ok(away?.key_unencrypted === true && away.usage.ok === true, "and the account is saved with it", JSON.stringify(away?.usage));
   await press("Done"); await noDialog();
+  // The same account on another server there, known by its address alone: a yes of its own, given once.
+  await b.click(`#account-list li[data-account="${away.id}"] button[aria-label^='More for']`); await b.click(`#account-edit-${away.id}`); await b.wait("#account-form");
+  await b.type(input("password"), WORD);
+  await b.type(input("model"), "");
+  await find(FAR);
+  await b.click("#key-unencrypted-yes");
+  await b.until(`document.querySelector('${input("model")}').value === "next-door"`, "the other server's model to be filled in");
+  ok((await b.evaluate(`document.querySelector('${yes}').getAttribute('aria-checked')`)) === "true", "the yes for an address with no port holds for the server that was found there");
+  await b.click("#account-form-save"); await b.until("!document.querySelector('#account-form')", "the account to be saved");
+  const moved = (await get("/api/accounts")).accounts.find((a) => a.id === away.id);
+  ok(moved.base_url === `http://${FAR}:${next.address().port}` && moved.key_unencrypted === true && moved.usage.ok === true, "and the account is saved with the new server and its own yes", JSON.stringify(moved.usage));
+  if (await b.evaluate("!!document.querySelector('[data-slot=dialog-content]')")) await press("Done");
+  await noDialog();
   } else console.log("NOT CHECKED: this machine has no address on a private network");
 
   // Its form later: the kept key is asked with, and the model it names stays.
@@ -173,6 +190,6 @@ try {
 } catch (e) {
   error = e;
 }
-nobody.close(); if (far) servers.far = far;
+nobody.close(); if (far) Object.assign(servers, { far, next });
 for (const s of Object.values(servers)) { s.closeAllConnections?.(); s.close(); }
 await w.done(error);

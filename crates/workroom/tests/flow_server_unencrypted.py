@@ -55,6 +55,8 @@ def server_unencrypted(base, others):
         h.ok("POST", "/api/settings", {"key": "agent.kinds", "value": "far"})
         text = h.ok("GET", "/api/consent")
         check("which gets its key unencrypted: others on that network could read the key" in json.dumps(text), "“Before you start” says so")
+        words = json.dumps(text, ensure_ascii=False)
+        check("goes there unencrypted, as you allowed" in words and "no sign-in and no key" not in words, "in its plain sentences too, and nowhere that there is no key", words[:900])
         h.ok("POST", "/api/consent", {"hash": text["hash"]})
         project = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
         before = len(server.served)
@@ -65,8 +67,13 @@ def server_unencrypted(base, others):
         status, no = h.call("POST", "/api/accounts/far", {"base_url": f"http://{host}:{other.port}"})
         out = subprocess.run([WORKROOM, "config", "account", "far", "set", "base_url", f"{host}:{other.port}"], env=dict(h.env, WORKROOM_HOME=str(home)),
                              capture_output=True, text=True, timeout=30)
-        check(status == 400 and "doesn't send a key" in no["error"] and out.returncode != 0 and row()["base_url"] == url and not held(other),
+        odd, _ = h.call("POST", "/api/accounts/far", {"base_url": f"http://{host}:{other.port}", "wants_password": None})
+        check(status == odd == 400 and "doesn't send a key" in no["error"] and out.returncode != 0 and row()["base_url"] == url and not held(other),
               "the yes for one server is none for another", hide((no, out.stdout + out.stderr)))
+        h.ok("POST", "/api/accounts/far", {"base_url": f"http://{host}:{other.port}", "wants_password": "unencrypted"})
+        check(row()["key_unencrypted"] is True and row()["key"]["usable"] is False and not held(other), "with one of its own it is saved, and the key kept for the old one is not sent", str(row()["key"]))
+        out = subprocess.run([WORKROOM, "config", "account", "far", "set", "wants_password", "unencrypted"], env=dict(h.env, WORKROOM_HOME=str(home)), capture_output=True, text=True, timeout=30)
+        check(out.returncode == 0 and "others on the same network could read the key" in out.stdout, "in a terminal the yes comes with the same warning", out.stdout + out.stderr)
         h.ok("POST", "/api/accounts/far", {"base_url": f"http://127.0.0.1:{other.port}"})
         check(row()["key_unencrypted"] is False and 'wants_password = true' in cfg.read_text(), "and it goes with the address it was given for", cfg.read_text()[-300:])
     finally:

@@ -142,8 +142,7 @@ pub(super) fn choice_line(dir: &str, agent: &AgentEntry) -> String {
             server.base_url(),
             server.model,
             match server.password_in_plain() {
-                true =>
-                    ", which gets its key unencrypted: others on that network could read the key",
+                true => KEY_IN_PLAIN,
                 false => "",
             }
         )
@@ -262,7 +261,10 @@ fn server_in(line: &str) -> Option<&str> {
 /// The places an account's line (`choice_line`) says its agents reach, as host:port: its server, for one on a model
 /// server of the person's own or with a key, else its network list; none for one with no network at all.
 fn places_in(line: &str) -> Vec<String> {
-    if matches!(Way::of(line), Way::OwnServer | Way::ApiKey) {
+    if matches!(
+        Way::of(line),
+        Way::OwnServer | Way::KeyInPlain | Way::ApiKey
+    ) {
         return server_in(line)
             .map(|s| {
                 let hp = s.split_once("://").map_or(s, |(_, rest)| rest);
@@ -328,6 +330,11 @@ fn new_work_line(who: &str, line: &str) -> String {
             "{start}: on a model server of your own, with no sign-in and no key, connecting to {server} and \
              nowhere else. What they read and write goes to that server, and nothing is billed to a plan of yours"
         ),
+        (Way::KeyInPlain, Some(server)) => format!(
+            "{start}: on a model server of your own, connecting to {server} and nowhere else. The key you stored for \
+             it goes there unencrypted, as you allowed, and so does what they read and write: others on that \
+             network could read both. They never hold the key, and nothing is billed to a plan of yours"
+        ),
         (Way::ApiKey, Some(server)) => format!(
             "{start}: with an API key you stored, connecting to {server} and nowhere else; their work is billed \
              to that key's account. They never hold the key"
@@ -342,6 +349,10 @@ fn new_work_line(who: &str, line: &str) -> String {
     }
 }
 
+/// What an account's line says of a server that gets its key with nothing encrypted.
+const KEY_IN_PLAIN: &str =
+    ", which gets its key unencrypted: others on that network could read the key";
+
 /// How an account offered for a task gets to its model, read from its line (`choice_line`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Way {
@@ -351,6 +362,8 @@ enum Way {
     NoSignIn,
     /// A model server of the person's own: no sign-in and no key.
     OwnServer,
+    /// The same with a key, which goes there unencrypted, as the person allowed ([`KEY_IN_PLAIN`]).
+    KeyInPlain,
     /// A key the person stored, which the proxy adds outside the sandbox.
     ApiKey,
 }
@@ -359,6 +372,8 @@ impl Way {
     fn of(line: &str) -> Way {
         if line.contains("where Workroom's proxy adds your API key") {
             Way::ApiKey
+        } else if line.contains(KEY_IN_PLAIN) {
+            Way::KeyInPlain
         } else if line.contains("connects only to your own model server ") {
             Way::OwnServer
         } else if line.contains("; no sign-in file; ") {
@@ -636,7 +651,10 @@ impl<'a> Setup<'a> {
                     program.to_string()
                 },
                 reaches: !places_in(line).is_empty(),
-                own_server: matches!(Way::of(line), Way::OwnServer | Way::ApiKey),
+                own_server: matches!(
+                    Way::of(line),
+                    Way::OwnServer | Way::KeyInPlain | Way::ApiKey
+                ),
             }
         }));
         for (dir, runs) in &f.each_project {
@@ -868,7 +886,13 @@ fn say_commands(s: &Setup, say: &mut Abilities) {
 /// that way. The account new work runs as is left out: `say_new_work` said it.
 fn say_other_accounts(s: &Setup, say: &mut Abilities) {
     let f = s.facts;
-    for way in [Way::SignIn, Way::NoSignIn, Way::OwnServer, Way::ApiKey] {
+    for way in [
+        Way::SignIn,
+        Way::NoSignIn,
+        Way::OwnServer,
+        Way::KeyInPlain,
+        Way::ApiKey,
+    ] {
         let mut names: Vec<String> = Vec::new();
         let mut seen: Vec<&str> = Vec::new();
         for line in f.choices.iter().filter(|line| Way::of(line) == way) {
@@ -902,6 +926,12 @@ fn say_other_accounts(s: &Setup, say: &mut Abilities) {
                 "Run {who} instead, in a task you choose it for, on a model server of your own: with no sign-in \
                  and no key, connecting only to that server, as the details name it. What they read and write \
                  goes to that server, and nothing is billed to a plan of yours"
+            ),
+            Way::KeyInPlain => format!(
+                "Run {who} instead, in a task you choose it for, on a model server of your own, connecting only to \
+                 that server, as the details name it. The key you stored for it goes there unencrypted, as you \
+                 allowed, and so does what they read and write: others on that network could read both. They never \
+                 hold the key, and nothing is billed to a plan of yours"
             ),
             Way::ApiKey => format!(
                 "Run {who} instead, in a task you choose it for, with an API key you stored: their work is \

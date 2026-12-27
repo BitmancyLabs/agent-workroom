@@ -26,16 +26,16 @@ export type Picked = ContextSaid & { program: string | null; password: string | 
 const tokens = (n: number) => n.toLocaleString("en-US");
 const place = (url: string) => url.replace(/^http:\/\//, "");
 const hostPort = (url: string) => { const [host, port] = url.replace(/^https?:\/\//, "").split(":"); return [host, port ?? (url.startsWith("https:") ? "443" : "80")]; };
-/** Whether two addresses, as typed or in full, name one server. How it is spoken to counts only where both say it, and with
- *  `computer` so does the port, or not at all: another port is the same computer, but for this one's own address, where a
- *  port may lead to another. */
-export function sameServer(a: string, b: string, computer = false): boolean {
+/** Whether two addresses, as typed or in full, name one server. How it is spoken to counts only where both say it, and so
+ *  does the port with "port left out". With "any port" it is the computer that counts, but for this one's own address,
+ *  where a port may lead to another. */
+export function sameServer(a: string, b: string, loose?: "port left out" | "any port"): boolean {
   const [one, other] = [a, b].map((url) => {
     const [, scheme, place = ""] = /^(?:(https?):\/\/)?([^/]*)/.exec(url.trim().toLowerCase())!;
     const [host, port] = place.split(":");
     return { scheme, host, port: port || (scheme === "https" ? "443" : scheme ? "80" : "") };
   }) as [{ scheme?: string; host?: string; port: string }, { scheme?: string; host?: string; port: string }];
-  return one.host === other.host && (one.port === other.port || (computer && !(one.port && other.port && HERE.test(one.host ?? "")))) && (!one.scheme || !other.scheme || one.scheme === other.scheme);
+  return one.host === other.host && (one.port === other.port || (!!loose && !(one.port && other.port)) || (loose === "any port" && !HERE.test(one.host ?? ""))) && (!one.scheme || !other.scheme || one.scheme === other.scheme);
 }
 // The names a computer has for itself.
 const HERE = /^(localhost|127(\.\d+){3})$/;
@@ -107,6 +107,8 @@ export function FindServers({ picked, said, password, account, errors, adding, o
   const [refused, setRefused] = useState<string | null>(null);
   const [came, setCame] = useState<Came | null>(null);
   const waits = useEnds();
+  // The address at which sending the key unencrypted was asked about: the question stays there, whatever is answered.
+  const [askedAt, setAskedAt] = useState(unencrypted ? picked.base_url : "");
   // The keys given here for servers that ask for one, by the server's address.
   const [passwords, setPasswords] = useState<Record<string, string>>({});
   const address = picked.base_url.trim(), key = password.trim();
@@ -130,7 +132,7 @@ export function FindServers({ picked, said, password, account, errors, adding, o
     } catch (e) { return signal.aborted ? null : (e as Error).message; }
   };
   const look = async (where: "typed" | "here", plain = unencrypted) => {
-    if (busy) return;
+    if (busy && plain === unencrypted) return;
     if (where === "typed" && !address) { setCame(null); setRefused("Give the server’s address first, such as 192.0.2.50:8000."); return; }
     setBusy(where); setRefused(null); setCame(null); setPasswords({});
     const { signal } = waits.begin();
@@ -143,6 +145,7 @@ export function FindServers({ picked, said, password, account, errors, adding, o
     } catch (e) { why = (e as Error).message; }
     if (signal.aborted) return;
     setCame(found); setRefused(why); setBusy(null);
+    if (found?.unencrypted) setAskedAt(address);
     // One server with one model leaves nothing to choose. An account that is there keeps the model it names, and so does
     // a form where one, or its size, was typed meanwhile.
     const [s, ...others] = found?.servers ?? [];
@@ -164,8 +167,8 @@ export function FindServers({ picked, said, password, account, errors, adding, o
         <ServerPassword value={password} onChange={onPassword} onKeyDown={enter} kept={!!account} error={errors.password} />
       </div>
       {more}
-      {(unencrypted || shown?.unencrypted) && (!!key || !!account) && !/^https:/i.test(address) && (
-        <KeyUnencrypted yes={unencrypted} onYes={(yes) => { onUnencrypted(yes); if (yes) void look("typed", true); }} />
+      {(unencrypted || (!!askedAt && sameServer(askedAt, address, "port left out"))) && (!!key || !!account) && !/^https:/i.test(address) && (
+        <KeyUnencrypted yes={unencrypted} onYes={(yes) => { onUnencrypted(yes); if (yes) void look("typed", true); else if (busy === "typed") { waits.end(); setBusy(null); } }} />
       )}
       <div className="flex flex-wrap items-center gap-2">
         <Button type="button" id="find-models" className="wb-press h-10 rounded-full px-4" aria-disabled={!!busy} onClick={() => void look("typed")}>

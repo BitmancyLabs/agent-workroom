@@ -124,6 +124,12 @@ function bodyOf(f: Form, kinds: KindFacts[], apis: ApiFacts[]): Record<string, s
   };
 }
 
+/** What a form changes of an account. Another address always says how its key goes there: a yes to send it unencrypted is
+ *  for one server, and is said again for the next. */
+function changedOf(now: Record<string, string | number>, before: Record<string, string | number>): Record<string, string | number> {
+  return Object.fromEntries(Object.entries(now).filter(([k, v]) => v !== before[k] || (k === "wants_password" && v !== "" && now.base_url !== before.base_url)));
+}
+
 /** The program a key account runs: the one that speaks its provider's API, and for a gateway the one the form names
  *  (Claude Code for Anthropic's Messages API, Model only for the OpenAI chat API). */
 function keyKind(f: Form, kinds: KindFacts[], apis: ApiFacts[]): string {
@@ -226,7 +232,7 @@ export function AccountDialog({ account, programs, current, onClose }: { account
     const named = lastName.current;
     const name = suggestedName(p, (facts?.accounts ?? []).map((a) => a.label));
     lastName.current = name;
-    setF((s) => ({ ...s, base_url: p.base_url, model: p.model, context_tokens: p.context ? String(p.context) : "", password: p.password ?? s.password, unencrypted: s.unencrypted && sameServer(s.base_url, p.base_url), runs_on: sameServer(s.base_url, p.base_url, true) ? s.runs_on : "", label: !s.label.trim() || s.label === named ? name : s.label }));
+    setF((s) => ({ ...s, base_url: p.base_url, model: p.model, context_tokens: p.context ? String(p.context) : "", password: p.password ?? s.password, unencrypted: s.unencrypted && sameServer(s.base_url, p.base_url, "port left out"), runs_on: sameServer(s.base_url, p.base_url, "any port") ? s.runs_on : "", label: !s.label.trim() || s.label === named ? name : s.label }));
     keepSaid(p);
   };
   // "Try it" makes a server load the model, and some say its size only then. It fills an empty field of a new account;
@@ -261,7 +267,7 @@ export function AccountDialog({ account, programs, current, onClose }: { account
     if (!account) return;
     setBusy(true); setRefused(null);
     const before = bodyOf(start, kinds, apis);
-    const changed = Object.fromEntries(Object.entries(bodyOf(f, kinds, apis)).filter(([k, v]) => v !== before[k]));
+    const changed = changedOf(bodyOf(f, kinds, apis), before);
     const { r, error } = await change({ ...changed, fresh: true });
     setBusy(false);
     if (!r) { setInUse(null); setRefused(error); return; }
@@ -291,7 +297,7 @@ export function AccountDialog({ account, programs, current, onClose }: { account
     let r: Saved | null, error: string | null;
     if (editing) {
       const before = bodyOf(start, kinds, apis);
-      const changed = Object.fromEntries(Object.entries(body).filter(([k, v]) => v !== before[k]));
+      const changed = changedOf(body, before);
       if (!Object.keys(changed).length && !password) { setBusy(false); onClose(); return; }
       ({ r, error } = Object.keys(changed).length ? await change(changed) : { r: {}, error: null });
       if (!r && inUseNow.current) { setBusy(false); return; }
