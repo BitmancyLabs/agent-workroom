@@ -3,10 +3,14 @@
 //! The conversation says where, and so does the reopening. That is found again by what the Discard wrote down, never by a
 //! branch's name: another Workroom may work in the same repository.
 //!
+//! What can't be saved holds the Discard back, and the refusal names the folder and why. Pressed again with just that
+//! still in the way, the folder is set aside (`Engine::aside_now`). What was told is in memory only: a restart forgets it.
+//!
 //! Area: Finish.
 
 use super::not_kept::Tree;
 use super::*;
+use std::time::Instant;
 
 /// How many files a line of the conversation offers or names.
 const MOST: usize = 20;
@@ -19,8 +23,55 @@ pub(super) struct Beside {
     get: Vec<Value>,
     /// Each for the record: of which task or part, where, and which files hold two versions.
     pub saved: Vec<Value>,
-    /// The copies that git can't read: they are to be set aside whole (`Engine::set_copy_aside`).
-    pub unreadable: Vec<Value>,
+    /// The copies to set aside whole (`Engine::set_copy_aside`): one that git can't read, or, with why, one whose work
+    /// can't be saved.
+    pub aside: Vec<(Value, Option<String>)>,
+}
+
+/// The last refusal of a task's Discard: why each copy could not be saved, the task's last turn then, and when it was told.
+pub(super) type Told = ((Vec<(i64, String)>, i64), Instant);
+
+/// A copy whose work can't be saved: its row, " in PROJECT" where the task works in several, why, and whether room is
+/// missing: that is a refusal each time, for it can be made.
+type Failed = (Value, String, String, bool);
+
+/// A reason without what changes by itself from one try to the next: the name of git's temporary file in its own store,
+/// and the number of a process. Any other word may be a file's name: where in doubt, it is another reason.
+fn steady(why: &str) -> String {
+    let (mut kept, mut before, mut quotes) = (String::new(), "", 0);
+    for word in why.split_inclusive(char::is_whitespace) {
+        let temporary = word.find("/tmp_obj_").filter(|at| {
+            let store = word[..*at].strip_suffix(|c: char| c.is_ascii_hexdigit());
+            let store = store.and_then(|s| s.strip_suffix(|c: char| c.is_ascii_hexdigit()));
+            word.trim_start_matches(['\'', '"', '(']).starts_with('/')
+                && store.is_some_and(|s| s.ends_with("/objects/"))
+        });
+        let bare = word.trim_end_matches(|c: char| !c.is_ascii_alphanumeric());
+        // Between quotation marks stands a name.
+        let process = matches!(before.trim_end().trim_start_matches('('), "pid" | "process")
+            && quotes % 2 == 0;
+        match temporary {
+            // Without the two letters of the folder it lies in, too: they come from the file's own sum.
+            Some(at) => kept.push_str(&word[..at - 2]),
+            None if process && !bare.is_empty() && bare.bytes().all(|b| b.is_ascii_digit()) => {}
+            None => kept.push_str(word),
+        }
+        quotes += word.matches(['\'', '"']).count();
+        before = word;
+    }
+    kept
+}
+
+/// Why a copy could not be saved, in words for the person, and whether room is what is missing.
+fn why_not(e: &str, free: Option<u64>) -> (String, bool) {
+    if e.contains("Disk quota exceeded") {
+        return ("the disk quota is used up".to_string(), true);
+    }
+    if e.contains("No space left") || free.is_some_and(|b| b < 1 << 20) {
+        return ("there is no room left on the disk".to_string(), true);
+    }
+    let why = e.split_once(" failed: ").map_or(e, |(_, said)| said);
+    (why.trim().trim_end_matches('.').replace('\n', " "), false)
 }
 
 impl Beside {
@@ -73,38 +124,83 @@ impl Beside {
 impl Engine {
     /// Save what is not committed yet in the task's copy and in its copies of other projects. An error means that one
     /// could not be saved, and that nothing was let go. A folder that is no working worktree any more has nothing git can
-    /// save, and a task whose project is gone could never be discarded otherwise: it is to be set aside as it is.
-    pub(super) fn save_copies(&self, task: &Value) -> R<Beside> {
+    /// save, and a task whose project is gone could never be discarded otherwise: it is to be set aside as it is. All
+    /// copies are looked at before a refusal. `pressed` is when the person asked for the Discard ([`Engine::aside_now`]).
+    pub(super) fn save_copies(&self, task: &Value, pressed: Option<Instant>) -> R<Beside> {
         let task_id = task["id"].as_i64().unwrap_or(0);
         let mut beside = Beside::default();
-        for copy in [vec![task.clone()], self.parts_of(task_id)?].concat() {
+        let mut failed = Vec::new();
+        let copies = [vec![task.clone()], self.parts_of(task_id)?].concat();
+        let several = copies.len() > 1;
+        for copy in copies {
             let wt = Path::new(copy["worktree"].as_str().unwrap_or(""));
             if !wt.is_dir() {
                 continue;
             }
             if !worktree::is_worktree(wt) {
-                beside.unreadable.push(copy);
+                beside.aside.push((copy, None));
                 continue;
             }
             let id = copy["id"].as_i64().unwrap_or(0);
             let project = self.row("projects", copy["project_id"].as_i64().unwrap_or(0))?;
             let name = project["name"].as_str().filter(|_| id != task_id);
             let within = name.map_or(String::new(), |n| format!(" in {n}"));
-            let saved = self.save_copy(task_id, &copy, wt, name);
-            let saved = saved.map_err(|e| {
-                let free = crate::disk::free_now(&self.home);
-                let why = if e.contains("No space left") || free.is_some_and(|b| b < 1 << 20) {
-                    "there is no room left on the disk"
-                } else {
-                    e.split_once(" failed: ").map_or(&*e, |(_, said)| said)
-                };
-                no(409, format!("nothing was discarded: the work not saved yet{within} could not be saved: {why}. The task's folder is {}", wt.display()))
-            })?;
-            if let Some(saved) = saved {
-                beside.add(id, &within, &project, &saved);
+            match self.save_copy(task_id, &copy, wt, name) {
+                Ok(Some(saved)) => beside.add(id, &within, &project, &saved),
+                Ok(None) => {}
+                Err(e) => {
+                    let (why, no_room) = why_not(&e, crate::disk::free_now(&self.home));
+                    let name = project["name"].as_str().filter(|_| several);
+                    let within = name.map_or(String::new(), |n| format!(" in {n}"));
+                    failed.push((copy, within, why, no_room));
+                }
             }
         }
+        if failed.is_empty() {
+            lock(&self.not_saved).remove(&task_id);
+        } else {
+            self.aside_now(task_id, &failed, pressed)?;
+            let aside = failed
+                .into_iter()
+                .map(|(copy, _, why, _)| (copy, Some(why)));
+            beside.aside.extend(aside);
+        }
         Ok(beside)
+    }
+
+    /// The work in these copies can't be saved: may they be set aside? Only where the person was told just that before they
+    /// pressed, with no turn since: a double click came before it was told. Else it is refused, with each folder and why.
+    /// Workroom's own Discard is no press, and changes nothing of what the person was told.
+    fn aside_now(&self, task_id: i64, failed: &[Failed], pressed: Option<Instant>) -> R<()> {
+        let last = "SELECT COALESCE(MAX(t.id), 0) AS id FROM turns t JOIN sessions s ON s.id = t.session_id WHERE s.task_id = ?1";
+        let last = self.db(|c| db::one(c, last, params![task_id]))?;
+        let turn = last.and_then(|t| t["id"].as_i64()).unwrap_or(0);
+        let id = |copy: &Value| copy["id"].as_i64().unwrap_or(0);
+        let whys = failed.iter().map(|f| (id(&f.0), steady(&f.2)));
+        let now = (whys.collect(), turn);
+        let no_room = failed.iter().any(|f| f.3);
+        if let Some(pressed) = pressed {
+            let mut told = lock(&self.not_saved);
+            let before = told.get(&task_id).filter(|(was, _)| *was == now);
+            if no_room {
+                told.remove(&task_id);
+            } else if before.is_some_and(|(_, at)| pressed > *at) {
+                return Ok(());
+            } else {
+                told.insert(task_id, (now, Instant::now()));
+            }
+        }
+        let each = failed.iter().map(|(copy, within, why, _)| {
+            let folder = copy["worktree"].as_str().unwrap_or("");
+            format!("the work not saved yet{within} could not be saved: {why}. The task's folder is {folder}")
+        });
+        let next = match failed {
+            _ if no_room => "Make room, then discard the task again.",
+            [_] => "If you discard the task again and this is still in the way, that folder is set aside with everything in it, and the task is discarded.",
+            _ => "If you discard the task again and all this is still in the way, those folders are set aside with everything in them, and the task is discarded.",
+        };
+        let each = each.collect::<Vec<_>>().join(". Also, ");
+        Err(no(409, format!("nothing was discarded: {each}. {next}")))
     }
 
     /// Where the last Discard set the task's folder aside (`Engine::set_copy_aside`). One set aside before the task was
@@ -125,6 +221,14 @@ impl Engine {
         wt: &Path,
         project: Option<&str>,
     ) -> Result<Option<worktree::SavedBeside>, String> {
+        // Git would leave out what is in them with no more than a warning, and it would go with the copy.
+        let closed = worktree::closed_folders(wt)?;
+        if !closed.is_empty() {
+            let each = closed
+                .iter()
+                .map(|(folder, why)| format!("the folder '{folder}' can't be read ({why})"));
+            return Err(each.collect::<Vec<_>>().join(", "));
+        }
         // Asked first, as it writes nothing: with nothing to save, a full disk is no hindrance.
         if worktree::uncommitted_work(wt)? == 0 {
             return Ok(None);
@@ -180,3 +284,7 @@ impl Engine {
         }))
     }
 }
+
+#[cfg(test)]
+#[path = "discard_keeps_tests.rs"]
+mod tests;

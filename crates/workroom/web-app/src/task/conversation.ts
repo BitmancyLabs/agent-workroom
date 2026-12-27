@@ -725,6 +725,8 @@ const NOTES: { is: (d: any, where?: Where) => unknown; show: Show }[] = [
   // Work that went in although its check had not passed on it.
   { is: (d) => d.went_in_check, show: (c, e, d) => c.line(e, d.text ?? "") },
   { is: (d) => d.builds_cleared > 0, show: (c, e, d) => c.line(e, d.text ?? "") },
+  // Where the task's folder is now: the last note of a Discard would hide it.
+  { is: (d) => typeof d.set_aside === "string", show: (c, e, d) => c.line(e, d.text ?? "") },
   { is: (d) => d.after_no || d.combine || d.made === "wrote", show: showStartedOrCombined },
   { is: (d) => d.always_allowed?.project, show: (c, e, d) => c.alone({ t: "alwaysAllowed", key: `e${e.id}`, text: d.text ?? "", project: Number(d.always_allowed.project) }) },
 ];

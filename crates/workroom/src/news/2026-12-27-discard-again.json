@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-27",
+  "time": "19:47",
+  "kind": "improved",
+  "title": "Discard a task whose work can't be saved",
+  "body": "If Discard can't save a task's work, it says why, and what pressing it again does: the task's folder is set aside with everything in it, and the task is discarded. The conversation says where the folder is.",
+  "open": "",
+  "moved": []
+}
