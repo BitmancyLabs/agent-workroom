@@ -47,8 +47,10 @@ WHOLE = 30
 # One that takes no longer than this is never left out for its time.
 SHORT = 3
 # How long the tests go on after the programs are built, in seconds. What still runs then is stopped and named; only what
-# failed last time and the test files the change itself touches go on, for LAST at most. The unit tests of a package stop
-# at LIMIT whoever wrote them, unless some of that package failed last time.
+# failed last time, the test files the change itself touches and the unit tests of `workroom` go on, for LAST at most.
+# Those take 53 to 66 seconds on a computer of 12 processors with little else to do: beside an update that is being built
+# or another task's check they would be cut half way. The unit tests of any other package stop at LIMIT whoever wrote
+# them, unless some of that package failed last time.
 LIMIT = 70
 LAST = 240
 # How long all second runs together take at most, in seconds. What has no second run by then stays a failure.
@@ -741,6 +743,9 @@ def told(run, kept):
 
 
 def env_of(test, env, memory):
+    # The unit tests look at the page inside their program, which may be older than the one in the folder.
+    if test.startswith("unit:"):
+        env = {name: value for name, value in env.items() if name != "WORKROOM_TEST_WEB_DIR"}
     return in_memory.env(env, memory if test == f"unit:{in_memory.CRATE}" else None)
 
 
@@ -1079,7 +1084,7 @@ def main(argv):
 
     asked = {}
     failed_before_units = [line.split()[1] for line in failed_before.get("unit:workroom", []) if line.startswith("test ")]
-    longer = {t for t in order if t in failed_before or t in got.own}
+    longer = {t for t in order if t in failed_before or t in got.own or t == "unit:workroom"}
     with in_memory.folder() as memory:
         ends, runs, late_why = run_all(order, commands, env, kept, jobs=JOBS, late={t: build.over for t in unit}, limit=LIMIT, longer=longer, memory=memory)
         why.update(late_why)
