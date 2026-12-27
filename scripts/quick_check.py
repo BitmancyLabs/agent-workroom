@@ -844,6 +844,7 @@ def look_again(order, ends, runs, env, kept, most=AGAIN):
                 run.stopped = bool(names) and was.stopped  # some of its unit tests had no run at all
                 if some := [line for line in was.failed if names and line.split()[1] in run.fine]:
                     once[test] = some
+                run.fine |= was.fine
                 say(f"FAILED {test} again, by itself" + (f". What it said:\n{said}" if (said := told(run, kept)) else ""))
                 continue
             else:
@@ -1063,8 +1064,10 @@ def main(argv):
         run, out = units.pick(names, [*changed, *removed], written, failed_before_units, ROOT)
         say(f"unit:workroom: {len(run)} of its {len(names)} tests, all the quick ones and of the slow ones those nearest to the change"
             + (f". {len(out)} are left for the full check: {units.by_module(out)}" if out else ""))
+        asked["unit:workroom"] = run
         return run
 
+    asked = {}
     failed_before_units = [line.split()[1] for line in failed_before.get("unit:workroom", []) if line.startswith("test ")]
     longer = {t for t in order if t in failed_before or t in got.own}
     ends, runs, late_why = run_all(order, commands, env, kept, jobs=JOBS, late={t: build.over for t in unit}, limit=LIMIT, longer=longer)
@@ -1078,14 +1081,15 @@ def main(argv):
             bad.append(f"the unit tests do not build. To run it again: {BUILD_AGAIN}")
         elif build.warnings:
             say(f"it builds with {len(build.warnings)} warnings, which the check refuses:\n    " + "\n    ".join(line[:300] for line in list(build.warnings)[:4]) + kept.whole(build.out))
-    return finish(kept, order, ends, runs, bad, why, once, unsure, took, cannot=broke or bool(build and build.why))
+    return finish(kept, order, ends, runs, bad, why, once, unsure, took, cannot=broke or bool(build and build.why), asked=asked)
 
 
-def finish(kept, order, ends, runs, bad, why, once=None, unsure=None, took=0, cannot=False):
+def finish(kept, order, ends, runs, bad, why, once=None, unsure=None, took=0, cannot=False, asked=None):
     """Say how it went, keep what the next run needs to know, and give the exit code. Each test of `order` ended as
     `ok`, `once` (it failed, and passed by itself), `failed`, `stopped` (the time was used up) or `lacks` (this place has
     not what it needs), or something went wrong with it; `why` also names what was picked and never came to be tried, for
-    something this place lacks unless `cannot`. `once` and `unsure` are what look_again gave, `took` its seconds."""
+    something this place lacks unless `cannot`. `once` and `unsure` are what look_again gave, `took` its seconds. `asked`: the
+    unit tests that were picked by name, by package."""
     once, unsure = once or {}, unsure or {}
     by = lambda how: [t for t in order if ends.get(t) == how]
     failed, stopped, lacks, fine = by("failed"), by("stopped"), by("lacks"), [t for t in order if ends.get(t) in ("ok", "once")]
@@ -1105,6 +1109,9 @@ def finish(kept, order, ends, runs, bad, why, once=None, unsure=None, took=0, ca
     lines += [f"    not run: {t}: {because[:300]}" for t, because in list(unrun.items())[:12]]
     lines += [f"    and not run: {names_of(list(unrun)[12:])}"] if len(unrun) > 12 else []
     lines += [f"    {'left for the full check, as the time was used up' if runs else 'not started'}: {names_of(stopped + cut)}"] if stopped or cut else []
+    for test, names in (asked or {}).items():
+        if test in stopped + cut and (left := [t for t in names if t not in {*runs[test].fine, *failed_units(runs[test])}]):
+            lines.append(f"    of {test} {len(left)} of the {len(names)} tests it picked did not end: {units.by_module(left)}")
     lines += [f"    the second runs took {took:.0f} s; together they take {AGAIN} s at most"] if once or failed and runs else []
     if failed or bad:
         said = [f"    {line}" for line in bad]

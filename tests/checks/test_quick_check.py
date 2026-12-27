@@ -362,6 +362,11 @@ class Runs(unittest.TestCase):
                 self.assertEqual(got, code)
                 self.assertIn("left for the full check, as the time was used up: unit: x", end)
                 self.assertIn("failed once, passed by itself: unit:x: test m::busy", end)
+                # Of those picked by name it says how many did not end: what passed and what failed did.
+                asked = {"unit:x": ["m::busy", "m::fine", "m::real", "n::tests::late", "n::tests::later"], "unit:y": ["a"]}
+                end = self.finish(["unit:x"], ends, runs, once=once, unsure=unsure, asked=asked)[1]
+                self.assertIn(f"    of unit:x {3 - code} of the 5 tests it picked did not end: n 2" + ("" if code else ", m 1") + "\n", end + "\n")
+                self.assertNotIn("unit:y", end)
                 self.assertEqual(qc.Kept(self.dir.name).state["unfinished"], ["unit:x"])
 
     def test_unit_tests_that_broke_off_run_again_whole_whatever_failed_before(self):
