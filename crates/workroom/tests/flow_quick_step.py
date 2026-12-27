@@ -111,7 +111,8 @@ def quick_step(base, others):
         h.wait(g, waits); at_gate(h)
         old = h.task(g)["quick_check"]["head"]
         h.prompt(g, "writenow page.txt right")
-        h.wait(g, lambda v: waits(v) and v["quick_check"]["head"] != old and v["quick_check"]["state"] == "running")
+        # For a moment there is none: the older one is ended before the newer one begins.
+        h.wait(g, lambda v: waits(v) and (one := v["quick_check"]) and one["head"] != old and one["state"] == "running")
         open_gates_until(h, lambda: said(g), "the quick check of the newer work to be followed")
         end(g)
         check(way(g) == ["build", "look", "ready"] and said(g) == ["nothing-found"], "a new turn that changes the work gets a quick check of its own, and only that one moves the item", json.dumps([way(g), said(g), quick(g)]))
