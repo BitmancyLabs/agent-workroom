@@ -14,7 +14,8 @@
 //!   moved aside (`worktree::worktree_set_aside`); its files, gigabytes of build output maybe, are deleted after, on
 //!   a thread of their own, so nothing else waits for that (`delete_aside`);
 //! - a worktree that git can't read any more is not removed: it is moved to `unreadable-copies` in the data folder, and
-//!   the task says so (`set_copy_aside`, which a Discard, a reopening and the undo of a keep go through too);
+//!   the task says so (`set_copy_aside`, which a Discard, a reopening and the undo of a keep go through too). Where
+//!   Workroom was stopped between the two, the first look after the start says it (`tell_untold_aside`);
 //! - the task's branch is deleted, but only when the base branch holds its last commit and no worktree has it
 //!   checked out.
 //!
@@ -137,16 +138,76 @@ impl Engine {
             }
             format!("{what}. The folder could not be set aside either, so it stays where it is, with everything in it: {e}")
         })?;
+        // So that the flow check can stop Workroom here (`tell_untold_aside`).
+        crate::test_hooks::wait(test_hook!("WORKROOM_TEST_SLOW_ASIDE"));
         worktree::drop_joining(repo, wt);
-        // The place comes first: the page cuts a long reason short.
-        let text = format!("The task's folder{whose} was set aside with everything in it, and is now at {}. Take from it what you still need: Workroom does not delete it by itself. {what}.", to.display());
-        self.emit(task_id, 0, "note", json!({"text": text, "set_aside": to}));
-        let mut detail = json!({"what": "set aside", "folder": to, "was": wt, "why": what});
+        self.tell_aside(copy, &whose, &to, &what);
+        Ok(Some(to))
+    }
+
+    /// Say in the record and then in the conversation that a task's copy was set aside, `to` where, and why. In this order,
+    /// as the conversation is what [`Engine::tell_untold_aside`] goes by.
+    fn tell_aside(&self, copy: &Value, whose: &str, to: &Path, why: &str) {
+        let (id, task_id) = (copy["id"].as_i64().unwrap_or(0), told_in(copy));
+        let mut detail =
+            json!({"what": "set aside", "folder": to, "was": copy["worktree"], "why": why});
         if id != task_id {
             detail["part_of"] = json!(task_id);
         }
         self.note(id, "workroom", "work.problem", detail);
-        Ok(Some(to))
+        // The place comes first: the page cuts a long reason short.
+        let text = format!("The task's folder{whose} was set aside with everything in it, and is now at {}. Take from it what you still need: Workroom does not delete it by itself. {why}.", to.display());
+        self.emit(task_id, 0, "note", json!({"text": text, "set_aside": to}));
+    }
+
+    /// Tell of the copies that were set aside and that no conversation names: Workroom was stopped between the move and
+    /// the note. A folder's name says whose it is, and when it was moved ([`Engine::set_copy_aside`]): one from before its
+    /// task was made is of another task that had the number, in a database that an older copy has replaced since.
+    pub(super) fn tell_untold_aside(&self) {
+        let Ok(folders) = std::fs::read_dir(self.home.join("unreadable-copies")) else {
+            return;
+        };
+        for folder in folders.flatten() {
+            let name = folder.file_name().to_string_lossy().into_owned();
+            let mut parts = name.strip_prefix('t').unwrap_or("").split('-');
+            let mut number = || parts.next().and_then(|n| n.parse::<i64>().ok());
+            let (Some(id), Some(moved)) = (number(), number()) else {
+                continue;
+            };
+            let Ok(copy) = self.row("tasks", id) else {
+                continue;
+            };
+            if copy["created_ts"].as_i64().is_none_or(|made| moved < made) {
+                continue;
+            }
+            let task_id = told_in(&copy);
+            // One that is being set aside now is told of once this is free.
+            let _one_at_a_time = self.starting.of(task_id);
+            let sql = "SELECT json_extract(data, '$.set_aside') AS at FROM events WHERE task_id = ?1 AND kind = 'note' \
+                       AND json_valid(data) AND json_extract(data, '$.set_aside') IS NOT NULL";
+            let Ok(told) = self.db(|c| db::rows(c, sql, params![task_id])) else {
+                continue;
+            };
+            // By its name alone, which is the folder's own: the data folder may have been moved since.
+            let named = |r: &Value| {
+                let at = Path::new(r["at"].as_str().unwrap_or("")).file_name();
+                at.is_some_and(|n| *n == *folder.file_name())
+            };
+            if told.iter().any(named) {
+                continue;
+            }
+            let project = self.row("projects", copy["project_id"].as_i64().unwrap_or(0));
+            let mut whose = String::new();
+            if let Ok(project) = &project {
+                let ours = self.home.join("worktrees");
+                worktree::prune_under(Path::new(project.folder()), &ours);
+                if let Some(name) = project["name"].as_str().filter(|_| id != task_id) {
+                    whose = format!(" for {name}");
+                }
+            }
+            let why = "Workroom was stopped at that moment, so it is said only now";
+            self.tell_aside(&copy, &whose, &folder.path(), why);
+        }
     }
 
     /// Before a task's copy is made again: one that is there and that git can't read is set aside. Refused, with the copy
@@ -445,6 +506,7 @@ impl Engine {
         for repo in &repos {
             worktree::prune_under(repo, &ours);
         }
+        self.tell_untold_aside();
         self.delete_left_aside();
         if !done.is_empty() || frames > 0 || runs > 0 || views > 0 || quick > 0 {
             self.happened(

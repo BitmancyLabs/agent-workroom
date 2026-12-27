@@ -1551,7 +1551,10 @@ impl Engine {
         // First of all: where it can't be, nothing is let go.
         let beside = self.save_copies(&task, pressed)?;
         self.pull_let_go(task_id)?;
-        let mut aside = None;
+        // One set aside by a Discard that did not get further (Workroom was stopped) is not said to be removed.
+        let there = Path::new(task["worktree"].as_str().unwrap_or("")).is_dir();
+        let before = self.lies_aside(task_id).filter(|_| !there);
+        let mut aside = before.map(PathBuf::from);
         for (copy, not_saved) in &beside.aside {
             let at = self.set_copy_aside(copy, not_saved.as_deref());
             let at = at.map_err(|e| no(409, format!("The task was not discarded. {e}")))?;

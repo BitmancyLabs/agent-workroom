@@ -629,7 +629,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    A task's folder that git can't read any more (its `.git` is gone or points nowhere, or the project's folder was moved)
    may hold files that are nowhere else, so it is set aside and never deleted (`Engine::set_copy_aside`, `engine/tidy.rs`):
    moved whole to `unreadable-copies/` in the data folder, which only its owner can read. The conversation says where it is,
-   and so does the record (`work.problem`, "set aside"). So it is at a Discard, which goes through, as a task whose project is
+   and so does the record (`work.problem`, "set aside"). Where Workroom is stopped after the move and before it was said, the
+   first look at finished tasks after the start says it: it goes through `unreadable-copies/` for folders that no
+   conversation names (`tell_untold_aside`). So it is at a Discard, which goes through, as a task whose project is
    gone could never be discarded otherwise; when a task is taken up again or its keep is undone, which make the copy again;
    and at the look at finished tasks. These three leave the folder as it is while the project itself can't be read, for it is
    well again once the project is back. A folder with nothing in it is deleted. A removal of Workroom's own renames the

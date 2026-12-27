@@ -1,6 +1,6 @@
 """The flow check's parts about a task's folder that git can't read, each in a Workroom of its own:
 `flow.py WORKROOM --only unreadable_copy` runs the first alone. What the parts share is here and in flowlib.py."""
-import json, os, pathlib, shutil, signal, sqlite3, stat, tempfile
+import json, os, pathlib, shutil, signal, sqlite3, stat, tempfile, threading
 from flow_agent_pause import notes
 from flow_said_not_lost import piece
 from flowlib import check, git, idle, new_repo, says, until, Workroom
@@ -36,6 +36,9 @@ class Copies:
         self.repo = new_repo(base / f"repo-{name}")
         (self.repo / ".gitignore").write_text(".env\n"); git(self.repo, "add", "-A"); git(self.repo, "commit", "-q", "-m", "rules")
         self.home = base / f"h-{name}"
+        # What a removal of Workroom's own left: the look at finished tasks that follows the start ends by deleting it.
+        self.first = self.home / "worktrees" / ".t1.removing-0"
+        self.first.mkdir(parents=True)
         self.h = Workroom(self.home).start(); others.append(self.h)
         self.p = self.h.ok("POST", "/api/projects", {"path": str(self.repo)})["id"]
 
@@ -53,7 +56,9 @@ class Copies:
         return id, pathlib.Path(copy)
 
     def leftover(self, copy):
-        """What a removal left at the place of a finished task's copy, before Workroom gave such a folder another name."""
+        """What a removal left at the place of a finished task's copy, before Workroom gave such a folder another name. Not
+        before the first look at finished tasks is over: it would take the folder as soon as it is there."""
+        until(lambda: not self.first.exists(), "the first look at finished tasks to be over")
         assert not copy.exists(), copy
         copy.mkdir(); by_hand(copy)
 
@@ -269,4 +274,57 @@ def unreadable_copy_looks(base, others):
                   "a folder on another disk is not moved or deleted, and it is said in plain words", said)
         finally:
             shutil.rmtree(there.parent)
+    h.kill(signal.SIGTERM)
+
+
+# fits: crates/workroom/src/engine/tidy.rs
+# seconds: 30
+def unreadable_copy_cut(base, others):
+    """Workroom is stopped after a folder was set aside and before that was said: the first look after the next start says
+    it, once, for a task's own folder and for its copy of another project."""
+    w = Copies(base, others, "ux")
+    h = w.h
+    hold = base / "ux-hold"
+    h.kill(signal.SIGTERM); h.env["WORKROOM_TEST_SLOW_ASIDE"] = str(hold); h.start()
+    login = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-ux-login")), "name": "login"})["id"]
+    h.ok("POST", f"/api/projects/{w.p}/together", {"projects": [login]})
+
+    def cut(t, copy, what, part=None):
+        by_hand(copy); broken(copy); lay = lies_in(copy)
+        kept = w.home / "unreadable-copies"
+        were = set(kept.iterdir()) if kept.exists() else set()
+        before = len(w.places(t))
+        hold.write_text("")
+        def press():
+            try:
+                w.discard(t)
+            except OSError:
+                pass  # the Workroom it asked is gone
+        asked = threading.Thread(target=press); asked.start()
+        until(lambda: hold.read_text() == "waits", "the folder to be moved")
+        h.kill(); asked.join(); hold.unlink()
+        at, = set(kept.iterdir()) - were
+        check(not copy.exists() and lies_in(at) == lay, f"{what}: Workroom is gone, and the folder is moved with all its files", str(at))
+        w.look()
+        named = w.places(t)
+        check(named[before:] == [str(at)], f"{what}: the first look after the start says in the conversation where the folder is", str(named))
+        said = [n for n in notes(h.task(t)) if str(at) in n]
+        whose = "The task's folder for login was set aside " if part else "The task's folder was set aside "
+        check(len(said) == 1 and said[0].startswith(whose) and "Workroom was stopped" in said[0], f"{what}: and whose it is, and why it is said late", str(said))
+        check([d["folder"] for d in w.records(part or t)] == [str(at)], f"{what}: so does the record", str(w.records(part or t)))
+        w.look()
+        check(w.places(t) == named and len(w.records(part or t)) == 1, f"{what}: the next look says nothing more", str(w.places(t)))
+        status, why = w.discard(t)
+        last = notes(h.task(t))[-1]
+        check(status == 200 and w.state(t) == "discarded" and (part or "worktree is removed" not in last), f"{what}: the task can still be discarded, and nothing says that the folder was removed", why or last)
+
+    t, copy = w.task()
+    cut(t, copy, "a task's own folder")
+    at = (w.places(t) or ["nowhere"])[0]
+    h.prompt(t, "say back")
+    v = h.wait(t, lambda v: idle(v) and len(v["turns"]) == 2)
+    check(v["turns"][-1]["state"] == "done" and copy.is_dir() and any(n.startswith("Reopened.") and at in n for n in notes(v)), "and be taken up again, in a new copy", json.dumps(v["turns"][-1]))
+    t, own = w.task(prompt="writenow a.txt a\nwritenow ../more/login/b.txt b", also=[login])
+    part, copy = w.part(t)
+    cut(t, copy, "a copy of another project", part)
     h.kill(signal.SIGTERM)
