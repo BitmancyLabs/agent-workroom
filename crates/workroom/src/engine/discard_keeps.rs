@@ -31,8 +31,8 @@ pub(super) struct Beside {
 /// The last refusal of a task's Discard: why each copy could not be saved, the task's last turn then, and when it was told.
 pub(super) type Told = ((Vec<(i64, String)>, i64), Instant);
 
-/// A copy whose work can't be saved: its row, " in PROJECT" where the task works in several, why, and whether room is
-/// missing: that is a refusal each time, for it can be made.
+/// A copy whose work can't be saved: its row, " in PROJECT" where the task works in several, why, and whether that
+/// is a refusal each time: room can be made, and the history of a submodule would go though its folder is kept.
 type Failed = (Value, String, String, bool);
 
 /// A reason without what changes by itself from one try to the next: the name of git's temporary file in its own store,
@@ -62,7 +62,7 @@ fn steady(why: &str) -> String {
     kept
 }
 
-/// Why a copy could not be saved, in words for the person, and whether room is what is missing.
+/// Why a copy could not be saved, in words for the person, and whether that is a refusal each time ([`Failed`]).
 fn why_not(e: &str, free: Option<u64>) -> (String, bool) {
     if e.contains("Disk quota exceeded") {
         return ("the disk quota is used up".to_string(), true);
@@ -71,7 +71,8 @@ fn why_not(e: &str, free: Option<u64>) -> (String, bool) {
         return ("there is no room left on the disk".to_string(), true);
     }
     let why = e.split_once(" failed: ").map_or(e, |(_, said)| said);
-    (why.trim().trim_end_matches('.').replace('\n', " "), false)
+    let apart = why.contains(worktree::HISTORY_APART);
+    (why.trim().trim_end_matches('.').replace('\n', " "), apart)
 }
 
 impl Beside {
@@ -145,7 +146,7 @@ impl Engine {
             let project = self.row("projects", copy["project_id"].as_i64().unwrap_or(0))?;
             let name = project["name"].as_str().filter(|_| id != task_id);
             let within = name.map_or(String::new(), |n| format!(" in {n}"));
-            match self.save_copy(task_id, &copy, wt, name) {
+            match self.save_copy(task_id, &copy, &project, name) {
                 Ok(Some(saved)) => beside.add(id, &within, &project, &saved),
                 Ok(None) => {}
                 Err(e) => {
@@ -194,7 +195,9 @@ impl Engine {
             let folder = copy["worktree"].as_str().unwrap_or("");
             format!("the work not saved yet{within} could not be saved: {why}. The task's folder is {folder}")
         });
+        let apart = failed.iter().any(|f| f.2.contains(worktree::HISTORY_APART));
         let next = match failed {
+            _ if apart => "Commit and push what is in that repository, or, if nobody needs it, take its folder out. Then discard the task again.",
             _ if no_room => "Make room, then discard the task again.",
             [_] => "If you discard the task again and this is still in the way, that folder is set aside with everything in it, and the task is discarded.",
             _ => "If you discard the task again and all this is still in the way, those folders are set aside with everything in them, and the task is discarded.",
@@ -218,16 +221,14 @@ impl Engine {
         &self,
         task_id: i64,
         copy: &Value,
-        wt: &Path,
+        of: &Value,
         project: Option<&str>,
     ) -> Result<Option<worktree::SavedBeside>, String> {
+        let wt = Path::new(copy["worktree"].as_str().unwrap_or(""));
         // Git would leave out what is in them with no more than a warning, and it would go with the copy.
-        let closed = worktree::closed_folders(wt)?;
-        if !closed.is_empty() {
-            let each = closed
-                .iter()
-                .map(|(folder, why)| format!("the folder '{folder}' can't be read ({why})"));
-            return Err(each.collect::<Vec<_>>().join(", "));
+        let held_nowhere = worktree::held_nowhere(wt, Path::new(of.folder()))?;
+        if !held_nowhere.is_empty() {
+            return Err(worktree::held_nowhere_words(&held_nowhere));
         }
         // Asked first, as it writes nothing: with nothing to save, a full disk is no hindrance.
         if worktree::uncommitted_work(wt)? == 0 {

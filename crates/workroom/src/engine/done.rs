@@ -23,6 +23,8 @@ use super::*;
 fn copy_words(tidied: &tidy::Tidied) -> String {
     if tidied.worktree_removed {
         " The task's own copy of the project's files is removed. A message to this task makes a new copy, of the project as it is then.".into()
+    } else if !tidied.stays.is_empty() {
+        tidied.stays.clone()
     } else if tidied.kept.is_some() {
         " The task's own copy of the project's files stays for now: there are files in it that are kept nowhere else, or it could not be removed.".into()
     } else {

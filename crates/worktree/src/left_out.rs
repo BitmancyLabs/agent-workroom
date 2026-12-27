@@ -255,7 +255,7 @@ pub(crate) fn stage_all(dir: &Path) -> Result<Option<BTreeSet<String>>, String> 
 
 /// [`stage_all`] with git as the caller runs it in `dir`, which may be with an index of its own.
 pub(crate) fn stage_all_by(dir: &Path, git: Git) -> Result<Option<BTreeSet<String>>, String> {
-    let add = || git(&["add", "-A"]).map(|_| ());
+    let add = || add_everything(dir, git);
     if !of_a_kept_history(dir) {
         return add().map(|()| None);
     }

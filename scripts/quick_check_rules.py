@@ -298,6 +298,8 @@ RULES = [
     ("crates/signin/src/*", "flow:walk page:sign-in page:signing-in"),
     ("crates/testdir/*", "unit:testdir"),
     ("crates/worktree/src/*", "flow:walk flow:harder"),
+    ("crates/worktree/src/held_nowhere.rs", "flow:discard_again flow:tidy flow:unreadable_copy"),
+    ("crates/worktree/src/tests/held_nowhere.rs", "unit:worktree"),
     ("crates/worktree/src/history.rs", "flow:kept"),
     ("crates/worktree/src/keeping.rs", "flow:kept"),
     ("crates/worktree/src/left_out.rs", "flow:left_out flow:kept page:left-out"),
@@ -471,6 +473,7 @@ RULES = [
     # What the tests share.
     (TESTS + "flow.py", "flow:walk checks:ci_speed"),
     (TESTS + "flow_adding.py", "flow:walk"),
+    (TESTS + "flow_held_nowhere.py", "flow:held_nowhere flow:held_nowhere_finish"),
     (TESTS + "flowlib.py","flow:walk flow:kept flow:quick_check"),
     (TESTS + "fake_claude.py", "flow:walk flow:check_fix flow:quick_check flow:links page:live"),
     (TESTS + "own_words_samples.py", "checks:own_words flow:own_words flow:own_words_alone flow:own_words_between"),

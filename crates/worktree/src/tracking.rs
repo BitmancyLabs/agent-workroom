@@ -37,7 +37,7 @@ pub fn start_tracking(dir: &Path, message: &str) -> Result<Repo, String> {
         git(dir, &["init", "-q", "-b", "main"])?;
     }
     leave_out_build_output(dir)?;
-    git(dir, &["add", "-A"])?;
+    add_everything(dir, &|args| git(dir, args))?;
     commit_as_person(dir, message, true)?;
     inspect(dir)
 }

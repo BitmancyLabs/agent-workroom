@@ -186,7 +186,14 @@ fn a_folder_that_cant_be_opened_is_named_unless_a_commit_leaves_it_out_anyway() 
             std::fs::set_permissions(dir.join(folder), to).unwrap();
         }
     };
-    assert_eq!(closed_folders(&dir).unwrap(), []);
+    let closed_folders = |dir: &Path| {
+        let found = held_nowhere(dir, dir).unwrap();
+        found
+            .into_iter()
+            .map(|f| (f.folder, f.why))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(closed_folders(&dir), []);
     mode(0);
     // Root opens every folder: CI runs these tests as root on the oldest git.
     let opens_all = std::fs::read_dir(dir.join("tracked")).is_ok();
@@ -194,13 +201,13 @@ fn a_folder_that_cant_be_opened_is_named_unless_a_commit_leaves_it_out_anyway() 
     // A turn's own commit goes on as before.
     let work = commit_all(&dir, "work", "test");
     mode(0o755);
-    let why = "Permission denied".to_string();
+    let why = "can't be read (Permission denied)".to_string();
     let named = [
         ("new/it's 1".to_string(), why.clone()),
         ("tracked".to_string(), why),
     ];
     let named = if opens_all { &[][..] } else { &named };
-    assert_eq!(closed.unwrap(), named);
+    assert_eq!(closed, named);
     // What is named is just what the commit lacks.
     let work = work.unwrap().unwrap();
     let saved = git(&dir, &["ls-tree", "-r", "--name-only", &work]).unwrap();

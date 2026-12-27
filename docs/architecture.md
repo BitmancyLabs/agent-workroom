@@ -610,22 +610,32 @@ copy of your files. What it wrote comes back through one checked path, and you r
    commit and no worktree has it out (`engine/tidy.rs`); a worktree with anything not committed in it stays, but
    for build output that a task's commits leave out anyway (a `__pycache__` a test run wrote, say), folders
    with no file in them that the ignore rules leave out, and what the project's settings name under "Files a
-   command writes" (the command writes it again). Tasks merged earlier are looked at the same way after a
+   command writes" (the command writes it again). It stays too for what git does not report (`worktree::held_nowhere`):
+   a folder that can't be opened, and a git repository of its own, linked from the task's commits or not, that has
+   commits neither its remotes, as last seen from here, nor the project's own checkout of it hold, or work not committed
+   there, or that can't be looked into. The conversation names the folder and why, and that the project has only a link
+   where that is so. Tasks merged earlier are looked at the same way after a
    start and once a day (`workroom.tidy`). The diff of a task whose worktree is gone is read in the project folder; a
    message to it makes worktree and branch again from the base branch. A discarded task's worktree is removed and its
    branch kept, since its work is nowhere else.
-   A Discard lets nothing go before what lies in the task's copies is saved (`engine/discard_keeps.rs`): on the branch, or,
-   while two versions of a file are not combined, as one commit beside it on a branch `kept/...`, which the conversation, the
-   record and the reopening name. Where that fails the Discard is refused, and names the folder, why, and what the next
-   press does; for a task that works in several projects, each copy that can't be saved. A folder in the copy that can't
-   be opened counts as such work, as git only warns of it and commits the rest, but not one the ignore rules or a task's
-   commits leave out. The next press looks and tries to save again. Where the same is still in the way, the copy is set
-   aside whole, as one that git can't read is (below), the task is discarded, and the conversation and the record say
-   where the folder is and why. What was told is kept in memory only, and a press counts as a first one again after another
-   reason or another copy, a turn, a restart, or a save that went through; so does one that came before the refusal was
-   given (a double click). Reasons are compared word for word, but for the names of git's own temporary files and the
-   numbers of processes. A full disk or a used-up quota is refused each time, since room can be made. A Discard of
-   Workroom's own (an attempt that was not chosen, a room that could not be made) is no press: it sets no such copy aside.
+   A Discard lets nothing go before what lies in the task's copies is saved (`engine/discard_keeps.rs`): on the
+   branch, or, while two versions of a file are not combined, as one commit beside it on a branch `kept/...`, which
+   the conversation, the record and the reopening name. Where that fails the Discard is refused, and names the folder,
+   why, and what the next press does; for a task that works in several projects, each copy that can't be saved. What a
+   Finish leaves the worktree for, a folder that can't be opened or a repository with work of its own, counts as such
+   work, as git only warns of the one and commits a link to the other, but not one the ignore rules or a task's
+   commits leave out. The history of a submodule is in the project and not in the task's folder, and would go though
+   the folder is kept: with work of its own it is refused each time, until that is pushed or the folder is taken out.
+   The next press looks and tries to save again. Where the same is still in the way, the copy is set aside whole, as
+   one that git can't read is (below), the task is discarded, and the conversation and the record say where the folder
+   is and why. What was told is kept in memory only, and a press counts as a first one again after another reason or
+   another copy, a turn, a restart, or a save that went through; so does one that came before the refusal was given (a
+   double click). Reasons are compared word for word, but for the names of git's own temporary files and the numbers
+   of processes. A full disk or a used-up quota is refused each time, since room can be made. A Discard of Workroom's
+   own (an attempt that was not chosen, a room that could not be made) is no press: it sets no such copy aside. The
+   settings of a repository inside a task's folder are not Workroom's, and nothing they name is started: git is kept
+   out of it wherever Workroom compares or commits the files around it, so a changed file in it is no change of the
+   task's (another commit is), and one whose settings name programs is not looked through, but counts as holding work.
    A task's folder that git can't read any more (its `.git` is gone or points nowhere, or the project's folder was moved)
    may hold files that are nowhere else, so it is set aside and never deleted (`Engine::set_copy_aside`, `engine/tidy.rs`):
    moved whole to `unreadable-copies/` in the data folder, which only its owner can read. The conversation says where it is,

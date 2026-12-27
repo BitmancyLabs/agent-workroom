@@ -5,7 +5,8 @@
 //! merge, and once a day (from the start on) for tasks merged before:
 //! - the worktree is removed, unless something in it is not committed (a file a person wrote there by hand, say, or
 //!   one the ignore rules leave out of every commit, such as a `.env` copied in) or a merge is in progress in it:
-//!   then it stays, and the task says why. Build output that a task's commits leave out (`worktree::BUILD_OUTPUT`:
+//!   then it stays, and the task says why. So it does for a folder that git reports nothing of and no commit holds
+//!   (`worktree::held_nowhere`), which the task names. Build output that a task's commits leave out (`worktree::BUILD_OUTPUT`:
 //!   the `__pycache__` a test run wrote, say) is nobody's work and does not keep it, nor do the folders the project's
 //!   check carries in (installed packages), nor an ignored folder with no file in it, nor a file or folder the
 //!   person named in the project's settings as written by a command (`made.rs`: a built page, say, that the ignore
@@ -310,6 +311,8 @@ pub(super) struct Tidied {
     pub set_aside: bool,
     /// Why the worktree stays, when it does.
     pub kept: Option<String>,
+    /// The same as a sentence for whoever never used git, where it stays for a folder in it that no commit holds.
+    pub stays: String,
 }
 
 /// Why a worktree stays that holds files the ignore rules leave out: the first few of them.
@@ -333,6 +336,19 @@ fn ignored_words(paths: &[String]) -> String {
 }
 
 impl Tidied {
+    /// Say that the copy `wt` stays for the folders `found` in it.
+    fn stay_for(&mut self, wt: &Path, found: &[worktree::HeldNowhere]) {
+        let mut why = worktree::held_nowhere_words(found);
+        if found.iter().any(|f| f.link) {
+            why += ". The project has only a link to such a repository";
+        }
+        self.stays = format!(
+            " The task's own copy of the files stays, at {}: {why}.",
+            wt.display()
+        );
+        self.kept = Some(why);
+    }
+
     /// The words for the task's conversation.
     pub(super) fn words(&self, branch: &str, base: &str) -> String {
         let mut s = String::new();
@@ -373,7 +389,18 @@ impl Engine {
                 }
             }
         } else if !worktree.is_empty() && wt.is_dir() {
-            match worktree::uncommitted_work(wt) {
+            let found = worktree::held_nowhere(wt, repo);
+            // A repository somebody took out of it is no work of theirs: the project has its link as before.
+            let changed = |_| match worktree::uncommitted_work(wt)? {
+                0 => Ok(0),
+                n => worktree::links_taken_out(wt).map(|gone| n.saturating_sub(gone)),
+            };
+            match &found {
+                Ok(found) if !found.is_empty() => t.stay_for(wt, found),
+                _ => {}
+            }
+            match found.and_then(changed) {
+                _ if t.kept.is_some() => {}
                 Ok(0) if worktree::merge_head(wt).is_some() => {
                     t.kept = Some("a merge is in progress in it".to_string());
                 }
