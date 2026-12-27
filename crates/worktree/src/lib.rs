@@ -13,6 +13,8 @@
 //! - What this is not: protection from the repository's own settings. A filter or merge driver that `.git/config` defines
 //!   does run, and a `.gitattributes` file an agent wrote can choose which files it runs on.
 
+use std::ffi::{OsStr, OsString};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -28,8 +30,13 @@ const EMAIL: &str = "workroom@localhost"; // leak-gate: allow a made-up address,
 const AGENT_EMAIL: &str = "agent@workroom.localhost"; // leak-gate: allow a made-up address, no machine
 
 /// The git command, set up the careful way. Every call in this file goes through here but `person_identity`, `clone`
-/// and `fetch_upstream`.
+/// and `fetch_upstream`. One that compares the files of a folder is kept out of the repositories it links to, for their
+/// settings may name programs: a changed file there is no change here, another commit is. `git add` has no such option
+/// ([`add_everything`]).
 fn command(dir: &Path, args: &[&str]) -> Command {
+    let compares = ["status", "diff", "diff-files", "diff-index"].contains(&verb(args));
+    let verb_at = args.iter().position(|a| compares && *a == verb(args));
+    let (before, after) = args.split_at(verb_at.map_or(0, |at| at + 1));
     let mut c = Command::new(GIT);
     c.arg("-C")
         .arg(dir)
@@ -45,7 +52,9 @@ fn command(dir: &Path, args: &[&str]) -> Command {
             "-c",
             "advice.detachedHead=false",
         ])
-        .args(args)
+        .args(before)
+        .args(compares.then_some("--ignore-submodules=dirty"))
+        .args(after)
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -63,7 +72,33 @@ fn command(dir: &Path, args: &[&str]) -> Command {
     if let Some((folder, git_dir)) = kept_for(dir) {
         c.env("GIT_DIR", git_dir).env("GIT_WORK_TREE", folder);
     }
+    // A merge first runs a `git stash` that compares the files, and takes no option for it.
+    if verb(args) == "merge" {
+        let links = link_settings(dir);
+        c.env("GIT_CONFIG_COUNT", links.len().to_string());
+        for (i, key) in links.iter().enumerate() {
+            c.env(format!("GIT_CONFIG_KEY_{i}"), key)
+                .env(format!("GIT_CONFIG_VALUE_{i}"), "dirty");
+        }
+    }
     c
+}
+
+/// Each `submodule.NAME.ignore` git goes by in `dir`: of the repository's settings, and of `.gitmodules` in the folder or,
+/// where it is not there, in the index. A `git stash` looks into a repository the folder links to only where one says so.
+fn link_settings(dir: &Path) -> Vec<OsString> {
+    let places: [&[&str]; 3] = [&[], &["-f", ".gitmodules"], &["--blob", ":.gitmodules"]];
+    let mut keys = Vec::new();
+    for place in places {
+        let ask = [&["config", "-z", "--name-only"], place].concat();
+        let ask = [&ask[..], &["--get-regexp", r"\.ignore$"]].concat();
+        // An error is mostly that there is none. What came before one counts: git goes by that too.
+        let said = command(dir, &ask).output().map_or(Vec::new(), |o| o.stdout);
+        let named = said.split(|b| *b == 0);
+        let named = named.filter(|k| k.starts_with(b"submodule."));
+        keys.extend(named.map(|k| OsStr::from_bytes(k).to_owned()));
+    }
+    keys
 }
 
 /// Run git and give its exit code, its output and its errors.
@@ -247,27 +282,6 @@ pub fn uncommitted_work(dir: &Path) -> Result<usize, String> {
         .count())
 }
 
-/// The folders in a worktree that can't be opened, each with why, but for those the ignore rules or [`commit_work`] leave
-/// out. Git only warns of one and commits the rest, so what is in it is in no commit.
-pub fn closed_folders(dir: &Path) -> Result<Vec<(String, String)>, String> {
-    // Unlike `git status`, this looks into every folder: that one stops at the first new file of a folder.
-    let args = ["ls-files", "-z", "--others", "--exclude-standard"];
-    let (code, _, err) = run(dir, &args)?;
-    if code != 0 {
-        return Err(format!("git ls-files failed: {}", err.trim()));
-    }
-    let mut seen = Seen::default();
-    let mut closed: Vec<_> = err
-        .lines()
-        .filter_map(|l| l.strip_prefix("warning: could not open directory '"))
-        .map(|l| l.rsplit_once("': ").unwrap_or((l, "")))
-        .filter(|(folder, _)| build_output_of(dir, folder, &mut seen).is_none())
-        .map(|(folder, why)| (folder.trim_end_matches('/').to_string(), why.to_string()))
-        .collect();
-    closed.sort();
-    Ok(closed)
-}
-
 /// The paths in a worktree that the ignore rules leave out of every commit and that are not build output (see
 /// [`BUILD_OUTPUT`]) nor below one of the folders of `also` (paths from the top, such as the folders a check carries
 /// in): a `.env` or a local settings file copied in by hand, say. [`uncommitted_work`] does not count them, yet they
@@ -427,6 +441,8 @@ mod commit;
 pub use commit::*;
 mod cut;
 pub use cut::*;
+mod held_nowhere;
+pub use held_nowhere::*;
 mod history;
 pub use history::*;
 mod in_name;

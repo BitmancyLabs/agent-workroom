@@ -350,7 +350,15 @@ impl Engine {
             let Ok(other) = self.row("projects", part["project_id"].as_i64().unwrap_or(0)) else {
                 continue;
             };
-            self.tidy_merged(&part, Path::new(other.folder()), other.base_branch());
+            let tidied = self.tidy_merged(&part, Path::new(other.folder()), other.base_branch());
+            if !tidied.stays.is_empty() {
+                let name = other["name"].as_str().unwrap_or("");
+                self.tell(
+                    task_id,
+                    0,
+                    &format!("Nothing was changed in {name}.{}", tidied.stays),
+                );
+            }
             self.drop_task_copies(id);
             let _ = self.db(|c| task_state(c, id, TaskState::Merged, "nothing was changed there"));
         }

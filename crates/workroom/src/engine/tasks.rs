@@ -882,7 +882,7 @@ impl Engine {
                     format!("{merged} The project here has it: {}.{}{own_source}", &sha[..sha.len().min(10)], tidied.words(branch, base))
                 } else {
                     format!("Merged {branch} into {base} in the project folder: {}.{}{own_source}", &sha[..sha.len().min(10)], tidied.words(branch, base))
-                } + &although}),
+                } + if plain { &tidied.stays } else { "" } + &although}),
             );
             self.set_task(task_id, TaskState::Merged, "merged");
         }

@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-27",
+  "time": "22:09",
+  "kind": "fixed",
+  "title": "Files that could not be saved are no longer lost",
+  "body": "A task's folder could go with files in it that were never saved: in a folder nobody may open, or in a project of its own that somebody put there. Now Finish keeps the task's folder and says why, and Discard asks you first.",
+  "open": "",
+  "moved": []
+}
