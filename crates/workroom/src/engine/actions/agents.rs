@@ -495,14 +495,17 @@ impl Engine {
         if long_ago && self.flow_kept(task_id, writer::WROTE)["agent"] == get("named_agent") {
             parts.push(WROTE_IT_EARLIER.to_string());
         }
-        // It had the item before another agent's turn, and does not go on in its own conversation, whatever the reason.
-        let back_anew = put.switched
-            && !comes_back
+        // It had the item before and its conversation is empty, whatever the reason: another agent's turn lay between, or the
+        // turn that began it was cut before its first word. Or the turn's start empties it, by a move to another account,
+        // which tells the item itself.
+        let moves = !put.switched && self.fallback_to(task_id).is_some();
+        let session = self.row("sessions", sid).map_err(|r| r.text)?;
+        let empty = session["agent_session"].as_str().unwrap_or("").is_empty();
+        let back_anew = (empty || moves)
             && !access.keeps_nothing()
             && at.step["conversation"] != crate::workflows::CONVERSATION_NEW
             && self.was_here(task_id).map_err(|r| r.text)?;
-        let session = self.row("sessions", sid).map_err(|r| r.text)?;
-        let new = long_ago || session["agent_session"].as_str().unwrap_or("").is_empty();
+        let new = long_ago || empty;
         let told_item = comes_back || new;
         if told_item {
             parts.push(format!("The item: {}\n\n{}", text("title"), text("prompt")));
@@ -623,14 +626,20 @@ impl Engine {
                 _ => {}
             }
         }
-        // What the old conversation knew, right before what the person says now. `last` may be another agent's (`back_anew`).
+        // What the old conversation knew, right before what the person says now.
         if long_ago || back_anew {
-            let (persons, last) = self.said_until_now(task_id).map_err(|r| r.text)?;
+            let (persons, mut last) = self.said_until_now(task_id).map_err(|r| r.text)?;
+            if put.switched {
+                last.clear(); // another agent's
+            } else if !long_ago {
+                // That is of the last turn alone, and a cut one said nothing.
+                last = self.own_last(task_id).map_err(|r| r.text)?;
+            }
             let last = crate::workflows::message_without_outcome(&last);
             let there = format!("\n\n{last}");
             let shown_already = parts[before_shown..].iter().any(|p| p.contains(&there));
             parts.extend(persons_told(&persons));
-            if long_ago && !last.is_empty() && !shown_already {
+            if !last.is_empty() && !shown_already {
                 let over = last.chars().count().saturating_sub(MAX_OWN_LAST);
                 let end: String = last.chars().skip(over).collect();
                 parts.push(format!("{OWN_LAST}\n\n{end}"));
@@ -1045,7 +1054,9 @@ mod tests {
 
     /// An item in `step`, whose one turn ended so many minutes ago.
     fn rested(dir: &Path, step: &Value, minutes: i64) -> Arc<Engine> {
-        let e = crate::engine::tests::engine_in(dir, "[machine]\nturns = \"1\"\n");
+        // A second account of `agent.fallback`, for an item whose own one rests.
+        let more = "kinds = \"claude,b\"\nfallback = \"claude,b\"\n[accounts.b]\nkind = \"claude\"\n[machine]\nturns = \"1\"\n";
+        let e = crate::engine::tests::engine_in(dir, more);
         let facts = crate::consent::Facts::of_agents(&e.agents(), &e.home);
         e.accept_consent(&crate::consent::hash(&facts)).unwrap();
         let parsed = json!({"steps": [step]});
@@ -1131,6 +1142,57 @@ mod tests {
             for words in ["Shorter.", "Built.", "Fine.", OWN_LAST] {
                 assert!(!told.contains(words), "{words}: {told}");
             }
+            assert!(e.out_of_line(1).unwrap());
+        }
+    }
+
+    #[test]
+    fn a_new_conversation_cut_before_its_first_word_is_told_the_same_when_it_starts_again() {
+        // Who had the turn before the cut one, if anyone. "rests": the turn's start empties the conversation, by a move.
+        let cases = ["own own", "own new", "Reviewer own", " own", "own rests"];
+        for (before, conversation) in cases.map(|c| c.split_once(' ').unwrap()) {
+            let dir = testdir::TestDir::new("wr", "cut-anew");
+            let step = json!({"id": "build", "conversation": conversation, "on": {"enter": ["start_agent"]}});
+            let e = rested(&dir, &step, 61);
+            let own = e.speaker(1);
+            let moved = |said: &str| json!({"moved": {"message": said}});
+            if !before.is_empty() {
+                let agent = if before == "own" { &own } else { before };
+                e.emit(1, 1, "note", moved("No lard."));
+                e.emit(1, 1, "prompt", json!({"agent": agent, "turn": 1}));
+                e.emit(1, 1, "say", json!({"text": "Built."}));
+                e.flow_keep(1, "note", &json!({"turn": 1, "text": "Built."}));
+                // A later turn that kept no note, as one that combines, and that a limit then cut.
+                e.emit(1, 1, "prompt", json!({"agent": agent, "turn": 1}));
+                e.emit(1, 1, "say", json!({"text": "Combined."}));
+                e.emit(1, 1, "say", json!({"text": "At its limit."}));
+                let refused = json!({"text": "At its limit.", "is_error": true});
+                e.emit(1, 1, "result", refused);
+                e.emit(1, 1, "note", moved("Shorter."));
+            }
+            // The step starts it anew, and the person stops it before its conversation has a name.
+            e.emit(1, 1, "prompt", json!({"agent": own, "turn": 2}));
+            let sql = match conversation {
+                "rests" => "INSERT INTO account_rest (account, until, kind, since) VALUES ('claude', 9999999999, '', 1)",
+                _ => "UPDATE sessions SET agent_session = ''",
+            };
+            e.db(|c| db::exec(c, sql, [])).unwrap();
+            let _taken = e.place(2, "claude", true, &Default::default()).unwrap();
+            let row = started(&e, step);
+            let told = row["prompt"].as_str().unwrap();
+            let earlier = !before.is_empty() && conversation != "new";
+            for words in [PERSON_EARLIER, "No lard.", "Shorter."] {
+                let times = told.matches(words).count();
+                assert_eq!(times, usize::from(earlier), "{words}: {told}");
+            }
+            for words in [OWN_LAST, "Combined."] {
+                let times = told.matches(words).count();
+                let its_own = earlier && before == "own";
+                assert_eq!(times, usize::from(its_own), "{words}: {told}");
+            }
+            assert!(!told.contains("Built.") && !told.contains("At its limit."));
+            // What is told of a move tells the item too.
+            assert_eq!(told.contains("The item: Bread"), conversation != "rests");
             assert!(e.out_of_line(1).unwrap());
         }
     }
