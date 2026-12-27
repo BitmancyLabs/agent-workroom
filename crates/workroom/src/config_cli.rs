@@ -9,8 +9,8 @@ use crate::keys::Owner;
 use crate::settings::{
     accounts_of, check_all, env_of_key, home_folder, kept_places, mcp_of, setting, Setting,
     Settings, Source, ACCOUNTS, ACCOUNT_KEYS, CONTEXT_TOKENS, HOOK_KEYS, NOT_IN_THE_FILE,
-    PROJECT_INTAKE, PROJECT_KEYS, PROJECT_ORG, PROJECT_WORKFLOW, PROJECT_WORKSPACE, SETTINGS,
-    WANTS_PASSWORD,
+    PROJECT_INTAKE, PROJECT_KEYS, PROJECT_ORG, PROJECT_WORKFLOW, PROJECT_WORKSPACE, RUNS_ON,
+    SETTINGS, WANTS_PASSWORD,
 };
 
 fn usage() -> ExitCode {
@@ -943,6 +943,7 @@ fn change_account(settings: &mut Settings, id: &str, key: &str, value: Option<&s
         WANTS_PASSWORD if v == "false" => text.wants_password = String::new(),
         WANTS_PASSWORD => text.wants_password = v,
         CONTEXT_TOKENS => text.context_tokens = v,
+        RUNS_ON => text.runs_on = v,
         _ => {
             eprintln!("workroom config: {key} cannot be changed here");
             return ExitCode::FAILURE;

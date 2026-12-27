@@ -4,14 +4,13 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { AgentAvatar, EmptyState, ErrorState, LoadingRows, useConfirm } from "@/components/workbench";
 import { checkAgain, useAccounts, useAgentPrograms, useAgentsOf, type NamedAgent as Named } from "@/lib/queries";
-import { readiness, runNewWorkAs, wayOf, type Account, type Way } from "@/lib/accounts";
+import { contextWords, readiness, runNewWorkAs, serverAddress, wayOf, type Account, type Way } from "@/lib/accounts";
 import { cn } from "@/lib/utils";
 import { Page } from "./Page";
 import { ListCard, ProblemNote, RowMenu } from "./accounts-shared";
 import { AccountDialog, KEYS, KeyDialog, RemoveDialog, WAY, type AccountUser } from "./account-dialog";
 import { Reported } from "./account-reported";
 import { ConsentNote } from "@/components/app/consent";
-import { whole } from "@/lib/figures";
 import { Pill } from "@/components/app/pill";
 import { ScopeLine, useScope, type Scope } from "@/components/app/scope";
 import { useHere } from "@/lib/here";
@@ -180,7 +179,7 @@ type Shared = { server: boolean; model: boolean };
 function ServerGroup({ rows, row }: { rows: Account[]; row: (a: Account, shared: Shared) => React.ReactNode }) {
   const first = rows[0];
   const oneModel = rows.every((a) => a.model === first.model && a.context_tokens === first.context_tokens);
-  const bits = [first.base_url, ...(oneModel ? [first.model, first.context_tokens ? `${whole(first.context_tokens)}-token context` : null] : [])].filter(Boolean) as string[];
+  const bits = [serverAddress(rows.find((a) => a.runs_on) ?? first), ...(oneModel ? [first.model, first.context_tokens ? contextWords(first.context_tokens) : null] : [])].filter(Boolean) as string[];
   const Icon = WAY.server.icon;
   const programs = [...new Set(rows.map((a) => a.kind_name))];
   return (
@@ -189,7 +188,7 @@ function ServerGroup({ rows, row }: { rows: Account[]; row: (a: Account, shared:
         <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary"><Icon className="size-4" /></span>
         <div className="min-w-0">
           <div className="font-semibold">One model server, {rows.length} programs on it</div>
-          <div className="mt-0.5 truncate font-mono text-xs text-muted-foreground" title={bits.join(" · ")}>{bits.join(" · ")}</div>
+          <div className="mt-0.5 break-words font-mono text-xs text-muted-foreground">{bits.join(" · ")}</div>
           <p className="mt-1 text-xs text-muted-foreground" data-server-note>
             {`${programs.length > 1 ? `${programs.slice(0, -1).join(", ")} and ${programs[programs.length - 1]}` : programs[0]} each run on it as an account of their own. None of them is a copy or left over: pick the one whose program an agent should run.`}
           </p>
@@ -321,12 +320,13 @@ function NewWork({ a }: { a: Account }) {
 function Detail({ a, way, shared }: { a: Account; way: Way; shared?: Shared }) {
   const bits: string[] = [];
   if (way === "signin" && a.login_dir) bits.push(a.login_dir);
-  if (way === "server" && a.base_url && !shared?.server) bits.push(a.base_url);
+  if (way === "server" && a.base_url && !shared?.server) bits.push(serverAddress(a));
   if (way === "key") bits.push(a.api_name ?? a.base_url ?? "");
   if (a.model && !shared?.model) bits.push(a.model);
-  if (a.context_tokens && !shared?.model) bits.push(`${whole(a.context_tokens)}-token context`);
+  if (a.context_tokens && !shared?.model) bits.push(contextWords(a.context_tokens));
   if (!bits.length) return null;
-  return <div className="mt-1 truncate font-mono text-xs text-muted-foreground" title={bits.join(" · ")}>{bits.join(" · ")}</div>;
+  // A folder's long path is cut; a server's computer, address, model and size are each worth reading whole.
+  return <div className={cn("mt-1 font-mono text-xs text-muted-foreground", way === "server" ? "break-words" : "truncate")} title={bits.join(" · ")}>{bits.join(" · ")}</div>;
 }
 
 function StateBadge({ a }: { a: Account }) {

@@ -75,7 +75,7 @@ try {
   ok(acc && acc.base_url === "http://127.0.0.1:8011" && acc.model === "llama-3.3-70b" && acc.context_tokens === 65536 && acc.signed_in === "none",
     "a model server added through the page is in GET /api/accounts with its address, model and context size", JSON.stringify(acc));
   await b.wait("#account-list li[data-account=llama-on-this-machine]");
-  ok(/Model server on this machine/i.test(await b.text("#account-list")), "it is listed as a model server on this machine");
+  ok(/Your own model server/i.test(await b.text("#account-list")), "it is listed as a model server of the person's own");
   // Offering it asks "Before you start" again: the page says so at once, with no reload.
   await b.until("!document.querySelector('#consent-banner').hidden", "the Before you start banner");
   ok((await get("/api/state")).consent_needed === true && /No agent starts until you read/.test(await b.text("#consent-banner")),
@@ -592,8 +592,8 @@ esac
   await forget("qwen-typo");
   models.close();
 
-  // A server that answers one agent at a time (llama.cpp's --parallel 1) says so on its row, with the room each agent
-  // gets; an account that says its model takes more than that room is told to make it smaller.
+  // A server that answers one agent at a time (llama.cpp's --parallel 1) says so on its row, with the most tokens
+  // one conversation may have; an account that says its model takes more than that room is told to make it smaller.
   const slots = http.createServer((req, res) => {
     const body = req.url === "/v1/models" ? { object: "list", data: [{ id: "qwen-4" }] }
       : req.url.startsWith("/props") ? { total_slots: 1, default_generation_settings: { n_ctx: 32768 } } : null;
@@ -612,15 +612,45 @@ esac
   await press("Done"); await noDialog();
   const oneRow = "#account-list li[data-account=one-at-a-time]";
   await b.until(`/one agent at a time/.test(document.querySelector('${oneRow}')?.innerText ?? '')`, "the row to say how many it answers at once");
-  ok(/Answers one agent at a time: other agents and helpers on it wait their turn\. Each agent gets room for 32,768 tokens\./.test(await b.text(oneRow)),
-    "a model server's row says it answers one agent at a time, and the room each gets", await b.text(oneRow));
+  ok(/Answers one agent at a time: other agents and helpers on it wait their turn\. The server takes up to 32,768 tokens in one conversation\./.test(await b.text(oneRow)),
+    "a model server's row says it answers one agent at a time, and how long a conversation it takes", await b.text(oneRow));
   await post("/api/accounts/one-at-a-time", { context_tokens: 131072 });
   await b.reload();
-  await b.until(`/gives each agent room for 32,768/.test(document.querySelector('${oneRow}')?.innerText ?? '')`, "the row to say the context size is too large");
-  ok(/says its model takes 131,072 tokens, but the server gives each agent room for 32,768: set its context size to 32,768/.test(await b.text(oneRow)),
-    "an account whose context size is more than the server gives each agent is told to make it smaller", await b.text(oneRow));
+  await b.until(`/the server takes 32,768 at most/.test(document.querySelector('${oneRow}')?.innerText ?? '')`, "the row to say the context size is too large");
+  ok(/lets a conversation have 131,072 tokens, but the server takes 32,768 at most: set its context size to 32,768/.test(await b.text(oneRow)),
+    "an account whose context size is more than the server takes is told to make it smaller", await b.text(oneRow));
   await forget("one-at-a-time");
   slots.close();
+
+  // One that answers four at once, all from one pool (llama.cpp's --kv-unified), under an account that keeps
+  // its conversations shorter: the row says what each of the two sizes is, and not that each agent has the whole pool for
+  // itself. Its address is the near end of a tunnel, so the person says which computer the model runs on.
+  const pool = http.createServer((req, res) => {
+    const body = req.url === "/v1/models" ? { object: "list", data: [{ id: "qwen-4" }] }
+      : req.url.startsWith("/props") ? { total_slots: 4, default_generation_settings: { n_ctx: 262144 } } : null;
+    res.writeHead(body ? 200 : 404, { "content-type": "application/json" });
+    res.end(JSON.stringify(body ?? {}));
+  });
+  await new Promise((r) => pool.listen(0, "127.0.0.1", r));
+  const poolAt = `http://127.0.0.1:${pool.address().port}`;
+  await post("/api/accounts", { id: "one-pool", kind: "claude", label: "One pool", base_url: poolAt, model: "qwen-4", context_tokens: 131072 });
+  await b.reload();
+  const poolRow = "#account-list li[data-account=one-pool]";
+  await b.until(`/up to 262,144/.test(document.querySelector('${poolRow}')?.innerText ?? '')`, "the row to say what the server takes");
+  const sizes = await b.text(poolRow);
+  ok(/Answers up to 4 agents at once; more wait their turn\. The server takes up to 262,144 tokens in one conversation; agents at work together may share that room\. Agents of this account keep to 131,072\./.test(sizes)
+    && /qwen-4 · up to 131,072 tokens/.test(sizes) && !/[Ee]ach agent gets/.test(sizes),
+    "a row with two sizes says which is the server's and which the account's agents keep to", sizes);
+  await b.click(`${poolRow} button[aria-haspopup=menu]`);
+  await b.click("#account-edit-one-pool");
+  await b.type("#account-form input[name=runs_on]", "Workstation");
+  await b.click("#account-form-save");
+  await b.until(`(document.querySelector('${poolRow}')?.innerText ?? '').includes('On Workstation, through http')`, "the row to say the computer");
+  const placed = (await get("/api/accounts")).accounts.find((a) => a.id === "one-pool");
+  ok(placed.runs_on === "Workstation" && placed.base_url === poolAt && (await b.text(poolRow)).includes(`On Workstation, through ${poolAt}`),
+    "an account can say which computer its model runs on, and its row says it before the address", await b.text(poolRow));
+  await forget("one-pool");
+  pool.close();
 
   // vLLM has no /props: it says the room in its list of models, and nothing of how many agents it answers at once.
   const vllm = http.createServer((req, res) => {
@@ -632,12 +662,12 @@ esac
   await post("/api/accounts", { id: "in-its-list", kind: "claude", label: "In its list", base_url: `http://127.0.0.1:${vllm.address().port}`, model: "qwen-4" });
   await b.reload();
   const listRow = "#account-list li[data-account=in-its-list]";
-  await b.until(`/room for 40,960/.test(document.querySelector('${listRow}')?.innerText ?? '')`, "the row to say the room");
-  ok(/Each agent gets room for 40,960 tokens\./.test(await b.text(listRow)) && !/Answers/.test(await b.text(listRow)),
+  await b.until(`/up to 40,960/.test(document.querySelector('${listRow}')?.innerText ?? '')`, "the row to say the room");
+  ok(/The server takes up to 40,960 tokens in one conversation; agents at work together may share that room\./.test(await b.text(listRow)) && !/Answers/.test(await b.text(listRow)),
     "the row of a server that says only the room says that alone", await b.text(listRow));
   await post("/api/accounts/in-its-list", { context_tokens: 131072 });
   await b.reload();
-  await b.until(`/gives each agent room for 40,960/.test(document.querySelector('${listRow}')?.innerText ?? '')`, "the row to say the context size is too large");
+  await b.until(`/the server takes 40,960 at most/.test(document.querySelector('${listRow}')?.innerText ?? '')`, "the row to say the context size is too large");
   ok(/set its context size to 40,960/.test(await b.text(listRow)), "it warns of a larger context size there too", await b.text(listRow));
   await forget("in-its-list");
   vllm.close();
