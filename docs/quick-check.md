@@ -257,10 +257,12 @@ of the slow ones those the change writes, those of the changed files and those o
 (`scripts/quick_check_units.py`), those nearest to the change before the others. Their files are in memory, where
 `/dev/shm` has a gigabyte free and the computer two (`scripts/in_memory.py`): on a disk they take two and a half times
 as long. 70 seconds after the programs are built (for the unit tests: after their own build, which ends later) it stops
-what still runs, but for the test files the change itself writes and those that failed last time. The unit tests of a
-package stop then whoever wrote them, unless some of that package failed last time. All that was left out is named, of
-unit tests cut that way their package, and for `workroom` how many of each module: the full check runs them. A change
-that writes long tests, a first build, and the second runs (45 seconds at most) can take it past the 90.
+what still runs, but for the test files the change itself writes, those that failed last time and the unit tests of
+`workroom`: these have 240 seconds, as they need nearly the 70 on a computer with little else to do, and more beside an
+update that is being built or another task's check. The unit tests of any other package stop at 70 whoever wrote them,
+unless some of that package failed last time. All that was left out is named, of unit tests cut that way their package,
+and for `workroom` how many of each module: the full check runs them. A change that writes long tests, a first build, a
+busy computer, and the second runs (45 seconds at most) can take it past the 90.
 
 It ends with 0 when nothing failed twice, with 1 when something did or does not build, and with 2 when nothing ran or
 something it picked broke off (a program that could not be started, or that the system ended). When nothing ran only
