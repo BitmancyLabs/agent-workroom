@@ -787,6 +787,9 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         // that the person put aside what the task waits for: since when, until when and what it was, as JSON
         // (`engine/later.rs`); empty when not
         ("tasks", "later"),
+        // that its last Finish did not go in: what kept it out and the commit it was at, as JSON; empty when none did,
+        // or the person did something about it since (`Engine::finish_kept_out` in `engine/finish_line.rs`)
+        ("tasks", "kept_out"),
         // the team chat an agent's quick chat speaks in, by its id; empty is none (`engine::rooms`)
         ("tasks", "room"),
         // the commit that holds a team chat's files as its last speaker left them (`engine::chat_files`); empty is none

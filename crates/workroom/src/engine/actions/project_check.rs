@@ -544,6 +544,11 @@ impl Engine {
         let mut now = look();
         // A stop of Workroom may have come between what was done and the row that says so.
         if now == Some((None, false, false)) {
+            // Before its agent begins, and not where that works on a message, which ends what a Finish asked for. The
+            // check's name came from online, and is not said here: agents read this.
+            if !self.on_a_message(task_id) {
+                self.finish_kept_out(task_id, "a check failed online");
+            }
             self.failure_goes_back(task_id, &check);
             now = look();
         }

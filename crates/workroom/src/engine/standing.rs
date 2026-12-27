@@ -348,6 +348,10 @@ impl Engine {
                 return Ok("quick_check_found");
             }
         }
+        // The same where its workflow or its pull request had what kept it out: the task itself says so.
+        if task["kept_out"].as_str().is_some_and(|k| !k.is_empty()) {
+            return Ok("sent_back");
+        }
         // Its own workflow has ended, and there is nothing on its branch to merge.
         let ended = self.ended_in_flow(task, &mut rows.versions.borrow_mut());
         if ended["category"] == "done" && ended["changed"] == json!(false) {
@@ -417,6 +421,19 @@ impl Engine {
             && !GOES_ON.contains(&standing)
             && (standing != "online_back"
                 || self.pull_row(id).is_some_and(|r| pull_stands::over(&r)));
+        let place = self.finish_view().remove(&id).unwrap_or(Value::Null);
+        // Why its Finish did not go in, unless its place says a newer reason.
+        let newer = place["state"] == "left" && place["kind"] != "check";
+        let mut kept_out: Value = match task["kept_out"].as_str() {
+            Some(kept) if standing == "sent_back" && !newer => {
+                serde_json::from_str(kept).unwrap_or_default()
+            }
+            _ => Value::Null,
+        };
+        if kept_out.is_object() {
+            kept_out =
+                json!({"why": kept_out["why"], "mended": kept_out["head"] != task["head_sha"]});
+        }
         let mut out = json!({
             "crossings": crossings,
             "waiting": self.waits_for_answer(id, &task)?,
@@ -426,7 +443,7 @@ impl Engine {
             "errors": self.errors_now(id)?,
             "note": task["note"],
             "command_waits": self.heavy_view().remove(&id),
-            "finish_line": self.finish_view().remove(&id),
+            "finish_line": place, "kept_out": kept_out,
             "queued": self.queued(id)?.len(),
             "proposals": proposals,
             "branch": task["branch"], "head": task["head_sha"],

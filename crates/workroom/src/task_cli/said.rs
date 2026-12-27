@@ -62,6 +62,15 @@ fn stands_at(status: &Value) -> String {
         "line_to_finish" => "in line to finish",
         "online" => "online in a pull request, waiting to be merged there",
         "online_back" => "online in a pull request that does not go on without you",
+        "sent_back" if status["kept_out"].is_object() => {
+            let kept_out = &status["kept_out"];
+            let since = match kept_out["mended"] == true {
+                true => ". It was mended since",
+                false => "",
+            };
+            let why = plain(text(kept_out, "why"));
+            return format!("its Finish did not go in: {why}{since}");
+        }
         "sent_back" if text(&status["move"], "who") == "maker" => "finished, but not in",
         "sent_back" => "finished, but not in; it waits for you",
         "asks" => "waiting for your answer",
@@ -231,7 +240,8 @@ pub fn line(status: &Value) -> String {
     let place = &status["finish_line"];
     let in_it = ["line_to_finish", "sent_back", "online", "online_back"]
         .contains(&text(status, "standing"));
-    let (mut stands, mut more) = (stands(status), String::new());
+    let at = stands(status);
+    let (mut stands, mut more) = (at.clone(), String::new());
     if in_it && !text(place, "words").is_empty() {
         stands = plain(text(place, "words")).replace('\n', " ");
         if place["still"] == true {
@@ -243,6 +253,11 @@ pub fn line(status: &Value) -> String {
     } else if text(status, "standing") == "finishing" && !text(place, "why").is_empty() {
         stands = plain(text(place, "words"));
         more = format!("  {}.\n", plain(text(place, "why")));
+    }
+    if status["kept_out"].is_object() {
+        let id = &status["id"];
+        stands = at;
+        more = format!("  Finish it again: workroom task finish {id}\n{more}");
     }
     format!(
         "Task {} ({}): {stands}.\n{more}",
@@ -911,6 +926,20 @@ mod tests {
             said(true, 30, &["a.txt", "b.txt"], true),
             "  Clashes: at least 30 files with the project's newest version: a.txt, b.txt and 28 more\n"
         );
+    }
+
+    #[test]
+    fn a_finish_that_did_not_go_in_says_why_and_how_to_finish_again() {
+        let mut status = json!({"id": 5, "title": "T", "standing": "sent_back",
+            "kept_out": {"why": "a check failed online", "mended": true},
+            "finish_line": {"state": "online", "words": "An earlier part of it is online", "url": "https://x/7"}});
+        assert_eq!(
+            line(&status),
+            "Task 5 (T): its Finish did not go in: a check failed online. It was mended since.\n  \
+             Finish it again: workroom task finish 5\n  https://x/7\n"
+        );
+        status["kept_out"]["mended"] = json!(false);
+        assert!(!line(&status).contains("mended"));
     }
 
     #[test]

@@ -45,6 +45,12 @@ fn waiting_here(task: &Value, why: &str, rows: &AtOnce) -> Vec<String> {
     let more = match why {
         "check_failed" | "check_unsure" => format!("check {}", row(rows.checks.get(&id))),
         "quick_check_found" => format!("quick check {}", row(rows.quick.get(&id))),
+        // Without a place in the line, by the commit that did not go in (`kept_out` in `finish_line.rs`).
+        "sent_back" if rows.finish(id).is_null() => {
+            let mark = task["kept_out"].as_str().unwrap_or("");
+            let mark: Value = serde_json::from_str(mark).unwrap_or_default();
+            format!("sent back {}", mark["head"])
+        }
         "sent_back" => format!("sent back {}", rows.finish(id)["since"]),
         "online_back" => {
             let pull = rows.pull(id);
