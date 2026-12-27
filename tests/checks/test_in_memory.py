@@ -60,6 +60,10 @@ class InMemory(unittest.TestCase):
         for memory, room in ((self.top / "none", 0), (self.top, 1 << 62)):
             with in_memory.folder(memory, room) as made:
                 self.assertIsNone(made)
+        # Where no folder can be held, none is left.
+        with unittest.mock.patch.object(in_memory.fcntl, "flock", side_effect=OSError), in_memory.folder(self.top, 0) as made:
+            self.assertIsNone(made)
+        self.assertEqual(list(self.top.iterdir()), [])
         # The size of the folder is no word on the memory that is free.
         with unittest.mock.patch.object(in_memory, "free_memory", lambda: 1000), in_memory.folder(self.top, 501) as made:
             self.assertIsNone(made)

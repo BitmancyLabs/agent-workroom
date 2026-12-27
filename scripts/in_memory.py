@@ -57,15 +57,17 @@ def clear_left(memory):
 
 
 def make(memory):
-    """A new folder and the handle that holds it."""
+    """A new folder and the handle that holds it, or neither where no folder can be held."""
     while True:
         made = tempfile.mkdtemp(prefix=NAME, dir=memory)
         handle = held(made, wait=True)
-        # Another run may have taken it for one that was left, in the moment before it was held.
-        if handle is not None and os.path.isdir(made):
+        if handle is None:
+            remove(made)
+            return None, None
+        if os.path.isdir(made):
             return made, handle
-        if handle is not None:
-            os.close(handle)
+        # Another run took it for one that was left, in the moment before it was held.
+        os.close(handle)
 
 
 @contextlib.contextmanager
