@@ -198,7 +198,7 @@ def again():
     """Where CI asks for it (second_go.py): the parts that failed run once more, one after another with nothing beside
     them. One that holds this time counts as held, and is named on the run's page. The first walk gets none."""
     bad = {f"flow:{part}": part for part, (_, said) in ENDED.items() if said}
-    for test in second_go.may("flow", bad, lambda test: second_go.refused(test, f"crates/workroom/tests/{file_of(bad[test]).name}", ENDED[bad[test]][1])):
+    for test in second_go.may("flow", bad, lambda test: second_go.refused(test.removesuffix(WITH), f"crates/workroom/tests/{file_of(bad[test]).name}", ENDED[bad[test]][1])):
         part = bad[test]
         checks, first = ENDED[part]
         checks_now, now = alone(part)

@@ -262,6 +262,13 @@ class FlowTest(Runners):
         self.assertEqual(self.flow(), 1, self.said)
         self.assertNotIn("::warning", self.said)
 
+    def test_a_run_with_a_network_gets_one_by_the_same_rules_as_the_part(self):
+        self.write("a", "")
+        self.write(f"{TESTS}/flow_step_options.py", "import os, sys\nfrom flowlib import check\n\n\n# with a network too: it asks another computer\n# seconds: 1\n"
+                   "def step_options(base, others):\n    check('a network' not in sys.argv[-1], 'it was in time')\n")
+        self.assertEqual(self.flow(), 1, self.said)
+        self.assertIn("second go: flow:step_options with a network gets none: it tests the sandbox, sign-in or permissions", self.said)
+
     def test_with_the_first_walk_failed_nothing_runs_again(self):
         self.assertEqual(self.flow(walk="check(False, 'the walk')", goals_a=1), 1)
         self.assertEqual(self.ran("goals_a"), 1)
