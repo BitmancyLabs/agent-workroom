@@ -34,6 +34,14 @@ def decides(base, others, name, pairs):
         h.move(t, f"from-{word}")
         return t
 
+    def told(what, word, message):
+        """The same once its agent is done, and the person has written `message`: a turn of theirs, which goes with the item
+        where the step's own would end with its step."""
+        t = begun(what, word, "say ready")
+        h.wait(t, lambda v: "ready" in says(v) and rested(v) and idle(v), secs=60)
+        h.prompt(t, message)
+        return t
+
     def look(t, turns):
         """What the item's last turn did with `late.txt`."""
         v = h.wait(t, lambda v: len(v["turns"]) >= turns and rested(v) and idle(v), secs=60)
@@ -60,19 +68,19 @@ def decides(base, others, name, pairs):
     h.ok("POST", f"/api/tasks/{first}/stop")
     held("a message that waited in line", lined, 2)
 
-    # The account's limit cuts a turn, and the item is moved before the reset. One after the other: a limit rests the
-    # account for all of them.
+    # The account's limit cuts a turn of the person's, and the item is moved before the reset. One after the other: a limit
+    # rests the account for all of them.
     limited = {}
     for a, b in pairs:
-        t = limited[a, b] = begun("Limited", a, f"limit {w.ahead + 2 * HOUR}\ntold\nwritenow late.txt x")
+        t = limited[a, b] = told("Limited", a, f"limit {w.ahead + 2 * HOUR}\ntold\nwritenow late.txt x")
         h.wait(t, lambda v: v["turns"] and v["turns"][-1]["state"] == "failed" and idle(v), secs=60)
         h.move(t, f"to-{b}")
         w.move_to(h.entries("account.rest", task=t)[-1]["detail"]["until"] + MARGIN)
-        look(t, 2)
-    held("a turn that the usage limit cut", limited, 2)
+        look(t, 3)
+    held("a turn that the usage limit cut", limited, 3)
 
-    # A restart cuts turns while their account rests, so that they wait for the reset, and the items are moved meanwhile.
-    cut = {(a, b): begun("Cut", a, "writenow early.txt x\nsay under way\nsleepfirst 600\ntold\nwritenow late.txt x") for a, b in pairs}
+    # A restart cuts turns of the person's while their account rests, so that they wait for the reset, and the items are moved meanwhile.
+    cut = {(a, b): told("Cut", a, "writenow early.txt x\nsay under way\nwaitfor go\ntold\nwritenow late.txt x") for a, b in pairs}
     for t in cut.values():
         h.wait(t, lambda v: "under way" in says(v), secs=60)
     rests = begun("Rests", "write", f"limit {w.ahead + 2 * HOUR}\nsay on")
@@ -83,9 +91,12 @@ def decides(base, others, name, pairs):
     check(early == {f"{a} to {b}": a == "write" for a, b in cut}, "what the cut turn itself did is kept or not by what that turn was", json.dumps(early))
     for (_, b), t in cut.items():
         h.move(t, f"to-{b}")
-    check(all(len(h.task(t)["turns"]) == 1 for t in cut.values()), "each cut turn waits still when its item is moved")
+    check(all(len(h.task(t)["turns"]) == 2 for t in cut.values()), "each cut turn waits still when its item is moved")
     w.move_to(h.entries("account.rest", task=rests)[-1]["detail"]["until"] + MARGIN)
-    held("a turn that a restart cut", cut, 2)
+    for t in cut.values():
+        h.wait(t, lambda v: says(v).count("under way") == 2, secs=60)
+        h.go(t)
+    held("a turn that a restart cut", cut, 3)
     return h, {"line": lined, "limit": limited, "restart": cut}, wrote
 
 
@@ -112,13 +123,13 @@ def step_decides_try(base, others):
             t = by_pair["try", "write"]
             heard = [x for x in says(h.task(t)) if x.startswith("told: ")]
             h.prompt(t, "told")
-            v = h.wait(t, lambda v: len(v["turns"]) == 3 and rested(v) and idle(v), secs=60)
+            v = h.wait(t, lambda v: len(v["turns"]) == (3 if how == "line" else 4) and rested(v) and idle(v), secs=60)
             after = [x for x in says(v) if x.startswith("told: ")][-1]
             again[how] = [len(heard) == 1 and gone in heard[0] and "Write again" not in heard[0], gone in after]
         check(again == {how: [True, False] for how in items}, "the first turn that changes the work after one that tried things says once that what it tried is not there", json.dumps(again))
         elsewhere = [t for by_pair in items.values() for (a, b), t in by_pair.items() if (a, b) != ("try", "write") and any(gone in x for x in says(h.task(t)))]
         check(not elsewhere, "and no other turn says so", str(elsewhere))
-        sent = {f"{how}, {a} to {b}": h.task(t)["turns"][1]["prompt"].split("The request was:")[0] for how in ("limit", "restart") for (a, b), t in items[how].items()}
+        sent = {f"{how}, {a} to {b}": h.task(t)["turns"][2]["prompt"].split("The request was:")[0] for how in ("limit", "restart") for (a, b), t in items[how].items()}
         check(all((" tried " in x and "is gone" in x) == (", try to" in k) for k, x in sent.items()) and "Nothing is lost" not in sent["limit, try to write"],
               "a turn that starts again is told that what it tried is gone where the cut one tried things, whatever its step is now", json.dumps(sent)[:1500])
     except Exception as e:

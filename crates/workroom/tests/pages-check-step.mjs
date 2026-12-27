@@ -96,6 +96,8 @@ try {
   await post(`/api/tasks/${id}/move`, { step: "check" });
   await waitFor(async () => (await item(id)).workflow.step.id !== "check" || (await item(id)).workflow.running, "the step to be entered");
   await waitFor(async () => (await item(id)).workflow.step.id === "decide" && !(await item(id)).workflow.busy, "the kept result to be followed");
+  // The page too: the button of the wait that has just ended goes with it.
+  await b.wait("#t-flow [data-outcome=again]", 20000);
   await post(`/api/projects/${pid}/check-command`, { command: "sleep 20" });
   await post(`/api/tasks/${id}/move`, { step: "check" });
   await b.wait("#t-flow-stop-wait", 20000);

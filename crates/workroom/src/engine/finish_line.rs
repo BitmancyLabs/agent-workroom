@@ -137,6 +137,21 @@ fn text<'a>(row: &'a Value, key: &str) -> &'a str {
     row[key].as_str().unwrap_or("")
 }
 
+/// The task's Finish did not go in, and `why`: an empty one ends that. Kept in the task itself, not in the line's row,
+/// which goes when a workflow follows the failure, and which a start of Workroom reads as a failure nobody followed yet.
+/// It holds until the work is in or online, or the person does something about it. `head` is the commit that did not go
+/// in, empty for the one the task is at.
+pub(super) fn kept_out(c: &Connection, task_id: i64, why: &str, head: &str) -> Result<(), String> {
+    db::exec(
+        c,
+        "UPDATE tasks SET kept_out = CASE ?1 WHEN '' THEN '' \
+           ELSE json_object('why', ?1, 'head', COALESCE(NULLIF(?3, ''), head_sha)) END \
+         WHERE id = ?2 AND (kept_out != '' OR ?1 != '')",
+        params![why, task_id, head],
+    )
+    .map(|_| ())
+}
+
 /// Where the project's work is, as the person knows it.
 pub(super) fn into_words(project: &Value) -> String {
     if kept::is_kept(project) {
@@ -1496,12 +1511,25 @@ impl Engine {
     /// The task is sent back: it is the person's again, with the reason.
     pub(super) fn finish_leaves(&self, row: &Value, why: &str, kind: &str) {
         let task_id = int(row, "task_id");
+        // Which commit that is: its agent may have the failure already, and have mended it by now.
+        // Of combined work that no check failed on, the one the task is at.
+        let (of, key) = match (text(row, "state"), why) {
+            ("combines", check_fix::COMBINED_DID_NOT_PASS) => (self.last_check(task_id), "head"),
+            ("combines", _) => (Value::Null, ""),
+            _ => (row.clone(), "seen"),
+        };
         let left = self.db(|c| {
-            db::exec(
-                c,
+            let both = db::write_tx(c)?;
+            let left = db::exec(
+                &both,
                 "UPDATE finish_line SET state = 'left', why = ?1, kind = ?2 WHERE task_id = ?3 AND state IN ('waits', 'going', 'combines')",
                 params![why, kind, task_id],
-            )
+            )?;
+            if left > 0 && kind == "check" {
+                kept_out(&both, task_id, why, text(&of, key))?;
+            }
+            both.commit().map_err(|e| e.to_string())?;
+            Ok(left)
         });
         if !left.is_ok_and(|n| n > 0) {
             return;
@@ -1530,11 +1558,17 @@ impl Engine {
         self.line_changed();
     }
 
+    /// See [`kept_out`].
+    pub(super) fn finish_kept_out(&self, task_id: i64, why: &str) {
+        let _ = self.db(|c| kept_out(c, task_id, why, ""));
+    }
+
     // ------------------------------------------------------------------ what the person does
 
     /// The task leaves the line by the person's own hand, or what is kept of its being sent back goes. `why` is said
     /// in its conversation when it waited. Whether it waited: one that goes in now stays.
     fn finish_let_go(&self, task_id: i64, why: &str) -> bool {
+        self.finish_kept_out(task_id, "");
         let Some(row) = self.finish_row(task_id) else {
             return false;
         };
@@ -1595,6 +1629,7 @@ impl Engine {
     /// The person had the task brought up to date: what it was sent back for is being seen to. One that waits is
     /// looked at for its work as always.
     pub(super) fn finish_updated(&self, task_id: i64) {
+        self.finish_kept_out(task_id, "");
         if self.left_finish_line(task_id) && !self.finish_combines_again(task_id) {
             self.finish_let_go(task_id, "you updated it");
         }

@@ -218,7 +218,10 @@ impl Engine {
         let one_at_a_time = self.starting.of(task_id);
         let (task, role) = self.may_start(asked)?;
         // The item has left the step this turn of the line is of, since the line was looked at: another has its place
-        // there, or it goes (`turn_behind.rs`).
+        // there, or it goes (`turn_behind.rs`). So with a cut turn that such a move dropped.
+        if extra.has_row && !self.waits_for_reset(sid) {
+            return Ok(turn_line::IN_LINE);
+        }
         if !extra.step.is_empty() && extra.step != Self::step_of_turn(&task) {
             return Ok(turn_line::IN_LINE);
         }
@@ -457,6 +460,12 @@ impl Engine {
     /// starting an agent, and what waits behind it comes up. Asked under the lock on the task's start.
     fn ask_is_over(&self, asked: Asked, extra: &composer::Extra) -> R<bool> {
         let task_id = asked.task_id;
+        // Where it waited: one that was asked for just now did not.
+        let from = match (extra.from_line, extra.has_row) {
+            (true, _) => "turn_line",
+            (_, true) => "resume_after_limit",
+            _ => return Ok(false),
+        };
         // Not one that goes on at once with a turn that just ended.
         if extra.ask != writer::Ask::Combine
             || extra.front
@@ -465,10 +474,14 @@ impl Engine {
         {
             return Ok(false);
         }
-        // What the person wrote meanwhile was to go after that turn: it goes now.
+        // What the person wrote since it waits was to go after that turn: it goes now. Not what they wrote before, while
+        // another turn ran.
         self.db(|c| {
-            let sql = "UPDATE queued SET rest = 1 WHERE task_id = ?1";
-            db::exec(c, sql, params![task_id])
+            let sql = format!(
+                "UPDATE queued SET rest = 1 WHERE task_id = ?1 \
+                 AND created_ts >= (SELECT since FROM {from} WHERE task_id = ?1)"
+            );
+            db::exec(c, &sql, params![task_id])
         })?;
         self.leave_line(task_id);
         self.ask_taken_up(task_id);
@@ -779,9 +792,19 @@ impl Engine {
             if let Some(begun) = &begun {
                 metered(&tx, begun.turn_id)?;
                 put_together(begun, &chosen.task, &mut chosen.switch, first, extra);
+                // One kept whole by a Workroom that did not keep them apart goes on as such a one.
+                if asked.by.starts_with("workflow:") && (extra.said.is_some() || !extra.whole) {
+                    let had = extra.said.take().flatten().map(|said| *said);
+                    let own = extra.apart.clone();
+                    let own = own.and_then(|a| actions::in_order(a.chose, a.said));
+                    let all = [had, begun.before.clone(), own].into_iter().flatten();
+                    extra.said = Some(all.reduce(actions::said_since).map(Box::new));
+                }
                 if goes_on_from(&chosen.session).conversation.is_empty() {
                     let mut whole = extra.stored_whole();
                     whole["preface"] = json!(with_told_before(begun, &extra.preface));
+                    // Its new conversation is there, and is said of this start alone.
+                    whole["fresh"] = Value::Null;
                     let ids = (asked.task_id, begun.turn_id);
                     cut_before::keep_in(&tx, ids, &extra.woken, whole)?;
                     // That the item was moved is told with it.

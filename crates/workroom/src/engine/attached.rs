@@ -35,6 +35,10 @@ impl Extra {
         if self.whole {
             v["whole"] = json!(true);
         }
+        if let Some(said) = &self.said {
+            let said = said.as_deref();
+            v["said"] = json!(said.map(|(text, with)| json!([text, with.stored_whole()])));
+        }
         if self.fresh {
             v["fresh"] = json!(true);
         }
@@ -68,14 +72,17 @@ impl Extra {
 
     /// What [`Extra::stored_whole`] kept in a row's `extra`; nothing where the row has none.
     pub(super) fn whole_in(row: &Value) -> Extra {
-        let mut extra = Extra::stored_in(row);
-        if let Some(v) = row["extra"]
+        row["extra"]
             .as_str()
-            .and_then(|s| serde_json::from_str::<Value>(s).ok())
-        {
-            extra.preface = v["preface"].as_str().unwrap_or("").to_string();
+            .and_then(|s| serde_json::from_str(s).ok())
+            .map_or_else(Extra::default, |v| Extra::from_whole(&v))
+    }
+
+    fn from_whole(v: &Value) -> Extra {
+        Extra {
+            preface: v["preface"].as_str().unwrap_or("").to_string(),
+            ..Extra::from_stored(v)
         }
-        extra
     }
 
     /// At most `n` files and pictures, the newest (last added) kept.
@@ -174,6 +181,11 @@ impl Extra {
             whole: v["whole"] == json!(true),
             fresh: v["fresh"] == json!(true),
             apart: None,
+            has_row: false,
+            said: v.get("said").map(|said| {
+                let text = said[0].as_str()?.to_string();
+                Some(Box::new((text, Extra::from_whole(&said[1]))))
+            }),
             ahead: v["ahead"].as_str().map(str::to_string),
         }
     }

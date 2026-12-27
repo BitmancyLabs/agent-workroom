@@ -1,31 +1,7 @@
 //! A person's word to a task on a workflow: a comment that sets the step's actions off, and a chosen outcome.
 
 use super::*;
-
-/// What an agent is told of the words the person gave with an outcome they chose or a move they made; none where they gave
-/// none.
-pub(super) fn choice_told(choice: &Value) -> Option<String> {
-    let said = choice["message"].as_str().filter(|m| !m.is_empty())?;
-    let told = match choice["moved"].as_str() {
-        // A move by hand says where the person put the item, not an outcome word.
-        Some(how) => format!("The person {how}: {said}"),
-        None => format!(
-            "The person chose {}: {said}",
-            choice["word"].as_str().unwrap_or("an outcome")
-        ),
-    };
-    Some(match choice["earlier"].as_str() {
-        Some(earlier) => format!("{earlier}\n\n{told}"),
-        None => told,
-    })
-}
-
-/// Whether words begin as those do, so that nobody has to say whose they are.
-pub(in crate::engine) fn is_choice_told(said: &str) -> bool {
-    let how = ["ran the step ", "moved the item ", "chose "];
-    said.strip_prefix("The person ")
-        .is_some_and(|said| how.iter().any(|how| said.starts_with(how)))
-}
+pub(super) use crate::engine::words_kept::choice_told;
 
 /// The words told ahead of a message, without those of the person's (`ahead`) that are told elsewhere: they stand last, as
 /// whole paragraphs. The same words anywhere else are others.

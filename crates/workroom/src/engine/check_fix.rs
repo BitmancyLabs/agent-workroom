@@ -1747,10 +1747,7 @@ impl Engine {
             );
         }
         // The person wrote meanwhile, or a message of theirs waits: the agent works on theirs first.
-        if self.running_session(task_id).ok().flatten().is_some()
-            || self.queued(task_id).is_ok_and(|q| !q.is_empty())
-            || self.in_line(task_id)
-        {
+        if self.on_a_message(task_id) {
             return held(
                 "busy",
                 "Not sent to the agent: it was working on your message when the check ended.",
@@ -1918,6 +1915,13 @@ impl Engine {
         };
         (ended["category"] == "stopped" && !online && !finished())
             .then_some("the item's workflow ended it as stopped")
+    }
+
+    /// Whether its agent is at work, or about to be, on something else than a failed check: a message.
+    pub(super) fn on_a_message(&self, task_id: i64) -> bool {
+        self.running_session(task_id).ok().flatten().is_some()
+            || self.queued(task_id).is_ok_and(|q| !q.is_empty())
+            || self.in_line(task_id)
     }
 
     /// Whether the check `check` of the commit `head`, which failed, failed at Finish in an item whose step says where

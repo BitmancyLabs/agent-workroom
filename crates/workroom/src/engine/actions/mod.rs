@@ -62,10 +62,10 @@ mod closing;
 mod combined;
 mod command;
 mod command_wait;
-pub(super) use command_wait::{keep_said, take_said_before};
+pub(super) use command_wait::{in_order, keep_said, said_goes_back, take_said_before};
 mod limits;
 mod outcomes;
-pub(super) use outcomes::is_choice_told;
+pub(super) use super::words_kept::is_choice_told;
 mod project_check;
 mod quick_step;
 mod room;
@@ -113,6 +113,8 @@ const BY_CHECK: &str = "the project's check";
 const BY_QUICK_CHECK: &str = "the project's quick check";
 /// How long the end of a turn, or of a made item, waits for a list of actions that is still running on the task.
 const CLAIM_WAIT: Duration = Duration::from_secs(60);
+/// How long a person's press waits for one that ends in a moment, such as the start of the item's check.
+const PRESS_WAIT: Duration = Duration::from_secs(10);
 
 /// The name of the copy of a task's commit that its workflow's commands run on (`Engine::check_copy`).
 pub(super) fn command_copy(task_id: i64) -> String {
@@ -670,7 +672,12 @@ impl Engine {
 
     pub(super) fn flow_claim_wait(&self, task_id: i64) -> Option<Claim> {
         let shorter = crate::test_hooks::number(test_hook!("WORKROOM_TEST_CLAIM_WAIT_MS"));
-        let until = std::time::Instant::now() + shorter.map_or(CLAIM_WAIT, Duration::from_millis);
+        self.flow_claim_within(task_id, shorter.map_or(CLAIM_WAIT, Duration::from_millis))
+    }
+
+    /// The same for a shorter time, where a person waits for the answer.
+    fn flow_claim_within(&self, task_id: i64, time: Duration) -> Option<Claim> {
+        let until = std::time::Instant::now() + time;
         loop {
             if let Some(claim) = self.flow_try_claim(task_id) {
                 return Some(claim);
@@ -749,7 +756,13 @@ impl Engine {
             self.flow_go(claim, "enter", cause);
         } else {
             drop(claim);
-            self.children_soon(task_id);
+            // Nothing of the step's looks at another agent's message that waits with the item. The person's goes first.
+            let Some(me) = self.me().filter(|me| me.message_wakes(task_id)) else {
+                return self.children_soon(task_id);
+            };
+            let _ = std::thread::Builder::new()
+                .name(format!("flow-{task_id}"))
+                .spawn(move || me.let_go(task_id));
         }
     }
 
@@ -1162,8 +1175,9 @@ impl Engine {
                     return self.flow_stuck(task_id, &why);
                 }
             };
-            // A task that has ended runs nothing more; the item that made it may be waiting for that.
+            // A task that has ended runs nothing more, and drops what was still to tell; who made it may wait for that.
             if at.step["final"] == json!(true) || TaskState::is_closed(&task) {
+                self.said_is_kept(task_id, chain.comment.take());
                 self.came_to_its_end(task_id, &acting_for().unwrap_or_default());
                 return;
             }

@@ -93,6 +93,8 @@ def finish_combined_leads(base, others):
           "combined work goes back to be read, and nothing of it is in the project", json.dumps([v["task"]["state"], way(t), texts(v)])[:1500])
     check(len(told(v)) == 1 and "newer work in main changed the same file: page.txt." in told(v)[0] and "The item came to the step" in told(v)[0] and texts(v).count(MOVED) == 1,
           "its reader is told what was combined, and its conversation why it moved", json.dumps([told(v), texts(v)])[:2500])
+    said = h.ok("GET", f"/api/tasks/{t}/status")
+    check(said["standing"] == "sent_back" and "combined with newer work" in said["kept_out"]["why"], "read, it is told as one whose Finish did not go in", json.dumps([said["standing"], said["kept_out"]]))
     # The project moves on again before the second Finish.
     r.newer(p, "writenow page.txt third")
     h.finish(t)

@@ -774,6 +774,10 @@ fn one_merged_just_before_more_of_it_came_does_not_finish_the_task() {
         "{}",
         o.said(t)
     );
+    let said = o.p.e.task_status(t, 0).unwrap();
+    assert_eq!(said["standing"], "sent_back");
+    let why = "it was merged online without all of what was sent";
+    assert_eq!(said["kept_out"], json!({"why": why, "mended": false}));
     // The rest goes as a pull request of its own.
     o.finish(t);
     o.there(&["merge", "8", "squash", "bob"]);

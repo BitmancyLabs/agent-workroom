@@ -89,6 +89,7 @@ row_struct! {
         driver: String,
         handed: String,
         later: String,
+        kept_out: String,
         room: String,
         update_after: String,
         made_due: String,

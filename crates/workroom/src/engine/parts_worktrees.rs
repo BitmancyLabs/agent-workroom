@@ -89,9 +89,7 @@ impl Engine {
             let branch = part["branch"].as_str().unwrap_or("");
             let wt = Path::new(part["worktree"].as_str().unwrap_or(""));
             self.save_kept(&project, &format!("task {task_id} was taken up again"))?;
-            if wt.is_dir() && !worktree::is_worktree(wt) {
-                self.remove_worktree(repo, wt).map_err(failed)?;
-            }
+            self.make_way(&part)?;
             if !wt.is_dir() {
                 worktree::worktree_readd(repo, wt, branch, base).map_err(failed)?;
             }
@@ -130,6 +128,7 @@ impl Engine {
         })?;
         for part in gone {
             let text = |key: &str| part[key].as_str().unwrap_or("");
+            self.make_way(&part)?;
             // One of a task that was discarded before it started has no work, and gets its worktree at the start.
             if !text("branch").is_empty() && !has_worktree(&part) {
                 let project = self.row("projects", part["project_id"].as_i64().unwrap_or(0))?;

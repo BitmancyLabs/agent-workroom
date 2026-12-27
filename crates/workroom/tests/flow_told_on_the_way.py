@@ -153,16 +153,28 @@ def told_on_the_way_waits(base, others):
     goes without a turn once the two versions are one. And nothing is told twice."""
     w = OnTheWay(base, others, "wa")
     h = w.h
+    # An item that waits for the person after each turn, with a message they wrote while a turn ran.
+    w.on, waits = "keeps", {"enter": ["wait_for_person"], "turn_end": ["wait_for_person"]}
+    w.flow("keeps", step_yaml("write", "Write", "active", agent="quick", prompt="prompts/write.md", on=WORKS, outcomes={"done": "rest", "asks": "asks"}),
+           step_yaml("asks", "Asks", "waiting", on=waits), step_yaml("rest", "Rests", "waiting", outcomes={"done": "end"}))
+    kept = w.behind()
+    w.says_at("write", "say at-it\nwaitfor go\noutcome asks")
+    h.move(kept, "write"); h.wait(kept, lambda v: "at-it" in says(v))
+    h.prompt(kept, "say before"); h.go(kept)
+    h.wait(kept, lambda v: rested(v) and v["task"]["step"] == "asks" and v["workflow"]["waiting"] and v["queued"])
+    w.on = "ways"
     t = w.several("Update pressed twice", "a message meanwhile", "moved to rest", "a reading step", "combined by hand", "combined by hand, asked alone", "its agent is paused")
+    t["combined by hand, with messages"] = kept
     has_it = w.full()
     for what, item in t.items():
-        w.asks(item, {"a reading step": None, "combined by hand, asked alone": None, "its agent is paused": "other"}.get(what, "write"))
+        w.asks(item, {"a reading step": None, "combined by hand, asked alone": None, "combined by hand, with messages": None, "its agent is paused": "other"}.get(what, "write"))
     # A turn that only reads takes no room of its own: it waits for the request.
     h.move(t["a reading step"], "reads")
     h.ok("POST", f"/api/tasks/{t['Update pressed twice']}/update")
     h.prompt(t["a message meanwhile"], "told all\nsay heard-it\noutcome done")
     h.move(t["moved to rest"], "rest")
-    for what in ("combined by hand", "combined by hand, asked alone"):
+    h.prompt(kept, "say since")
+    for what in ("combined by hand", "combined by hand, asked alone", "combined by hand, with messages"):
         copy = w.copy(t[what])
         for name, text in BOTH.items():
             (copy / name).write_text(text)
@@ -192,6 +204,10 @@ def told_on_the_way_waits(base, others):
     alone = t["combined by hand, asked alone"]
     until(lambda: not w.line(alone), "the request that is not needed any more to go", 60)
     check(len(h.task(alone)["turns"]) == 1 and idle(h.task(alone)), "and alone it starts no agent", str(len(h.task(alone)["turns"])))
+    # Let go too, the older one would have gone first.
+    v = h.wait(kept, lambda v: "since" in says(v) and rested(v) and v["workflow"]["waiting"], 60)
+    check(len(v["turns"]) == 3 and "before" not in says(v) and [q["text"] for q in v["queued"]] == ["say before"],
+          "a message written since it waited goes by itself, and one from before it, while a turn ran, stays for the person", json.dumps([[x["prompt"] for x in v["turns"]], v["queued"]])[:900])
 
     held = t["its agent is paused"]
     v = h.wait(held, lambda v: len(v["turns"]) == 2 and idle(v) and (v["task"]["line"] or {}).get("for") == "paused", 90)

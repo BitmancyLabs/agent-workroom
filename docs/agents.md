@@ -322,7 +322,8 @@ resets; paid overage does not count). The turn ends, and Workroom:
   the account (`resting_until` in `/api/accounts`); when the program gives no time, it rests for an hour;
 - refuses to start another turn on the account while it rests, saying until when, as a used-up budget does, so no
   turn is sent only to be turned away. A message you write to an item that runs on it waits in the item's line
-  instead, as it does while a turn runs, and goes by itself once the limit has reset;
+  instead, as it does while a turn runs, and goes by itself once the limit has reset
+  ([messages that wait for something else than a turn](#messages-that-wait-for-something-else-than-a-turn));
 - starts the cut turn again by itself 15 seconds after the reset, in the same conversation and on the same account,
   once: with the request as it was first asked, in the record as asked by whoever asked it, and on the chain of
   messages between agents the cut turn was on. A turn that was such a start already and is cut again is not started a
@@ -335,7 +336,21 @@ resets; paid overage does not count). The turn ends, and Workroom:
   a team chat whose round was cut, and an agent another agent's message wakes. A turn that was to go on by itself and
   is put off for more than a minute, because its account rests, "Before you start" waits or Workroom is to restart, says
   so in the conversation, once, as the task's state does; a rest that then lasts longer is one more line. Where you have
-  paused its agent too, the line for the rest names both.
+  paused its agent too, the line for the rest names both. A turn that a workflow's step started goes on only while its item
+  is in that step: once the item leaves it, the cut turn is dropped, and the task says so
+  ([workflows.md](workflows.md#moving-a-task-by-hand)). Your messages and other agents' go on.
+
+<a id="messages-that-wait-for-something-else-than-a-turn"></a>**Messages that wait for something else than a turn.** A
+message you write while the account rests, while Workroom waits to restart or while the project's files are made again
+goes by itself once that is over, and does what it would have done at once: it sets off the step's `comment` list, or
+begins a turn of the item's agent. That holds also for an item that waits for you (its step or its agent asked, or
+something went wrong): your message is the answer, and the wait ends with it. Several go in the order you wrote them, and
+one you write before they have gone, such as just after the reset, goes behind them. A pause of the agent, a paused
+project and "Before you start" hold them as they hold a turn; they go once that is lifted. A message you write while a
+turn runs is another matter: when the item then waits for you, it stays in the line, shown, so that you look at the
+result first, and one that was to go by itself goes past it. The same holds for a message you write while a question of
+the agent is open inside its running turn: that turn still runs, also while its account rests, so the message is no
+answer to the question and waits for the turn's end.
 
 **A turn that is cut before its agent has begun.** Until the agent's program has named its conversation nothing of the turn
 is anywhere but in the program that ended. So Workroom keeps what the turn was started with until then, and a turn that a
@@ -344,7 +359,8 @@ files, and with the messages of other agents, which wait again meanwhile. Its ag
 the running turn is given no message: another agent's, and one you send now, go in as soon as the conversation has its name,
 in the order they came, or after the turn. Two things are not covered: a message of yours that starts a turn before the kept
 one does takes its place, and a program spoken to over the Agent Client Protocol names its conversation just before it is
-given the turn's words, so a cut in between goes on as one in the middle of a turn.
+given the turn's words, so a cut in between goes on as one in the middle of a turn. Where it was a step's turn and the item
+leaves the step, the words and files of yours that it had, and the messages, stay with the item.
 
 **Going on with another account (`agent.fallback`).** Off unless you list accounts, in order: `claude,work,b`.
 An item whose account is in the list and rests goes on, before its next turn, with the next account of the list that

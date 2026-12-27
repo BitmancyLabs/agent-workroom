@@ -616,8 +616,17 @@ copy of your files. What it wrote comes back through one checked path, and you r
    branch kept, since its work is nowhere else.
    A Discard lets nothing go before what lies in the task's copies is saved (`engine/discard_keeps.rs`): on the branch, or,
    while two versions of a file are not combined, as one commit beside it on a branch `kept/...`, which the conversation, the
-   record and the reopening name. Where that fails the Discard is refused, but for a copy that git can't read any more: it goes
-   as it is, since a task whose project is gone could never be discarded otherwise.
+   record and the reopening name. Where that fails the Discard is refused, and names the folder.
+   A task's folder that git can't read any more (its `.git` is gone or points nowhere, or the project's folder was moved)
+   may hold files that are nowhere else, so it is set aside and never deleted (`Engine::set_copy_aside`, `engine/tidy.rs`):
+   moved whole to `unreadable-copies/` in the data folder, which only its owner can read. The conversation says where it is,
+   and so does the record (`work.problem`, "set aside"). So it is at a Discard, which goes through, as a task whose project is
+   gone could never be discarded otherwise; when a task is taken up again or its keep is undone, which make the copy again;
+   and at the look at finished tasks. These three leave the folder as it is while the project itself can't be read, for it is
+   well again once the project is back. A folder with nothing in it is deleted. A removal of Workroom's own renames the
+   folder before it deletes a file (`.tN.removing-...`), and only what has such a name is cleared as its leftover. Where the
+   move fails, also because the folder is on another disk, nothing is deleted and the reason is said. Nothing clears
+   `unreadable-copies/`, and the look at disk room does not count it: a copy with its build output can take gigabytes.
    For a project whose remote takes work by pull request, Review & finish also offers Push branch and Open draft PR
    (`engine/publish.rs`): `git push REMOTE COMMIT:refs/heads/BRANCH`, and for the second `gh pr create --draft` after
    it. The commit is one for the whole work, in the person's name (`worktree::one_commit`), and a later one goes on top of
@@ -1687,9 +1696,10 @@ it was before. What is promised of them:
   the branch stayed at. **An older Workroom keeps nothing of such a turn either**: the turn's row, its place in the line
   and the step stored with the task say "reads" in the words it knows, with a mark of their own beside it (`tries`), and
   the mark by itself says nothing. What a turn may do is said by the step the item is in as it begins, also where it
-  waited in line or was cut; what comes back of a turn that ran, by that turn's own row. A plan approved in a turn that
-  tries things is approved for that turn alone: the task stays in plan mode. The tests are
-  `crates/workroom/tests/flow_try_step.py`, `flow_try_step_cut.py`, `flow_try_step_tools.py` and `flow_step_decides.py`.
+  waited in line or was cut (a message's turn: one that a step started ends with its step); what comes back of a turn
+  that ran, by that turn's own row. A plan approved in a turn that tries things is approved for that turn alone: the task
+  stays in plan mode. The tests are `crates/workroom/tests/flow_try_step.py`, `flow_try_step_cut.py`,
+  `flow_try_step_tools.py` and `flow_step_decides.py`.
 - **What one agent wrote reaches the next only where the step says so, and as what it is.** A step's `show`
   adds to its agent's prompt the change on the task's branch (`worktree::diff` against the task's base commit,
   cut at 60 KB, with token shapes taken out), the note of the last finished turn (the agent's last message
@@ -1726,7 +1736,10 @@ it was before. What is promised of them:
   and not after the third end in a row that nobody asked for. A copy of the database that is put back
   runs neither by itself, nor does a daily backup copied back by hand, which is made with those commands stopped. A turn
   the workflow had started goes on too: like every turn a restart cuts, it goes on by itself in the same conversation
-  (below), and the workflow carries out what follows its end.
+  (below), and the workflow carries out what follows its end. It does so only while its item is in the step that started it:
+  the move that takes the item out drops it, with a word in the task, and gives back the person's words and other agents'
+  messages that it had taken before its agent began (`engine/turn_behind.rs`, `Engine::drop_cut`; the tests are
+  `crates/workroom/tests/flow_cut_moved.py`).
 - **A restart does not lose work under way.** An agent's turn that a restart cuts (an update, a crash, a restart from
   the page) has its work brought back and committed, and starts again by itself as soon as Workroom is up, in the
   same conversation, for whoever started it, with the request as it first was (`workroom.recover` says

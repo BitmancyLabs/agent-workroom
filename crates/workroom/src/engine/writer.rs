@@ -142,7 +142,7 @@ const AGAIN: &str = "session_id, task_id, at, since, prompt, request, by, princi
 const BEHIND: &str = "behind";
 
 /// Whether a row of `resume_after_limit` is of a turn Workroom asked for, and the row of the step's it keeps.
-fn ask_and_behind(row: &Value) -> (bool, Value) {
+pub(super) fn ask_and_behind(row: &Value) -> (bool, Value) {
     let kept: Value = serde_json::from_str(text(row, "extra")).unwrap_or(Value::Null);
     let ask = composer::Extra::from_stored(&kept).ask != Ask::Nothing;
     (ask, kept[BEHIND].clone())
@@ -615,6 +615,17 @@ impl Engine {
         let last = self.db(|c| db::one(c, sql, params![sid]))?;
         let ended = last.and_then(|r| r["ended"].as_i64()).unwrap_or(0);
         Ok(ended > 0 && crate::clock::clock() - ended > GOES_ON_SECS)
+    }
+
+    /// The agent on the item now had turns of it before. The one that wrote the work ([`WROTE`]) is known by its id,
+    /// whatever it is called by now; another only by the name its turns are shown with.
+    pub(super) fn was_here(&self, task_id: i64) -> R<bool> {
+        let (wrote, task) = (self.flow_kept(task_id, WROTE), self.row("tasks", task_id)?);
+        let wrote_it = wrote.is_object() && text(&wrote, "agent") == text(&task, "named_agent");
+        let sql = "SELECT id FROM events WHERE task_id = ?1 AND kind = 'prompt' AND json_extract(data, '$.agent') = ?2 LIMIT 1";
+        let name = self.speaker(task_id);
+        let had = self.db(|c| db::one(c, sql, params![task_id, name]))?;
+        Ok(wrote_it || had.is_some())
     }
 
     /// The turn `turn_id` has begun, on something Workroom asked for.

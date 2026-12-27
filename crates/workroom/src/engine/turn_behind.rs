@@ -15,7 +15,9 @@
 //!
 //! A turn in the line belongs to the step its item was in when it was made, and to that visit of it (`turn_line.step`).
 //! Once the item has left it, or runs it again, the turn never starts (`Engine::line_held`) and goes nowhere else, and of
-//! one that was under way the task says so. A message, and what Workroom asks for itself, are of no step.
+//! one that was under way the task says so. A message, and what Workroom asks for itself, are of no step. The same holds for
+//! a turn that a limit or a restart cut and that is to start again (`resume_after_limit`), by its step alone:
+//! [`Engine::drop_cut`].
 
 use super::*;
 
@@ -82,8 +84,10 @@ pub(super) fn drop_in(
     )?;
     let mut gone = 0;
     for r in rows {
-        let turn = serde_json::from_str(r["turn"].as_str().unwrap_or(""));
-        if turn.map_or(true, |t| which(&t)) {
+        let turn: Value =
+            serde_json::from_str(r["turn"].as_str().unwrap_or("")).unwrap_or_default();
+        if turn.is_null() || which(&turn) {
+            actions::said_goes_back(c, task_id, &turn)?;
             gone += db::exec(
                 c,
                 "DELETE FROM turn_behind WHERE id = ?1",
@@ -176,10 +180,17 @@ pub(super) fn write_behind_in(
     }
 }
 
-/// The step that a turn which is to start again by itself, a row of `resume_after_limit`, was of
-/// ([`Engine::with_the_steps_behind`] keeps it there).
+/// The visit of a step that a turn which is to start again by itself, a row of `resume_after_limit`, was of
+/// ([`Engine::with_the_steps_behind`] keeps it there). Empty for a turn that no step started: the person's, one for another
+/// agent's message, what Workroom asks for itself. So it is for one kept whole that would take words of the person along,
+/// as an older Workroom did not keep them apart (`Extra::said`).
 pub(super) fn step_of_cut(row: &Value) -> String {
     let kept: Value = serde_json::from_str(row["extra"].as_str().unwrap_or("")).unwrap_or_default();
+    let by = row["by"].as_str().unwrap_or("");
+    let old = kept["whole"] == json!(true) && kept.get("said").is_none();
+    if old || !by.starts_with("workflow:") {
+        return String::new();
+    }
     kept["step"].as_str().unwrap_or("").to_string()
 }
 
@@ -341,21 +352,70 @@ impl Engine {
         }
         self.drop_behind(task_id, left);
         self.say_left(task_id, &lost);
+        self.drop_cut(task_id, false);
+    }
+
+    /// The cut turn of a step does not start again once the item has left that step (`resume_after_limit`), and the item
+    /// says so. `visit`: nor once the step was run again, for a turn that goes into the line. Else that one goes on where
+    /// the new start was refused, as a turn that begins takes its place anyway. Says whether there was one.
+    pub(super) fn drop_cut(&self, task_id: i64, visit: bool) -> bool {
+        let Ok(task) = self.row("tasks", task_id) else {
+            return false;
+        };
+        let now = Self::step_of_turn(&task);
+        let id = |step: &str| step.rsplit_once('/').map_or("", |s| s.0).to_string();
+        let gone = self.db(|c| {
+            let tx = db::write_tx(c)?;
+            let sql = "SELECT * FROM resume_after_limit WHERE task_id = ?1";
+            let row = db::one(&tx, sql, params![task_id])?.unwrap_or_default();
+            // It may wait behind something Workroom asks for, which goes on.
+            let (ask, behind) = writer::ask_and_behind(&row);
+            let mut its = if ask { behind } else { row };
+            let step = step_of_cut(&its);
+            if step.is_empty() || step == now || !visit && id(&step) == id(&now) {
+                return Ok(None);
+            }
+            // One that a restart held back never began.
+            let began = int(&its, "held") == 0 || int(&its, "chain") != 0;
+            its["again"] = json!(if began { "limit" } else { "" });
+            let sql = if ask {
+                "UPDATE resume_after_limit SET extra = json_remove(extra, '$.behind') WHERE task_id = ?1"
+            } else {
+                // Nor does the item's own line say any more that it starts again.
+                let sql = "UPDATE tasks SET note = '' WHERE id = ?1";
+                db::exec(&tx, sql, params![task_id])?;
+                "DELETE FROM resume_after_limit WHERE task_id = ?1"
+            };
+            db::exec(&tx, sql, params![task_id])?;
+            actions::said_goes_back(&tx, task_id, &its)?;
+            tx.commit().map_err(|e| format!("database: {e}"))?;
+            Ok(Some(its))
+        });
+        let Ok(Some(gone)) = gone else {
+            return false;
+        };
+        self.does_not_go_on(task_id);
+        self.say_left(task_id, &[gone]);
+        true
     }
 
     /// The same for every task whose turn in the line is of a step it has left and has no other to take its place, as
-    /// where the new step's agent could not be started, or Workroom ended before it was.
-    pub(super) fn left_go(&self) {
+    /// where the new step's agent could not be started, or Workroom ended before it was. And for every cut turn, before one
+    /// starts again: a Workroom from before moves dropped them may have left one.
+    pub(super) fn left_go(self: &Arc<Self>) {
         let of_steps = self.db(|c| {
             db::rows(
                 c,
-                "SELECT task_id FROM turn_line WHERE how = 'turn' AND step != ''",
+                "SELECT task_id FROM turn_line WHERE how = 'turn' AND step != '' UNION SELECT task_id FROM resume_after_limit",
                 [],
             )
         });
         for row in of_steps.unwrap_or_default() {
             let task_id = int(&row, "task_id");
             if !lock(&self.flowing).contains(&task_id) {
+                if self.drop_cut(task_id, false) {
+                    self.messages_after_turn(task_id);
+                }
                 self.drop_left(task_id);
             }
         }
@@ -507,5 +567,67 @@ mod tests {
         .unwrap();
         let left: Vec<&str> = left.iter().filter_map(|r| r["p"].as_str()).collect();
         assert_eq!(left, ["stopped", "combine", "another task's", "new"]);
+    }
+
+    /// The item is in its step `work` for the second time.
+    #[test]
+    fn a_cut_turn_is_dropped_only_where_a_step_made_it_that_the_item_is_not_in() {
+        let dir = testdir::TestDir::new("wr", "drop-cut");
+        let e = crate::engine::tests::engine_in(&dir, "");
+        let do_it = |sql: &str, with: &[&str]| {
+            e.db(|c| db::exec(c, sql, rusqlite::params_from_iter(with)))
+                .unwrap()
+        };
+        do_it("INSERT INTO tasks (id, project_id, title, prompt, state, created_ts, workflow, step, visits, note) \
+               VALUES (1, 1, 'a', 'p', 'idle', 1, 'mine', 'work', '{\"work\":2}', 'goes on')", &[]);
+        let row = |by: &str, extra: &str| {
+            do_it("DELETE FROM resume_after_limit", &[]);
+            do_it("INSERT INTO resume_after_limit (session_id, task_id, at, since, prompt, by, extra) \
+                   VALUES (1, 1, 99, 1, 'p', ?1, ?2)", &[by, extra]);
+        };
+        let left = || {
+            e.db(|c| db::one(c, "SELECT extra FROM resume_after_limit", []))
+                .unwrap()
+                .map(|r| r["extra"].as_str().unwrap_or("").to_string())
+        };
+        let flow = "workflow:default/mine";
+        for (by, extra) in [
+            (flow, r#"{"step":"work/2"}"#),
+            (flow, r#"{"step":"work/1"}"#),
+            (flow, "{}"),
+            (flow, ""),
+            ("person", r#"{"step":"plan/1"}"#),
+            ("workroom", r#"{"step":"plan/1"}"#),
+            ("workroom", r#"{"ask":"combine"}"#),
+            // An older Workroom kept it whole, with what the person said in it.
+            (flow, r#"{"step":"plan/1","whole":true}"#),
+        ] {
+            row(by, extra);
+            assert!(!e.drop_cut(1, false), "{by} {extra}");
+            assert_eq!(left().as_deref(), Some(extra));
+        }
+        assert_eq!(e.row("tasks", 1).unwrap()["note"], "goes on");
+        for extra in [
+            r#"{"step":"plan/1"}"#,
+            r#"{"step":"plan/1","whole":true,"said":null}"#,
+        ] {
+            row(flow, extra);
+            assert!(e.drop_cut(1, false), "{extra}");
+            assert_eq!(left(), None);
+        }
+        assert_eq!(e.row("tasks", 1).unwrap()["note"], "");
+        // For the line, one of an earlier visit goes too.
+        row(flow, r#"{"step":"work/1"}"#);
+        assert!(e.drop_cut(1, true));
+        // Behind something Workroom asks for, it alone goes; and the person's words that it carried are the item's again.
+        let behind = json!({"by": flow, "extra": r#"{"step":"plan/1","whole":true,"said":["be quick",{}]}"#});
+        row(
+            "workroom",
+            &json!({"ask": "combine", "behind": behind}).to_string(),
+        );
+        assert!(e.drop_cut(1, false));
+        assert_eq!(left().as_deref(), Some(r#"{"ask":"combine"}"#));
+        let said = e.db(|c| actions::take_said_before(c, 1)).unwrap();
+        assert_eq!(said.map(|s| s.0).as_deref(), Some("be quick"));
     }
 }
