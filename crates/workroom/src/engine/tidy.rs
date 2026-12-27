@@ -161,20 +161,25 @@ impl Engine {
     }
 
     /// Tell of the copies that were set aside and that no conversation names: Workroom was stopped between the move and
-    /// the note. A folder's name says whose it is ([`Engine::set_copy_aside`]).
-    fn tell_untold_aside(&self) {
+    /// the note. A folder's name says whose it is, and when it was moved ([`Engine::set_copy_aside`]): one from before its
+    /// task was made is of another task that had the number, in a database that an older copy has replaced since.
+    pub(super) fn tell_untold_aside(&self) {
         let Ok(folders) = std::fs::read_dir(self.home.join("unreadable-copies")) else {
             return;
         };
         for folder in folders.flatten() {
             let name = folder.file_name().to_string_lossy().into_owned();
-            let id = name.strip_prefix('t').and_then(|n| n.split_once('-'));
-            let Some(id) = id.and_then(|(id, _)| id.parse::<i64>().ok()) else {
+            let mut parts = name.strip_prefix('t').unwrap_or("").split('-');
+            let mut number = || parts.next().and_then(|n| n.parse::<i64>().ok());
+            let (Some(id), Some(moved)) = (number(), number()) else {
                 continue;
             };
             let Ok(copy) = self.row("tasks", id) else {
                 continue;
             };
+            if copy["created_ts"].as_i64().is_none_or(|made| moved < made) {
+                continue;
+            }
             let task_id = told_in(&copy);
             // One that is being set aside now is told of once this is free.
             let _one_at_a_time = self.starting.of(task_id);
@@ -194,8 +199,8 @@ impl Engine {
             let project = self.row("projects", copy["project_id"].as_i64().unwrap_or(0));
             let mut whose = String::new();
             if let Ok(project) = &project {
-                let wt = Path::new(copy["worktree"].as_str().unwrap_or(""));
-                worktree::prune_under(Path::new(project.folder()), wt.parent().unwrap_or(wt));
+                let ours = self.home.join("worktrees");
+                worktree::prune_under(Path::new(project.folder()), &ours);
                 if let Some(name) = project["name"].as_str().filter(|_| id != task_id) {
                     whose = format!(" for {name}");
                 }

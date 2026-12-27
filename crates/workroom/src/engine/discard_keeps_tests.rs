@@ -133,3 +133,56 @@ fn a_reason_is_the_same_but_for_a_temporary_name_or_a_process() {
         "the page shows the first line of a note"
     );
 }
+
+#[test]
+fn a_folder_set_aside_before_its_task_was_made_is_another_tasks() {
+    let p = place("aside-older", false);
+    let t = p.task("a.txt", "two\n");
+    let made = p.e.row("tasks", t).unwrap()["created_ts"].as_i64();
+    let made = made.unwrap();
+    let kept = p.dir.join("home/unreadable-copies");
+    let names = [
+        format!("t{t}-{}", made - 1),
+        format!("t{t}-{made}"),
+        format!("t{t}-{made}-2"),
+        format!("t{t}"),
+        format!("t{}-{made}", t + 1000),
+        "own".to_string(),
+    ];
+    for name in &names {
+        std::fs::create_dir_all(kept.join(name)).unwrap();
+    }
+    let told = || {
+        let sql = "SELECT json_extract(data, '$.set_aside') AS at FROM events WHERE json_extract(data, '$.set_aside') IS NOT NULL ORDER BY at";
+        let rows = p.e.db(|c| db::rows(c, sql, [])).unwrap();
+        let at = rows.iter().map(|r| r["at"].as_str().unwrap().to_string());
+        at.collect::<Vec<_>>()
+    };
+    // Twice: each is told once.
+    for _ in 0..2 {
+        p.e.tell_untold_aside();
+        let expected = [&names[1], &names[2]].map(|n| kept.join(n).to_string_lossy().into_owned());
+        assert_eq!(told(), expected);
+    }
+}
+
+#[test]
+fn telling_of_a_folder_forgets_no_worktree_of_the_persons_own() {
+    let p = place("aside-own-worktree", false);
+    let t = p.task("a.txt", "two\n");
+    let repo = p.e.row("projects", 1).unwrap().folder().to_string();
+    let own = p.dir.join("not-plugged-in");
+    let git = |args: &[&str]| {
+        let done = Command::new("git").arg("-C").arg(&repo).args(args).output();
+        String::from_utf8(done.unwrap().stdout).unwrap()
+    };
+    git(&["worktree", "add", "-q", "--detach", &own.to_string_lossy()]);
+    std::fs::rename(&own, p.dir.join("away")).unwrap();
+    // A task that has no copy yet.
+    let none = "UPDATE tasks SET worktree = '' WHERE id = ?1";
+    p.e.db(|c| db::exec(c, none, params![t])).unwrap();
+    let kept = p.dir.join(format!("home/unreadable-copies/t{t}-{}", now()));
+    std::fs::create_dir_all(&kept).unwrap();
+    p.e.tell_untold_aside();
+    assert!(git(&["worktree", "list"]).contains("not-plugged-in"));
+}
