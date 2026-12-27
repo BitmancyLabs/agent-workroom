@@ -151,20 +151,29 @@ class AsInATask(unittest.TestCase):
         self.assertEqual(run("workroom", "wall-0123456789abcdef"), [so, "asked for: "])
         # One that failed is not hidden by a second run that holds.
         self.assertEqual(run("proxy", "proxy-0123456789abcdef", code=101), [so, "asked for: "])
+        run("proxy", "proxy-0123456789abcdef")
+        # With authorities and no network, the second run would look at nothing more: that is said, and fails in CI.
+        for ci, code, word in (("true", 1, "FAILED"), ("", 0, "NOT RUN")):
+            r = subprocess.run([sys.executable, SCRIPT, "/usr/bin/env", f"SSL_CERT_DIR={self.top}", f"CI={ci}", "CARGO_PKG_NAME=proxy", sys.executable, SCRIPT,
+                                "--crate", str(self.top / "proxy-0123456789abcdef")], capture_output=True, text=True)
+            self.assertEqual((r.returncode, r.stdout.count("asked for"), f"{word}: proxy once more" in r.stdout), (code, 1, True), r.stdout + r.stderr)
 
     def test_every_unit_test_that_looks_for_an_address_runs_both_ways(self):
         for crate in sorted((ROOT / "crates").iterdir()):
             words = as_in_a_task.BOTH_WAYS.get(crate.name)
             if crate.name == as_in_a_task.AS_THEY_ARE or words == []:
                 continue
-            looking = []
+            looking, tests = [], []
             for file in crate.glob("**/*.rs"):
-                # A test's text goes from its name to the next one's.
-                for name, text in re.findall(r"^ *(?:async )?fn (\w+)(.*?)(?=^ *#\[test\]|\Z)", file.read_text(), re.M | re.S):
+                tests += re.findall(r"^ *#\[test\]\n(?: *#\[.*\n)* *fn (\w+)", file.read_text(), re.M)
+                # A function's text goes from its name to the next one's.
+                for name, text in re.findall(r"^ *(?:pub(?:\([^)]*\))? )?fn (\w+)(.*?)(?=^ *(?:pub(?:\([^)]*\))? )?fn |\Z)", file.read_text(), re.M | re.S):
                     if '"192.0.2.1:9"' in text:
                         looking.append(name)
             self.assertEqual([n for n in looking if not any(w in n for w in words or [])], [], crate.name)
-            # And the words still name one.
+            # The one that looks is a test itself, not something a test calls, and the words still name one: they would
+            # otherwise pick no test, and a run of none holds.
+            self.assertEqual([n for n in looking if n not in tests], [], crate.name)
             self.assertEqual([w for w in words or [] if not any(w in n for n in looking)], [], crate.name)
 
     def test_in_ci_a_test_does_not_run_with_a_network_unsaid(self):

@@ -45,16 +45,21 @@ def looks_at_the_network_too(path, part):
     return bool(TOO.search(said_of(path, part)))
 
 
-def is_so_already():
-    """Whether this place has neither, as in a task."""
-    if any(name in os.environ for name in ELSEWHERE) or any(os.path.exists(f"{folder}/{inside}") for folder, inside in (("/etc/ssl", "certs"), ("/etc/pki", "tls"), ("/etc/pki", "ca-trust"))):
-        return False
+def has_a_network():
+    """Whether this place has more than its own loopback."""
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         try:
             s.connect(("192.0.2.1", 9))  # an address nobody has; nothing is sent
         except OSError:
-            return True
-    return False
+            return False
+    return True
+
+
+def is_so_already():
+    """Whether this place has neither, as in a task."""
+    if any(name in os.environ for name in ELSEWHERE) or any(os.path.exists(f"{folder}/{inside}") for folder, inside in (("/etc/ssl", "certs"), ("/etc/pki", "tls"), ("/etc/pki", "ca-trust"))):
+        return False
+    return not has_a_network()
 
 
 @functools.cache
@@ -96,6 +101,10 @@ def unit_tests(command, crate):
     program = re.sub(r"-[0-9a-f]{16}$", "", os.path.basename(command[0]))
     if code or not words or program not in BOTH_WAYS:
         return code
+    if not has_a_network():
+        # What they look at there would be looked at in neither run.
+        print(f"as_in_a_task: {'FAILED' if os.environ.get('CI') else 'NOT RUN'}: {program} once more, with a network: this computer has none", flush=True)
+        return int(bool(os.environ.get("CI")))
     print(f"as_in_a_task: {program} once more, with a network", flush=True)
     return subprocess.run([*command, *BOTH_WAYS[program]]).returncode
 
