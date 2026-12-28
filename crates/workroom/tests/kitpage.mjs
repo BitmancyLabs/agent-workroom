@@ -238,6 +238,12 @@ export function kit(b) {
       })()`);
       if (said !== "copied") throw new Error(`the picture could not be put on the clipboard: ${said}`);
     },
+    // Puts words on the browser's clipboard, as copyPicture does a picture.
+    async copyWords(words) {
+      await b.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+      await b.send("Browser.grantPermissions", { origin: await b.evaluate("location.origin"), permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
+      await b.evaluate(`navigator.clipboard.writeText(${JSON.stringify(words)})`);
+    },
     // Ctrl V, as a person presses it, where the focus is: the browser pastes what its clipboard holds.
     async pressPaste() {
       await b.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "v", code: "KeyV", windowsVirtualKeyCode: 86, modifiers: 2, commands: ["paste"] });

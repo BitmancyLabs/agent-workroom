@@ -113,6 +113,70 @@ try {
   await b.wait('#ag-skills [data-note="price-list"]', 10000);
   ok((await skills()).some((s) => s.id === "price-list" && s.says === "Checks a price list.\n\nCompare it with last month." && !s.task), "one of the person's own is added there");
 
+  // -------------------------------------------------------------------------------------------- a whole SKILL.md pasted
+  const paste = async (css, words) => { await w.copyWords(words); await b.evaluate(`document.querySelector(${JSON.stringify(css)}).focus()`); await w.pressPaste(); };
+  const fields = async () => JSON.parse(await b.evaluate("JSON.stringify(['.skill-name', '.skill-about', '.skill-text'].map((c) => document.querySelector(`#ag-skills ${c}`).value))"));
+  // Counts the page's questions about a pasted file that were answered: a paste that stays as it is shows nothing else.
+  await b.evaluate("(() => { const f = window.fetch; window.asked = 0; window.fetch = async (u, o) => { const r = await f(u, o); if (/\"file\":/.test(o?.body ?? '')) { const j = r.json.bind(r); r.json = async () => { const v = await j(); setTimeout(() => { window.asked++; }, 0); return v; }; } return r; }; })()");
+  const asked = (n) => b.until(`window.asked === ${n}`, `answer ${n} about a pasted file`, 10000);
+  const md = "---\nname: shelf-count\ndescription: >\n  Counts a shelf.\n  Use it each week.\nallowed-tools: Bash\nlicense: MIT\n---\n\n1. Start at the left.\n\n2. Write it down.\n";
+  await b.click("#ag-skills .note-add");
+  await b.wait("#ag-skills .skill-text", 10000);
+  ok(/Have a SKILL\.md\?/.test(await text("#ag-skills .skill-pasted")), "the form says that a SKILL.md can be pasted");
+  const ruled = "---\nOnly a line above and below.\n---\nWords.";
+  await paste("#ag-skills .skill-text", ruled);
+  await asked(1);
+  const line = () => text("#ag-skills .skill-pasted");
+  const refused = (why, cut = "") => new RegExp(`^This could not be read as a SKILL\\.md: ${why}\\. What you pasted stays as plain text${cut}\\.$`);
+  ok(JSON.stringify(await fields()) === JSON.stringify(["", "", ruled]) && !(await there("#ag-skills [role=alert]")) && refused("its header has no name and no description").test(await line()), "a paste that is no SKILL.md stays plain text, and the line says why", await line());
+  await paste("#ag-skills .skill-about", md);
+  ok((await fields())[0] === "" && (await fields())[2] === ruled, "and a SKILL.md pasted beside what is written replaces none of it", JSON.stringify(await fields()));
+  await b.type("#ag-skills .skill-about", "");
+  await b.type("#ag-skills .skill-text", "");
+  await b.until("/^Have a SKILL/.test(document.querySelector('#ag-skills .skill-pasted').innerText)", "the line to go when the fields are emptied", 10000);
+  const colon = "---\nname: shelf-count\ndescription: Counts a shelf. Use it for: stock.\n---\nSteps.";
+  await paste("#ag-skills .skill-text", colon);
+  await asked(2);
+  ok((await fields())[2] === colon && refused("its header: line 2: .+").test(await line()), "a description with a colon and no quotes: the line says where the header is wrong", await line());
+  // Pasted over all of it, as one tries again.
+  const longest = `${md}${"x".repeat(20000)}`;
+  await b.evaluate("document.querySelector('#ag-skills .skill-text').select()");
+  await paste("#ag-skills .skill-text", longest);
+  await asked(3);
+  ok((await fields())[2] === longest.slice(0, 20000) && refused("the text is longer than 20000 characters", ", and only its beginning is there: the field could not hold all of it").test(await line()), "of a file that is too long the line says that only its beginning is there", await line());
+  const seen = "(() => { const r = document.querySelector('#ag-skills .skill-pasted').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })()";
+  ok(await b.until(seen, "the line to be in sight", 5000).then(() => true, () => false), "and the line is in sight, however long the field grew");
+  await b.evaluate("document.querySelector('#ag-skills .skill-text').select()");
+  await paste("#ag-skills .skill-text", "Only steps.");
+  ok((await fields())[2] === "Only steps." && /^Have a SKILL/.test(await line()), "and nothing of it once something else is pasted in its place", await line());
+  await b.click("#ag-skills .note-writing button:not(.note-keep)");
+  for (const at of ["text", "name"]) {
+    await b.click("#ag-skills .note-add");
+    await b.type("#ag-skills .skill-name", "my-count");
+    await paste(`#ag-skills .skill-${at}`, md);
+    await b.until("/Filled in from/.test(document.querySelector('#ag-skills .skill-pasted').innerText)", `the fields to be filled beside a typed name, from ${at}`, 10000);
+    ok(JSON.stringify(await fields()) === JSON.stringify(["my-count", "Counts a shelf. Use it each week.", "1. Start at the left.\n\n2. Write it down."]), `a name typed before stays when a SKILL.md is pasted in the field ${at}`, JSON.stringify(await fields()));
+    await b.click("#ag-skills .note-writing button:not(.note-keep)");
+  }
+  for (const at of ["name", "about", "text"]) {
+    await b.click("#ag-skills .note-add");
+    await b.wait("#ag-skills .skill-text", 10000);
+    await paste(`#ag-skills .skill-${at}`, md);
+    await b.until("/Filled in from/.test(document.querySelector('#ag-skills .skill-pasted').innerText)", `the fields to be filled from a paste in ${at}`, 10000);
+    ok(JSON.stringify(await fields()) === JSON.stringify(["shelf-count", "Counts a shelf. Use it each week.", "1. Start at the left.\n\n2. Write it down."]), `a whole SKILL.md pasted in the field ${at} fills all three`, JSON.stringify(await fields()));
+    if (at !== "text") await b.click("#ag-skills .note-writing button:not(.note-keep)");
+  }
+  ok(/Not taken over from its header: allowed-tools, license\.$/.test(await text("#ag-skills .skill-pasted")), "one line names what of its header is not taken over", await text("#ag-skills .skill-pasted"));
+  ok((await b.evaluate("window.asked")) === 8, "what is pasted beside something written is not asked about", String(await b.evaluate("window.asked")));
+  ok(!(await skills()).some((s) => s.id === "shelf-count"), "and nothing is saved by pasting");
+  await w.shot("skill-pasted.png");
+  await b.click("#ag-skills .note-keep");
+  await b.wait('#ag-skills [data-note="shelf-count"]', 10000);
+  const kept = (await skills()).find((s) => s.id === "shelf-count");
+  ok(kept.says === "Counts a shelf. Use it each week.\n\n1. Start at the left.\n\n2. Write it down." && !kept.unused.length, "saved, it is a skill of those words and nothing else of the header", JSON.stringify(kept));
+  await b.click('#ag-skills [data-note="shelf-count"] .note-remove');
+  await gone('#ag-skills [data-note="shelf-count"]');
+
   // --------------------------------------------------------------------------- what is not used, and ten of them
   const file = (await skills()).find((s) => s.id === "price-list").file;
   fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("---\n", "---\nallowed-tools: Bash\n"));

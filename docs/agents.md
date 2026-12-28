@@ -1831,6 +1831,12 @@ the record holds for both. What is different:
   can write 20,000 and 1,024. The limits of suggestions a turn and waiting count notes and skills together.
 - **On the Agents page** they are under Notes: open one to read it, add, change, remove and undo. A skill keeps its
   name; for another name, add a new one and remove the old one.
+- **From a SKILL.md you have**: press Add a skill and paste the whole file into any of the fields, before you write what
+  it is for or the how-to. Its header fills the name and what it is for, and the rest is the how-to; a name you
+  typed before stays, and nothing is saved until you press Save. Other keys of the header are not taken over, and a line
+  names them. What Workroom can't read as a `SKILL.md` stays plain text. Where it begins like one, with a line of `---`,
+  the line says why it could not be read, such as a description with a colon that is not in quotes; and when the field
+  could not hold all of it, that only its beginning is there.
 
 A skill is the file `agents/ID/skills/NAME/SKILL.md`, in the format of
 [agentskills.io](https://agentskills.io/specification):
@@ -1856,7 +1862,7 @@ wrong and not told, and no link is followed. Removing a skill removes its `SKILL
 | Request | What it does |
 |---|---|
 | `GET /api/orgs/ORG/agents/ID/skills` | `skills`, each as a note is in `notes`, with `unused`: the keys and files that are there and not used; `changes` as for notes; and `length` of `most` skills |
-| `POST /api/orgs/ORG/agents/ID/skills` | Add one: `{"name", "text"}`, `text` being what it is for, an empty line, and the text of the skill |
+| `POST /api/orgs/ORG/agents/ID/skills` | Add one: `{"name", "text"}`, `text` being what it is for, an empty line, and the text of the skill. With `{"file"}` instead, a whole `SKILL.md`, nothing is saved: the answer is its `name`, its `text`, and `unused`, the other keys of its header. 400 when it can't be read as one |
 | `POST /api/orgs/ORG/agents/ID/skills/NAME` | Other words for it: `{"text", "was"}` |
 | `POST /api/orgs/ORG/agents/ID/skills/NAME/remove` | Remove it: `{"was"}` |
 
