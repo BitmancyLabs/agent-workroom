@@ -261,10 +261,56 @@ pub fn line(status: &Value) -> String {
         stands = at;
         more = format!("  Finish it again: workroom task finish {id}\n{more}");
     }
+    if let Some((_, way)) = back(status).filter(|(_, way)| !way.is_empty()) {
+        more.push_str(&format!("  Take it on: {way}\n"));
+    }
     format!(
         "Task {} ({}): {stands}.\n{more}",
         status["id"],
         plain(text(status, "title")).replace('\n', " "),
+    )
+}
+
+/// Of a task whose pull request does not go on by itself: why `finish` refuses it, empty where that takes it on, and the
+/// commands that take it on, empty where none does. Nothing where it is not known what is in its way.
+pub fn back(status: &Value) -> Option<(&'static str, String)> {
+    if text(status, "standing") != "online_back" {
+        return None;
+    }
+    let id = &status["id"];
+    let finish = format!("workroom task finish {id}");
+    let update = format!("workroom task update {id}");
+    let first = format!("{update}, then {finish}");
+    let place = &status["finish_line"];
+    // Its pull request is over, it was finished again and left the line here: `kind` is why it left.
+    if text(place, "state") == "left" {
+        let two = ["clash", "choice", "choose"].contains(&text(place, "kind"));
+        return Some(("", if two { first } else { finish }));
+    }
+    Some(match text(place, "kind") {
+        "off" | "closed" | "elsewhere" => ("", finish),
+        "check" => (
+            "a check failed there: finished again as it is, the same check would stand",
+            format!("{update} once newer work is in the project, then {finish}; or run the check again online"),
+        ),
+        "clash" => ("it clashes with newer work there", first),
+        "behind" => ("newer work went in there before it", first),
+        "added" => ("somebody added to it there, which is not in the task yet", first),
+        "review" => (
+            "somebody asked for changes there",
+            format!("read online what was asked, then workroom task send {id} TEXT"),
+        ),
+        "person" => ("a person merges it there, because of a file it changes", String::new()),
+        _ => return None,
+    })
+}
+
+/// What `finish` would have GitHub told of a pull request it stopped merging by itself, and the command that does it.
+pub fn asks_to_merge(id: i64, head: &str, goes: &str, url: &str) -> String {
+    let repo = goes.split(':').next().unwrap_or("");
+    format!(
+        "Nothing is sent yet. Finishing task {id} has GitHub merge its pull request on {repo} by itself again, once the \
+         repository's rules are met:\n  {url}\nDo it with:\n  workroom task finish {id} --head {head} --online {goes}\n"
     )
 }
 
@@ -1353,6 +1399,31 @@ mod tests {
                 .contains("Waits online.\n  x.\n  https://github.com/acme/widget/pull/7\n"),
             "{}",
             line(&status)
+        );
+    }
+
+    #[test]
+    fn a_task_that_waits_online_for_the_person_says_how_to_take_it_on() {
+        let finish = "  Take it on: workroom task finish 5\n";
+        let first = "  Take it on: workroom task update 5, then workroom task finish 5\n";
+        for (state, kinds, way) in [
+            ("online", "off closed elsewhere", finish),
+            ("online", "clash behind added", first),
+            ("online", "person merged", ""),
+            ("left", "check refused changed combined", finish),
+            ("left", "clash choice choose", first),
+        ] {
+            for kind in kinds.split(' ') {
+                let status = json!({"id": 5, "title": "T", "standing": "online_back",
+                    "finish_line": {"state": state, "words": "W", "kind": kind}});
+                assert_eq!(line(&status), format!("Task 5 (T): W.\n{way}"), "{kind}");
+                assert!(state == "online" || back(&status).is_some_and(|b| b.0.is_empty()));
+            }
+        }
+        assert_eq!(
+            asks_to_merge(5, "abc", "acme/widget:rules", "https://x/7"),
+            "Nothing is sent yet. Finishing task 5 has GitHub merge its pull request on acme/widget by itself again, once the \
+             repository's rules are met:\n  https://x/7\nDo it with:\n  workroom task finish 5 --head abc --online acme/widget:rules\n"
         );
     }
 

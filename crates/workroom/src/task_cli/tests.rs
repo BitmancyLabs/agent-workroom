@@ -161,6 +161,27 @@ fn finish_names_the_check_before_anyway_only_where_the_check_did_not_pass() {
 }
 
 #[test]
+fn finish_says_what_takes_on_a_task_that_waits_online_and_never_names_anyway() {
+    let first = "Take it on: workroom task update 5, then workroom task finish 5. ";
+    for (kind, said) in [
+        ("check", "a check failed there: finished again as it is, the same check would stand. Take it on: workroom task update 5 once newer work is in the project, then workroom task finish 5; or run the check again online. "),
+        ("clash", &format!("it clashes with newer work there. {first}")),
+        ("behind", &format!("newer work went in there before it. {first}")),
+        ("added", &format!("somebody added to it there, which is not in the task yet. {first}")),
+        ("review", "somebody asked for changes there. Take it on: read online what was asked, then workroom task send 5 TEXT. "),
+        ("person", "a person merges it there, because of a file it changes. "),
+    ] {
+        let place = json!({"kind": kind, "url": "https://x/7"});
+        let got = not_ready(5, &json!({"id": 5, "standing": "online_back", "finish_line": place}));
+        assert_eq!(got, format!("not finished: task 5 is online, and {said}Its pull request: https://x/7"));
+    }
+    assert_eq!(
+        not_ready(5, &json!({"id": 5, "standing": "online_back", "finish_line": {"kind": "merged"}})),
+        "not finished: task 5 is not ready (online in a pull request that does not go on without you). See `workroom task show 5`."
+    );
+}
+
+#[test]
 fn every_command_is_in_the_usage_once() {
     let said = usage();
     for c in COMMANDS {

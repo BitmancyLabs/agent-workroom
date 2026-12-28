@@ -92,6 +92,12 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
   and with 3 when it does not go on without you, such as after a check failed there. All of these
   say who merges it: GitHub, somebody, or a person because of a file it changes that the project keeps for one. For such a
   file `wait` goes on while the checks there run, and ends with 3 once only that person's merge is missing.
+- **`finish` on a task whose pull request does not go on without you** does what that needs, or refuses and names it;
+  `--anyway` changes nothing there. Where GitHub does not merge it by itself any more, it has GitHub merge it again: it
+  first says so and ends with 3, and the command it prints does it. One that was closed, or merged into another branch,
+  is finished as any other. After a failed check, a clash, newer work or something added there, run `update` first. Where
+  changes were asked for, write to its agent; where a person has to merge it, they do that online. `show` and `wait`
+  print the way on after `Take it on:`.
 - **To edit the drafted words**, `finish TASK --head COMMIT --save-draft FILE` writes the text to a new file, sends
   nothing and ends with 3. Change the file, and run the command it prints: that has the title, to change there, and the
   file. A file that is there already is left as it is, and it ends with 1; so it does where no pull request would be opened.

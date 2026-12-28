@@ -172,6 +172,8 @@ def finish_online(base, others):
     (code, said), shown = run("wait", price, "--timeout", "60"), run("show", price)[1]
     mine = "Waits for a person to merge it online, because it changes prices.csv."
     check(code == 3 and mine in said and mine in shown and pulls()[-1]["url"] in said, "once they passed it waits for the person, and a wait ends with 3", f"{code} {said} {shown}")
+    code, said = run("finish", price, "--anyway")
+    check(code == 1 and "a person merges it there" in said and pulls()[-1]["url"] in said and "--anyway" not in said, "a Finish leaves it to that person, and says where", f"{code} {said}")
     noted = [e["data"].get("text", "") for e in h.task(price)["events"] if e["kind"] == "note"]
     needs = h.ok("GET", "/api/state")["needs_you"]
     check(price in needs["tasks"] and any(held in n for n in noted), "it is among what needs the person, and the conversation says who merges it", f"{needs} {noted}")
