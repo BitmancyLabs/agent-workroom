@@ -437,6 +437,15 @@ fn failed_apart(runs: &[Run]) -> (Vec<&Run>, Vec<&Run>) {
     (own, echoes)
 }
 
+/// How long a run took, in words a reader takes in at once: seconds under two minutes, else minutes.
+pub(super) fn took_words(seconds: i64) -> String {
+    if seconds < 120 {
+        format!("{seconds} s")
+    } else {
+        format!("{} minutes", (seconds + 30) / 60)
+    }
+}
+
 /// The jobs that were cancelled, each with how long it had run, for the person; None where none was, or where something
 /// else than `jobs`, those of GitHub's own, failed.
 fn cancelled_words(runs: &[Run], jobs: &[Run]) -> Option<String> {
@@ -446,7 +455,7 @@ fn cancelled_words(runs: &[Run], jobs: &[Run]) -> Option<String> {
         .filter(|r| r.3 == CANCELLED)
         .map(|(_, name, .., (began, ended, _))| match ended - began {
             ran if *began > 0 && ran > 0 => {
-                format!("{name}, cancelled after {}", after_finish::took_words(ran))
+                format!("{name}, cancelled after {}", took_words(ran))
             }
             _ => format!("{name}, cancelled"),
         })

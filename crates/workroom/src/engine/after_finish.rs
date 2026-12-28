@@ -738,7 +738,7 @@ impl Engine {
             .map(|b| shell::without_ours(&String::from_utf8_lossy(&b)))
             .unwrap_or_default();
         let said = clip_ends(&redact(said.trim()), KEPT);
-        let took = took_words(seconds);
+        let took = check_ci::took_words(seconds);
         let parts = match code {
             Some(0) => parts_of(run, command),
             _ => Ok(None),
@@ -830,15 +830,6 @@ impl Engine {
         // Last: what goes in next goes in after all of it is said.
         self.finish_command_ended(run, result);
         self.look_online_after(tasks);
-    }
-}
-
-/// How long a run took, in words a reader takes in at once: seconds under two minutes, else minutes.
-pub(super) fn took_words(seconds: i64) -> String {
-    if seconds < 120 {
-        format!("{seconds} s")
-    } else {
-        format!("{} minutes", (seconds + 30) / 60)
     }
 }
 
@@ -1031,7 +1022,7 @@ mod tests {
             pull_requests("https://github.com/acme/app/pulls and https://x/y/z/pull/").is_empty()
         );
         assert_eq!(last_words("  \n"), None);
-        assert_eq!(took_words(45), "45 s");
-        assert_eq!(took_words(358), "6 minutes");
+        assert_eq!(check_ci::took_words(45), "45 s");
+        assert_eq!(check_ci::took_words(358), "6 minutes");
     }
 }
