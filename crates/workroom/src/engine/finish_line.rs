@@ -1095,7 +1095,8 @@ impl Engine {
             }
             let task_id = int(&row, "task_id");
             let check = self.finish_check(&row);
-            if check != Check::Unknown {
+            // Of one that is fine it is known below whether its copy can be read.
+            if !matches!(check, Check::Unknown | Check::Fine) {
                 lock(&self.finish_line.unread).remove(&task_id);
             }
             match check {
@@ -1141,6 +1142,7 @@ impl Engine {
             // Not `finish_held`, which reads the check again: one that failed between the two reads would be neither
             // running nor known to have failed, and its work would go in.
             if self.finish_busy(task_id).is_some() || self.parts_wait(task_id).is_some() {
+                lock(&self.finish_line.unread).remove(&task_id);
                 continue;
             }
             let Ok(task) = self.row("tasks", task_id) else {
@@ -1152,6 +1154,7 @@ impl Engine {
                 continue;
             }
             if task["state"] != TaskState::Idle {
+                lock(&self.finish_line.unread).remove(&task_id);
                 continue;
             }
             // An attempt that an earlier Workroom put here leaves: the person chooses first, and nobody waits behind it.
@@ -1166,10 +1169,19 @@ impl Engine {
             // With the project's folder away, the work copy of a repository cannot be read either: it did not change.
             if head.is_empty() {
                 if let Some(what) = folder_away(project) {
+                    lock(&self.finish_line.unread).remove(&task_id);
                     self.finish_stands_still(&row, &what);
                     return None;
                 }
+                // The folder is back since, or it is the copy alone: that says nothing of the work, and is asked again.
+                if wt.is_dir() {
+                    if let Some(why) = self.finish_unread(&row) {
+                        self.finish_leaves(&row, &why, "changed");
+                    }
+                    continue;
+                }
             }
+            lock(&self.finish_line.unread).remove(&task_id);
             let named = self.names_parts(task_id, wt, &head);
             if head != text(&row, "seen")
                 || worktree::merge_head(wt).is_some()

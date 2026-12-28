@@ -1075,6 +1075,40 @@ fn after_finish_writes(p: &Place) -> PathBuf {
     ran
 }
 
+/// A disk that comes and goes: a look may find the project's folder away as it reads the task's copy, and there a moment
+/// later.
+#[test]
+fn a_project_folder_that_comes_back_during_a_look_leaves_nobody_out() {
+    let p = place("fl-flaps", false);
+    let t = p.task("a.txt", "2\n");
+    p.check(t, "running");
+    p.finish(t).unwrap();
+    let row = p.e.finish_row(t).unwrap();
+    let project = p.e.row("projects", p.project).unwrap();
+    let moving = p.alone();
+    p.set("UPDATE checks SET state = 'passed' WHERE task_id = ?1", t);
+    let (folder, away) = (p.folder(), p.dir.join("away"));
+    let over = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            while !over.load(Ordering::Relaxed) {
+                for (from, to) in [(&folder, &away), (&away, &folder)] {
+                    std::fs::rename(from, to).unwrap();
+                    std::thread::sleep(Duration::from_millis(3));
+                }
+            }
+        });
+        for _ in 0..200 {
+            let _ = p.e.finish_next(&project);
+        }
+        over.store(true, Ordering::Relaxed);
+    });
+    let now = p.e.finish_row(t).unwrap();
+    assert_eq!((&now["state"], &now["why"]), (&row["state"], &row["why"]));
+    drop(moving);
+    p.wait("it is in", || p.state(t) == "merged");
+}
+
 /// The project's folder is on a disk that is not there when Workroom starts again, or its history was written anew.
 #[test]
 fn a_stop_with_the_projects_folder_away_at_the_next_start_leaves_out_nothing_that_follows() {
@@ -1772,4 +1806,43 @@ fn a_coordinator_closes_its_unchanged_task_and_never_one_that_holds_work() {
             assert_eq!(p.went_in(t), 0);
         }
     });
+}
+
+#[test]
+fn a_look_that_could_not_read_a_copy_is_forgotten_once_the_task_waits_for_something_else() {
+    let p = place("fl-stale", false);
+    let t = p.task("a.txt", "2\n");
+    p.check(t, "running");
+    p.finish(t).unwrap();
+    let project = p.e.row("projects", p.project).unwrap();
+    let _moving = p.alone();
+    p.set("UPDATE checks SET state = 'passed' WHERE task_id = ?1", t);
+    *lock(&p.e.finish_line.unread_holds) = Some(Duration::from_millis(400));
+    let git = p.dir.join(format!("home/worktrees/t{t}/.git"));
+    let off = p.dir.join("off");
+    let look = |bad: bool| {
+        if bad {
+            std::fs::rename(&git, &off).unwrap();
+        }
+        let next = p.e.finish_next(&project).is_some();
+        if bad {
+            std::fs::rename(&off, &git).unwrap();
+        }
+        next
+    };
+    assert!(!look(true));
+    assert_eq!(text(&p.e.finish_row(t).unwrap(), "state"), "waits", "first");
+    let busy = p.e.following(t);
+    for _ in 0..10 {
+        assert!(!look(false));
+        std::thread::sleep(Duration::from_millis(60));
+    }
+    drop(busy);
+    assert!(!look(true));
+    let row = p.e.finish_row(t);
+    assert!(
+        row.is_some_and(|r| r["state"] == "waits"),
+        "left by one bad look: {}",
+        p.now()
+    );
 }
