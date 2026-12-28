@@ -99,6 +99,12 @@ def task_command(base, others):
     asks, no = run("wait", q["id"])[0], run("answer", q["id"], "--deny", "--message", "not that")
     check(code == 0 and asks == 3 and no[0] == 0 and run("wait", q["id"])[0] == 0, "a message starts its next turn, and what it asks can be refused")
     check(no[1].startswith(f"Refused for task {q['id']}, Bash:\n  echo no > no.txt\n"), "a refusal says what it refused", no[1])
+    js("send", q["id"], "waitfor go"); h.wait(q["id"], lambda v: v["task"]["state"] == "working")
+    code, out, _ = run("send", q["id"], "say and this")
+    h.go(q["id"])
+    check(code == 0 and "It waits for the agent, which reads it in this turn, or at the latest once this turn and" in out
+          and "If the turn fails or is stopped, the task then waits for you, or its project is paused, it stays in the line until you send it" in out and run("wait", q["id"])[0] == 0,
+          "a message sent while a turn runs is said to wait for the agent, not for the turn's end", out)
 
     # Called wrongly, or for what is not there: 2 or 1, words or JSON, and nothing is made.
     before = len(h.ok("GET", "/api/tasks?all=1")["tasks"])

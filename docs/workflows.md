@@ -1031,7 +1031,8 @@ so, unless the action has `run_again_after_restart: true`: then it runs again fr
 agent's turn the restart cut goes on by itself in the same conversation, as every cut turn does whose item stays in its step,
 and what follows its end (`use_outcome`, say) follows as if it had not been cut; the item's change that the step had shown it is not
 sent again: it is told the command that prints it or, where it may not run that without asking (so always in a step that
-only reads), a file in its working folder that holds it as it was shown; only the third cut in a row of one
+only reads), a file in its working folder that holds it as it was shown. Where neither the command
+nor the file will do, the whole request is sent again. Only the third cut in a row of one
 conversation is left to you. What never ran is not held back: an item whose items all ended while Workroom was stopped, or just
 before it stopped, gets its `children_done` at the start, and an item whose blockers all ended meanwhile its `unblocked`. A
 Workroom that is told to stop first lets a workflow that is acting come to rest, for a few seconds at most. One that ends in a

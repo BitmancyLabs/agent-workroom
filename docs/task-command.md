@@ -44,7 +44,7 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
 | `show TASK` | Where it stands, what waits for an answer, the check, what went wrong, the agent's last reply |
 | `wait TASK` | Returns when the task needs someone or is done. `--timeout SECONDS` limits it |
 | `times TASK` | Where its time and money went, from its making until now or its end: each turn, each check, each wait and what it was for, then the sums. It only reads |
-| `send TASK TEXT` | Sends the agent a message. While a turn runs, the message waits for its end |
+| `send TASK TEXT` | Sends the agent a message. While a turn runs, the message waits for the agent, which reads it in that turn when its program takes messages in while it works, or at the latest once that turn and the messages before it are done ([agents.md](agents.md#messages-written-while-the-agent-works)). If the turn fails or is stopped, the task then waits for you, or its project is paused, it stays in the line until you send it on the page |
 | `answer TASK ANSWER...` | Answers what the agent asks: one answer for each question, in quotes |
 | `answer TASK --allow` or `--deny` | Answers a request to use a tool, or a plan. `--message WHY` goes with `--deny` |
 | `choose TASK WORD [TEXT]` | Chooses that outcome of the workflow step the task is in, with words for the next agent if you like |
@@ -196,7 +196,8 @@ For one task also:
 | `waiting` | What waits for an answer. Each has a `kind`: `permission`, `plan` or `question` (with the number `request`), `folder` or `workflow` |
 | `workflow` | With `show`, `wait`, `answer`, `choose` and `move`: its `step`, the outcomes that step offers (`offered`: `word`, `to`), and all `steps`. `null` on the built-in workflow |
 | `moved` | After `choose` and `move`: the `step` it was put into, and `agent_started`: `false` when its step ended and started none, `null` while the step still runs and none has started yet |
-| `not_read` | Only after a command that did what it was asked and could not read the task afterwards: why, in words. Of the other keys there are then only `id` and what the action itself answered (`moved`, `merge_commit`) |
+| `not_read` | Only after a command that did what it was asked and could not read the task afterwards, or a `start` that got no more answer once the task was made: why, in words. Of the other keys there are then only `id` and what the action itself answered (`moved`, `merge_commit`, `agent_started`) |
+| `agent_started` | Only after a `start` that got no more answer once the task was made: `null`, as whether its agent started is not known |
 | `last_reply` | The agent's last words: `ts`, `text`. `null` before it said any |
 | `last_turn` | Its last turn that ended: `state`, `outcome` (of one that Workroom's end cut: how often, and whether it goes on by itself), `ended_ts` |
 | `clashes` | With `show` only: whether the project has anything the task does not have yet (`newer`), how many of the task's files clash with it (`count`), the first of them (`files`), and whether there were too many to look at them all (`more`) |

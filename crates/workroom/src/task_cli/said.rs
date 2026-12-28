@@ -519,8 +519,13 @@ fn choices(status: &Value, page: &str) -> String {
             "  Choose: workroom task choose {id} {word}   (goes on to {to})\n"
         ));
     }
+    // Refused while a turn runs, as one that combines newer work may, and before "Before you start" is accepted.
+    let again = match text(status, "standing") {
+        "working" | "asks" | "before_you_start" => "",
+        _ => "   (or --again: its step once more)",
+    };
     out + &format!(
-        "  Move it: workroom task move {id} STEP   (or --again: its step once more)\n  \
+        "  Move it: workroom task move {id} STEP{again}\n  \
          Words for the next agent go at the end of either, in quotes.\n"
     )
 }
@@ -555,6 +560,12 @@ fn steps(status: &Value) -> String {
 pub fn not_read(id: i64, did: &str, why: &str) -> String {
     let why = why.trim_end_matches('.');
     format!("{did}  The task could not be read afterwards: {why}.\n  Look again: workroom task show {id}\n")
+}
+
+/// What a start did that got no more answer once the task was made: `why` says what is not known, and why.
+pub fn start_not_known(id: i64, why: &str) -> String {
+    let why = why.trim_end_matches('.');
+    format!("Made task {id}, but {why}.\n  Look again: workroom task show {id}\n")
 }
 
 /// What a Finish did, from its own answer.
@@ -1131,6 +1142,13 @@ mod tests {
         let said = moved(&status);
         assert!(said.contains("workroom task finish 5\n"), "{said}");
         assert!(said.contains("task choose 5 ok   (goes on to Reading)\n"));
+        // `--again` is named only where Workroom takes it.
+        assert!(said.contains("task move 5 STEP   (or --again: its step once more)\n"));
+        for refused in ["working", "asks", "before_you_start"] {
+            status["standing"] = json!(refused);
+            let said = waiting(&status, "PAGE");
+            assert!(said.contains("task move 5 STEP\n"), "{refused}: {said}");
+        }
         status["workflow"]["held"] = json!(true);
         assert!(waiting(&status, "PAGE").ends_with("Decide on the page: PAGE\n"));
     }
