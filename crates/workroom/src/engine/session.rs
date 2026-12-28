@@ -692,7 +692,6 @@ impl Engine {
         };
 
         let mut start = self.start_for(&agent.id, &dir, is_open);
-        start.limits = crate::copy_size::limits();
         start.login_dir = Some(login.clone());
         // Its home folder stays in memory (`home_on_disk` is off): an agent has a sign-in.
         start.scratch = self.scratch_root().map_err(|e| no(500, e))?;

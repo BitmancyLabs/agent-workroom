@@ -17,7 +17,7 @@ impl Engine {
         let real = project_folder(body)?;
         let track = self.may_track(&real);
         let keep = self.may_keep(&real);
-        let mut checks = crate::first_project::checks(&real, &keep);
+        let mut checks = crate::first_project::checks(&real, &keep, self.copy_room().most());
         // The usual tools of its kinds that this machine has and agents are not shown yet: a check has no network.
         let kinds = crate::first_project::kind_names(&real);
         if let (false, Some(home), Ok(settings)) = (

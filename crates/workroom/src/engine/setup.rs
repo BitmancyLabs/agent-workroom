@@ -389,7 +389,7 @@ impl Engine {
         let mut start = self.start_for(what, dir, open.is_some());
         start.scratch = self.scratch_root()?;
         start.home_on_disk = true;
-        start.limits.link_roots = agent::entry::LINK_ROOTS;
+        start.limits = self.copy_limits(work);
         if std::fs::symlink_metadata(entry::SYSTEM_LINKS).is_ok_and(|m| m.is_dir()) {
             start.ro_binds.push((
                 entry::SYSTEM_LINKS.to_string(),

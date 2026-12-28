@@ -756,6 +756,24 @@ Two limits hold for one command. Both follow your machine and your projects, and
   It is a ceiling, not memory set apart. On a machine where something else needs its memory, such as a model server,
   set a lower number. It needs systemd; without it there is no such limit.
 
+### How big a folder an agent can work in
+
+An agent works in a copy of the project, not in your folder, and so does a check. What such a copy may hold follows the
+project and the disk:
+
+- **When you set nothing**: the project's own size, that is what its last commit holds, and 4 GB more for what is built
+  beside it. So a project of 30 GB works as one of 30 MB does, and old builds do not pile up in the copy. At most a tenth
+  of the disk with Workroom's data, but never less than 4 GB.
+- **`machine.copy_size`**: the most GB, builds included, in place of all that. Set it when a project is bigger than a tenth
+  of the disk, or when its builds need more than 4 GB, so that they are kept from one turn to the next. 0: no limit.
+
+A copy may have 200,000 files and folders more than the project itself, and 2,000,000 at most, whatever is set. A copy
+that is too big is made smaller first: Workroom clears old build files, as [architecture.md](architecture.md) says. When
+that is not enough the agent can't start, and the task says what is big and what helps.
+
+A task takes the room of its copy, its agent's sandbox and its check, so a big project needs its size two or three times
+on the disk. Where the disk has too little left for a big project's copy, the agent does not start, and the task says so.
+
 ### Commands pause while memory is short
 
 The lines above decide what may start. What has started may still grow, and a computer whose memory is full stops

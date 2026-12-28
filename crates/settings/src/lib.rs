@@ -183,6 +183,8 @@ pub const MACHINE_FREE_DISK: &str = "machine.free_disk";
 /// sandbox may hold (`engine::sandbox_room`).
 pub const MACHINE_COMMAND_MINUTES: &str = "machine.command_minutes";
 pub const MACHINE_SANDBOX_MEMORY: &str = "machine.sandbox_memory";
+/// The most one copy of a project may hold (`copy_size::Room`).
+pub const MACHINE_COPY_SIZE: &str = "machine.copy_size";
 pub const MACHINE_BUILDS_DAYS: &str = "machine.builds_days";
 
 /// How long a turn may go without a line from its agent program before it is ended ([`Settings::quiet_secs`]).
@@ -612,6 +614,14 @@ impl Settings {
     /// ([`MACHINE_COMMAND_MINUTES`]).
     pub fn machine_command_secs(&self) -> u64 {
         self.count(MACHINE_COMMAND_MINUTES) * 60
+    }
+
+    /// The most GB one copy of a project may hold, 0 for no limit; none when nothing sets it, and the project's own size
+    /// and the disk say ([`MACHINE_COPY_SIZE`]).
+    pub fn machine_copy_size(&self) -> Option<u64> {
+        self.get(MACHINE_COPY_SIZE)
+            .filter(|(v, _)| !v.is_empty())
+            .map(|_| self.count(MACHINE_COPY_SIZE))
     }
 
     /// The most GB of memory one sandbox may hold, 0 for no limit; none when nothing sets it, and the machine's own

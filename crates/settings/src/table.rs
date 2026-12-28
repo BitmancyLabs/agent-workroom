@@ -385,7 +385,7 @@ pub(super) const CHOICE_LABELS: [(&str, Labels); 8] = [
 pub(super) const ALLOW_ASK_DENY: &[&str] = &["allow", "ask", "deny"];
 
 /// Every setting, in the order `workroom config list`, the page and docs/settings.md show them.
-pub const SETTINGS: [Setting; 48] = [
+pub const SETTINGS: [Setting; 49] = [
     Setting::new(
         "home",
         "WORKROOM_HOME",
@@ -794,6 +794,23 @@ pub const SETTINGS: [Setting; 48] = [
         "GB of free memory below which Workroom pauses commands its agents run, and its own checks, until there is room again. The newest is paused first, the oldest always goes on, and none is ended: each goes on where it was. The agents themselves are not paused. Empty: a twentieth of this machine's memory, at least 1 GB and at most 4 GB. 0: never.",
     )
     .empty_is_default(),
+    // `copy_size::Room`.
+    Setting::new(
+        MACHINE_COPY_SIZE,
+        "WORKROOM_MACHINE_COPY_SIZE",
+        Shape::Count {
+            most: 1_048_576,
+            unit: "GB",
+            zero: "no limit",
+        },
+        "how many GB a task's copy of its project may hold, with what is built in it; an agent cannot start in a bigger one, and old builds are cleared from it first (default: the project's own size and 4 more, and at most a tenth of the disk with Workroom's data, but at least 4; 0: no limit)",
+    )
+    .page(
+        "agent",
+        "Size of a folder an agent can work in",
+        "GB that a task's copy of its project may hold, with what is built in it. When it is more, Workroom clears old builds from the copy; when that is not enough, the agent can't start. Each task takes that room on the disk two or three times. Empty: the project's own size and 4 GB more, at most a tenth of the disk and at least 4 GB. 0: no limit.",
+    )
+    .empty_is_default(),
     // Below it what Workroom can build again goes (`engine::disk_room`).
     Setting::new(
         MACHINE_FREE_DISK,
@@ -1134,7 +1151,7 @@ pub const PROJECT_KEYS: [&str; 12] = keys_where(Flag::Project, false);
 pub(super) const FOLLOW_THE_KIND: [&str; 4] = keys_where(Flag::FollowsKind, true);
 
 /// Settings whose empty value means the default, not none.
-pub(super) const EMPTY_IS_DEFAULT: [&str; 34] = keys_where(Flag::EmptyIsDefault, false);
+pub(super) const EMPTY_IS_DEFAULT: [&str; 35] = keys_where(Flag::EmptyIsDefault, false);
 
 /// Is `v` a value the setting can have? Only what can be told from the value alone: a folder, a kind, a rule, a
 /// list of places is checked where it is used, in [`check_all`].

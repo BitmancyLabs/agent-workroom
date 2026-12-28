@@ -1183,7 +1183,9 @@ impl Engine {
             Err(why) => return failed(why),
         };
         start.home_on_disk = true;
-        start.limits = crate::copy_size::limits();
+        start.limits = self
+            .copy_room()
+            .limits(crate::copy_size::Own::of(repo, head));
         if std::fs::symlink_metadata(entry::SYSTEM_LINKS).is_ok_and(|m| m.is_dir()) {
             start.ro_binds.push((
                 entry::SYSTEM_LINKS.to_string(),

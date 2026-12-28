@@ -124,6 +124,7 @@ fn a_task_on_an_account_gets_that_accounts_sign_in_and_never_another() {
         machine_command_memory: None,
         machine_command_secs: 3600,
         machine_sandbox_memory: None,
+        machine_copy_size: None,
         machine_pause_below: None,
         machine_free_disk: None,
         machine_builds_days: 7,

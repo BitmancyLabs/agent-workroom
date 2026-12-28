@@ -1,11 +1,15 @@
-//! What one command and one sandbox may take of this machine: time (`machine.command_minutes`) and memory
-//! (`machine.sandbox_memory`). Both follow the machine and the person, not one kind of project: a check that takes an
+//! What one command and one sandbox may take of this machine: time (`machine.command_minutes`), memory
+//! (`machine.sandbox_memory`) and room for the copy it works in (`machine.copy_size`, `copy_size.rs`). All follow the machine and the person, not one kind of project: a check that takes an
 //! hour is a check like any other, and a computer with much memory lets one build use a good part of it.
 //!
 //! The memory is a ceiling, nothing that is set apart: how many commands go at once is said by what is free when each
 //! starts (`check_line.rs`), and those that run are paused while memory is short (`memory_watch.rs`).
 //!
 //! Area: Accounts and agents.
+
+use fence::copy::Limits;
+
+use crate::copy_size::{Own, Room};
 
 use super::*;
 
@@ -49,6 +53,19 @@ impl Engine {
             Some(gb) => Some(gb.saturating_mul(GB)),
             None => Some(own_most(crate::memory::all_and_free().0, heavy)),
         }
+    }
+
+    /// What the settings and the disk say of the size of a sandbox's copy.
+    pub(super) fn copy_room(&self) -> Room {
+        Room {
+            set: self.agents().machine_copy_size,
+            disk: crate::disk::disk_bytes(&self.home),
+        }
+    }
+
+    /// The limits of a copy of what is checked out at `dir`, a task's worktree or a project.
+    pub(super) fn copy_limits(&self, dir: &Path) -> Limits {
+        self.copy_room().limits(Own::at(dir))
     }
 }
 

@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-28",
+  "time": "00:45",
+  "kind": "improved",
+  "title": "Agents can work in big folders",
+  "body": "A project may now be bigger than 4 GB: how big depends on your disk. You can allow more in Settings, under “Size of a folder an agent can work in”.",
+  "open": "settings",
+  "moved": []
+}

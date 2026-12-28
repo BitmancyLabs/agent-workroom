@@ -265,6 +265,8 @@ impl Engine {
             worktree: &ctx.worktree,
             copy: Some(&work),
         };
+        // What the turns before brought in belongs to the project's own size by now.
+        fence.set_limits(self.copy_limits(&ctx.worktree));
         let first = fence.take_back();
         let whole = first.is_ok();
         let task = self.row("tasks", task_id).unwrap_or(Value::Null);

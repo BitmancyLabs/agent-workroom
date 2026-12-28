@@ -487,6 +487,12 @@ impl Session {
         outer_env(keep, set)
     }
 
+    /// The limits of the copies made from now on, in and out: what may be carried follows the folder, and a session's
+    /// folder grows with the work brought back into it.
+    pub fn set_limits(&mut self, limits: copy::Limits) {
+        self.limits = limits;
+    }
+
     /// Job 3, in: fill the empty work copy from `host`. Once for a session.
     pub fn hand_in(&mut self, host: &Path) -> Result<copy::InReport, Error> {
         if self.host.is_some() {

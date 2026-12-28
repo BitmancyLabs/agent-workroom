@@ -1,5 +1,5 @@
-//! A task's copy of the project that has grown past what a sandbox is handed (`fence::copy::Limits`: 4 GiB, or
-//! 200,000 files), as an agent's builds make it grow. Every turn needs a sandbox, a message's, a workflow's and an
+//! A task's copy of the project that has grown past what a sandbox is handed ([`Engine::copy_limits`]: with nothing
+//! set, the project's own size and 4 GB), as an agent's builds make it grow. Every turn needs a sandbox, a message's, a workflow's and an
 //! update's alike, so such a task could do nothing more until somebody deleted files by hand.
 //!
 //! It is made smaller in steps, and the copy is made once more as soon as it fits ([`Engine::copy_or_clear`]). What may
@@ -23,7 +23,9 @@ use fence::copy::{InReport, Limits};
 use fence::sys;
 use worktree::made_again::{Kind, LeftOut, Tree};
 
-use crate::copy_size::{bytes_words, count_words, limits, too_big};
+use crate::copy_size::{
+    beside, bytes_words, count_words, most_words, too_big, Own, MORE_IN_SETTINGS,
+};
 use crate::disk::disk_short;
 
 use super::*;
@@ -237,8 +239,7 @@ fn inside(top: &Path, rel: &str) -> Vec<String> {
 
 /// The biggest of a copy's files that `skip` does not name, the biggest first. A folder that holds nearly all of it says
 /// little: what is in it is named instead.
-fn biggest_own(top: &Path, skip: &HashSet<&str>) -> Vec<(String, Size)> {
-    let limits = limits();
+fn biggest_own(top: &Path, skip: &HashSet<&str>, limits: &Limits) -> Vec<(String, Size)> {
     let mut at = String::new();
     loop {
         let mut all: Vec<(String, Size)> = inside(top, &at)
@@ -249,28 +250,28 @@ fn biggest_own(top: &Path, skip: &HashSet<&str>) -> Vec<(String, Size)> {
                 (rel, size)
             })
             .collect();
-        all.sort_by(|a, b| b.1.share(&limits).total_cmp(&a.1.share(&limits)));
-        let whole: f64 = all.iter().map(|(_, s)| s.share(&limits)).sum();
+        all.sort_by(|a, b| b.1.share(limits).total_cmp(&a.1.share(limits)));
+        let whole: f64 = all.iter().map(|(_, s)| s.share(limits)).sum();
         let into = all.first().filter(|(rel, size)| {
-            size.share(&limits) > 0.9 * whole
+            size.share(limits) > 0.9 * whole
                 && std::fs::symlink_metadata(top.join(rel)).is_ok_and(|m| m.is_dir())
                 // One folder of many small files is the thing to name.
                 && inside(top, rel)
                     .iter()
-                    .any(|c| measure(top, c, skip).share(&limits) >= 0.1)
+                    .any(|c| measure(top, c, skip).share(limits) >= 0.1)
         });
         if let Some((rel, _)) = into {
             at = rel.clone();
             continue;
         }
-        all.retain(|(_, size)| size.share(&limits) >= WORTH_NAMING);
+        all.retain(|(_, size)| size.share(limits) >= WORTH_NAMING);
         all.truncate(NAMED);
         return all;
     }
 }
 
 /// What is in `work` and not in `worktree`, or with another size there: the highest folders that are new, and files.
-fn new_in(work: &Path, worktree: &Path) -> Vec<(String, Size)> {
+fn new_in(work: &Path, worktree: &Path, limits: &Limits) -> Vec<(String, Size)> {
     let none = HashSet::new();
     let mut open = inside(work, "");
     let mut new = Vec::new();
@@ -287,9 +288,8 @@ fn new_in(work: &Path, worktree: &Path) -> Vec<(String, Size)> {
             }
         }
     }
-    let limits = limits();
-    new.sort_by(|a, b| b.1.share(&limits).total_cmp(&a.1.share(&limits)));
-    new.retain(|(_, size)| size.share(&limits) >= WORTH_NAMING);
+    new.sort_by(|a, b| b.1.share(limits).total_cmp(&a.1.share(limits)));
+    new.retain(|(_, size)| size.share(limits) >= WORTH_NAMING);
     new.truncate(NAMED);
     new
 }
@@ -330,9 +330,8 @@ fn list_of(gone: &[(String, Size)]) -> String {
 }
 
 /// Folders with their sizes, the biggest first.
-fn sized(top: &Path, found: Vec<String>) -> Vec<(String, Size)> {
+fn sized(top: &Path, found: Vec<String>, limits: &Limits) -> Vec<(String, Size)> {
     let none = HashSet::new();
-    let limits = limits();
     let mut all: Vec<(String, Size)> = found
         .into_iter()
         .map(|rel| {
@@ -340,12 +339,12 @@ fn sized(top: &Path, found: Vec<String>) -> Vec<(String, Size)> {
             (rel, size)
         })
         .collect();
-    all.sort_by(|a, b| b.1.share(&limits).total_cmp(&a.1.share(&limits)));
+    all.sort_by(|a, b| b.1.share(limits).total_cmp(&a.1.share(limits)));
     all
 }
 
-fn fits(top: &Path) -> bool {
-    measure(top, "", &HashSet::new()).share(&limits()) <= 1.0
+fn fits(top: &Path, limits: &Limits) -> bool {
+    measure(top, "", &HashSet::new()).share(limits) <= 1.0
 }
 
 /// Move the folder at `rel` below `top` into `kept`, a new folder on the same disk. No link is followed. `ended`: its
@@ -425,6 +424,19 @@ impl Engine {
         sid: i64,
         worktree: &Path,
     ) -> R<InReport> {
+        // A smaller project fits in the room that is looked after anyway (`disk_room.rs`).
+        let own = Own::at(worktree).bytes;
+        if own > beside().max_bytes && disk_short(&self.home, own) {
+            return Err(no(
+                409,
+                format!(
+                    "the agent could not start: it needs a copy of your project, which is {}, and the disk has too \
+                     little room for one. Make room on the disk, then try again",
+                    bytes_words(own)
+                ),
+            ));
+        }
+        fence.set_limits(self.copy_limits(worktree));
         // What was copied until a refusal goes, whatever comes next: it is gigabytes, and a copy starts from nothing.
         let mut hand_in = || {
             fence.hand_in(worktree).inspect_err(|_| {
@@ -473,6 +485,7 @@ impl Engine {
         let top = tree.copy.unwrap_or(tree.worktree);
         let kept = self.kept_out_by_workroom(task);
         let (mut gone, mut aside, mut left) = (Vec::new(), Vec::new(), Vec::new());
+        let limits = self.copy_limits(tree.worktree);
         let looked = |found: Result<Vec<String>, String>| {
             sized(
                 top,
@@ -484,6 +497,7 @@ impl Engine {
                     );
                     Vec::new()
                 }),
+                &limits,
             )
         };
         for (rel, size) in looked(tree.caches(&kept)) {
@@ -492,7 +506,7 @@ impl Engine {
                 Err(e) => left.push(format!("{rel}/ ({e})")),
             }
         }
-        if !gone.is_empty() && fits(top) {
+        if !gone.is_empty() && fits(top, &limits) {
             last = again();
         }
         if refused(&last) {
@@ -507,7 +521,7 @@ impl Engine {
                         continue;
                     }
                 }
-                if fits(top) {
+                if fits(top, &limits) {
                     last = again();
                     if !refused(&last) {
                         break;
@@ -615,15 +629,19 @@ impl Engine {
     /// What is big in a work copy, in plain words, for an agent that can delete it itself: the caches and the build
     /// folders a build makes again, then what else git leaves out, with why it is not among those.
     pub(super) fn big_words(&self, task: &Value, tree: Tree) -> String {
-        let limits = limits();
+        let limits = self.copy_limits(tree.worktree);
         let top = tree.copy.unwrap_or(tree.worktree);
         let kept = self.kept_out_by_workroom(task);
         let worth = |mut all: Vec<(String, Size)>| {
             all.retain(|(_, size)| size.share(&limits) >= WORTH_NAMING);
             all
         };
-        let caches = worth(sized(top, tree.caches(&kept).unwrap_or_default()));
-        let folders = worth(sized(top, tree.build_folders(&kept).unwrap_or_default()));
+        let caches = worth(sized(top, tree.caches(&kept).unwrap_or_default(), &limits));
+        let folders = worth(sized(
+            top,
+            tree.build_folders(&kept).unwrap_or_default(),
+            &limits,
+        ));
         let known: HashSet<&str> = caches
             .iter()
             .chain(&folders)
@@ -648,10 +666,9 @@ impl Engine {
         other.sort_by(|a, b| b.0.share(&limits).total_cmp(&a.0.share(&limits)));
         other.truncate(OFFERED);
         let mut text = format!(
-            "it is {}, and a sandbox takes at most {} and {} files.",
+            "it is {}, and a sandbox takes at most {}.",
             measure(top, "", &HashSet::new()).words(),
-            bytes_words(limits.max_bytes),
-            count_words(limits.max_files)
+            most_words(&limits)
         );
         if !caches.is_empty() {
             text.push_str(&format!(
@@ -686,7 +703,7 @@ impl Engine {
             .row("projects", task["project_id"].as_i64().unwrap_or(0))
             .unwrap_or(Value::Null);
         let folder = PathBuf::from(project.folder());
-        let limits = limits();
+        let limits = self.copy_limits(worktree);
         let tree = Tree {
             worktree,
             copy: None,
@@ -705,7 +722,11 @@ impl Engine {
             })
             .collect();
         let not_own: Vec<String> = offered.iter().map(|(path, ..)| path.clone()).collect();
-        let own = biggest_own(worktree, &not_own.iter().map(String::as_str).collect());
+        let own = biggest_own(
+            worktree,
+            &not_own.iter().map(String::as_str).collect(),
+            &limits,
+        );
         offered.retain(|(_, size, _)| size.share(&limits) >= WORTH_NAMING);
         offered.sort_by(|a, b| b.1.share(&limits).total_cmp(&a.1.share(&limits)));
         offered.truncate(OFFERED);
@@ -768,6 +789,9 @@ impl Engine {
                         .to_string(),
                 );
             }
+            ways.push(format!(
+                "Or allow more, with {MORE_IN_SETTINGS}, then {again}."
+            ));
             if !offered.is_empty() {
                 ways.push(
                     "The buttons below remove files from this task's copy. That helps, but is not enough by itself."
@@ -777,9 +801,8 @@ impl Engine {
         }
 
         let mut details = format!(
-            "An agent works in a sandbox, which takes at most {} and {} files.\nThis task's copy: {}, {} files, in {}",
-            bytes_words(limits.max_bytes),
-            count_words(limits.max_files),
+            "An agent works in a sandbox, which takes at most {} here.\nThis task's copy: {}, {} files, in {}",
+            most_words(&limits),
             bytes_words(total.bytes),
             count_words(total.entries),
             worktree.display()
@@ -793,7 +816,7 @@ impl Engine {
         let folders = tree
             .build_folders(&self.kept_out_by_workroom(task))
             .unwrap_or_default();
-        if sized(worktree, folders)
+        if sized(worktree, folders, &limits)
             .first()
             .is_some_and(|(_, size)| disk_short(&self.home, size.bytes))
         {
@@ -841,9 +864,9 @@ impl Engine {
         work: &Path,
         why: &str,
     ) -> (String, String) {
-        let limits = limits();
+        let limits = self.copy_limits(worktree);
         let total = measure(work, "", &HashSet::new());
-        let new = new_in(work, worktree);
+        let new = new_in(work, worktree, &limits);
         let mut text = format!(
             "The agent's work could not be brought into this task, because its copy of your project has grown too big. \
              It is {}.",
@@ -891,7 +914,7 @@ impl Engine {
             let task = self.row("tasks", task_id)?;
             // Of the task's own work only what is big enough to have been offered.
             let made = made_in(&task, tree).contains(&path)
-                && measure(&worktree, &path, &HashSet::new()).share(&limits()) >= WORTH_NAMING;
+                && measure(&worktree, &path, &HashSet::new()).share(&self.copy_limits(&worktree)) >= WORTH_NAMING;
             if !made && !found.iter().any(|l| l.path == path) {
                 return Err(no(
                     409,
@@ -935,7 +958,8 @@ impl Engine {
             &subject(task_id),
             json!({"paths": [path], "bytes": size.bytes}),
         );
-        let fits = left.share(&limits()) <= 1.0;
+        let limits = self.copy_limits(&worktree);
+        let fits = left.share(&limits) <= 1.0;
         let next = if fits {
             format!(
                 "It is small enough for the agent now: {}.",
@@ -945,7 +969,7 @@ impl Engine {
         } else {
             format!(
                 "It is still too big: {}. What else you can do is said above.",
-                left.too_much(&limits())
+                left.too_much(&limits)
             )
         };
         self.emit(
@@ -1016,10 +1040,11 @@ impl Engine {
         }
         // No agent works in the copy of a finished task.
         let ended = TaskState::is_closed(&self.row("tasks", task_id)?);
-        if !ended && after.share(&limits()) > 1.0 {
+        let limits = self.copy_limits(&worktree);
+        if !ended && after.share(&limits) > 1.0 {
             return Err(not(format!(
                 "with it this task's copy of your project would be too big for the agent again ({})",
-                after.part(after.by_files(&limits()))
+                after.part(after.by_files(&limits))
             )));
         }
         // A sandbox made meanwhile lacks it: the next turn's is filled anew.
