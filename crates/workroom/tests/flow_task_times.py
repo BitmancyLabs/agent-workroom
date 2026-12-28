@@ -75,8 +75,8 @@ def task_times(base, others):
     check(v["lines"][-1]["what"] == "wait" and v["lines"][-1]["for"] is None,
           "what the record does not explain is not known", json.dumps(v))
     code, said = run("times", t)
-    check(code == 0 and "waited for a person's answer" in said and "by Claude Code" in said and "the project's check, passed" in said
-          and "why is not known" in said and "Agents worked:" in said and "In all:" in said and "Cost in all:   $" in said, "the command says it in words", said)
+    check(code == 0 and "waited for a person's answer" in said and "by Claude Code" in said and f"the project's check {checks[0]['check']}, passed" in said
+          and "512 tokens new, 2.2 thousand from the cache, 300 written" in said and "while no agent worked, 0 s beside a turn" in said and "why is not known" in said and "Agents worked:" in said and "In all:" in said and "Cost in all:   $" in said, "the command says it in words", said)
     code, said = run("times", t, "--json")
     check(code == 0 and json.loads(said)["lines"][:-1] == v["lines"][:-1], "--json is the route's answer", said)
 
