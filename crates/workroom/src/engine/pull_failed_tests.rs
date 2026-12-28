@@ -616,6 +616,11 @@ fn where_github_refuses_the_words_say_which_sign_in_lacks_what() {
         );
         let told = text(&o.p.e.online_failure(t).unwrap(), "output").to_string();
         assert!(!told.contains("Read and write"), "{told}");
+        // Kept for the project too, which its settings show.
+        let project = o.p.e.row("projects", o.p.project).unwrap();
+        let kept = text(&project, "check_ci_refused");
+        assert!(kept.contains(&format!("The key that {whose}")), "{kept}");
+        assert_eq!(o.p.notices("project-"), 1);
     }
 }
 

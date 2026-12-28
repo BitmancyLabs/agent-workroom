@@ -1628,7 +1628,12 @@ impl Engine {
         let word = match column {
             "check_fix" => "check_fix = ?1",
             "check_ci" => "check_ci = ?1",
-            "check_ci_again" => "check_ci_again = ?1",
+            // Turned off, no refusal is shown any more, and each sign-in's `{}` stays: the person was told (`ci_ask_went`).
+            "check_ci_again" => {
+                "check_ci_again = ?1, check_ci_refused = CASE WHEN ?1 = '' AND check_ci_refused != '' \
+                THEN (SELECT json_group_object(key, json('{}')) FROM json_each(check_ci_refused)) \
+                ELSE check_ci_refused END"
+            }
             _ => "check_needs = ?1",
         };
         let sql = project_folder::set(word, 2);

@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { queryClient } from "../../lib/query";
-import { ago, restEnds } from "../../lib/time";
+import { ago, dateTime, restEnds } from "../../lib/time";
 import { afterTurns, checkWhen, finishButton, type CheckWhen } from "../../lib/words";
 import { Switch } from "@/components/ui/switch";
 import { CardFoot, CardRow, CommandRow, useCardSave, useField } from "./cards";
@@ -28,6 +28,18 @@ function ReadyLine({ p }: { p: any }) {
       {said.output ? <details><summary>What it printed</summary><pre className="whitespace-pre-wrap break-words">{said.output}</pre></details> : null}
     </div>
   );
+}
+
+// That GitHub refused the last ask to run what failed once more, for a right the key lacks: a line for each sign-in, gh's
+// and git's (`check_ci_refused`, engine/check_ci.rs). A line goes away with the next ask of that sign-in that GitHub
+// takes, and all do when the setting is turned off.
+function AgainRefused({ p }: { p: any }) {
+  let said: any = {};
+  try { said = JSON.parse(p.check_ci_refused || "{}"); } catch { /* none */ }
+  const refused = Object.entries<any>(said).filter(([, r]) => r.why);
+  if (!refused.length) return null;
+  return <div id="ps-check-ci-again-refused">{refused.map(([who, r]) =>
+    <p key={who} className="warn-text small">{`GitHub refused this the last time, ${dateTime(r.ts)}, so what failed was not run once more. ${r.why}`}</p>)}</div>;
 }
 
 // The command Workroom runs on a task's work after each turn of the agent: any command that ends with 0 when the work is
@@ -106,6 +118,7 @@ export function ProjectCheck({ p }: { p: any }) {
       {inCi ? <CardRow name="check.ci-again" label="Run what failed in CI once more" htmlFor="ps-check-ci-again" help="For tests that fail now and then without a fault in the work. When a check in the project's CI fails and none of its lines names a file the task changed, Workroom asks GitHub to run what failed once more, and only the second time counts. A check that passes then has passed, and Workroom still says what failed the first time. A failure that names a changed file counts at once. What it costs: Workroom waits for all of the commit's checks before it asks, the second run takes its time, and a real fault that names no changed file reaches the agent only after it. Both runs together have the time a check may take: an hour, unless you changed it in Settings. The same holds for a check that fails later, on the pull request that Workroom opened for a task: the task waits until the second run has ended, up to two hours, and only then does its agent get the failure. Off: every failure counts at once.">
         <Switch id="ps-check-ci-again" checked={again} onCheckedChange={setAgain} aria-label="Run what failed in the project's CI once more" />
       </CardRow> : null}
+      {inCi ? <AgainRefused p={p} /> : null}
       <CardRow name="check.browsers" label="It uses a browser" htmlFor="ps-check-browsers" help="Shows the check this machine's Playwright browsers, read-only (PLAYWRIGHT_BROWSERS_PATH), and its fonts, for page tests.">
         <Switch id="ps-check-browsers" checked={browsers} onCheckedChange={setBrowsers} aria-label="The check uses a browser" />
       </CardRow>

@@ -12,6 +12,15 @@ use crate::{budgets, workspaces};
 /// In place of a workspace's id: what is in none of the organization's. No id starts so.
 const IN_NONE: &str = "-";
 
+/// How the keys begin of the notices about a project and no item of it; its number comes next.
+pub(super) const OF_PROJECT: &str = "project-";
+
+/// The project that a notice is about when it is about no item.
+pub(super) fn project_told_of(notice: &Value) -> Option<i64> {
+    let rest = notice["key"].as_str()?.strip_prefix(OF_PROJECT)?;
+    rest.split('-').next()?.parse().ok()
+}
+
 pub(crate) struct Placing {
     known: HashSet<String>,
     projects: HashMap<i64, String>,
@@ -122,13 +131,16 @@ impl Placing {
         self.rooms.get(&id).map(String::as_str)
     }
 
-    /// Where a notice is: at its task or its team chat. One about neither (a new version) is this computer's.
+    /// Where a notice is: at its task, its team chat or its project. One about none (a new version) is this computer's.
     pub(super) fn of_notice(&self, notice: &Value, org: &str) -> Place {
         let id = |key: &str| notice[key].as_i64().filter(|n| *n != 0);
         let at = match (id("room_id"), id("task_id")) {
             (Some(room), _) => self.rooms.get(&room).map(String::as_str),
             (None, Some(task)) => self.of_task(task),
-            (None, None) => return Place::Computer,
+            (None, None) => match project_told_of(notice) {
+                Some(project) => self.of_project(project),
+                None => return Place::Computer,
+            },
         };
         seen_from(org, at)
     }
@@ -672,6 +684,9 @@ mod tests {
         assert_eq!(at(20, 0), Place::Elsewhere);
         assert_eq!(at(0, 5), Place::Elsewhere);
         assert_eq!(at(0, 0), Place::Computer);
+        let of = |key: &str| p.of_notice(&json!({"key": key}), "default");
+        assert_eq!(of("project-1-99"), Place::Here);
+        assert_eq!(of("project-2-99"), Place::Elsewhere);
         // A task that is not there any more cannot be placed, so it is not shown as this organization's.
         assert_eq!(at(99, 0), Place::Elsewhere);
     }

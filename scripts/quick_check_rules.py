@@ -203,6 +203,7 @@ RULES = [
     (ENGINE + "levels.rs", "flow:project_controls page:project"),
     (ENGINE + "project_*", "page:project"),
     (ENGINE + "notices.rs", "page:bell"),
+    (ENGINE + "notice_row.rs", "page:bell"),
     (ENGINE + "news.rs", "page:whatsnew"),
     # The rest of the program.
     (SRC + "api/*", "flow:walk flow:record_waits page:sign-in page:live"),

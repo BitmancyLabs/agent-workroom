@@ -525,8 +525,11 @@ copy of your files. What it wrote comes back through one checked path, and you r
    meanwhile waits for the run it finds and does not ask again. When GitHub refuses the ask, the first failure
    stands and the output says why. Where GitHub refuses that ask, or the ask to cancel a run of a check that is
    stopped or gives up waiting for the run to begin, for lack of permission, the check also says once which
-   permission gh's key needs ("Actions: Read and write" for the repository). The time a check may take holds for both
-   times together: past them the check could not run, which goes to you and not to the agent.
+   permission gh's key needs ("Actions: Read and write" for the repository). An ask to run something once more that is
+   refused for that, here or for a pull request (below), is also kept for the project (`check_ci_refused`: when, and which
+   key needs what), for gh's key and git's apart: it stands beside the setting, and you get one notification for each key,
+   until GitHub takes an ask with that key or you turn the setting off (then the next notification still comes only after
+   an ask with that key was taken). The time a check may take holds for both times together: past them the check could not run, which goes to you and not to the agent.
    What else a check may use is yours to turn on, for each project: sandboxes of its own (the calls
    that takes are open in the check's sandbox, which has no relay to the network; of the agents, they are open to Claude
    Code alone, for the sandbox it puts each command in:

@@ -649,6 +649,10 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         // what a check in the project's CI does about a failure that names no file the commit changes: empty takes
         // it as the check's failure, `once` has the CI run what failed once more first (`engine/check_ci.rs`)
         ("projects", "check_ci_again"),
+        // how GitHub refused the last ask to do so because the sign-in lacks a right, as JSON: for `gh`'s and for `git`'s
+        // the `ts` and `why`, or `{}` once the person has turned the setting off since; one whose last ask GitHub took, or
+        // that made none, is not in it, and it is empty with neither
+        ("projects", "check_ci_refused"),
         // a command of the person's that looks at what a task changed, for its agent while it works; never the
         // project's check; empty is none (`engine/quick_check.rs`)
         ("projects", "quick_check"),
