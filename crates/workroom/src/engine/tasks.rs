@@ -861,16 +861,21 @@ impl Engine {
         if task["state"] != TaskState::Merged {
             // Written for certain first: a task that is not marked would look as if its work were still to go in.
             self.db(|c| task_state(c, task_id, TaskState::Merged, "merged"))?;
-            // The page shows a note with `went_in_check` in sight, not in a folded group.
+            // The page shows a note with `went_in_check` or `warn` in sight, not in a folded group.
             let although = match check["words"].as_str() {
                 Some(words) => format!(" It was finished although its check {words}."),
                 None => String::new(),
+            };
+            // Of a part's work too the task's own finish says it, once.
+            let left = match part {
+                true => String::new(),
+                false => self.and_not_brought_back(task_id),
             };
             self.emit(
                 told_in,
                 0,
                 "note",
-                json!({"went_in_check": check["id"], "text": if part && plain {
+                json!({"went_in_check": check["id"], "warn": !left.is_empty(), "text": if part && plain {
                     format!("The task's work in {name} is in its folder now.")
                 } else if part {
                     format!("Merged {branch} into {base} of {name}: {}.{}", &sha[..sha.len().min(10)], tidied.words(branch, base))
@@ -884,7 +889,7 @@ impl Engine {
                     format!("{merged} The project here has it: {}.{}{own_source}", &sha[..sha.len().min(10)], tidied.words(branch, base))
                 } else {
                     format!("Merged {branch} into {base} in the project folder: {}.{}{own_source}", &sha[..sha.len().min(10)], tidied.words(branch, base))
-                } + if plain { &tidied.stays } else { "" } + &although}),
+                } + if plain { &tidied.stays } else { "" } + &although + &left}),
             );
             self.set_task(task_id, TaskState::Merged, "merged");
         }
@@ -1620,7 +1625,12 @@ impl Engine {
         } else {
             format!("Task discarded. Its worktree is removed; the branch {branch} stays in the project (git branch -D {branch} removes it).")
         };
-        self.emit(task_id, 0, "note", beside.note(text));
+        let left = self.and_not_brought_back(task_id);
+        let mut note = beside.note(text + &left);
+        if !left.is_empty() {
+            note["warn"] = json!(true);
+        }
+        self.emit(task_id, 0, "note", note);
         self.set_task(task_id, TaskState::Discarded, "discarded");
         lock(&self.not_saved).remove(&task_id);
         Ok(json!({"ok": true}))

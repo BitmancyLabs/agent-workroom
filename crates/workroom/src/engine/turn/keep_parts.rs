@@ -12,7 +12,9 @@
 
 use super::keep_work::{may_conclude, not_combined, takeback_lines};
 use super::*;
-use crate::engine::part_copies::{has_worktree, PartCopy, MORE};
+use crate::engine::big_copy::UNTIL_A_NEW_ONE;
+use crate::engine::not_kept::what_helps;
+use crate::engine::part_copies::{PartCopy, MORE};
 
 /// The file in a session's folder that says which further copy belongs to which part: `[{"name", "part"}]`.
 const LIST: &str = "parts.json";
@@ -25,8 +27,8 @@ pub(super) struct KeptParts {
     pub tokens: Vec<String>,
     /// How many files the take-backs left out.
     pub left_out: usize,
-    /// Why work is still in the sandbox, when some is.
-    pub pending: Option<String>,
+    /// Why work is still in the sandbox, each with its project's name.
+    pub pending: Vec<String>,
     /// The files with two versions that a message's turn left as they were, which is no problem of the turn.
     pub open: Vec<String>,
 }
@@ -202,23 +204,25 @@ impl Engine {
                 json!({"part_of": task_id, "session": sid, "turn": ctx.turn_id, "what": what, "why": clip(why, 1000)}),
             );
         };
-        let taken = {
+        let (taken, copy) = {
             let mut fence = lock(&live.fence);
-            if let Some(copy) = fence.more_copy(&part.name) {
-                let gone = wall::drop_placeholders(&copy, &part.worktree);
+            let copy = fence.more_copy(&part.name);
+            if let Some(copy) = &copy {
+                let gone = wall::drop_placeholders(copy, &part.worktree);
                 self.say_placeholders(task_id, sid, gone);
             }
             fence.set_limits(self.copy_limits(&part.worktree));
-            fence.take_back_more(&part.name)
+            (fence.take_back_more(&part.name), copy.unwrap_or_default())
         };
         let receipt = match taken {
             Ok(receipt) => receipt,
             Err(e) => {
                 let why = e.to_string();
+                let helps = what_helps(&why, &Tree::of(part), &copy);
                 let text = format!(
-                    "the work in {} could not be brought out of the sandbox: {why}. It is still there, in the copy {}",
+                    "the work in {} could not be brought out of the sandbox: {why}. Nothing is deleted: it is still in {}.{helps}{UNTIL_A_NEW_ONE}",
                     part.project,
-                    part.here()
+                    copy.display()
                 );
                 self.emit(
                     task_id,
@@ -227,10 +231,10 @@ impl Engine {
                     json!({"text": format!("Not brought back: {text}."), "error": true}),
                 );
                 problem("take-back", &why);
-                kept.pending
-                    .get_or_insert(format!("{}: {why}", part.project));
+                kept.pending.push(format!("{}: {why}", part.project));
                 kept.problems.push(text);
-                return String::new();
+                // Its branch did not move: the next turn goes on in the same copy, and can bring this back.
+                return part.held.clone();
             }
         };
         let rep = receipt.report();
@@ -373,8 +377,13 @@ impl Engine {
     }
 
     /// A start of Workroom after a turn was cut: what it had written in the other projects comes back too, by the list
-    /// written when they were handed in. What can't be brought back stays where it is.
-    pub(in crate::engine) fn recover_parts(&self, sid: i64, task_id: i64) {
+    /// written when they were handed in. What can't be brought back stays where it is: why goes to `outside`.
+    pub(in crate::engine) fn recover_parts(
+        &self,
+        sid: i64,
+        task_id: i64,
+        outside: &mut Vec<String>,
+    ) {
         let dir = self.home.join("sessions").join(format!("s{sid}"));
         let Some(list) = std::fs::read_to_string(dir.join(LIST))
             .ok()
@@ -394,7 +403,7 @@ impl Engine {
             let Ok(row) = self.row("tasks", id) else {
                 continue;
             };
-            if !work.is_dir() || !handed.is_file() || !has_worktree(&row) {
+            if !work.is_dir() || !handed.is_file() {
                 continue;
             }
             let project = self.row("projects", row["project_id"].as_i64().unwrap_or(0));
@@ -419,7 +428,7 @@ impl Engine {
                         part.project
                     ),
                 );
-                self.work_is_pending(sid, &format!("{}: {why}", part.project));
+                outside.push(format!("{}: {why}", part.project));
                 continue;
             }
             let message = format!("T{task_id}: recovered after a stop mid-turn");
@@ -450,16 +459,5 @@ impl Engine {
             return None;
         }
         self.name_parts(task_id, wt).ok().flatten()
-    }
-
-    /// The session's folder holds work that did not come out of it: it is kept when the next sandbox is made.
-    pub(super) fn work_is_pending(&self, sid: i64, why: &str) {
-        let _ = self.db(|c| {
-            db::exec(
-                c,
-                "UPDATE sessions SET work_pending = ?1 WHERE id = ?2",
-                params![clip(why, 600), sid],
-            )
-        });
     }
 }

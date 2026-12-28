@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-28",
+  "time": "06:05",
+  "kind": "fixed",
+  "title": "Workroom says when some of an agent's work is missing",
+  "body": "Sometimes files an agent wrote can't be added to its task, for example because a folder is locked. The task now says what helps, and Finish and Discard tell you where those files are. A restart no longer loses them.",
+  "open": "",
+  "moved": []
+}

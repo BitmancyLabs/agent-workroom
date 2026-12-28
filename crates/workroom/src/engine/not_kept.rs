@@ -7,6 +7,10 @@
 use super::part_copies::PartCopy;
 use super::*;
 
+/// Why work is still outside, after how many files it is, where a sandbox ended with files its take-back left out.
+pub(super) const LEFT_OUT: &str =
+    " files were left out of a take-back in which files holding a sign-in token were put back";
+
 /// The largest file looked at.
 const LARGEST_READ: usize = 8 << 20;
 
@@ -41,7 +45,125 @@ impl<'a> Tree<'a> {
     }
 }
 
+/// The first folder or file on the way to `rel` in `top` that this user can't open.
+fn closed_at(top: &Path, rel: &str) -> Option<PathBuf> {
+    use rustix::fs::{access, Access};
+    let (mut at, mut left) = (top.to_path_buf(), Path::new(rel).components());
+    loop {
+        // Asked, never opened: the agent may have put a pipe there.
+        let need = match at.is_dir() {
+            true => Access::READ_OK | Access::EXEC_OK,
+            false => Access::READ_OK,
+        };
+        if access(&at, need) == Err(rustix::io::Errno::ACCESS) {
+            return Some(at);
+        }
+        at.push(left.next()?);
+    }
+}
+
+/// What helps where work could not be brought out of the sandbox because a folder or file can't be opened: who opens it
+/// goes by where it is closed, in the task's folder (`tree`) or in the agent's `copy`. The fence's words (`why`) name it,
+/// but do not always say on which side. Empty for any other reason.
+pub(super) fn what_helps(why: &str, tree: &Tree, copy: &Path) -> String {
+    let name = why.contains("(os error 13)").then(|| {
+        let quoted = why.get(why.find('"')?..=why.rfind('"')?)?;
+        serde_json::from_str::<String>(quoted).ok()
+    });
+    let Some(name) = name.flatten() else {
+        return String::new();
+    };
+    let rel = match name.as_str() {
+        "the work copy" | "the host folder" => "",
+        rel => rel,
+    };
+    if let Some(at) = closed_at(tree.wt, rel) {
+        format!(
+            " You can't open {}, which is in this task's folder. Open it again (chmod u+rwX), then send a message to this \
+             task: this work is brought back with that turn's.",
+            at.display()
+        )
+    } else if let Some(at) = closed_at(copy, rel) {
+        let rel = at.strip_prefix(copy).unwrap_or(&at).to_string_lossy();
+        format!(
+            " In the agent's own copy {} is closed. Ask the agent in a message to open it again: this work is brought back \
+             at the end of that turn.",
+            tree.named(if rel.is_empty() { "." } else { &rel })
+        )
+    } else {
+        String::new()
+    }
+}
+
+/// What the agent is told of what it had written, when a turn that was cut goes on. `outside`: not all of it came back.
+pub(super) fn written_so_far(outside: bool, committed: bool) -> &'static str {
+    if outside {
+        " Workroom could not bring back all you had written, so some of it may not be in your working folder."
+    } else if committed {
+        " What you had written so far was kept and committed."
+    } else {
+        " What you had written so far was kept."
+    }
+}
+
 impl Engine {
+    /// Write down why work of a session's is still in its folder, the task's own and each other project's, or that all of
+    /// it came out (none). While this stands nothing empties that folder.
+    pub(super) fn work_is_outside(&self, sid: i64, why: &[String]) {
+        let why: Vec<String> = why.iter().map(|w| clip(w, 600)).collect();
+        self.save("what of a turn's work is still outside", |c| {
+            db::exec(
+                c,
+                "UPDATE sessions SET work_pending = ?1 WHERE id = ?2 AND work_pending != ?1",
+                params![why.join("; "), sid],
+            )
+            .map(|_| ())
+        });
+    }
+
+    /// Of what is written down there, the files a take-back left out: bringing the rest back does not settle them.
+    pub(super) fn left_out_before(&self, sid: i64) -> Vec<String> {
+        let row = self.row("sessions", sid).unwrap_or_default();
+        let why = row["work_pending"].as_str().unwrap_or("").split("; ");
+        why.filter(|w| w.ends_with(LEFT_OUT))
+            .map(String::from)
+            .collect()
+    }
+
+    /// For a person: that not all a task's agent wrote was brought back, why, and where those files are. None where it was.
+    pub(super) fn not_brought_back(&self, task_id: i64) -> Option<String> {
+        let rows = self.db(|c| {
+            db::rows(
+                c,
+                "SELECT id, work_pending FROM sessions WHERE task_id = ?1 AND work_pending != '' ORDER BY id",
+                params![task_id],
+            )
+        });
+        let said = rows.unwrap_or_default().into_iter().filter_map(|s| {
+            let dir = self.home.join("sessions").join(format!("s{}", s["id"]));
+            // As the next sandbox names it (`live_for`): with other projects' copies there, the folder of them all.
+            let at = match dir.join(part_copies::MORE).is_dir() {
+                true => dir,
+                false => dir.join("work"),
+            };
+            at.is_dir().then(|| {
+                let why = s["work_pending"].as_str().unwrap_or("");
+                format!(
+                    "Not all of what the agent wrote was brought back ({why}). Those files are in {}.",
+                    at.display()
+                )
+            })
+        });
+        Some(said.collect::<Vec<_>>().join(" ")).filter(|s| !s.is_empty())
+    }
+
+    /// The same to follow a sentence of the conversation's, which stays true once the files are moved.
+    pub(super) fn and_not_brought_back(&self, task_id: i64) -> String {
+        self.not_brought_back(task_id).map_or(String::new(), |left| {
+            format!(" {left} When the agent works on this task again they are moved, and the conversation says where to.")
+        })
+    }
+
     /// Put back every file with new content that holds something shaped like a sign-in token. `also` are files to look
     /// at that git may ignore. Gives what to say when a file that would be committed was one. An error means that one
     /// may still be there.
@@ -176,5 +298,45 @@ impl Engine {
             ));
         }
         worktree::commit_all(wt, &format!("T{task_id}: {what}"), &self.agent_id(task_id))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn who_opens_what_is_closed_goes_by_where_it_is_closed_and_not_by_the_words() {
+        let top = std::env::temp_dir().join(format!("workroom-closed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&top);
+        let (task, copy) = (top.join("task"), top.join("copy"));
+        for side in [&task, &copy] {
+            std::fs::create_dir_all(side.join("a/b")).unwrap();
+            std::fs::write(side.join("a/b/c \"d\".txt"), "x").unwrap();
+        }
+        let helps = |why: &str| what_helps(why, &Tree::own(&task), &copy);
+        let shut = |at: PathBuf, bits| {
+            std::fs::set_permissions(at, std::fs::Permissions::from_mode(bits)).unwrap()
+        };
+        // The same words for either side, with quotes in the name.
+        let why = r#"refused: cannot compare "a/b/c \"d\".txt": Permission denied (os error 13)"#;
+        assert_eq!(helps(why), "", "closed on neither side");
+        // Not by its own bits: the folder above it, which can be listed and not entered.
+        shut(copy.join("a"), 0o600);
+        assert!(helps(why).contains("the agent's own copy a is closed"));
+        shut(task.join("a/b/c \"d\".txt"), 0);
+        assert!(helps(why).contains(&format!("can't open {}", task.join("a/b/c").display())));
+        shut(copy.join("a"), 0o700);
+        assert_eq!(helps(&why.replace("os error 13", "os error 5")), "");
+        assert_eq!(
+            helps(r#"refused: folders nested more than 100 deep at "a/b""#),
+            ""
+        );
+        shut(copy.clone(), 0);
+        let whole = r#"refused: cannot list "the work copy": Permission denied (os error 13)"#;
+        assert!(helps(whole).contains("the agent's own copy . is closed"));
+        shut(copy, 0o700);
+        std::fs::remove_dir_all(&top).unwrap();
     }
 }

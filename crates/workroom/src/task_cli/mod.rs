@@ -1106,6 +1106,12 @@ fn finish(client: &Client, given: &Given) -> Done {
     let diff = client.get(&format!("/api/tasks/{id}/diff"));
     let now = status(client, id)?;
     // The page shows these before it asks; here nobody is asked, so they stop it unless the caller says so.
+    let left = diff.as_ref().map_or("", |diff| text(diff, "left_behind"));
+    if !left.is_empty() && text(&now, "state") == "idle" && !given.on("--anyway") {
+        return Err(Fault::Failed(format!(
+            "not finished: {left} See `workroom task show {id}`. --anyway finishes the task without them"
+        )));
+    }
     // Work that is done and whose check still runs waits for that in the line, as on the page; so does what was sent back
     // once it is finished again.
     // A quick check that runs then gives way to the check that Finish starts.

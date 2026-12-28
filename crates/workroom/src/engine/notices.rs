@@ -368,6 +368,9 @@ impl Engine {
         let work = match access {
             Access::Reads => "It only read the work.",
             Access::Tries => "It tried things in a copy, and nothing of that is kept.",
+            Access::Writes if self.not_brought_back(task_id).is_some() => {
+                "Not all of its work was brought back: the task says where it is."
+            }
             Access::Writes => "Its work so far is kept.",
         };
         self.notice(Notice {

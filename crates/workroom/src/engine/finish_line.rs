@@ -795,7 +795,8 @@ impl Engine {
     /// `GET /api/tasks/ID/diff`: what a task changed ([`Engine::diff`]), and what the confirm of Finish says of it:
     /// `check_first`, that the project's check runs on this work first and the task waits for it, and `online`, where the
     /// work is sent (null where it goes into the project here). `not_passed`: that its check did not pass on this work
-    /// (`Engine::not_passed`), where Finish waits for no check that could still say so. `checked`: the last check that had
+    /// (`Engine::not_passed`), where Finish waits for no check that could still say so. `left_behind`: that not all its
+    /// agent wrote is in it, and where that is (null where it is). `checked`: the last check that had
     /// ended, for the Finish to send back ([`Engine::finish_still_known`]). It is read first: a check that ends while the
     /// rest is read counts as not told.
     pub fn diff_to_finish(&self, task_id: i64) -> R<Value> {
@@ -812,6 +813,7 @@ impl Engine {
         {
             diff["not_passed"] = self.not_passed(task_id, text(&diff, "head"));
         }
+        diff["left_behind"] = json!(self.not_brought_back(task_id));
         Ok(diff)
     }
 
