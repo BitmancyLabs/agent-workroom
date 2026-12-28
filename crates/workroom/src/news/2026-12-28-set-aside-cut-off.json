@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-28",
+  "time": "02:07",
+  "kind": "fixed",
+  "title": "A folder set aside no longer changes your task",
+  "body": "When a task's folder was set aside and you took the task up again, commands typed in the old folder could still change the new one. Now the old folder is on its own: take from it what you need, and the task stays as it is.",
+  "open": "",
+  "moved": []
+}

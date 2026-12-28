@@ -18,7 +18,8 @@ pub struct HeldNowhere {
     pub link: bool,
 }
 
-/// Said of a repository whose history goes with the copy even where its folder is kept: a submodule's is not in it.
+/// Said of a repository whose history goes with the copy even where its folder is kept: a submodule's is not in it, until
+/// it is moved there ([`histories_fit`]).
 pub const HISTORY_APART: &str = "its history is not in that folder";
 
 /// These folders and why, in words.
@@ -160,7 +161,7 @@ fn only_there(dir: &Path, at: &Path, twin: &Path, link: bool) -> Option<String> 
 }
 
 /// The work in the repository at `at` that would go with it. An error is git's reason why it can't be told.
-fn unsaved(at: &Path, twin: &Path, link: bool) -> Result<Option<&'static str>, String> {
+pub(crate) fn unsaved(at: &Path, twin: &Path, link: bool) -> Result<Option<&'static str>, String> {
     let ask = |args: &[&str]| ask_only(at, args);
     let programs = r"^(filter|hook)\.|^remote\..*\.promisor$|^extensions\.partialclone$";
     if !ask(&["config", "--name-only", "--get-regexp", programs])?.is_empty() {

@@ -84,12 +84,13 @@ fn command(dir: &Path, args: &[&str]) -> Command {
     c
 }
 
-/// Each `submodule.NAME.ignore` git goes by in `dir`: of the repository's settings, and of `.gitmodules` in the folder or,
-/// where it is not there, in the index. A `git stash` looks into a repository the folder links to only where one says so.
+/// The setting for all, and each `submodule.NAME.ignore` git goes by in `dir`: of the repository's settings, and of
+/// `.gitmodules` in the folder or, where it is not there, in the index, or else in the last commit. A `git stash` looks
+/// into a repository the folder links to only where one says so.
 fn link_settings(dir: &Path) -> Vec<OsString> {
-    let places: [&[&str]; 3] = [&[], &["-f", ".gitmodules"], &["--blob", ":.gitmodules"]];
-    let mut keys = Vec::new();
-    for place in places {
+    let (index, last) = ("--blob=:.gitmodules", "--blob=HEAD:.gitmodules");
+    let mut keys = vec!["diff.ignoreSubmodules".into()];
+    for place in [&[][..], &["-f", ".gitmodules"], &[index], &[last]] {
         let ask = [&["config", "-z", "--name-only"], place].concat();
         let ask = [&ask[..], &["--get-regexp", r"\.ignore$"]].concat();
         // An error is mostly that there is none. What came before one counts: git goes by that too.
@@ -456,6 +457,8 @@ mod commit;
 pub use commit::*;
 mod cut;
 pub use cut::*;
+mod cut_off;
+pub use cut_off::*;
 mod held_nowhere;
 pub use held_nowhere::*;
 mod history;

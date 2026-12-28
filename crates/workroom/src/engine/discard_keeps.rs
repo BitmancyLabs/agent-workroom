@@ -32,7 +32,7 @@ pub(super) struct Beside {
 pub(super) type Told = ((Vec<(i64, String)>, i64), Instant);
 
 /// A copy whose work can't be saved: its row, " in PROJECT" where the task works in several, why, and whether that
-/// is a refusal each time: room can be made, and the history of a submodule would go though its folder is kept.
+/// is a refusal each time: room can be made, and the history of a submodule that can't be moved into its folder would go.
 type Failed = (Value, String, String, bool);
 
 /// A reason without what changes by itself from one try to the next: the name of git's temporary file in its own store,
@@ -197,7 +197,7 @@ impl Engine {
         });
         let apart = failed.iter().any(|f| f.2.contains(worktree::HISTORY_APART));
         let next = match failed {
-            _ if apart => "Commit and push what is in that repository, or, if nobody needs it, take its folder out. Then discard the task again.",
+            _ if apart => "Commit and push what is in each repository named here, or, if nobody needs it, take its folder out. Then discard the task again.",
             _ if no_room => "Make room, then discard the task again.",
             [_] => "If you discard the task again and this is still in the way, that folder is set aside with everything in it, and the task is discarded.",
             _ => "If you discard the task again and all this is still in the way, those folders are set aside with everything in them, and the task is discarded.",
@@ -226,8 +226,10 @@ impl Engine {
     ) -> Result<Option<worktree::SavedBeside>, String> {
         let wt = Path::new(copy["worktree"].as_str().unwrap_or(""));
         // Git would leave out what is in them with no more than a warning, and it would go with the copy.
-        let held_nowhere = worktree::held_nowhere(wt, Path::new(of.folder()))?;
+        let repo = Path::new(of.folder());
+        let mut held_nowhere = worktree::held_nowhere(wt, repo)?;
         if !held_nowhere.is_empty() {
+            worktree::histories_fit(repo, wt, &mut held_nowhere, tidy::swap);
             return Err(worktree::held_nowhere_words(&held_nowhere));
         }
         // Asked first, as it writes nothing: with nothing to save, a full disk is no hindrance.
