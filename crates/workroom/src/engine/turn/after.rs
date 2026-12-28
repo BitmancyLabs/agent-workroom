@@ -6,8 +6,9 @@ use super::*;
 const STARTED_ONCE_MORE: &str = "The agent's program ended right at its start, before it had read the message, and did not say why. It is started once more. Nothing is lost.";
 
 /// Whether the turn's program ended by itself with not a line on either output. It had not read its prompt then: Claude
-/// Code answers what it offers ahead of it, and an ACP agent is sent it only once its conversation is open. What a program
-/// said would be the reason, and what follows goes by it (`finish.rs`); without a word there is only another try.
+/// Code answers what it offers ahead of it, and an ACP agent is sent it only once its conversation is open. That of an ACP
+/// agent kept ready is open from the start: it may have worked on the prompt, which is not sent twice. What a program said
+/// would be the reason, and what follows goes by it (`finish.rs`); without a word there is only another try.
 fn ended_unasked(end: &TurnEnd) -> bool {
     // A reason of Workroom's own is another end.
     let gone = end
@@ -15,6 +16,7 @@ fn ended_unasked(end: &TurnEnd) -> bool {
         .as_ref()
         .is_none_or(|why| why.starts_with(NOT_WRITTEN) || why.starts_with(acp::NOT_OPENED));
     gone && !end.heard
+        && end.acp.never_opened()
         && end.stderr.trim().is_empty()
         && matches!(end.outcome, Some(Outcome::Program(_)))
 }
