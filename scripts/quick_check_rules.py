@@ -71,6 +71,7 @@ RULES = [
     (ENGINE + "acting.rs", "flow:people flow:workflow_actions flow:messages flow:turn_line"),
     (ENGINE + "tests.rs", "unit:workroom"),
     (ENGINE + "ready_cargo_tests.rs", "unit:workroom"),
+    (ENGINE + "ready/*", "flow:ready_build flow:ready_ahead flow:ready_mended flow:ready_restart flow:empty_folder page:ready-build unit:workroom"),
     # Checks, setup and what follows a finish.
     (ENGINE + "finish_online.rs", "flow:online_clash page:online-clash flow:base_remote"),
     (ENGINE + "finish_pull.rs", "flow:finish_online page:finish-online"),

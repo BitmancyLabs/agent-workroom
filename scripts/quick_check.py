@@ -333,7 +333,7 @@ def names_of(tests):
 # Building once.
 
 # Cargo goes by the times of the files, and target/ is built in by others too: the agent's own commands, the build made
-# ahead. So the files keep the times they come with. Workroom gives them (engine/ready.rs, `settle`): a file that is as the
+# ahead. So the files keep the times they come with. Workroom gives them (engine/ready/settle.rs): a file that is as the
 # last run of any kind saw it has the time it had then, and one that changed, or was put back, a later one than all that was
 # built. A list of times that only this script kept would not know of a build between two quick checks, and would have a file
 # that was put back pass for older than what was built before that.
