@@ -474,7 +474,7 @@ impl Engine {
                 &self.home.join("setups").join(format!("m{}", ask.task_id)),
                 ("made", open.as_ref()),
                 &self.project_agent(ask.project),
-                dir,
+                (dir, self.copy_limits(s.repo)),
                 &commands,
                 (ask.stop, None),
                 |copy| {

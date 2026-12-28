@@ -338,6 +338,12 @@ fn too_big(
         .map(|(name, (bytes, entries))| (name, if by_bytes { *bytes } else { *entries }))
         .collect();
     sizes.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    // The number of files has no setting.
+    let more = if by_bytes {
+        format!(". You can also allow more, with {MORE_IN_SETTINGS}")
+    } else {
+        String::new()
+    };
     let limit = words(if by_bytes { most.bytes } else { most.entries });
     let mut lines = vec![biggest.to_string()];
     lines.extend(
@@ -349,7 +355,7 @@ fn too_big(
     check(
         "too big",
         Status::Warn,
-        format!("{what} holds more than {limit}. That is the most an agent can work with, so it can't work with all of it. {help}. You can also allow more, with {MORE_IN_SETTINGS}"),
+        format!("{what} holds more than {limit}. That is the most an agent can work with, so it can't work with all of it. {help}{more}"),
         lines,
     )
 }

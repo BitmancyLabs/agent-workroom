@@ -767,12 +767,14 @@ project and the disk:
 - **`machine.copy_size`**: the most GB, builds included, in place of all that. Set it when a project is bigger than a tenth
   of the disk, or when its builds need more than 4 GB, so that they are kept from one turn to the next. 0: no limit.
 
-A copy may have 200,000 files and folders more than the project itself, and 2,000,000 at most, whatever is set. A copy
+A copy may also have 200,000 files and folders more than the project itself, or more of them where the size you set
+leaves room for more than 4 GB beside it, and never more than 2,000,000. A copy
 that is too big is made smaller first: Workroom clears old build files, as [architecture.md](architecture.md) says. When
 that is not enough the agent can't start, and the task says what is big and what helps.
 
 A task takes the room of its copy, its agent's sandbox and its check, so a big project needs its size two or three times
-on the disk. Where the disk has too little left for a big project's copy, the agent does not start, and the task says so.
+on the disk. Where the disk has too little left for the copy of a project of more than 4 GB, the task
+does not start, and says so.
 
 ### Commands pause while memory is short
 

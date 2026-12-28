@@ -40,11 +40,13 @@ def big_project(base, others):
     check(v["turns"][-1]["state"] == "done" and (wt / "a.txt").is_file() and checks(v)[-1]["state"] == "passed" and not notes(v, "too_big"),
           "an agent and a check work in a project bigger than the room beside it", json.dumps(checks(v))[:400])
 
-    # Twice as much as fits beside the project, in two turns of one sandbox.
-    for name in ("one.bin", "two.bin"):
-        v = turn(t, f"bash head -c {5 * MB} /dev/urandom > {name}")
-    check(all((wt / n).stat().st_size == 5 * MB for n in ("one.bin", "two.bin") if (wt / n).exists()) and (wt / "two.bin").exists() and not notes(v, "error"),
-          "what a turn brought in is the project's own for the next, so both come back", str(sorted(p.name for p in wt.iterdir())))
+    # What changes in the second turn is more than what the sandbox was made for, 15 MB and 6: the first turn's file is
+    # the project's own by then.
+    turn(t, f"bash head -c {5 * MB} /dev/urandom > one.bin")
+    v = turn(t, f"bash for f in film.mov one.bin two.bin; do head -c {5 * MB} /dev/urandom > $f.new && mv $f.new $f; done; head -c {15 * MB} /dev/urandom > film.mov")
+    sizes = {n: (wt / n).stat().st_size // MB if (wt / n).exists() else None for n in ("film.mov", "one.bin", "two.bin")}
+    check(sizes == {"film.mov": 15, "one.bin": 5, "two.bin": 5} and not notes(v, "error"),
+          "what a turn brought in is the project's own for the next, so all of it comes back", str(sizes))
 
     build = f"mkdir -p target/debug/.fingerprint/app-1 target/debug/deps target/debug/incremental/app-1/s-a && echo x > target/debug/.fingerprint/app-1/dep && echo x > target/debug/.cargo-lock && head -c {4 * MB} /dev/zero > target/debug/incremental/app-1/s-a/cache.bin"
     turn(t, "bash " + build + f" && head -c {4 * MB} /dev/zero > target/debug/deps/lib")
@@ -61,5 +63,7 @@ def big_project(base, others):
 
     h.env["WORKROOM_TEST_FREE_BYTES"] = str(1024 * MB)
     again()
-    status, said = h.call("POST", f"/api/tasks/{t}/prompt", {"text": "cat a.txt"})
-    check(status == 409 and "is 25 MB, and the disk has too little room" in said["error"], "with no room on the disk for the copy, the task says so", f"{status} {said}")
+    late = h.new_task(project, "writenow b.txt two", title="No room", mode="accept-edits")
+    status, said = h.call("POST", f"/api/tasks/{late}/start")
+    check(status == 409 and "which is 15 MB, and the disk with Workroom's data has too little room" in said["error"] and not (home / "worktrees" / f"t{late}").exists(),
+          "with no room on the disk for the copy, the task says so and none is made", f"{status} {said}")

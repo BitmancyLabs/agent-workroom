@@ -23,9 +23,7 @@ use fence::copy::{InReport, Limits};
 use fence::sys;
 use worktree::made_again::{Kind, LeftOut, Tree};
 
-use crate::copy_size::{
-    beside, bytes_words, count_words, most_words, too_big, Own, MORE_IN_SETTINGS,
-};
+use crate::copy_size::{bytes_words, count_words, most_words, too_big, MORE_IN_SETTINGS};
 use crate::disk::disk_short;
 
 use super::*;
@@ -33,8 +31,9 @@ use super::*;
 /// The most parts offered to delete, and the most of the project's own named.
 const OFFERED: usize = 5;
 const NAMED: usize = 3;
-/// The part of a limit something must take to be worth naming.
+/// The part of a limit something must take to be worth naming, and the bytes that are worth it whatever the limit is.
 const WORTH_NAMING: f64 = 0.01;
+const MUCH: u64 = 1 << 30;
 /// From this many files on, their number is said beside their size.
 const MANY_FILES: u64 = 10_000;
 /// How long a build folder moved out of a task's copy is kept, and the name it has meanwhile, in a folder of its own:
@@ -56,6 +55,10 @@ impl Size {
     fn share(self, limits: &Limits) -> f64 {
         let of = |n: u64, most: u64| n as f64 / most.max(1) as f64;
         of(self.bytes, limits.max_bytes).max(of(self.entries, limits.max_files))
+    }
+
+    fn worth_naming(self, limits: &Limits) -> bool {
+        self.bytes >= MUCH || self.share(limits) >= WORTH_NAMING
     }
 
     fn words(self) -> String {
@@ -264,7 +267,7 @@ fn biggest_own(top: &Path, skip: &HashSet<&str>, limits: &Limits) -> Vec<(String
             at = rel.clone();
             continue;
         }
-        all.retain(|(_, size)| size.share(limits) >= WORTH_NAMING);
+        all.retain(|(_, size)| size.worth_naming(limits));
         all.truncate(NAMED);
         return all;
     }
@@ -289,7 +292,7 @@ fn new_in(work: &Path, worktree: &Path, limits: &Limits) -> Vec<(String, Size)> 
         }
     }
     new.sort_by(|a, b| b.1.share(limits).total_cmp(&a.1.share(limits)));
-    new.retain(|(_, size)| size.share(limits) >= WORTH_NAMING);
+    new.retain(|(_, size)| size.worth_naming(limits));
     new.truncate(NAMED);
     new
 }
@@ -424,18 +427,6 @@ impl Engine {
         sid: i64,
         worktree: &Path,
     ) -> R<InReport> {
-        // A smaller project fits in the room that is looked after anyway (`disk_room.rs`).
-        let own = Own::at(worktree).bytes;
-        if own > beside().max_bytes && disk_short(&self.home, own) {
-            return Err(no(
-                409,
-                format!(
-                    "the agent could not start: it needs a copy of your project, which is {}, and the disk has too \
-                     little room for one. Make room on the disk, then try again",
-                    bytes_words(own)
-                ),
-            ));
-        }
         fence.set_limits(self.copy_limits(worktree));
         // What was copied until a refusal goes, whatever comes next: it is gigabytes, and a copy starts from nothing.
         let mut hand_in = || {
@@ -633,7 +624,7 @@ impl Engine {
         let top = tree.copy.unwrap_or(tree.worktree);
         let kept = self.kept_out_by_workroom(task);
         let worth = |mut all: Vec<(String, Size)>| {
-            all.retain(|(_, size)| size.share(&limits) >= WORTH_NAMING);
+            all.retain(|(_, size)| size.worth_naming(&limits));
             all
         };
         let caches = worth(sized(top, tree.caches(&kept).unwrap_or_default(), &limits));
@@ -661,7 +652,7 @@ impl Engine {
                 let path = shown(top, &l.path);
                 (size, format!("{path} ({}{why})", size.words()))
             })
-            .filter(|(size, _)| size.share(&limits) >= WORTH_NAMING)
+            .filter(|(size, _)| size.worth_naming(&limits))
             .collect();
         other.sort_by(|a, b| b.0.share(&limits).total_cmp(&a.0.share(&limits)));
         other.truncate(OFFERED);
@@ -727,7 +718,7 @@ impl Engine {
             &not_own.iter().map(String::as_str).collect(),
             &limits,
         );
-        offered.retain(|(_, size, _)| size.share(&limits) >= WORTH_NAMING);
+        offered.retain(|(_, size, _)| size.worth_naming(&limits));
         offered.sort_by(|a, b| b.1.share(&limits).total_cmp(&a.1.share(&limits)));
         offered.truncate(OFFERED);
         let without = Size {
@@ -789,9 +780,11 @@ impl Engine {
                         .to_string(),
                 );
             }
-            ways.push(format!(
-                "Or allow more, with {MORE_IN_SETTINGS}, then {again}."
-            ));
+            if !by_files {
+                ways.push(format!(
+                    "Or allow more, with {MORE_IN_SETTINGS}, then {again}."
+                ));
+            }
             if !offered.is_empty() {
                 ways.push(
                     "The buttons below remove files from this task's copy. That helps, but is not enough by itself."
@@ -914,7 +907,8 @@ impl Engine {
             let task = self.row("tasks", task_id)?;
             // Of the task's own work only what is big enough to have been offered.
             let made = made_in(&task, tree).contains(&path)
-                && measure(&worktree, &path, &HashSet::new()).share(&self.copy_limits(&worktree)) >= WORTH_NAMING;
+                && measure(&worktree, &path, &HashSet::new())
+                    .worth_naming(&self.copy_limits(&worktree));
             if !made && !found.iter().any(|l| l.path == path) {
                 return Err(no(
                     409,
