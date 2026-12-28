@@ -202,10 +202,10 @@ fn nothing_goes_back_while_one_still_runs() {
 
 #[test]
 fn what_no_agent_can_mend_is_the_persons_and_says_why() {
-    // Another service said so, or a run was cancelled: there are no lines to give.
+    // Another service said so, whatever was cancelled beside it: there are no lines to give.
     let cancelled = json!([["links", "cancelled", ""]]);
-    for (n, (jobs, other)) in [(json!([]), "failure"), (cancelled, "")].iter().enumerate() {
-        let (o, t) = failed(&format!("pf-other-{n}"), jobs, other);
+    for (n, jobs) in [json!([]), cancelled].iter().enumerate() {
+        let (o, t) = failed(&format!("pf-other-{n}"), jobs, "failure");
         o.look();
         goes(&o, t);
         assert_eq!((way(&o, t), sent(&o, t)), ("check".into(), 0));
@@ -224,6 +224,47 @@ fn what_no_agent_can_mend_is_the_persons_and_says_why() {
     let why = text(&o.p.view(t), "why").to_string();
     assert!(why.contains("could not be read"), "{why}");
     assert_eq!((sent(&o, t), o.p.notices("pull-")), (0, 1));
+}
+
+#[test]
+fn a_job_that_was_cancelled_there_is_named_and_looked_at_again_once_it_runs_again() {
+    for end in ["failure", "success"] {
+        let cancelled = json!([["links", "cancelled", ""], ["spelling", "success", ""]]);
+        let (o, t) = failed(&format!("pf-cancelled-{end}"), &cancelled, "");
+        // Longer ago than other checks are waited for.
+        let sql = "UPDATE pull_requests SET since = since - 8000 WHERE task_id = ?1";
+        o.p.set(sql, t);
+        let theirs = || {
+            o.look();
+            goes(&o, t);
+            let place = o.p.view(t);
+            assert_eq!(text(&place, "words"), "A check was cancelled online");
+            let why = text(&place, "why");
+            assert!(why.contains("links, cancelled after 17 minutes."), "{why}");
+            assert_eq!((way(&o, t), sent(&o, t)), ("check".into(), 0));
+            assert_eq!(o.p.notices("pull-"), 1);
+        };
+        theirs();
+        // Looks that could not read it change nothing, however many there are.
+        let down = o.p.dir.join("down");
+        std::fs::write(&down, "gh: Server Error (HTTP 502)\tcheck-runs").unwrap();
+        for _ in 0..=TRIES {
+            theirs();
+        }
+        std::fs::remove_file(down).unwrap();
+        // Somebody has it run again, which GitHub says of the whole only a moment later.
+        ran(&o, &json!([["links", "", ""]]), "");
+        o.look();
+        assert_eq!((way(&o, t), o.p.e.standing_word(t)), ("".into(), "online"));
+        // Then it is a check like any other.
+        ran(&o, &json!([["links", end, LOG]]), "");
+        if end == "success" {
+            o.there(&["say", "7", "checks", "SUCCESS"]);
+        }
+        o.look();
+        let goes_on = if end == "failure" { GOES_BACK } else { "" };
+        assert_eq!(way(&o, t), goes_on);
+    }
 }
 
 #[test]
@@ -928,6 +969,11 @@ fn what_failed_in_the_line_with_others_work_or_cannot_be_told_is_the_persons() {
     let (o, t) = in_line_again("pf-line-service");
     out_again(&o, "main", &json!([]));
     is_the_persons(&o, t, "GitHub has no lines of it");
+
+    // One was only cancelled there.
+    let (o, t) = in_line_again("pf-line-cancelled");
+    out_again(&o, "main", &json!([["links", "cancelled", ""]]));
+    is_the_persons(&o, t, "did not run to its end: links, cancelled");
 
     // The sign-in may not read it: asked for a few times.
     let (o, t) = in_line_again("pf-line-unread");

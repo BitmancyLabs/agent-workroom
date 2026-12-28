@@ -13,6 +13,9 @@
 //! `again` in the row says so, with when (`asked`). Each look reads on from there: nothing is in its way until the second
 //! time has ended. Then it goes as above, or it `passed`.
 //!
+//! Where jobs were only cancelled there, nothing is the agent's to mend: the row names them (`cancelled`), and each look
+//! asks again how they stand, as somebody may have them run again.
+//!
 //! In GitHub's line it is another commit, which GitHub made. It is looked for once the line threw the work out a second
 //! time (`pull_rules.rs`, [`Engine::line_failed`]), by the name of the run's branch ([`Engine::line_commit`]); from there
 //! it goes the same way, with `line` in what is kept. That is asked about once for each time the work was sent there, not
@@ -30,6 +33,9 @@ const TRIES: i64 = 3;
 /// How long the other checks of the commit are waited for, from when it was sent, or joined GitHub's line again; and
 /// what runs once more, from when that was asked for.
 const OTHERS: i64 = 2 * 60 * 60;
+/// What kept a look from the lines, where a job was only cancelled there: it is looked at again each time, as somebody
+/// may have it run again.
+const CANCELLED: &str = "no job of GitHub's own failed there, but this did not run to its end: ";
 /// Why nothing was read yet: looked at again once the project goes on.
 const PAUSED: &str = "nothing begins by itself while the project is paused";
 /// gh's answer about the runs in GitHub's line for merging, a line each: the branch, its commit, and when it was made.
@@ -75,6 +81,16 @@ pub(super) fn words(row: &Value) -> Option<(String, String)> {
     let failed = kept(row);
     let names = text(&failed, "names");
     let then = "Write to its agent, then finish it again: that adds to the same pull request";
+    if let ("check", Some(which)) = (text(row, "way"), failed["cancelled"].as_str()) {
+        return Some((
+            "A check was cancelled online".into(),
+            format!(
+                "It did not run to its end: {which}. A time limit there, a newer run or a person does that, so it says \
+                 nothing of the work, and its agent was not given it. Have it run again there: once it has passed, \
+                 nothing is in the way any more"
+            ),
+        ));
+    }
     let why = match (text(row, "way"), text(&failed, "left")) {
         (GOES_BACK, _) => {
             let when = match row["held"] == true {
@@ -200,6 +216,7 @@ impl Engine {
         let project_id = row["project_id"].as_i64().unwrap_or(0);
         let task_id = row["task_id"].as_i64().unwrap_or(0);
         let second = runs_again(before);
+        let cancelled = before["cancelled"].is_string();
         // Said once it is kept.
         let mut news = String::new();
         // What was asked for already is read in a paused project too: nothing begins with that.
@@ -238,11 +255,20 @@ impl Engine {
                 Ok(Err(why)) => left(why),
                 // Kept as it was, with no failed look before this one.
                 Ok(Ok(CiStands::Runs)) if waits && second.is_some() => json!({}),
-                Ok(Ok(CiStands::Runs)) if waits => return Value::Null,
+                // One that was cancelled runs again, however long ago the work was sent.
+                Ok(Ok(CiStands::Runs)) if waits || cancelled => return Value::Null,
                 Ok(Ok(CiStands::Runs)) if second.is_some() => {
                     left("what failed was run once more there, and that has not ended")
                 }
                 Ok(Ok(CiStands::Runs)) => left("other checks there have not ended"),
+                Ok(Ok(CiStands::Cancelled(which))) => {
+                    let mut found = left(&format!("{CANCELLED}{which}"));
+                    if !line && second.is_none() {
+                        found["cancelled"] = json!(which);
+                        found["tries"] = json!(0);
+                    }
+                    found
+                }
                 Ok(Ok(CiStands::NoJob)) => left("GitHub has no lines of it that Workroom can read"),
                 Ok(Ok(CiStands::Again(again))) => {
                     news = format!("Online, {}. No line of what failed names a file this task changes, so GitHub was asked to run it once more, as the project's settings say.", again.first_time());
@@ -271,6 +297,8 @@ impl Engine {
                     let after = self.emit(task_id, 0, "note", note);
                     json!({"names": names, "output": output, "command": self.passed_here(row), "after": after})
                 }
+                // What was known of it holds.
+                Err(_) if cancelled => before.clone(),
                 Err(_) if tries + 1 < TRIES => json!({ "tries": tries + 1 }),
                 Err(_) => left("what failed there could not be read"),
             }

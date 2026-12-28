@@ -461,7 +461,7 @@ machine or in the project's CI), so the command stands in one place:
   The agent gets what the failed check wrote, and is told so where the project's check passed at Finish on the same
   work. What it mends goes into the same pull request when you finish again. Without `failed`, and with the workflow
   over, the failure goes to the item's agent, as often as the project allows. Where it cannot be given to an agent
-  (another service said so, somebody added to the pull request, what it wrote cannot be read, the step it leads to has
+  (another service said so, a check was only cancelled there, somebody added to the pull request, what it wrote cannot be read, the step it leads to has
   had all its tries), the item waits for you. A check that fails in GitHub's merge queue goes back the same way once
   GitHub took the work out of the queue a second time, where nobody else's work was tested together with it.
 - <a id="combined-at-finish"></a>**Work that is combined at Finish** can go back to its reader. The approval was for the

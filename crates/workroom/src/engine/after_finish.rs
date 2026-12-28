@@ -834,7 +834,7 @@ impl Engine {
 }
 
 /// How long a run took, in words a reader takes in at once: seconds under two minutes, else minutes.
-fn took_words(seconds: i64) -> String {
+pub(super) fn took_words(seconds: i64) -> String {
     if seconds < 120 {
         format!("{seconds} s")
     } else {

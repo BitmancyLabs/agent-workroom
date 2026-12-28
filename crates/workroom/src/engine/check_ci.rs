@@ -121,7 +121,9 @@ pub(super) enum CiStands {
     Again(Again),
     /// All passed, the second time.
     Passed,
-    /// All has ended, and no job of GitHub's own failed by itself: another service said so, or a run was cancelled.
+    /// All has ended, and nothing failed but for jobs that were cancelled there: which, for the person.
+    Cancelled(String),
+    /// All has ended, and no job of GitHub's own failed by itself: another service said so.
     NoJob,
 }
 
@@ -433,6 +435,23 @@ fn failed_apart(runs: &[Run]) -> (Vec<&Run>, Vec<&Run>) {
     };
     let (echoes, own): (Vec<&Run>, Vec<&Run>) = runs.iter().filter(|r| failed(r)).partition(echo);
     (own, echoes)
+}
+
+/// The jobs that were cancelled, each with how long it had run, for the person; None where none was, or where something
+/// else than `jobs`, those of GitHub's own, failed.
+fn cancelled_words(runs: &[Run], jobs: &[Run]) -> Option<String> {
+    let of_others = |r: &Run| workflow_run(r).is_none() && FAILED.contains(&r.3.as_str());
+    let words: Vec<String> = jobs
+        .iter()
+        .filter(|r| r.3 == CANCELLED)
+        .map(|(_, name, .., (began, ended, _))| match ended - began {
+            ran if *began > 0 && ran > 0 => {
+                format!("{name}, cancelled after {}", after_finish::took_words(ran))
+            }
+            _ => format!("{name}, cancelled"),
+        })
+        .collect();
+    (!words.is_empty() && !runs.iter().any(of_others)).then(|| clip(&words.join("; "), 200))
 }
 
 /// How a commit's checks ended, once every one has: the state of the check and why.
@@ -936,7 +955,8 @@ impl Engine {
             if second.is_some() && !elsewhere && verdict(&runs).0 == "passed" {
                 return Ok(CiStands::Passed);
             }
-            return Ok(CiStands::NoJob);
+            let cancelled = cancelled_words(&runs, &jobs).filter(|_| !elsewhere);
+            return Ok(cancelled.map_or(CiStands::NoJob, CiStands::Cancelled));
         }
         // Another service's failure would stay, and one of whose lines nothing is read may be the change's.
         let (files, project_id) = match time {
@@ -2052,6 +2072,12 @@ mod tests {
             why.contains("1 of 3 checks did not run to an end (unit tests cancelled), and 1 failed once the others were over (checks), which Workroom takes to be only a report of that: nothing was sent to the agent"),
             "{why}"
         );
+        let jobs = [cancelled.clone(), run("page", "cancelled"), passed.clone()];
+        assert_eq!(
+            cancelled_words(&jobs, &jobs).as_deref(),
+            Some("unit tests, cancelled after 20 minutes; page, cancelled")
+        );
+        assert_eq!(cancelled_words(&jobs[2..], &jobs[2..]), None);
         // The borders: it began in the second the other ended, and it took exactly the longest an echo takes.
         for echo in [(1300, 1300), (1300, 1300 + ECHO_SECS)] {
             let (state, _) = verdict(&[cancelled.clone(), at("checks", "failure", echo)]);
