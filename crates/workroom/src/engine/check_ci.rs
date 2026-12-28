@@ -130,8 +130,8 @@ pub(super) enum CiStands {
 pub(super) enum CiTime<'a> {
     /// The only one: nothing is run once more.
     Only,
-    /// The first: what fails is run once more, unless its lines name one of these files.
-    First(&'a [String]),
+    /// The first: what fails is run once more, unless its lines name one of these files, for the project of this number.
+    First(&'a [String], i64),
     /// The second, of what this was asked for.
     Second(&'a Again),
 }
@@ -767,9 +767,10 @@ impl Engine {
 
     /// Ask GitHub to run once more what failed of a commit's checks, all of which have ended, and what waits on it.
     /// Why not, in a line for the check's output, when they were not all at their first time (`times`), a failed check
-    /// is none of GitHub Actions or GitHub did not take the ask.
+    /// is none of GitHub Actions or GitHub did not take the ask. How GitHub answered is kept for the project.
     fn ci_ask_again(
         &self,
+        project_id: i64,
         (dir, (gh, key)): (&Path, (&str, Option<&str>)),
         (owner, repo): (&str, &str),
         runs: &[Run],
@@ -802,18 +803,69 @@ impl Engine {
                 key,
             )
             .map_err(|e| {
-                let mut lacks = key_lacks(&e, (owner, repo)).map_or(String::new(), |l| l + "\n");
+                let mut lacks = key_lacks(&e, (owner, repo)).unwrap_or_default();
                 if key.is_some() {
                     lacks = lacks.replacen(GHS_KEY, "The key that git uses for this repository", 1);
+                }
+                if !lacks.is_empty() {
+                    self.ci_ask_went(project_id, key.is_some(), &lacks);
+                    lacks.push('\n');
                 }
                 format!("Not run once more: GitHub did not take the ask. {e}\n{lacks}")
             })?;
         }
+        self.ci_ask_went(project_id, key.is_some(), "");
         Ok(Again {
             runs: ids,
             old: failed.iter().map(|r| r.0).collect(),
             failed: failed.iter().map(|r| r.1.clone()).collect(),
         })
+    }
+
+    /// Keep how the project's last ask to run something once more went (`check_ci_refused`), for the sign-in that asked,
+    /// gh's or `git`'s: refused, as it `lacks` a right, or taken (empty). The person is told of a sign-in's first refusal
+    /// since it was taken. One that comes back after they turned the setting off is not kept.
+    fn ci_ask_went(&self, project_id: i64, git: bool, lacks: &str) {
+        let (at, who) = (now(), if git { "git" } else { "gh" });
+        let sql = project_folder::set("check_ci_refused = ?1", 2);
+        let was = "SELECT name, check_ci_again, check_ci_refused FROM project_rows WHERE id = ?1";
+        // Read and written in one go: of two checks refused at once, one is the first.
+        let kept = self.db(|c| {
+            let Some(row) = db::one(c, was, params![project_id])? else {
+                return Ok(None);
+            };
+            let said = row["check_ci_refused"].as_str().unwrap_or("");
+            let mut all: serde_json::Map<String, Value> =
+                serde_json::from_str(said).unwrap_or_default();
+            let known = all.remove(who).is_some();
+            if !lacks.is_empty() && row["check_ci_again"] == "once" {
+                all.insert(who.into(), json!({"ts": at, "why": lacks}));
+            } else if !lacks.is_empty() || !known {
+                return Ok(None);
+            }
+            let said = match all.is_empty() {
+                true => String::new(),
+                false => Value::Object(all).to_string(),
+            };
+            db::exec(c, &sql, params![said, project_id])?;
+            Ok(Some((known, row)))
+        });
+        let Ok(Some((known, row))) = kept else {
+            return;
+        };
+        self.emit(0, 0, "state", json!({"project": project_id}));
+        if !lacks.is_empty() && !known {
+            let name = row["name"].as_str().unwrap_or("");
+            let notice = notices::Notice {
+                key: format!("{}{project_id}-{who}-{at}", placing::OF_PROJECT),
+                kind: "failed",
+                task_id: 0,
+                room_id: 0,
+                title: format!("{name}: GitHub refused to run what failed in CI once more"),
+                body: lacks.to_string(),
+            };
+            self.tell_of_notice(self.put_notice(&notice, lacks), notice.kind);
+        }
     }
 
     /// A failed check's line for the check's output, and what its log says failed (None: the log could not be read).
@@ -887,9 +939,9 @@ impl Engine {
             return Ok(CiStands::NoJob);
         }
         // Another service's failure would stay, and one of whose lines nothing is read may be the change's.
-        let files = match time {
-            CiTime::First(files) if !elsewhere && own.len() <= 6 => Some(files),
-            _ => None,
+        let (files, project_id) = match time {
+            CiTime::First(files, id) if !elsewhere && own.len() <= 6 => (Some(files), id),
+            _ => (None, 0),
         };
         let mut again = files.is_some();
         let mut said = String::new();
@@ -906,7 +958,7 @@ impl Engine {
         if again {
             let ids = workflow_runs(jobs.iter());
             let times = self.ci_times((dir, gh), (owner, repo), &ids);
-            match self.ci_ask_again((dir, gh), (owner, repo), &runs, &times) {
+            match self.ci_ask_again(project_id, (dir, gh), (owner, repo), &runs, &times) {
                 Ok(a) => return Ok(CiStands::Again(a)),
                 Err(e) => why_not = e.trim().into(),
             }
@@ -1294,7 +1346,9 @@ impl Engine {
             (&owner, &repo),
             &commit,
             &format!("to {branch} on {remote} ({url}){by}"),
-            changed.as_deref(),
+            changed
+                .as_deref()
+                .map(|files| (files, project["id"].as_i64().unwrap_or(0))),
             (stop, told, &sent, &waited),
         );
         waited();
@@ -1346,9 +1400,9 @@ impl Engine {
     }
 
     /// How the CI's checks of the pushed `commit` ended, read from `owner/repo` with gh; `pushed` says where it went.
-    /// With `again`, the files the commit changed, a failure that names none of them does not end the check: once
-    /// every check has ended, GitHub is asked to run what failed once more, and the second time decides. What failed
-    /// the first time stays in the check's reason, and its lines in the output of a check that passed then. `sent`:
+    /// With `again`, the files the commit changed and the project's number, a failure that names none of them does not
+    /// end the check: once every check has ended, GitHub is asked to run what failed once more, and the second time
+    /// decides. What failed the first time stays in the check's reason, and its lines in the output of a check that passed then. `sent`:
     /// when this check sent the commit, while its run is not found yet; `waited` ends that wait.
     fn ci_read(
         &self,
@@ -1356,7 +1410,7 @@ impl Engine {
         (owner, repo): (&str, &str),
         commit: &str,
         pushed: &str,
-        again: Option<&[String]>,
+        again: Option<(&[String], i64)>,
         (stop, told, sent, waited): (&AtomicBool, &dyn Fn(CiTold), &Since, &dyn Fn()),
     ) -> CheckEnd {
         let mut said = format!(
@@ -1542,7 +1596,7 @@ impl Engine {
             // when they could not be read (a check of another CI has no log here) or were not all read: then nothing
             // says it is not the change's.
             let mut decides = !failed.is_empty();
-            if let (Some(files), None, true) = (again, &once, decides) {
+            if let (Some((files, _)), None, true) = (again, &once, decides) {
                 let new: Vec<&Run> = failed
                     .iter()
                     .filter(|r| !read.contains(&r.0))
@@ -1604,7 +1658,8 @@ impl Engine {
                 } else {
                     // No line of it names a changed file: once more, when this was the first time and GitHub takes
                     // the ask.
-                    match self.ci_ask_again(gh, (owner, repo), &runs, &times) {
+                    let project_id = again.map_or(0, |(_, id)| id);
+                    match self.ci_ask_again(project_id, gh, (owner, repo), &runs, &times) {
                         Ok(a) => {
                             logs.1 = said.len();
                             let it = if a.failed.len() == 1 { "it" } else { "them" };
@@ -2308,6 +2363,82 @@ mod tests {
         ] {
             assert_eq!(key_lacks(said, at), None, "{said}");
         }
+    }
+
+    /// The project keeps that GitHub refused to run something once more for a right a key lacks, and only that, until
+    /// GitHub takes an ask with that key or the person turns the setting off; they are told once for each key until it
+    /// has worked again.
+    #[test]
+    fn a_refusal_for_a_right_the_key_lacks_is_kept_until_an_ask_is_taken() {
+        let p = finish_line::tests::place("ci-again-refused", false);
+        p.set(
+            &project_folder::set("check_ci = 'github', check_ci_again = 'once'", 1),
+            p.project,
+        );
+        let gh = p.dir.join("gh");
+        std::os::unix::fs::symlink("/bin/sh", &gh).unwrap();
+        // `gh api ...` runs the file `api` of the folder it is called in.
+        let page = "https://github.com/acme/widget/actions/runs/77/job/1".to_string();
+        let run = (1, "page".into(), true, "failure".into(), page, (0, 0, 0));
+        // What the project keeps; null for nothing.
+        let refused = || -> Value {
+            let row = p.e.row("projects", p.project).unwrap();
+            serde_json::from_str(row["check_ci_refused"].as_str().unwrap()).unwrap_or_default()
+        };
+        let ask = |answer: &str, key: Option<&str>| {
+            std::fs::write(p.dir.join("api"), answer).unwrap();
+            let gh = (&*p.dir, (gh.to_str().unwrap(), key));
+            let (runs, times) = ([run.clone()], [Some((1, true))]);
+            let asked =
+                p.e.ci_ask_again(p.project, gh, ("acme", "widget"), &runs, &times);
+            (asked.is_ok(), refused(), p.notices("project-"))
+        };
+        let lacks = "echo 'gh: Resource not accessible by integration (HTTP 403)' >&2; exit 1";
+        for other in [
+            "echo 'gh: API rate limit exceeded (HTTP 403)' >&2; exit 1",
+            "echo 'error connecting to api.github.com' >&2; exit 1",
+        ] {
+            assert_eq!(ask(other, None), (false, Value::Null, 0));
+        }
+        let (taken, kept, told) = ask(lacks, None);
+        let said = &kept["gh"];
+        assert!(!taken && now() - said["ts"].as_i64().unwrap() < 60);
+        assert!(said["why"].as_str().unwrap().starts_with(GHS_KEY));
+        assert_eq!(told, 1);
+        let notice = p.e.notices_view(None).unwrap()["notices"][0].clone();
+        assert_eq!(notice["open"], format!("project/{}", p.project));
+        assert_eq!(notice["body"], said["why"]);
+        // Another failure leaves the words, and so does an ask that is taken with git's key; no second notice.
+        assert_eq!(ask("exit 1", None), (false, kept.clone(), 1));
+        assert_eq!(ask("", Some("k")), (true, kept, 1));
+        assert_eq!(ask(lacks, None).2, 1);
+        // Git's key has words and a notice of its own, and stays when an ask with gh's is taken.
+        let (_, kept, told) = ask(lacks, Some("k"));
+        let gits = kept["git"].clone();
+        let why = gits["why"].as_str().unwrap();
+        assert!(why.starts_with("The key that git uses") && kept["gh"]["why"].is_string());
+        assert_eq!(told, 2);
+        assert_eq!(ask("", None), (true, json!({"git": gits}), 2));
+        // It worked in between: told anew (a notice's key has the second in it, so the earlier ones get others).
+        p.set("UPDATE notices SET key = key || '-old' WHERE id > ?1", 0);
+        assert_eq!(ask(lacks, None).2, 3);
+        let turn = |on: bool| {
+            let project = p.e.row("projects", p.project).unwrap();
+            let extras = Engine::check_extras(&json!({"ci_again": on})).unwrap();
+            p.e.set_check_extras(&project, extras).unwrap();
+            refused()
+        };
+        let known = json!({"gh": {}, "git": {}});
+        assert_eq!(turn(false), known);
+        // One that comes back now is not kept, and turned on again it is told no second time: it never worked.
+        assert_eq!(ask(lacks, None), (false, known, 3));
+        turn(true);
+        ask(lacks, None);
+        let (_, kept, told) = ask(lacks, Some("k"));
+        assert!(kept["gh"]["why"].is_string() && kept["git"]["why"].is_string());
+        assert_eq!(told, 3);
+        assert_eq!(ask("", Some("k")).1["git"], Value::Null);
+        assert_eq!(ask("", None), (true, Value::Null, 3));
     }
 
     /// "Stopped" is said only of a check whose run took the cancel: one that GitHub refused, and one of another CI,

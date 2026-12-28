@@ -61,6 +61,22 @@ try {
   await w.shot("check-ci-again-settings.png");
   await b.viewport(1280, 844, false);
 
+  // GitHub refuses the ask for a right the key lacks: beside the switch it says so, and the bell has one notification.
+  await post(`/api/projects/${pid}/check-command`, { command: "sh check.sh", fix_rounds: 0 });
+  const no = (await post("/api/tasks", { project_id: pid, title: "Refused", prompt: "writenow calc.txt refused", mode: "accept-edits" })).id;
+  await post(`/api/tasks/${no}/start`);
+  await b.until(`/^GitHub refused this the last time, .*The key that gh uses on this computer .*"Actions: Read and write" for acme.widget/.test(document.querySelector("#ps-check-ci-again-refused")?.textContent ?? "")`,
+    "the refusal beside the open setting", 60000);
+  ok(await on("#ps-check-ci-again") === true, "after a refused ask the settings say so beside the switch, with what the key needs, and the switch stays on");
+  for (const width of [1280, 390]) {
+    await b.viewport(width, 844, width < 641); await b.settle();
+    ok(await w.fits(), `the refusal beside the setting fits at ${width} px`);
+  }
+  await w.shot("check-ci-again-refused.png");
+  await b.viewport(1280, 844, false);
+  const told = (await get("/api/notices")).notices.filter((n) => /GitHub refused to run what failed in CI once more/.test(n.title));
+  ok(told.length === 1 && told[0].open === `project/${pid}`, "and one notification tells of it, which opens the project", JSON.stringify(told));
+
   // A task whose check fails in CI with a line that names no file the task changed: it is run once more and passes.
   const id = (await post("/api/tasks", { project_id: pid, title: "Calc", prompt: "writenow calc.txt flaky", mode: "accept-edits" })).id;
   await post(`/api/tasks/${id}/start`);
@@ -74,6 +90,12 @@ try {
     ok(await w.fits(), `the task with that check fits at ${width} px`);
   }
   await w.shot("check-ci-again-task.png");
+  await b.viewport(1280, 844, false);
+  await b.goto(`${w.url}#tasks`);
+  await b.wait(`#project-table tr[data-project="${pid}"] .project-settings-open`, 20000);
+  await b.click(`#project-table tr[data-project="${pid}"] .project-settings-open`);
+  await b.wait("#ps-check-ci-again", 10000);
+  await b.until("!document.querySelector('#ps-check-ci-again-refused')", "the refusal to go, now that GitHub took an ask", 10000);
 
   // While the person's push hook holds the work back, the task's line says so, and no more once the hook lets go.
   await b.viewport(1280, 844, false);

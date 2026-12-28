@@ -13,7 +13,7 @@ one changes nothing else.
 |---|---|---|
 | Ready for you | An item's turn ended and nothing more runs on it now. A step that waits for you says why; otherwise the notification shows the first line of what the agent said last. A quick chat says that the agent answered. An item its workflow brought to a final `done` step says it is done in its workflow, and that Finish is left. Later, the notification says where the item stands when that changed: merged, discarded, or done in its workflow with Finish left to do. | The item |
 | Asks you | An agent asks a permission or a question. The notification says whether it still waits. | The item |
-| Failed | An item's turn failed, with why. | The item |
+| Failed | An item's turn failed, with why. Or GitHub refused to run what failed in a project's CI once more, as the key lacks a right: once for each key, and again only after it has worked with that key in between. | The item; for GitHub's refusal, the project |
 | Interrupted | Workroom was stopped (or killed) while an item's turn ran, the third turn of its conversation in a row that a stop cut. Its work so far is kept; a follow-up goes on. A turn cut once or twice goes on by itself and tells nothing. | The item |
 | Held for you | A message between agents is held for you, or one to another project waits for your yes ([messages.md](messages.md)). The notification says whether it still waits. | The item it was sent to; for one to another project, the item that asks |
 | Budget | A budget passed its warning mark (once per budget and period, [budgets.md](budgets.md)). | The item whose turn passed it |

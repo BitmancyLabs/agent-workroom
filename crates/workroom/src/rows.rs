@@ -126,6 +126,7 @@ row_struct! {
         check_needs: String,
         check_ci: String,
         check_ci_again: String,
+        check_ci_refused: String,
         quick_check: String,
         own_words: String,
         ready_build: String,

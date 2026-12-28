@@ -6,7 +6,7 @@
 //!
 //! - `asks`: an agent asks a permission or a question (one per request)
 //! - `ready`: an item's turn ended and nothing more runs on it, so it waits for the person
-//! - `failed`: an item's turn failed
+//! - `failed`: an item's turn failed, or GitHub refused what a project's settings have it asked (`ci_ask_went`)
 //! - `interrupted`: an item's turn, or its workflow's command, was cut by a restart of Workroom (`recover.rs`)
 //! - `held`: a message between agents is held for the person, or one to another project waits for their yes
 //! - `budget`: a budget passed its warning mark (once per budget and period)
@@ -21,7 +21,7 @@ use super::maker::{maker_of, Maker, ANSWER};
 use super::placing::Place;
 use super::*;
 
-const MAX_KEPT: i64 = 500;
+pub(super) const MAX_KEPT: i64 = 500;
 const MAX_SHOWN: usize = 100;
 pub(crate) const MAX_BODY: usize = 300;
 
@@ -49,23 +49,7 @@ impl Engine {
             _ if n.task_id == 0 => n.body.clone(),
             _ => self.said_of(n.task_id, &n.body),
         };
-        self.db(|c| {
-            let written = db::exec(
-                c,
-                "INSERT OR IGNORE INTO notices (key, kind, task_id, room_id, title, body, ts) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![n.key, n.kind, n.task_id, n.room_id, glance::shorten(&n.title, 200), glance::shorten(&body, MAX_BODY), now()],
-            )?;
-            if written == 0 {
-                return Ok(0);
-            }
-            let id = c.last_insert_rowid();
-            db::exec(
-                c,
-                "DELETE FROM notices WHERE id <= (SELECT id FROM notices ORDER BY id DESC LIMIT 1 OFFSET ?1)",
-                params![MAX_KEPT],
-            )?;
-            Ok(id)
-        })
+        self.put_notice(n, &body)
     }
 
     /// Write a notice, once for its key. A failure to write one is not the caller's: what it tells of is in the
@@ -152,13 +136,6 @@ impl Engine {
     pub(super) fn write_notice(&self, n: Notice) {
         let made = self.keep_notice(&n);
         self.tell_of_notice(made, n.kind);
-    }
-
-    /// The pages read the notices again when one was written.
-    fn tell_of_notice(&self, made: R<i64>, kind: &str) {
-        if let Some(id) = made.ok().filter(|id| *id > 0) {
-            self.emit(0, 0, "notice", json!({"id": id, "kind": kind}));
-        }
     }
 
     /// What a notice of an item told of is settled: an ask answered, or cancelled when its turn ended (a Stop, a
@@ -477,6 +454,8 @@ impl Engine {
                     format!("{page}?attempt={}", int("place"))
                 } else if task != 0 {
                     format!("task-{task}")
+                } else if let Some(project) = placing::project_told_of(&n) {
+                    format!("project/{project}")
                 } else {
                     "needs".to_string()
                 });
@@ -538,8 +517,9 @@ impl Engine {
         let ids: Vec<i64> = if body["all"] == json!(true) {
             let placing = org.map(|org| self.placing(org)).transpose()?;
             // Not those put aside (`ts = 0`): the person has not seen them, and may yet be told.
-            let open =
-                format!("SELECT id, task_id, room_id FROM notices WHERE {column} = 0 AND ts > 0");
+            let open = format!(
+                "SELECT id, key, task_id, room_id FROM notices WHERE {column} = 0 AND ts > 0"
+            );
             self.db(|c| db::rows(c, &open, []))?
                 .iter()
                 .filter(|n| match (org, &placing) {

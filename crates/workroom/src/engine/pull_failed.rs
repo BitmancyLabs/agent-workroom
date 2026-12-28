@@ -212,7 +212,7 @@ impl Engine {
             let files = first.then(|| self.sent_files(project, row)).flatten();
             let time = match (&second, &files) {
                 (Some(again), _) => CiTime::Second(again),
-                (_, Some(files)) => CiTime::First(files),
+                (_, Some(files)) => CiTime::First(files, project_id),
                 _ => CiTime::Only,
             };
             let commit = match line {

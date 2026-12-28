@@ -29,6 +29,7 @@ pub const COLUMNS: &[&str] = &[
     "check_needs",
     "check_ci",
     "check_ci_again",
+    "check_ci_refused",
     "quick_check",
     "ready_build",
     "ready_said",

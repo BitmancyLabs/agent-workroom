@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-28",
+  "time": "06:45",
+  "kind": "improved",
+  "title": "You see when GitHub refuses to run a check again",
+  "body": "If GitHub refuses \"Run what failed in CI once more\" because your key lacks a right, the project's check settings now say so, with what the key needs. You also get one notification.",
+  "open": "",
+  "moved": []
+}

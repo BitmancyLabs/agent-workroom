@@ -160,6 +160,7 @@ mod news;
 mod no_sandbox;
 mod not_kept;
 mod note_origins;
+mod notice_row;
 mod notices;
 mod offers;
 mod office;
