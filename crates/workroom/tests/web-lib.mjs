@@ -1353,6 +1353,36 @@ try {
     for (const r of brokeOff) assert.ok(!r.ok && /^No answer came from Workroom/.test(r.error), JSON.stringify(r));
     assert.deepEqual(turnedDown.map((r) => [r.ok, r.error, r.field]), [[false, "failed (429)", "now"], [false, "failed (429)", "code"]]);
   });
+  // The same rule as for the program (long_functions.rs says why), with a list of its own: `long_components.txt`. The kit's
+  // parts (components/) are copies from the design source, and are taken apart there. Lines: a component's and a named function's.
+  const LONGEST = 100, TO_SPARE = 30;
+  const longOnes = new Map();
+  for (const file of readdirSync(join(app, "src"), { recursive: true }).map((f) => f.replaceAll("\\", "/")).filter((f) => /\.tsx?$/.test(f) && !f.startsWith("components/")).sort()) {
+    const kind = file.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+    const source = ts.createSourceFile(file, readFileSync(join(app, "src", file), "utf8"), ts.ScriptTarget.ES2022, true, kind);
+    const line = (at) => source.getLineAndCharacterOfPosition(at).line;
+    const look = (node) => {
+      const name = ts.isFunctionLike(node) && node.body && (node.name ?? (ts.isVariableDeclaration(node.parent) ? node.parent.name : null))?.getText(source);
+      const lines = line(node.end) - line(node.getStart(source)) + 1;
+      if (name && lines > LONGEST) longOnes.set(`${file} ${name}`, Math.max(lines, longOnes.get(`${file} ${name}`) ?? 0));
+      ts.forEachChild(node, look);
+    };
+    look(source);
+  }
+  check("no part of the page grows past what is read in one sitting", () => {
+    const list = readFileSync(new URL("long_components.txt", import.meta.url), "utf8").trim().split("\n");
+    const known = new Map(list.map((l) => [l.slice(0, l.lastIndexOf(" ")), Number(l.slice(l.lastIndexOf(" ") + 1))]));
+    assert.deepEqual(list, [...list].sort(), "long_components.txt is sorted");
+    const wrong = [];
+    for (const [name, lines] of longOnes) {
+      const most = known.get(name);
+      if (most === undefined) wrong.push(`${name} has ${lines} lines, more than ${LONGEST}: give its parts components or functions of their own, each named for what it does or shows. Don't add it to long_components.txt; one that was only moved or renamed takes its line there along, with the same number.`);
+      else if (lines > most) wrong.push(`${name} has ${lines} lines, and ${most} is the most it may have: what you add gets a component or a function of its own. Don't raise the number.`);
+      else if (lines + TO_SPARE <= most) wrong.push(`${name} has ${lines} lines now: write ${Math.ceil(lines / 10) * 10} in place of ${most} in long_components.txt, so that it stays so short.`);
+    }
+    for (const name of known.keys()) if (!longOnes.has(name)) wrong.push(`${name} is no longer than ${LONGEST} lines now, or is gone: delete its line in long_components.txt.`);
+    assert.equal(wrong.join("\n"), "");
+  });
 } finally {
   rmSync(out, { recursive: true, force: true });
 }
