@@ -7,11 +7,14 @@ import pathlib
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tests/install"))
+from test_install_sh import OWN_GROUP, stand_in_getent  # noqa: E402
 SCRIPT = ROOT / "scripts/build_page.sh"
 
 NPM = """#!/bin/sh
@@ -145,9 +148,28 @@ class TestBuildPage(unittest.TestCase):
             r, calls = self.run_script("--packages")
             self.assertEqual(r.returncode, 1)
             self.assertIn("others can write in", r.stderr)
+            self.assertIn(f'chmod go-w "{folder}"', r.stderr)
             self.assertNotRegex(calls, NPM_RAN)
             folder.chmod(0o755)
         self.assertEqual(self.run_script("--packages")[0].returncode, 0)
+
+    def test_a_cache_only_the_persons_own_group_can_write_in_is_taken(self):
+        self.archive("x86_64")
+        (self.cache / "workroom").mkdir(parents=True)
+        (self.cache / "workroom").chmod(0o775)
+        for case, (users, groups, own) in OWN_GROUP.items():
+            with self.subTest(case):
+                stand_in_getent(self.bin, users, groups)
+                r, calls = self.run_script("--packages")
+                self.assertEqual(r.returncode == 0, own, r.stderr)
+                self.assertEqual("others can write in" in r.stderr, not own)
+                (self.assertRegex if own else self.assertNotRegex)(calls + r.stdout, r"npm ci")
+
+    def test_the_install_script_holds_the_same_rule_for_the_persons_own_group(self):
+        # Two copies on purpose: install.sh is piped into sh, and has nothing beside it.
+        rules = [re.findall(r"(?ms)^own_group\(\) \{.*?^\}$", p.read_text()) for p in (SCRIPT, ROOT / "scripts/install.sh")]
+        self.assertEqual(len(rules[0]), 1)
+        self.assertEqual(rules[0], rules[1])
 
     def test_only_an_https_address_and_a_whole_cache_path_are_taken(self):
         self.archive("x86_64")

@@ -75,11 +75,38 @@ fetch() { # URL FILE
 	fi
 }
 
+# Is the group of FOLDER nobody's but this user's? On Ubuntu, Debian and Fedora each user has a group of their own, which
+# may write in the folders they make. It is that only when it is their first group, has their name, no other member, and
+# is nobody else's first group; what cannot be looked up is a no, and so is an access list (the + of ls), which may let
+# anyone in. The same function is in scripts/install.sh and scripts/build_page.sh: change both.
+own_group() { # FOLDER
+	ls --version >/dev/null 2>&1 || return 1 # BusyBox's, which never shows that +
+	me=$(id -un) && users=$(getent passwd) && groups=$(getent group) && listed=$(ls -ldL "$1") || return 1
+	case $listed in ??????????+*) return 1 ;; esac
+	gid=$(printf '%s\n' "$users" | while IFS=: read -r name _ _ g _; do [ "$name" != "$me" ] || printf '%s\n' "$g"; done)
+	[ -n "$gid" ] && [ -n "$(find -H "$1" -maxdepth 0 -gid "$gid" 2>/dev/null)" ] || return 1
+	printf '%s\n' "$users" | while IFS=: read -r name _ _ g _; do
+		[ "$g" != "$gid" ] || [ "$name" = "$me" ] || exit 1
+	done || return 1
+	printf '%s\n' "$groups" | {
+		found=
+		while IFS=: read -r name _ g members; do
+			[ "$g" = "$gid" ] || continue
+			[ "$name" = "$me" ] || exit 1
+			case $members in "" | "$me") found=1 ;; *) exit 1 ;; esac
+		done
+		[ -n "$found" ]
+	}
+}
+
 # A program here is run as you: the folder has to be yours, and closed to others.
 only_ours() { # FOLDER
 	[ -d "$1" ] || return 0
 	[ -O "$1" ] || die "$1 belongs to someone else, so no Node.js in it is used. $BY_HAND"
-	[ -z "$(find -H "$1" -maxdepth 0 \( -perm -0002 -o -perm -0020 \))" ] || die "others can write in $1, so no Node.js in it is used. $BY_HAND"
+	[ -n "$(find -H "$1" -maxdepth 0 \( -perm -0002 -o -perm -0020 \))" ] || return 0
+	if [ -n "$(find -H "$1" -maxdepth 0 -perm -0002)" ] || ! own_group "$1"; then
+		die "others can write in $1, so no Node.js in it is used. Close it to them, then run this again: chmod go-w \"$1\". Or: $BY_HAND"
+	fi
 }
 
 BY_HAND="Install Node.js 22.12 or newer with npm yourself, then run this again"

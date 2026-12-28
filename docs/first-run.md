@@ -4,9 +4,9 @@ What happens the first time you run Workroom, and the commands that go with it. 
 its own.
 
 ```
-install ──► workroom setup (terminal) ──► workroom start ──► page: before you start ──► first project ──► first task
-              checks, settings, consent                       (only if consent was not
-                                                               given in the terminal)
+install ──► workroom start ──► page: checks, accounts, rules, before you start ──► first project ──► first task
+   │                              (before you start: only if it was not accepted in the terminal)
+   └──► the same in a terminal: workroom setup (checks, settings, before you start) ──► workroom start
 ```
 
 The terminal does what needs the terminal: the checks, and the fixes that need `sudo`. `workroom setup` runs the
