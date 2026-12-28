@@ -369,9 +369,12 @@ class Page:
 
 def age_page(root=ROOT):
     """Make all in web/ older than any build, so that cargo does not build the program for a change there: the tests read it
-    from the folder. Only in a copy that is thrown away: the next run has the real times, and then it is built."""
-    for path in [root / WEB, *(root / WEB).rglob("*")]:
+    from the folder. Only in a copy that is thrown away: the next run has the real times, and then it is built. Returned:
+    the time each had, to be put back, or Workroom takes the files for ones this run changed (docs/ready-build.md)."""
+    were = {path: path.lstat().st_mtime_ns for path in [root / WEB, *(root / WEB).rglob("*")]}
+    for path in were:
         os.utime(path, (1, 1), follow_symlinks=False)
+    return were
 
 
 def drop_old_builds(root=ROOT):
@@ -459,14 +462,16 @@ class Build:
 def build_programs(kept, env, as_given, served, root=ROOT):
     """A build whose programs are there, or could not be built; its unit tests may still be under way. `as_given`: the page
     as the agent has it, in a copy of the work that is thrown away. `served`: the tests read web/ from the folder."""
-    built = Page(root)
+    built, were = Page(root), {}
     if as_given:
         as_given.put()
         if served:
-            age_page(root)
+            were = age_page(root)
     build = Build(kept, env, root)
     build.programs.wait()
     if as_given:
+        for path, at in were.items():
+            os.utime(path, ns=(at, at), follow_symlinks=False)
         built.put()
     return build
 
