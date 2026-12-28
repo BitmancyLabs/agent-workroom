@@ -276,6 +276,8 @@ RULES = [
     (SRC + "news*", "unit:workroom flow:news page:whatsnew"),
     ("crates/workroom/build.rs", "unit:workroom flow:news"),
     ("crates/workroom/tests/*.rs", "unit:workroom"),
+    (TESTS + "long_functions.txt", "unit:workroom"),
+    (TESTS + "long_components.txt", "web-lib.mjs"),
     # The other crates.
     ("crates/agent/src/*", "flow:walk flow:accounts"),
     ("crates/agent/src/pi*", "flow:pi_flow pi-tools.mjs"),
