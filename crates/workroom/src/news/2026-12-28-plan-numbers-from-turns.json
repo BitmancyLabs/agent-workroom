@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-28",
+  "time": "06:12",
+  "kind": "improved",
+  "title": "Accounts follows your Claude plan while tasks run",
+  "body": "While a task runs on a Claude plan, its row on Accounts also says how much is used by that task's own word, with the time: of the limits it names, often the weekly one alone. The program's own numbers stay beside it, and only those decide what waits for the part you keep.",
+  "open": "accounts",
+  "moved": []
+}

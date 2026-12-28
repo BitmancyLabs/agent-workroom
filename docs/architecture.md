@@ -2579,7 +2579,11 @@ asked when the list is asked for, as the Agents page asks. The answers are kept 
 numbers for up to a day when it cannot be asked again. Workroom reads no sign-in file or token for it, and does not move
 a task to another account because one is used up.
 
-One thing acts on it: the part of a plan the person keeps for themselves (`agent.keep_for_me`,
+A running turn's messages say how much is used as well. They come from inside the task's sandbox, so what they say never
+takes the place of what the program said outside it: it is only shown beside that, named as a turn's. It holds no turn
+and lets none go, and no program is asked because of it (`engine/plan_usage/from_turn.rs`).
+
+One thing acts on what the program said: the part of a plan the person keeps for themselves (`agent.keep_for_me`,
 `engine/kept_for_me.rs`). For that alone, how much of each limit was used last is kept in the database too
 (`account_use`: the limit's name, the model it is for, its share, its reset time and when it was seen), until a newer answer,
 its reset or a new sign-in; and a program is asked again before a turn that may be held, when its last answer is more than

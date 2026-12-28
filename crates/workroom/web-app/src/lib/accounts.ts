@@ -13,6 +13,8 @@ type AccountUsage = {
   plan_why?: string;
   /** When `quotas` are from (Unix seconds), when they are not new. */
   as_of?: number;
+  /** What a turn's messages said since, and when (Unix seconds): from inside a sandbox, so only shown. */
+  from_turn?: { at: number; quotas: Quota[] };
   /** The program is being asked again: a newer answer comes soon. */
   asking?: boolean;
   known: boolean; why?: string; source?: string; signed_in?: boolean; method?: string | null; expires?: string | null;

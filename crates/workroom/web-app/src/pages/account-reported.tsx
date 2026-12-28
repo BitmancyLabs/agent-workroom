@@ -15,8 +15,19 @@ export function Reported({ a, way }: { a: Account; way: Way }) {
       <span className="font-medium text-foreground @min-[62rem]/main:hidden">Reports: </span>
       {a.usage.quotas?.length ? <PlanReport a={a} quotas={a.usage.quotas} /> : way === "key" ? <KeyReport a={a} />
         : way === "server" ? <ServerReport a={a} /> : <SignInReport a={a} />}
+      {a.usage.from_turn && <FromTurn said={a.usage.from_turn} />}
       {a.keep && (way === "signin" || a.keep.percent !== null) ? <Keep a={a} keep={a.keep} /> : null}
     </div>
+  );
+}
+
+/** What a task's turn said of the plan since its program was last asked. It comes from inside the task's sandbox, so it stands
+ *  apart from the program's own numbers and says where it is from. */
+function FromTurn({ said }: { said: { at: number; quotas: Quota[] } }) {
+  return (
+    <p className="mt-1.5" data-from-turn title="From a task’s own messages, which its agent could change. Nothing is held back or let go because of it.">
+      A task’s turn said at {restEnds(said.at)}: <span className="wb-num text-foreground">{said.quotas.map((q) => `${q.name} ${Math.round(q.used_percent ?? 0)}% used`).join(", ")}</span>
+    </p>
   );
 }
 
