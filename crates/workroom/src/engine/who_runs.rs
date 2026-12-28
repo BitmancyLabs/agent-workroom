@@ -817,6 +817,8 @@ mod tests {
                 let name = name_in_source(&path);
                 if !name.ends_with(".rs")
                     || name.ends_with("tests.rs")
+                    // A file of a tests folder is a file of tests, as tests.rs is.
+                    || name.contains("/tests/")
                     || name.ends_with("who_runs.rs")
                     // Whole tables of a database nobody has open, with no engine there: what a task may do is taken
                     // over from the present database for the same agent only.
