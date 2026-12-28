@@ -323,7 +323,9 @@ resets; paid overage does not count). The turn ends, and Workroom:
 - refuses to start another turn on the account while it rests, saying until when, as a used-up budget does, so no
   turn is sent only to be turned away. A message you write to an item that runs on it waits in the item's line
   instead, as it does while a turn runs, and goes by itself once the limit has reset
-  ([messages that wait for something else than a turn](#messages-that-wait-for-something-else-than-a-turn));
+  ([messages that wait for something else than a turn](#messages-that-wait-for-something-else-than-a-turn)). The turn of
+  a workflow's step waits too, and starts by itself 15 seconds after the reset
+  ([workflows.md](workflows.md#while-the-account-rests));
 - starts the cut turn again by itself 15 seconds after the reset, in the same conversation and on the same account,
   once: with the request as it was first asked, in the record as asked by whoever asked it, and on the chain of
   messages between agents the cut turn was on. A turn that was such a start already and is cut again is not started a
@@ -371,7 +373,8 @@ new account's budget is used up, say), the item is not moved, and its cut turn s
 reset. To an account of another kind of agent, the item's model and thinking level, which named the first program's,
 are left to the new program's own. A conversation is kept by the account it was had with, so the other
 account starts a new one, in the same work copy and branch, and its agent is told it was moved and should look at
-what is there first. With no list, or no account free, the item waits for its own account's reset, as above. A list
+what is there first. With no list, or no account free, the item waits for its own account's reset, as above;
+the start of a workflow's step waits for the first reset of all the accounts it may go on with, and starts there. A list
 of one account is kept (the page's list is written one name at a time) but moves nothing until a second is named.
 
 ### Local models
@@ -625,7 +628,9 @@ survives a restart, and starts nothing while Workroom waits to restart.
 
 The task, the lists and the board say where it stands ("Waiting for room: 2 ahead of it") and what it waits for. On the
 task or its card you can let it go first, start it now anyway, or take it out of the line; Stop and Discard take it out
-too. A message you take out of the line is kept in the task and not sent. A paused project, [a paused
+too. A message you take out of the line is kept in the task and not sent. A workflow's step that waits for its
+account's usage limit says "resting until" and has none of these buttons, nor has a turn that the limit cut. A turn that
+you started and a message you wrote keep them, and the line says until when the account rests. A paused project, [a paused
 agent](#pause-an-agent), or an account that rests after its usage limit, keeps its tasks' places and holds up nobody behind them; nor does a turn that a restart cut while
 its account rests. A turn that waits for your answer still runs, and keeps its room until you answer or stop it. A budget is asked when the task's turn
 comes, and refuses it then as it would any start.

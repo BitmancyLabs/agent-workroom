@@ -72,8 +72,8 @@ impl Engine {
                 );
             }
             format!(
-                "item {to} waits in line for room on its account or on the machine; its agent starts by itself when \
-                 there is room, and is given your message then. That is no error: do not send it again"
+                "item {to} waits in line for room on its account or on the machine, or for a usage limit to reset; its agent \
+                 starts by itself then, and is given your message. That is no error: do not send it again"
             )
         };
         if self.in_line(to) {

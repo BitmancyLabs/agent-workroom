@@ -389,13 +389,19 @@ impl Engine {
             db::exec(&tx, sql, params![task_id])?;
             actions::said_goes_back(&tx, task_id, &its)?;
             tx.commit().map_err(|e| format!("database: {e}"))?;
-            Ok(Some(its))
+            Ok(Some((its, id(&step) == id(&now))))
         });
-        let Ok(Some(gone)) = gone else {
+        let Ok(Some((gone, again))) = gone else {
             return false;
         };
         self.does_not_go_on(task_id);
-        self.say_left(task_id, &[gone]);
+        if again && goes_on(&gone) {
+            let words = "The turn that was cut does not go on: its step runs again from its beginning. What it had written is kept.";
+            self.tell(task_id, 0, words);
+            self.line_changed();
+        } else {
+            self.say_left(task_id, &[gone]);
+        }
         true
     }
 

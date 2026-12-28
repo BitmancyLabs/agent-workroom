@@ -607,8 +607,20 @@ impl Engine {
                 && !v["task"]["line"].is_object()
                 && v["task"]["starts_after_restart"] != true
         });
+        // Its first step's agent rests: the step has only begun by now, and its turn comes into the line in a moment.
+        let rests = started.as_ref().ok().and_then(|v| {
+            let (step, sha) = (&v["workflow"]["step"], v["workflow"]["sha"].as_str()?);
+            let its_project = self.project(project_id).ok()?;
+            let steps = self.step_accounts(sha, &self.org_of_task(id), its_project.folder());
+            let its = steps.iter().find(|s| s["step"] == step["id"]);
+            let own = its.and_then(|s| s["account"].as_str());
+            let own = own.map_or_else(|| self.agent_id(id), String::from);
+            (step["starts"] == true).then(|| self.first_reset(id, own, true))?
+        });
         let project = project["name"].as_str().unwrap_or("");
-        let said = if held {
+        let said = if rests.is_some() {
+            format!("Made the task “{title}” in {project}. It starts by itself once its account's limit has reset.")
+        } else if held {
             format!("Made the task “{title}” in {project}. It starts by itself when its workflow has room.")
         } else if agent_later {
             format!("Made the task “{title}” in {project}. Its workflow has begun.")
@@ -622,6 +634,10 @@ impl Engine {
                 view["task"]["line"]["words"].as_str().unwrap_or(""),
                 view["task"]["line"]["why"].as_str().unwrap_or("").trim_end_matches('.'),
                 if view["task"]["line"]["for"] == "kept" { "then" } else { "when there is room" }
+            ),
+            Ok(_) if rests.is_some() => format!(
+                "Made task {id} \u{201c}{title}\u{201d}. Its account rests until {} after its usage limit, and its next turn starts by itself then. That is no error, so do not start it again. You hear when its turn ends.",
+                rest::when(rests.map_or(0, |r| r.1))
             ),
             Ok(view) if view["task"]["starts_after_restart"] == true => format!(
                 "Made task {id} \u{201c}{title}\u{201d}. Workroom waits to restart: the task starts by itself once it has, so do not start it again. You hear when its turn ends."

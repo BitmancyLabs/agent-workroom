@@ -339,7 +339,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   // Who combines its work with newer work, where the item goes through several agents.
   const combines = combinesOf(v);
   const show = {
-    start: task.state === "new" && !own && !line, here: task.state === "new" && own && !v.workflow.held && !line && !commandAwaited(v.workflow), stop: running, retry: failed,
+    start: task.state === "new" && !own && !line, here: task.state === "new" && own && !v.workflow.held && !line && !isResting(task) && !commandAwaited(v.workflow), stop: running, retry: failed,
     // It changed no file: ending it is offered in Finish's place.
     done: !chat && ready && !line && ["answer", "ended"].includes(moveOf(task).why),
     // One that waits in the line of finished work is finished already.
@@ -758,6 +758,7 @@ function SessionPane({ hidden, v, st, events, blocks, early, place, doing, proje
           : v.workflow?.held ? "It came from outside and waits for you to let it in. Nothing of it runs until you do. Read what it brought first:"
           : v.workflow?.needs_person ? `It is in ${v.workflow.step?.name || "its step"} and waits for you: ${String(v.workflow.why || "the workflow could not go on by itself").replace(/\.$/, "")}. Run the step again, or move it to another step. Its text:`
           : lineOf(task)?.begins ? "It has not begun: it starts by itself once its workflow has room for it. Its text:"
+          : isResting(task) ? `It has not begun. ${restWhy(task)} Its text:`
           : v.workflow && !v.workflow.builtin ? `${waitsWords(v.workflow)} Its text:`
           : lineOf(task)?.for === "after" ? "The agent has not started. It starts by itself once the tasks it waits for are finished, and gets a copy of the project with their work in it, and a sandbox. It will be asked:"
           : v.no_sandbox ? "The agent has not started. Start the agent, and it gets a copy of the project to work in. The sandbox is off, so it runs as you. It will be asked:"

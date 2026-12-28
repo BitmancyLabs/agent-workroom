@@ -715,7 +715,7 @@ impl Engine {
 
     /// For each step of a workflow's version that names an agent: the step, the agent, and the account a turn
     /// of that agent would run as now (null when the agent or its account cannot be used now).
-    fn step_accounts(&self, sha: &str, org: &str, dir: &str) -> Vec<Value> {
+    pub(super) fn step_accounts(&self, sha: &str, org: &str, dir: &str) -> Vec<Value> {
         let Ok(parsed) = self.version(sha) else {
             return Vec::new();
         };

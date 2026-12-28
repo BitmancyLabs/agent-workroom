@@ -23,7 +23,8 @@
 //!   two starts ([`check_line::SETTLE`]) stays. When the first has waited for memory for longer than [`STILL`] all the same, its task
 //!   says once what holds it (`Engine::say_still`).
 //! - A paused project, an account that rests after its usage limit, or a model server that is off (`server_off.rs`)
-//!   keeps its tasks' places without holding up those behind them. For its server a quick chat waits here too, and for
+//!   keeps its tasks' places without holding up those behind them. The start of a workflow's step whose account rests comes
+//!   here for that alone (`turn/begin.rs`), and goes a moment after the first reset of an account that may take it. For its server a quick chat waits here too, and for
 //!   nothing else. Whatever else refuses a start (a budget, say) is asked when the turn's time comes; the task
 //!   then leaves the line and says why.
 //! - **A turn of an agent the person paused** (`agent_pause.rs`) waits here too, whatever it is, a quick chat's and a
@@ -252,14 +253,23 @@ impl Entry {
 /// What else than room keeps a turn of the line from starting.
 struct Held {
     /// The word of it: `server` for a model server that is off, `kept` for a plan whose rest the person keeps for
-    /// themselves, `paused` for an agent the person paused, `held` for anything else.
+    /// themselves, `paused` for an agent the person paused, `limit` for an account that rests, `held` for anything else.
     what: &'static str,
     why: String,
+    /// When it goes, for `limit`.
+    at: Option<i64>,
+}
+
+impl Held {
+    fn by(what: &'static str, why: String) -> Held {
+        let at = None;
+        Held { what, why, at }
+    }
 }
 
 impl From<String> for Held {
     fn from(why: String) -> Held {
-        Held { what: "held", why }
+        Held::by("held", why)
     }
 }
 
@@ -466,31 +476,31 @@ impl Engine {
             return Some("the item has left the step that this turn was of".into());
         }
         if let Some(pause) = pause {
+            return Some(Held::by("paused", pause.why()));
+        }
+        if let Some((account, at)) = self.entry_rests(e) {
+            let (name, when) = (self.account_name(&account), rest::when(at));
+            let why = format!("the account {name} rests until {when} after its usage limit");
+            // What the person started or wrote stays in the line for them, where they can take it out. Not a turn that was
+            // cut and waited for the reset before it came here.
+            let cut = e.text("again") == "limit" || e.row["stopped"] != json!(0);
+            if !cut && !Self::is_workflows_start(e) {
+                return Some(why.into());
+            }
             return Some(Held {
-                what: "paused",
-                why: pause.why(),
+                what: "limit",
+                why,
+                at: Some(at),
             });
         }
         if self.starts_no_turns() {
             return Some("Workroom waits to restart, and starts no turn until it has".into());
         }
         if let Some(why) = self.server_holds(e.task_id, &composer::Extra::stored_in(&e.row)) {
-            return Some(Held {
-                what: "server",
-                why,
-            });
+            return Some(Held::by("server", why));
         }
         if !matches!(self.running_session(e.task_id), Ok(None)) || self.bringing_back(e.task_id) {
             return Some("its last turn has not ended yet".into());
-        }
-        if let Some((account, until)) =
-            self.would_rest(e.task_id, &composer::Extra::stored_in(&e.row))
-        {
-            let name = self.account_name(&account);
-            let when = rest::when(until);
-            return Some(
-                format!("the account {name} rests until {when} after its usage limit").into(),
-            );
         }
         // The turn goes to the result, or is not needed any more (`made.rs`).
         if self.is_making(e.task_id) {
@@ -514,8 +524,23 @@ impl Engine {
             }
         }
         // Last, as the one of these that the person can let go.
-        self.plan_holds(e)
-            .map(|(_, why)| Held { what: "kept", why })
+        self.plan_holds(e).map(|(_, why)| Held::by("kept", why))
+    }
+
+    /// The account whose reset this turn of the line waits for, and when it goes then. None where one that may take it is
+    /// free. A step's start goes on whichever is free first. A turn that waited for the reset already goes on on its own
+    /// account, whatever is free.
+    fn entry_rests(&self, e: &Entry) -> Option<(String, i64)> {
+        let own = self.account_for(e.task_id, &composer::Extra::stored_in(&e.row))?;
+        if e.text("again") == "limit" && e.row["stopped"] != json!(0) {
+            return self.goes_after_rest(&own).map(|at| (own, at));
+        }
+        self.first_reset(e.task_id, own, Self::is_workflows_start(e))
+    }
+
+    /// Whether it is the start of a step that its workflow asked for.
+    fn is_workflows_start(e: &Entry) -> bool {
+        turn_behind::is_steps_start(&e.row) && e.text("by").starts_with("workflow:")
     }
 
     /// The pause of the agent that takes this turn of the line.
@@ -762,9 +787,14 @@ impl Engine {
         let paused = pause.is_some();
         // Whoever asks at once, before the next look along the line, knows it too.
         self.pause_found(w.task_id, pause);
+        // So does the start of a step whose account rests.
+        let rests = !asks
+            && !began
+            && w.by.starts_with("workflow:")
+            && self.goes_after_rest(w.account).is_some();
         if asks {
             self.makes_way(w.task_id)?;
-        } else if paused && !began {
+        } else if (paused || rests) && !began {
             self.cut_into_line(w.task_id)?;
         }
         let before = self.line_entry(w.task_id);
@@ -775,8 +805,11 @@ impl Engine {
                 turn_behind::is_ask(&e.row)
                     || !began
                         && (e.row["stopped"] != json!(0)
-                            || turn_behind::goes_on(&e.row) && self.entry_paused(e).is_some())
+                            || turn_behind::goes_on(&e.row)
+                                && (rests || self.entry_paused(e).is_some()))
             });
+        // One of another step, or of this one run again, is told of anew: it may wait for another account.
+        let anew = rests && before.as_ref().is_some_and(|e| e.text("step") != step);
         let had = before.as_ref().map_or("", |e| e.text("how"));
         let message = w.extra.queued.is_some() || w.extra.message;
         let how = if message {
@@ -903,14 +936,18 @@ impl Engine {
                 json!({"queued": self.queued(w.task_id)?}),
             );
         }
-        if before.is_none() {
+        if before.is_none() || anew {
             let said = self.line_view().remove(&w.task_id).unwrap_or(Value::Null);
             self.note(
                 w.task_id,
                 "workroom",
                 "turn.line",
-                json!({"session": w.sid, "for": said["for"], "ahead": said["ahead"], "account": w.account}),
+                json!({"session": w.sid, "for": said["for"], "ahead": said["ahead"], "account": w.account, "at": said["at"]}),
             );
+            // What the person can do instead, where the item is now.
+            let step_has_one = self
+                .row("tasks", w.task_id)
+                .is_ok_and(|t| self.step_names_agent(&t));
             // A turn its model server cut said so at its end.
             if w.extra.server_cuts > 0 && said["for"] == "server" {
                 self.line_changed();
@@ -926,6 +963,8 @@ impl Engine {
                     match said["for"].as_str() {
                         // Its reason says when.
                         Some("kept") => ".",
+                        Some("limit") if step_has_one => ". It starts by itself then. To go on sooner, set another account for this step's agent on the Agents page and run this step again, or move the item to another step.",
+                        Some("limit") => ". It starts by itself then. To go on sooner, give the item another account, or move it to another step.",
                         Some("paused") => ". It goes on once you start that agent again.",
                         Some("server") => ". It starts by itself once the server answers.",
                         _ => ". It starts by itself when there is room.",
@@ -1384,8 +1423,8 @@ impl Engine {
     // ------------------------------------------------------------------ how it reads
 
     /// Every task that waits in line, with what is shown of it: `ahead` (how many before it wait for the same),
-    /// `for` (`account`, `turns`, `memory`, or, for something else than room, `server`, `kept`, `paused` or `held`), and both in
-    /// words.
+    /// `for` (`account`, `turns`, `memory`, or, for something else than room, `server`, `kept`, `paused`, `limit` or `held`),
+    /// and both in words. `at`: when it goes, for `limit`, which the task tells as what it `waits` for (`waits.rs`).
     pub(super) fn line_view(&self) -> HashMap<i64, Value> {
         let room = lock(&self.room);
         if self.line_entries().map_or(true, |l| l.is_empty()) {
@@ -1416,12 +1455,15 @@ impl Engine {
                 };
                 let words = match v {
                     Verdict::Held if what == "server" => "Waiting for its model server".to_string(),
-                    Verdict::Held if what == "kept" => "Waiting for a limit to reset".to_string(),
+                    Verdict::Held if ["kept", "limit"].contains(&what) => {
+                        "Waiting for a limit to reset".to_string()
+                    }
                     Verdict::Held if what == "paused" => "Waiting for its agent".to_string(),
                     Verdict::Held => "Waiting in line".to_string(),
                     _ => format!("Waiting for room: {}", task_facts::place_words(ahead)),
                 };
-                let view = json!({"for": what, "ahead": ahead, "words": words, "why": why, "since": e.row["since"]});
+                let at = held.as_ref().and_then(|held| held.at);
+                let view = json!({"for": what, "ahead": ahead, "words": words, "why": why, "since": e.row["since"], "at": at});
                 (e.task_id, view)
             })
             .collect()

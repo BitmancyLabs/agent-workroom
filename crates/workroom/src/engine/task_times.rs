@@ -167,9 +167,12 @@ fn int(v: &Value, key: &str) -> i64 {
 /// ends any wait. `cut`: the starts of Workroom before which a turn of the task was cut.
 fn waits_said(task: i64, entries: &[Value], turns: &[i64], cut: &[i64]) -> Vec<(i64, Why)> {
     // The record counts in seconds. Of what stands in the second a turn began in, these come before it.
+    // Not a wait for a reset: no turn ends it in its second, and the move that led to it stands in that too.
     let first = |e: &Value| {
         let a = e["action"].as_str().unwrap_or("");
-        a.starts_with("workroom.") || ["turn.line", "task.start", "agent.resume"].contains(&a)
+        a.starts_with("workroom.")
+            || ["turn.line", "task.start", "agent.resume"].contains(&a)
+                && e["detail"]["for"] != "limit"
     };
     let mut all: Vec<(i64, u8, Option<&Value>)> = entries
         .iter()
@@ -221,6 +224,10 @@ fn waits_said(task: i64, entries: &[Value], turns: &[i64], cut: &[i64]) -> Vec<(
                 was => was.unwrap_or(now),
             },
             "workroom.recover" if detail["starts_again"] == true => Why::Restart,
+            "turn.line" if detail["for"] == "limit" => {
+                rest_over = int(detail, "at") + rest::WORTH_SAYING_SECS;
+                Why::Rest
+            }
             "turn.line" => match detail["for"].as_str() {
                 Some("account" | "turns" | "memory") => Why::TurnLine,
                 Some("paused") => Why::Pause,
@@ -234,6 +241,8 @@ fn waits_said(task: i64, entries: &[Value], turns: &[i64], cut: &[i64]) -> Vec<(
                 rest_over = int(detail, "until") + rest::AFTER_RESET_SECS + rest::WORTH_SAYING_SECS;
                 Why::Rest
             }
+            // The step's own entry for the start that went into the line.
+            "workflow.action" if detail["turn"] == turn_line::IN_LINE && now == Why::Rest => now,
             "workflow.flag" => Why::Choice,
             "workflow.action"
                 if detail["action"] == "wait_for_person" && detail["result"] == "waiting" =>
@@ -891,6 +900,20 @@ mod tests {
             [Why::Rest, Why::Rest, Why::Unknown]
         );
         assert_eq!(at(&rest(false), &[5], &[], 30), Why::Unknown);
+        // So does a step's start that waits in the line for the reset, and the step's own entry for it ends nothing.
+        let step = [
+            entry(20, "task.move", json!({"category": "active"})),
+            entry(20, "turn.line", json!({"for": "limit", "at": 1015})),
+            entry(
+                20,
+                "workflow.action",
+                json!({"action": "start_agent", "result": "started", "turn": turn_line::IN_LINE}),
+            ),
+        ];
+        assert_eq!(
+            [30, 1020, 2000].map(|t| at(&step, &[5], &[], t)),
+            [Why::Rest, Why::Rest, Why::Unknown]
+        );
         // The pause of another task's agent is none of this one's.
         let pause = |task: i64| {
             [

@@ -70,15 +70,17 @@ def cut_moved(base, others):
     """A usage limit cuts a turn of a step and the item leaves that step before the reset: the turn does not go on, and the
     item says so at once. A turn of the person's or for another agent's message goes on, one that an older Workroom kept with no
     step, and one whose step is run again."""
-    w = Moved(base, others, "cm", f"say one-begun\nwaitfor go\nlimit {2 * HOUR}\nsay one-ran\noutcome done")
+    # Under an hour: a step that starts from its beginning after it goes on in its conversation, where the limit cut once.
+    rest = HOUR // 2
+    w = Moved(base, others, "cm", f"say one-begun\nwaitfor go\nlimit {rest}\nsay one-ran\noutcome done")
     h, p = w.h, w.p
     names = ("Parked", "An outcome", "Refused", "Back again", "Run again", "Ended", "Wrote more", "By a comment", "No step kept")
     of_step = {name: w.item(name, "talk" if name == "By a comment" else "one") for name in names}
     h.prompt(of_step["By a comment"], "quickly please")
     mine = {name: w.at_work(name) for name in ("Theirs", "Mine", "Mine to a paused one")}
-    w.tell(mine["Theirs"], f"say one-begun\nwaitfor go\nlimit {2 * HOUR}", needs_reply=True)
-    h.prompt(mine["Mine"], f"say one-begun\nwaitfor go\nlimit {2 * HOUR}\nsay mine-ran")
-    h.prompt(mine["Mine to a paused one"], f"unnamed go\nlimitnow {2 * HOUR}\nsay mine-ran")  # another agent begins a new conversation
+    w.tell(mine["Theirs"], f"say one-begun\nwaitfor go\nlimit {rest}", needs_reply=True)
+    h.prompt(mine["Mine"], f"say one-begun\nwaitfor go\nlimit {rest}\nsay mine-ran")
+    h.prompt(mine["Mine to a paused one"], f"unnamed go\nlimitnow {rest}\nsay mine-ran")  # another agent begins a new conversation
     every = [*of_step.values(), *mine.values()]
     for t in every[:-1]:
         w.ran(t, "one-begun", 90)
@@ -103,21 +105,22 @@ def cut_moved(base, others):
     h.move(mine["Theirs"], "bench"), h.move(mine["Mine"], "bench")
     w.pause(agent="quick")
     h.move(mine["Mine to a paused one"], "two")
-    for name in ("Parked", "An outcome", "Refused", "Back again", "Ended", "Wrote more", "By a comment"):
+    for name in ("Parked", "An outcome", "Ended", "Wrote more", "By a comment"):
         v = h.wait(t[name], rested)
         # The message that waits in the last one does start a turn at the reset.
         said = [v["task"]["note"], v["turns"][-1]["outcome"], json.dumps(v["task"].get("waits")) if name != "Wrote more" else ""]
         check(left(v) == 1 and not any("by itself then" in s or "goes on by itself" in s or "Its next turn starts by itself" in s for s in said),
               f"the item says at the move, once, that the cut turn does not go on, and nothing that it does ({name})", json.dumps([left(v), said])[:900])
-    v = h.wait(t["Refused"], lambda v: flow_of(v).get("waiting") == "flagged")
-    check("usage limit" in flow_of(v)["why"], "where the new step's agent cannot start, the item waits for the person with that reason", json.dumps(flow_of(v))[:600])
-    v = h.wait(t["Back again"], lambda v: flow_of(v).get("waiting") == "flagged")
-    check("usage limit" in flow_of(v)["why"], "and so where it came back to its step at once", json.dumps(flow_of(v))[:600])
-    h.wait(t["Run again"], lambda v: flow_of(v).get("waiting") == "flagged")
-    check(left(h.task(t["Run again"])) == 0 and w.quiet(*every) == [1] * len(names) + [2, 2, 2], "nothing starts before the reset, and a step that is run again keeps its cut turn")
+    said = lambda name, words: sum(words in n for n in notes(h.task(t[name])))
+    for name, what in (("Refused", "the start of the new step waits for the reset, once the cut turn is dropped"), ("Back again", "and so where it came back to its step at once"),
+                       ("Run again", "and where its step is run again")):
+        until(lambda: said(name, "Waiting for a limit to reset"), f"{name} to wait for the reset")
+        v = h.task(t[name])
+        check(left(v) == (name != "Run again") and said(name, "its step runs again from its beginning") == (name == "Run again") and not flow_of(v).get("waiting"), what, json.dumps([flow_of(v), notes(v)[-4:]])[:900])
+    check(w.quiet(*every) == [1] * len(names) + [2, 2, 2], "nothing starts before the reset")
 
-    w.later(2 * HOUR + MARGIN)
-    for x, ran in ((mine["Mine"], "mine-ran"), (t["Run again"], "one-ran"), (t["No step kept"], "one-ran")):
+    w.later(rest + MARGIN)
+    for x, ran in ((mine["Mine"], "mine-ran"), (t["Back again"], "one-ran"), (t["Run again"], "one-ran"), (t["No step kept"], "one-ran")):
         h.wait(x, lambda v: says(v).count("one-begun") == 2, 60)
         h.go(x)
         w.ran(x, ran, 60)
@@ -131,8 +134,8 @@ def cut_moved(base, others):
     check(True, "and what the person wrote is not lost where the new step's agent was paused")
     counts = dict(zip(names, w.quiet(*of_step.values())))
     ran = [name for name in names if "one-ran" in says(h.task(t[name]))]
-    check(ran == ["Run again", "No step kept"] and counts == {**{n: 1 for n in names}, "Run again": 2, "Wrote more": 2, "No step kept": 2},
-          "nothing of the step that was left runs after the reset, neither in a step that starts nobody, nor in one whose agent could not start, nor back in its own", json.dumps([ran, counts]))
+    check(ran == ["Back again", "Run again", "No step kept"] and counts == {**{n: 1 for n in names}, "Refused": 2, "Back again": 2, "Run again": 2, "Wrote more": 2, "No step kept": 2},
+          "nothing of the step that was left runs after the reset, and the step the item is in by then has started once", json.dumps([ran, counts]))
     h.kill(signal.SIGTERM)
 
 

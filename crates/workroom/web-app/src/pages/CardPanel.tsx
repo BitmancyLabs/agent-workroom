@@ -17,7 +17,7 @@ import { useLiveReread } from "../lib/soon";
 import { readTask } from "../lib/queries";
 import { useNav } from "../lib/route";
 import { ago, hm } from "../lib/time";
-import { agentName, choiceWaits, combinesOf, doneNothingLeft, finishBack, finishLabel, finishLeft, finishPlace, finishTitle, finishWaits, finishWords, goesOnline, isClosed, lineOf, turnFailed } from "../lib/words";
+import { agentName, choiceWaits, combinesOf, doneNothingLeft, finishBack, finishLabel, finishLeft, finishPlace, finishTitle, finishWaits, finishWords, goesOnline, isClosed, isResting, lineOf, turnFailed } from "../lib/words";
 import { isMakers, isYours, moveOf } from "../lib/move";
 import { MakerBadge } from "../task/MoveLine";
 import { cost, NOT_KNOWN, taskCost } from "../lib/figures";
@@ -60,6 +60,8 @@ export function stateOf(card: Pick<PanelCard, "state" | "status">, app: any): Ca
   if (lineOf(app) && !(app.pending > 0)) return "queued";
   // Also while its step waits for a check, which is busy too.
   if (app && choiceWaits(app)) return "review";
+  // So does a step's start for its account's reset.
+  if (app && isResting(app) && card.status.busy && !(app.pending > 0)) return "queued";
   if (card.status.busy || state === "working") return "running";
   // Finished, and in the line of finished work: it goes in by itself, unless the line stands still for the person.
   if (finishWaits(app) && !(app.pending > 0)) return finishPlace(app)!.still ? "review" : "queued";
@@ -193,7 +195,7 @@ export function CardPanel({ card: boardCard, state: boardState, agent, steps, bu
                 {/* On a workflow of the person's own, an item starts by a move to a step that starts its agent (Move it,
                     below); a plain start runs the agent on its text outside the workflow's steps, so it is offered as
                     that, as the item's page offers it. */}
-                {v?.task?.state === "new" && !card.status.held && !lineOf(v.task) && !commandAwaited(card.status) && (builtin ? (
+                {v?.task?.state === "new" && !card.status.held && !lineOf(v.task) && !isResting(v.task) && !commandAwaited(card.status) && (builtin ? (
                   <Button id="cp-start" className="wb-press wb-glow h-9 rounded-full" onClick={() => void act(() => api("POST", `/api/tasks/${card.id}/start`), "Started.")}>
                     <Play />Start
                   </Button>
@@ -237,7 +239,7 @@ function Body({ card, v, agent, steps, builtin }: { card: PanelCard; v: any; age
   const events: Ev[] = v.events ?? [];
   const said = useMemo(() => lastSaid(events), [events]);
   const lines = useMemo(() => activity(events), [events]);
-  const running = (card.status.busy && !awaited(card.status)) || v.task?.state === "working";
+  const running = (card.status.busy && !awaited(card.status) && !isResting(v.task ?? {})) || v.task?.state === "working";
   const fresh = v.task?.state === "new";
   const ended = isClosed(v.task);
   const queued: { id: number; text: string }[] = v.queued ?? [];

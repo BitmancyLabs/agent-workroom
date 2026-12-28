@@ -60,9 +60,13 @@ impl Extra {
     }
 
     /// That alone, for a cut turn that starts again: what was attached to it was given already. Empty for a turn
-    /// Workroom asked nothing with.
+    /// Workroom asked nothing with. What the person said that the turn was told is kept too, where this has it (a turn that
+    /// a usage limit cut): dropped, the turn gives that back to the item (`actions::said_goes_back`).
     pub(super) fn stored_ask(&self) -> String {
         let mut v = json!({});
+        if let Some(Some(said)) = &self.said {
+            v["said"] = json!([said.0, said.1.stored_whole()]);
+        }
         self.ask_stored(&mut v);
         if v == json!({}) {
             return String::new();

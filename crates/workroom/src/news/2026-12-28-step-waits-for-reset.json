@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-28",
+  "time": "13:33",
+  "kind": "improved",
+  "title": "A workflow's step waits for a usage limit by itself",
+  "body": "When a step's account has reached its usage limit, the task no longer stops and asks for you. It shows until when the account rests, and the step starts by itself soon after the reset.",
+  "open": "",
+  "moved": []
+}
