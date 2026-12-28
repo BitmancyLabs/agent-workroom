@@ -2134,6 +2134,8 @@ every session has that server, for `read_web_page` ([below](#web-search-and-web-
 - **A proposal starts nothing.** `propose_task` (`engine/proposals.rs`) keeps a title and a prompt for the person;
   a task is made and started only by the person's Start, as the New task form makes one, in the project the person
   picks, with that project's agent and checks. The agent's answer does not say whether a project it named exists.
+  It names the ideas that wait already only of the agent's own project, and only those proposed there (in a quick chat,
+  only that chat's): no words pass to another project or chat this way (`crates/workroom/tests/flow_ideas.py`).
   A proposal that names a goal is made a request to that goal ([requests.md](requests.md)) by the same Start, by the
   person, and no other way. Tests in `crates/workroom/tests/flow_acp_flow.py` and `flow_requests.py` hold it.
 - **Only the person changes what an agent is told from earlier work.** `suggest_note` and `suggest_skill`

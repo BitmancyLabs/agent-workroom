@@ -108,8 +108,15 @@ An agent that finds work for a task of its own proposes it; you decide. Every ag
 Nothing is made and nothing starts by itself. The proposal waits in Needs you (and in the state, `proposals`), with
 the item it came from: **Start it** makes the task as the New task form does, by you, in the project shown (you can
 pick another), and starts it; **Dismiss** drops it. Over the API: `POST /api/proposals/ID/accept` with
-`{"project_id": N}` (optional; `"start": false` makes it without starting it) and `POST /api/proposals/ID/dismiss`.
-Each is decided once. A proposal of a project's coordinator can also carry the agent, workflow, goal and other tasks'
+`{"project_id": N}` (optional; `"start": false` makes it without starting it, `title` and `prompt` take the place of its
+own words) and `POST /api/proposals/ID/dismiss`. In a terminal, `workroom task ideas` lists them and
+`workroom task start --idea N` starts one ([task-command.md](task-command.md)). Each is decided once.
+
+The answer names the ideas of the agent's own project (in a quick chat, of that chat) that wait already. The same title
+again (capitals aside) is refused; whether two texts mean the same, Workroom does not judge. An agent that names another
+project is told of none, and an idea that named one, or came from one, is on your list alone.
+
+A proposal of a project's coordinator can also carry the agent, workflow, goal and other tasks'
 summaries it chose ([coordinator.md](coordinator.md#what-it-can-do)): the card says so, and Start makes the task with
 them. A summary is of a task of the coordinator's own project, so with one, Start works only there; with an agent, a
 workflow or a goal, in any project of the same organization.

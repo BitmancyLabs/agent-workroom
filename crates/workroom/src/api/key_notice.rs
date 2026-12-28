@@ -51,7 +51,8 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request, gone: &dyn Fn() -> bool
 /// What a request sends to an agent in a person's words, if it does.
 fn words_of(parts: &[&str]) -> Option<&'static str> {
     Some(match parts {
-        ["api", "tasks"] => "a new task",
+        // An agent's idea may be started with a person's own words.
+        ["api", "tasks"] | ["api", "proposals", _, "accept"] => "a new task",
         ["api", "chats"] => "a new chat",
         ["api", "tasks", _, "prompt"] => "a message",
         ["api", "tasks", _, "queued", _, "edit"] => "a waiting message",

@@ -10,6 +10,7 @@
 //! In the record: `proposal.make` by the agent (its words in full, with their SHA-256), `proposal.accept` and
 //! `proposal.dismiss` by the person.
 
+use super::maker::Driver;
 use super::*;
 
 /// The longest title and prompt, in characters.
@@ -146,13 +147,48 @@ impl Engine {
             Some(o) if !o.is_empty() => chosen.to_string(),
             _ => String::new(),
         };
-        let id = self.db(|c| {
-            db::insert(
+        // What waits already is told of its own project alone, and only what was proposed there: an agent that names
+        // another project learns nothing of it, not even that it is there, and reads no words from another one. So an
+        // idea that named another project is not told either: it is in this one when there is none by that name.
+        let its = self.row("projects", project).unwrap_or_default();
+        let its_name = its["name"].as_str().unwrap_or("");
+        let its_own = project == own && named.eq_ignore_ascii_case(its_name);
+        let tells = of.is_some() || named.is_empty() || its_own;
+        let same =
+            |p: &Value| p["title"].as_str().unwrap_or("").to_lowercase() == title.to_lowercase();
+        // Looked at and kept in one go: of two agents with one title at once, the second is told of the first.
+        let (id, waiting) = self.db(|c| {
+            let waiting = if tells {
+                db::rows(
+                    c,
+                    // A quick chat has no project (0): it is told its own ideas, never another chat's.
+                    "SELECT p.id, p.title FROM proposals p JOIN tasks t ON t.id = p.from_task \
+                     WHERE p.state = 'open' AND p.project_id = ?1 AND p.project_named COLLATE NOCASE IN ('', ?3) \
+                     AND (t.id = ?2 OR ?1 != 0 AND (t.project_id = ?1 OR t.lead_of = ?1)) ORDER BY p.id",
+                    params![project, task_id, its_name],
+                )?
+            } else {
+                Vec::new()
+            };
+            if waiting.iter().any(same) {
+                return Ok((0, waiting));
+            }
+            let id = db::insert(
                 c,
                 "INSERT INTO proposals (from_task, from_turn, project_id, project_named, title, prompt, ts, goal, wait, chosen) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                 params![task_id, turn_id, project, named, title, prompt, now(), goal, if wait { "1" } else { "" }, kept],
-            )
+            )?;
+            Ok((id, waiting))
         })?;
+        if let Some(first) = waiting.iter().find(|p| same(p)) {
+            return Err(no(
+                409,
+                format!(
+                    "\u{201c}{title}\u{201d} waits for the person already, as #{}: do not propose it again. If yours is other work, give it a title that says so",
+                    first["id"]
+                ),
+            ));
+        }
         let sha = ledger::hex::sha256_hex(&prompt);
         self.note(
             task_id,
@@ -169,9 +205,16 @@ impl Engine {
                 else { format!("The agent proposes to ask the goal \u{201c}{goal}\u{201d} for \u{201c}{title}\u{201d}. It waits for you in Needs you: start it or dismiss it.") },
                 "proposal": id}),
         );
-        Ok(format!(
-            "Proposed as #{id}. The person sees it and decides; nothing starts by itself."
-        ))
+        let mut said =
+            format!("Proposed as #{id}. The person sees it and decides; nothing starts by itself.");
+        if !waiting.is_empty() {
+            said.push_str(" These ideas wait for the person already, so you need not propose one of them again:");
+        }
+        for p in &waiting {
+            let title = p["title"].as_str().unwrap_or("");
+            said.push_str(&format!(" #{} \u{201c}{title}\u{201d}.", p["id"]));
+        }
+        Ok(said)
     }
 
     /// The proposals that wait for the person, oldest first, each with the title of the item it came from, and what a
@@ -194,9 +237,17 @@ impl Engine {
     }
 
     /// The person starts a proposed task: made as the New task form makes one (in `project_id` when the body names
-    /// one, else the project the proposal names), and started unless the body says `"start": false`.
+    /// one, else the project the proposal names), and started unless the body says `"start": false`. A `title` or
+    /// `prompt` in the body is the task's in place of the proposal's own; `driver` says who starts it, in the words of
+    /// the header `Workroom-Driver`.
     pub fn accept_proposal(self: &Arc<Self>, id: i64, body: &Value) -> R<Value> {
-        let p = self.row("proposals", id)?;
+        let mut p = self.row("proposals", id)?;
+        for key in ["title", "prompt"] {
+            if !body[key].is_null() {
+                p[key] = body[key].clone();
+            }
+        }
+        let driver = Driver::read(body["driver"].as_str().unwrap_or("")).map_err(|e| no(400, e))?;
         crate::test_hooks::wait(test_hook!("WORKROOM_TEST_SLOW_ACCEPT"));
         if p["state"] != "open" {
             return Err(no(
@@ -305,6 +356,9 @@ impl Engine {
             &subject(task_id),
             json!({"proposal": id, "from": p["from_task"], "project": project, "task": task_id, "request": request}),
         );
+        if driver != Driver::Person {
+            self.keep_driver(task_id, &driver.kept(), "");
+        }
         self.emit(0, 0, "state", json!({"proposal": id}));
         let started = if body["start"] == json!(false) {
             Value::Null
@@ -318,7 +372,10 @@ impl Engine {
                 Err(e) => json!(e.text),
             }
         };
-        Ok(json!({"ok": true, "task": task_id, "started": started, "request": request}))
+        // `id`, as the answer to making a task has it: the notice of a key names the task by it (`api/key_notice.rs`).
+        Ok(
+            json!({"ok": true, "id": task_id, "task": task_id, "started": started, "request": request}),
+        )
     }
 
     /// The person drops a proposal.

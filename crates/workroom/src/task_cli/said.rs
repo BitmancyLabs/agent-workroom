@@ -723,8 +723,9 @@ pub fn show(status: &Value, page: &str) -> String {
     }
     for p in status["proposals"].as_array().into_iter().flatten() {
         out.push_str(&format!(
-            "\nIt proposes a task: {} (start or dismiss it on the page)\n",
-            plain(text(p, "title"))
+            "\nIt proposes a task: {} (workroom task start --idea {}, or start or dismiss it on the page)\n",
+            plain(text(p, "title")),
+            p["id"]
         ));
     }
     for c in status["crossings"].as_array().into_iter().flatten() {
@@ -984,6 +985,21 @@ fn ran(one: &Value, hidden: bool) -> String {
         }
     }
     out
+}
+
+/// The ideas that wait, oldest first: number, since when, project, title, and the task whose agent proposed it.
+pub fn ideas(ideas: &[Value]) -> String {
+    if ideas.is_empty() {
+        return "No idea waits.\n".into();
+    }
+    let line = |p: &Value| {
+        let since = crate::engine::rest::when(p["ts"].as_i64().unwrap_or(0));
+        let [project, title, from] =
+            ["project", "title", "from_title"].map(|key| plain(text(p, key)).replace('\n', " "));
+        let (id, task) = (&p["id"], &p["from_task"]);
+        format!("  #{id}  {since}  {project}  {title}  (from task {task}, {from})\n")
+    };
+    ideas.iter().map(line).collect()
 }
 
 /// Where a task's time and money went: a line for each stretch, then the sums.
