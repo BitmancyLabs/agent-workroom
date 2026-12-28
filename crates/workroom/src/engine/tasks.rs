@@ -1230,6 +1230,11 @@ impl Engine {
                             self.keep_due(task_id, &made::Due::default());
                             files
                         };
+                        // Workroom's own quick check reads this folder. One that a step waits for stays.
+                        let of_a_step = self.quick_for_a_step(task_id).is_some();
+                        if let (false, Some((_, why))) = (of_a_step, self.two_open(&task, true)) {
+                            self.drop_quick_because(task_id, &format!("it {why}"));
+                        }
                         self.happened(
                             by,
                             "task.update",

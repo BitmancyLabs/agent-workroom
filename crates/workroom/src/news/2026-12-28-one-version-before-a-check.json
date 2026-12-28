@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-28",
+  "time": "08:47",
+  "kind": "fixed",
+  "title": "No check of half-combined files",
+  "body": "When a file of a task had two versions that were not combined yet, the check after a turn ran all the same, and the agent was sent what it found. Now the check waits until there is one version, and the task says so once.",
+  "open": "",
+  "moved": []
+}

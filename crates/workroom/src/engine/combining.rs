@@ -61,15 +61,6 @@ impl TurnCtx {
 }
 
 impl Engine {
-    /// Whether two versions wait to be made one in a copy of the task's. Asked at every turn: it starts no git program.
-    pub(super) fn combining(&self, task_id: i64) -> bool {
-        let there = |t: &Value| worktree::merging(Path::new(t["worktree"].as_str().unwrap_or("")));
-        self.row("tasks", task_id).is_ok_and(|t| there(&t))
-            || self
-                .parts_of(task_id)
-                .is_ok_and(|parts| parts.iter().any(there))
-    }
-
     /// What a turn that begins now is told of, as far as that hangs on the turn alone.
     pub(super) fn told_of(by: &str, text: &str, access: Access, extra: &composer::Extra) -> Told {
         // Another agent's starts the turn as Workroom's, and is what set it off.

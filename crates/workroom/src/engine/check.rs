@@ -662,18 +662,47 @@ impl Engine {
         if !changed_here && !self.parts_differ(task_id) {
             return;
         }
-        if self.check_is(&task, &project, AT_FINISH) {
+        let quick = self.check_is(&task, &project, AT_FINISH);
+        let set = check_when(&project) == AT_FINISH && quick_check::command_of(&project).is_some();
+        if (!quick || set) && self.waits_for_one_version(&task, quick) {
+            return;
+        }
+        if quick {
             // The quick check is of the task's own project, so for what changed there.
             if !head.is_empty() && check_when(&project) == AT_FINISH && changed_here {
                 self.quick_after_turn((task, project), &head);
             }
             return;
         }
+        // One that a stop cut said nothing of this commit, and may have waited since (`checks_after_restart`).
         let last = self.last_check(task_id);
-        if head.is_empty() || last["head"].as_str() == Some(head.as_str()) {
+        if head.is_empty() || last["head"] == head && last["why"] != CUT_BY_A_STOP {
             return;
         }
         let _ = self.start_check(task_id, "workroom");
+    }
+
+    /// Whether a check that would start by itself waits, as files it is about have two versions, which the task then says
+    /// once. The quick check reads the folder as it is and would report the marks. The full one reads the last commit: what
+    /// it says is right, but spent for nothing, as it is made again once there is one version.
+    fn waits_for_one_version(&self, task: &Value, quick: bool) -> bool {
+        let task_id = task["id"].as_i64().unwrap_or(0);
+        let Some((which, why)) = self.two_open(task, quick) else {
+            return false;
+        };
+        let said = self.last_noted(task_id, None, "$.two_open") == which;
+        // Not beside one that runs, or that a step waits for: that one goes on, and nothing counts as said.
+        let runs = if quick {
+            self.quick_after_runs(task_id) || self.step_waits_for(task_id, true)
+        } else {
+            lock(&self.checking).contains_key(&task_id)
+        };
+        if !said && !runs && !(quick && self.quick_ended_for(task_id, &format!("it {why}"))) {
+            let check = if quick { "quick check" } else { "check" };
+            let note = json!({"text": format!("The {check} {why}."), "two_open": which});
+            self.emit(task_id, 0, "note", note);
+        }
+        true
     }
 
     /// A quick check that Workroom ran after a turn is over (`quick_after.rs`): what it found goes to the agent, unless
@@ -2051,7 +2080,8 @@ impl Engine {
             let goes_on = self
                 .author_session(task_id)
                 .is_ok_and(|s| self.goes_on_after_restart(s["id"].as_i64().unwrap_or(0)));
-            if closed || goes_on || self.in_line(task_id) {
+            let waits = || by.actor == "workroom" && self.cut_check_waits(task_id);
+            if closed || goes_on || self.in_line(task_id) || waits() {
                 continue;
             }
             let again = people::by(&by.person, || self.start_check(task_id, &by.actor));
@@ -2066,6 +2096,19 @@ impl Engine {
             };
             self.emit(task_id, 0, "note", text);
         }
+    }
+
+    /// Whether Workroom's own check that a stop cut waits for one version of its files, as after a turn. Never one that a
+    /// Finish or a step of a workflow may wait for: that one runs.
+    fn cut_check_waits(&self, task_id: i64) -> bool {
+        let task = self.row("tasks", task_id).unwrap_or(Value::Null);
+        let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0));
+        let project = project.unwrap_or(Value::Null);
+        let after_turns = |when| !self.check_is(&task, &project, when);
+        ["asked", AT_FINISH].into_iter().all(after_turns)
+            && !self.step_waits_for(task_id, false)
+            && self.finish_row(task_id).is_none()
+            && self.waits_for_one_version(&task, false)
     }
 
     /// The same for the quick checks that Workroom ran after a turn (`quick_after.rs`), of the tasks `which` says: each

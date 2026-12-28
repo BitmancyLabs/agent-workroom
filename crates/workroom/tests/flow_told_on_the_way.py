@@ -476,6 +476,7 @@ def told_on_the_way_ends(base, others):
               "a message that leaves files open is done, but its step does not go on, and nothing tests the old commit", json.dumps([v["turns"][-1], v["task"]["step"], ran()])[:900])
         why = [x for x in notes(v) if x.startswith(STAYS)]
         check(len(why) == 1 and "press Update, or write a message that asks for it" in why[0], "it says why, and what helps", str(notes(v)[-4:]))
+        check("what this turn changed is not saved with the task's work yet." in why[0] and "commit" not in why[0], "in words for a person who does not use git", why[0])
         h.prompt(t, f"{COMBINES}\nsay made-one")
         v = h.wait(t, lambda v: "made-one" in says(v) and rested(v))
         check(v["task"]["step"] == "write" and ran() == [] and w.open(t) is None, "the outcome given then is not kept for later", json.dumps([v["task"]["step"], ran()]))

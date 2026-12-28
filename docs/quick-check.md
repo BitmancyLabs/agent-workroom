@@ -132,7 +132,10 @@ of the check (`check_when` is `finish`; in a plain folder the button is Keep the
 - **After each turn that changed something**, Workroom runs the quick check on what the task has changed so far. What it
   finds goes back to the agent, as a failed check does and as many times in a row ("When the check fails"). Newer work,
   or the full check, ends one that still runs. While it waits, behind a run of the agent's that goes on after its turn or
-  for room on the machine, the task says that it waits, and for what.
+  for room on the machine, the task says that it waits, and for what. While a file has two versions that are not
+  combined yet, no check starts by itself after a turn, with this setting or with After each turn: the task says once
+  that it waits until there is one version, as the quick check would find the marks of the two in the folder, and the
+  full check would look at the commit from before and be needed again.
 - **At Finish the full check runs**, once, on exactly the work you finish. When none has run on that work, Finish
   starts it and the task waits for it in the line of finished work; then it goes in by itself. The question before
   Finish says so. Work that changed after a full check needs another. A task that changes nothing needs none.
