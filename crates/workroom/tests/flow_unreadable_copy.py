@@ -9,8 +9,8 @@ NOWHERE = "gitdir: /nowhere/.git/worktrees/gone\n"
 
 
 def lies_in(copy):
-    """Every file in a folder but its `.git`, as its bytes."""
-    return {str(f.relative_to(copy)): f.read_bytes() for f in copy.rglob("*") if f.is_file() and f.relative_to(copy).parts[0] != ".git"}
+    """Every file in a folder but its `.git`, and what that held before the folder was set aside, as its bytes."""
+    return {str(f.relative_to(copy)): f.read_bytes() for f in copy.rglob("*") if f.is_file() and f.relative_to(copy).parts[0] not in (".git", ".git-was")}
 
 
 def by_hand(copy):

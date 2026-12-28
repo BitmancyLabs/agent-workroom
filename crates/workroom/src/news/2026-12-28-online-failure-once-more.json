@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-28",
+  "time": "02:20",
+  "kind": "improved",
+  "title": "A chance failure online no longer starts a new round",
+  "body": "If a project has \"Run what failed in CI once more\" on, this now also holds for checks on work that Finish sent online. What failed runs once more there first. The task's agent gets it only if it fails again.",
+  "open": "",
+  "moved": []
+}

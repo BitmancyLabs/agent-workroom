@@ -28,7 +28,8 @@
 //!   whose lines name no file the commit changes is not the check's failure yet: when the commit's other checks have
 //!   ended, GitHub is asked once to run what failed again, and the second time decides. A check that passes then says
 //!   that it did, and what failed the first time. GitHub counts the times a workflow run has run, so a reading that
-//!   begins after the ask (Workroom restarted meanwhile) waits for that run and asks no second time.
+//!   begins after the ask (Workroom restarted meanwhile) waits for that run and asks no second time. A check that fails
+//!   on the task's pull request has its second time by the same rule ([`Engine::ci_look`], asked by `pull_failed.rs`).
 //! - **It can be stopped** as a local check can, by the person or by the step it runs in: the workflow runs of the
 //!   commit are cancelled, and the branch goes. So the next check of the task does not wait for one nobody needs.
 //!
@@ -113,10 +114,26 @@ pub(super) enum CiTold {
 pub(super) enum CiStands {
     /// Not all that was started for it has ended.
     Runs,
-    /// These failed, by the names the person knows them by; and the jobs' own lines.
-    Failed(String, String),
+    /// These failed, by the names the person knows them by; the jobs' own lines; and, for the person, why GitHub was not
+    /// asked to run them once more, where their lines did not say so.
+    Failed(String, String, String),
+    /// These failed, and GitHub was asked to run them once more.
+    Again(Again),
+    /// All passed, the second time.
+    Passed,
     /// All has ended, and no job of GitHub's own failed by itself: another service said so, or a run was cancelled.
     NoJob,
+}
+
+/// Which time of a commit's checks [`Engine::ci_look`] reads.
+#[derive(Clone, Copy)]
+pub(super) enum CiTime<'a> {
+    /// The only one: nothing is run once more.
+    Only,
+    /// The first: what fails is run once more, unless its lines name one of these files.
+    First(&'a [String]),
+    /// The second, of what this was asked for.
+    Second(&'a Again),
 }
 
 /// What a check does until its run is found, as a person reads it.
@@ -184,7 +201,7 @@ pub(super) fn in_ci(project: &Value) -> bool {
 }
 
 /// Does the project have its CI run what failed once more, before the check counts as failed? Off unless it says so.
-fn again_once(project: &Value) -> bool {
+pub(super) fn again_once(project: &Value) -> bool {
     in_ci(project) && project["check_ci_again"].as_str() == Some("once")
 }
 
@@ -567,17 +584,57 @@ fn names_changed<'a>(words: &str, files: &'a [String]) -> Option<&'a str> {
     })
 }
 
+/// Why a failed job is not run once more, by what it wrote (None: that could not be read), in a line for the check's
+/// output; None where nothing says that the change of these `files` caused it.
+fn not_again(name: &str, words: Option<&str>, files: &[String]) -> Option<String> {
+    let Some(words) = words else {
+        return Some(format!(
+            "Not run once more: Workroom could not read what failed in {name}.\n"
+        ));
+    };
+    names_changed(words, files).map(|file| {
+        format!("Not run once more: the lines of {name} name {file}, which this commit changes.\n")
+    })
+}
+
 /// What the project's CI was asked to run once more: the workflow runs, and the check runs that had failed (which
 /// are read no more) with their names.
-struct Again {
+pub(super) struct Again {
     runs: Vec<String>,
     old: Vec<i64>,
     failed: Vec<String>,
 }
 
 impl Again {
+    /// As a row keeps it between two looks, and back.
+    pub(super) fn kept(&self) -> Value {
+        json!({"runs": self.runs, "old": self.old, "failed": self.failed})
+    }
+
+    pub(super) fn from_kept(kept: &Value) -> Option<Again> {
+        let words = |key: &str| -> Option<Vec<String>> {
+            let all = kept[key].as_array()?.iter();
+            all.map(|w| w.as_str().map(str::to_string)).collect()
+        };
+        let old = kept["old"].as_array()?.iter().map(Value::as_i64);
+        Some(Again {
+            runs: words("runs")?,
+            old: old.collect::<Option<_>>()?,
+            failed: words("failed")?,
+        })
+    }
+
+    /// Whether the second time is over: every run asked has ended at a later time than its first (`times`), and what had
+    /// failed is among the commit's checks again.
+    fn over(&self, times: &[Option<(u32, bool)>], checks: &[Run]) -> bool {
+        times
+            .iter()
+            .all(|t| t.is_some_and(|(n, over)| n > 1 && over))
+            && self.failed.iter().all(|n| checks.iter().any(|r| &r.1 == n))
+    }
+
     /// "1 check did not pass (flow)", for what failed the first time.
-    fn first_time(&self) -> String {
+    pub(super) fn first_time(&self) -> String {
         format!(
             "{} did not pass ({})",
             match self.failed.len() {
@@ -647,6 +704,9 @@ impl Rest {
     }
 }
 
+/// The sign-in that [`key_lacks`] speaks of.
+const GHS_KEY: &str = "The key that gh uses on this computer";
+
 /// Which permission gh's key lacks, in a sentence, when `said` (what gh printed as GitHub refused to start or stop a
 /// run of `owner/repo`) shows a refusal for lack of it; None for any other refusal. GitHub also answers 403 past its
 /// rate limit and for a run it cannot run again ("this workflow run ..."): no permission helps there.
@@ -655,7 +715,7 @@ fn key_lacks(said: &str, (owner, repo): (&str, &str)) -> Option<String> {
     let other = lower.contains("rate limit") || lower.contains("workflow run");
     (lower.contains("resource not accessible by") || (lower.contains("http 403") && !other)).then(|| {
         format!(
-            "The key that gh uses on this computer may read the runs of {owner}/{repo} but may not start or stop them: \
+            "{GHS_KEY} may read the runs of {owner}/{repo} but may not start or stop them: \
              it needs the permission \"Actions: Read and write\" for {owner}/{repo}, set in the key's settings on GitHub."
         )
     })
@@ -686,24 +746,41 @@ impl Engine {
         self.ci_run(dir, "gh", &args, crate::ask::MAX_ANSWER)
     }
 
-    /// Which time a workflow run runs (1: the first) and whether it has ended; None when gh could not say.
-    fn ci_attempt(&self, dir: &Path, (owner, repo): (&str, &str), id: &str) -> Option<(u32, bool)> {
-        let path = format!("repos/{owner}/{repo}/actions/runs/{id}");
-        let args = ["api", &path, "--jq", "[.run_attempt, .status] | @tsv"];
-        let said = self.ci_run(dir, "gh", &args, crate::ask::MAX_ANSWER).ok()?;
-        let (n, status) = said.trim().split_once('\t')?;
-        Some((n.parse().ok()?, status == "completed"))
+    /// Which time each of these workflow runs runs (1: the first) and whether it has ended; None where gh could not say.
+    /// `gh`: the program that is asked, and the sign-in it uses in place of its own.
+    fn ci_times(
+        &self,
+        (dir, (gh, key)): (&Path, (&str, Option<&str>)),
+        (owner, repo): (&str, &str),
+        ids: &[String],
+    ) -> Vec<Option<(u32, bool)>> {
+        let time = |id: &String| {
+            let path = format!("repos/{owner}/{repo}/actions/runs/{id}");
+            let args = ["api", &path, "--jq", "[.run_attempt, .status] | @tsv"];
+            let said = self.ci_run_with(dir, gh, &args, crate::ask::MAX_ANSWER, key);
+            let said = said.ok()?;
+            let (n, status) = said.trim().split_once('\t')?;
+            Some((n.parse().ok()?, status == "completed"))
+        };
+        ids.iter().map(time).collect()
     }
 
-    /// Ask GitHub to run once more what failed of a commit's checks, all of which have ended at their first time,
-    /// and what waits on it. Why not, in a line for the check's output, when a failed check is none of GitHub
-    /// Actions or GitHub did not take the ask.
+    /// Ask GitHub to run once more what failed of a commit's checks, all of which have ended, and what waits on it.
+    /// Why not, in a line for the check's output, when they were not all at their first time (`times`), a failed check
+    /// is none of GitHub Actions or GitHub did not take the ask.
     fn ci_ask_again(
         &self,
-        dir: &Path,
+        (dir, (gh, key)): (&Path, (&str, Option<&str>)),
         (owner, repo): (&str, &str),
         runs: &[Run],
+        times: &[Option<(u32, bool)>],
     ) -> Result<Again, String> {
+        // No third time, and none where GitHub cannot say which time this was.
+        if !times.iter().all(|t| t.is_some_and(|(n, _)| n == 1)) {
+            return Err(
+                "Not run once more: it had been run once more already, or GitHub did not say whether it had.\n".into(),
+            );
+        }
         let failed: Vec<&Run> = runs
             .iter()
             .filter(|r| FAILED.contains(&r.3.as_str()))
@@ -717,14 +794,18 @@ impl Engine {
         let ids = workflow_runs(failed.iter().copied());
         for id in &ids {
             let path = format!("repos/{owner}/{repo}/actions/runs/{id}/rerun-failed-jobs");
-            self.ci_run(
+            self.ci_run_with(
                 dir,
-                "gh",
+                gh,
                 &["api", "-X", "POST", &path],
                 crate::ask::MAX_ANSWER,
+                key,
             )
             .map_err(|e| {
-                let lacks = key_lacks(&e, (owner, repo)).map_or(String::new(), |l| l + "\n");
+                let mut lacks = key_lacks(&e, (owner, repo)).map_or(String::new(), |l| l + "\n");
+                if key.is_some() {
+                    lacks = lacks.replacen(GHS_KEY, "The key that git uses for this repository", 1);
+                }
                 format!("Not run once more: GitHub did not take the ask. {e}\n{lacks}")
             })?;
         }
@@ -752,21 +833,33 @@ impl Engine {
     }
 
     /// How the checks stand of a commit that a pull request has, asked once. The jobs of GitHub's own Actions are
-    /// judged and read as those of a check here; what another service says of the commit only has to have ended. An
-    /// error: something could not be read.
+    /// judged and read as those of a check here, and run once more by the same rule, where `time` lets them; what another
+    /// service says of the commit only has to have ended. An error: something could not be read.
     pub(super) fn ci_look(
         &self,
         (dir, gh): (&Path, (&str, Option<&str>)),
         (owner, repo): (&str, &str),
         commit: &str,
+        time: CiTime,
     ) -> Result<CiStands, String> {
         let ask = |what: String, jq: &str| {
             let path = format!("repos/{owner}/{repo}/{what}per_page=100");
             let args = ["api", "--paginate", &path, "--jq", jq];
             self.ci_run_with(dir, gh.0, &args, crate::ask::MAX_ANSWER, gh.1)
         };
-        let runs = runs_of(&ask(format!("commits/{commit}/check-runs?"), RUNS_JQ)?)
+        // Before the list, which may be behind them.
+        let second = match time {
+            CiTime::Second(a) => Some((a, self.ci_times((dir, gh), (owner, repo), &a.runs))),
+            _ => None,
+        };
+        let mut runs = runs_of(&ask(format!("commits/{commit}/check-runs?"), RUNS_JQ)?)
             .ok_or("GitHub's answer about the checks could not be read")?;
+        if let Some((a, times)) = &second {
+            runs.retain(|r| !a.old.contains(&r.0));
+            if !a.over(times, &runs) {
+                return Ok(CiStands::Runs);
+            }
+        }
         // A run that waits for a machine, or for an earlier job, has no check yet.
         let made = ask(
             format!("actions/runs?head_sha={commit}&"),
@@ -779,14 +872,26 @@ impl Engine {
         {
             return Ok(CiStands::Runs);
         }
+        let not_well = |l: &str| ["failure", "error"].contains(&l.trim());
+        let elsewhere = others.lines().any(not_well);
         let jobs: Vec<Run> = runs
-            .into_iter()
+            .iter()
             .filter(|r| workflow_run(r).is_some())
+            .cloned()
             .collect();
         let own = failed_apart(&jobs).0;
         if own.is_empty() {
+            if second.is_some() && !elsewhere && verdict(&runs).0 == "passed" {
+                return Ok(CiStands::Passed);
+            }
             return Ok(CiStands::NoJob);
         }
+        // Another service's failure would stay, and one of whose lines nothing is read may be the change's.
+        let files = match time {
+            CiTime::First(files) if !elsewhere && own.len() <= 6 => Some(files),
+            _ => None,
+        };
+        let mut again = files.is_some();
         let mut said = String::new();
         for (n, run) in own.iter().take(6).enumerate() {
             // Its name is what somebody called it, and no agent is told that.
@@ -794,12 +899,27 @@ impl Engine {
             let name = std::mem::replace(&mut run.1, format!("failed job {}", n + 1));
             let (line, words) = self.ci_failed_words((dir, gh), (owner, repo), &run);
             let words = words.ok_or(format!("what {name} wrote could not be read"))?;
+            again = again && files.is_some_and(|f| not_again(&name, Some(&words), f).is_none());
             said.push_str(&format!("{line}{words}\n"));
+        }
+        let mut why_not = String::new();
+        if again {
+            let ids = workflow_runs(jobs.iter());
+            let times = self.ci_times((dir, gh), (owner, repo), &ids);
+            match self.ci_ask_again((dir, gh), (owner, repo), &runs, &times) {
+                Ok(a) => return Ok(CiStands::Again(a)),
+                Err(e) => why_not = e.trim().into(),
+            }
+            // A refusal in several lines says in the last what the person can do.
+            if let Some((_, last)) = why_not.rsplit_once('\n') {
+                why_not = format!("Not run once more: GitHub did not take the ask. {last}");
+            }
         }
         let names: Vec<&str> = own.iter().map(|r| r.1.as_str()).collect();
         Ok(CiStands::Failed(
             clip(&names.join(", "), 200),
             kept_of(&redact(&said)),
+            why_not,
         ))
     }
 
@@ -1259,12 +1379,12 @@ impl Engine {
         let mut started = std::time::Instant::now();
         let mut wait = Duration::from_secs(3);
         let mut refused = 0;
-        // With `again`: the failed checks whose logs are in `said` already and where those begin and end, the
-        // changed file one of them names, what was asked to run once more, and whether GitHub says that an earlier
+        // With `again`: the failed checks whose logs are in `said` already and where those begin and end,
+        // whether one of them is not to run once more, what was asked to, and whether GitHub says that an earlier
         // reading asked (Workroom restarted meanwhile).
         let mut read: Vec<i64> = Vec::new();
         let mut logs = (0, 0);
-        let mut named: Option<String> = None;
+        let mut not = false;
         let mut once: Option<Again> = None;
         let mut earlier = false;
         // A test looks more often than every 3 to 20 seconds, and takes a shorter time for a start.
@@ -1422,7 +1542,6 @@ impl Engine {
             // when they could not be read (a check of another CI has no log here) or were not all read: then nothing
             // says it is not the change's.
             let mut decides = !failed.is_empty();
-            let mut unread = false;
             if let (Some(files), None, true) = (again, &once, decides) {
                 let new: Vec<&Run> = failed
                     .iter()
@@ -1443,26 +1562,12 @@ impl Engine {
                     );
                     said.push('\n');
                     read.push(run.0);
-                    if words.is_none() && !unread {
-                        unread = true;
-                        said.push_str(&format!(
-                            "Not run once more: Workroom could not read what failed in {}.\n",
-                            run.1
-                        ));
-                    }
-                    if named.is_none() {
-                        named = words
-                            .and_then(|w| names_changed(&w, files).map(str::to_string))
-                            .map(|file| {
-                                said.push_str(&format!(
-                                    "Not run once more: the lines of {} name {file}, which this commit changes.\n",
-                                    run.1
-                                ));
-                                file
-                            });
+                    if let (false, Some(why)) = (not, not_again(&run.1, words.as_deref(), files)) {
+                        not = true;
+                        said.push_str(&why);
                     }
                 }
-                decides = named.is_some() || unread || failed.iter().any(|r| !read.contains(&r.0));
+                decides = not || failed.iter().any(|r| !read.contains(&r.0));
             }
             if decides {
                 let rest = self.ci_stop_rest(dir, (owner, repo), &runs);
@@ -1484,16 +1589,11 @@ impl Engine {
                     (None, Some(_)) => workflow_runs(runs.iter()),
                     (None, None) => Vec::new(),
                 };
-                let times: Vec<Option<(u32, bool)>> = ids
-                    .iter()
-                    .map(|id| self.ci_attempt(dir, (owner, repo), id))
-                    .collect();
-                let all = |want: fn((u32, bool)) -> bool| times.iter().all(|t| t.is_some_and(want));
-                if once.is_some() {
-                    // Asked in this reading: over when every run asked has ended at a later time than its first, and
-                    // what had failed is in the list again.
-                    let back = |a: &Again| a.failed.iter().all(|n| runs.iter().any(|r| &r.1 == n));
-                    if all(|(n, over)| n > 1 && over) && once.as_ref().is_some_and(back) {
+                let gh = (dir, ("gh", None));
+                let times = self.ci_times(gh, (owner, repo), &ids);
+                if let Some(a) = &once {
+                    // Asked in this reading.
+                    if a.over(&times, &runs) {
                         break runs;
                     }
                 } else if times.iter().any(|t| t.is_some_and(|(_, over)| !over)) {
@@ -1501,16 +1601,10 @@ impl Engine {
                 } else if failed.is_empty() {
                     earlier = times.iter().any(|t| t.is_some_and(|(n, _)| n > 1));
                     break runs;
-                } else if !all(|(n, _)| n == 1) {
-                    // No third time, and none where GitHub cannot say which time this was.
-                    said.push_str(
-                        "Not run once more: it had been run once more already, or GitHub did not say whether it had.\n",
-                    );
-                    break runs;
                 } else {
-                    // Failed the first time, and no line of it names a changed file: once more, when GitHub takes
+                    // No line of it names a changed file: once more, when this was the first time and GitHub takes
                     // the ask.
-                    match self.ci_ask_again(dir, (owner, repo), &runs) {
+                    match self.ci_ask_again(gh, (owner, repo), &runs, &times) {
                         Ok(a) => {
                             logs.1 = said.len();
                             let it = if a.failed.len() == 1 { "it" } else { "them" };

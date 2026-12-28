@@ -627,11 +627,11 @@ copy of your files. What it wrote comes back through one checked path, and you r
    why, and what the next press does; for a task that works in several projects, each copy that can't be saved. What a
    Finish leaves the worktree for, a folder that can't be opened or a repository with work of its own, counts as such
    work, as git only warns of the one and commits a link to the other, but not one the ignore rules or a task's
-   commits leave out. The history of a submodule is in the project and not in the task's folder, and would go though
-   the folder is kept: with work of its own it is refused each time, until that is pushed or the folder is taken out.
-   The next press looks and tries to save again. Where the same is still in the way, the copy is set aside whole, as
-   one that git can't read is (below), the task is discarded, and the conversation and the record say where the folder
-   is and why. What was told is kept in memory only, and a press counts as a first one again after another reason or
+   commits leave out. The history of a submodule is in the project and not in the task's folder, so it is moved into that
+   before the copy is set aside (below); where the disk can't do that, a submodule with work of its own is refused each
+   time, until that is pushed or its folder is taken out. The next press looks and tries to save again. Where the same
+   is still in the way, the copy is set aside whole, as one that git can't read is (below), the task is discarded, and
+   the conversation and the record say where the folder is and why. What was told is kept in memory only, and a press counts as a first one again after another reason or
    another copy, a turn, a restart, or a save that went through; so does one that came before the refusal was given (a
    double click). Reasons are compared word for word, but for the names of git's own temporary files and the numbers
    of processes. A full disk or a used-up quota is refused each time, since room can be made. A Discard of Workroom's
@@ -651,6 +651,14 @@ copy of your files. What it wrote comes back through one checked path, and you r
    folder before it deletes a file (`.tN.removing-...`), and only what has such a name is cleared as its leftover. Where the
    move fails, also because the folder is on another disk, nothing is deleted and the reason is said. Nothing clears
    `unreadable-copies/`, and the look at disk room does not count it: a copy with its build output can take gigabytes.
+   Git commands no longer work in a folder set aside, and what its `.git` file held is beside it in `.git-was`
+   (`worktree::cut_off`): the task may have a new folder with the same entry in the project by then, and a commit typed in
+   the old one would land on its branch. One still linked, set aside by an earlier version or right before a stop, is cut
+   off at the first look after a start; folders set aside before this change keep their submodules' links. A submodule's
+   history is swapped with its `.git` file in one step before the move, so git works there as in any repository. Where the
+   disk can't do that, as with the project on another, the submodule is cut off like the folder. In a copy git can't read
+   such a one may have work of its own: its history is then kept in the project's git folder, in `workroom-submodules/`
+   under the name of the folder set aside, which the conversation names and nothing clears.
    For a project whose remote takes work by pull request, Review & finish also offers Push branch and Open draft PR
    (`engine/publish.rs`): `git push REMOTE COMMIT:refs/heads/BRANCH`, and for the second `gh pr create --draft` after
    it. The commit is one for the whole work, in the person's name (`worktree::one_commit`), and a later one goes on top of
@@ -759,7 +767,18 @@ copy of your files. What it wrote comes back through one checked path, and you r
    within the same rounds and by the same setting. That waits until all that was started there for the commit has ended,
    two hours after it was sent at most. The agent is given the failed jobs' own lines, as of a check in the project's CI
    (`ci_look`, `engine/check_ci.rs`), and no name, title, comment or review from there; GitHub is told not to merge
-   by itself meanwhile. It is done once for each commit. The person has it, with the reason, where another service said
+   by itself meanwhile. It is done once for each commit; for GitHub's merge queue, below, once for each time the work was
+   sent there, as the same commit may join it again and is tested with a newer version then.
+   In a project that has its CI run what failed once more (`check_ci_again` is `once`, with the check in its CI, as said
+   there), a check that failed on the pull request has its second time first, by the same rule and the same code: where no line of the failed jobs
+   names a file that the work changes, every failed check is a job of GitHub's own and each run is at its first time, GitHub
+   is asked once to run what failed again, with the sign-in the project's pull requests are asked about with. Until that has
+   ended, two hours after the ask at most, the task waits online and says so, its agent is sent nothing, and GitHub's own
+   merging stays as it was told. After two hours the person has it, and how it ends later is still read. Passed then, it goes on as if it had passed at once, and the conversation says once that
+   it was the second time. Failed again, or where GitHub refuses the ask (the conversation says why), it goes the way
+   above. GitHub counts the times, so neither a restart of Workroom nor somebody's press there leads to a third. While
+   the project is paused nothing is asked for. A check in GitHub's merge queue has no such second time.
+   The person has it, with the reason, where another service said
    so, the lines cannot be read, or the project is paused (until it goes on), and with no reason of its own where
    somebody added commits. A check that failed in GitHub's merge queue goes the same way once the work was thrown out of it a second
    time, but only where the run tested this work on nothing but the project's own newest version. GitHub is asked once then
@@ -767,8 +786,8 @@ copy of your files. What it wrote comes back through one checked path, and you r
    `gh-readonly-queue/BASE/pr-NUMBER-SHA`, with a SHA that the project's branch online has. With others' work in the run,
    or a name that does not read so (GitHub's documentation promises only its beginning), it is the person's, and the
    reason says so. What is known of it is kept in the column `pull_requests.failed` (`engine/pull_failed.rs`), as JSON: the
-   commit it is of, whether it failed in the merge queue (`line`), the names of the failed checks for the person, the lines, where in the conversation it was said, and
-   whether the agent was given it, or why not. An older Workroom does not know the column and leaves it alone: there a check
+   commit it is of, whether it failed in the merge queue (`line`), the names of the failed checks for the person, the lines, where in the conversation it was said, what GitHub was asked to run once more (`again`) and when (`asked`), whether that
+   `passed`, and whether the agent was given it, or why not. An older Workroom does not know the column and leaves it alone: there a check
    that fails online waits for the person, as it did before. When
    somebody merged it, the project here moves forward to the version online. The task is finished only when what was
    merged has all of what was sent (`worktree::last_merged`): merged a moment before more came, or after its branch was set

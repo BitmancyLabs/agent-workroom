@@ -9,6 +9,8 @@ A test acts as the people there with:
   DIR ran N JOBS [STATE]                    the jobs of GitHub's own on the commit it is at now, as JSON: each [NAME, END, LOG],
                                             END empty while it runs, LOG null where it cannot be read; and the STATE that
                                             another service says of it. What `checks` says is said apart
+  DIR again N JOBS                          the same jobs at the second time of their run, with new numbers. Asked to run what
+                                            failed once more, GitHub shows the old ones until a test says this, as it does at first
   DIR add N FILE TEXT                       somebody adds a commit to its branch
   DIR update N                              GitHub's button: bring the base into its branch
   DIR onto N BRANCH                         it is to go into this branch now, made from main where it is not there
@@ -124,6 +126,8 @@ elif what == "say":
     of(args[0])["says"][args[1]] = args[2]; save()
 elif what == "ran":
     p = of(args[0]); p["ran"] = {"at": tip(p), "jobs": json.loads(args[1]), "other": args[2] if len(args) > 2 else ""}; save()
+elif what == "again":
+    of(args[0])["ran"].update(jobs=json.loads(args[1]), time=2); save()
 elif what == "line":
     p, all_runs = of(args[0]), sum(len(p.get("line", [])) for p in pulls)
     on = {"main": git("rev-parse", "main"), "others": "ab" * 20}.get(args[1], args[1])
@@ -243,16 +247,24 @@ elif what == "gh":
             if kind == "status" and run["other"]:
                 print(run["other"])
             for n, (name, end, _) in enumerate(run["jobs"] if kind != "status" else []):
-                state, job = "completed" if end else "in_progress", p["number"] * 100 + r * 10 + n
+                state, job = "completed" if end else "in_progress", p["number"] * 100 + r * 10 + n + 5 * (run.get("time", 1) - 1)
                 print(state if kind == "runs" else f"{job}\t{name}\t{state}\t{end}\thttps://github.com/acme/widget/actions/runs/{p['number']}/job/{job}\t1000\t2000\t1")
     elif "repos/acme/widget/actions/runs?event=merge_group&" in text:
         for run in (run for p in pulls for run in p.get("line", [])):
             print(f"{run['branch']}\t{run['at']}\t{run['made']}")
     elif asked := re.search(r"repos/acme/widget/actions/jobs/(\d+)/logs", text):
-        job = int(asked.group(1)); log = runs_of(of(job // 100))[job // 10 % 10]["jobs"][job % 10][2]
+        job = int(asked.group(1)); log = runs_of(of(job // 100))[job // 10 % 10]["jobs"][job % 5][2]
         if log is None:
             sys.stderr.write("gh: Resource not accessible by integration (HTTP 403)\n"); sys.exit(1)
         print(log)
+    elif asked := re.search(r"repos/acme/widget/actions/runs/(\d+)(/rerun-failed-jobs)?( |$)", text):
+        run = of(asked.group(1)).get("ran", {})
+        if asked.group(2):
+            assert changes and run.get("time", 1) == 1 and all(end for _, end, _ in run["jobs"]), run
+            print("{}")
+        else:
+            over = all(end for _, end, _ in run["jobs"])
+            print(f"{run.get('time', 1)}\t{'completed' if over else 'in_progress'}")
     elif args[:2] == ["api", "repos/acme/widget"]:
         print("false" if os.path.exists(os.path.join(here, "reader")) else "true")
     else:
