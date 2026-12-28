@@ -847,8 +847,8 @@ impl Engine {
         if listens && open {
             self.flow_stuck(
                 task_id,
-                "two versions of files in this task are not combined yet, and until they are, what this turn changed may be in \
-                 no commit. So what the step says follows a turn was not carried out, and an outcome the agent gave is not kept. \
+                "two versions of files in this task are not combined yet, and until they are, what this turn changed is not \
+                 saved with the task's work yet. So what the step says follows a turn was not carried out, and an outcome the agent gave is not kept. \
                  Have the two versions combined first: press Update, or write a message that asks for it. Then the step can go \
                  on, or be run again",
             );

@@ -306,18 +306,6 @@ impl Engine {
         .unwrap_or_default()
     }
 
-    pub(super) fn finish_row(&self, task_id: i64) -> Option<Value> {
-        self.db(|c| {
-            db::one(
-                c,
-                "SELECT * FROM finish_line WHERE task_id = ?1",
-                params![task_id],
-            )
-        })
-        .ok()
-        .flatten()
-    }
-
     /// Whether the task waits in the line or goes in now.
     pub(super) fn in_finish_line(&self, task_id: i64) -> bool {
         self.finish_row(task_id)

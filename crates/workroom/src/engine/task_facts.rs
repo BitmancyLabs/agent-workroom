@@ -230,6 +230,19 @@ impl Engine {
         .is_ok_and(|r| r.is_some())
     }
 
+    /// The task's row in the line of finished work (`finish_line.rs`).
+    pub(super) fn finish_row(&self, task_id: i64) -> Option<Value> {
+        self.db(|c| {
+            db::one(
+                c,
+                "SELECT * FROM finish_line WHERE task_id = ?1",
+                params![task_id],
+            )
+        })
+        .ok()
+        .flatten()
+    }
+
     /// Whether the task's agent combines it for the line of finished work, or did and it is not known yet how that went
     /// (`finish_combine.rs`).
     pub(super) fn finish_combining(&self, task_id: i64) -> bool {

@@ -124,6 +124,42 @@ impl Engine {
         Ok(all)
     }
 
+    /// Whether two versions wait to be made one in a copy of the task's (`combining.rs`). Asked at every turn: it starts no
+    /// git program.
+    pub(super) fn combining(&self, task_id: i64) -> bool {
+        let there = |t: &Value| worktree::merging(Path::new(t["worktree"].as_str().unwrap_or("")));
+        self.row("tasks", task_id).is_ok_and(|t| there(&t))
+            || self
+                .parts_of(task_id)
+                .is_ok_and(|parts| parts.iter().any(there))
+    }
+
+    /// The files with two versions in the copies that a check of the task is about, the `quick` one or the full one: which
+    /// they are and of which merge, to know them again by, and in words what the check does. Nothing open costs no git
+    /// program.
+    pub(super) fn two_open(&self, task: &Value, quick: bool) -> Option<(String, String)> {
+        let own = PathBuf::from(task["worktree"].as_str().unwrap_or(""));
+        let mut copies = vec![(own, String::new())];
+        if !quick && self.combining(task["id"].as_i64().unwrap_or(0)) {
+            let all = self.checks_of(task).unwrap_or_default();
+            copies = all.into_iter().map(|c| (c.worktree, c.name)).collect();
+        }
+        copies.retain(|(wt, _)| worktree::merging(wt));
+        let (mut which, mut files) = (String::new(), Vec::new());
+        for (wt, p) in copies {
+            let open = worktree::unmerged(&wt).unwrap_or_default();
+            let (at, comes) = (worktree::head(&wt), worktree::merge_head(&wt));
+            which += &format!("{at:?} {comes:?} {open:?} ");
+            let of = if p.is_empty() { p } else { format!(" in {p}") };
+            files.extend(open.into_iter().map(|f| f + &of));
+        }
+        let rest = files.len().saturating_sub(3);
+        let more = (rest > 0).then(|| format!(" and {rest} more"));
+        let named = files[..files.len() - rest].join(", ") + &more.unwrap_or_default();
+        let why = format!("waits until there is one version of {named}: two are open now");
+        (!files.is_empty()).then_some((which, why))
+    }
+
     /// Whether the check of the task's work runs `when` (`check::CHECK_WHEN`), by what its project says. Of a task that
     /// changes several, whether one of those it changed says so: what is to be checked before it goes in anywhere is
     /// checked, and a check that somebody wants to be asked for does not start by itself.

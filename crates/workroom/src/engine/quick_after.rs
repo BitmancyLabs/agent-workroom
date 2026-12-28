@@ -84,6 +84,13 @@ impl Engine {
         self.begin_quick((task, project), head).ok()
     }
 
+    /// Whether the task's last quick check was ended for `why`, which its note said then.
+    pub(super) fn quick_ended_for(&self, task_id: i64, why: &str) -> bool {
+        let last = "SELECT why FROM quick_checks WHERE task_id = ?1 ORDER BY id DESC LIMIT 1";
+        let last = self.db(|c| db::one(c, last, params![task_id]));
+        last.is_ok_and(|r| r.is_some_and(|r| r["why"] == why))
+    }
+
     /// Have the quick check look at the task's work, which is at `head`, in the place of one that looks at older work.
     /// The caller holds `quick_begins`. Its row in `quick_checks`.
     pub(super) fn begin_quick(
