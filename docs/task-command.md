@@ -63,8 +63,9 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
   on the task, Workroom takes no choice, and the task reads as it does then. `keep` takes a word for every file that waits,
   or sends nothing and ends with 2. The word comes after the last `=`; a name that starts with a dash goes after `--`.
   Where one side removed the file, `both` keeps the changed one. `keep` then says what was kept, and whether the update is
-  through or an agent goes on with other files. Where Workroom refuses, `keep` prints its words and ends with 1. That can also
-  be after the choice was kept, where the agent could not be asked to go on: `show` says how the task stands.
+  through or an agent goes on with other files. Where the choice is kept and the update cannot go on, because the project is
+  paused for example, `keep` says that and why, and ends with 0: `update` goes on with it once that is put right. Where
+  Workroom refuses the choice, `keep` prints its words and ends with 1, as for a task that is finished or not started.
 - **To send work back in a workflow**, use `move` or `choose`: at a step where a message starts nothing, `send` reaches
   the task's agent but leaves the task in its step, so the steps after it do not run again.
 - **The project** is the one whose folder you are in, or `--project` with its name, folder or id.

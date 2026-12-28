@@ -1647,21 +1647,52 @@ impl Engine {
     /// `POST /api/tasks/N/versions` with `{"choices": {FILE: "mine" | "agent" | "both"}}`: settle the files an update
     /// waits for as the person chose, and end the update when nothing else is open.
     pub fn settle_versions(self: &Arc<Self>, task_id: i64, body: &Value) -> R<Value> {
-        let settled = self.settle_now(task_id, body)?;
+        if let Err((stopped, e)) = self.settle_now(task_id, body)? {
+            // The choice is kept and the update waits: what follows an update waits with it.
+            self.tell_failed(
+                task_id,
+                0,
+                &format!(
+                    "Your choice is kept. {stopped}: {}. Once that is put right, update the task again to go on.",
+                    e.text.trim_end_matches('.')
+                ),
+            );
+            return self.task_view(task_id);
+        }
         self.finish_combines_again(task_id);
         self.update_is_through(task_id);
-        Ok(settled)
+        self.task_view(task_id)
     }
 
-    fn settle_now(self: &Arc<Self>, task_id: i64, body: &Value) -> R<Value> {
+    /// The outer error is a refusal. The inner one comes once every choice is kept: what did not go on after it, in
+    /// words, and why.
+    fn settle_now(
+        self: &Arc<Self>,
+        task_id: i64,
+        body: &Value,
+    ) -> R<Result<(), (&'static str, Refusal)>> {
         self.not_for_a_chat(task_id, "choose a version in")?;
         let held = self.starting.of(task_id);
         let task = self.row("tasks", task_id)?;
-        if task["state"] != TaskState::Idle || self.running_session(task_id)?.is_some() {
-            return Err(no(
-                409,
-                "the agent is at work in this task; wait for it or stop it first, then choose",
-            ));
+        let at_work =
+            "the agent is at work in this task; wait for it or stop it first, then choose";
+        let why = match TaskState::of(&task) {
+            _ if self.running_session(task_id)?.is_some() => at_work,
+            Some(TaskState::Idle) => "",
+            Some(TaskState::New) => "this task has not started: there is nothing to choose in it",
+            Some(TaskState::Merged) => {
+                "this task is finished already: there is nothing to choose in it"
+            }
+            Some(TaskState::Done) => {
+                "this task is closed already: there is nothing to choose in it"
+            }
+            Some(TaskState::Discarded) => {
+                "this task is discarded already: there is nothing to choose in it"
+            }
+            _ => at_work,
+        };
+        if !why.is_empty() {
+            return Err(no(409, why));
         }
         // Its turn would start later, on versions that are settled by then.
         if self.in_line(task_id) {
@@ -1701,33 +1732,39 @@ impl Engine {
         // Text the agent has still to combine: it goes on with that. What it combined in a turn that ended well is
         // settled (`take_combined`), so this is a file that has a mark left, that it did not touch, or that it was at
         // when its turn was cut.
-        let left = worktree::unmerged(&m.dir).map_err(|e| no(500, e))?;
+        let not_through = "The update is not through yet";
+        let left = match worktree::unmerged(&m.dir) {
+            Ok(left) => left,
+            Err(e) => return Ok(Err((not_through, no(500, e)))),
+        };
         if !left.is_empty() {
             drop(held);
-            return self.update_by(task_id, "person");
+            // A turn that waits in line, or for a restart, is no error: the update goes on.
+            let asked = self.update_by(task_id, "person");
+            let stopped = "The agent has not gone on with the other files yet";
+            return Ok(asked.map(drop).map_err(|e| (stopped, e)));
         }
-        self.end_update(task_id, &m.dir)?;
+        if let Err(e) = self.end_update(task_id, &m.dir) {
+            return Ok(Err((not_through, e)));
+        }
         drop(held);
         // The files a command writes were to be written at the end of the turn that combined the rest. This update has
         // no such turn any more, so they are written now.
         if self.made_waits(task_id) {
-            return match self.update_by(task_id, "person") {
-                Ok(v) => Ok(v),
-                Err(e) => {
-                    self.tell_failed(
-                        task_id,
-                        0,
-                        &format!(
-                            "Your choice is kept. The files a command writes are not written again yet: {}.",
-                            e.text.trim_end_matches('.')
-                        ),
-                    );
-                    self.task_view(task_id)
-                }
-            };
+            if let Err(e) = self.update_by(task_id, "person") {
+                self.tell_failed(
+                    task_id,
+                    0,
+                    &format!(
+                        "Your choice is kept. The files a command writes are not written again yet: {}.",
+                        e.text.trim_end_matches('.')
+                    ),
+                );
+            }
+            return Ok(Ok(()));
         }
         self.check_after_turn(task_id);
-        self.task_view(task_id)
+        Ok(Ok(()))
     }
 
     /// Commit an update in which every file is settled. The caller holds the task.
@@ -1808,7 +1845,117 @@ impl Engine {
 
 #[cfg(test)]
 mod tests {
+    use super::super::finish_line::tests::{place, Place};
     use super::*;
+
+    /// A task whose update left `b.txt`, which the project removed, to the person, and `a.txt` to its agent where
+    /// `more`. Its project is paused, so no turn starts.
+    fn waits(name: &str, more: bool) -> (Place, i64) {
+        let p = place(name, false);
+        let hash = crate::consent::hash(&p.e.facts());
+        p.e.accept_consent(&hash).unwrap();
+        let folder = p.dir.join("project");
+        let t = p.task("b.txt", "task's\n");
+        std::fs::remove_file(folder.join("b.txt")).unwrap();
+        if more {
+            p.works(t, "a.txt", "task's\n");
+            std::fs::write(folder.join("a.txt"), "project's\n").unwrap();
+        }
+        worktree::commit_all(&folder, "newer", "test").unwrap();
+        pause(&p, 5);
+        assert_eq!(p.e.update(t, false).is_err(), more);
+        let view = p.e.versions_view(t).unwrap();
+        assert_eq!(view["both_changed"], json!(["b.txt"]));
+        (p, t)
+    }
+
+    fn pause(p: &Place, ts: i64) {
+        let sql = format!("UPDATE projects SET paused_ts = {ts} WHERE id = ?1");
+        p.set(&sql, p.project);
+    }
+
+    fn keep(p: &Place, t: i64) -> R<Value> {
+        p.e.settle_versions(t, &json!({"choices": {"b.txt": "agent"}}))
+    }
+
+    /// The lines of the conversation in the answer, from the one that says what was kept.
+    fn told(view: &Value) -> Vec<&str> {
+        let events = view["events"].as_array().unwrap();
+        let kept = |e: &Value| e["data"]["kept_version"] == "b.txt";
+        let texts = events.iter().skip_while(|e| !kept(e));
+        texts.filter_map(|e| e["data"]["text"].as_str()).collect()
+    }
+
+    #[test]
+    fn a_choice_is_refused_with_what_is_true_of_the_task() {
+        let p = place("choose-refused", false);
+        let t = p.task("a.txt", "two\n");
+        for (state, says) in [
+            ("new", "this task has not started: there is nothing"),
+            ("merged", "this task is finished already: there is"),
+            ("done", "this task is closed already: there is"),
+            ("discarded", "this task is discarded already: there is"),
+            ("working", "the agent is at work in this task"),
+            ("idle", "there is nothing to choose in this task any more"),
+        ] {
+            let sql = format!("UPDATE tasks SET state = '{state}' WHERE id = ?1");
+            p.set(&sql, t);
+            let said = keep(&p, t).unwrap_err().text;
+            assert!(said.starts_with(says), "{state}: {said}");
+        }
+        // The end of its turn is still handled.
+        let sql = "UPDATE sessions SET state = 'running' WHERE task_id = ?1";
+        p.set(sql, t);
+        assert!(keep(&p, t).unwrap_err().text.contains("is at work"));
+    }
+
+    #[test]
+    fn a_kept_choice_is_answered_as_kept_where_the_agent_cannot_go_on() {
+        let (p, t) = waits("choose-paused", true);
+        let view = keep(&p, t).unwrap();
+        let lines = told(&view);
+        assert_eq!(
+            *lines.last().unwrap(),
+            "Your choice is kept. The agent has not gone on with the other files yet: the project \"p\" is paused: \
+             resume it on its page first. Once that is put right, update the task again to go on."
+        );
+        assert!(!p.e.versions_dir(t).exists());
+        let again = keep(&p, t).unwrap_err().text;
+        assert_eq!(again, "there is nothing to choose in this task any more");
+    }
+
+    #[test]
+    fn a_kept_choice_whose_agent_waits_for_a_restart_goes_on() {
+        let (p, t) = waits("choose-held", true);
+        pause(&p, 0);
+        let ask = restart::Ask {
+            wait: Some(60),
+            ..Default::default()
+        };
+        p.e.restart_ask(ask, restart::How::InPlace, 0).unwrap();
+        let view = keep(&p, t).unwrap();
+        let lines = told(&view).join("\n");
+        assert!(lines.contains("once Workroom has restarted."), "{lines}");
+        assert!(!lines.contains("Your choice is kept"), "{lines}");
+    }
+
+    #[test]
+    fn a_kept_choice_whose_update_cannot_be_committed_is_kept_and_an_update_ends_it() {
+        let (p, t) = waits("choose-uncommitted", false);
+        // Git makes no commit while another holds the branch.
+        let heads = p.dir.join("project/.git/refs/heads");
+        let lock = heads.join(format!("task/t{t}.lock"));
+        std::fs::write(&lock, "").unwrap();
+        let view = keep(&p, t).unwrap();
+        let last = told(&view).last().unwrap().to_string();
+        assert!(
+            last.starts_with("Your choice is kept. The update is not through yet: "),
+            "{last}"
+        );
+        std::fs::remove_file(&lock).unwrap();
+        p.e.update(t, false).unwrap();
+        assert!(!p.e.combining(t));
+    }
 
     fn docx(paragraphs: &[&str]) -> Vec<u8> {
         let body: String = paragraphs
