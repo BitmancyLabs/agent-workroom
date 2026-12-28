@@ -82,7 +82,11 @@ fn parents(repo: &Path, commit: &str) -> Vec<String> {
 fn what_joined_the_newest_version_is_finished_with_it_and_never_clashes_with_it_again() {
     let mut t = joined("joins-online");
     // Counted from what is online: the change that is shown is what was finished here.
-    let sha = merge(&t.project, "main", &t.theirs, &t.work, "Merge task T1").unwrap();
+    let message = Message {
+        text: "Merge task T1",
+        programs: &["somebody"].map(|a| (a.into(), a.into())).into(),
+    };
+    let sha = merge(&t.project, "main", &t.theirs, &t.work, message).unwrap();
     assert_eq!(
         parents(&t.project, &sha),
         [t.mine.clone(), t.theirs.clone()]

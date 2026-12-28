@@ -161,7 +161,8 @@ fn a_finish_is_one_commit_on_the_base_with_the_agent_named() {
     assert_eq!(parent(&t.dir, "HEAD").unwrap(), t.tip);
     assert_eq!(commits_between(&t.dir, &t.tip, &to).unwrap(), 1);
     let said = one_line(&t.dir, &["log", "-1", "--format=%B"]).unwrap();
-    assert!(said.starts_with("Finish it\n\nCo-Authored-By: "), "{said}");
+    let named = "Finish it\n\nCo-Authored-By: Agent <";
+    assert!(said.starts_with(named), "{said}");
     assert_eq!(uncommitted(&t.dir).unwrap(), 0);
 }
 

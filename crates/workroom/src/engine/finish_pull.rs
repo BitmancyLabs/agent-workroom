@@ -1024,8 +1024,11 @@ impl Engine {
         let files = if both.is_empty() {
             let beside = self.home.join("made").join(format!("online-t{task_id}"));
             worktree::drop_join(dir, &beside);
-            let message = format!("{title}\n\nWorkroom item T{task_id}.");
-            match worktree::for_online(&sides, at, &beside, &message).map_err(not_sent)? {
+            let message = worktree::Message {
+                text: &format!("{title}\n\nWorkroom item T{task_id}."),
+                programs: &self.programs(),
+            };
+            match worktree::for_online(&sides, at, &beside, message).map_err(not_sent)? {
                 worktree::ForOnline::Commit(sent) => {
                     if worktree::same_files(dir, &sent, &tip) {
                         return Err(not_sent(format!(

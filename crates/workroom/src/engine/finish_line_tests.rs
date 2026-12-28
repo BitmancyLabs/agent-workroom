@@ -137,6 +137,46 @@ impl Place {
         worktree::commit_all(&wt, "work", "agent").unwrap();
     }
 
+    /// Turns on a task of accounts with ids of their own: two of Claude Code, one of a program of the settings' own, one
+    /// that is removed after its turn, and Antigravity's own login.
+    pub(in crate::engine) fn accounts_work(&self, id: i64) {
+        let wt = self.dir.join(format!("home/worktrees/t{id}"));
+        let accounts = [
+            ("customer-x", AgentKind::Claude),
+            ("customer-y", AgentKind::Claude),
+            ("customer-own", AgentKind::Acp),
+        ];
+        let accounts = accounts.map(|(id, kind)| agent::accounts::Account {
+            id: id.into(),
+            kind,
+            label: "The customer".into(),
+            login_dir: None,
+            program: None,
+            server: None,
+            acp: Default::default(),
+        });
+        Arc::make_mut(&mut lock(&self.e.agents).1).accounts = accounts.into();
+        for by in [
+            "customer-x",
+            "customer-y",
+            "customer-own",
+            "customer-gone",
+            "antigravity",
+        ] {
+            std::fs::write(wt.join("d.txt"), by.replace("customer", "by")).unwrap();
+            worktree::commit_all(&wt, "work", by).unwrap().unwrap();
+        }
+    }
+
+    /// Who is named at the start of each such line in `log`, whole commits of the project after [`Place::accounts_work`].
+    pub(in crate::engine) fn named(log: &str, line: &str) -> Vec<String> {
+        assert!(!log.to_lowercase().contains("customer"), "{log}");
+        log.lines()
+            .filter_map(|l| l.trim().strip_prefix(line))
+            .map(|l| l.split(['<', '(']).next().unwrap().trim().to_string())
+            .collect()
+    }
+
     pub(in crate::engine) fn finish(&self, id: i64) -> R<Value> {
         let wt = self.dir.join(format!("home/worktrees/t{id}"));
         let head = worktree::head(&wt).unwrap_or_else(|_| "0".repeat(40));
@@ -258,6 +298,27 @@ impl Place {
 pub(in crate::engine) fn in_both(name: &str, test: impl Fn(Place)) {
     test(place(name, false));
     test(place(&format!("{name}-kept"), true));
+}
+
+#[test]
+fn an_accounts_id_is_not_in_the_commit_of_a_finish() {
+    let p = place("fl-account", false);
+    let t = p.task("a.txt", "two\n");
+    p.accounts_work(t);
+    let wt = p.dir.join(format!("home/worktrees/t{t}"));
+    std::fs::write(wt.join("e.txt"), "theirs\n").unwrap();
+    git(&p, &["-C", &wt.to_string_lossy(), "add", "-A"]);
+    let sam = "--author=Sam Else <sam@example.invalid>";
+    let args = ["-C", &wt.to_string_lossy(), "commit", "-qm", "mine", sam];
+    git(&p, &args);
+    p.finish_at_once(t);
+    let log = git(&p, &["log", "-1", "--format=fuller"]);
+    assert_eq!(
+        Place::named(&log, "Co-Authored-By: "),
+        ["Agent", "Claude Code", "Antigravity CLI", "Sam Else"],
+        "{log}"
+    );
+    assert!(log.contains("Sam Else <sam@example.invalid>"), "{log}");
 }
 
 #[test]

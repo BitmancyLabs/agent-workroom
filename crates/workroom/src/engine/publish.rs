@@ -15,7 +15,7 @@
 //! - **One commit, in the person's name** (`worktree::one_commit`). What goes out is the task's work as it stands: the
 //!   commits of its turns stay here, since a file with a secret that one turn wrote and a later one took out would go
 //!   online with them, unseen by the person. The person is its author and committer, and the agent is named in an
-//!   `Assisted-by:` line, so their pre-push check judges their own address. A later push goes on top of the last one
+//!   `Assisted-by:` line, by its program and never by the account's id, so their pre-push check judges their own address. A later push goes on top of the last one
 //!   that went to the same address, where that is still there; anything else on the branch online is left alone.
 //!   The task's branch here is not changed, and the commit is the same each time. The page says so, and which commits of
 //!   the base go along because they are not online yet.
@@ -257,7 +257,10 @@ impl Engine {
             &tip,
             &on,
             last.as_deref(),
-            &commit_words(task_id, &title),
+            worktree::Message {
+                text: &commit_words(task_id, &title),
+                programs: &self.programs(),
+            },
         )
         .map_err(not_made)?;
         let along = worktree::goes_along(&dir, &remote, &on, last.as_deref());

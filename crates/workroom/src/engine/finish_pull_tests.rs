@@ -218,6 +218,25 @@ fn only_what_was_read_is_sent_and_in_the_persons_name() {
 }
 
 #[test]
+fn an_accounts_id_is_in_no_commit_sent_for_a_pull_request() {
+    let o = Online::on("fp-account");
+    let t = o.p.task("a.txt", "two\n");
+    o.p.accounts_work(t);
+    o.finish(t);
+    o.p.works(t, "a.txt", "three\n");
+    o.p.set("UPDATE tasks SET head_sha = 'newer' WHERE id = ?1", t);
+    o.finish(t);
+    let commits = format!("main..{}", text(&o.row(t), "branch"));
+    let log = git(&o.up(), &["log", "--format=fuller", &commits]);
+    let once = ["Agent", "Claude Code", "Antigravity CLI"];
+    assert_eq!(
+        Place::named(&log, "Co-Authored-By: "),
+        [once, once].concat(),
+        "{log}"
+    );
+}
+
+#[test]
 fn more_work_goes_into_the_same_pull_request_when_it_is_finished_again() {
     let o = Online::on("fp-more");
     let t = o.p.task("a.txt", "two\n");

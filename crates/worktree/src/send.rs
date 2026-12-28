@@ -20,11 +20,11 @@ pub enum ForOnline {
 
 /// The commit to send of the work `s` tells of, whose `tip` is the commit the base's branch online is at. `there`: the
 /// commit the pull request's branch is at, which the task's work has to hold. `dir`: a folder that does not exist yet.
-pub fn for_online(
+pub fn for_online<'a>(
     s: &Sides,
     there: Option<&str>,
     dir: &Path,
-    message: &str,
+    message: impl Into<Message<'a>>,
 ) -> Result<ForOnline, String> {
     let made = join(s, Join::Finish, dir, &[], &BTreeMap::new());
     let tree = match made {
@@ -52,7 +52,7 @@ pub fn for_online(
     } else {
         parents.push(s.tip);
     }
-    let message = finish_message(s.repo, s.base, s.was, s.work, message)?;
+    let message = finish_message(s.repo, s.base, s.was, s.work, message.into())?;
     let (name, mail) = person_identity(s.repo);
     let (name, mail) = (format!("user.name={name}"), format!("user.email={mail}"));
     let mut args = vec!["-c", &name, "-c", &mail, "commit-tree", tree.as_str()];

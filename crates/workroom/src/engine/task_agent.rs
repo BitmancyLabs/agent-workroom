@@ -544,6 +544,21 @@ impl Engine {
         }
     }
 
+    /// What a commit made for the project calls each account's agent: its program's name, never the id or the label, which
+    /// are the person's own words. So is the program of an open ACP agent, which is left out as an account that is gone
+    /// is: `worktree::Message` calls both "Agent".
+    pub(super) fn programs(&self) -> worktree::Programs {
+        let agents = self.agents();
+        let logins = AgentKind::ALL
+            .iter()
+            .filter_map(|k| Some((k.word(), AgentKind::of_default_login(k.word())?)));
+        logins
+            .chain(agents.accounts.iter().map(|a| (a.id.as_str(), a.kind)))
+            .filter(|(_, kind)| *kind != AgentKind::Acp)
+            .map(|(id, kind)| (id.to_string(), kind.name().to_string()))
+            .collect()
+    }
+
     /// Who speaks in a task, as a person reads it: the named agent on it now, else what it runs as (its account's
     /// label or its program's name). Never a name of Workroom's choosing: a turn on a local model is not "Claude".
     pub(crate) fn speaker(&self, task_id: i64) -> String {
