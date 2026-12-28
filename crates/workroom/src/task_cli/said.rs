@@ -504,6 +504,32 @@ fn steps(status: &Value) -> String {
     format!("  Step:    {name} ({at})\n  Move to: {others}\n")
 }
 
+/// What was done, for a command that could not read the task after it: `did` in whole lines, then why, and what looks
+/// again.
+pub fn not_read(id: i64, did: &str, why: &str) -> String {
+    let why = why.trim_end_matches('.');
+    format!("{did}  The task could not be read afterwards: {why}.\n  Look again: workroom task show {id}\n")
+}
+
+/// What a Finish did, from its own answer.
+pub fn finished(id: i64, merged: &Value) -> String {
+    let words = plain(text(&merged["finish_line"], "words")).replace('\n', " ");
+    if merged["closed"] == true {
+        format!("Closed task {id}: it changed no file.\n")
+    } else if merged["in_line"] != true {
+        format!("Finished task {id}: its work is merged.\n")
+    } else if words.is_empty() {
+        format!("The Finish of task {id} is taken.\n")
+    } else {
+        format!("The Finish of task {id} is taken: {words}.\n")
+    }
+}
+
+/// Where a chosen outcome or a move put the item, as the start of a sentence.
+pub fn put(id: impl std::fmt::Display, flow: &Value, step: &str) -> String {
+    format!("Task {id} was put into {}", step_name(flow, step))
+}
+
 /// What a chosen outcome or a move did: where the item went, where it is now, and whether an agent started.
 pub fn moved(status: &Value) -> String {
     let (flow, moved) = (&status["workflow"], &status["moved"]);
@@ -513,10 +539,14 @@ pub fn moved(status: &Value) -> String {
         Some(false) => "No agent started on it.".into(),
         None => format!("Its step still runs, and no agent has started yet.\n  Follow it: workroom task wait {id}"),
     };
+    // Not said where the workflow could not be read.
+    let at = match text(&flow["step"], "id") {
+        "" => String::new(),
+        at => format!(", and is in {} now", step_name(flow, at)),
+    };
     format!(
-        "Task {id} was put into {}, and is in {} now. {agent}\n{}{}",
-        step_name(flow, text(moved, "step")),
-        step_name(flow, text(&flow["step"], "id")),
+        "{}{at}. {agent}\n{}{}",
+        put(id, flow, text(moved, "step")),
         line(status),
         waiting(status, text(status, "page"))
     )
@@ -989,6 +1019,27 @@ fn quick_words(quick: &Value) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_finish_whose_task_could_not_be_read_after_it_says_what_it_did() {
+        let said = |merged: Value| finished(5, &merged);
+        assert_eq!(
+            said(json!({"ok": true, "merge_commit": "abc"})),
+            "Finished task 5: its work is merged.\n"
+        );
+        assert_eq!(
+            said(json!({"closed": true})),
+            "Closed task 5: it changed no file.\n"
+        );
+        assert_eq!(
+            said(json!({"in_line": true, "finish_line": {"words": "Second in the line"}})),
+            "The Finish of task 5 is taken: Second in the line.\n"
+        );
+        assert_eq!(
+            not_read(5, &said(json!({"in_line": true})), "it restarts."),
+            "The Finish of task 5 is taken.\n  The task could not be read afterwards: it restarts.\n  Look again: workroom task show 5\n"
+        );
+    }
 
     #[test]
     fn a_task_put_aside_says_so_beside_where_it_stands() {

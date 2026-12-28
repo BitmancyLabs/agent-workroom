@@ -39,11 +39,7 @@ enum Fault {
 
 impl From<Refused> for Fault {
     fn from(r: Refused) -> Fault {
-        match r {
-            Refused::NoAnswer(why) | Refused::Said(why) | Refused::Updating(why) => {
-                Fault::Failed(why)
-            }
-        }
+        Fault::Failed(r.why())
     }
 }
 
@@ -254,6 +250,34 @@ fn print(given: &Given, value: &Value, words: impl FnOnce() -> String) {
     }
 }
 
+/// The end of a command once Workroom has answered that the thing is done: `read` is the task as it stands after it, for
+/// `words`. Where that could not be read, it says what it `did` and why there is no more. That is never a failure: a
+/// script would do the thing again. `answered` holds the keys that come from the action itself.
+fn print_done(
+    given: &Given,
+    id: i64,
+    read: Result<Value, Refused>,
+    mut answered: Value,
+    did: &str,
+    words: impl FnOnce(&Value) -> String,
+) -> Done {
+    match read {
+        Ok(mut status) => {
+            for (key, value) in answered.as_object().into_iter().flatten() {
+                status[key] = value.clone();
+            }
+            print(given, &status, || words(&status));
+        }
+        Err(refused) => {
+            let why = refused.why();
+            answered["id"] = json!(id);
+            answered["not_read"] = json!(why);
+            print(given, &answered, || said::not_read(id, did, &why));
+        }
+    }
+    Ok(0)
+}
+
 /// The text a command is given: a word, `-` for standard input, or the file of `--file`. Exactly one of them.
 fn text_of(given: &Given, word: Option<&String>) -> Result<String, Fault> {
     let text = match (word, given.value("--file")) {
@@ -456,22 +480,34 @@ fn start(client: &Client, given: &Given) -> Done {
     let id = post_words(client, given, "/api/tasks", body)?["id"]
         .as_i64()
         .unwrap_or(0);
-    let made = |why: Fault| match why {
-        Fault::Failed(why) => Fault::Failed(format!("task {id} was made but not started: {why}")),
-        wrong => wrong,
-    };
     // On a workflow whose first step starts its agent by itself, a start here would only meet that one; and one that
     // is to start after others starts by itself.
-    let view = client
-        .get(&format!("/api/tasks/{id}"))
-        .map_err(|e| made(e.into()))?;
-    if after.is_none() && view["workflow"]["step"]["starts"] != json!(true) {
-        client
-            .post(&format!("/api/tasks/{id}/start"), &json!({}))
-            .map_err(|e| made(e.into()))?;
+    let mut did = format!("Made task {id}.\n");
+    if after.is_none() {
+        let begun = client
+            .get(&format!("/api/tasks/{id}"))
+            .map_err(|e| Refused::NoAnswer(e.why()))
+            .and_then(|view| match view["workflow"]["step"]["starts"] == true {
+                true => Ok(view),
+                false => client.post(&format!("/api/tasks/{id}/start"), &json!({})),
+            });
+        match begun {
+            Ok(_) => {}
+            // Only Workroom's own refusal of the start says that it did not start.
+            Err(Refused::Said(why)) => {
+                let why = format!("task {id} was made but not started: {why}");
+                return Err(Fault::Failed(why));
+            }
+            // It is made, and its agent may have started: called again, this would make a second one.
+            Err(e) => {
+                let why = format!("whether its agent started is not known: {}", e.why());
+                let read = Err(Refused::NoAnswer(why));
+                return print_done(given, id, read, json!({}), &did, |_| String::new());
+            }
+        }
+        did = format!("Started task {id}.\n");
     }
-    let status = status(client, id)?;
-    print(given, &status, || {
+    print_done(given, id, status(client, id), json!({}), &did, |status| {
         let waits = text(&status["line"], "words");
         let (made, waits) = if text(&status["line"], "for") == "after" {
             ("Made", format!("  {}\n", said::plain(waits)))
@@ -480,13 +516,12 @@ fn start(client: &Client, given: &Given) -> Done {
         };
         format!(
             "{made} task {id} in {} with {}: {}\n{waits}  Follow it: workroom task wait {id}   or {}\n",
-            text(&status, "project"),
-            said::plain(text(&status, "runs_as_name")),
-            said::plain(text(&status, "title")),
+            text(status, "project"),
+            said::plain(text(status, "runs_as_name")),
+            said::plain(text(status, "title")),
             client.page_of(id)
         )
-    });
-    Ok(0)
+    })
 }
 
 fn list(client: &Client, given: &Given) -> Done {
@@ -637,15 +672,14 @@ fn send(client: &Client, given: &Given) -> Done {
     let waits = sent["queued"]
         .as_array()
         .is_some_and(|q| q.iter().any(|m| m["id"] == sent["queued_now"]));
-    let status = status(client, id)?;
-    print(given, &status, || {
-        if waits {
-            format!("Task {id} has your message and reads it when its turn ends.\n")
-        } else {
-            format!("Sent to task {id}.\n")
-        }
-    });
-    Ok(0)
+    let did = if waits {
+        format!("Task {id} has your message and reads it when its turn ends.\n")
+    } else {
+        format!("Sent to task {id}.\n")
+    };
+    print_done(given, id, status(client, id), json!({}), &did, |_| {
+        did.clone()
+    })
 }
 
 /// Which request is answered, as the task's status tells it, and the body of the answer.
@@ -728,13 +762,12 @@ fn answer(client: &Client, given: &Given) -> Done {
     let (one, body) = answer_for(&before, given)?;
     let path = format!("/api/permissions/{}/answer", one["request"]);
     post_words(client, given, &path, body.clone())?;
-    let status = with_flow(client, status(client, id)?);
-    print(given, &status, || {
+    let read = status(client, id).map(|s| with_flow(client, s));
+    let did = said::answered(id, one, &body);
+    print_done(given, id, read, json!({}), &did, |status| {
         // What was asked since the caller looked is not what the caller saw: the answer says what it was given to.
-        let next = said::waiting(&status, text(&status, "page"));
-        said::answered(id, one, &body) + &next
-    });
-    Ok(0)
+        did.clone() + &said::waiting(status, text(status, "page"))
+    })
 }
 
 /// The task as the page reads it, without its conversation: the status does not say what its step offers.
@@ -825,8 +858,11 @@ fn go_on(client: &Client, given: &Given, what: &str) -> Done {
     let turns = |view: &Value| view["turns"].as_array().map_or(0, Vec::len);
     // Workroom answers before the step's own list has run: look until an agent started, or something else is known.
     let until = Instant::now() + Duration::from_secs(10);
-    let started = loop {
-        let now = view(client, id)?;
+    let looked = loop {
+        let now = match view(client, id) {
+            Ok(now) => now,
+            Err(e) => break Err(e),
+        };
         let flow = &now["workflow"];
         let runs = text(&flow["running"], "action");
         let started = turns(&now) > turns(&before);
@@ -834,14 +870,17 @@ fn go_on(client: &Client, given: &Given, what: &str) -> Done {
         let comes = busy && matches!(runs, "" | "start_agent");
         if started || !comes || now["task"]["line"].is_object() || Instant::now() >= until {
             // While the step still runs, that no agent started is not known: `null`.
-            break (started || !busy).then_some(started);
+            break Ok((started || !busy).then_some(started));
         }
         std::thread::sleep(Duration::from_millis(100));
     };
-    let mut status = with_flow(client, status(client, id)?);
-    status["moved"] = json!({"step": done["step"], "agent_started": started});
-    print(given, &status, || said::moved(&status));
-    Ok(0)
+    let started = *looked.as_ref().unwrap_or(&None);
+    let read = looked
+        .and_then(|_| status(client, id))
+        .map(|s| with_flow(client, s));
+    let moved = json!({"moved": {"step": done["step"], "agent_started": started}});
+    let did = said::put(id, flow, text(&done, "step")) + ".\n";
+    print_done(given, id, read, moved, &did, said::moved)
 }
 
 /// Ask for an update or a finish, which may first wait for room to run a command of the project's: what it waits for is
@@ -877,11 +916,10 @@ fn update(client: &Client, given: &Given) -> Done {
         .rev()
         .find(|e| e["kind"] == "note" && e["data"]["text"].is_string())
         .map(|e| said::plain(text(&e["data"], "text")));
-    let status = status(client, id)?;
-    print(given, &status, || {
-        format!("{}\n{}", note.unwrap_or_default(), said::line(&status))
-    });
-    Ok(0)
+    let did = note.unwrap_or_else(|| format!("Asked for the update of task {id}.")) + "\n";
+    print_done(given, id, status(client, id), json!({}), &did, |status| {
+        did.clone() + &said::line(status)
+    })
 }
 
 /// Ask for the project's check on the task's work as it is, or stop the one that runs. Its end is not waited for.
@@ -901,14 +939,13 @@ fn check(client: &Client, given: &Given) -> Done {
             "Asked for the project's check of its last commit. Only what the check then finds counts."
         }
     };
-    let status = status(client, id)?;
-    print(given, &status, || {
+    let did = format!("{said}\n");
+    print_done(given, id, status(client, id), json!({}), &did, |status| {
         format!(
-            "{said}\n{}  See how it ends: workroom task wait {id}\n",
-            said::line(&status)
+            "{did}{}  See how it ends: workroom task wait {id}\n",
+            said::line(status)
         )
-    });
-    Ok(0)
+    })
 }
 
 /// Why `finish` leaves a task that is not ready as it is, and what the caller can do.
@@ -991,14 +1028,16 @@ fn finish(client: &Client, given: &Given) -> Done {
             text(&merged["finish_line"], "words")
         )));
     }
-    let mut status = status(client, id)?;
-    status["merge_commit"] = merged["merge_commit"].clone();
-    print(given, &status, || {
-        let mut out = said::line(&status);
-        if diff["uncommitted"].as_i64().unwrap_or(0) > 0 {
-            out.push_str("  Files changed by hand in its work copy were not committed, so they are not in it.\n");
-        }
-        if text(&status, "standing") == "line_to_finish" {
+    let by_hand = if diff["uncommitted"].as_i64().unwrap_or(0) > 0 {
+        "  Files changed by hand in its work copy were not committed, so they are not in it.\n"
+    } else {
+        ""
+    };
+    let commit = json!({"merge_commit": merged["merge_commit"]});
+    let did = said::finished(id, &merged) + by_hand;
+    print_done(given, id, status(client, id), commit, &did, |status| {
+        let mut out = said::line(status) + by_hand;
+        if text(status, "standing") == "line_to_finish" {
             // Of one that goes online its place says who merges it there.
             let online = status["finish_line"]["online"] == true;
             let goes = if online { "" } else { "It goes in by itself. " };
@@ -1006,17 +1045,16 @@ fn finish(client: &Client, given: &Given) -> Done {
                 "  {goes}See when it is in: workroom task wait {id}\n"
             ));
         }
-        if text(&status, "standing") == "online" {
+        if text(status, "standing") == "online" {
             out.push_str(&format!(
                 "  Once it is merged there, it goes in by itself: workroom task wait {id}\n"
             ));
         }
-        if text(&status, "standing") == "finishing" {
+        if text(status, "standing") == "finishing" {
             out.push_str(&format!("  See how that ends: workroom task wait {id}\n"));
         }
         out
-    });
-    Ok(0)
+    })
 }
 
 /// Write the drafted text to `file`, a new one: one that is there may hold the words somebody changed already.
@@ -1056,9 +1094,8 @@ fn words_online(given: &Given) -> Result<Value, Fault> {
 fn done(client: &Client, given: &Given) -> Done {
     let id = only_task(given)?;
     client.post(&format!("/api/tasks/{id}/done"), &json!({}))?;
-    let status = status(client, id)?;
-    print(given, &status, || said::line(&status));
-    Ok(0)
+    let did = format!("Closed task {id}.\n");
+    print_done(given, id, status(client, id), json!({}), &did, said::line)
 }
 
 /// Give the next move on a task to the person: whoever drove it is through with it.
@@ -1071,9 +1108,8 @@ fn hand_over(client: &Client, given: &Given) -> Done {
         &format!("/api/tasks/{id}/hand-over"),
         json!({ "why": why }),
     )?;
-    let status = status(client, id)?;
-    print(given, &status, || said::line(&status));
-    Ok(0)
+    let did = format!("Gave task {id} to the person.\n");
+    print_done(given, id, status(client, id), json!({}), &did, said::line)
 }
 
 #[cfg(test)]

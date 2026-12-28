@@ -51,6 +51,15 @@ pub enum Refused {
     Updating(String),
 }
 
+impl Refused {
+    /// The reason in words.
+    pub fn why(self) -> String {
+        match self {
+            Refused::NoAnswer(why) | Refused::Said(why) | Refused::Updating(why) => why,
+        }
+    }
+}
+
 impl Client {
     /// The Workroom at the port given, else at the address and port of the settings, as `workroom start` takes them.
     pub fn new(port: Option<&str>) -> Result<Client, String> {
