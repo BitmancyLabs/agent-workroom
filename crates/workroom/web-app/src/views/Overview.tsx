@@ -150,6 +150,13 @@ function NeedCard({ t, st, v }: { t: Task; st: any; v?: any }) {
       </WaitCard>
     );
   }
+  if (choiceWaits(t)) {
+    return (
+      <WaitCard {...at} tone="amber" icon={Hand} kind="Your choice" actions={open("Choose", true)}>
+        <What>{choiceWords(t)}</What>
+      </WaitCard>
+    );
+  }
   if (stage === "finish") return <FinishCard t={t} st={st} at={at} open={open} />;
   if (stage === "failed") {
     return (
@@ -170,13 +177,6 @@ function NeedCard({ t, st, v }: { t: Task; st: any; v?: any }) {
       <WaitCard {...at} data-finish-line={place.state} tone="amber" icon={Hand} kind={finishCombined(t) ? "Combined, ready for you" : place.state === "left" || finishBack(t) ? "Did not go in" : place.state === "online" ? "Waits for you online" : "Finished work waits"} actions={open("Open", true)}>
         <What>{`${place.state === "left" ? place.words : place.state === "online" ? `${place.words}. ${place.why}` : place.why}.`}</What>
         <MoveLine task={t} />
-      </WaitCard>
-    );
-  }
-  if (choiceWaits(t)) {
-    return (
-      <WaitCard {...at} tone="amber" icon={Hand} kind="Your choice" actions={open("Choose", true)}>
-        <What>{choiceWords(t)}</What>
       </WaitCard>
     );
   }

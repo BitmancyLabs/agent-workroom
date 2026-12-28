@@ -142,6 +142,12 @@ fn listed(names: &[&str]) -> String {
     }
 }
 
+/// That the person has to choose a version of these files, as a sentence without its end.
+pub(super) fn waits_words<S: AsRef<str>>(files: &[S]) -> String {
+    let files: Vec<&str> = files.iter().map(AsRef::as_ref).collect();
+    format!("{WAITS}: {}", listed(&files))
+}
+
 /// Who else changed these files, as a sentence without its end.
 fn changed_words(files: &[(String, Who)]) -> String {
     let mut by: Vec<(&Who, Vec<&str>)> = Vec::new();
@@ -1384,7 +1390,7 @@ impl Engine {
             "text": format!("{}. {why} Choose which version to keep. Until then nothing is lost: both are kept apart.", done_words(two)),
             "ask_versions": files,
         }));
-        format!("{WAITS}: {}", listed(&files))
+        waits_words(&files)
     }
 
     // ------------------------------------------------------------------ the person's choice
@@ -1657,6 +1663,8 @@ impl Engine {
                     e.text.trim_end_matches('.')
                 ),
             );
+            // Nothing else tells the lists that the choice no longer waits.
+            self.at_rest_now(task_id);
             return self.task_view(task_id);
         }
         self.finish_combines_again(task_id);

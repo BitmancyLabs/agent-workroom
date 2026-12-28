@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-28",
+  "time": "15:03",
+  "kind": "fixed",
+  "title": "A task always says when it waits for your choice",
+  "body": "When an update leaves two versions of a file, the task now says that it waits for your choice every time. Before, it could look ready to finish, failed or stopped while the choice still waited.",
+  "open": "",
+  "moved": []
+}

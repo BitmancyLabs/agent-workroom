@@ -207,7 +207,7 @@ In both:
 | `standing` | Where it stands, in one word (below) |
 | `choice_waits` | `true` while an update of it waits for a choice between two versions of a file that can be made now. `standing` stays what it was, such as `ready` or `failed`: look at this first. `wait` ends with 3 then, whatever `standing` says |
 | `needs_you` | `true` when the next move is the person's, also to finish it or to read its answer |
-| `move` | Whose move it is: `who` (`you`, `maker`, or empty for nobody), `why`, `maker` (`kind`, `id`, `name`), `since` (when it began to wait for the maker), `seen` (when the maker was last heard of), `quiet` (too long ago), and `words` |
+| `move` | Whose move it is: `who` (`you`, `maker`, or empty for nobody), `why`, `maker` (`kind`, `id`, `name`), `since` (when it began to wait for the maker), `seen` (when the maker was last heard of), `quiet` (too long ago), `words`, and, only while `choice_waits`, `choice`: that and the files, in words |
 | `runs_as`, `runs_as_name` | The agent program or account that runs it: `claude`, `Claude Code` |
 | `agent`, `model` | The named agent and the model, empty when none was chosen |
 | `waits` | Why its next turn has not started, when it starts by itself: `for` (`limit`, `consent`, `restart`, `refused`), `words` (the reason, in short), `why` in whole sentences, and `at`, when it starts, if that is known. `null` otherwise |

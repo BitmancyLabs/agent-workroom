@@ -124,10 +124,12 @@ export type CommandWaits = { what: string; ahead: number; words: string; why: st
 export const commandWaits = (t: any): CommandWaits | null => t?.command_waits ?? null;
 export const checkWaits = (t: any) => commandWaits(t)?.what === "The project's check";
 export const quickWaits = (t: any) => commandWaits(t)?.what === "The project's quick check";
-// A turn that left two versions of a file for the person to choose from did not fail: the server says it in these words
-// (engine/versions.rs), and no work goes on or in until they chose, unless the agent is to go on with it.
-export const choiceWaits = (t: any) => t.state === "idle" && t.last_turn?.state === "failed" && !isResting(t) && !t.line && /^Two versions wait for your choice/.test(t.last_turn.outcome ?? "");
-export const choiceWords = (t: any) => `${t.last_turn.outcome}.`;
+// An update left two versions of a file for the person to choose from: no work goes on or in until they chose. The server
+// says so, and which files (engine/whose_move.rs), however the last turn ended, and also where the update started none.
+export const choiceWaits = (t: any) => !!moveOf(t).choice;
+export const choiceWords = (t: any) => `${moveOf(t).choice}.`;
+// A turn that left such a choice is kept as failed, in the server's words: no reason once the choice waits no more.
+export const failedWhy = (turn: any): string => { const why = String(turn?.outcome ?? ""); return why.startsWith("Two versions wait for your choice") ? "" : why; };
 export const turnFailed = (t: any) => t.state === "idle" && t.last_turn?.state === "failed" && !isResting(t) && !t.line && !choiceWaits(t) && !notCombined(t);
 // The limit's words are the page's own, with the time as this browser writes it. Empty for a task that waits for nothing.
 export const restWords = (t: any): string => (t.waits?.for === "limit" ? `resting until ${restEnds(t.waits.at)}` : t.waits?.words ?? "");
@@ -139,7 +141,7 @@ export const restWhy = (t: any): string => (t.waits?.for === "limit" ? `Its acco
 // undone (the server's `ended_early`).
 const endedEarly = (t: any) => String(t?.last_turn?.outcome ?? "").startsWith("ended early: ");
 export const turnCut = (t: any): "interrupted" | "stopped" | null =>
-  t?.state === "idle" && !endedEarly(t) && !isResting(t) && !t.line && ["interrupted", "stopped"].includes(t.last_turn?.state) ? t.last_turn.state : null;
+  t?.state === "idle" && !choiceWaits(t) && !endedEarly(t) && !isResting(t) && !t.line && ["interrupted", "stopped"].includes(t.last_turn?.state) ? t.last_turn.state : null;
 // A turn a restart cut goes on by itself; one that stays cut is the person's, such as when Workroom gave up starting it again.
 export const INTERRUPTED: [string, string] = ["needs you to go on", "warn"];
 // The server says how often it was cut, and why it does not go on by itself.
@@ -198,6 +200,7 @@ export function stageOf(t: any) {
   // All attempts at one piece of work have ended, whatever each came to, or the start of one was refused.
   if (canChoose(t) && moveOf(t).who === "you" || couldNotStart(t)) return "yours";
   if (isHeld(t)) return "held";
+  if (choiceWaits(t)) return theirs(t);
   if (lineOf(t)) return "line";
   // Finished, and waiting for its turn to go in. Where the line stands still for the person, it is theirs.
   if (finishWaits(t) && t.state !== "working") return finishPlace(t)!.still ? theirs(t) : finishPlace(t)!.state === "online" ? "online" : "finishing";
@@ -229,7 +232,7 @@ export function stageOf(t: any) {
 // Whether a task stands with those not started: also one whose first turn starts by itself later, and says why beside it.
 export const notStarted = (t: any) => stageOf(t) === "new" || (t.state === "new" && stageOf(t) === "resting");
 export function failWords(turn: any) {
-  const why = String(turn?.outcome ?? "").split("; ")[0];
+  const why = failedWhy(turn).split("; ")[0];
   return why ? `The agent's last turn failed: ${why}.` : "The agent's last turn failed.";
 }
 

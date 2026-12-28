@@ -1068,6 +1068,8 @@ impl Engine {
                 let mut left = without(all, &open);
                 if left.is_empty() && !open.iter().any(for_the_agent) {
                     self.ask_which_version(task_id, 0, &open);
+                    // No turn and no new state of the task tells the lists that a choice waits now.
+                    self.at_rest_now(task_id);
                     return self.task_view(task_id);
                 }
                 left.extend(open.iter().map(|t| t.file.clone()));

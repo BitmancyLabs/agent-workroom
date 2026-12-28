@@ -215,16 +215,6 @@ fn an_answer_is_read_below_the_things_that_stop_work() {
         same,
     );
     assert_eq!(said(&e, same)["why"], "ready");
-    // Two versions to choose from stop work, whoever drives the task.
-    let choice = at_rest(&e, p, &format!("driver = 'script', driver_ts = {}", now()));
-    sql(&e, &format!("UPDATE turns SET state = 'failed', outcome = '{}: a.txt' WHERE session_id IN (SELECT id FROM sessions WHERE task_id = ?1)", versions::WAITS), choice);
-    assert_eq!(
-        (
-            said(&e, choice)["why"].clone(),
-            said(&e, choice)["level"].clone()
-        ),
-        (json!("choice"), json!("stops"))
-    );
     // Put away by the person: nobody's, until something happens on it.
     sql(
         &e,
@@ -422,6 +412,115 @@ fn a_task_read_in_the_middle_of_a_move_is_nobodys_also_when_the_move_has_ended_s
         e.with_move(e.task_view(id).unwrap())["task"]["move"]["who"],
         "you"
     );
+}
+
+/// A task at rest whose copy is in the middle of an update: the project removed `gone`, which the task changed.
+fn updated(e: &Engine, p: i64, wt: &Path) -> i64 {
+    std::fs::create_dir(wt).unwrap();
+    git_in(
+        wt,
+        "git init -q -b main . && echo a > gone && git add . && git commit -qm a && git checkout -qb task \
+         && echo b > gone && git commit -qam b && git checkout -q main && git rm -q gone && git commit -qm c \
+         && git checkout -q task; git merge -q main",
+    );
+    at_rest(e, p, &format!("worktree = '{}'", wt.display()))
+}
+
+fn git_in(wt: &Path, script: &str) {
+    let who = "git() { command git -c user.name=a -c user.email=a@example.invalid \"$@\"; }";
+    let mut sh = std::process::Command::new("sh");
+    let sh = sh.args(["-c", &format!("{who}\n{script}")]);
+    sh.current_dir(wt).output().unwrap();
+}
+
+#[test]
+fn a_choice_between_two_versions_is_the_persons_however_the_question_came() {
+    let (dir, e) = engine("moves-choice", "");
+    let p = project(&e);
+    let wt = dir.join("copy");
+    let id = updated(&e, p, &wt);
+    let choice = |e: &Engine| {
+        let said = said(e, id);
+        assert_eq!(said["why"] == "choice", !said["choice"].is_null(), "{said}");
+        said["choice"].as_str().map(str::to_string)
+    };
+    let waits = Some("Two versions wait for your choice: gone".to_string());
+    assert_eq!(choice(&e), None, "an update is under way, and nobody asked");
+    // Put aside before: the question is news.
+    e.put_later(id, &json!({})).ok().unwrap();
+    assert!(said(&e, id)["later"].is_object());
+    let asked = json!({"text": "x", "ask_versions": ["gone"]});
+    e.emit(id, 0, "note", asked);
+    assert_eq!(choice(&e), waits, "with no turn");
+    let now_said = said(&e, id);
+    assert_eq!(
+        (&now_said["who"], &now_said["level"]),
+        (&json!("you"), &json!("stops"))
+    );
+    // Whoever drives the task: only the person can choose.
+    sql(&e, "UPDATE tasks SET driver = 'script' WHERE id = ?1", id);
+    assert_eq!(who(&e, id), "you");
+    let turn = |state: &str, outcome: &str| {
+        let set = format!("UPDATE turns SET state = '{state}', outcome = '{outcome}' WHERE session_id IN (SELECT id FROM sessions WHERE task_id = ?1)");
+        sql(&e, &set, id);
+    };
+    for (state, outcome) in [
+        ("stopped", ""),
+        ("failed", "other"),
+        ("failed", versions::WAITS),
+    ] {
+        turn(state, outcome);
+        assert_eq!(choice(&e), waits, "after a turn that ended {state}");
+    }
+    // A check that runs, or that its step waits for, keeps nobody from choosing: the page says what the command does.
+    let same_as_the_command = |when: &str| {
+        let (page, command) = (said(&e, id), e.task_status(id, 0).unwrap()["move"].take());
+        assert_eq!(page["choice"].as_str(), waits.as_deref(), "{when}");
+        for of in ["who", "why", "level", "choice"] {
+            assert_eq!(page[of], command[of], "{when}: {of}");
+        }
+    };
+    for (state, outcome) in [("done", ""), ("failed", versions::WAITS)] {
+        turn(state, outcome);
+        lock(&e.checking).insert(id, None);
+        same_as_the_command("a check runs");
+        lock(&e.checking).remove(&id);
+        let waits_for_it = r#"flow = '{"running": {"action": "run_check"}}'"#;
+        for (flow, when) in [
+            (waits_for_it, "its step waits for it"),
+            ("flow = ''", "after"),
+        ] {
+            sql(&e, &format!("UPDATE tasks SET {flow} WHERE id = ?1"), id);
+            same_as_the_command(when);
+        }
+    }
+    let follows = e.following(id);
+    assert_eq!(choice(&e), None, "what follows its turn is not over");
+    drop(follows);
+    let claim = e.flow_claim(id).ok().unwrap();
+    assert_eq!(choice(&e), None, "its workflow acts on it");
+    let view = e.task_view(id).unwrap();
+    drop(claim);
+    let view = e.with_move(view);
+    assert_eq!(view["task"]["move"]["why"], "working", "read meanwhile");
+    sql(&e, "UPDATE tasks SET state = 'working' WHERE id = ?1", id);
+    assert_eq!(choice(&e), None, "its agent works");
+    sql(&e, "UPDATE tasks SET state = 'idle' WHERE id = ?1", id);
+    sql(&e, "INSERT INTO turn_line (task_id, session_id, pos, since, how, account, read_only, prompt, preface, request, by, principal, extra, again, chain, hop) VALUES (?1, 1, 1, 1, 'turn', '', 0, 'p', '', '', '', '', '', '', 0, 0)", id);
+    assert_eq!(choice(&e), None, "a turn of it stands in the line");
+    sql(&e, "DELETE FROM turn_line WHERE task_id = ?1", id);
+    assert_eq!(choice(&e), waits);
+    // The question of an update before this one.
+    let set = "UPDATE events SET ts = ts - 100000 WHERE task_id = ?1";
+    sql(&e, set, id);
+    assert_eq!(choice(&e), None);
+    sql(&e, &set.replace('-', "+"), id);
+    assert_eq!(choice(&e), waits);
+    // Settled, while the last turn still says the old words and the update is under way.
+    git_in(&wt, "git rm -q gone");
+    assert!(worktree::merging(&wt));
+    assert_eq!(choice(&e), None);
+    assert_ne!(said(&e, id)["level"], "stops");
 }
 
 #[test]

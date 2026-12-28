@@ -60,6 +60,8 @@ fn waiting_here(task: &Value, why: &str, rows: &AtOnce) -> Vec<String> {
             )
         }
         "held" | "decide" => format!("step {} {}", task["step"], task["step_ts"]),
+        // Asked with no turn, it is news on a task that was put aside after its last one.
+        "choice" => "choice".to_string(),
         // However its last turn left it, that is one thing to look at.
         _ => String::new(),
     };
@@ -171,7 +173,7 @@ impl Engine {
             return Err(no(409, "This task is closed: nothing on it waits for you."));
         }
         let was = std::mem::take(&mut task["later"]);
-        let said = self.whose_move(&task, word, &rows);
+        let said = self.whose_move(&task, word, &self.choice_waits(&task), &rows);
         if let Some(why) = said["not_later"].as_str() {
             return Err(no(409, format!("This can't be put aside. {why}.")));
         }

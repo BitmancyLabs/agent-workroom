@@ -19,6 +19,8 @@ export type Move = {
   seen: number | null;
   quiet: boolean;
   words: string;
+  // A choice between two versions of a file waits: that, with the files, in words.
+  choice?: string;
   // The person put aside what it waits for: since when, and until when (0: until something happens). Then it is nobody's.
   later?: { since: number; until: number };
   // It was put aside at this time, and is back; why it can't be put aside; when it goes on by itself.

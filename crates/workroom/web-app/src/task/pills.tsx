@@ -3,7 +3,7 @@
 import { attemptOf, canChoose, couldNotStart, tryWords } from "../lib/attempts";
 import { asideWords } from "../lib/putAside";
 import { hasAnswer, isAside, isMakers, moveOf } from "../lib/move";
-import { atRest, atRestWords, CHAT_IDLE, CHECK_WORDS, checkWait, choiceWaits, choiceWords, finishBack, finishClosed, finishPlace, finishWaits, INTERRUPTED, STOPPED, isHeld, isResting, lineOf, QUICK_WORDS, restWhy, restWords, STATE_WORDS, turnCut, turnFailed, type TaskState, waitsForCheck, waitsForCommand, COMMAND_WAIT, finishCombined } from "../lib/words";
+import { atRest, atRestWords, CHAT_IDLE, CHECK_WORDS, checkWait, choiceWaits, choiceWords, failedWhy, finishBack, finishClosed, finishPlace, finishWaits, INTERRUPTED, STOPPED, isHeld, isResting, lineOf, QUICK_WORDS, restWhy, restWords, STATE_WORDS, turnCut, turnFailed, type TaskState, waitsForCheck, waitsForCommand, COMMAND_WAIT, finishCombined } from "../lib/words";
 
 export function StatePill({ task, id }: { task: any; id?: string }) {
   if (isAside(task)) return <span id={id} className="pill">{asideWords(task)}</span>;
@@ -11,6 +11,7 @@ export function StatePill({ task, id }: { task: any; id?: string }) {
   // On an attempt's own page the line under its title says it, as the way to the choice (AttemptLine.tsx).
   if (canChoose(task) && !attemptOf(task) && moveOf(task).who === "you") return <span id={id} className="pill warn" title={tryWords(task)}>you can choose now</span>;
   if (couldNotStart(task)) return <span id={id} className="pill bad" title={task.note}>could not start</span>;
+  if (choiceWaits(task)) return <span id={id} className="pill warn" title={choiceWords(task)}>waits for your choice</span>;
   const line = lineOf(task);
   if (line) return <span id={id} className="pill info" title={line.why}>{line.words}</span>;
   const place = finishPlace(task);
@@ -21,8 +22,7 @@ export function StatePill({ task, id }: { task: any; id?: string }) {
   if (isResting(task)) return <span id={id} className="pill info" title={restWhy(task)}>{restWords(task)}</span>;
   if (waitsForCheck(task)) return <span id={id} className="pill info" title="Its workflow goes on by what this check says">{checkWait(task)}</span>;
   if (waitsForCommand(task)) return <span id={id} className="pill info" title="Its workflow's command waits for its place on this machine, and starts by itself">{COMMAND_WAIT}</span>;
-  if (turnFailed(task)) return <span id={id} className="pill bad" title={task.last_turn.outcome ?? ""}>turn failed</span>;
-  if (choiceWaits(task)) return <span id={id} className="pill warn" title={choiceWords(task)}>waits for your choice</span>;
+  if (turnFailed(task)) return <span id={id} className="pill bad" title={failedWhy(task.last_turn)}>turn failed</span>;
   if (isHeld(task)) return <span id={id} className="pill warn">waits to be let in</span>;
   // A turn the person stopped, or one a restart of Workroom cut, did not answer: it was cut off, and says so.
   const cut = turnCut(task);

@@ -424,7 +424,9 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
 
   // Its own workflow ended in a final step with the work not merged: Finish is what is left, and the page says so.
   const ended = { ...task, chat, line, finish_line: place };
-  const toFinish = finishLeft(ended) && !failed && !place;
+  // Not while the person has two versions of a file to choose from, for which the conversation asks.
+  const toChoose = choiceWaits(task);
+  const toFinish = finishLeft(ended) && !failed && !place && !toChoose;
   // The details say the same place in either line as the head and the line under it, also before this task is read again.
   const seen = { ...v, task: { ...task, line, finish_line: place } };
   // The button that takes the task further is in the details, and Finish and Make it a task under Changes too. Out of
@@ -433,8 +435,6 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const step = (["start", "keep", "retry", "merge", "carry"] as const).find((k) => show[k]);
   const inPanel = detailsShown && (tab === "session" || (tab === "changes" && (step === "merge" || step === "carry")));
   const goesOn = running || !!line || !!place || isResting(task) || !!v.account_stop;
-  // Two versions of a file: the conversation asks which one to keep.
-  const toChoose = choiceWaits(task);
   // The bar of a workflow of the person's own says it, but for a turn that failed after the workflow's end.
   const inBar = own && !(step === "retry" && v.workflow.step?.final);
   // The card of an agent that is off says how it takes a turn again; the one of the quick check it made has its Finish.
@@ -452,8 +452,8 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const nextStep = next ? <Button id="t-next" data-next={next} size="sm" variant={next === "carry" || next === "keep" || (next === "merge" && (cut || show.combine)) ? "outline" : "default"}
     className="wb-press ml-auto h-8 max-w-64 flex-none rounded-full" title={NEXT[next][1]} onClick={() => void actions[next]()}><span className="truncate">{NEXT[next][0]}</span></Button> : null;
   const usd = sessions.reduce((n: number, s: any) => n + (s.cost_usd || 0), 0);
-  const note = isResting(task) ? restWhy(task)
-    : choiceWaits(task) ? choiceWords(task) : turnFailed(task) ? failWords(task.last_turn) : cut ? cutWords(task) : toFinish ? finishWords(ended, project.base_branch) : task.note && !["finished", "merged"].includes(task.note) ? task.note : "";
+  const note = toChoose ? choiceWords(task) : isResting(task) ? restWhy(task)
+    : turnFailed(task) ? failWords(task.last_turn) : cut ? cutWords(task) : toFinish ? finishWords(ended, project.base_branch) : task.note && !["finished", "merged"].includes(task.note) ? task.note : "";
   // A restart that waits may cut it; else, for a turn that goes on with one a restart cut, how often that was.
   const restart = mayBeCut(st?.restart?.waiting, id, restEnds)
     || (running && task.last_turn?.state === "interrupted" && task.last_turn.outcome ? `${task.last_turn.outcome}.` : "");
@@ -592,7 +592,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
           {button("done", "", CLOSE_WORDS, CLOSE_TITLE)}
           {button("combine", "primary", `Let ${combiner(combines?.name)} combine them`, `Brings the newer work into the task, and ${combines?.name ?? "its agent"} brings the two together. Finish it again after that.`)}
           {button("keep", "", words.keep, KEEP_ONE_TITLE)}
-          {button("merge", cut || show.combine ? "" : "primary", words.merge, cut ? CUT_FINISH : kept && !several ? KEEP_TITLE : finishTitle(project.base_branch, goesOnline(project, task), several))}
+          {button("merge", cut || toChoose || show.combine ? "" : "primary", words.merge, cut ? CUT_FINISH : kept && !several ? KEEP_TITLE : finishTitle(project.base_branch, goesOnline(project, task), several))}
           {button("retry", "primary", "Retry the turn", RETRY_TITLE)}
           {button("stop", "", "Stop")}
           {button("carry", "", words.carry, CARRY_TITLE)}

@@ -105,16 +105,19 @@ impl Engine {
     /// when two looks in a row say so, the second begun once the first has ended.
     fn task_status_when(&self, task_id: i64, wait: u64, row_read: impl Fn()) -> R<Value> {
         let until = Instant::now() + Duration::from_secs(wait.min(LONGEST_WAIT));
-        let (mut before, mut choice) = ("", false);
+        let (mut before, mut choice) = ("", Vec::new());
         loop {
             let all = waits::HoldsAll::default();
             let (task, standing, own) = self.standing_when(task_id, &all, &row_read)?;
             // Of one that goes on by itself this is asked when its word is new, not at every look: it may run git.
             let at_rest = !GOES_ON.contains(&standing);
-            choice = (at_rest || choice || standing != before) && self.choice_waits(&task);
-            let at_rest = at_rest || choice;
+            choice = match at_rest || !choice.is_empty() || standing != before {
+                true => self.choice_waits(&task),
+                false => Vec::new(),
+            };
+            let at_rest = at_rest || !choice.is_empty();
             if standing == before && at_rest || !at_rest && Instant::now() >= until {
-                return self.status_of(task, standing, choice, &own);
+                return self.status_of(task, standing, &choice, &own);
             }
             before = standing;
             if !at_rest {
@@ -146,7 +149,7 @@ impl Engine {
             .filter_map(|r| self.standing(r["id"].as_i64()?, &all_held).ok())
             .map(|(task, standing, own)| {
                 let choice = self.choice_waits(&task);
-                self.in_short(task, standing, choice, &own)
+                self.in_short(task, standing, &choice, &own)
             })
             .collect();
         // One row for all attempts at the same work; those that were not kept beside the other discarded tasks.
@@ -367,20 +370,20 @@ impl Engine {
     }
 
     /// Whether an update of the task waits for the person to choose between two versions of a file, and Workroom takes
-    /// that choice now (`settle_now` in `versions.rs`). Its last turn does not say it: there may have been none, or one
-    /// since that failed.
+    /// that choice now (`settle_now` in `versions.rs`): those files, none where no choice waits. Its last turn does not
+    /// say it: there may have been none, or one since that failed. The command and the page both go by this.
     ///
     /// For nearly every task this is one look at whether a file is there. Git is asked only of one that rests in the
     /// middle of an update in which the person was asked, and git's word is the last: a file that is settled waits for
     /// nobody, whoever settled it.
-    fn choice_waits(&self, task: &Value) -> bool {
+    pub(super) fn choice_waits(&self, task: &Value) -> Vec<String> {
         let id = task["id"].as_i64().unwrap_or(0);
         let wt = Path::new(task["worktree"].as_str().unwrap_or(""));
         if TaskState::of(task) != Some(TaskState::Idle) {
-            return false;
+            return Vec::new();
         }
         let Some(began) = worktree::merge_began(wt) else {
-            return false;
+            return Vec::new();
         };
         let began = began
             .duration_since(std::time::UNIX_EPOCH)
@@ -394,22 +397,21 @@ impl Engine {
                 params![id, began],
             )
         });
-        asked.is_ok_and(|a| a.is_some())
+        let can_be_made = asked.is_ok_and(|a| a.is_some())
             && matches!(self.running_session(id), Ok(None))
             && !lock(&self.following).contains_key(&id)
             && !self.in_line(id)
-            && self.not_while_flowing(id).is_ok()
-            && worktree::unsettled(wt).is_ok_and(|open| !open.is_empty())
+            && self.not_while_flowing(id).is_ok();
+        if !can_be_made {
+            return Vec::new();
+        }
+        let open = worktree::unsettled(wt).unwrap_or_default();
+        open.into_iter().map(|c| c.file).collect()
     }
 
     /// `choice`: [`Engine::choice_waits`].
-    fn in_short(&self, mut task: Value, standing: &str, choice: bool, own: &AtOnce) -> Value {
-        // What stops its work already stays the reason.
-        let word = match choice && !whose_move::STOPS.contains(&standing) {
-            true => "choice",
-            false => standing,
-        };
-        let next = self.whose_move(&task, word, own);
+    fn in_short(&self, mut task: Value, standing: &str, choice: &[String], own: &AtOnce) -> Value {
+        let next = self.whose_move(&task, standing, choice, own);
         self.say_runs_as(&mut task);
         let project = self
             .row("projects", task["project_id"].as_i64().unwrap_or(0))
@@ -425,7 +427,7 @@ impl Engine {
             _ => Value::Null,
         };
         json!({
-            "quick_check": quick, "step_waits": step_waits, "choice_waits": choice,
+            "quick_check": quick, "step_waits": step_waits, "choice_waits": !choice.is_empty(),
             "id": task["id"], "title": task["title"], "project": project["name"], "project_id": task["project_id"],
             "state": task["state"], "standing": standing, "needs_you": next["who"] == "you", "move": next,
             "runs_as": task["runs_as"], "runs_as_name": task["runs_as_name"], "agent": actions::own_agent_of(&task)["agent_name"],
@@ -433,7 +435,7 @@ impl Engine {
         })
     }
 
-    fn status_of(&self, task: Value, standing: &str, choice: bool, own: &AtOnce) -> R<Value> {
+    fn status_of(&self, task: Value, standing: &str, choice: &[String], own: &AtOnce) -> R<Value> {
         let id = task["id"].as_i64().unwrap_or(0);
         let check = match self.last_check(id) {
             Value::Null => Value::Null,

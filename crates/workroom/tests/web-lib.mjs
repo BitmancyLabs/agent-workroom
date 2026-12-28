@@ -679,6 +679,16 @@ try {
     assert.equal(words.atRestWords(at("", "ready")), "at rest");
     assert.equal(words.stageOf(at("", "working")), "busy");
   });
+  check("a choice between two versions waits where the server says so, however the last turn ended", () => {
+    const choice = "Two versions wait for your choice: a.txt", move = { who: "you", why: "choice", words: "", choice };
+    for (const more of [{}, { last_turn: { state: "failed", outcome: "other" } }, { last_turn: { state: "stopped" } }, { waits: { for: "restart", words: "w", why: "y" } }, { ended_in: { category: "done" } }, { finish_line: { state: "online", why: "", words: "" } }]) {
+      const t = { state: "idle", move, ...more };
+      assert.deepEqual([words.stageOf(t), words.choiceWords(t), words.turnFailed(t), words.turnCut(t)], ["yours", `${choice}.`, false, null], JSON.stringify(more));
+    }
+    // Settled, and the turn that left it still has the old words: they are no reason any more.
+    const old = { state: "idle", last_turn: { state: "failed", outcome: choice }, move: { who: "you", why: "failed", words: "" } };
+    assert.deepEqual([words.choiceWaits(old), words.stageOf(old), words.failWords(old.last_turn)], [false, "failed", "The agent's last turn failed."]);
+  });
   check("attempts whose choice is open are the person's as one row, and one of them by itself is done", () => {
     const move = (who, why) => ({ who, why, words: "" }), attempt = { state: "open" };
     assert.equal(words.stageOf({ state: "idle", move: move("you", "choose"), try: { choose: true } }), "yours");

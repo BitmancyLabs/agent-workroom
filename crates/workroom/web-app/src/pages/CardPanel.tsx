@@ -17,7 +17,7 @@ import { useLiveReread } from "../lib/soon";
 import { readTask } from "../lib/queries";
 import { useNav } from "../lib/route";
 import { ago, hm } from "../lib/time";
-import { agentName, combinesOf, doneNothingLeft, finishBack, finishLabel, finishLeft, finishPlace, finishTitle, finishWaits, finishWords, goesOnline, isClosed, lineOf, turnFailed } from "../lib/words";
+import { agentName, choiceWaits, combinesOf, doneNothingLeft, finishBack, finishLabel, finishLeft, finishPlace, finishTitle, finishWaits, finishWords, goesOnline, isClosed, lineOf, turnFailed } from "../lib/words";
 import { isMakers, isYours, moveOf } from "../lib/move";
 import { MakerBadge } from "../task/MoveLine";
 import { cost, NOT_KNOWN, taskCost } from "../lib/figures";
@@ -58,6 +58,8 @@ export function stateOf(card: Pick<PanelCard, "state" | "status">, app: any): Ca
   if (state === "merged" || state === "done") return "done";
   // It waits in line for room, also where its workflow waits for the turn's end already.
   if (lineOf(app) && !(app.pending > 0)) return "queued";
+  // Also while its step waits for a check, which is busy too.
+  if (app && choiceWaits(app)) return "review";
   if (card.status.busy || state === "working") return "running";
   // Finished, and in the line of finished work: it goes in by itself, unless the line stands still for the person.
   if (finishWaits(app) && !(app.pending > 0)) return finishPlace(app)!.still ? "review" : "queued";
