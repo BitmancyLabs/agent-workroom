@@ -57,8 +57,9 @@ struct Command {
 const COMMANDS: &[Command] = &[
     Command {
         name: "start",
-        usage: "TEXT | - | --file FILE  [--project NAME|FOLDER|ID] [--title TITLE] [--agent AGENT] [--model MODEL] [--workflow WORKFLOW] [--after TASK,TASK] [--anyway]",
+        usage: "TEXT | - | --file FILE  [--project NAME|FOLDER|ID] [--title TITLE] [--agent AGENT] [--model MODEL] [--workflow WORKFLOW] [--after TASK,TASK] [--anyway]\n           or: --idea N [TEXT | - | --file FILE] [--title TITLE] [--project NAME|FOLDER|ID] [--anyway]",
         valued: &[
+            "--idea",
             "--file",
             "--project",
             "--title",
@@ -69,6 +70,13 @@ const COMMANDS: &[Command] = &[
         ],
         switches: &["--anyway"],
         run: start,
+    },
+    Command {
+        name: "ideas",
+        usage: "[--project NAME|FOLDER|ID]",
+        valued: &["--project"],
+        switches: &[],
+        run: ideas,
     },
     Command {
         name: "list",
@@ -450,6 +458,9 @@ fn post_words(
 
 fn start(client: &Client, given: &Given) -> Done {
     given.at_most(1).map_err(Fault::Wrong)?;
+    if let Some(idea) = given.value("--idea") {
+        return start_idea(client, given, idea);
+    }
     let after = given
         .value("--after")
         .map(after_of)
@@ -507,7 +518,68 @@ fn start(client: &Client, given: &Given) -> Done {
         }
         did = format!("Started task {id}.\n");
     }
-    print_done(given, id, status(client, id), json!({}), &did, |status| {
+    print_started(client, given, id, &did)
+}
+
+/// `start --idea N`: the person's Start of an idea an agent proposed, with the words given in place of its own.
+fn start_idea(client: &Client, given: &Given, idea: &str) -> Done {
+    let idea: i64 = idea.trim_start_matches('#').parse().map_err(|_| {
+        Fault::Wrong("--idea takes the number of an idea: see workroom task ideas".into())
+    })?;
+    // What the agent chose goes with the idea; another choice would be left out without a word.
+    for option in ["--agent", "--model", "--workflow", "--after"] {
+        if given.value(option).is_some() {
+            return Err(Fault::Wrong(format!("{option} does not go with --idea")));
+        }
+    }
+    let mut body = json!({"driver": driver(given.value("--as")).map_err(Fault::Wrong)?.kept()});
+    if !given.words.is_empty() || given.value("--file").is_some() {
+        let prompt = text_of(given, given.words.first())?;
+        body["title"] = json!(title_of(&prompt));
+        body["prompt"] = json!(prompt);
+    }
+    if let Some(title) = given.value("--title") {
+        body["title"] = json!(title);
+    }
+    if given.value("--project").is_some() {
+        body["project_id"] = project(client, given)?["id"].clone();
+    }
+    let made = post_words(
+        client,
+        given,
+        &format!("/api/proposals/{idea}/accept"),
+        body,
+    )?;
+    let id = made["task"].as_i64().unwrap_or(0);
+    // True, "after" where it starts by itself after others, or why it did not start.
+    match text(&made, "started") {
+        "" | "after" => print_started(client, given, id, &format!("Made task {id}.\n")),
+        why => Err(Fault::Failed(format!(
+            "task {id} was made but not started: {why}"
+        ))),
+    }
+}
+
+fn ideas(client: &Client, given: &Given) -> Done {
+    given.at_most(0).map_err(Fault::Wrong)?;
+    let state = client.get("/api/state")?;
+    let all = |key: &str| state[key].as_array().cloned().unwrap_or_default();
+    let (projects, mut ideas) = (all("projects"), all("proposals"));
+    if given.value("--project").is_some() {
+        let only = project(client, given)?;
+        ideas.retain(|p| p["project_id"] == only["id"]);
+    }
+    for p in &mut ideas {
+        let of = projects.iter().find(|o| o["id"] == p["project_id"]);
+        p["project"] = json!(of.map_or("(no project)", |o| text(o, "name")));
+    }
+    print(given, &json!(ideas), || said::ideas(&ideas));
+    Ok(0)
+}
+
+/// The end of a start: the task as it stands, and how to follow it.
+fn print_started(client: &Client, given: &Given, id: i64, did: &str) -> Done {
+    print_done(given, id, status(client, id), json!({}), did, |status| {
         let waits = text(&status["line"], "words");
         let (made, waits) = if text(&status["line"], "for") == "after" {
             ("Made", format!("  {}\n", said::plain(waits)))

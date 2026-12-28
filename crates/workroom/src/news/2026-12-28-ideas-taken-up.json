@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-28",
+  "time": "05:09",
+  "kind": "improved",
+  "title": "Fewer ideas twice in Needs you",
+  "body": "Agents that propose a follow-up task are told which ideas of the project wait already. In a terminal, \"workroom task ideas\" lists them, and \"workroom task start --idea N\" starts one, also with your own words: its card then goes.",
+  "open": "",
+  "moved": []
+}

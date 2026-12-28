@@ -38,6 +38,8 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
 | Command | What it does |
 |---|---|
 | `start TEXT` | Makes a task and starts its agent. `--title`, `--agent`, `--model` and `--workflow` are optional. With `--after 12,13` it starts by itself once those tasks of the project are finished ([links.md](links.md#starting-after-other-tasks)) |
+| `ideas` | The follow-up tasks that agents proposed and that wait for you, oldest first: number, since when, project, title and the task that proposed it. `--project` lists those of one project |
+| `start --idea N` | Starts the idea N, as Start on the page does: it waits in Needs you no more. A text, `--file` or `--title` beside it takes the place of its own words. It starts in the project it was proposed for, or in `--project`. An idea is started once |
 | `list` | The open tasks, newest first, in parts: those that wait for you, for someone else, and for nobody. `--all` adds the finished, closed, discarded and archived ones |
 | `show TASK` | Where it stands, what waits for an answer, the check, what went wrong, the agent's last reply |
 | `wait TASK` | Returns when the task needs someone or is done. `--timeout SECONDS` limits it |
@@ -169,7 +171,7 @@ out meanwhile, it ends with 4 and says on standard error why it could not read t
 ## For a program: `--json`
 
 Every command takes `--json`. It then prints one JSON value on standard output. A refusal is `{"error": WORDS}` on
-standard error, with the same exit codes. `list` prints an array of tasks, `times` its `lines` and
+standard error, with the same exit codes. `list` prints an array of tasks, `ideas` one of ideas, `times` its `lines` and
 `sums` (times in seconds since 1970, a wait's reason in `for`); every other command prints one task as it stands after
 the command.
 
@@ -253,7 +255,7 @@ curl http://127.0.0.1:7480/api/tasks/12/start -H 'content-type: application/json
 ## What it does not do
 
 - **Discard, stop, archive:** on the page.
-- **Let in work from outside, pick a folder an agent asks for, start a proposed task:** `show`
+- **Let in work from outside, pick a folder an agent asks for, dismiss an idea:** `show`
   says that it waits, and the page answers it. "Always allow" is on the page too.
 - **Show the diff:** `git diff` with the task's `branch`, or the page. For a plain folder, `finish` takes every
   changed file; choosing among them is on the page.
