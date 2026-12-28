@@ -114,7 +114,11 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
   nothing in the line waits for it. Its `standing` is then `done`, and `merge_commit` is `null`.
 - **How to read `times`:** every moment is in exactly one line, so the lines add up to the whole. What ran at the same
   time is named in the line ("at the same time"), and that time counts once: as the agent's where a turn ran beside a
-  check. A wait whose reason the record does not say reads "not known", as does a cost no program reported.
+  check. The sums say both: how long checks ran while no agent worked, which is part of "In all", and how long beside a
+  turn, which is in the agents' time already. A check has its number in every line; a line of a turn or a check that has
+  another one later says "which goes on below". A quick check that "was ended" says by what where that is kept.
+  A turn's tokens are told by their kind: read new, read again from the cache, written; a kind that is not known is left
+  out. A wait whose reason the record does not say reads "not known", as does a cost no program reported.
   A task that its workflow, or a person, moved to a step of the kind `done` "waited for its Finish" until a Finish, a
   message, a turn or another move; a check in between has its own line and does not end the wait. The record does not
   say when a task without a workflow of its own was ready to finish, so that wait reads "not known".
@@ -172,7 +176,8 @@ out meanwhile, it ends with 4 and says on standard error why it could not read t
 
 Every command takes `--json`. It then prints one JSON value on standard output. A refusal is `{"error": WORDS}` on
 standard error, with the same exit codes. `list` prints an array of tasks, `ideas` one of ideas, `times` its `lines` and
-`sums` (times in seconds since 1970, a wait's reason in `for`); every other command prints one task as it stands after
+`sums` (times in seconds since 1970, a wait's reason in `for`; `new_tokens`, `cached_tokens` and `written_tokens` beside
+`tokens`, which is all of them; `checks_beside_seconds`; what ended a check in `ended_by`); every other command prints one task as it stands after
 the command.
 
 In both:

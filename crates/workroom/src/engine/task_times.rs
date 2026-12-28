@@ -155,6 +155,8 @@ struct Line {
     from: i64,
     to: i64,
     beside: Vec<usize>,
+    /// How many seconds of a turn's line a check ran beside it.
+    checked: i64,
 }
 
 fn int(v: &Value, key: &str) -> i64 {
@@ -275,9 +277,13 @@ fn lay(runs: &[Run], waits: &[(i64, Why)], from: i64, to: i64) -> Vec<Line> {
             None => What::Wait(still().or_else(recorded).unwrap_or(Why::Unknown)),
         };
         let beside = on.get(1..).unwrap_or(&[]);
+        let with_turn = on.first().is_some_and(|i| runs[*i].turn);
+        let check = with_turn && beside.iter().any(|i| !runs[*i].turn);
+        let checked = if check { w[1] - w[0] } else { 0 };
         match lines.last_mut().filter(|l| l.what == what) {
             Some(line) => {
                 line.to = w[1];
+                line.checked += checked;
                 for i in beside {
                     if !line.beside.contains(i) {
                         line.beside.push(*i);
@@ -289,6 +295,7 @@ fn lay(runs: &[Run], waits: &[(i64, Why)], from: i64, to: i64) -> Vec<Line> {
                 from: w[0],
                 to: w[1],
                 beside: beside.to_vec(),
+                checked,
             }),
         }
     }
@@ -304,6 +311,7 @@ fn lay(runs: &[Run], waits: &[(i64, Why)], from: i64, to: i64) -> Vec<Line> {
                 from: run.from,
                 to: run.from,
                 beside: Vec::new(),
+                checked: 0,
             };
             lines.insert(place.unwrap_or(lines.len()), line);
         }
@@ -311,8 +319,14 @@ fn lay(runs: &[Run], waits: &[(i64, Why)], from: i64, to: i64) -> Vec<Line> {
     lines
 }
 
+/// The tokens of a turn by their kind: what it read new (also what of that went into the cache), what it read again from
+/// the cache, what it wrote.
+const KINDS: [&str; 3] = ["new_tokens", "cached_tokens", "written_tokens"];
+
 /// What a turn used.
-const USED: [&str; 3] = ["cost_usd", "no_cost", "tokens"];
+const USED: [&str; 6] = [
+    "cost_usd", "no_cost", "tokens", KINDS[0], KINDS[1], KINDS[2],
+];
 
 fn leave_out(said: &mut Value, keys: &[&str]) {
     for key in keys {
@@ -327,6 +341,11 @@ fn told(runs: &[Run], lines: &[Line], open: bool) -> (Vec<Value>, Value) {
     let (mut worked, mut checked) = (0, 0);
     let mut waited: Vec<(Why, i64)> = Vec::new();
     let mut out = Vec::new();
+    // Whether a check is named again after the line `n`, in a line of its own or beside a turn.
+    let named_later = |n: usize, i: usize| {
+        let mut later = lines[n + 1..].iter();
+        !runs[i].turn && later.any(|l| l.what == What::Run(i) || l.beside.contains(&i))
+    };
     for (n, line) in lines.iter().enumerate() {
         let secs = line.to - line.from;
         let mut one = match line.what {
@@ -337,7 +356,7 @@ fn told(runs: &[Run], lines: &[Line], open: bool) -> (Vec<Value>, Value) {
                     &mut checked
                 }) += secs;
                 let mut one = runs[i].said.clone();
-                if lines[n + 1..].iter().any(|l| l.what == line.what) {
+                if named_later(n, i) || lines[n + 1..].iter().any(|l| l.what == line.what) {
                     one["goes_on"] = json!(true);
                     leave_out(&mut one, &USED);
                 }
@@ -361,6 +380,9 @@ fn told(runs: &[Run], lines: &[Line], open: bool) -> (Vec<Value>, Value) {
             if lines.iter().any(|l| l.what == What::Run(*i)) {
                 leave_out(&mut other, &USED);
             }
+            if named_later(n, *i) {
+                other["goes_on"] = json!(true);
+            }
             other
         });
         one["beside"] = json!(beside.collect::<Vec<_>>());
@@ -372,7 +394,8 @@ fn told(runs: &[Run], lines: &[Line], open: bool) -> (Vec<Value>, Value) {
         .iter()
         .take(NAMED)
         .map(|(why, secs)| json!({"for": why.word(), "seconds": secs}));
-    let sums = json!({"agents_seconds": worked, "checks_seconds": checked, "waited_seconds": all,
+    let beside: i64 = lines.iter().map(|l| l.checked).sum();
+    let sums = json!({"agents_seconds": worked, "checks_seconds": checked, "checks_beside_seconds": beside, "waited_seconds": all,
         "waited_for": named.collect::<Vec<_>>(), "all_seconds": worked + checked + all});
     (out, sums)
 }
@@ -438,6 +461,8 @@ impl Engine {
                        CASE WHEN COALESCE(m.input_tokens, m.output_tokens, m.cache_read_tokens, m.cache_write_tokens) IS NOT NULL \
                          THEN COALESCE(m.input_tokens, 0) + COALESCE(m.output_tokens, 0) + COALESCE(m.cache_read_tokens, 0) \
                            + COALESCE(m.cache_write_tokens, 0) END AS tokens, \
+                       COALESCE(m.input_tokens + COALESCE(m.cache_write_tokens, 0), m.cache_write_tokens) AS new_tokens, \
+                       m.cache_read_tokens AS cached_tokens, m.output_tokens AS written_tokens, \
                        (SELECT json_extract(e.data, '$.agent') FROM events e WHERE e.task_id = ?1 AND e.kind = 'prompt' \
                          AND json_extract(e.data, '$.turn') = t.id LIMIT 1) AS agent \
                      FROM turns t JOIN sessions s ON s.id = t.session_id LEFT JOIN meter m ON m.turn_id = t.id \
@@ -449,14 +474,18 @@ impl Engine {
                     "SELECT turn_id, asked_ts, answered_ts FROM permissions WHERE task_id = ?1",
                     params![task_id],
                 )?,
-                // `begun`: when it had its place on the machine and its command started.
+                // `begun`: when it had its place on the machine and its command started. `ended_by`: "restart", or the words
+                // kept with a quick check that was dropped. One a stop of Workroom cut is `dropped` too once that was
+                // told, and has no end; one dropped with no words had any of several reasons.
                 db::rows(
                     c,
                     "SELECT id, 0 AS quick, state, started_ts, ended_ts, (SELECT MIN(e.ts) FROM events e WHERE e.task_id = ?1 \
-                       AND e.kind = 'check' AND json_extract(e.data, '$.check') = k.id AND json_extract(e.data, '$.state') = 'running') AS begun \
+                       AND e.kind = 'check' AND json_extract(e.data, '$.check') = k.id AND json_extract(e.data, '$.state') = 'running') AS begun, NULL AS ended_by \
                      FROM checks k WHERE task_id = ?1 UNION ALL \
                      SELECT id, 1, state, started_ts, ended_ts, (SELECT MIN(e.ts) FROM events e WHERE e.task_id = ?1 AND e.kind = 'note' \
-                       AND e.ts >= q.started_ts AND json_extract(e.data, '$.check_quick') = 'running' AND json_extract(e.data, '$.run') = q.run) \
+                       AND e.ts >= q.started_ts AND json_extract(e.data, '$.check_quick') = 'running' AND json_extract(e.data, '$.run') = q.run), \
+                       CASE WHEN state = 'cut' OR (state = 'dropped' AND ended_ts = 0) THEN 'restart' \
+                         WHEN state = 'dropped' THEN NULLIF(why, '') END \
                      FROM quick_checks q WHERE task_id = ?1 ORDER BY 4",
                     params![task_id],
                 )?,
@@ -493,6 +522,9 @@ impl Engine {
             let in_flow = t["workflow"].as_str().is_some_and(|w| !w.is_empty());
             let mut said = json!({"what": "turn", "turn": t["id"], "state": t["state"], "step": if in_flow { t["step"].clone() } else { Value::Null },
                 "agent": agent.map(str::to_string).or_else(account), "cost_usd": t["cost_usd"], "no_cost": t["no_cost"], "tokens": t["tokens"]});
+            for kind in KINDS {
+                said[kind] = t[kind].clone();
+            }
             if hidden {
                 leave_out(&mut said, &["agent"]);
                 leave_out(&mut said, &USED);
@@ -502,7 +534,7 @@ impl Engine {
             runs.push(run_of(t, still.collect(), said, &downs, to));
         }
         for k in &checks {
-            let said = json!({"what": "check", "check": k["id"], "quick": k["quick"] == 1, "state": k["state"]});
+            let said = json!({"what": "check", "check": k["id"], "quick": k["quick"] == 1, "state": k["state"], "ended_by": k["ended_by"]});
             let still = vec![(int(k, "started_ts"), int(k, "begun"))];
             runs.push(run_of(k, still, said, &downs, to));
         }
@@ -518,6 +550,10 @@ impl Engine {
         };
         for (key, value) in cost.as_object().into_iter().flatten() {
             sums[key] = value.clone();
+        }
+        for kind in KINDS {
+            let known = turns.iter().filter_map(|t| t[kind].as_i64());
+            sums[kind] = json!(known.reduce(|a, b| a + b).filter(|_| !hidden));
         }
         Ok(
             json!({"id": task_id, "title": task["title"], "from": from, "to": to, "ended": closed, "hidden": hidden,
@@ -687,6 +723,43 @@ mod tests {
             (&sums["agents_seconds"], &sums["checks_seconds"]),
             (&json!(10), &json!(40))
         );
+        // Two checks beside the turn at once count once, and the check in three lines goes on after the first two.
+        assert_eq!(sums["checks_beside_seconds"], 10);
+        let goes_on = [&lines[0], &lines[1]["beside"][0], &lines[2]].map(|l| l["goes_on"] == true);
+        assert_eq!(goes_on, [true, true, false]);
+        assert!(lines[1]["beside"][1]["goes_on"].is_null() && lines[1]["goes_on"].is_null());
+    }
+
+    #[test]
+    fn tokens_are_told_by_their_kind_and_an_ended_check_with_what_was_kept_of_why() {
+        let (dir, e, id) = made("times-kinds", "'done', 110, 150, 0.25, ''");
+        let set = |sql: &str| e.db(|c| db::exec(c, sql, [])).unwrap();
+        set("INSERT INTO meter (turn_id, started_ts, task_id, input_tokens, output_tokens, cache_write_tokens) VALUES (1, 110, 1, 300, 20, 40)");
+        for (state, ended, why) in [
+            ("cut", 0, ""),
+            ("dropped", 0, ""),
+            ("dropped", 170, "it was settled"),
+            ("dropped", 170, ""),
+        ] {
+            set(&format!("INSERT INTO quick_checks (task_id, head, command, state, started_ts, ended_ts, why) VALUES (1, 'a', 'q', '{state}', 160, {ended}, '{why}')"));
+        }
+        let v = e.task_times(id).unwrap();
+        let kinds = |of: &Value| KINDS.map(|k| of[k].clone());
+        assert_eq!(kinds(&v["lines"][1]), [json!(340), Value::Null, json!(20)]);
+        assert_eq!(kinds(&v["sums"]), kinds(&v["lines"][1]));
+        assert_eq!(v["lines"][1]["tokens"], 360);
+        let lines = v["lines"].as_array().unwrap().iter();
+        let mut by: Vec<(i64, Value)> = lines
+            .flat_map(|l| [l].into_iter().chain(l["beside"].as_array().unwrap()))
+            .filter(|l| l["what"] == "check")
+            .map(|l| (int(l, "check"), l["ended_by"].clone()))
+            .collect();
+        by.sort_by_key(|b| b.0);
+        by.dedup();
+        let said = [json!("restart"), json!("restart"), json!("it was settled")];
+        let said = said.into_iter().chain([Value::Null]);
+        assert_eq!(by, (1..).zip(said).collect::<Vec<_>>());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -993,6 +1066,7 @@ mod tests {
             (&open["lines"][1]["agent"], &open["sums"]["cost_usd"]),
             (&json!("Ada"), &json!(0.25))
         );
+        set("INSERT INTO meter (turn_id, started_ts, task_id, input_tokens) VALUES (1, 110, 1, 98765)");
         set("INSERT INTO tries (project_id, title, base_sha, created_ts, hidden) VALUES (1, 'w', 'x', 1, 1)");
         set("INSERT INTO attempts (task_id, try_id, place) VALUES (1, 1, 1)");
         let hidden = e.task_times(id).unwrap();
@@ -1000,10 +1074,9 @@ mod tests {
             hidden["hidden"] == true && hidden["lines"][1]["seconds"] == 40,
             "{hidden}"
         );
-        assert!(
-            !hidden.to_string().contains("Ada") && !hidden.to_string().contains("0.25"),
-            "{hidden}"
-        );
+        for secret in ["Ada", "0.25", "98765"] {
+            assert!(!hidden.to_string().contains(secret), "{hidden}");
+        }
         assert_eq!(
             hidden["sums"]["agents_seconds"],
             open["sums"]["agents_seconds"]

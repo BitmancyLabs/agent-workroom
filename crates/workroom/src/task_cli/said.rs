@@ -962,13 +962,21 @@ fn ran(one: &Value, hidden: bool) -> String {
         } else {
             "the project's check"
         };
+        let which = format!("{which} {}", one["check"]);
+        if one["goes_on"] == true {
+            return which + ", which goes on below";
+        }
         let how = match state {
             "running" => "not over yet",
             "nothing" => "found nothing",
             "found" => "found something",
             "unsure" => "not known to have passed",
             "error" => "came to no end of its own",
-            "dropped" | "cut" => "was ended",
+            "dropped" | "cut" => match text(one, "ended_by") {
+                "" => "was ended",
+                "restart" => "was ended by a restart of Workroom",
+                why => return format!("{which}, was ended: {}", plain(why)),
+            },
             other => other,
         };
         return format!("{which}, {how}");
@@ -991,11 +999,38 @@ fn ran(one: &Value, hidden: bool) -> String {
     out.push_str(&format!(", {how}"));
     if !hidden {
         out.push_str(&format!(", cost {}", dollars(&one["cost_usd"])));
-        if let Some(tokens) = one["tokens"].as_i64() {
-            out.push_str(&format!(", {tokens} tokens"));
+        if let Some(tokens) = tokens(one) {
+            out.push_str(&format!(", {tokens}"));
         }
     }
     out
+}
+
+/// `342 thousand tokens new, 8.1 million from the cache, 23 thousand written`: the kinds that are known; none for none.
+fn tokens(of: &Value) -> Option<String> {
+    let count = |n: i64| {
+        let (by, unit) = match n {
+            ..1_000 => return n.to_string(),
+            1_000..999_950 => (1e3, "thousand"),
+            // Not "1000 thousand", to which it would be rounded.
+            _ => (1e6, "million"),
+        };
+        let short = format!("{:.1}", n as f64 / by);
+        format!("{} {unit}", short.trim_end_matches(".0"))
+    };
+    let kinds = [
+        ("new_tokens", "new"),
+        ("cached_tokens", "from the cache"),
+        ("written_tokens", "written"),
+    ];
+    let mut said = Vec::new();
+    for (key, kind) in kinds {
+        if let Some(n) = of[key].as_i64() {
+            let word = if said.is_empty() { "tokens " } else { "" };
+            said.push(format!("{} {word}{kind}", count(n)));
+        }
+    }
+    (!said.is_empty()).then(|| said.join(", "))
 }
 
 /// The ideas that wait, oldest first: number, since when, project, title, and the task whose agent proposed it.
@@ -1056,12 +1091,16 @@ pub fn times(v: &Value) -> String {
         format!(" (most of it: {})", reasons.join(", "))
     };
     out.push_str(&format!(
-        "\nAgents worked: {}\nChecks ran:    {}\nWaited:        {}{most}\nIn all:        {}\n",
+        "\nAgents worked: {}\nChecks ran:    {} while no agent worked, {} beside a turn\nWaited:        {}{most}\nIn all:        {}\n",
         lasted(&sums["agents_seconds"]),
         lasted(&sums["checks_seconds"]),
+        lasted(&sums["checks_beside_seconds"]),
         lasted(&sums["waited_seconds"]),
         lasted(&sums["all_seconds"]),
     ));
+    if let Some(tokens) = tokens(sums).filter(|_| !hidden) {
+        out.push_str(&format!("Used in all:   {tokens}\n"));
+    }
     let without = sums["turns_without_cost"].as_i64().unwrap_or(0);
     let mut cost = dollars(&sums["cost_usd"]);
     if hidden {
@@ -1157,23 +1196,61 @@ mod tests {
     fn where_the_time_went_is_said_line_by_line_and_a_hidden_attempt_names_nobody() {
         let mut v = json!({"id": 5, "title": "T", "from": 0, "to": 4150, "ended": false, "hidden": false,
             "lines": [
-                {"what": "turn", "turn": 7, "agent": "Ada", "step": "build", "state": "done", "cost_usd": null, "tokens": 12, "from": 0, "seconds": 4145,
-                 "beside": [{"what": "check", "quick": true, "state": "found"}]},
+                {"what": "turn", "turn": 7, "agent": "Ada", "step": "build", "state": "done", "cost_usd": null, "tokens": 8142000,
+                 "new_tokens": 999950, "cached_tokens": 8142000, "written_tokens": 23000, "from": 0, "seconds": 4145,
+                 "beside": [{"what": "check", "check": 168, "quick": true, "state": "found"}]},
                 {"what": "wait", "for": null, "from": 4145, "seconds": 5, "open": true}],
-            "sums": {"agents_seconds": 4145, "checks_seconds": 0, "waited_seconds": 5, "all_seconds": 4150,
+            "sums": {"agents_seconds": 4145, "checks_seconds": 0, "checks_beside_seconds": 62, "waited_seconds": 5, "all_seconds": 4150,
+                "new_tokens": 1234567, "cached_tokens": null, "written_tokens": 12345,
                 "waited_for": [{"for": null, "seconds": 5}], "cost_usd": 1.5, "turns_without_cost": 1, "no_cost": "it names none"}});
         let said = times(&v);
         for words in [
-            "1 h 9 min 5 s  turn 7 by Ada in the step build, done, cost not known, 12 tokens; at the same time the quick check, found something\n",
+            "1 h 9 min 5 s  turn 7 by Ada in the step build, done, cost not known, 1 million tokens new, 8.1 million from the cache, 23 thousand written; at the same time the quick check 168, found something\n",
+            "Checks ran:    0 s while no agent worked, 1 min 2 s beside a turn\n",
+            "Used in all:   1.2 million tokens new, 12.3 thousand written\n",
             "5 s  nothing ran; why is not known (until now)\n",
-            "Waited:        5 s (most of it: 5 s not known)\nIn all:        1 h 9 min 10 s\nCost in all:   $1.50, and 1 turn not known\n  it names none\n",
+            "Waited:        5 s (most of it: 5 s not known)\nIn all:        1 h 9 min 10 s\n",
+            "Cost in all:   $1.50, and 1 turn not known\n  it names none\n",
         ] {
             assert!(said.contains(words), "{words}: {said}");
         }
+        let mut numbers = said.split(|c: char| !c.is_ascii_digit());
+        assert!(numbers.all(|n| n.len() <= 4), "{said}");
         v["lines"][1]["for"] = json!("finish");
         assert!(times(&v).contains("waited for its Finish"));
         v["hidden"] = json!(true);
         assert!(times(&v).contains("Cost in all:   hidden") && !times(&v).contains("tokens"));
+    }
+
+    #[test]
+    fn a_check_is_named_by_its_number_and_says_what_ended_it_where_that_was_kept() {
+        let said = |state: &str, by: Value, goes_on: bool| {
+            let check = json!({"what": "check", "check": 824, "quick": false, "state": state, "ended_by": by, "goes_on": goes_on});
+            ran(&check, false)
+        };
+        let named = "the project's check 824, ";
+        for (state, by, how) in [
+            ("passed", Value::Null, "passed"),
+            (
+                "cut",
+                json!("restart"),
+                "was ended by a restart of Workroom",
+            ),
+            (
+                "dropped",
+                json!("it was settled"),
+                "was ended: it was settled",
+            ),
+            ("dropped", Value::Null, "was ended"),
+        ] {
+            assert_eq!(said(state, by, false), format!("{named}{how}"));
+        }
+        let first = said("passed", Value::Null, true);
+        assert_eq!(first, format!("{named}which goes on below"));
+        // A turn of which no kind is known says nothing of tokens.
+        let turn =
+            json!({"what": "turn", "turn": 7, "state": "done", "cost_usd": 1.5, "tokens": null});
+        assert_eq!(ran(&turn, false), "turn 7, done, cost $1.50");
     }
 
     #[test]
