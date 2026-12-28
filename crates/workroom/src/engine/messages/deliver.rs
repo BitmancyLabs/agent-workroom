@@ -135,10 +135,14 @@ impl Engine {
         if !self.receives(task_id) {
             return Err(format!("item {task_id}'s agent takes no messages now"));
         }
+        // Where its project stands as news starts a coordinator, also one that waited in line: read before the news is.
+        let look = self.lead_look(task_id);
         let waiting = self.waiting_for(task_id);
         if !waiting.iter().any(|m| self.wakes(m)) {
             return Err("nothing that wakes it waits".into());
         }
+        let news = waiting.iter().find(|m| m["from_actor"] == leads::NEWS);
+        let look = look.and_then(|l| Some((l, news?["id"].as_i64()?)));
         let given = self.take_all(&waiting);
         if given.is_empty() {
             return Err("its messages were given meanwhile".into());
@@ -190,6 +194,12 @@ impl Engine {
             for m in &given {
                 let _ = self.db(|c| untaken_back(c, m["id"].as_i64().unwrap_or(0)));
             }
+            // News whose start was refused is held, whoever asked for the start: the line, the end of a turn or the news.
+            if let (Err(_), Some((_, message))) = (&started, &look) {
+                self.lead_was_refused(task_id, *message, from_line);
+            }
+        } else if let Some((look, message)) = look {
+            self.lead_looked(&look, message);
         }
         match started {
             Ok(turn) => Ok(turn),

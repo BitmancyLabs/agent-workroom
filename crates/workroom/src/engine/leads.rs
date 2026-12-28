@@ -25,8 +25,9 @@
 //! agent was not sent (`check_fix.rs`; a check that passes is not news), and any task of the project ending. News that comes together is told together: it waits [`settle`] for more, in one message from Workroom.
 //! Before that message starts the coordinator, a check that runs no model looks whether the project has changed since
 //! the coordinator last looked (a digest of where each task stands): when it has not, the news is dropped
-//! (`lead.skip`). News starts it at most `lead_wakes` times in a day (24 by default); past that it waits for its next
-//! turn (`lead.capped`). Each start is a turn like any other, refused by a budget that refuses it.
+//! (`lead.skip`). News starts it at most `lead_wakes` times in a day, the last 24 hours (24 by default); past that it
+//! waits (`lead.capped`) for its next turn, or until the clock finds that it may be started again (`leads_tick`): news
+//! that waited so is never dropped. The coordinator has looked once it was given the news, not before. Each start is a turn like any other, refused by a budget that refuses it.
 //!
 //! In the record: `lead.set` by the person (on, off, its agent, what it may do, how often it may be started, a new
 //! conversation); `lead.wake`, `lead.skip` and `lead.capped` by Workroom; the tasks it makes as `task.create` by the
@@ -54,11 +55,55 @@ const MAX_STATUS: usize = 40;
 /// How much of a task's last reply `project_status` gives, and of a summary one `task_summary` gives, in bytes.
 const STATUS_SAID: usize = 300;
 const MAX_SUMMARY: usize = 8_000;
-/// The longest news message: past it, more news is counted, not told.
+/// The longest news message: past it, more news is counted, not told ([`gathered`]).
 const MAX_NEWS: usize = 8_000;
-/// The `from_actor` of news that starts the coordinator, and of news that waits for its next turn.
+/// How long news whose start was refused waits before the clock tries it again: each try says in the conversation why not.
+const REFUSED_WAITS: Duration = Duration::from_secs(3600);
+/// The `from_actor` of news that starts the coordinator, and of news that is held: past the day's limit, or refused.
 pub(super) const NEWS: &str = "lead:news";
 pub(super) const NEWS_WAITS: &str = "lead:note";
+
+/// How the last line of a news message begins that counts what did not fit.
+const NOT_TOLD: &str = "- And ";
+
+/// Where a project stood when its coordinator last looked, and where it stands now (digests).
+pub(super) struct Look {
+    project_id: i64,
+    before: String,
+    now: String,
+}
+
+/// The news `text` with one more line, of a task. Past [`MAX_NEWS`] the line is not told but counted, with its task, in a
+/// last line that says where to look.
+fn gathered(text: &str, line: &str, task: i64) -> String {
+    let (told, counted) = match text.rsplit_once('\n') {
+        Some((told, last)) if last.starts_with(NOT_TOLD) => (told, last),
+        _ if text.len() + line.len() <= MAX_NEWS => return format!("{text}\n{line}"),
+        _ => (text, ""),
+    };
+    let digits = |s: &str| {
+        s.chars()
+            .take_while(char::is_ascii_digit)
+            .collect::<String>()
+    };
+    let before: u64 = digits(counted.strip_prefix(NOT_TOLD).unwrap_or(""))
+        .parse()
+        .unwrap_or(0);
+    let mut tasks: Vec<String> = counted
+        .split_once("(tasks: ")
+        .and_then(|(_, rest)| rest.split_once(')'))
+        .map(|(list, _)| list.split(", ").map(String::from).collect())
+        .unwrap_or_default();
+    if !tasks.contains(&task.to_string()) {
+        tasks.push(task.to_string());
+    }
+    format!(
+        "{told}\n{NOT_TOLD}{} more not told here (tasks: {}): project_status says where the project's tasks stand, \
+         task_summary what one of them did.",
+        before + 1,
+        tasks.join(", ")
+    )
+}
 
 /// How long news waits for more before it is told: 20 seconds, or the milliseconds of `WORKROOM_TEST_LEAD_SETTLE_MS`
 /// (`test_hooks.rs`), for the flow check. The variable may name a file that holds them instead, which is read all through
@@ -809,20 +854,99 @@ impl Engine {
         out
     }
 
-    /// How often news started the coordinator in the last day.
+    /// How often news started the coordinator in the last day. A start more than a day ahead was written while the
+    /// machine's clock was wrong: it is not counted, or it would hold the news until that day comes.
     fn lead_wakes_used(&self, lead: i64) -> i64 {
         self.db(|c| {
             db::one(
                 c,
                 "SELECT COUNT(*) AS n FROM messages WHERE to_task = ?1 AND from_actor = ?2 AND state = 'delivered' \
-                 AND delivered_ts >= ?3",
-                params![lead, NEWS, now() - 86_400],
+                 AND delivered_ts BETWEEN ?3 AND ?4",
+                params![lead, NEWS, now() - 86_400, now() + 86_400],
             )
         })
         .ok()
         .flatten()
         .and_then(|r| r["n"].as_i64())
         .unwrap_or(0)
+    }
+
+    /// The look a start by news is: where the project stands now, to be kept as what the coordinator has seen once it
+    /// has that news ([`Engine::lead_looked`]), and never before.
+    pub(super) fn lead_look(&self, lead: i64) -> Option<Look> {
+        let project = self.lead_project(lead)?;
+        let project_id = project["id"].as_i64()?;
+        Some(Look {
+            project_id,
+            before: project["lead_seen"].as_str().unwrap_or("").to_string(),
+            now: self.lead_digest(project_id),
+        })
+    }
+
+    /// The coordinator was given the news `message`: the look is what it has seen, unless it has looked itself since
+    /// (`project_status`). News that was not given, or waits again, was no look: the next one would drop it.
+    pub(super) fn lead_looked(&self, look: &Look, message: i64) {
+        let _ = self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE projects SET lead_seen = ?1 WHERE id = ?2 AND lead_seen = ?3 \
+                 AND EXISTS (SELECT 1 FROM messages WHERE id = ?4 AND state = 'delivered')",
+                params![look.now, look.project_id, look.before, message],
+            )
+        });
+    }
+
+    /// Whether news that is held (`NEWS_WAITS`) may start the coordinator now: nothing runs or starts there by itself, its
+    /// project is not paused, and the account that would take the turn (`agent.fallback` too) does not rest. Until then the
+    /// news stays as it is. What else refuses a start, such as a budget, is found by trying ([`REFUSED_WAITS`]).
+    fn lead_is_free(&self, lead: i64) -> bool {
+        !self.in_line(lead) && self.lead_could_start(lead)
+    }
+
+    /// The same, but for a place in line, which a start that comes from the line still has.
+    fn lead_could_start(&self, lead: i64) -> bool {
+        !self.starts_no_turns()
+            && self.require_consent().is_ok()
+            && self.task_held(lead).is_none()
+            && self.receives(lead)
+            && !self.turn_to_follow(lead)
+            && matches!(self.running_session(lead), Ok(None))
+            && self
+                .author_session(lead)
+                .is_ok_and(|s| !self.waits_for_reset(s["id"].as_i64().unwrap_or(0)))
+            && (self.resting(&self.agent_id(lead)).is_none() || self.fallback_to(lead).is_some())
+    }
+
+    /// News that is held is told once the day's limit and the coordinator allow it, with nothing new having to happen:
+    /// looked at with the clock, so also after a restart and for news that an older Workroom left so. News whose start was
+    /// refused is tried again only after [`REFUSED_WAITS`].
+    pub(super) fn leads_tick(&self) {
+        let held = self.db(|c| {
+            db::rows(
+                c,
+                "SELECT p.id, lead_wakes, lead_seen, MAX(m.id) AS message FROM projects p JOIN messages m \
+                 ON m.to_task = p.lead_task WHERE lead_on = 1 AND m.state = 'waiting' AND m.from_actor = ?1 GROUP BY p.id",
+                params![NEWS_WAITS],
+            )
+        });
+        let refused = |message: &Value| {
+            lock(&self.lead_refused)
+                .get(&message.as_i64().unwrap_or(0))
+                .is_some_and(|at| at.is_some_and(|at| at.elapsed() < REFUSED_WAITS))
+        };
+        for project in held.unwrap_or_default() {
+            let project_id = project["id"].as_i64().unwrap_or(0);
+            let most = project["lead_wakes"].as_i64().unwrap_or(LEAD_WAKES);
+            let goes = self.project_lead(project_id).is_some_and(|lead| {
+                self.lead_wakes_used(lead) < most
+                    && !refused(&project["message"])
+                    && self.lead_is_free(lead)
+                    && project["lead_seen"].as_str() != Some(&self.lead_digest(project_id))
+            });
+            if goes {
+                self.lead_soon(project_id);
+            }
+        }
     }
 
     /// Where the project's tasks stand, as a digest: each open task's state, step, waiting asks, last turn and last
@@ -915,11 +1039,8 @@ impl Engine {
             .map(|w| w.trim_start_matches(':').trim())
             .filter(|w| !w.is_empty())
             .unwrap_or(what);
-        let line = format!(
-            "- Task {task_id} \u{201c}{title}\u{201d}: {}",
-            what.replace('\n', " ")
-        );
-        let line = clip(&line, 600);
+        let line = format!("- Task {task_id} \u{201c}{title}\u{201d}: {what}");
+        let line = clip(&line.replace('\n', " "), 600);
         let added = self.db(|c| {
             let waiting = db::one(
                 c,
@@ -929,14 +1050,11 @@ impl Engine {
             )?;
             match waiting {
                 Some(m) => {
-                    let text = m["text"].as_str().unwrap_or("");
-                    if text.len() + line.len() > MAX_NEWS {
-                        return Ok(m["id"].as_i64().unwrap_or(0));
-                    }
+                    let text = gathered(m["text"].as_str().unwrap_or(""), &line, task_id);
                     db::exec(
                         c,
                         "UPDATE messages SET text = ?1 WHERE id = ?2",
-                        params![format!("{text}\n{line}"), m["id"].as_i64().unwrap_or(0)],
+                        params![text, m["id"].as_i64().unwrap_or(0)],
                     )?;
                     Ok(m["id"].as_i64().unwrap_or(0))
                 }
@@ -973,8 +1091,9 @@ impl Engine {
         }
     }
 
-    /// The news that waits is told: dropped when the project is as the coordinator last saw it, kept for its next
-    /// turn past the day's limit, else given to it, starting it when it is idle.
+    /// The news that waits is told: dropped when the project is as the coordinator last saw it, kept past the day's
+    /// limit until that allows a start ([`Engine::leads_tick`]) or for its next turn, else given to it, starting it when
+    /// it is idle. News that was kept so is never dropped: where nothing has changed, it waits on for the next start.
     pub(super) fn lead_wake(self: &Arc<Self>, project_id: i64) {
         // Workroom waits to restart: the news waits too, before it is marked as seen. The next start looks again.
         if self.starts_no_turns() {
@@ -990,19 +1109,22 @@ impl Engine {
             .db(|c| {
                 db::one(
                     c,
-                    "SELECT id, text FROM messages WHERE to_task = ?1 AND state = 'waiting' AND from_actor = ?2 \
-                     ORDER BY id DESC LIMIT 1",
-                    params![lead, NEWS],
+                    "SELECT id, text, from_actor FROM messages WHERE to_task = ?1 AND state = 'waiting' \
+                     AND from_actor IN (?2, ?3) ORDER BY id DESC LIMIT 1",
+                    params![lead, NEWS, NEWS_WAITS],
                 )
             })
             .ok()
             .flatten();
-        let Some(news) = news else {
+        let (Some(news), Some(look)) = (news, self.lead_look(lead)) else {
             return;
         };
         let id = news["id"].as_i64().unwrap_or(0);
-        let digest = self.lead_digest(project_id);
-        if project["lead_seen"].as_str() == Some(digest.as_str()) {
+        let held = news["from_actor"] == NEWS_WAITS;
+        if held && (look.before == look.now || !self.lead_is_free(lead)) {
+            return;
+        }
+        if look.before == look.now {
             let _ = self.db(|c| {
                 db::exec(
                     c,
@@ -1014,17 +1136,21 @@ impl Engine {
                 "workroom",
                 "lead.skip",
                 &subject(lead),
-                json!({"project": project_id, "message": id, "digest": digest}),
+                json!({"project": project_id, "message": id, "digest": look.now}),
             );
             return;
         }
-        // Its turn has ended and what follows it has not begun: nothing starts it now, and the news must not be marked as
-        // seen. The end of that looks again (`messages_after_turn`).
+        // Its turn has ended and what follows it has not begun: nothing starts it now. The end of that looks again
+        // (`messages_after_turn`).
         if self.turn_to_follow(lead) && matches!(self.running_session(lead), Ok(None)) {
             return;
         }
         let most = project["lead_wakes"].as_i64().unwrap_or(LEAD_WAKES);
         if self.lead_wakes_used(lead) >= most {
+            // Said when the news began to wait, not again for each line that joins it.
+            if held {
+                return;
+            }
             let _ = self.db(|c| {
                 db::exec(
                     c,
@@ -1038,39 +1164,362 @@ impl Engine {
                 &subject(lead),
                 json!({"project": project_id, "message": id, "wakes": most}),
             );
-            self.tell(lead, 0, &format!("News of the project started the coordinator {most} times in the last day, the most it may: the rest waits for its next turn."));
+            self.tell(lead, 0, &format!("News of the project started the coordinator {most} times in the last day, the most it may: the rest waits for its next turn, or until news may start it again."));
             return;
         }
-        let _ = self.db(|c| {
-            db::exec(
-                c,
-                "UPDATE projects SET lead_seen = ?1 WHERE id = ?2",
-                params![digest, project_id],
-            )
-        });
+        if held {
+            // It starts the coordinator now, and that start counts.
+            let _ = self.db(|c| {
+                db::exec(
+                    c,
+                    "UPDATE messages SET from_actor = ?1 WHERE id = ?2 AND state = 'waiting'",
+                    params![NEWS, id],
+                )
+            });
+        }
+        // Shown in the conversation once, not at each try.
+        if !lock(&self.lead_refused).contains_key(&id) {
+            self.emit(
+                lead,
+                0,
+                "message",
+                json!({"id": id, "from": lead, "from_name": "Workroom", "to": lead,
+                    "text": clip(news["text"].as_str().unwrap_or(""), 4000), "dir": "in", "state": "waiting"}),
+            );
+        }
+        let said = self.deliver(id);
+        self.lead_looked(&look, id);
+        if !said.is_empty() {
+            eprintln!("workroom: news for the coordinator of project {project_id}: {said}");
+        }
+        if self.lead_was_refused(lead, id, false) {
+            return;
+        }
         self.happened(
             "workroom",
             "lead.wake",
             &subject(lead),
             json!({"project": project_id, "message": id, "sha256": ledger::hex::sha256_hex(news["text"].as_str().unwrap_or(""))}),
         );
-        self.emit(
-            lead,
-            0,
-            "message",
-            json!({"id": id, "from": lead, "from_name": "Workroom", "to": lead,
-                "text": clip(news["text"].as_str().unwrap_or(""), 4000), "dir": "in", "state": "waiting"}),
-        );
-        let said = self.deliver(id);
-        if !said.is_empty() {
-            eprintln!("workroom: news for the coordinator of project {project_id}: {said}");
+    }
+
+    /// Whether the start by the news `message` was refused: it waits, and nothing that goes on there will give it. It is
+    /// held then, for the clock to try again ([`Engine::leads_tick`]), or only something new would. `from_line`: the start
+    /// that was refused had its place in line, which it leaves.
+    pub(super) fn lead_was_refused(&self, lead: i64, message: i64, from_line: bool) -> bool {
+        let goes_on = self.starts_no_turns()
+            || self.turn_to_follow(lead)
+            || !matches!(self.running_session(lead), Ok(None))
+            || !from_line && self.in_line(lead);
+        let held = !goes_on
+            && self
+                .db(|c| {
+                    db::exec(
+                        c,
+                        "UPDATE messages SET from_actor = ?1 WHERE id = ?2 AND state = 'waiting'",
+                        params![NEWS_WAITS, message],
+                    )
+                })
+                .is_ok_and(|n| n > 0);
+        // Where the look itself sees what holds it (a rest, a pause), the end of that is enough.
+        let at = self.lead_could_start(lead).then(std::time::Instant::now);
+        let mut refused = lock(&self.lead_refused);
+        if held {
+            refused.insert(message, at);
+        } else {
+            refused.remove(&message);
         }
+        held
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An engine with a project whose coordinator is on, and a task it started: the project, the coordinator, the task.
+    fn led(name: &str, settings: &str) -> (testdir::TestDir, Arc<Engine>, i64, i64, i64) {
+        let dir = testdir::TestDir::new("wr", name);
+        let e = crate::engine::tests::engine_in(&dir, settings);
+        let project = e
+            .db(|c| project_folder::for_a_test(c, "led", "/tmp/no-such-led"))
+            .unwrap();
+        let (lead, task) = crate::engine::tests::lead_and_its_task(&e, project);
+        (dir, e, project, lead, task)
+    }
+
+    /// The coordinator's news: who it is from (which says whether it starts it), how it stands, and its text.
+    fn news(e: &Engine, lead: i64) -> Vec<(String, String, String)> {
+        let rows = e.db(|c| {
+            db::rows(
+                c,
+                "SELECT from_actor, state, text FROM messages WHERE to_task = ?1 ORDER BY id",
+                params![lead],
+            )
+        });
+        let text = |r: &Value, k: &str| r[k].as_str().unwrap_or("").to_string();
+        rows.unwrap()
+            .iter()
+            .map(|r| (text(r, "from_actor"), text(r, "state"), text(r, "text")))
+            .collect()
+    }
+
+    #[test]
+    fn news_whose_start_was_refused_is_not_taken_for_looked_at() {
+        let (_dir, e, project, lead, task) = led("lead-refused", "");
+        e.lead_news(task, "ready", "its turn ended");
+        // The coordinator has no conversation here, so its start is refused, as a budget would refuse it.
+        e.lead_wake(project);
+        e.lead_wake(project);
+        let kept = news(&e, lead);
+        assert_eq!((kept.len(), kept[0].1.as_str()), (1, "waiting"), "{kept:?}");
+    }
+
+    /// News past the day's limit stays as it is until the limit allows a start and the coordinator can take one.
+    #[test]
+    fn news_that_waited_past_the_limit_goes_once_a_start_is_allowed_and_possible() {
+        let (_dir, e, project, lead, task) = led("lead-held", "");
+        let hash = e.consent_view().unwrap()["hash"].clone();
+        e.accept_consent(hash.as_str().unwrap()).unwrap();
+        let run = |sql: &str| {
+            e.db(|c| c.execute_batch(sql).map_err(|e| e.to_string()))
+                .unwrap()
+        };
+        run(&format!(
+            "INSERT INTO sessions (id, task_id, role, agent, state, created_ts) VALUES (7, {lead}, 'author', 'claude', 'idle', 1);
+             INSERT INTO turns (id, session_id, prompt, state, started_ts) VALUES (70, 7, 'p', 'done', 1);
+             UPDATE projects SET lead_wakes = 1 WHERE id = {project};
+             INSERT INTO messages (from_task, from_turn, from_actor, from_name, to_task, text, state, created_ts, delivered_turn, delivered_ts)
+             VALUES ({lead}, 0, '{NEWS}', 'Workroom', {lead}, 'told', 'delivered', 1, 70, {});",
+            now() - 60
+        ));
+        e.lead_news(task, "ready", "its turn ended");
+        lock(&e.lead_settling).clear();
+        e.lead_wake(project);
+        assert_eq!(news(&e, lead)[1].0, NEWS_WAITS, "the limit holds it");
+        let goes = || {
+            e.leads_tick();
+            lock(&e.lead_settling).remove(&project)
+        };
+        let started_at = |ts: i64| {
+            run(&format!(
+                "UPDATE messages SET delivered_ts = {ts} WHERE state = 'delivered'"
+            ))
+        };
+        assert!(!goes(), "the one start of the day was a minute ago");
+        // The clock was a year ahead when the start was written, and is right again.
+        started_at(now() + 365 * 86_400);
+        assert!(goes());
+        started_at(now() - 90_000);
+        for (holds, over) in [
+            (
+                format!("UPDATE projects SET paused_ts = 1 WHERE id = {project}"),
+                format!("UPDATE projects SET paused_ts = 0 WHERE id = {project}"),
+            ),
+            (
+                "UPDATE sessions SET state = 'running'".into(),
+                "UPDATE sessions SET state = 'idle'".into(),
+            ),
+            (
+                format!("INSERT INTO resume_after_limit (session_id, task_id, at, since, prompt) VALUES (7, {lead}, 1, 1, 'p')"),
+                "DELETE FROM resume_after_limit".into(),
+            ),
+            // Another task's turn reached the limit of the account that the coordinator runs on too.
+            (
+                format!("INSERT INTO account_rest (account, until, kind, since) VALUES ('{}', {}, '', 1)", e.agent_id(lead), now() + 3600),
+                format!("UPDATE account_rest SET until = {}", now() - 1),
+            ),
+            (
+                format!("UPDATE projects SET lead_seen = '{}' WHERE id = {project}", e.lead_digest(project)),
+                format!("UPDATE projects SET lead_seen = 'before' WHERE id = {project}"),
+            ),
+        ] {
+            run(&holds);
+            assert!(!goes(), "{holds}");
+            // Something else that happens then does not lose it either, nor turn it into news that was tried.
+            e.lead_wake(project);
+            let kept = news(&e, lead);
+            assert_eq!((&*kept[1].0, &*kept[1].1), (NEWS_WAITS, "waiting"), "{holds}");
+            run(&over);
+            assert!(goes(), "{over}");
+        }
+    }
+
+    /// News whose start a budget or a resting account refuses is held, with no word that it was given, and tried again by
+    /// the clock, not at once.
+    #[test]
+    fn news_whose_start_was_refused_is_tried_again_later() {
+        let (_dir, e, project, lead, task) = led(
+            "lead-budget",
+            "[budgets.each]\nscope = \"item\"\nmeasure = \"turns\"\nlimit = 1\nperiod = \"total\"\n",
+        );
+        let hash = e.consent_view().unwrap()["hash"].clone();
+        e.accept_consent(hash.as_str().unwrap()).unwrap();
+        e.db(|c| {
+            let sql = format!(
+                "INSERT INTO sessions (id, task_id, role, agent, state, created_ts) VALUES (7, {lead}, 'author', 'claude', 'idle', 1);
+                 INSERT INTO meter (turn_id, task_id, started_ts, state, account, kind, model, cost_usd, no_cost)
+                 VALUES (70, {lead}, 1, 'done', 'claude', 'claude', 'one', 1, '');"
+            );
+            c.execute_batch(&sql).map_err(|e| e.to_string())
+        })
+        .unwrap();
+        let shown = |kind: &str| {
+            let sql = "SELECT id FROM events WHERE task_id = ?1 AND kind = ?2";
+            e.db(|c| db::rows(c, sql, params![lead, kind]))
+                .unwrap()
+                .len()
+        };
+        e.lead_news(task, "ready", "its turn ended");
+        lock(&e.lead_settling).clear();
+        e.lead_wake(project);
+        assert_eq!(shown("note"), 1, "the budget refuses it, and says so");
+        let kept = news(&e, lead);
+        assert_eq!((&*kept[0].0, &*kept[0].1), (NEWS_WAITS, "waiting"));
+        let recorded = e
+            .record_entries(None, Some("lead.wake"), usize::MAX)
+            .unwrap();
+        assert_eq!(recorded["entries"], json!([]));
+
+        let goes = || {
+            e.leads_tick();
+            lock(&e.lead_settling).remove(&project)
+        };
+        assert!(!goes(), "not at the next look");
+        for at in lock(&e.lead_refused).values_mut() {
+            *at = at.map(|at| at - REFUSED_WAITS);
+        }
+        assert!(goes());
+        e.lead_wake(project);
+        assert_eq!((shown("note"), shown("message")), (2, 1));
+        assert!(!goes());
+
+        // Refused while its account rests, it goes as soon as that is over.
+        let run = |sql: &str| {
+            e.db(|c| c.execute_batch(sql).map_err(|e| e.to_string()))
+                .unwrap()
+        };
+        run(&format!(
+            "INSERT INTO account_rest (account, until, kind, since) VALUES ('{}', {}, '', 1);
+             UPDATE messages SET from_actor = '{NEWS}'",
+            e.agent_id(lead),
+            now() + 3600
+        ));
+        e.lead_wake(project);
+        assert_eq!(news(&e, lead)[0].0, NEWS_WAITS);
+        assert!(!goes());
+        run(&format!("UPDATE account_rest SET until = {}", now() - 1));
+        assert!(goes());
+    }
+
+    /// News that waited in line (a coordinator does for the part of a plan the person keeps), or beside another message, and
+    /// is refused when its start comes, is held too.
+    #[test]
+    fn news_whose_start_is_refused_after_the_line_is_held_too() {
+        let (_dir, e, project, lead, task) = led(
+            "lead-line",
+            "keep_for_me = \"claude=20\"\n[budgets.each]\nscope = \"item\"\nmeasure = \"turns\"\nlimit = 1\nperiod = \"total\"\n",
+        );
+        let hash = e.consent_view().unwrap()["hash"].clone();
+        e.accept_consent(hash.as_str().unwrap()).unwrap();
+        let run = |sql: &str| {
+            e.db(|c| c.execute_batch(sql).map_err(|e| e.to_string()))
+                .unwrap()
+        };
+        let plan_used = |percent: f64| {
+            let usage = json!({"quotas": [{"name": "Weekly limit", "used_percent": percent, "resets": "2099-01-08T00:00:00Z"}]});
+            e.plan_told("claude", &json!({}), &usage, e.plans_void());
+        };
+        run(&format!(
+            "INSERT INTO sessions (id, task_id, role, agent, state, created_ts) VALUES (7, {lead}, 'author', 'claude', 'idle', 1);"
+        ));
+        plan_used(85.0);
+        e.lead_news(task, "ready", "its turn ended");
+        lock(&e.lead_settling).clear();
+        e.lead_wake(project);
+        assert!(e.in_line(lead), "the person keeps the rest of the plan");
+        assert_eq!(news(&e, lead)[0].0, NEWS, "the line gives it");
+
+        // The budget is used up meanwhile, and then its place comes.
+        run(&format!(
+            "INSERT INTO meter (turn_id, task_id, started_ts, state, account, kind, model, cost_usd, no_cost)
+             VALUES (70, {lead}, 1, 'done', 'claude', 'claude', 'one', 1, '');"
+        ));
+        plan_used(10.0);
+        e.line_soon();
+        let by = std::time::Instant::now() + Duration::from_secs(30);
+        while e.in_line(lead) {
+            assert!(std::time::Instant::now() < by, "it stays in the line");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let held = || {
+            let kept = news(&e, lead);
+            assert_eq!((&*kept[0].0, &*kept[0].1), (NEWS_WAITS, "waiting"));
+            let goes = || {
+                e.leads_tick();
+                lock(&e.lead_settling).remove(&project)
+            };
+            assert!(!goes(), "not at the next look");
+            for at in lock(&e.lead_refused).values_mut() {
+                *at = at.map(|at| at - REFUSED_WAITS);
+            }
+            assert!(goes());
+        };
+        held();
+
+        // Beside a message that wakes the coordinator, the end of a turn starts it on both at once.
+        run(&format!(
+            "UPDATE messages SET from_actor = '{NEWS}';
+             INSERT INTO messages (from_task, from_turn, from_actor, from_name, to_task, text, needs_reply, state, created_ts)
+             VALUES ({task}, 0, 'agent:a', 'A', {lead}, 'which one?', 1, 'waiting', 1);"
+        ));
+        lock(&e.lead_refused).clear();
+        e.messages_after_turn(lead);
+        held();
+    }
+
+    /// The news of a turn that was cut before its agent had begun waits again, and is not dropped as seen meanwhile.
+    #[test]
+    fn news_that_a_cut_turn_gives_back_was_no_look() {
+        let (_dir, e, project, lead, task) = led("lead-cut", "");
+        e.lead_news(task, "ready", "its turn ended");
+        let digest = e.lead_digest(project);
+        e.db(|c| {
+            let sql = format!(
+                "INSERT INTO sessions (id, task_id, role, agent, state, created_ts) VALUES (7, {lead}, 'author', 'claude', 'idle', 1);
+                 INSERT INTO turns (id, session_id, prompt, state, started_ts) VALUES (70, 7, 'p', 'failed', 1);
+                 UPDATE messages SET state = 'delivered', delivered_turn = 70, delivered_ts = 5;
+                 UPDATE projects SET lead_seen = '{digest}' WHERE id = {project};"
+            );
+            c.execute_batch(&sql).map_err(|e| e.to_string())?;
+            cut_before::messages_back_in(c, 70, &[])
+        })
+        .unwrap();
+        let kept = news(&e, lead);
+        assert_eq!(kept[0].1, "waiting");
+        assert_eq!(e.row("projects", project).unwrap()["lead_seen"], "");
+    }
+
+    #[test]
+    fn news_past_what_one_message_holds_is_counted_with_its_tasks() {
+        let (_dir, e, _project, lead, task) = led("lead-long", "");
+        let long = "x".repeat(500);
+        for _ in 0..30 {
+            e.lead_news(task, "ready", &long);
+        }
+        let kept = news(&e, lead);
+        let text = &kept[0].2;
+        let told = text.matches(&long).count();
+        let last = text.lines().last().unwrap_or("");
+        assert!(told > 5 && text.len() < MAX_NEWS + 400, "{told}");
+        assert!(
+            last.starts_with(&format!(
+                "- And {} more not told here (tasks: {task})",
+                30 - told
+            )),
+            "{last}"
+        );
+    }
 
     #[test]
     fn the_coordinator_is_told_what_it_may_do_and_what_it_may_not() {

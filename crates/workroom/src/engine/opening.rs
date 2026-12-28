@@ -133,6 +133,7 @@ impl Engine {
             not_saved: Mutex::default(),
             disk_room: disk_room::Room::default(),
             lead_settling: Mutex::new(HashSet::new()),
+            lead_refused: Mutex::default(),
             after_looking: Mutex::new(HashSet::new()),
             changed_files: Mutex::new(HashMap::new()),
             moves: whose_move::Moves::default(),
