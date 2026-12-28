@@ -67,3 +67,10 @@ def big_project(base, others):
     status, said = h.call("POST", f"/api/tasks/{late}/start")
     check(status == 409 and "which is 15 MB, and the disk with Workroom's data has too little room" in said["error"] and not (home / "worktrees" / f"t{late}").exists(),
           "with no room on the disk for the copy, the task says so and none is made", f"{status} {said}")
+    n = len(h.task(t)["turns"])
+    status, said = h.call("POST", f"/api/tasks/{t}/prompt", {"text": "cat a.txt"})
+    shares = status == 200  # A disk whose files share blocks (Btrfs, XFS) has room for the sandbox's copy all the same.
+    if shares:
+        h.wait(t, lambda v: idle(v) and len(v["turns"]) > n)
+    check(shares or status == 409 and "which is 25 MB, and the disk with Workroom's data has too little room" in said["error"],
+          "nor is a sandbox filled that the disk has no room for", f"{status} {said}")

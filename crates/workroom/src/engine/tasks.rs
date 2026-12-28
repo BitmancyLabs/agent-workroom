@@ -472,22 +472,7 @@ impl Engine {
                 (first, tip.clone(), tip)
             }
         };
-        // A project no bigger than what is built beside one fits in the room that is looked after anyway (`disk_room.rs`).
-        let own = copy_size::Own::of(repo, &head).map_or(0, |own| own.bytes);
-        if own > copy_size::beside().max_bytes
-            && crate::disk::free_now(&self.home).is_some()
-            && crate::disk::disk_short(&self.home, own)
-        {
-            return Err(no(
-                409,
-                format!(
-                    "the agent could not start: it needs a copy of {}, which is {}, and the disk with Workroom's data \
-                     has too little room for one. Make room on that disk, then try again",
-                    project["name"].as_str().unwrap_or("the project"),
-                    copy_size::bytes_words(own)
-                ),
-            ));
-        }
+        self.room_for_a_copy(copy_size::Own::of(repo, &head))?;
         worktree::worktree_add_at(repo, &worktree, &branch, &head).map_err(|e| no(409, e))?;
         let shown = worktree.to_string_lossy().into_owned();
         Ok(NewWorktree {

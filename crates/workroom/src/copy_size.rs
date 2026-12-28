@@ -15,7 +15,7 @@ use crate::test_hooks::number;
 const GB: u64 = 1 << 30;
 /// The most files and folders of a copy, and the most bytes of their names, which are held in memory while it is made:
 /// more than any project a person works in has, and an end for a program that makes files without end.
-const MOST_FILES: u64 = 2_000_000;
+pub const MOST_FILES: u64 = 2_000_000;
 const MOST_NAMES: u64 = 512 << 20;
 
 /// How much a project's own files take: those of one commit.

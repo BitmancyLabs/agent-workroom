@@ -23,7 +23,9 @@ use fence::copy::{InReport, Limits};
 use fence::sys;
 use worktree::made_again::{Kind, LeftOut, Tree};
 
-use crate::copy_size::{bytes_words, count_words, most_words, too_big, MORE_IN_SETTINGS};
+use crate::copy_size::{
+    beside, bytes_words, count_words, most_words, too_big, Own, MORE_IN_SETTINGS, MOST_FILES,
+};
 use crate::disk::disk_short;
 
 use super::*;
@@ -418,6 +420,24 @@ fn move_back(top: &Path, rel: &str, kept: &Path) -> Result<(), String> {
 }
 
 impl Engine {
+    /// Refuse to copy a big project where the disk has no room for one: a full disk stops Workroom and more. One no
+    /// bigger than what is built beside a project fits in the room that is looked after anyway (`disk_room.rs`).
+    pub(super) fn room_for_a_copy(&self, own: Option<Own>) -> R<()> {
+        let own = own.map_or(0, |own| own.bytes);
+        let short = || crate::disk::free_now(&self.home).is_some() && disk_short(&self.home, own);
+        if own <= beside().max_bytes || !short() {
+            return Ok(());
+        }
+        Err(no(
+            409,
+            format!(
+                "the agent could not start: it needs a copy of your project, which is {}, and the disk with \
+                 Workroom's data has too little room for one. Make room on that disk, then try again",
+                bytes_words(own)
+            ),
+        ))
+    }
+
     /// Fill the sandbox's work copy from the task's worktree. A copy that is too big is made smaller first; one that
     /// is too big still is refused, and the conversation says what is big.
     pub(super) fn hand_in_or_clear(
@@ -427,6 +447,10 @@ impl Engine {
         sid: i64,
         worktree: &Path,
     ) -> R<InReport> {
+        // Where the disk can share a file's blocks the sandbox's copy takes no room.
+        if !crate::disk::shares_blocks(fence.work_copy()) {
+            self.room_for_a_copy(Own::at(worktree))?;
+        }
         fence.set_limits(self.copy_limits(worktree));
         // What was copied until a refusal goes, whatever comes next: it is gigabytes, and a copy starts from nothing.
         let mut hand_in = || {
@@ -780,7 +804,8 @@ impl Engine {
                         .to_string(),
                 );
             }
-            if !by_files {
+            // More files are allowed with more bytes, up to an end of its own.
+            if !by_files || limits.max_files < MOST_FILES {
                 ways.push(format!(
                     "Or allow more, with {MORE_IN_SETTINGS}, then {again}."
                 ));
