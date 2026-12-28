@@ -327,7 +327,9 @@ class Workroom:
 
 
 def git(cwd, *args):
-    return subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, check=True,
+    """Git as a person runs it, but with nothing going on behind it: a newer git tidies up after a commit in a process of its
+    own, whose lock file in the repository comes and goes while a test compares what lies there."""
+    return subprocess.run(["git", "-C", str(cwd), "-c", "maintenance.auto=false", *args], capture_output=True, text=True, check=True,
                           env={"PATH": "/usr/bin:/bin", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null",
                                "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}).stdout
 

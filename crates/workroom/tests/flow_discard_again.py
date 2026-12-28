@@ -42,10 +42,12 @@ def opened(at):
 def refused(w, t, copies, what, next="iscard the task again and "):
     """The next Discard is refused, names each folder, says what comes next, and changes nothing."""
     def look():
-        return [[sorted(str(f) for f in c.rglob("*")), git(c, "rev-parse", "HEAD")] for c in copies] + [len(w.h.task(t)["events"]), w.state(t), w.places(t)]
+        files = {str(f) for c in copies for f in c.rglob("*")}
+        return files | {git(c, "rev-parse", "HEAD") for c in copies} | {f"{len(w.h.task(t)['events'])} events", w.state(t), str(w.places(t))}
     was = look()
     status, said = w.discard(t)
-    check(status == 409 and all(f"The task's folder is {c}." in said for c in copies) and next in said and look() == was, f"{what}: refused, with the folder's name, and nothing changed", said)
+    now = look()
+    check(status == 409 and all(f"The task's folder is {c}." in said for c in copies) and next in said and now == was, f"{what}: refused, with the folder's name, and nothing changed", f"{status} {said} Before alone: {sorted(was - now)}, after alone: {sorted(now - was)}"[:1500])
     return said
 
 
