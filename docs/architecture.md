@@ -1315,7 +1315,7 @@ in with the page password, or is refused when there is none. What holds the door
   until it can tell: a read that failed is never shown as a sign-in that ended.
   What this does not hold: with `page-account` deleted and the database made anew, nothing says who the person was. They
   get a new id, and browsers that were signed in must sign in again. Tests in `crates/signin/src/tests.rs`, `people.rs`,
-  `api/tests.rs`, `database/tests.rs`, `pages-sign-in.mjs` and the flow parts `harder` and `whose_password` hold it.
+  `api/tests.rs`, `database/tests/`, `pages-sign-in.mjs` and the flow parts `harder` and `whose_password` hold it.
 - **No one address holds every connection.** At most 256 connections are served at once; one more is closed
   unanswered. An address other than this user's own programs on this machine holds at most 32 of them (an IPv6
   address is counted by its /64, the block one network is given), and all such addresses together at most 224, so
@@ -2271,7 +2271,7 @@ every session has that server, for `read_web_page` ([below](#web-search-and-web-
     answered. `message.always` and `message.pass` are in the record first, or nothing is allowed or sent. A project moved away
     and back while Workroom is stopped is not seen to have moved, and keeps it.
 
-  `flow_crossing_always.py`, `flow_places.py`, `pages-crossing-always.mjs` and `database/tests.rs` hold this.
+  `flow_crossing_always.py`, `flow_places.py`, `pages-crossing-always.mjs` and `database/tests/` hold this.
 - **With no yes for each, only through a goal.** With `messages.reach` `goal`, an agent's peers are the items of its own
   project and those of its task's goal in the organization's other projects; an item of another project in no goal,
   in another goal or in another organization is never one, and a message to it is refused as to any item that is
