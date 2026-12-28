@@ -230,7 +230,8 @@ pub(super) fn words(row: &Value) -> (String, String) {
                     format!("GitHub could not be asked for more than a day: {}. Workroom asks again by itself", text(row, "why")),
                 );
             }
-            if let Some(own) = pull_rules::words(row).or_else(|| pull_failed::words(row)) {
+            let own = pull_failed::again_words(row).or_else(|| pull_rules::words(row));
+            if let Some(own) = own.or_else(|| pull_failed::words(row)) {
                 return own;
             }
             let held = text(row, "person_merges");

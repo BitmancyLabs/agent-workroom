@@ -9,20 +9,26 @@
 //! names the commit that was sent (`of`), so each is asked about once, and what is kept of an earlier one counts for
 //! nothing. Where it is not the agent's, the row says why, and the person has it.
 //!
+//! Where the project has what failed run once more (`check_ci.rs`, whose rule it is), GitHub is asked for that first, and
+//! `again` in the row says so, with when (`asked`). Each look reads on from there: nothing is in its way until the second
+//! time has ended. Then it goes as above, or it `passed`.
+//!
 //! In GitHub's line it is another commit, which GitHub made. It is looked for once the line threw the work out a second
 //! time (`pull_rules.rs`, [`Engine::line_failed`]), by the name of the run's branch ([`Engine::line_commit`]); from there
-//! it goes the same way, with `line` in what is kept.
+//! it goes the same way, with `line` in what is kept. That is asked about once for each time the work was sent there, not
+//! once for each commit: the same commit may join the line again, and is tested there with a newer version then.
 //!
 //! Area: Finish.
 
-use super::check_ci::CiStands;
+use super::check_ci::{again_once, Again, CiStands, CiTime};
 use super::pull_host::{Is, Pull, Repo};
 use super::pull_stands::GOES_BACK;
 use super::*;
 
 /// How many looks may fail to read what failed before the person has it.
 const TRIES: i64 = 3;
-/// How long the other checks of the commit are waited for, from when it was sent, or joined GitHub's line again.
+/// How long the other checks of the commit are waited for, from when it was sent, or joined GitHub's line again; and
+/// what runs once more, from when that was asked for.
 const OTHERS: i64 = 2 * 60 * 60;
 /// Why nothing was read yet: looked at again once the project goes on.
 const PAUSED: &str = "nothing begins by itself while the project is paused";
@@ -40,6 +46,27 @@ pub(super) fn kept(row: &Value) -> Value {
         true => failed,
         false => Value::Null,
     }
+}
+
+/// What GitHub was asked to run once more, by what is `kept`, while it is not known how that ended: also where the person
+/// has it meanwhile (`left`), as it may end later.
+fn runs_again(kept: &Value) -> Option<Again> {
+    let ended = ["output", "passed"];
+    let open = ended.iter().all(|key| kept[key].is_null());
+    open.then(|| Again::from_kept(&kept["again"])).flatten()
+}
+
+/// How one reads while what failed there runs once more, whoever merges it: in few words, and why. None for any other.
+pub(super) fn again_words(row: &Value) -> Option<(String, String)> {
+    let waits = text(row, "way").is_empty() && row["there"] == row["sent"];
+    let again = runs_again(&kept(row)).filter(|_| waits)?;
+    Some((
+        "What failed online runs once more there".into(),
+        format!(
+            "{}, and no line of what failed names a file this task changes. Nothing is to be done until the second time has ended",
+            again.first_time()
+        ),
+    ))
 }
 
 /// How one reads with a check that failed there: in few words, and why. None where nothing is known of it. `held` in
@@ -81,6 +108,19 @@ impl Engine {
             return p;
         }
         let mut before = kept(row);
+        if p.is != Is::Closed && runs_again(&before).is_some() {
+            // GitHub may merge it as soon as the second time has passed, or say for a moment that it failed still.
+            let found = self.look_at_failed(project, repo, row, &before, false);
+            if found.is_null() || runs_again(&found).is_some() || found["passed"] == true {
+                // The person has it after two hours, though for GitHub nothing has failed while it runs.
+                let theirs = p.is == Is::Open && found["left"].is_string();
+                if ["", "check"].contains(&p.in_the_way) {
+                    p.in_the_way = if theirs { "check" } else { "" };
+                }
+                return p;
+            }
+            before = found;
+        }
         let goes = before["output"].is_string() && before["given"].is_null();
         if p.in_the_way != "check" {
             // What failed in GitHub's line, where it is out of that and nothing else is in its way.
@@ -98,7 +138,8 @@ impl Engine {
         if before["line"] == true && before["output"].is_null() {
             before = Value::Null;
         }
-        if before.is_object() && before["tries"].is_null() {
+        // One that passed the second time and fails by now is looked at anew.
+        if before.is_object() && before["tries"].is_null() && before["passed"].is_null() {
             if goes {
                 p.in_the_way = GOES_BACK;
             }
@@ -144,8 +185,8 @@ impl Engine {
     }
 
     /// Read what failed on the commit that was sent, or, with `line`, in the last run that GitHub's line had of it, and
-    /// keep that in the row. Null where nothing can be said yet, or it could not be kept: it is read again with the next
-    /// look. `before`: what the look before kept.
+    /// keep that in the row; or have it run once more first. Null where nothing can be said yet, it could not be kept, or
+    /// the work was sent anew meanwhile: it is read again with the next look. `before`: what the look before kept.
     fn look_at_failed(
         &self,
         project: &Value,
@@ -157,11 +198,23 @@ impl Engine {
         let tries = before["tries"].as_i64().unwrap_or(0);
         let left = |why: &str| json!({ "left": why });
         let project_id = row["project_id"].as_i64().unwrap_or(0);
-        let mut found = if self.project_held(project_id, 0).is_some() {
+        let task_id = row["task_id"].as_i64().unwrap_or(0);
+        let second = runs_again(before);
+        // Said once it is kept.
+        let mut news = String::new();
+        // What was asked for already is read in a paused project too: nothing begins with that.
+        let mut found = if second.is_none() && self.project_held(project_id, 0).is_some() {
             // Looked at again once the project goes on.
             json!({"left": PAUSED, "tries": 0})
         } else {
             let dir = Path::new(project.folder());
+            let first = !line && second.is_none() && again_once(project);
+            let files = first.then(|| self.sent_files(project, row)).flatten();
+            let time = match (&second, &files) {
+                (Some(again), _) => CiTime::Second(again),
+                (_, Some(files)) => CiTime::First(files),
+                _ => CiTime::Only,
+            };
             let commit = match line {
                 true => self.line_commit(project, repo, row),
                 false => Ok(Ok(text(row, "sent").to_string())),
@@ -173,25 +226,49 @@ impl Engine {
                 };
                 let (key, gh) = (self.pull_sign_in(dir, repo)?, self.pulls.gh());
                 let at = (dir, (gh.as_str(), key.as_deref()));
-                self.ci_look(at, (&repo.owner, &repo.name), &commit).map(Ok)
+                self.ci_look(at, (&repo.owner, &repo.name), &commit, time)
+                    .map(Ok)
             });
-            let since = row[if line { "rules_at" } else { "since" }].as_i64();
+            let since = match second {
+                Some(_) => &before["asked"],
+                None => &row[if line { "rules_at" } else { "since" }],
+            };
+            let waits = now() - since.as_i64().unwrap_or(0) < OTHERS;
             match look {
                 Ok(Err(why)) => left(why),
-                Ok(Ok(CiStands::Runs)) if now() - since.unwrap_or(0) < OTHERS => {
-                    return Value::Null
+                // Kept as it was, with no failed look before this one.
+                Ok(Ok(CiStands::Runs)) if waits && second.is_some() => json!({}),
+                Ok(Ok(CiStands::Runs)) if waits => return Value::Null,
+                Ok(Ok(CiStands::Runs)) if second.is_some() => {
+                    left("what failed was run once more there, and that has not ended")
                 }
                 Ok(Ok(CiStands::Runs)) => left("other checks there have not ended"),
                 Ok(Ok(CiStands::NoJob)) => left("GitHub has no lines of it that Workroom can read"),
-                Ok(Ok(CiStands::Failed(names, output))) => {
+                Ok(Ok(CiStands::Again(again))) => {
+                    news = format!("Online, {}. No line of what failed names a file this task changes, so GitHub was asked to run it once more, as the project's settings say.", again.first_time());
+                    json!({"again": again.kept(), "asked": now()})
+                }
+                Ok(Ok(CiStands::Passed)) => {
+                    let first = second.as_ref().map(Again::first_time).unwrap_or_default();
+                    news = format!(
+                        "The checks online passed only the second time. The first time, {first}."
+                    );
+                    json!({ "passed": true })
+                }
+                Ok(Ok(CiStands::Failed(names, output, why_not))) => {
                     let place = if line {
                         "in GitHub's line for merging"
                     } else {
                         "online"
                     };
-                    let said = format!("A check failed {place}: {names}.");
+                    let mut said = format!("A check failed {place}: {names}.");
+                    if second.is_some() {
+                        said.push_str(" That was the second time.");
+                    } else if !why_not.is_empty() {
+                        said.push_str(&format!(" {why_not}"));
+                    }
                     let note = json!({"text": said, "warn": true});
-                    let after = self.emit(row["task_id"].as_i64().unwrap_or(0), 0, "note", note);
+                    let after = self.emit(task_id, 0, "note", note);
                     json!({"names": names, "output": output, "command": self.passed_here(row), "after": after})
                 }
                 Err(_) if tries + 1 < TRIES => json!({ "tries": tries + 1 }),
@@ -202,14 +279,40 @@ impl Engine {
         if line {
             found["line"] = json!(true);
         }
+        if second.is_some() {
+            found["again"] = before["again"].clone();
+            found["asked"] = before["asked"].clone();
+            // A look that could not read it takes it from nobody.
+            if found["tries"].is_number() {
+                found["left"] = before["left"].clone();
+            }
+        }
+        // Sent again meanwhile, the same commit too, it is another time.
         let stays = self.db(|c| {
             db::exec(
                 c,
-                "UPDATE pull_requests SET failed = ?1 WHERE task_id = ?2 AND sent = ?3 AND state = 'open'",
-                params![found.to_string(), row["task_id"].as_i64(), text(row, "sent")],
+                "UPDATE pull_requests SET failed = ?1 WHERE task_id = ?2 AND sent = ?3 AND since = ?4 AND state = 'open'",
+                params![found.to_string(), task_id, text(row, "sent"), row["since"].as_i64()],
             )
         });
-        stays.map_or(Value::Null, |_| found)
+        if !stays.is_ok_and(|n| n > 0) {
+            return Value::Null;
+        }
+        if !news.is_empty() {
+            self.emit(task_id, 0, "note", json!({ "text": news }));
+        }
+        found
+    }
+
+    /// The files that the work which was sent changes in the branch it goes into; None where that is not known.
+    fn sent_files(&self, project: &Value, row: &Value) -> Option<Vec<String>> {
+        let dir = Path::new(project.folder());
+        let up = worktree::upstream_of(dir, project.base_branch())
+            .filter(|up| up.branch.strip_prefix("refs/heads/") == Some(text(row, "base")))?;
+        let from = format!("{}...{}", up.tracking, text(row, "sent"));
+        let args = ["diff", "--name-only", &from, "--"];
+        let names = self.ci_run(dir, "git", &args, crate::ask::MAX_ANSWER);
+        Some(names.ok()?.lines().map(str::to_string).collect())
     }
 
     /// The commit that GitHub's line tested this work as last, where nothing but the project's own newest version was in
