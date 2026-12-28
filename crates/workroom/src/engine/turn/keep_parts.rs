@@ -264,8 +264,9 @@ impl Engine {
         self.say_settings_written(task_id, sid, &rep.written, &part.project);
         let not_committed = |why: &str| {
             format!(
-                "the work in {} is in its worktree and was not committed: {why}",
-                part.project
+                "the work in {} is in its worktree and was not committed: {}",
+                part.project,
+                self.not_saved_why(task_id, why).0
             )
         };
         match self.drop_tokens(task_id, sid, &Tree::of(part), &rep.written) {
@@ -437,15 +438,12 @@ impl Engine {
                 .and_then(|_| stays_open(&part.worktree, Told::Nothing, false, &[]))
                 .and_then(|open| self.commit_part(task_id, sid, (&part, &open), &message));
             if let Err(why) = done {
-                self.tell_failed(
-                    task_id,
-                    sid,
-                    &format!(
-                        "What the interrupted turn wrote in {} is in its worktree and was not committed: {}",
-                        part.project,
-                        clip(&why, 600)
-                    ),
-                );
+                let (why, mut note) = self.not_saved_why(task_id, &why);
+                note["text"] = json!(format!(
+                    "What the interrupted turn wrote in {} is in its worktree and was not committed: {why}",
+                    part.project
+                ));
+                self.emit(task_id, sid, "note", note);
             }
         }
     }

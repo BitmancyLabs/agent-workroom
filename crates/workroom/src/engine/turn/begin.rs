@@ -239,6 +239,19 @@ impl Engine {
             return self.hold_turn(sid, &task, text, by, &extra);
         }
         self.message_waits_still(task_id, extra.queued)?;
+        // Git can't read the folder the turn would write to (`copy_unread.rs`). One that was cut, or held for a restart, is
+        // kept as it is, and the next look asks again; its item waits for the person meanwhile.
+        let unread = self.unread_for_turn(&task, extra.ask);
+        if extra.has_row {
+            self.flow_waits_for_folder(task_id, unread.as_ref().map(|u| u.said()));
+        }
+        if let Some(unread) = unread {
+            if !extra.has_row {
+                return Err(unread.refused());
+            }
+            self.say_unread(task_id, &unread);
+            return Ok(turn_line::IN_LINE);
+        }
         // What Workroom asks for itself goes before a turn that a pause of its agent holds.
         if !extra.from_line && extra.ask != writer::Ask::Nothing {
             self.makes_way(task_id)?;

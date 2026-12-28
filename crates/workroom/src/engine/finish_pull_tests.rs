@@ -615,7 +615,9 @@ fn with_the_projects_folder_gone_that_is_what_is_missing_and_not_github() {
     o.finish(t);
     let (folder, away) = (o.folder(), o.p.dir.join("away"));
     std::fs::rename(&folder, &away).unwrap();
-    for refused in [o.p.e.discard(t), o.p.e.pull_take_back(t)] {
+    // A second press gets no further, so the first promises nothing of it.
+    let refusals = [o.p.e.discard(t), o.p.e.discard(t), o.p.e.pull_take_back(t)];
+    for refused in refusals {
         let said = refused.unwrap_err().text;
         let place = folder.to_string_lossy();
         assert!(

@@ -170,6 +170,12 @@ fn named(row: &Value) -> String {
     format!("pull request #{}", int(row, "number"))
 }
 
+/// The refusal to let go one that was merged there.
+fn on_its_way(row: &Value) -> Refusal {
+    let why = "was merged online, so its work is on its way into the project here";
+    conflict(format!("{} {why}", named(row)))
+}
+
 /// The same at the beginning of a sentence.
 fn upper(mut words: String) -> String {
     words[..1].make_ascii_uppercase();
@@ -1183,9 +1189,9 @@ impl Engine {
         self.task_view(task_id)
     }
 
-    /// Close the task's pull request, where it has one that is open, and forget it. It is looked at first: one that was
-    /// merged a moment before counts as merged. Where GitHub cannot be asked nothing is done. The caller holds the task.
-    pub(super) fn pull_let_go(&self, task_id: i64) -> R<()> {
+    /// Whether the task's pull request may be let go, as far as is known without asking GitHub. Nothing is changed. Its
+    /// row, where it has one.
+    pub(super) fn pull_may_go(&self, task_id: i64) -> R<Option<Value>> {
         let project_id = self.task(task_id)?.project_id;
         let project = self.row("projects", project_id)?;
         let sent_now = |r: Value| text(&r, "state") == "going" && !text(&r, "goes").is_empty();
@@ -1195,22 +1201,28 @@ impl Engine {
             ));
         }
         let Some(row) = self.pull_row(task_id) else {
-            return Ok(());
-        };
-        let on_its_way = || {
-            conflict(format!(
-                "{} was merged online, so its work is on its way into the project here",
-                named(&row)
-            ))
+            return Ok(None);
         };
         if text(&row, "state") == "merged" && !over(&row) {
-            return Err(on_its_way());
+            return Err(on_its_way(&row));
         }
         let dir = Path::new(project.folder());
+        if repo_of(&row, &project).is_some() && !over(&row) && !dir.is_dir() {
+            return Err(no(409, format!("Nothing was done: the project's folder {} is not there, and {} is closed from it. Try it again once the folder is back.", dir.display(), named(&row))));
+        }
+        Ok(Some(row))
+    }
+
+    /// Close the task's pull request, where it has one that is open, and forget it. It is looked at first: one that was
+    /// merged a moment before counts as merged. Where GitHub cannot be asked nothing is done. The caller holds the task.
+    pub(super) fn pull_let_go(&self, task_id: i64) -> R<()> {
+        let Some(row) = self.pull_may_go(task_id)? else {
+            return Ok(());
+        };
+        let project_id = self.task(task_id)?.project_id;
+        let project = self.row("projects", project_id)?;
+        let dir = Path::new(project.folder());
         let asked = |e: String| {
-            if !dir.is_dir() {
-                return no(409, format!("Nothing was done: the project's folder {} is not there, and {} is closed from it. Try it again once the folder is back.", dir.display(), named(&row)));
-            }
             no(
                 409,
                 format!(
@@ -1234,7 +1246,7 @@ impl Engine {
                 Some(p) if p.is == Is::Merged => {
                     self.pull_known(&row, &p);
                     self.pull_look_now(project_id);
-                    return Err(on_its_way());
+                    return Err(on_its_way(&row));
                 }
                 Some(p) if p.is == Is::Open => {
                     self.pull_close(dir, &repo, p.number).map_err(asked)?;

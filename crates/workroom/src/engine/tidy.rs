@@ -40,6 +40,7 @@
 
 use std::collections::BTreeSet;
 
+use super::copy_unread::can_read;
 use super::*;
 
 /// How often merged tasks are looked at again, after the look at start.
@@ -89,11 +90,6 @@ pub(super) fn delete_now(aside: &Path) {
             aside.to_string_lossy()
         );
     }
-}
-
-/// Whether git can read a project's folder: a repository, or a plain folder whose history Workroom keeps.
-pub(super) fn can_read(repo: &Path) -> bool {
-    worktree::is_worktree(repo) || (worktree::is_kept(repo) && worktree::head(repo).is_ok())
 }
 
 /// Swap what is at two names in one step ([`worktree::Swap`]).

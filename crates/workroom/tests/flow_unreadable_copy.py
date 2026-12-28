@@ -136,6 +136,9 @@ def unreadable_copy(base, others):
         by_hand(copy); lay = lies_in(copy)
         away = w.repo.with_name("moved-away"); w.repo.rename(away)
         try:
+            first, why = w.discard(t)
+            check(first == 409 and f"The project's folder can't be read. It was at {w.repo}" in why and str(copy) in why and lies_in(copy) == lay and not w.places(t) and w.state(t) == "idle",
+                  "Discard, the project moved away: the first press moves nothing, and says why", why)
             status, said = w.discard(t)
         finally:
             away.rename(w.repo)
@@ -342,10 +345,12 @@ def unreadable_copy_in_git(base, others):
     w = Copies(around, others, "uc-in-git")
     h = w.h
     t, copy = w.task()
-    gone(copy)
-    h.prompt(t, "writenow more.txt more")
+    h.prompt(t, "writenow more.txt more\nsay begun\nwaitfor go")
+    h.wait(t, lambda v: "begun" in says(v))
+    gone(copy)  # while its agent works: no turn starts in one that is gone before
+    h.go(t)
     v = h.wait(t, lambda v: idle(v) and len(v["turns"]) == 2)
-    said = " ".join(notes(v))
+    said =" ".join(notes(v))
     check((copy / "more.txt").exists() and stands() == before, "the repository further up has no commit more, and nothing staged", json.dumps([before, stands()]))
     check("Not committed" in said, "and the conversation says that the work was not saved", said[:900])
     lay = lies_in(copy)

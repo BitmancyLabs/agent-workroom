@@ -8,7 +8,7 @@
 //! 2. `limit`: the account rests now, and no other can take over. Whatever cut the turn, this is what it waits for.
 //! 3. `consent`: "Before you start" is not accepted. Only a person can change that.
 //! 4. `restart`: Workroom waits to restart.
-//! 5. `refused`: a start was tried and refused (a budget, a paused project), and is tried again.
+//! 5. `refused`: a start was tried and refused (a budget, a paused project, a folder git can't read), and is tried again.
 //! 6. `restart` or `limit`: what cut the turn or held it back, over now.
 //!
 //! A task in the line for room has its reason from there (`turn_line.rs`), but for the third and the fourth
@@ -163,6 +163,12 @@ impl Engine {
         }
         if let Some(update) = all.restart(self) {
             return restarting(update);
+        }
+        // Git could not read the task's folder at the last look (`copy_unread.rs`).
+        let unread = self.unread_told(id);
+        if !unread.is_empty() {
+            let why = format!("{unread}. This task goes on by itself once git can read it.");
+            return waits("refused", "waits for its folder", why, None);
         }
         let Some(at) = turn_at else {
             // The start sends what waited since before it; an account's messages go a moment after its reset.

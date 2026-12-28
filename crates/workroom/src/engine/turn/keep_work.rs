@@ -159,13 +159,10 @@ impl Engine {
             }
         }
         if let Some(why) = unchecked {
-            let text = format!("the work is in the worktree and was not committed, because it could not be checked: {why}");
-            self.emit(
-                task_id,
-                sid,
-                "note",
-                json!({"text": format!("Not committed: {text}."), "error": true}),
-            );
+            let (said, mut note) = self.not_saved_why(task_id, &why);
+            let text = format!("the work is in the worktree and was not committed, because it could not be checked: {said}");
+            note["text"] = json!(format!("Not committed: {text}."));
+            self.emit(task_id, sid, "note", note);
             self.note(task_id, "workroom", "work.problem", json!({"session": sid, "turn": ctx.turn_id, "what": "check", "why": clip(&why, 1000)}));
             problem.get_or_insert(text);
         } else if !files.is_empty() {
@@ -406,13 +403,11 @@ impl Engine {
             }
             Ok(None) => Ok(String::new()),
             Err(e) => {
-                let text = format!("the work is in the worktree but could not be committed: {e}");
-                self.emit(
-                    task_id,
-                    sid,
-                    "note",
-                    json!({"text": format!("Not committed: {text}."), "error": true}),
-                );
+                let (said, mut note) = self.not_saved_why(task_id, &e);
+                let text =
+                    format!("the work is in the worktree but could not be committed: {said}");
+                note["text"] = json!(format!("Not committed: {text}."));
+                self.emit(task_id, sid, "note", note);
                 self.note(task_id, "workroom", "work.problem", json!({"session": sid, "turn": ctx.turn_id, "what": "commit", "why": clip(&e, 1000)}));
                 Err(text)
             }

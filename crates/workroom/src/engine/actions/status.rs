@@ -213,8 +213,9 @@ impl Engine {
             // A step's limit on tries brought it here: `why` says which, and what went wrong before (`limits.rs`).
             "limit": own && open && flow.0["limit"] == json!(true),
             "offered": offered,
-            // The workflow is acting on it now: an agent it started, a command, or a list of actions.
-            "busy": acting || flow.0["running"].is_object(),
+            // The workflow is acting on it now: an agent it started, a command, or a list of actions. Not while its cut
+            // turn is kept for the person to see to the folder (`flow_waits_for_folder`).
+            "busy": acting || flow.0["running"].is_object() && flow.waiting() != "flagged",
             "running": flow.0["running"],
             "moves": flow.moves(),
             "last": flow.0["last"].as_array().cloned().unwrap_or_default(),

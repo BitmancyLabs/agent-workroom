@@ -580,7 +580,13 @@ impl Engine {
         } else {
             "Workroom was stopped while a review of an earlier version ran. This version runs no review of its own: a second agent that reads a change is a step of a workflow you write."
         };
-        self.tell(task_id, sid, text);
+        let task = self.row("tasks", task_id).unwrap_or_default();
+        if again && self.unread_for_turn(&task, writer::Ask::Nothing).is_some() {
+            let later = " by itself once git can read the task's folder";
+            self.tell(task_id, sid, &text.replace(" by itself", later));
+        } else {
+            self.tell(task_id, sid, text);
+        }
         // What the cut turn used until then, as the meter keeps it.
         let usage = self
             .db(|c| crate::budgets::meter_of(c, turn))
@@ -822,7 +828,9 @@ impl Engine {
         ) {
             Ok(commit) => commit,
             Err(e) => {
-                self.tell_failed(task_id, sid, &format!("What the interrupted turn wrote is in the worktree and was not committed: {}", clip(&e, 600)));
+                let (why, mut note) = self.not_saved_why(task_id, &e);
+                note["text"] = json!(format!("What the interrupted turn wrote is in the worktree and was not committed: {why}"));
+                self.emit(task_id, sid, "note", note);
                 None
             }
         };
