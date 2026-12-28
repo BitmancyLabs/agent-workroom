@@ -12,6 +12,11 @@ impl Engine {
         self.clock_seen.stamp(now());
         // Beside it, on a thread that waits for nothing: whether a part that new work needs is stuck (`health.rs`).
         self.start_held_watch(health::HELD_LOOK_EVERY);
+        // A unit test sets by hand what a look finds, and one between two of its steps would act on half of that. It calls
+        // the part that it is about; that the looks come by themselves is for the flow tests.
+        if cfg!(test) {
+            return;
+        }
         let me = Arc::downgrade(self);
         // Whether "Before you start" was not accepted at the last look; before the first, at this start.
         let mut unaccepted = self.require_consent().is_err();
