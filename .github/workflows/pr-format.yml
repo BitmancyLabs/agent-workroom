@@ -32,6 +32,6 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    uses: Ait0u5hi/gh-workflows/.github/workflows/reusable-pr-body.yml@084799655e13dc8a769b9648b55e7dedfd45a376
+    uses: Ait0u5hi/gh-workflows/.github/workflows/reusable-pr-body.yml@e5b1bf99302a4f0baf578f96851c69ed9065e9f7
     secrets:
       forbidden_words: ${{ secrets.PR_FORBIDDEN_WORDS }}
