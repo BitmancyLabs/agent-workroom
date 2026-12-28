@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-27",
+  "time": "23:15",
+  "kind": "fixed",
+  "title": "Finish no longer passes over a check that just failed",
+  "body": "When the project's check failed while Finish was asking you, the work went in and nobody told you. Now it stays out, the page says why, and Finish asks you again.",
+  "open": "",
+  "moved": []
+}

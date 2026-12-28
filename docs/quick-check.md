@@ -147,7 +147,8 @@ of the check (`check_when` is `finish`; in a plain folder the button is Keep the
   agent has put it right, and the check runs again. The tries of the two checks are counted each alone.
 - **You look past it as before**: when the full check of this very work failed or could not run, and you press Finish
   knowing that, it goes in. A failure counts as known once the task has left the line and says why: pressing Finish
-  again while it still stands there does not let it in.
+  again while it still stands there does not let it in. Nor does Finish when the check failed while its question was
+  open: the page says so, and asks anew when you press it again.
 - **You can ask for the full check at any time**, with Run the check on a task.
 
 While a task goes through a workflow of your own, that says what comes next, and Workroom sends its agent nothing of

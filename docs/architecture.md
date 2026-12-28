@@ -670,7 +670,8 @@ copy of your files. What it wrote comes back through one checked path, and you r
    meanwhile. Where the check waits for Finish (`check_when` is `finish`), work that no check has looked at as it is now
    does not go in: taking its place starts the check, or has it combined first where it clashes with what is there by
    then, so that it is checked once. A check that fails while the task stands in line sends it back, also when Finish is
-   pressed again meanwhile. What cannot be read just then is not known, and waits. One that clashes goes to its agent, as with the person's own Update, and is passed too
+   pressed again meanwhile. One that failed after the person was asked refuses their Finish: the request names the last
+   check that the question knew of (`checked`). What cannot be read just then is not known, and waits. One that clashes goes to its agent, as with the person's own Update, and is passed too
    (`engine/finish_combine.rs`, state `combines`). What comes of it is new work nobody has read: it is shown to the
    person, who finishes it, and it keeps its place for that. Where the person said so for the project
    (`projects.after_combine`), it goes in by itself once its check has passed; never in a project with a command after

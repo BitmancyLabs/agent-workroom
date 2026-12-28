@@ -10,7 +10,8 @@
 //!   (`Engine::merge_seen`).
 //! - **A check that still runs at Finish** is waited for, and others pass meanwhile. It passes: the task goes in. It
 //!   fails: the task leaves. A check that had failed before the task went into the line was theirs to look past; one that
-//!   fails while it stands there is not, however often Finish is pressed meanwhile (`checked`).
+//!   fails while it stands there is not, however often Finish is pressed meanwhile (`checked`). Nor is one that failed
+//!   after the person was asked and before they pressed: that Finish is refused ([`Engine::finish_still_known`]).
 //! - **Where the check waits for Finish** (`check::AT_FINISH`), work goes in only with a check of the very commit that
 //!   was finished: pressing Finish starts one where there is none, and the task waits for it as for one that still runs.
 //!   What the quick check said of it is no check, whatever it was. Work that clashes with what is in the project is
@@ -147,6 +148,17 @@ pub(super) fn kept_out(c: &Connection, task_id: i64, why: &str, head: &str) -> R
         params![why, task_id, head],
     )
     .map(|_| ())
+}
+
+/// The last of the task's checks that has ended by now, or an older number; 0 for none.
+fn last_check_ended(c: &Connection, task_id: i64) -> Result<i64, String> {
+    let last = db::one(
+        c,
+        "SELECT id, state FROM checks WHERE task_id = ?1 ORDER BY id DESC LIMIT 1",
+        params![task_id],
+    )?
+    .unwrap_or(Value::Null);
+    Ok(int(&last, "id") - i64::from(last["state"] == "running"))
 }
 
 /// Where the project's work is, as the person knows it.
@@ -524,13 +536,7 @@ impl Engine {
         self.db(|c| {
             // The last check that had ended when the task went into the line: what it said the person knew. A task that
             // stands there already keeps what was known then: how a check ended since is told when the task leaves.
-            let last = db::one(
-                c,
-                "SELECT id, state FROM checks WHERE task_id = ?1 ORDER BY id DESC LIMIT 1",
-                params![task_id],
-            )?
-            .unwrap_or(Value::Null);
-            let checked = int(&last, "id") - i64::from(last["state"] == "running");
+            let checked = last_check_ended(c, task_id)?;
             // One that was combined and shown keeps its place, and how often that was so.
             let shown = db::one(
                 c,
@@ -789,9 +795,13 @@ impl Engine {
     /// `GET /api/tasks/ID/diff`: what a task changed ([`Engine::diff`]), and what the confirm of Finish says of it:
     /// `check_first`, that the project's check runs on this work first and the task waits for it, and `online`, where the
     /// work is sent (null where it goes into the project here). `not_passed`: that its check did not pass on this work
-    /// (`Engine::not_passed`), where Finish waits for no check that could still say so.
+    /// (`Engine::not_passed`), where Finish waits for no check that could still say so. `checked`: the last check that had
+    /// ended, for the Finish to send back ([`Engine::finish_still_known`]). It is read first: a check that ends while the
+    /// rest is read counts as not told.
     pub fn diff_to_finish(&self, task_id: i64) -> R<Value> {
+        let checked = self.db(|c| last_check_ended(c, task_id))?;
         let mut diff = self.diff(task_id)?;
+        diff["checked"] = json!(checked);
         let task = self.row("tasks", task_id)?;
         let project = self.row("projects", int(&task, "project_id"))?;
         diff["online"] = self.finish_online_ask(&task, &project);
@@ -803,6 +813,33 @@ impl Engine {
             diff["not_passed"] = self.not_passed(task_id, text(&diff, "head"));
         }
         Ok(diff)
+    }
+
+    /// Refuse a Finish whose question spoke of an older check (`checked` in the request) than one of the same commit that
+    /// did not pass since: nobody was told of that one. A request without the number is let by, and so is a task that stands
+    /// in the line: its row keeps what was known.
+    pub(super) fn finish_still_known(&self, task_id: i64, project: &Value, body: &Value) -> R<()> {
+        let (head, Some(told)) = (text(body, "head"), body["checked"].as_i64()) else {
+            return Ok(());
+        };
+        if self.in_finish_line(task_id) {
+            return Ok(());
+        }
+        let row =
+            json!({"task_id": task_id, "project_id": project["id"], "seen": head, "checked": told});
+        match self.finish_check(&row) {
+            // One that a person stopped says nothing of the work.
+            Check::Failed(why) if self.not_passed(task_id, head)["state"] != check::NOT_NEEDED => {
+                Err(no(
+                    409,
+                    format!(
+                        "Not finished: {}. It ended after you looked. Look again, then finish.",
+                        why.trim_end_matches('.')
+                    ),
+                ))
+            }
+            _ => Ok(()),
+        }
     }
 
     /// How the check stands for a task that goes into the line now: whatever a check has said by now is known.

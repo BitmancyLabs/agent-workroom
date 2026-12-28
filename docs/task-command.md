@@ -80,7 +80,8 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
   Where the check failed and the work is not at fault, run `check` again first. `--anyway` finishes it as it is.
   Where its check had not passed on what went in, the answer says so, and so do the task's conversation and the record.
   A check that fails while the task stands in line is not looked past, by a second `finish` or by `--anyway`: the task
-  leaves the line first, with the reason. `finish` ends with 1 where the check it needs could not be started.
+  leaves the line first, with the reason. One that fails while `finish` is at work refuses it, also with `--anyway`: run
+  it again once you know. `finish` ends with 1 where the check it needs could not be started.
   `--head COMMIT` finishes it only if its branch is still at the commit you looked at. `show` prints it so, on its line
   `Commit:`, where the task has work of its own.
 - **`finish` in a project whose finished work goes online** (its setting *How finished work goes in*) sends nothing at
