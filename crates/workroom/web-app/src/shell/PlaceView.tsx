@@ -14,7 +14,7 @@ import { RecordView, SandboxView } from "../views/Record";
 
 /** How a place fills its frame (page.css). A task, its side questions, and in a `narrow` place an open team chat, fill it: a conversation that
  *  scrolls on its own, with its reply box docked under it. In a wider one an open team chat takes the frame's height under
- *  the page's head (pages/Team.tsx), and an open workflow does for its graph (pages/Workflows.tsx); in a narrow one that
+ *  the page's head (pages/Team.tsx), and an open workflow does for its graph (pages/workflows/Editor.tsx); in a narrow one that
  *  one scrolls as a page. */
 export function frameClass(route: Route, narrow: boolean): string {
   const room = route.view === "team" && !!route.path[0], workflow = route.view === "workflows" && !!route.path[1];

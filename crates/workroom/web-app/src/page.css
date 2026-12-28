@@ -365,7 +365,7 @@ table.projects td { vertical-align:middle; }
 .full > :is(#task, #beside-task) { flex:1; }
 /* An open team chat (pages/Team.tsx): the page takes the frame's height, and the room the height left under its head, so
    what was said scrolls on its own and the message box stays docked at the bottom; in a narrow place it is the whole
-   frame, as a task is. An open workflow (pages/Workflows.tsx) too: its graph takes the height left. */
+   frame, as a task is. An open workflow (pages/workflows/Editor.tsx) too: its graph takes the height left. */
 :is(#main, #beside-main).room { display:flex; flex-direction:column; padding-bottom:20px; }
 :is(#main, #beside-main):is(.room, .full) > .view.kit:not([hidden]) { display:flex; flex-direction:column; flex:1; min-height:0; }
 :is(#task, #beside-task) { display:grid; grid-template-columns:minmax(0, 1fr) 320px; width:100%; min-height:0; position:relative; }
