@@ -52,7 +52,7 @@ def two_projects(w, name):
 # seconds: 35
 def held_nowhere(base, others):
     """A Discard that would take a repository's own commits with it is refused, names the folder and why, and changes nothing.
-    The second press sets the folder aside whole. A submodule's history is not in its folder, so it is refused each time."""
+    The second press sets the folder aside whole, a submodule with its history too (more of that: flow_cut_off.py)."""
     w = Copies(base, others, "hn")
     h = w.h
 
@@ -105,10 +105,13 @@ def held_nowhere(base, others):
             # On no branch, as the update leaves it. Named after the task: the same commit made twice in one second is one, and
             # the first is online by the time of the second.
             (copy / "lib" / "new.txt").write_text("new\n"); git(copy / "lib", "add", "-A"); git(copy / "lib", "commit", "-q", "-m", f"new {t}")
-            for press in ("first", "second"):
-                said = refused(w, t, [copy], f"a submodule with a commit of its own, the {press} press", "Commit and push what is in that repository, or, if nobody needs it, take its folder out.")
-                check(f"the folder 'lib' {COMMITS}, and {APART}" in said and "set aside" not in said, "it says why", said)
+            said = refused(w, t, [copy], "a submodule with a commit of its own")
+            check(f"the folder 'lib' {COMMITS}. " in said and APART not in said, "it says why", said)
             return t, copy
+        t, copy = with_commit()
+        status, said = w.discard(t)
+        at = pathlib.Path((w.places(t) or ["/nowhere"])[-1])
+        check(status == 200 and not copy.exists() and git(at / "lib", "log", "-1", "--format=%s") == f"new {t}\n", "pressed again, it is set aside with its history", said)
         t, copy = with_commit()
         git(copy / "lib", "push", "-q", "origin", "HEAD:refs/heads/new")
         status, said = w.discard(t)
