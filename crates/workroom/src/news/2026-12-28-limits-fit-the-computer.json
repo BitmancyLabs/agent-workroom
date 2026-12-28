@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-28",
+  "time": "00:19",
+  "kind": "improved",
+  "title": "Room for longer checks and bigger builds",
+  "body": "A check or setup may now take an hour, and an agent may use half of this computer's memory. If your projects need more or less, change both in Settings.",
+  "open": "settings",
+  "moved": []
+}

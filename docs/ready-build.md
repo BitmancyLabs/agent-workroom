@@ -17,7 +17,8 @@ yours. A project with nothing to build needs none, and notices nothing. It is of
   After five minutes it lets no more go first and keeps its place in the line: the tasks that start meanwhile would each
   build what it is to save them. The next one goes on from the one before, so it takes as long as what changed; after a
   file was removed or renamed it is made from nothing, but for what [Cargo](#what-cargo-built) built. Once it has begun it
-  is a heavy command like any other, and may take 45 minutes at most.
+  is a heavy command like any other, and may take as long as a check may (`machine.command_minutes`), six
+  hours where that has no end: nobody watches it, and the next project's build waits for it.
 - No task is at hand, so the folders that a check carries in from one, such as installed packages, are not there. A build
   that needs them has the check's prepare step install them.
 - What it keeps is what the command leaves in folders at the top of the project that its ignore rules leave out

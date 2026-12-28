@@ -30,6 +30,7 @@ mod installed;
 mod keys;
 mod keys_cli;
 mod machine_checks;
+mod memory;
 mod orgs;
 mod page_reads;
 mod password;

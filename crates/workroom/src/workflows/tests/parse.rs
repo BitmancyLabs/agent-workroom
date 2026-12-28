@@ -906,7 +906,7 @@ fn each_thing_that_is_wrong_refuses_the_file_and_says_where() {
         ),
         (
             with("timeout: 600", "timeout: 0"),
-            "timeout must be a whole number from 1 to 3600",
+            "timeout must be a whole number from 1 to 86400",
         ),
         (
             with("timeout: 600", "timeout: 99999"),

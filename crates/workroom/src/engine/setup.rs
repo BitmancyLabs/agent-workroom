@@ -31,8 +31,6 @@ use super::*;
 
 /// The longest command taken.
 pub(super) const MAX_SETUP: usize = 2000;
-/// The longest a setup may run before Workroom ends it.
-const SETUP_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// How much of the end of what it printed is read.
 const MAX_SETUP_OUTPUT: usize = 16 * 1024;
 /// How much of that the conversation and the record keep.
@@ -50,7 +48,7 @@ pub(super) struct SetupEnd {
 }
 
 /// A setup's end, from how its command and each part of it (`parts/`) ended behind the fence.
-fn setup_end(followed: &parts::Followed, ran: Fenced) -> SetupEnd {
+fn setup_end(followed: &parts::Followed, ran: Fenced, limits: check::Limits) -> SetupEnd {
     let output = ran.output;
     let stopped = matches!(ran.end, FencedEnd::Stopped);
     let (ok, exit_code, why) = match ran.end {
@@ -59,14 +57,7 @@ fn setup_end(followed: &parts::Followed, ran: Fenced) -> SetupEnd {
         FencedEnd::Stopped => (false, None, "it was stopped by a person".to_string()),
         FencedEnd::ByWorkroom(why) => (false, None, format!("Workroom stopped it: {why}")),
         // Only an agent's run is ended for its silence.
-        FencedEnd::TimedOut | FencedEnd::Silent => (
-            false,
-            None,
-            format!(
-                "it ran longer than {} minutes and was ended",
-                SETUP_TIMEOUT.as_secs() / 60
-            ),
-        ),
+        FencedEnd::TimedOut | FencedEnd::Silent => (false, None, limits.ran_out(&ran.end)),
         FencedEnd::Ended(Outcome::Program(0) | Outcome::Unrecorded(0)) => {
             match verdict::of_parts(&followed.judge(0, &ran.said)) {
                 Ok(why) => (true, Some(0), why.unwrap_or_default()),
@@ -392,7 +383,7 @@ impl Engine {
             let _ = fence::remove::empty_dir(&top);
         }
         crate::fsutil::private_dir(dir)?;
-        let limits = check::Limits::from(SETUP_TIMEOUT)
+        let limits = check::Limits::as_set(self.command_time())
             .within(ceiling)
             .open(open);
         let mut start = self.start_for(what, dir, open.is_some());
@@ -424,8 +415,8 @@ impl Engine {
         {
             start.scope = Some(Scope {
                 unit: None,
-                memory_max: limits.memory_max("4G"),
-                tasks_max: 512,
+                memory_max: limits.memory_max(self.sandbox_memory(false)),
+                tasks_max: super::sandbox_room::TASKS_MAX,
                 extra_props: Vec::new(),
             });
         }
@@ -453,7 +444,7 @@ impl Engine {
                 Some(stop),
                 None,
             );
-            ends.push(setup_end(&followed, ran));
+            ends.push(setup_end(&followed, ran, limits));
         }
         fence.stop();
         after(fence.work_copy());
@@ -1012,6 +1003,10 @@ mod tests {
         );
     }
 
+    fn ended(followed: &parts::Followed, ran: Fenced) -> SetupEnd {
+        setup_end(followed, ran, check::Limits::from(Duration::from_secs(60)))
+    }
+
     #[test]
     fn only_an_end_with_0_is_a_setup_that_went_well() {
         let one = parts::Followed::new("npm ci", true);
@@ -1022,9 +1017,9 @@ mod tests {
             said: Vec::new(),
         }
         };
-        assert!(setup_end(&one, ran(FencedEnd::Ended(Outcome::Program(0)))).ok);
-        assert!(setup_end(&one, ran(FencedEnd::Ended(Outcome::Unrecorded(0)))).ok);
-        let failed = setup_end(&one, ran(FencedEnd::Ended(Outcome::Program(1))));
+        assert!(ended(&one, ran(FencedEnd::Ended(Outcome::Program(0)))).ok);
+        assert!(ended(&one, ran(FencedEnd::Ended(Outcome::Unrecorded(0)))).ok);
+        let failed = ended(&one, ran(FencedEnd::Ended(Outcome::Program(1))));
         assert!(!failed.ok && failed.exit_code == Some(1));
         assert!(
             failed.why.contains("network"),
@@ -1040,7 +1035,7 @@ mod tests {
             FencedEnd::Ended(Outcome::Killed(9)),
         ] {
             let by_a_stop = matches!(end, FencedEnd::Stopped);
-            let ended = setup_end(&one, ran(end));
+            let ended = ended(&one, ran(end));
             assert!(!ended.ok && ended.stopped == by_a_stop);
         }
     }
@@ -1054,7 +1049,7 @@ mod tests {
                 output,
                 said,
             };
-            setup_end(&followed, ran)
+            ended(&followed, ran)
         };
         let hidden = end("sh -c 'exit 3' | tail -5");
         assert!(!hidden.ok && hidden.exit_code == Some(0));

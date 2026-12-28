@@ -387,6 +387,7 @@ mod tests {
             memory: true,
             files: true,
             check: Some(json!({"check_command": "make test"})),
+            check_time: None,
             web: Some(WebTools {
                 searches: Some(Service::Exa),
                 own: Own::Nothing,

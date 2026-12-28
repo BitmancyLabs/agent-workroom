@@ -123,6 +123,8 @@ pub(super) struct Given {
     pub files: bool,
     /// Its project, when that has a check, a quick check or both.
     pub check: Option<Value>,
+    /// The time a command it runs with that check may take, none for as long as it needs.
+    pub check_time: Option<Duration>,
     pub web: Option<web::WebTools>,
     /// Whose notes and skills it may suggest a change of: a named agent the person has not set to suggest nothing.
     pub suggests: Option<suggestions::May>,
@@ -171,7 +173,7 @@ impl Given {
             l.extend(project_files::file_tools());
         }
         if let Some(project) = &self.check {
-            l.push(check_fix::check_tool(project));
+            l.push(check_fix::check_tool(project, self.check_time));
         }
         if let Some(web) = &self.web {
             l.extend(web.list());
@@ -316,6 +318,7 @@ impl Engine {
             memory: self.memory_for(task_id),
             files: self.files_for(task_id),
             check: self.checked_project(task_id),
+            check_time: self.command_limit(),
             web: self.web_for(task_id),
             suggests: self.may_suggest_for(task_id),
             skills: self.may_read_skills(task_id),

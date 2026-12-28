@@ -27,7 +27,7 @@ use std::time::Instant;
 use super::*;
 
 /// The longest a download may run.
-const DOWNLOAD_TIME: Duration = Duration::from_secs(10 * 60);
+const DOWNLOAD_TIME: Duration = Duration::from_secs(60 * 60);
 /// How much of the end of what it printed is kept.
 const KEPT: usize = 3000;
 /// The hosts pip and uv download from: an agent whose network reaches them is not told to stay off the index.

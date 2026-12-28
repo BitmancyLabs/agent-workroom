@@ -106,12 +106,13 @@ pub(super) type Cut = (i64, String, i64, u64);
 /// remembered: a restart waits longer for a command that runs, never for a line of this list.
 pub(super) const CUT_KNOWN_FOR: i64 = 24 * 60 * 60;
 
-/// The longest a command that a restart cut before may run before a restart stops waiting for it: Workroom's own
-/// limit for the longest check (`check::HEAVY_CHECK_TIMEOUT`), counted from when the command began.
+/// The longest a command that a restart cut before may run before a restart stops waiting for it, counted from when the
+/// command began: the time a check has when the person set none. Where they set more it stays an hour: nothing new starts
+/// while a restart waits.
+const CUT_WAITED_FOR: u64 = 60 * 60;
+
 fn waited_at_most() -> Duration {
-    Duration::from_secs(crate::clock::minutes_waited(
-        check::HEAVY_CHECK_TIMEOUT.as_secs(),
-    ))
+    Duration::from_secs(crate::clock::minutes_waited(CUT_WAITED_FOR))
 }
 
 /// How long a restart still waits, past its own time, for a command that has run for `ran`: for one of a kind a
@@ -1178,7 +1179,7 @@ impl Lines {
 }
 
 /// The GB that must be free for one more heavy command when the person set none, in bytes: a quarter of the machine's
-/// memory, and no more than a check may take in its sandbox (8 GB). None where the machine's memory cannot be read.
+/// memory, and no more than 8 GB. None where the machine's memory cannot be read.
 fn own_need(total: Option<u64>) -> u64 {
     total.map_or(0, |t| (t / 4).min(8 * turn_line::GB))
 }
@@ -1217,7 +1218,7 @@ fn short_words(short: Option<Short>, has: &Has, must: u64, small: bool) -> Strin
 impl Engine {
     fn has_room(&self) -> Has {
         let agents = self.agents();
-        let (total, free) = turn_line::memory();
+        let (total, free) = crate::memory::all_and_free();
         Has {
             most: agents.machine_commands,
             need: agents

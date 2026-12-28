@@ -1127,9 +1127,9 @@ impl Engine {
         if scoped {
             start.scope = Some(Scope {
                 unit: None,
-                // A browser runs many processes and threads: the agent's sandbox then gets what a check with one gets.
-                memory_max: if browsers { "8G" } else { "4G" }.to_string(),
-                tasks_max: if browsers { 4096 } else { 512 },
+                // With a browser the agent's sandbox gets what a check with one gets.
+                memory_max: sandbox_room::as_systemd(self.sandbox_memory(browsers)),
+                tasks_max: sandbox_room::TASKS_MAX,
                 extra_props: Vec::new(),
             });
         }

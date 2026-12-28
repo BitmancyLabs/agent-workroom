@@ -6,4 +6,4 @@
   has passed and says "only the second time", with what failed the first time, in the conversation and in the
   check's output. One that fails again says both times. It costs time: every check of the commit is waited for
   before the ask, the second run takes its own, and a real fault that names no changed file reaches the agent
-  only after it. Both runs together have the check's 45 minutes.
+  only after it. Both runs together have the time of one check.

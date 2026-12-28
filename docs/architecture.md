@@ -475,7 +475,7 @@ copy of your files. What it wrote comes back through one checked path, and you r
    A project can have its check run in its own CI on GitHub instead (`engine/check_ci.rs`, `check_ci`), when you turn
    it on: Workroom makes a commit of the task commit's files by your git identity, pushes it as you, with your git
    hooks, to `workroom-check/tN` on the project's GitHub remote (made new each time, deleted once read), waits
-   for that commit's checks and check suites (`gh api` on the repository the push went to, 45 minutes at most, and
+   for that commit's checks and check suites (`gh api` on the repository the push went to, as long as a check may take, `machine.command_minutes`, and
    as long again before that where GitHub is slow to begin the commit's run), and
    reads a failed GitHub Actions job's log for what failed. Handed over of it are the lines that said something
    failed, the first of them with a few lines around (8 before and 5 after, so a deep traceback lacks its outer
@@ -492,8 +492,8 @@ copy of your files. What it wrote comes back through one checked path, and you r
    sent to the agent, and its page is shown to you. A failure of the code's own beside it goes back as ever, with its
    own log only. Your CI must run on pushes to `workroom-check/*`; when no check starts within 4 minutes and GitHub
    has made no run of the commit, the check could not run. A run that GitHub has made and not begun, because its
-   machines are all taken or an earlier run of the branch goes first, is waited for (45 minutes at most): the task
-   says that the check has not begun yet, and the 45 minutes of the run itself count from when its first check is
+   machines are all taken or an earlier run of the branch goes first, is waited for (as long again at most): the task
+   says that the check has not begun yet, and the time of the run itself counts from when its first check is
    there. Until the commit's run is found, the task says which stretch the check is in and since when (fetching the
    base, asking the remote for an old branch, taking that away, pushing, waiting for a run), once that has lasted 5
    seconds; the check's output keeps how long each took. Each of these calls has five minutes. One that runs out is
@@ -523,15 +523,17 @@ copy of your files. What it wrote comes back through one checked path, and you r
    meanwhile waits for the run it finds and does not ask again. When GitHub refuses the ask, the first failure
    stands and the output says why. Where GitHub refuses that ask, or the ask to cancel a run of a check that is
    stopped or gives up waiting for the run to begin, for lack of permission, the check also says once which
-   permission gh's key needs ("Actions: Read and write" for the repository). The 45 minutes hold for both
+   permission gh's key needs ("Actions: Read and write" for the repository). The time a check may take holds for both
    times together: past them the check could not run, which goes to you and not to the agent.
    What else a check may use is yours to turn on, for each project: sandboxes of its own (the calls
    that takes are open in the check's sandbox, which has no relay to the network; of the agents, they are open to Claude
    Code alone, for the sandbox it puts each command in:
    [below](#claude-codes-sandbox-inside-workrooms)), and this machine's Playwright browsers, read-only, with
-   `/etc/fonts`. A check with either may run 4096 processes, use 8 GiB and run 45 minutes; a plain one 512, 4 GiB and 15 minutes. With the browsers on, the
+   `/etc/fonts`. Every sandbox may run 4096 processes and hold as much memory as `machine.sandbox_memory` says: half of the
+   machine's when nothing is set, at least 4 GiB, and at least 8 GiB for a check with either. Every check, and a setup, may take
+   as long as `machine.command_minutes` says, an hour when nothing is set (`engine/sandbox_room.rs`). With the browsers on, the
    agent's own sandbox gets them as well (`check_fix::BrowserParts`: the folder in `PLAYWRIGHT_BROWSERS_PATH`, links
-   to its newest Chromium first on the `PATH`, `/etc/fonts`) and a check's limits (4096 processes, 8 GiB), so the
+   to its newest Chromium first on the `PATH`, `/etc/fonts`) and such a check's memory, so the
    agent can drive a page itself; its browser reaches no more of the network than the agent does. An ACP agent's conversation that goes on (loaded again, or kept open) is told the project's note
    on its work again when it changed since the conversation was last told it (`sessions.told_work`), so an agent
    whose conversation began before the project had a check, or before `run_check`, learns of them.
@@ -1692,7 +1694,7 @@ it was before. What is promised of them:
   (`PIP_FIND_LINKS`, `UV_FIND_LINKS`, `PIP_NO_INDEX`, `UV_OFFLINE`); nothing of Workroom's own environment is passed. Its words go to the fence as they are written: no shell, nothing filled
   in. Its output is cut to its last 32 KB, has anything shaped like a sign-in token taken out, and is kept as an
   event; the record has its hash. What it writes does not come back to the task's branch. It may run for its
-  `timeout` (an hour at most) and is ended with everything it started. It starts only after "Before you start" is
+  `timeout` (a day at most) and is ended with everything it started. It starts only after "Before you start" is
   accepted. That text does not name workflow commands: a command reaches less than the agent the text already
   describes (the same fence, no network, no sign-in), and a change that only lets less happen asks nothing
   (`consent::covers`). A test in `crates/workroom/tests/flow_workflow_actions.py` holds the fence: the command cannot read a file outside the
@@ -1798,7 +1800,7 @@ it was before. What is promised of them:
   long it had run (one row of `upkeep`, `engine/kept_places.rs`), and the start after it knows them by task and kind
   of command (every `run_check` of a task's agent is one kind). While the task's next command of that kind runs, a
   restart waits until it has ended by itself and what follows its end is done (a check's result is written), at
-  most until the command has run for as long as a check may (45 minutes from its start); not when it was asked for
+  most until the command has run for an hour from its start; not when it was asked for
   "now", and never past a cap. The other commands that run are not waited for longer: they are cut when that one has
   ended and what follows its end is done, half a minute after its end at the most. `until` in `GET /api/restart` is the later time, `usual` the time that was set, and the item says
   `cut_before` where the restart does wait longer for it; the record's `workroom.restart` names in
@@ -1810,7 +1812,7 @@ it was before. What is promised of them:
   command that hangs holds up one restart, not every one. (An entry whose command never runs as long again stays for
   its day: a restart then waits for the task's commands of that kind until they end by themselves.) A project's ready-made
   build is not remembered: it gives way by itself. The price: while such
-  a restart waits, no new turn and no new long command starts for anyone, for up to 45 minutes in place of ten;
+  a restart waits, no new turn and no new long command starts for anyone, for up to an hour in place of ten;
   "Restart now" ends that. From the ask on no new turn starts and no new
   command that takes long (none that goes through that line, also one known to be small): a turn that asks for one
   stands in line and is told why; what an agent runs itself in its sandbox, such as git or reading files, goes on. A

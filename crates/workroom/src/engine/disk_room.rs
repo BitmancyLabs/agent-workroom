@@ -42,10 +42,11 @@ use crate::clock::minutes_waited;
 use crate::copy_size::bytes_words;
 use crate::disk::free_now;
 
-/// The room looked after when the person set none: a tenth of the disk, at least and at most this many GB, and never
-/// more than a quarter of the disk.
+/// The room looked after when the person set none: a twentieth of the disk, at least and at most this many GB, and never
+/// more than a quarter of the disk. It is room for the next few builds, not a share of the disk to keep empty: a laptop's
+/// disk is often nine tenths full for good, and its owner would lose every kept build and be told of it each day.
 const LEAST_GB: u64 = 5;
-const MOST_GB: u64 = 50;
+const MOST_GB: u64 = 20;
 /// How long a task must have been still before what it keeps goes for want of room: a person who reads its work often
 /// has one more word for it. The less is free the shorter it is, down to the short one at half of the room
 /// ([`still_secs`]).
@@ -163,7 +164,7 @@ struct Of {
 fn own_floor(total: Option<u64>) -> u64 {
     const GB: u64 = 1 << 30;
     total.map_or(0, |t| {
-        (t / 10).clamp(LEAST_GB * GB, MOST_GB * GB).min(t / 4)
+        (t / 20).clamp(LEAST_GB * GB, MOST_GB * GB).min(t / 4)
     })
 }
 

@@ -349,8 +349,8 @@ impl Engine {
         {
             start.scope = Some(Scope {
                 unit: None,
-                memory_max: "4G".to_string(),
-                tasks_max: 512,
+                memory_max: sandbox_room::as_systemd(self.sandbox_memory(false)),
+                tasks_max: sandbox_room::TASKS_MAX,
                 extra_props: Vec::new(),
             });
         }

@@ -385,7 +385,7 @@ pub(super) const CHOICE_LABELS: [(&str, Labels); 8] = [
 pub(super) const ALLOW_ASK_DENY: &[&str] = &["allow", "ask", "deny"];
 
 /// Every setting, in the order `workroom config list`, the page and docs/settings.md show them.
-pub const SETTINGS: [Setting; 46] = [
+pub const SETTINGS: [Setting; 48] = [
     Setting::new(
         "home",
         "WORKROOM_HOME",
@@ -485,13 +485,13 @@ pub const SETTINGS: [Setting; 46] = [
             unit: "minutes",
             zero: "do not wait",
         },
-        "how many minutes a restart of Workroom, such as for an update, waits at most for running checks and other commands that take long to end; it does not wait for turns: one that runs is cut and goes on by itself after the restart, and no new turn or long command starts meanwhile. A command that an earlier restart cut is waited for past this time, until it ends by itself, 45 minutes from its start at the most (default 10; 0: do not wait)",
+        "how many minutes a restart of Workroom, such as for an update, waits at most for running checks and other commands that take long to end; it does not wait for turns: one that runs is cut and goes on by itself after the restart, and no new turn or long command starts meanwhile. A command that an earlier restart cut is waited for past this time, until it ends by itself, an hour from its start at the most (default 10; 0: do not wait)",
     )
     .default("10")
     .page(
         "general",
         "How long an update waits for running commands",
-        "How many minutes a restart of Workroom, such as for an update, waits at most for checks and other long commands that are running to end. It does not wait for agents' turns: a turn that runs is cut and goes on by itself after the restart. No new turn and no new check starts meanwhile. A check that an earlier restart ended is waited for longer: until it is through, up to 45 minutes from its start. 0: it does not wait.",
+        "How many minutes a restart of Workroom, such as for an update, waits at most for checks and other long commands that are running to end. It does not wait for agents' turns: a turn that runs is cut and goes on by itself after the restart. No new turn and no new check starts meanwhile. A check that an earlier restart ended is waited for longer: until it is through, up to an hour from its start. 0: it does not wait.",
     )
     .empty_is_default(),
     Setting::new(
@@ -742,6 +742,41 @@ pub const SETTINGS: [Setting; 46] = [
         "GB of this machine's memory that must be free for a heavy command to start while another goes. While less is free it waits in line, and starts by itself; one alone always starts. Empty: a quarter of this machine's memory, at most 8 GB. 0: no limit.",
     )
     .empty_is_default(),
+    // What one command and one sandbox may take (`engine::sandbox_room`). An hour by default, as hosted build services
+    // give; a week at most, so that what hangs ends some day unless the person says never.
+    Setting::new(
+        MACHINE_COMMAND_MINUTES,
+        "WORKROOM_MACHINE_COMMAND_MINUTES",
+        Shape::Count {
+            most: 7 * 24 * 60,
+            unit: "minutes",
+            zero: "as long as it takes",
+        },
+        "how many minutes a project's check, its setup, the command that writes files again and a check an agent runs with run_check may take before Workroom ends them; for a check in the project's CI, how long Workroom waits for it (default 60; 0: as long as it takes)",
+    )
+    .default("60")
+    .page(
+        "agent",
+        "Checks and setups may take",
+        "How many minutes a project's check, its setup, or a check an agent asks for may take before Workroom ends it. A check in the project's CI is waited for as long. Give more when your tests take longer. Time in line for a place on this machine does not count. 0: as long as it takes.",
+    )
+    .empty_is_default(),
+    Setting::new(
+        MACHINE_SANDBOX_MEMORY,
+        "WORKROOM_MACHINE_SANDBOX_MEMORY",
+        Shape::Count {
+            most: 65_536,
+            unit: "GB",
+            zero: "no limit",
+        },
+        "how many GB of this machine's memory one sandbox may hold: an agent with its commands, a check, a setup or a workflow's command; what takes more is ended by the system (default: half of the machine's memory, at least 4, and 8 where the project's check may start sandboxes or browsers; 0: no limit)",
+    )
+    .page(
+        "agent",
+        "Memory one agent or check may use",
+        "GB of this machine's memory that one agent with its commands, or one check, may hold. What takes more is ended. Empty: half of this machine's memory, at least 4 GB, and at least 8 GB where the project's check may start sandboxes or browsers. 0: no limit.",
+    )
+    .empty_is_default(),
     // Below it commands that run are paused (`engine::memory_watch`).
     Setting::new(
         MACHINE_PAUSE_BELOW,
@@ -768,12 +803,12 @@ pub const SETTINGS: [Setting; 46] = [
             unit: "GB",
             zero: "never",
         },
-        "how many GB of the disk with Workroom's data are to stay free: while less is free, Workroom removes what its own test runs built for tasks, the task that has been still the longest first, until there is enough; the next run builds it again (default: a tenth of the disk, at least 5 and at most 50; 0: never)",
+        "how many GB of the disk with Workroom's data are to stay free: while less is free, Workroom removes what its own test runs built for tasks, the task that has been still the longest first, until there is enough; the next run builds it again (default: a twentieth of the disk, at least 5 and at most 20; 0: never)",
     )
     .page(
         "agent",
         "Keep room free on the disk",
-        "GB of the disk that are to stay free. While less is free, Workroom removes what its own test runs built for tasks nobody works on, the one that has been still the longest first, and only until there is enough. The next run builds it again and takes longer; nothing you or an agent wrote is touched. Empty: a tenth of the disk, at least 5 GB and at most 50 GB. 0: never.",
+        "GB of the disk that are to stay free. While less is free, Workroom removes what its own test runs built for tasks nobody works on, the one that has been still the longest first, and only until there is enough. The next run builds it again and takes longer; nothing you or an agent wrote is touched. Empty: a twentieth of the disk, at least 5 GB and at most 20 GB. 0: never.",
     )
     .empty_is_default(),
     // As long as Gradle and GitHub keep a build nobody used.
@@ -1099,7 +1134,7 @@ pub const PROJECT_KEYS: [&str; 12] = keys_where(Flag::Project, false);
 pub(super) const FOLLOW_THE_KIND: [&str; 4] = keys_where(Flag::FollowsKind, true);
 
 /// Settings whose empty value means the default, not none.
-pub(super) const EMPTY_IS_DEFAULT: [&str; 32] = keys_where(Flag::EmptyIsDefault, false);
+pub(super) const EMPTY_IS_DEFAULT: [&str; 34] = keys_where(Flag::EmptyIsDefault, false);
 
 /// Is `v` a value the setting can have? Only what can be told from the value alone: a folder, a kind, a rule, a
 /// list of places is checked where it is used, in [`check_all`].

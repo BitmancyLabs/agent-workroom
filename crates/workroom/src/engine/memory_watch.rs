@@ -487,12 +487,12 @@ impl Engine {
                         return;
                     };
                     let floor = engine.agents().machine_pause_below.map_or_else(
-                        || command_memory::own_floor(turn_line::memory().0),
+                        || command_memory::own_floor(crate::memory::all_and_free().0),
                         |n| n * turn_line::GB,
                     );
                     let (wait, news) = engine
                         .memory_watch
-                        .look(&mut eye, floor, || turn_line::memory().1);
+                        .look(&mut eye, floor, || crate::memory::all_and_free().1);
                     for n in news {
                         engine.emit(
                             n.task,
