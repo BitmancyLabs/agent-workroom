@@ -44,6 +44,12 @@ const MANY_FILES: u64 = 10_000;
 const KEPT_SECS: i64 = 24 * 3600;
 const SET_ASIDE: &str = "set-aside";
 const FOLDER: &str = "folder";
+/// How long work that did not come out of a sandbox can still be brought back, without the last full stop. The agent's
+/// copy outlives its program, but not a new sandbox: that one is filled from the task, and the old copy is put aside
+/// whole, with a note that says where (`live_for`).
+pub(super) const UNTIL_A_NEW_ONE: &str =
+    " If Workroom restarts first, or this task gets newer files or other settings, \
+    the agent starts without this work, and Workroom keeps it in a folder and says which";
 
 /// How much of a copy's limits something takes.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -896,13 +902,10 @@ impl Engine {
                 named(work, &new, total.by_files(&limits))
             ));
         }
-        // The agent's copy outlives its program, but not a new sandbox: that one is filled from the task, and the old
-        // copy is put aside whole, with a note that says where (`live_for`).
         text.push_str(
-            " Nothing is deleted. Tell the agent in your next message what to remove or make smaller. If Workroom \
-             restarts first, or this task gets newer files or other settings, the agent starts without this work, and \
-             Workroom keeps it in a folder and says which",
+            " Nothing is deleted. Tell the agent in your next message what to remove or make smaller.",
         );
+        text.push_str(UNTIL_A_NEW_ONE);
         let details = format!(
             "The work could not be brought out of the sandbox: {why}\nIt is still in the sandbox's work copy: {}",
             work.display()

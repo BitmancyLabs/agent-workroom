@@ -36,8 +36,9 @@ export const hasCheck = (v: any) => !!v.project.check_command || !!(v.task.also?
 // failed on this version and can run again (`again`, set in `useFinish`), that way comes first. It says to finish once the
 // check has passed, not that Finish waits. A check that fails while the question stands open refuses the Finish
 // (`checked` in `useFinish`), and the next question names it.
+// Before that, what its agent wrote and Workroom could not bring back (`left_behind`, the server's words): it is not in this.
 const checkStands = (diff: any, whose = "The project's check", goes = "takes the work in") =>
-  (!diff?.not_passed ? "" : `${whose} ${diff.not_passed.words}${diff.not_passed.current ? " on this version" : ""}. ` + (diff.again
+  (!diff?.left_behind ? "" : `${diff.left_behind} Finish ${goes} without them. `) + (!diff?.not_passed ? "" : `${whose} ${diff.not_passed.words}${diff.not_passed.current ? " on this version" : ""}. ` + (diff.again
     ? `It can run again first: press “Run the check” in the task's details, and finish once it has passed. Only what that check finds counts. Or Finish ${goes} as it is, although its check failed. `
     : `Finish ${goes} all the same. `));
 

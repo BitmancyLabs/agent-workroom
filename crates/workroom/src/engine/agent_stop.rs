@@ -47,8 +47,8 @@ pub(super) fn keep_in(c: &Connection, kept: &Kept) -> Result<(), String> {
 }
 
 /// What the agent is told when a turn that its pause stopped goes on. `asked`: the questions it had asked the person that
-/// nobody had answered.
-fn told_again(request: &str, access: Access, asked: &[String]) -> String {
+/// nobody had answered. `written`: what became of what it had written (`written_so_far`).
+fn told_again(request: &str, access: Access, written: &str, asked: &[String]) -> String {
     if rest::is_agent_command(request) {
         return request.trim().to_string();
     }
@@ -57,7 +57,7 @@ fn told_again(request: &str, access: Access, asked: &[String]) -> String {
         Access::Tries => {
             " What you had tried in your working folder is gone with that copy: the folder is made anew from the item's work."
         }
-        Access::Writes => " What you had written so far was kept.",
+        Access::Writes => written,
     };
     let asked = if asked.is_empty() {
         String::new()
@@ -149,8 +149,10 @@ impl Engine {
             }
             (None, None) => {
                 let ask = self.ask_of(task_id, turn_id).stored_ask();
+                let written =
+                    not_kept::written_so_far(self.not_brought_back(task_id).is_some(), false);
                 (
-                    told_again(request, access, &self.questions_left(turn_id)),
+                    told_again(request, access, written, &self.questions_left(turn_id)),
                     String::new(),
                     if ask.is_empty() { "{}".into() } else { ask },
                 )
@@ -807,14 +809,22 @@ mod tests {
 
     #[test]
     fn a_turn_that_goes_on_after_a_pause_is_told_so_and_a_command_stays_a_command() {
-        let told = told_again("mend the form", Access::Writes, &["Which form?".into()]);
+        let kept = not_kept::written_so_far(false, false);
+        let asked = ["Which form?".to_string()];
+        let told = told_again("mend the form", Access::Writes, kept, &asked);
         assert!(told.starts_with("The person paused you"), "{told}");
         assert!(told.contains("ask it again if you still need the answer: \"Which form?\""));
         assert!(told.contains("What you had written so far was kept."));
         assert!(told.ends_with("The request was:\n\nmend the form"));
-        let tried = told_again("try it", Access::Tries, &[]);
+        let lost = not_kept::written_so_far(true, true);
+        let told = told_again("mend the form", Access::Writes, lost, &[]);
+        assert!(told.contains("could not bring back all") && !told.contains("was kept"));
+        let tried = told_again("try it", Access::Tries, kept, &[]);
         assert!(tried.contains("is gone with that copy") && !tried.contains("was kept"));
-        assert_eq!(told_again("/compact ", Access::Writes, &[]), "/compact");
+        assert_eq!(
+            told_again("/compact ", Access::Writes, kept, &[]),
+            "/compact"
+        );
     }
 
     #[test]

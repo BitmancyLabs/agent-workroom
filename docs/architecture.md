@@ -610,6 +610,20 @@ copy of your files. What it wrote comes back through one checked path, and you r
    take its command for stopped by the person and leave it. Only processes in the tree of a sandbox Workroom started
    are ever signalled, through a handle to the process. A pause ends nothing and allows nothing: the sandbox, its rules
    and its end with Workroom are as before. `crates/workroom/tests/flow_memory_watch.py` holds it.
+   What a turn wrote can fail to come out of the sandbox: a folder or file is closed, in the task's folder or in the
+   agent's copy, or the copy is too big or nested too deep. The turn then fails and nothing is deleted: the work stays
+   in `sessions/sN` in the data folder, and why is written down for the session (`sessions.work_pending`), of the
+   task's own work and of each other project's, all at once. While that stands nothing empties the folder: not a Finish,
+   a Discard, a restart or a look for room. The conversation says what helps (`engine/not_kept.rs`, `what_helps`): the person
+   opens what is closed in the task's folder, the agent what it closed in its own copy, told apart by looking at both, and
+   the next turn in the same sandbox brings all of it back. Any other reason gets no advice. Before a Finish the page's
+   question names the work that is missing, why and where it is (`left_behind` in `GET /api/tasks/ID/diff`), and
+   `workroom task finish` refuses with the same words but for `--anyway`; no workflow and no tool of an agent's finishes a
+   task. The API itself does not refuse. The conversation says it after a Finish and a Discard, which is not held back.
+   A new sandbox starts from the task's folder: `sessions/sN` is set aside as `sessions/sN-kept-TIME` first, and the
+   conversation names that. Nothing clears those folders, and the look at disk room does not count them. The tests are
+   `crates/workroom/tests/flow_left_behind.py`, `crates/workroom/tests/flow_left_behind_cut.py` and
+   `crates/workroom/tests/pages-left-behind.mjs`.
 7. You read the diff, and merge it or discard it. Workroom runs no review of its own: an agent that reviews is a step
    of a workflow the person writes ([workflows.md](workflows.md)), an agent like any other, with no boundary of its
    own.
@@ -1807,7 +1821,9 @@ it was before. What is promised of them:
 - **A restart does not lose work under way.** An agent's turn that a restart cuts (an update, a crash, a restart from
   the page) has its work brought back and committed, and starts again by itself as soon as Workroom is up, in the
   same conversation, for whoever started it, with the request as it first was (`workroom.recover` says
-  `starts_again`), and an agent that was answering its team chat is asked again there. Of that request, only the item's
+  `starts_again`), and an agent that was answering its team chat is asked again there. Work that can't be brought back is
+  written down as still outside before the turn counts as over, so before a new sandbox can take its folder, and neither the
+  person nor the agent is told that it is back. Of that request, only the item's
   change that the step had shown (`show`) is left out: a sentence with the command that prints it stands there instead
   (`engine/actions/shown_change.rs`). Where the command would be refused or would ask a person first, so always in a step
   that only reads, which may not run git, the sentence names a file: as the turn was started, Workroom wrote the change as it

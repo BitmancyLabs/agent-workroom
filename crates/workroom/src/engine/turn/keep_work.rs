@@ -3,6 +3,8 @@
 
 use super::keep_parts::KeptParts;
 use super::*;
+use crate::engine::big_copy::UNTIL_A_NEW_ONE;
+use crate::engine::not_kept::{what_helps, LEFT_OUT};
 
 /// What became of the work of a turn.
 #[derive(Default)]
@@ -27,8 +29,10 @@ struct Taken {
     removed: Vec<String>,
     /// How many files the take-back left out.
     left_out: usize,
-    /// Why the work could not be brought out.
+    /// What to say where the work could not be brought out.
     problem: Option<String>,
+    /// Why it could not.
+    outside: Option<String>,
 }
 
 /// Whether the turn may conclude a combining that is under way, in the task's own copy or another project's; if not, why.
@@ -104,11 +108,12 @@ impl Engine {
             removed,
             left_out,
             mut problem,
+            outside,
         } = self.take_back(live, ctx);
         let mut parts = self.keep_parts(live, ctx, ended_well);
-        if let Some(why) = &parts.pending {
-            self.work_is_pending(sid, why);
-        }
+        // All of it at once: what came out of one copy says nothing of the others.
+        let mut outside: Vec<String> = outside.into_iter().chain(parts.pending.drain(..)).collect();
+        self.work_is_outside(sid, &outside);
         let left_out = left_out + parts.left_out;
         let mut commit = String::new();
         // Whether a file was put back for holding a token (below).
@@ -211,25 +216,12 @@ impl Engine {
         // sandbox ends now and the next turn's is made from the worktree, where the agent finds the file as it
         // is; the next prompt says why (`tokens_note`). Anything else the take-back left out is set aside whole.
         if tokens_put_back {
-            let pending = self
-                .row("sessions", sid)
-                .map_or(true, |s| s["work_pending"] != "");
-            if pending {
-                // Work that did not come out, the task's own or another project's, is in the sandbox's folder still.
-                self.drop_live(sid, false);
-            } else if left_out > 0 {
-                let why = format!("{left_out} files were left out of a take-back in which files holding a sign-in token were put back");
-                let _ = self.db(|c| {
-                    db::exec(
-                        c,
-                        "UPDATE sessions SET work_pending = ?1 WHERE id = ?2",
-                        params![why, sid],
-                    )
-                });
-                self.drop_live(sid, false);
-            } else {
-                self.drop_live(sid, true);
+            if left_out > 0 {
+                outside.push(format!("{left_out}{LEFT_OUT}"));
+                self.work_is_outside(sid, &outside);
             }
+            // Work that did not come out, the task's own or another project's, is in the sandbox's folder still.
+            self.drop_live(sid, outside.is_empty());
         }
         problem = with_parts(problem, parts);
         // The files a command writes, where the turn combined the others.
@@ -298,7 +290,6 @@ impl Engine {
                     json!({"session": sid, "turn": ctx.turn_id, "written": rep.written.len(), "removed": rep.removed.len(),
                         "kept_host": rep.kept_host.len(), "left_out": left_out, "bytes": rep.bytes}),
                 );
-                let _ = self.db(|c| db::exec(c, "UPDATE sessions SET work_pending = '' WHERE id = ?1 AND work_pending != ''", params![sid]));
                 self.say_settings_written(task_id, sid, &rep.written, "this repository");
                 Taken {
                     brought: rep.written.clone(),
@@ -309,6 +300,7 @@ impl Engine {
                     },
                     left_out: rep.left_out.len(),
                     problem: None,
+                    outside: None,
                 }
             }
             Err(e) => {
@@ -318,21 +310,16 @@ impl Engine {
                     let said = json!({"text": format!("{text}."), "error": true, "warn": true, "output": details});
                     (text, said)
                 } else {
-                    let text = format!("the work could not be brought out of the sandbox: {e}. It is still in the sandbox's work copy ({}); ask the agent to make it smaller, or copy it out by hand", work.display());
+                    let helps = what_helps(&e.to_string(), &Tree::own(&ctx.worktree), &work);
+                    let text = format!("the work could not be brought out of the sandbox: {e}. Nothing is deleted: it is still in {}.{helps}{UNTIL_A_NEW_ONE}", work.display());
                     let said = json!({"text": format!("Not brought back: {text}."), "error": true});
                     (text, said)
                 };
                 self.emit(task_id, sid, "note", said);
                 self.note(task_id, "workroom", "work.problem", json!({"session": sid, "turn": ctx.turn_id, "what": "take-back", "why": clip(&e.to_string(), 1000), "work_copy": work.to_string_lossy()}));
-                let _ = self.db(|c| {
-                    db::exec(
-                        c,
-                        "UPDATE sessions SET work_pending = ?1 WHERE id = ?2",
-                        params![clip(&e.to_string(), 600), sid],
-                    )
-                });
                 Taken {
                     problem: Some(text),
+                    outside: Some(e.to_string()),
                     ..Taken::default()
                 }
             }

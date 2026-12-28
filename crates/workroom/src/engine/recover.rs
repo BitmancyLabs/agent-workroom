@@ -20,15 +20,17 @@ use super::*;
 /// What the agent is told when the turn a restart of Workroom cut starts again.
 #[cfg(test)]
 pub(super) fn restart_prompt(request: &str, access: Access, committed: bool) -> String {
-    prompt_again(request, access, committed, &[], &[])
+    let written = not_kept::written_so_far(false, committed);
+    prompt_again(request, access, written, &[], &[])
 }
 
-/// What the agent is told when the turn a restart of Workroom cut starts again. `asked`: the questions it had asked
-/// the person that nobody had answered. `runs`: the checks it had asked for that ended with the restart.
+/// What the agent is told when the turn a restart of Workroom cut starts again. `written`: what became of what it had
+/// written (`written_so_far`). `asked`: the questions it had asked the person that nobody had answered. `runs`: the
+/// checks it had asked for that ended with the restart.
 fn prompt_again(
     request: &str,
     access: Access,
-    committed: bool,
+    written: &str,
     asked: &[String],
     runs: &[cut_runs::CutRun],
 ) -> String {
@@ -40,8 +42,7 @@ fn prompt_again(
         Access::Tries => {
             " What you had tried in your working folder is gone with that copy: the folder is made anew from the item's work."
         }
-        Access::Writes if committed => " What you had written so far was kept and committed.",
-        Access::Writes => " What you had written so far was kept.",
+        Access::Writes => written,
     };
     let go_on = if access.tries() {
         "Go on from what you had found, and try again only what you still need."
@@ -72,6 +73,32 @@ fn said_of_tried(again: bool, asked: bool, stopped: bool, given_up: bool) -> &'s
         "This needs you: Workroom stopped at least three times while this work ran, and nobody had asked it to. The work may be the cause, so Workroom does not start it again by itself. The turn tried things in a copy, and nothing of that is kept. Send a follow-up to go on."
     } else {
         "Workroom was stopped while this turn ran. The agent's processes are gone, and so is what it had tried in its copy. Send a follow-up to resume the conversation."
+    }
+}
+
+/// What the person is told of a cut turn that wrote. `outside`: that not all of it was brought back, and where it is
+/// (`Engine::and_not_brought_back`); empty where it was.
+fn said_of_written(again: bool, asked: bool, given_up: bool, outside: &str) -> String {
+    let back = match outside {
+        "" => " What the agent had written was brought back.",
+        outside => outside,
+    };
+    if again && asked {
+        let kept = match outside {
+            "" => " What the agent had written was kept.",
+            outside => outside,
+        };
+        format!("Workroom was restarted while this turn waited for your answer, and the question went with it.{kept} The agent goes on with the turn by itself, and asks again if it still needs the answer.")
+    } else if again && outside.is_empty() {
+        "Workroom was restarted while this turn ran. What the agent had written was brought back, and the agent goes on with the turn by itself.".into()
+    } else if again {
+        format!("Workroom was restarted while this turn ran.{outside} The agent goes on with the turn by itself.")
+    } else if given_up {
+        format!("This needs you: Workroom stopped at least three times while this work ran, and nobody had asked it to. The work may be the cause, so Workroom does not start it again by itself.{back} Send a follow-up to go on.")
+    } else if outside.is_empty() {
+        "Workroom was stopped while this turn ran. The agent's processes are gone; what it had written was brought back. Send a follow-up to resume the conversation.".into()
+    } else {
+        format!("Workroom was stopped while this turn ran. The agent's processes are gone.{outside} Send a follow-up to resume the conversation.")
     }
 }
 
@@ -448,8 +475,15 @@ impl Engine {
                 self.keep_tried_in(task_id, sid);
             }
         } else if author {
-            commit = self.recover_work(sid, task_id).unwrap_or_default();
-            self.recover_parts(sid, task_id);
+            // Cut as it ended, after its files were taken back: what that left out is not copied now either.
+            let mut outside = self.left_out_before(sid);
+            commit = self
+                .recover_work(sid, task_id, &mut outside)
+                .unwrap_or_default();
+            self.recover_parts(sid, task_id, &mut outside);
+            // Before the turn counts as over, and so before anything makes a new sandbox in that folder: a stop until
+            // then has all of this done again.
+            self.work_is_outside(sid, &outside);
             if let Some(named) = self.name_recovered(task_id) {
                 commit = named;
             }
@@ -522,6 +556,7 @@ impl Engine {
                 params![outcome, turn],
             )
         });
+        let written;
         let text = if side {
             "Workroom was restarted before this was answered. Nothing goes on by itself: ask again if you still want to know."
         } else if asks_again {
@@ -530,24 +565,18 @@ impl Engine {
             "Workroom was restarted as this turn started, and its agent had not begun. The turn starts again by itself, with everything it was asked."
         } else if author && access.tries() {
             said_of_tried(again, !asked.is_empty(), stopped, given_up)
-        } else if author && again && !asked.is_empty() {
-            "Workroom was restarted while this turn waited for your answer, and the question went with it. What the agent had written was kept. The agent goes on with the turn by itself, and asks again if it still needs the answer."
-        } else if author && again {
-            if access.read_only() {
-                "Workroom was restarted while this turn ran. The turn only read the work, so nothing of it was brought back; the agent goes on with it by itself."
-            } else {
-                "Workroom was restarted while this turn ran. What the agent had written was brought back, and the agent goes on with the turn by itself."
-            }
+        } else if author && again && asked.is_empty() && access.read_only() {
+            "Workroom was restarted while this turn ran. The turn only read the work, so nothing of it was brought back; the agent goes on with it by itself."
         } else if author && stopped {
             "Workroom was restarted while this turn ran, and a person stopped it before the agent went on. Send a follow-up to go on."
         } else if author && given_up && access.read_only() {
             "This needs you: Workroom stopped at least three times while this work ran, and nobody had asked it to. The work may be the cause, so Workroom does not start it again by itself. The turn only read the work, so nothing of it was brought back. Send a follow-up to go on."
-        } else if author && given_up {
-            "This needs you: Workroom stopped at least three times while this work ran, and nobody had asked it to. The work may be the cause, so Workroom does not start it again by itself. What the agent had written was brought back. Send a follow-up to go on."
-        } else if author && access.read_only() {
+        } else if author && !again && !given_up && access.read_only() {
             "Workroom was stopped while this turn ran. The agent's processes are gone; the turn only read the work, so nothing of it was brought back or committed. Send a follow-up to resume the conversation."
         } else if author {
-            "Workroom was stopped while this turn ran. The agent's processes are gone; what it had written was brought back. Send a follow-up to resume the conversation."
+            let outside = self.and_not_brought_back(task_id);
+            written = said_of_written(again, !asked.is_empty(), given_up, &outside);
+            &written
         } else {
             "Workroom was stopped while a review of an earlier version ran. This version runs no review of its own: a second agent that reads a change is a step of a workflow you write."
         };
@@ -706,7 +735,7 @@ impl Engine {
                 prompt_again(
                     &self.without_shown_change((task_id, sid), cut.access, &by, &request),
                     cut.access,
-                    committed,
+                    not_kept::written_so_far(self.not_brought_back(task_id).is_some(), committed),
                     &cut.asked,
                     &self.runs_cut(task_id),
                 ),
@@ -763,13 +792,14 @@ impl Engine {
     }
 
     /// What an interrupted author turn left in its work copy comes back through the fence's own copy-out command,
-    /// by the list written at hand-in, and is committed. Returns the commit, if there was anything.
-    pub(super) fn recover_work(&self, sid: i64, task_id: i64) -> Option<String> {
+    /// by the list written at hand-in, and is committed. Returns the commit, if there was anything. Why it could not
+    /// come back goes to `outside`.
+    fn recover_work(&self, sid: i64, task_id: i64, outside: &mut Vec<String>) -> Option<String> {
         let task = self.task(task_id).ok()?;
         let worktree = PathBuf::from(Some(task.worktree).filter(|w| !w.is_empty())?);
         let dir = self.home.join("sessions").join(format!("s{sid}"));
         let (work, list) = (dir.join("work"), dir.join("hand-in.list"));
-        if !work.is_dir() || !list.is_file() || !worktree.is_dir() {
+        if !work.is_dir() || !list.is_file() {
             return None;
         }
         let gone = wall::drop_placeholders(&work, &worktree);
@@ -780,6 +810,7 @@ impl Engine {
                 sid,
                 &format!("What the interrupted turn wrote could not be brought back: {why}"),
             );
+            outside.push(why);
             return None;
         }
         let merging = worktree::merge_head(&worktree);
@@ -820,6 +851,35 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whatever_follows_a_cut_turn_its_work_is_said_to_be_back_only_when_it_is() {
+        for n in 0..8 {
+            let is = |bit: i32| n & bit != 0;
+            let said = |outside| said_of_written(is(1), is(2), is(4), outside);
+            let (back, not) = (said(""), said(" Those files are in /x."));
+            assert!(
+                back.contains("was brought back") || back.contains("was kept"),
+                "{back}"
+            );
+            assert!(
+                !not.contains("was brought back") && !not.contains("was kept"),
+                "{not}"
+            );
+            assert!(not.contains("Those files are in /x."), "{not}");
+        }
+        let told = prompt_again(
+            "mend it",
+            Access::Writes,
+            not_kept::written_so_far(true, true),
+            &[],
+            &[],
+        );
+        assert!(
+            told.contains("could not bring back all") && !told.contains("kept"),
+            "{told}"
+        );
+    }
 
     #[test]
     fn whatever_follows_a_cut_turn_that_tried_things_the_person_hears_that_it_is_gone() {
