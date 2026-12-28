@@ -1,0 +1,52 @@
+# Failed flow checks whose words were read and are not about the sandbox, sign-in or permissions.
+# One line each: `flow:PART | the check's whole sentence`.
+flow:finish_online | a request that does not name where it goes is refused
+flow:finish_online_again | one that clashes online is refused, and what to do is named
+flow:online_clash | asked for all the same, it is refused
+flow:online_clash | the question names the finished task whose agent can combine the two
+flow:quiet_turns | a quiet limit that is not a number of minutes is refused
+flow:quiet_turns | a turn whose agent sends nothing for agent.quiet_minutes is ended, and says why
+flow:restart_cuts | what is no number of minutes is refused
+flow:stall | a running turn is never cut by the time limit
+flow:stall | an item whose agent has just finished is not called stalled: what its agent said is followed
+flow:starts_after | one whose workflow has it at that moment starts when it is through
+flow:task_choose | a move while a turn runs is refused in Workroom's words
+flow:task_choose | its step runs once more, and no agent is said to have started
+flow:task_choose | while its step still runs, it is not said that no agent started
+flow:task_choose | a move to the step the item is in is refused in the command's own words, which say what to type
+flow:task_choose | what the workflow does not offer is refused in Workroom's words, and nothing moves
+flow:task_choose | an empty step or word is refused in the command's own words, and nothing moves
+flow:task_keep | a Finish is refused until then
+flow:task_keep | a file left without a word is refused, and nothing is sent
+flow:task_keep | a second choice is refused in Workroom's words
+flow:workflow_actions | an outcome that is not a word of the task's step is refused: not another step's word, not a step's id
+flow:workflow_actions | an item that an item's item made makes none: the refusal is in the record and it waits for the person
+flow:workflow_actions | a Workroom that starts again finds the task whose command it was running, runs nothing again and leaves it waiting for the person, with why
+flow:workflow_edges | the items an item made end while its agent is at work: what follows waits for the turn to end and then runs, not refused over it
+flow:workflow_edges | an item moved into a step that listens for children_done after its items all ended runs that list then, not never
+flow:workflow_edges | and one whose step says nothing of a turn's end moves on once the turn is over, not never
+flow:workflow_edges | a question another agent sends while the item's workflow runs a command wakes the item when that run ends, not never
+flow:clashing_files | what names no file is refused
+flow:left_behind | a Finish of a task whose work all came back says nothing of it
+flow:base_remote | a merge of origin's main that conflicts is taken back, and the refusal names the file
+flow:base_remote | the refusal has the work finished here, the files, and where that work would be kept
+flow:base_remote | Update from main while a turn runs is not refused: it waits for the turn to end, and the conversation says so
+flow:task_times | a task that is not there is refused
+flow:check_at_finish | with the reason known, finish refuses it
+flow:check_at_finish | of work whose check passed on it nothing is said
+flow:after_finish | a command for after Finish that is too long is refused
+flow:after_finish | with no command set now, running it again is refused and says where to set one
+flow:after_finish | while a run of it has not ended, another is refused
+flow:said_no_agent_more | a refused message leaves the words kept
+flow:said_no_agent_more | a check that leads to no agent: the message has its line once, an outcome's words none
+flow:said_refused_more | a message whose own turn is refused is asked for again
+flow:task_check | finish refuses work whose check failed, and names the check before --anyway
+flow:task_check | a finished task, and a project without a check, are refused in Workroom's words
+flow:told_on_the_way_ends | a move to the step the item is in, with a note, is refused and says both ways on
+flow:made_files | a finish meanwhile is refused, and says what runs
+flow:command_message | a message that is refused puts the wait back whole, and nothing says that it took its place
+flow:task_not_read | what a step's change meanwhile gets refused is said in the command's own words
+flow:told_on_the_way_ends | a message that leaves files open is done, but its step does not go on, and nothing tests the old commit
+flow:told_on_the_way_ends | it says why, and what helps
+flow:ready_mended | the next version of the project gets one, from nothing
+flow:ready_mended | when that one is damaged too there is no third, and the conversation and the settings say why
