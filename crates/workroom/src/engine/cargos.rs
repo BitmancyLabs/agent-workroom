@@ -1,7 +1,7 @@
 //! What of a kept build Cargo made, and keeps right by itself.
 //!
 //! A kept build is not used with files that no time can tell from those it was made from: one that is gone, a makefile
-//! that changed (`ready.rs`, `settle`). That rule is for tools that go by the times of the files they are told of, as
+//! that changed (`ready/settle.rs`). That rule is for tools that go by the times of the files they are told of, as
 //! `make` does. Cargo writes down for each crate which files and variables the compiler read, and builds a crate again
 //! when one of them is missing; it goes by its own `Cargo.toml` files, not by a makefile, and runs only the tests that
 //! are there. So what it built can be used all the same: but for that, and only that ([`keep_only`]). What goes is

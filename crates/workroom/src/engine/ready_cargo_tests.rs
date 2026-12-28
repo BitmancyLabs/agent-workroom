@@ -2,6 +2,7 @@
 //! the files that are there now give. Each test builds a small package at one place, as Workroom's runs do, then lays out
 //! the task's files there and builds again beside what was kept.
 
+use super::files::{set_time, Time};
 use super::*;
 
 /// The time of every file a commit is laid out with, long before any build.
