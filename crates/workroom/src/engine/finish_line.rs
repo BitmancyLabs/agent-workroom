@@ -51,6 +51,8 @@ const NAMED: usize = 3;
 const COPY: &str = "as it was at the restart";
 /// How a merge the person's own work is in the way of ends its advice.
 const GOES_ON: &str = "the line goes on by itself";
+/// Why a task left the line when its person sent it a message (`task_times.rs` reads it in the record).
+pub(super) const WROTE_TO_IT: &str = "you wrote to it";
 /// How long a task that did not go in for a fault of Workroom's own (its database) is left before the next try, and how
 /// long the newest version online, asked for once for a task in line, is not asked for again.
 const FAULT_WAITS: Duration = Duration::from_secs(60);
@@ -1663,7 +1665,7 @@ impl Engine {
 
     /// The person wrote to the task's agent: what they finished is not what they want any more.
     pub(super) fn finish_written_to(&self, task_id: i64) {
-        self.finish_let_go(task_id, "you wrote to it");
+        self.finish_let_go(task_id, WROTE_TO_IT);
         self.pull_hold(task_id, pull_rules::WROTE);
     }
 

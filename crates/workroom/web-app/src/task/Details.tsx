@@ -175,8 +175,6 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
         {spend ? <p id="d-cost-why" className="dim small">{costWords(spend, [...v.turns, ...sessions].map((x: any) => x.no_cost))}</p> : null}
       </section>
 
-      {shown && !pane && !chat && (v.turns.length || c || v.quick_check) ? <TimesCard task={task.id} steps={v.workflow?.steps ?? []} /> : null}
-
       {task.lead_of ? <section className="d-card"><h4 className="d-card-h">Its project's tasks</h4><LeadOverview st={st} projectId={Number(task.lead_of)} /></section> : null}
 
       <section className="d-card" aria-labelledby="d-wall-h">
@@ -216,6 +214,9 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
               {kept ? <span className="dim small">The task's copy of your folder.</span>
                 : <span className="dim small" title="In git words: the task's worktree, its branch checked out in a folder of its own">Open it in your editor or a terminal. What you change there is committed at the end of the agent's next turn; a finish takes only what is committed.</span>}</span>] : null]} />
       </details> : null}
+
+      {/* The last: it comes a moment after the rest, may not come at all, and changes its height, so nothing stands below. */}
+      {shown && !pane && !chat && (v.turns.length || c || v.quick_check) ? <TimesCard task={task.id} steps={v.workflow?.steps ?? []} /> : null}
       </div>
     </aside>
   );

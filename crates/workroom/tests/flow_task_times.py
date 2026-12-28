@@ -95,6 +95,7 @@ def task_times(base, others):
     code, said = run("times", t, "--json")
     check(code == 0 and json.loads(said)["lines"][:-1] == v["lines"][:-1], "--json is the route's answer", said)
 
+    page, since = t, v["lines"][-1]["from"]
     # A restart cuts a turn that goes on after it: two turns with the restart between them.
     t = h.new_task(p, "sleepfirst 600\nsay slept", title="Cut", start=True)
     until(lambda: h.entries("prompt.send", task=t), "the turn to begin")
@@ -117,6 +118,13 @@ def task_times(base, others):
     check(v["lines"][first]["tools_used"] == 0 and "    started no tool\n" in run("times", t)[1], "a turn that started no tool says so", run("times", t)[1])
     # In whole seconds a quick restart may have no length, and then no line: nothing else stands there.
     check(first < then and set(told[first + 1:then]) <= {("wait", "restart")}, "a turn that a restart cut and that went on is two, with the restart between", json.dumps(v))
+
+    # The other task only waited meanwhile: its wait is one line still, from before the restart until now.
+    v = times(page)
+    last = v["lines"][-1]
+    check((last["what"], last["for"], last["from"]) == ("wait", None, since) and last["to"] > h.entries("workroom.restart")[-1]["ts"]
+          and "restart" not in [w["for"] for w in v["sums"]["waited_for"]],
+          "a wait that a restart only interrupted is one line, and none of it is the restart's", json.dumps(v))
 
     # Ended, its lines stop: what comes after is no part of it.
     h.ok("POST", f"/api/tasks/{t}/discard")
