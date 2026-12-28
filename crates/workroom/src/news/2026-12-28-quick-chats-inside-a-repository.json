@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-28",
+  "time": "09:31",
+  "kind": "fixed",
+  "title": "Quick chats start in a home folder kept in git",
+  "body": "If your home folder is kept in git, a quick chat could not be started: Workroom refused to make its folder. Now it starts, and nothing is added to that history.",
+  "open": "",
+  "moved": []
+}

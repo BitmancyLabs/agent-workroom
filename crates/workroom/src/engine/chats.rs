@@ -85,7 +85,7 @@ impl Engine {
         crate::fsutil::private_dir(&dir).map_err(|e| no(500, e))?;
         let repo = match worktree::inspect(&dir) {
             Ok(r) => r,
-            Err(_) => worktree::start_tracking(&dir, "Quick chats start here").map_err(|e| {
+            Err(_) => worktree::track_own(&dir, "Quick chats start here").map_err(|e| {
                 no(
                     500,
                     format!("the folder for quick chats could not be made: {e}"),

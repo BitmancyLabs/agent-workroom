@@ -330,7 +330,7 @@ def unreadable_copy_cut(base, others):
     h.kill(signal.SIGTERM)
 
 
-# fits: crates/worktree/src/lib.rs crates/worktree/src/commit.rs
+# fits: crates/worktree/src/lib.rs crates/worktree/src/commit.rs crates/worktree/src/tracking.rs crates/workroom/src/engine/chats.rs
 # seconds: 10
 def unreadable_copy_in_git(base, others):
     """Workroom's own folder lies in a repository of the person's, as in a home folder whose settings are kept in git. A
@@ -352,6 +352,11 @@ def unreadable_copy_in_git(base, others):
     status, why = w.discard(t)
     check(status == 200 and stands() == before, "Discard goes through, and leaves it alone too", why)
     w.is_aside(t, lay, "Discard, inside another repository")
+    # The folder of the quick chats is Workroom's own, with its own repository.
+    status, chat = h.call("POST", "/api/chats", {"title": "A chat", "prompt": "say hello there"})
+    v = h.wait(chat["id"], lambda v: v["turns"] and idle(v)) if status == 200 else {}
+    check(v != {} and any("hello there" in x for x in says(v)), "a quick chat begins there too", json.dumps(chat)[:300])
+    check(stands() == before and (around / "h-uc-in-git" / "chats" / ".git").is_dir(), "in a repository of its own", json.dumps([before, stands()]))
     # A folder that only lies in a repository is refused as before, with the folder to add.
     (around / "deeper").mkdir()
     status, refused = h.call("POST", "/api/projects", {"path": str(around / "deeper"), "start_tracking": True})
