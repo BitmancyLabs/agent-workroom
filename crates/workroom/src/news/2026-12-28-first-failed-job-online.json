@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-28",
+  "time": "04:30",
+  "kind": "fixed",
+  "title": "An agent gets the lines of the check that failed first online",
+  "body": "When several checks fail online, the task's agent now gets what the first of them said. Before, it could get only the words of a last check that sums up the others.",
+  "open": "",
+  "moved": []
+}

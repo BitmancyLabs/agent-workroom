@@ -78,6 +78,9 @@ const LOG_END: &str = "Its last lines:";
 const LINES_BEFORE: usize = 8;
 const LINES_AFTER: usize = 5;
 const MAX_AROUND: usize = 200;
+/// The most kept of what a failed check in CI said, and of each job after the first where all of it is longer.
+const MAX_SAID: usize = 30 * 1024;
+const LATER_JOB: usize = 1500;
 /// The most of a failed job's log read: a long log's failures are often at its end.
 const MAX_LOG: u64 = 32 << 20;
 /// gh's answers about a commit's check runs and suites, a line each (its `--jq`).
@@ -318,18 +321,52 @@ pub(super) fn log_words(log: &str) -> String {
     out
 }
 
+/// Whether a line of a check's output stands above what one of its failed jobs said.
+fn is_job(line: &str) -> bool {
+    let ends = FAILED.map(|end| format!(": {end} http"));
+    line.starts_with("== ") && ends.iter().any(|end| line.contains(end))
+}
+
+/// Whether a line stands above lines of a job's log.
+fn is_log(line: &str) -> bool {
+    [SAID, STEP_END, LOG_END].contains(&line)
+}
+
+/// What is kept of a check's output that holds failed jobs' logs. Too long, it loses the middle of the later jobs' words,
+/// from the last one on, and only then of the first one's: that is what an agent is sent ([`first_job`]).
+fn kept_of(output: &str) -> String {
+    let mut parts = vec![String::new()];
+    for line in output.split_inclusive('\n') {
+        if is_job(line) {
+            parts.push(String::new());
+        }
+        parts.last_mut().expect("never empty").push_str(line);
+    }
+    let first = parts
+        .iter()
+        .position(|part| part.lines().any(is_log))
+        .unwrap_or(0);
+    let mut over = output.len().saturating_sub(MAX_SAID);
+    for (n, part) in parts.iter_mut().enumerate().skip(first).rev() {
+        let least = if n > first { LATER_JOB } else { MAX_SAID / 2 };
+        if over > 0 && part.len() > least {
+            let was = part.len();
+            // Some room for the words that stand where the middle was.
+            *part = clip_ends(part, least.max(was.saturating_sub(over + 100)));
+            over = over.saturating_sub(was.saturating_sub(part.len()));
+        }
+    }
+    tail(&parts.concat(), MAX_SAID)
+}
+
 /// What an agent is sent of a check's output that holds failed jobs' logs: the first one's words alone, so that those
 /// of the others cannot push its error out. None where it holds no log.
 pub(super) fn first_job(output: &str) -> Option<String> {
     let lines: Vec<&str> = output.trim_end().lines().collect();
-    let words = lines
-        .iter()
-        .position(|l| [SAID, STEP_END, LOG_END].contains(l))?;
-    let ends = FAILED.map(|end| format!(": {end} http"));
-    let next_job = |l: &&str| l.starts_with("== ") && ends.iter().any(|end| l.contains(end));
+    let words = lines.iter().position(|l| is_log(l))?;
     let end = lines[words..]
         .iter()
-        .position(next_job)
+        .position(|l| is_job(l))
         .map_or(lines.len(), |n| words + n);
     // From the job's own heading, the line above.
     let mut told = lines[words.saturating_sub(1)..end].join("\n");
@@ -343,9 +380,10 @@ pub(super) fn first_job(output: &str) -> Option<String> {
 /// suite (one run of one workflow) it belongs to (0: not known).
 type Run = (i64, String, bool, String, String, (i64, i64, i64));
 
-/// The checks of a commit, from gh's lines ([`RUNS_JQ`]); None when a line is not one.
+/// The checks of a commit, from gh's lines ([`RUNS_JQ`]), in the order they ended; None when a line is not one. GitHub
+/// gives the newest first: often a job that waits for the others and only says that one of them failed.
 fn runs_of(lines: &str) -> Option<Vec<Run>> {
-    lines
+    let mut runs: Vec<Run> = lines
         .lines()
         .filter(|l| !l.trim().is_empty())
         .map(|l| {
@@ -366,7 +404,13 @@ fn runs_of(lines: &str) -> Option<Vec<Run>> {
                 ),
             ))
         })
-        .collect()
+        .collect::<Option<_>>()?;
+    // One that goes on, or does not say when it ended, comes last.
+    runs.sort_by_key(|r| match r.5 .1 {
+        0 => i64::MAX,
+        ended => ended,
+    });
+    Some(runs)
 }
 
 /// The failed runs of a commit, apart: those that failed by themselves, and the echoes. A job that only reports
@@ -874,7 +918,7 @@ impl Engine {
         let names: Vec<&str> = own.iter().map(|r| r.1.as_str()).collect();
         Ok(CiStands::Failed(
             clip(&names.join(", "), 200),
-            tail(&redact(&said), 30 * 1024),
+            kept_of(&redact(&said)),
             why_not,
         ))
     }
@@ -1207,7 +1251,7 @@ impl Engine {
             return CheckEnd {
                 state: "error",
                 exit_code: None,
-                output: tail(&said, 30 * 1024),
+                output: tail(&said, MAX_SAID),
                 why: if said.starts_with(crate::ask::NO_ANSWER) {
                     note
                 } else {
@@ -1681,7 +1725,7 @@ impl Engine {
                 super::verdict::TestWords::read(&said, true).spoken
             )
         ));
-        ended("failed", why, &tail(&said, 30 * 1024))
+        ended("failed", why, &kept_of(&redact(&said)))
     }
 }
 
@@ -1799,6 +1843,30 @@ mod tests {
     }
 
     #[test]
+    fn of_long_failed_jobs_the_first_ones_words_are_kept() {
+        let job = |name: &str, lines: usize| {
+            let said = format!("FAILED {name} {}\n", "x".repeat(600)).repeat(lines);
+            let words = failed_job(&format!("FAILED {name} at line 654\n{said}"), 5);
+            format!("\n== {name}: failure https://ci.example/{name}\n{words}\n")
+        };
+        for lines in [30, 39] {
+            let all = ["unit", "flow", "page"].map(|name| job(name, lines));
+            let output = format!("[Workroom] pushed\n{}The end.\n", all.concat());
+            let kept = kept_of(&output);
+            assert!(kept.len() <= MAX_SAID && kept.starts_with("[Workroom] pushed\n"));
+            assert!(kept.ends_with("The end.\n"));
+            for name in ["unit", "flow", "page"] {
+                assert!(kept.contains(&format!("FAILED {name} at line 654\n")));
+            }
+            let sent = first_job(&kept).unwrap();
+            assert!(sent.starts_with("== unit: failure") && sent.contains(EXIT));
+            assert!(!sent.contains("FAILED flow") && !sent.contains("FAILED page"));
+        }
+        let short = format!("{}{}", job("unit", 1), job("flow", 1));
+        assert_eq!(kept_of(&short), short);
+    }
+
+    #[test]
     fn a_log_with_no_end_of_a_failed_step_gives_its_last_lines() {
         let lines = numbered("compiling part", 60);
         let last = lines[35..].join("\n");
@@ -1861,6 +1929,12 @@ mod tests {
         );
         assert!(!runs[1].2 && runs[1].3.is_empty());
         assert_eq!(runs_of("").unwrap(), vec![]);
+        // The one that only sums up is named first by GitHub, and ended last.
+        let lines = "9\tchecks\tcompleted\tfailure\t\t40\t43\t5\n8\tpage\tin_progress\t\t\t11\t0\t5\n\
+                     7\tflow\tcompleted\tsuccess\t\t10\t39\t5\n6\tunit tests\tcompleted\tfailure\t\t10\t30\t5\n";
+        let runs = runs_of(lines).unwrap();
+        let names: Vec<&str> = runs.iter().map(|r| r.1.as_str()).collect();
+        assert_eq!(names, ["unit tests", "flow", "checks", "page"]);
         assert!(runs_of("not a line of runs").is_none());
         assert!(runs_of("x\ta\tcompleted\tsuccess\t\t0\t0\t0").is_none());
         assert!(runs_of("7\ta\tcompleted\tsuccess\t\tsoon\t0\t0").is_none());
