@@ -1,5 +1,5 @@
 // seconds: 15
-// fits: crates/workroom/src/engine/standing.rs crates/workroom/src/engine/whose_move.rs crates/workroom/web-app/src/lib/words.ts crates/workroom/web-app/src/task/pills.tsx
+// fits: crates/workroom/src/engine/notices.rs crates/workroom/src/engine/standing.rs crates/workroom/src/engine/whose_move.rs crates/workroom/web-app/src/lib/words.ts crates/workroom/web-app/src/task/pills.tsx
 // A task removed a file that the project changed: its update asks which version to keep with no turn of the agent. The
 // page says that the choice waits as it does after a turn, also when a turn was stopped since, until the choice is made.
 //   node pages-choice-waits.mjs WORKROOM [PICTURE-FOLDER]
@@ -10,6 +10,7 @@ const w = await startWorkroom("pages-choice-waits");
 const { b, ok, get, post } = w;
 const CHOOSER = "#choose-versions", WORDS = "Two versions wait for your choice: plan.txt.";
 const pill = () => b.evaluate("(() => { const p = document.querySelector('#t-state'); return `${p.textContent}|${p.title}`; })()");
+const notices = async () => (await get("/api/notices")).notices.filter((n) => /choose which version/.test(n.title));
 // Its card among what needs the person; the side column has a row of the task too.
 const card = (id) => `[data-task="${id}"]:has(.need-open)`;
 const openTask = async (id) => { await b.goto(`${w.url}#task-${id}`); await b.wait(`#t-key[data-id="${id}"]`, 20000); };
@@ -49,6 +50,17 @@ try {
   const asked = await get(`/api/tasks/${id}`);
   ok(asked.turns.length === 1 && asked.task.move.choice === WORDS.slice(0, -1), "the update asked with no turn of the agent, and the server says that it waits", JSON.stringify([asked.turns.length, asked.task.move]));
   await b.until(`/Your choice/.test(document.querySelector('${card(id)}')?.innerText ?? '')`, "the open first page to say it");
+  // So does the bell, of a question that no turn's end tells of. Its entry opens the task.
+  const entry = `#notices [data-notice][data-kind=failed]`;
+  await waitFor(async () => (await notices()).length === 1, "the bell's entry of the choice");
+  await b.click("#bell");
+  await b.wait(entry, 10000);
+  const told = await b.text(entry);
+  ok(told.includes("Drop the plan: choose which version to keep") && told.includes(WORDS.slice(0, -1)), "the bell says which task waits for a choice, and for which file", told);
+  await w.shot("choice-bell.png");
+  await b.click(`${entry} button`);
+  await b.wait(`#t-key[data-id="${id}"]`, 20000);
+  ok(true, "its entry opens the task");
   await waits(id, "with no turn, while a check runs");
   ok((await get(`/api/tasks/${id}`)).check.state === "running", "the check ran all that time");
   await check("");

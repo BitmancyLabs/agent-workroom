@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-28",
+  "time": "17:19",
+  "kind": "fixed",
+  "title": "The bell tells you when a choice waits",
+  "body": "When an update leaves two versions of a file, the bell now says so. Before, it could say nothing, or that the task was ready for you. Once you choose, the notification counts as read.",
+  "open": "",
+  "moved": []
+}

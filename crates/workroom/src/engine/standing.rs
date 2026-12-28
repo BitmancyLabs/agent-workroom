@@ -379,25 +379,7 @@ impl Engine {
     pub(super) fn choice_waits(&self, task: &Value) -> Vec<String> {
         let id = task["id"].as_i64().unwrap_or(0);
         let wt = Path::new(task["worktree"].as_str().unwrap_or(""));
-        if TaskState::of(task) != Some(TaskState::Idle) {
-            return Vec::new();
-        }
-        let Some(began) = worktree::merge_began(wt) else {
-            return Vec::new();
-        };
-        let began = began
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs() as i64);
-        // An ask of an earlier update, which is over, is none of this one.
-        let asked = self.db(|c| {
-            db::one(
-                c,
-                "SELECT id FROM events WHERE task_id = ?1 AND kind = 'note' AND ts >= ?2 AND json_valid(data) \
-                 AND json_extract(data, '$.ask_versions') IS NOT NULL LIMIT 1",
-                params![id, began],
-            )
-        });
-        let can_be_made = asked.is_ok_and(|a| a.is_some())
+        let can_be_made = !self.choice_asks(task).is_empty()
             && matches!(self.running_session(id), Ok(None))
             && !lock(&self.following).contains_key(&id)
             && !self.in_line(id)
