@@ -137,6 +137,12 @@ export const useAccounts = (eager: Eager = {}, every = false) =>
   useQuery<Accounts>({ ...part(every, "accounts", "/api/accounts"),
     refetchInterval: (q) => (q.state.data?.accounts.some((a) => a.usage.asking) ? 3000 : false), ...eager });
 
+/** A running turn said how much of its account's plan is used: put into the lists the page has. They are not read again
+ *  for it, as that may have the account's program asked. */
+export const turnSaid = (id: string, from_turn: Accounts["accounts"][number]["usage"]["from_turn"]) =>
+  queryClient.setQueriesData<Accounts>({ queryKey: ["accounts"] }, (d) =>
+    d && { ...d, accounts: d.accounts.map((a) => a.id === id ? { ...a, usage: { ...a.usage, from_turn } } : a) });
+
 /** "Check again": Workroom shows what each program said a short while ago and asks again in the background; this asks
  *  every program and model server now (`?fresh=1`) and waits for the answers. Accounts and Agents read the same answers.
  *  They are the organization's that was open: with another one open when they come, they are dropped. With "programs",

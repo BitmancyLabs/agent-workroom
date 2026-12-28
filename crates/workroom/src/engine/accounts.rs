@@ -386,9 +386,11 @@ impl Engine {
                             afresh != Afresh::Nothing,
                         );
                         let key = key_told(&self.home, row);
-                        let usage =
+                        let mut usage =
                             usage_of(row, said.as_ref().ok().map(String::as_str), &status, afresh);
                         self.plan_told(&row.id, &status, &usage, void);
+                        // After what is kept of it: a turn's word is only shown.
+                        self.add_from_turn(&row.id, &status, &mut usage);
                         let at = |p: &Option<PathBuf>| p.as_ref().map(|p| from_home(p, home.as_deref()));
                         let mut told = json!({
                             "id": row.id,

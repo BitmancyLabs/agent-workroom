@@ -998,6 +998,15 @@ next ask waits twice as long, up to an hour. `asking` is true while it is being 
 (`?fresh=1`) asks at once, and so does the page by itself when a program's sign-in, update or install there has ended:
 of the programs only (`?fresh=programs`), not of your model servers.
 
+A running turn of Claude Code says how much is used too (`unifiedWindows` in its `rate_limit_event`), and the open page
+shows it at once: "A task's turn said at 14:05: Weekly limit 63% used". It is of the limits the turn names, often the
+weekly one alone. It comes from inside the task's sandbox, where its agent could make it say anything. So it stands
+apart from the program's own numbers (`given` says when those are from), in `from_turn` with its time (`at`) and
+`quotas`, and only until the program gives newer ones.
+It is only shown: it neither holds nor lets go a turn for the part you keep, and has no program asked. Only the 5-hour
+and the weekly limit are taken, with a share of at most 200% and a reset time such a limit can have. It is in memory
+only, and a new sign-in from the page takes it away.
+
 Workroom reads no sign-in file or token for this. How much of each limit was used last is kept in the database, for one
 thing: the part of a plan you keep for yourself. No task leaves its account because a quota is used up.
 

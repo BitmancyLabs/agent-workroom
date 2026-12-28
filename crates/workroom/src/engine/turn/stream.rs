@@ -82,7 +82,12 @@ impl Engine {
             "system" if v["subtype"] == "thinking_tokens" => self.on_hidden_thinking(ctx, end),
             // The last word on the account's limit is what holds: a refusal that a later event lifts (the
             // account allowed again, or going on on paid overage) is no limit of the turn.
-            "rate_limit_event" => end.limit = super::rest::limit_of(&v),
+            "rate_limit_event" => {
+                end.limit = super::rest::limit_of(&v);
+                if let Some(of) = &end.plan_of {
+                    self.plan_in_turn(of, &v);
+                }
+            }
             "assistant" => self.on_assistant(ctx, &v, end),
             "user" => self.on_tool_results(live, ctx, &v, end),
             "control_request" => self.on_control(live, ctx, &v),
@@ -111,6 +116,7 @@ impl Engine {
     fn on_init(&self, ctx: &TurnCtx, v: &Value, end: &mut TurnEnd) {
         let (task_id, sid) = (ctx.task_id, ctx.sid);
         end.init_seen = true;
+        end.plan_of = self.plan_of_turn(ctx);
         self.report(
             task_id,
             json!({"model_now": v["model"], "mode_now": v["permissionMode"]}),

@@ -30,6 +30,9 @@ pub(super) struct Looks {
     void: u64,
     /// What held the turn of each task in line when the line was last looked along.
     held: HashMap<i64, KeptBack>,
+    /// What the turns of each account said of its plan: only shown, and nothing here goes by it
+    /// (`plan_usage/from_turn.rs`). It is here because a new sign-in makes it void with the rest.
+    in_turns: HashMap<String, plan_usage::from_turn::Said>,
 }
 
 /// A limit of an account that is past the part the person keeps, and until when it holds.
@@ -238,7 +241,30 @@ impl Engine {
         let mut looks = lock(&self.plan_looks);
         looks.void += 1;
         looks.last.remove(account);
+        looks.in_turns.remove(account);
         let _ = self.db(|c| forget(c, account));
+    }
+
+    /// Keep what a turn that began at `void` said of its account's plan, to be shown. Whether its quotas are others than
+    /// before.
+    pub(super) fn turn_said(
+        &self,
+        account: &str,
+        void: u64,
+        said: plan_usage::from_turn::Said,
+    ) -> bool {
+        let mut looks = lock(&self.plan_looks);
+        if looks.void != void {
+            return false;
+        }
+        let quotas = said.1.clone();
+        let before = looks.in_turns.insert(account.to_string(), said);
+        before.is_none_or(|(_, was)| was != quotas)
+    }
+
+    /// What the turns of an account said last of its plan, and when.
+    pub(super) fn said_in_turn(&self, account: &str) -> Option<plan_usage::from_turn::Said> {
+        lock(&self.plan_looks).in_turns.get(account).cloned()
     }
 
     /// Whether to ask an account now for the sake of a turn on `model`, which is then counted as asked.

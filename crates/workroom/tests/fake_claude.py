@@ -83,6 +83,8 @@ What it does is written in the prompt, one command a line; other lines are ignor
                            conversation the reset is SECONDS further off than the time before
   ratelimit STATUS [OVERAGE] send a `rate_limit_event` whose status is STATUS (rejected, allowed, ...), resetting in a
                            minute, on paid overage when OVERAGE is `overage`; nothing else
+  planused FIVE WEEK       send a `rate_limit_event` as an allowed turn of a plan does: FIVE and WEEK are the shares (0 to
+                           1) of the 5-hour and the weekly window used, which reset in an hour and in a day
   signinwait SECONDS TEXT  read the sign-in through the settings folder's link, as the real program does, until it
                            holds TEXT or the time is up, and say the first line it held last
   outcome WORD             end the last message with the line `OUTCOME: WORD`, wherever in the prompt this stands; a
@@ -1172,6 +1174,13 @@ while True:
             status, _, overage = rest.partition(" ")
             out({"type": "rate_limit_event", "rate_limit_info": {"status": status, "resetsAt": int(time.time()) + 60,
                  "rateLimitType": "five_hour", "isUsingOverage": overage == "overage"}, "session_id": sid})
+        elif verb == "planused":
+            five, week = (float(share) for share in rest.split())
+            resets = int(time.time()) + 3600
+            out({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "resetsAt": resets, "rateLimitType": "five_hour",
+                 "isUsingOverage": False, "unifiedWindows": {
+                     "five_hour": {"utilization": five, "resetsAt": resets, "status": "allowed"},
+                     "seven_day": {"utilization": week, "resetsAt": resets + 23 * 3600, "status": "allowed"}}}, "session_id": sid})
         elif verb == "apierror":
             # As Claude Code reports a model server's error: its words first, the server's own last, and then a hint
             # that names the address it was given.

@@ -1120,6 +1120,8 @@ struct TurnEnd {
     acp: acp::AcpTurn,
     /// The program said its account's usage limit refused it (`rest.rs`).
     limit: Option<rest::Limit>,
+    /// The account whose plan the numbers in its messages are of, from the program's start on.
+    plan_of: Option<plan_usage::from_turn::PlanOf>,
     /// The program was kept ready after its answer, held still (`warm.rs`), instead of being ended.
     parked: bool,
     /// The agent stopped without a word after a rule refused one of its requests, or its reply was cut off at its
