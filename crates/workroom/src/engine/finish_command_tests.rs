@@ -204,6 +204,44 @@ fn a_restart_keeps_the_line_waiting_and_an_end_it_missed_is_no_good_end() {
     drop((old, older));
 }
 
+/// Workroom was stopped in the middle of saying how a command ended: how it did is known, so nobody has to look.
+#[test]
+fn an_end_that_was_being_said_at_a_stop_is_said_after_it() {
+    for (name, then, goes_on) in [
+        ("fc-said-well", "", true),
+        ("fc-said-badly", "; exit 3", false),
+    ] {
+        let mut p = place(name, false);
+        let (one, two) = (p.task("a.txt", "2\n"), p.task("b.txt", "2\n"));
+        p.sets(json!({"command": p.once("go", "x") + then}));
+        p.finish(one).unwrap();
+        p.finish(two).unwrap();
+        let run = p.e.after_finish_last(one, 0).unwrap();
+        std::fs::write(run.join("told"), "").unwrap();
+        p.opens("go");
+        p.wait("the command to end", || run.join("status").is_file());
+        let old = std::mem::replace(&mut p.e, open(&p.dir));
+        p.wait("its end is kept", || run.join("result").is_file());
+        let sql = "SELECT group_concat(data, ' | ') AS said FROM events WHERE task_id = ?1";
+        let row = p.e.db(|c| db::one(c, sql, params![one])).unwrap();
+        let said = row.unwrap()["said"].to_string();
+        if goes_on {
+            assert!(said.contains("ended well (0)"), "{said}");
+            p.wait("the second is in", || p.state(two) == "merged");
+        } else {
+            assert!(
+                said.contains("failed after") && said.contains("(exit code 3)"),
+                "{said}"
+            );
+            p.walk();
+            let why = p.view(two)["why"].to_string();
+            assert!(why.contains("did not go well"), "{why}");
+            assert_eq!(p.state(two), "idle");
+        }
+        drop(old);
+    }
+}
+
 #[test]
 fn what_was_finished_together_has_one_run_and_a_finish_meanwhile_waits_for_the_next() {
     in_both("fc-group", |p| {

@@ -214,6 +214,10 @@ impl Engine {
             .unwrap_or_default();
         for row in rows {
             let run = Path::new(row["run"].as_str().unwrap_or(""));
+            // It ended, and Workroom stopped while it said how: it is said again, at worst twice, and the line goes by it.
+            if run.join("status").is_file() && ended(run).is_none() {
+                let _ = std::fs::remove_file(run.join("told"));
+            }
             let watched = run.join("about.json").is_file() && !run.join("told").exists();
             if run.is_dir() && !watched && ended(run).is_none() {
                 if !run.join("about.json").is_file() {
