@@ -120,9 +120,14 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
   time is named in the line ("at the same time"), and that time counts once: as the agent's where a turn ran beside a
   check. The sums say both: how long checks ran while no agent worked, which is part of "In all", and how long beside a
   turn, which is in the agents' time already. A check has its number in every line; a line of a turn or a check that has
-  another one later says "which goes on below". A quick check that "was ended" says by what where that is kept.
+  another one later says "which goes on below". A check that "was ended" or "came to no
+  end of its own" says by what where that is kept, cut short where it is long (`--json` has all of it).
   A turn's tokens are told by their kind: read new, read again from the cache, written; a kind that is not known is left
-  out. A wait whose reason the record does not say reads "not known", as does a cost no program reported.
+  out, and "Used in all" says how many turns it has nothing of. A wait whose reason the record does not say reads "not
+  known", as does a cost no program reported. A turn that the task's workflow was to start while a restart of Workroom
+  was waited for is held back: from then until Workroom has restarted, or the restart is called off, the task waits for
+  the restart. A task of which no such turn was held back does not: its wait keeps its own reason, or "not known". The
+  same holds where something else was to start the turn, such as a message: the record does not say that it was held back.
   A task that its workflow, or a person, moved to a step of the kind `done` "waited for its Finish" until a Finish, a
   message, a turn or another move; a check in between has its own line and does not end the wait. The record does not
   say when a task without a workflow of its own was ready to finish, so that wait reads "not known".
@@ -181,7 +186,7 @@ out meanwhile, it ends with 4 and says on standard error why it could not read t
 Every command takes `--json`. It then prints one JSON value on standard output. A refusal is `{"error": WORDS}` on
 standard error, with the same exit codes. `list` prints an array of tasks, `ideas` one of ideas, `times` its `lines` and
 `sums` (times in seconds since 1970, a wait's reason in `for`; `new_tokens`, `cached_tokens` and `written_tokens` beside
-`tokens`, which is all of them; `checks_beside_seconds`; what ended a check in `ended_by`); every other command prints one task as it stands after
+`tokens`, which is all of them; `checks_beside_seconds`; `turns_without_tokens`; what ended a check in `ended_by`); every other command prints one task as it stands after
 the command.
 
 In both:
