@@ -704,7 +704,7 @@ impl Engine {
             // Read before the database is taken for the row: the checks of the agent's that ended with the stop.
             None => (
                 prompt_again(
-                    &request,
+                    &self.without_shown_change((task_id, sid), cut.access, &by, &request),
                     cut.access,
                     committed,
                     &cut.asked,

@@ -69,6 +69,7 @@ pub(super) use super::words_kept::is_choice_told;
 mod project_check;
 mod quick_step;
 mod room;
+mod shown_change;
 mod since_last;
 mod stall;
 pub(super) mod starts;

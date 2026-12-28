@@ -507,6 +507,16 @@ pub fn diff_to(dir: &Path, base_sha: &str, head: &str, max_bytes: usize) -> Resu
     })
 }
 
+/// Whether git, reading the view at `view` ([`view`](super::view)) as a sandbox does, finds both commits and a change
+/// between them.
+pub fn view_has_change(view: &Path, base_sha: &str, head: &str) -> bool {
+    let range = format!("{base_sha}..{head}");
+    command(view, &["diff", "--quiet", "--no-ext-diff", &range, "--"])
+        .env("GIT_DIR", view)
+        .output()
+        .is_ok_and(|out| out.status.code() == Some(1))
+}
+
 /// Newer work of the project in what [`since`] gives.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Newer {
