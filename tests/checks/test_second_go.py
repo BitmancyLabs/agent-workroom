@@ -3,11 +3,12 @@
 Each runner is started for real, on tests made here: a flow of its own, and page tests that are small shell scripts.
 """
 # seconds: 6
-import json, os, pathlib, subprocess, sys, tempfile, unittest
+# fits: scripts/second_go_read.txt
+import ast, json, os, pathlib, subprocess, sys, tempfile, unittest, unittest.mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
-import as_in_a_task, second_go
+import as_in_a_task, flowparts, second_go
 
 TESTS = "crates/workroom/tests"
 
@@ -45,6 +46,56 @@ class WhoGetsNoneTest(unittest.TestCase):
         taken = second_go.made_with(f"{TESTS}/flow_agent_pause_again.py")
         self.assertLess({f"{TESTS}/{f}.py" for f in ("flow_agent_pause_waits", "flow_agent_pause", "flow_account_limits", "flowlib", "flow_walk")}, taken)
         self.assertNotIn(f"{TESTS}/flow_agent_pause.py", second_go.made_with(f"{TESTS}/flow_goals.py"))
+
+    def test_every_read_sentence_still_stands_in_an_unguarded_part(self):
+        parts, lost = flowparts.flow_parts(ROOT / TESTS)
+        self.assertEqual(lost, {})
+        guarded = second_go.guarded_tests()
+        lines = [line for line in (ROOT / "scripts/second_go_read.txt").read_text(encoding="utf-8").splitlines()
+                 if line and not line.startswith("#")]
+        self.assertTrue(lines)
+        self.assertEqual(len(lines), len(set(lines)), "duplicate line in scripts/second_go_read.txt")
+        trees = {}
+        for line in lines:
+            with self.subTest(line):
+                test, sep, sentence = line.partition(" | ")
+                self.assertEqual(sep, " | ", "expected `flow:PART | sentence`")
+                self.assertTrue(test.startswith("flow:") and sentence, line)
+                part = test.removeprefix("flow:")
+                self.assertIn(part, parts, f"{test} no longer exists: read it again, then change the line")
+                self.assertNotIn(test, guarded, f"{test} is guarded or in ALSO: read it again, then change the line")
+                stem = parts[part][0]
+                if stem not in trees:
+                    trees[stem] = ast.parse((ROOT / TESTS / f"{stem}.py").read_text(encoding="utf-8"))
+                fn = next(f for f in trees[stem].body if isinstance(f, ast.FunctionDef) and f.name == part)
+                strings = {n.value for n in ast.walk(fn) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+                self.assertIn(sentence, strings, f"{test} changed: read it again, then change the line")
+
+    def test_takeback_note_in_a_detail_only_with_zero_left_out(self):
+        allowed = (
+            "it was late  [Out of the sandbox: 1 files written, 0 removed, 0 left out.]",
+            'it was late  [{"text": "Out of the sandbox, in web: 2 files written, 1 removed, 0 left out."}]',
+        )
+        refused = (
+            "it was late  [Out of the sandbox: 1 files written, 0 removed, 1 left out.]",
+            "it was late  [Out of the sandbox, in web: 1 files written, 0 removed, 1 left out.]",
+            "it was late  [Out of the sandbox, in password: 1 files written, 0 removed, 0 left out.]",
+            "Out of the sandbox: 1 files written, 0 removed, 0 left out.",
+            "Out of the sandbox: 1 files written, 0 removed, 0 left out.  [ok]",
+            "it was late  [Out of the sandbox: 1 file written, 0 removed, 0 left out.]",
+            "it was late  [Out of the sandbox: 1 files written, 0 removed, 0 left out]",
+            "it was late  [Out of the sandbox: N files written, 0 removed, 0 left out.]",
+            "it was late  [Out of the sandbox: 1 files written, 0 removed, 0 left out. password]",
+            "it was late  [Out of the sandbox, in : 1 files written, 0 removed, 0 left out.]",
+            "it was late  [Out of the sandbox: failed]",
+        )
+        with unittest.mock.patch.object(second_go, "new", return_value=""):
+            for line in allowed:
+                with self.subTest(line):
+                    self.assertEqual(second_go.refused("flow:check_ci", f"{TESTS}/flow_check_ci.py", [line]), "")
+            for line in refused:
+                with self.subTest(line):
+                    self.assertIn("what failed may be about", second_go.refused("flow:check_ci", f"{TESTS}/flow_check_ci.py", [line]))
 
 
 class Runners(unittest.TestCase):
@@ -273,6 +324,32 @@ class FlowTest(Runners):
     def test_with_the_first_walk_failed_nothing_runs_again(self):
         self.assertEqual(self.flow(walk="check(False, 'the walk')", goals_a=1), 1)
         self.assertEqual(self.ran("goals_a"), 1)
+
+    def test_a_read_sentence_gets_one_and_nothing_beside_it_does(self):
+        self.write("scripts/second_go_read.txt", "flow:goals_a | the limit is refused\nflow:orgs | the limit is refused\n")
+        def write_part(name, checks):
+            body = "\n    ".join(f"check({c})" for c in checks)
+            self.write(f"{TESTS}/flow_{name}.py", "import subprocess\nfrom flowlib import check\n# seconds: 1\n"
+                       f"def {name}(base, others):\n    r = subprocess.run(['sh', '-c', {self.fails(name, 1)!r}], stdout=subprocess.DEVNULL)\n    {body}\n")
+        cases = (
+            ("goals_a", ["r.returncode == 0, 'the limit is refused', 'password'"], 0, 2, "flow:goals_a gets one"),
+            ("goals_b", ["r.returncode == 0, 'the limit is refused'"], 1, 1, "what failed may be about"),
+            ("goals_a", ["r.returncode == 0, 'the limit is refused now'"], 1, 1, "what failed may be about"),
+            ("goals_a", ["r.returncode == 0, 'the limit is refused'", "False, 'another is refused'"], 1, 1, "what failed may be about"),
+            ("orgs", ["r.returncode == 0, 'the limit is refused'"], 1, 1, "it tests the sandbox, sign-in or permissions"),
+        )
+        self.flow()
+        for name, checks, code, runs, note in cases:
+            with self.subTest((name, checks)):
+                for old in (self.repo / TESTS).glob("flow_goals_*.py"):
+                    old.unlink()
+                (self.repo / TESTS / "flow_orgs.py").unlink(missing_ok=True)
+                (self.runs / name).unlink(missing_ok=True)
+                write_part(name, checks)
+                self.base_is(self.commit())
+                self.assertEqual(self.run_it("flow", f"{TESTS}/flow.py", "bin/workroom", "--jobs", "3"), code, self.said)
+                self.assertEqual(self.ran(name), runs, self.said)
+                self.assertIn(note, self.said)
 
 
 if __name__ == "__main__":
