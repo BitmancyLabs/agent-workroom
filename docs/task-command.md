@@ -145,6 +145,12 @@ any program that runs as you can give any name.
 | 3 | `wait` only: the task needs an answer or a decision, or was never started |
 | 4 | `wait` only: the time is up, and the task still works or could not be read during an update |
 
+A command that changes something reads the task once more after it, to print how it stands. When that fails, such as
+because Workroom restarts just then, the thing is done all the same: the command says what was done, that the task could
+not be read afterwards and why, and ends with 0. Do not run it again: `workroom task show TASK` looks again. A `start`
+that got no more answer once the task was made says that it does not know whether the agent started. Only where Workroom
+refuses to start the agent of the task it made does `start` end with 1. It names that task: do not make a second one.
+
 A wait does not end between a turn and what follows it: the check, the workflow's next step, a message in the line, or
 a rest until a usage limit resets. It also goes on when Workroom starts again, if it is back within a minute, and while
 a turn or a message waits for that restart. It ends with 3 when "Before you start" must be accepted first.
@@ -179,6 +185,7 @@ For one task also:
 | `waiting` | What waits for an answer. Each has a `kind`: `permission`, `plan` or `question` (with the number `request`), `folder` or `workflow` |
 | `workflow` | With `show`, `wait`, `answer`, `choose` and `move`: its `step`, the outcomes that step offers (`offered`: `word`, `to`), and all `steps`. `null` on the built-in workflow |
 | `moved` | After `choose` and `move`: the `step` it was put into, and `agent_started`: `false` when its step ended and started none, `null` while the step still runs and none has started yet |
+| `not_read` | Only after a command that did what it was asked and could not read the task afterwards: why, in words. Of the other keys there are then only `id` and what the action itself answered (`moved`, `merge_commit`) |
 | `last_reply` | The agent's last words: `ts`, `text`. `null` before it said any |
 | `last_turn` | Its last turn that ended: `state`, `outcome` (of one that Workroom's end cut: how often, and whether it goes on by itself), `ended_ts` |
 | `clashes` | With `show` only: whether the project has anything the task does not have yet (`newer`), how many of the task's files clash with it (`count`), the first of them (`files`), and whether there were too many to look at them all (`more`) |
