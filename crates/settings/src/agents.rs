@@ -568,6 +568,9 @@ pub struct Agents {
     /// as long as it needs, and `machine.sandbox_memory` (GB), 0 for no limit and none for the machine's own.
     pub machine_command_secs: u64,
     pub machine_sandbox_memory: Option<u64>,
+    /// The most one copy of a project may hold (`copy_size::Room`): `machine.copy_size` (GB), 0 for no limit and none for
+    /// what the project and the disk say.
+    pub machine_copy_size: Option<u64>,
     /// Below how many GB of free memory commands are paused (`engine::memory_watch`): `machine.pause_below`, none for
     /// the machine's own.
     pub machine_pause_below: Option<u64>,
@@ -674,6 +677,7 @@ impl Agents {
             machine_command_memory: settings.machine_command_memory(),
             machine_command_secs: settings.machine_command_secs(),
             machine_sandbox_memory: settings.machine_sandbox_memory(),
+            machine_copy_size: settings.machine_copy_size(),
             machine_pause_below: settings.machine_pause_below(),
             machine_free_disk: settings.machine_free_disk(),
             machine_builds_days: settings.machine_builds_days(),

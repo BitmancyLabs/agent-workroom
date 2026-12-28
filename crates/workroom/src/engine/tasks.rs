@@ -3,6 +3,7 @@
 
 use super::part_copies::has_worktree;
 use super::*;
+use crate::copy_size;
 use std::time::Instant;
 
 /// The folder a person named for a project, by its real path: as a folder is named when a project is added any other
@@ -17,7 +18,7 @@ impl Engine {
         let real = project_folder(body)?;
         let track = self.may_track(&real);
         let keep = self.may_keep(&real);
-        let mut checks = crate::first_project::checks(&real, &keep);
+        let mut checks = crate::first_project::checks(&real, &keep, self.copy_room().most());
         // The usual tools of its kinds that this machine has and agents are not shown yet: a check has no network.
         let kinds = crate::first_project::kind_names(&real);
         if let (false, Some(home), Ok(settings)) = (
@@ -471,6 +472,7 @@ impl Engine {
                 (first, tip.clone(), tip)
             }
         };
+        self.room_for_a_copy(copy_size::Own::of(repo, &head))?;
         worktree::worktree_add_at(repo, &worktree, &branch, &head).map_err(|e| no(409, e))?;
         let shown = worktree.to_string_lossy().into_owned();
         Ok(NewWorktree {

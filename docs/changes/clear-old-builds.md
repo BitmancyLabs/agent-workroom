@@ -1,4 +1,4 @@
-- A task whose copy of the project had grown too big for a sandbox (4 GB, or 200,000 files), mostly by its agent's
+- A task whose copy of the project had grown too big for a sandbox, mostly by its agent's
   builds, no longer refuses every message and Update. Workroom makes the copy smaller in steps and stops as soon as it
   fits: first it deletes caches that only make the next build quicker (cargo's `incremental`, the Python tools'), then
   it moves whole build folders aside, the biggest first. The conversation says what went. A folder moved aside is kept

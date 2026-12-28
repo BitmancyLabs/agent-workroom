@@ -349,7 +349,7 @@ fn holds_no_file(top: &Path) -> bool {
 /// The files a task's copy starts with, the ones in the commit at HEAD: how many, and their size in bytes.
 pub fn committed_size(dir: &Path) -> Result<(u64, u64), String> {
     let (mut files, mut bytes) = (0, 0);
-    each_committed(dir, |blob, size, _| {
+    each_committed(dir, "HEAD", |blob, size, _| {
         if blob {
             files += 1;
             bytes += size;
@@ -363,7 +363,7 @@ pub fn committed_parts(
     dir: &Path,
 ) -> Result<std::collections::BTreeMap<String, (u64, u64)>, String> {
     let mut parts = std::collections::BTreeMap::<String, (u64, u64)>::new();
-    each_committed(dir, |_, size, name| {
+    each_committed(dir, "HEAD", |_, size, name| {
         let top = name.split('/').next().unwrap_or(name);
         let part = parts.entry(top.to_string()).or_default();
         part.0 += size;
@@ -372,9 +372,24 @@ pub fn committed_parts(
     Ok(parts)
 }
 
-/// Tell `of` each entry of the commit at HEAD: whether it is a file, its size, and its path.
-fn each_committed(dir: &Path, mut of: impl FnMut(bool, u64, &str)) -> Result<(), String> {
-    let out = git(dir, &["ls-tree", "-r", "-t", "-l", "-z", "HEAD"])?;
+/// What a copy of `commit` holds: its bytes, its files and folders, and the bytes of all their paths together.
+pub fn committed_whole(dir: &Path, commit: &str) -> Result<(u64, u64, u64), String> {
+    let (mut bytes, mut entries, mut names) = (0, 0, 0);
+    each_committed(dir, commit, |_, size, name| {
+        bytes += size;
+        entries += 1;
+        names += name.len() as u64;
+    })?;
+    Ok((bytes, entries, names))
+}
+
+/// Tell `of` each entry of `commit`: whether it is a file, its size, and its path.
+fn each_committed(
+    dir: &Path,
+    commit: &str,
+    mut of: impl FnMut(bool, u64, &str),
+) -> Result<(), String> {
+    let out = git(dir, &["ls-tree", "-r", "-t", "-l", "-z", commit])?;
     for entry in out.split('\0').filter(|e| !e.is_empty()) {
         // "<mode> <type> <object> <size>\t<name>"; the size of a folder and of a submodule is "-".
         let (head, name) = entry.split_once('\t').unwrap_or((entry, ""));

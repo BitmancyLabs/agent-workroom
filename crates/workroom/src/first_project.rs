@@ -66,7 +66,7 @@ const LARGE: u64 = 1 << 30;
 
 /// Every check of `dir`, the repository's first. `keep` says whether Workroom would keep its history itself, were it
 /// a plain folder, and why not.
-pub fn checks(dir: &Path, keep: &Result<(), String>) -> Vec<Check> {
+pub fn checks(dir: &Path, keep: &Result<(), String>, most: Most) -> Vec<Check> {
     let kinds = kinds(dir);
     let mut out = if worktree::is_kept(dir) {
         vec![check(
@@ -77,8 +77,8 @@ pub fn checks(dir: &Path, keep: &Result<(), String>) -> Vec<Check> {
         )]
     } else {
         match worktree::inspect(dir) {
-            Err(e) => untracked(dir, e, keep),
-            Ok(_) => repository(dir, &kinds),
+            Err(e) => untracked(dir, e, keep, most),
+            Ok(_) => repository(dir, &kinds, most),
         }
     };
     out.extend(check_packages(&kinds));
@@ -211,7 +211,7 @@ use crate::words::and_list as list;
 /// A folder that is not a repository with a commit. Adding it has Workroom keep its history in Workroom's own data
 /// folder, with nothing written here, so say what each task's copy would hold: every file but build output, secrets
 /// included unless they are moved out first. The words are for someone who has never heard of git.
-fn untracked(dir: &Path, why: String, keep: &Result<(), String>) -> Vec<Check> {
+fn untracked(dir: &Path, why: String, keep: &Result<(), String>, most: Most) -> Vec<Check> {
     if let Err(not) = keep {
         // In a git repository already: git's own reason (no commit yet, not its top folder) is the one to fix.
         if not.contains("already") {
@@ -230,7 +230,6 @@ fn untracked(dir: &Path, why: String, keep: &Result<(), String>) -> Vec<Check> {
         "a plain folder. Workroom keeps its history itself, in Workroom's own data folder, and puts nothing in this folder: each task works on a copy, and only work you keep comes back here. Nothing leaves this machine",
         vec![],
     )];
-    let most = most();
     let c = crate::folders::contents(dir, most, std::time::Duration::from_secs(3));
     if c.over {
         // Before anything else: a task here could not start.
@@ -254,9 +253,12 @@ fn untracked(dir: &Path, why: String, keep: &Result<(), String>) -> Vec<Check> {
             size(c.bytes)
         );
         let slow = if c.cut {
+            let most = match most.bytes {
+                u64::MAX => String::new(),
+                bytes => format!(": an agent can work with {} at most", size_words(bytes)),
+            };
             format!(
-                ". Workroom stopped counting after a few seconds, so there may be much more: an agent can work with {} at most",
-                size_words(most.bytes)
+                ". Workroom stopped counting after a few seconds, so there may be much more{most}"
             )
         } else {
             String::new()
@@ -311,17 +313,8 @@ fn untracked(dir: &Path, why: String, keep: &Result<(), String>) -> Vec<Check> {
     out
 }
 
-use crate::copy_size::{bytes_words as size_words, count_words, limits};
+use crate::copy_size::{bytes_words as size_words, count_words, MORE_IN_SETTINGS};
 use crate::folders::Most;
-
-/// The most an agent can work with: what the copy in its sandbox may hold.
-fn most() -> Most {
-    let limits = limits();
-    Most {
-        bytes: limits.max_bytes,
-        entries: limits.max_files,
-    }
-}
 
 /// The note on a folder that holds more than an agent can work with, before it is added. A note only: it can be added.
 /// `parts` are what is at its top, each with its bytes and its files and folders.
@@ -345,6 +338,12 @@ fn too_big(
         .map(|(name, (bytes, entries))| (name, if by_bytes { *bytes } else { *entries }))
         .collect();
     sizes.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    // The number of files has no setting.
+    let more = if by_bytes {
+        format!(". You can also allow more, with {MORE_IN_SETTINGS}")
+    } else {
+        String::new()
+    };
     let limit = words(if by_bytes { most.bytes } else { most.entries });
     let mut lines = vec![biggest.to_string()];
     lines.extend(
@@ -356,7 +355,7 @@ fn too_big(
     check(
         "too big",
         Status::Warn,
-        format!("{what} holds more than {limit}. That is the most an agent can work with, so it can't work with all of it. {help}"),
+        format!("{what} holds more than {limit}. That is the most an agent can work with, so it can't work with all of it. {help}{more}"),
         lines,
     )
 }
@@ -410,7 +409,7 @@ pub fn left_out_groups(left: &[worktree::Left]) -> Vec<LeftGroup> {
 
 /// The checks that read `dir` as a git repository. Each task is a branch and a worktree from the commit checked out,
 /// so what is not in that commit is not in the copy, and what the agent leaves is committed unless it is ignored.
-fn repository(dir: &Path, kinds: &[&Kind]) -> Vec<Check> {
+fn repository(dir: &Path, kinds: &[&Kind], most: Most) -> Vec<Check> {
     let repo = match worktree::inspect(dir) {
         Ok(r) => r,
         Err(e) => return vec![check("repository", Status::Fail, e, vec![])],
@@ -530,7 +529,6 @@ fn repository(dir: &Path, kinds: &[&Kind]) -> Vec<Check> {
             )
         });
     }
-    let most = most();
     let parts = worktree::committed_parts(dir).unwrap_or_default();
     let (bytes, entries) = parts
         .values()
@@ -680,6 +678,15 @@ mod tests {
 
     use testdir::TestDir as Temp;
 
+    const MOST: Most = Most {
+        bytes: 4 << 30,
+        entries: 200_000,
+    };
+
+    fn look(dir: &Path, keep: &Result<(), String>) -> Vec<Check> {
+        checks(dir, keep, MOST)
+    }
+
     fn git(dir: &Path, args: &[&str]) {
         let ok = Command::new("/usr/bin/git")
             .arg("-C")
@@ -719,7 +726,7 @@ mod tests {
             "node-lock",
             &[("package.json", "{}\n"), ("package-lock.json", "{}\n")],
         );
-        let node_checks = checks(node.path(), &Ok(()));
+        let node_checks = look(node.path(), &Ok(()));
         let offer = find(&node_checks, "setup").expect("a lock file gets a setup offer");
         assert_eq!(offer.fix, ["npm ci --no-audit --no-fund"]);
         assert!(
@@ -737,9 +744,9 @@ mod tests {
         );
         // No lock file, or a kind whose install holds its own folder's path: nothing is offered.
         let bare = repo("no-lock", &[("package.json", "{}\n")]);
-        assert!(find(&checks(bare.path(), &Ok(())), "setup").is_none());
+        assert!(find(&look(bare.path(), &Ok(())), "setup").is_none());
         let py = repo("py-lock", &[("pyproject.toml", "\n"), ("uv.lock", "\n")]);
-        assert!(find(&checks(py.path(), &Ok(())), "setup").is_none());
+        assert!(find(&look(py.path(), &Ok(())), "setup").is_none());
     }
 
     #[test]
@@ -772,7 +779,7 @@ mod tests {
     #[test]
     fn a_python_project_without_a_gitignore_is_told_its_build_output_would_be_committed() {
         let t = repo("py", &[("app.py", "print(1)\n")]);
-        let checks = checks(t.path(), &Ok(()));
+        let checks = look(t.path(), &Ok(()));
         let out = find(&checks, "build output").expect("a Python project gets the check");
         assert_eq!(out.status, Status::Warn);
         assert!(out.words.contains("__pycache__/"), "{}", out.words);
@@ -786,7 +793,7 @@ mod tests {
         );
         // Ignored, it passes.
         std::fs::write(t.join(".gitignore"), "__pycache__/\n").unwrap();
-        let checks = super::checks(t.path(), &Ok(()));
+        let checks = look(t.path(), &Ok(()));
         assert_eq!(find(&checks, "build output").unwrap().status, Status::Pass);
         // The new .gitignore is not committed yet, and that is said too.
         let unc = find(&checks, "uncommitted").unwrap();
@@ -808,7 +815,7 @@ mod tests {
         std::fs::write(t.join("tests/__pycache__/more.pyc"), "x").unwrap();
         git(t.path(), &["add", "-A"]);
         git(t.path(), &["commit", "-q", "-m", "with pyc"]);
-        let checks = checks(t.path(), &Ok(()));
+        let checks = look(t.path(), &Ok(()));
         let out = find(&checks, "build output").unwrap();
         assert_eq!(out.status, Status::Warn);
         assert!(
@@ -829,7 +836,7 @@ mod tests {
         );
         // With the ignore rules already leaving them out, only the commit is left to do.
         std::fs::write(t.join(".gitignore"), "__pycache__/\n").unwrap();
-        let checks = super::checks(t.path(), &Ok(()));
+        let checks = look(t.path(), &Ok(()));
         let out = find(&checks, "build output").unwrap();
         assert_eq!(out.status, Status::Warn, "{}", out.words);
         assert_eq!(out.fix.last().unwrap(), "Then commit.");
@@ -847,7 +854,7 @@ mod tests {
         );
         git(t.path(), &["add", ".gitignore"]);
         git(t.path(), &["commit", "-q", "-m", "no pyc"]);
-        let checks = super::checks(t.path(), &Ok(()));
+        let checks = look(t.path(), &Ok(()));
         assert_eq!(find(&checks, "build output").unwrap().status, Status::Pass);
     }
 
@@ -861,7 +868,7 @@ mod tests {
         std::fs::write(t.join("__pycache__/app.cpython-312.pyc"), "x").unwrap();
         git(t.path(), &["add", "-A"]);
         git(t.path(), &["commit", "-q", "-m", "with pyc"]);
-        let checks = checks(t.path(), &Ok(()));
+        let checks = look(t.path(), &Ok(()));
         let out = find(&checks, "build output").unwrap();
         assert_eq!(out.status, Status::Warn);
         assert!(
@@ -886,7 +893,7 @@ mod tests {
         );
         // With node_modules/ ignored, only the committed output is left to tell.
         std::fs::write(t.join(".gitignore"), "node_modules/\n").unwrap();
-        let checks = super::checks(t.path(), &Ok(()));
+        let checks = look(t.path(), &Ok(()));
         let out = find(&checks, "build output").unwrap();
         assert!(!out.words.contains("node_modules"), "{}", out.words);
         assert_eq!(out.fix.last().unwrap(), "__pycache__/");
@@ -905,7 +912,7 @@ mod tests {
         std::fs::write(d.join("m.pyc"), "x").unwrap();
         git(t.path(), &["add", "-A"]);
         git(t.path(), &["commit", "-q", "-m", "with pyc"]);
-        let checks = checks(t.path(), &Ok(()));
+        let checks = look(t.path(), &Ok(()));
         let out = find(&checks, "build output").unwrap();
         let commands: Vec<&String> = out.fix.iter().filter(|l| l.starts_with("git ")).collect();
         assert_eq!(commands.len(), 1, "{:?}", out.fix);
@@ -928,7 +935,7 @@ mod tests {
     fn the_promise_about_build_output_is_what_a_task_commit_does() {
         // Not ignored and not committed: a task's commit leaves it out, as the check says.
         let t = repo("py-promise", &[("app.py", "print(1)\n")]);
-        let said = find(&checks(t.path(), &Ok(())), "build output")
+        let said = find(&look(t.path(), &Ok(())), "build output")
             .unwrap()
             .words
             .clone();
@@ -948,7 +955,7 @@ mod tests {
         let t = Temp::new("workroom-first-project", "plain");
         std::fs::write(t.join("chapter1.md"), "It was a dark night.\n").unwrap();
         std::fs::write(t.join(".env"), "KEY=1\n").unwrap();
-        let checks = checks(t.path(), &Ok(()));
+        let checks = look(t.path(), &Ok(()));
         let folder = find(&checks, "folder").unwrap();
         assert_eq!(folder.status, Status::Pass);
         assert!(
@@ -971,7 +978,7 @@ mod tests {
         assert!(find(&checks, "size").is_none());
         assert!(!t.join(".git").exists(), "checking changes nothing");
         // Where Workroom will not start tracking, it cannot be added, and the reason is the fix.
-        let refused = super::checks(t.path(), &Err("it is your home folder".into()));
+        let refused = look(t.path(), &Err("it is your home folder".into()));
         let folder = find(&refused, "folder").unwrap();
         assert_eq!(folder.status, Status::Fail);
         assert!(folder.fix[0].contains("home folder"), "{:?}", folder.fix);
@@ -987,7 +994,7 @@ mod tests {
             let f = std::fs::File::create(t.join(file)).unwrap();
             f.set_len(gb << 30).unwrap();
         }
-        let checks = checks(t.path(), &Ok(()));
+        let checks = look(t.path(), &Ok(()));
         let note = &checks[0];
         assert_eq!((note.name, note.status), ("too big", Status::Warn));
         assert!(
@@ -1010,7 +1017,7 @@ mod tests {
 
     #[test]
     fn a_git_project_too_big_for_an_agent_is_said_first_too() {
-        let most = most();
+        let most = MOST;
         let parts = [
             ("a".to_string(), (5, most.entries)),
             ("b".to_string(), (9, 2)),
@@ -1024,7 +1031,7 @@ mod tests {
         );
         assert_eq!(note.fix[1], "a (200,000 files and folders)");
         let t = repo("small", &[("a.txt", "x")]);
-        assert!(find(&checks(t.path(), &Ok(())), "too big").is_none());
+        assert!(find(&look(t.path(), &Ok(())), "too big").is_none());
     }
 
     #[test]
@@ -1034,7 +1041,7 @@ mod tests {
             std::fs::create_dir_all(t.join(file).parent().unwrap()).unwrap();
             std::fs::write(t.join(file), "x").unwrap();
         }
-        let checks = checks(t.path(), &Ok(()));
+        let checks = look(t.path(), &Ok(()));
         let words = &find(&checks, "files").unwrap().words;
         assert!(
             words.starts_with("1 file, 1 KB go into each task's copy. Left out: web/node_modules (a program made it and can make it again). If you keep something of your own in one of these, move it out and agents see it. What the system"),
@@ -1052,7 +1059,7 @@ mod tests {
         std::fs::write(notes.join("~$draft.docx"), "x").unwrap();
         let big = std::fs::File::create(notes.join("interview.mov")).unwrap();
         big.set_len(crate::folders::BIG_FILE).unwrap();
-        let checks = checks(&notes, &Ok(()));
+        let checks = look(&notes, &Ok(()));
         // Workroom keeps the history in its own data folder, so nothing of it is synced.
         assert!(find(&checks, "sync").is_none());
         let files = find(&checks, "files").unwrap();
@@ -1096,7 +1103,7 @@ mod tests {
                 ("AGENTS.md", "three\n"),
             ],
         );
-        let checks = checks(t.path(), &Ok(()));
+        let checks = look(t.path(), &Ok(()));
         let size = find(&checks, "size").unwrap();
         assert!(size.words.starts_with("3 files, 1 KB"), "{}", size.words);
         let md = find(&checks, "CLAUDE.md").unwrap();

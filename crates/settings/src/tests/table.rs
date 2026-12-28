@@ -99,6 +99,7 @@ fn the_lists_the_table_makes_are_the_ones_it_replaced() {
             "machine.command_memory",
             "machine.command_minutes",
             "machine.commands",
+            "machine.copy_size",
             "machine.free_disk",
             "machine.free_memory",
             "machine.pause_below",

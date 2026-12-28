@@ -137,7 +137,7 @@ impl Engine {
                     &self.home.join("setups").join(format!("d{}", ctx.task_id)),
                     ("describe", open.as_ref()),
                     &self.project_agent(project),
-                    work,
+                    (work, self.copy_limits(&ctx.worktree)),
                     &[DESCRIBE],
                     (&live.stop_asked, ceiling),
                     |_| {},

@@ -282,7 +282,7 @@ copy of your files. What it wrote comes back through one checked path, and you r
    build need not start from nothing each time; a task's first check starts from the build output of the check copy
    of the project's task you merged last (kept at that merge, given as second names of its files, never written
    through: whatever made it is code you merged, which the new task starts from). Build output that has grown past
-   what a sandbox is handed (4 GiB, or 200,000 files) is removed, with the project's, and the check runs once more on
+   what a sandbox is handed (`machine.copy_size`; when nothing is set, the project's own size and 4 GiB) is removed, with the project's, and the check runs once more on
    the commit alone, saying so in its first line. What the check carries in from a worktree is never passed on. A prepare step that fails, or a program that is not there, means the check could
    not run: that is not a failure.
    A task's own copy grows the same way, by its agent's builds. When it is past what a sandbox is handed, or a turn

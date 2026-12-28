@@ -318,11 +318,15 @@ impl Engine {
         let dir = self.home.join("setups").join(format!("t{task_id}"));
         // What it wrote goes back into the agent's work copy, also after a failure: a half-made install is the
         // agent's to see, as it would be had the agent run the command. After a stop nothing does.
+        let most = self
+            .row("tasks", task_id)
+            .map(|t| self.copy_limits(Path::new(t["worktree"].as_str().unwrap_or(""))))
+            .unwrap_or_else(|_| self.copy_room().limits(None));
         let ran = self.run_on_copy(
             &dir,
             ("setup", open),
             agent,
-            work,
+            (work, most),
             &[command],
             (stop, None),
             |_| {},
@@ -366,13 +370,15 @@ impl Engine {
     /// half-made install of many files would keep the person's stop waiting. `before` and `after` are given the
     /// sandbox's copy when nothing runs in it. Gives how each that started ended, and what came back; an error when
     /// none could be started. `ceiling`: the memory they are held to, when that is less than any other's.
+    /// `most`: how much `work` may hold, read from the task's worktree: an agent may have written `work`, so git is never
+    /// asked there.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn run_on_copy(
         &self,
         dir: &Path,
         (what, open): (&str, Option<&NoSandbox>),
         agent: &AgentEntry,
-        work: &Path,
+        (work, most): (&Path, fence::copy::Limits),
         commands: &[&str],
         (stop, ceiling): (&AtomicBool, Option<&Ceiling>),
         before: impl FnOnce(&Path),
@@ -389,7 +395,7 @@ impl Engine {
         let mut start = self.start_for(what, dir, open.is_some());
         start.scratch = self.scratch_root()?;
         start.home_on_disk = true;
-        start.limits.link_roots = agent::entry::LINK_ROOTS;
+        start.limits = most;
         if std::fs::symlink_metadata(entry::SYSTEM_LINKS).is_ok_and(|m| m.is_dir()) {
             start.ro_binds.push((
                 entry::SYSTEM_LINKS.to_string(),

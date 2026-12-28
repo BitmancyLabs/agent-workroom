@@ -29,6 +29,20 @@ pub(crate) fn disk_short(home: &Path, bytes: u64) -> bool {
     free_now(home).is_none_or(|free| free < LOW_SPACE.saturating_add(bytes))
 }
 
+/// Can files in the folder `dir` share their blocks (Btrfs, XFS and the like), so that a copy of one there takes no room?
+pub(crate) fn shares_blocks(dir: &Path) -> bool {
+    let (from, to) = (dir.join(".workroom-from"), dir.join(".workroom-to"));
+    let shares = || {
+        std::fs::write(&from, [0; 4096]).ok()?;
+        let to = std::fs::File::create_new(&to).ok()?;
+        fence::sys::clone_file(&to, &std::fs::File::open(&from).ok()?).ok()
+    };
+    let found = shares().is_some();
+    let _ = std::fs::remove_file(&from);
+    let _ = std::fs::remove_file(&to);
+    found
+}
+
 fn disk_of(dir: &Path) -> Option<rustix::fs::StatVfs> {
     let mut at = dir;
     while !at.exists() {

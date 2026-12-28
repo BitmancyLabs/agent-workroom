@@ -51,6 +51,7 @@ impl Engine {
         for part in &mut parts {
             // Read before the copy is made, as the work copy's is.
             part.held = worktree::head(&part.worktree).unwrap_or_default();
+            fence.set_limits(self.copy_limits(&part.worktree));
             if let Err(e) = fence.hand_in_more(&part.name, &part.worktree) {
                 let why = e.to_string();
                 let _ = fence::sys::open_dir_readable(&dir.join(MORE).join(&part.name))
@@ -207,6 +208,7 @@ impl Engine {
                 let gone = wall::drop_placeholders(&copy, &part.worktree);
                 self.say_placeholders(task_id, sid, gone);
             }
+            fence.set_limits(self.copy_limits(&part.worktree));
             fence.take_back_more(&part.name)
         };
         let receipt = match taken {
