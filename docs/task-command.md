@@ -141,6 +141,26 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
   A task that its workflow, or a person, moved to a step of the kind `done` "waited for its Finish" until a Finish, a
   message, a turn or another move; a check in between has its own line and does not end the wait. The record does not
   say when a task without a workflow of its own was ready to finish, so that wait reads "not known".
+- **What a turn's time went to** is said under its line, indented. It is part of that line's time, not more of it:
+
+  ```text
+  2026-12-28 09:12 UTC       36 min 5 s  turn 812 by Ada in the step build, done, cost $4.10, 342 thousand tokens new, 8.1 million from the cache, 23 thousand written
+                                           used 41 tools and waited 27 min 3 s for tools; no tool ran for 9 min 2 s; the longest took 17 min 5 s: wait_for, cargo test --locked --workspace
+  ```
+
+  Of these 36 minutes, the agent waited 27 for the tools it used: the commands it ran, the files it read, the pages it
+  looked up. The rest, 9 minutes in which no tool ran, is mostly the agent itself reading and writing. The two add up
+  to the line's time. Each use of a tool counts as one, those of helper agents too, and tools that ran side by side
+  count their time once. `wait_for` is the tool in which an agent waits for a check it asked Workroom for
+  (`run_check`), a few minutes at a time: all its waits for one check are one here, told by that check's command, or
+  as "its own run" and its number where the agent asked for it in another turn. A tool that "did not come back", as
+  the turn was stopped or cut, counts until the turn's end; one that "still runs", until now. A turn that "goes on
+  below" says in each line what is of that part; a tool at work in two parts has time in both, and is counted only
+  where it began. So a part can wait for a tool that the part above counts. The wait for a person's answer has a line
+  of its own and is no tool's; but a tool that waits for another agent counts also while that agent waits for a
+  person. A turn that ran beside another has nothing said of its tools for that time. Of a turn of which the
+  conversation keeps nothing, nothing is said; "Agents worked" says how many such turns there are, where it knows the
+  tools of others. Of an attempt whose agent is hidden, neither the tool nor what it was asked is told.
 - **The port** is the one of the settings; `--port N` names another.
 - **Your name** is `--as NAME`, or `WORKROOM_DRIVER` once for all your commands (below).
 
@@ -196,7 +216,10 @@ out meanwhile, it ends with 4 and says on standard error why it could not read t
 Every command takes `--json`. It then prints one JSON value on standard output. A refusal is `{"error": WORDS}` on
 standard error, with the same exit codes. `list` prints an array of tasks, `ideas` one of ideas, `times` its `lines` and
 `sums` (times in seconds since 1970, a wait's reason in `for`; `new_tokens`, `cached_tokens` and `written_tokens` beside
-`tokens`, which is all of them; `checks_beside_seconds`; `turns_without_tokens`; what ended a check in `ended_by`); every other command prints one task as it stands after
+`tokens`, which is all of them; `checks_beside_seconds`; `turns_without_tokens`; what ended a check in `ended_by`; in
+the line of a turn `tools_seconds`, `without_tools_seconds`, `tools_used`, `longest_tool` (`seconds`, `tool`, `asked`; `null` where none
+took a second) and, in its last line, `tools_not_back`, all `null` where the conversation keeps nothing of the turn; in the
+sums `tools_seconds` and `turns_tools_not_known`); every other command prints one task as it stands after
 the command.
 
 In both:

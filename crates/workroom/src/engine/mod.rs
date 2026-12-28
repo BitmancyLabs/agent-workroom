@@ -251,6 +251,7 @@ mod task_parts;
 mod task_times;
 mod tasks;
 mod tidy;
+mod times_tools;
 pub mod together;
 mod told;
 pub mod track;

@@ -4,7 +4,7 @@ import http.client, json, subprocess, time
 from flowlib import at_gate, check, GATE, new_repo, open_gate, until, Workroom, WORKROOM
 
 
-# fits: crates/workroom/src/engine/task_times.rs crates/workroom/src/task_cli/said.rs
+# fits: crates/workroom/src/engine/task_times.rs crates/workroom/src/engine/times_tools.rs crates/workroom/src/task_cli/said.rs
 # seconds: 15
 def task_times(base, others):
     """`workroom task times` and `GET /api/tasks/N/times`: a task that waits for an answer, works, is checked and is cut
@@ -34,7 +34,7 @@ def task_times(base, others):
         until(lambda: time.time() >= ts + 1, "the next second")
 
     # Never started: one open line.
-    t = h.new_task(p, "ask Which colour?|Red|Blue\nwritenow a.txt one\nwaitfor go", title="Page", mode="accept-edits")
+    t = h.new_task(p, "ask Which colour?|Red|Blue\nwritenow a.txt one\nwaitfor go\nwr run_check " + json.dumps({"command": GATE}), title="Page", mode="accept-edits")
     past(time.time())
     v = times(t)
     check([(l["what"], l.get("for"), l["open"]) for l in v["lines"]] == [("wait", "start", True)] and not v["ended"],
@@ -56,8 +56,20 @@ def task_times(base, others):
           "a turn that runs is the last line, open, and its cost is not said to be 0", json.dumps(v))
     check(v["sums"]["cost_usd"] is None and "Cost in all:   not known" in said, "nor is the cost in all", said)
 
-    # The check after it, which the test holds, and its end.
+    # It waits for a check of its own, which the test holds: told by the command, though the call that asked is over.
     h.go(t)
+    at_gate(h, f"a{t}")
+
+    def waits():
+        v = times(t)
+        return (v["lines"][-1].get("longest_tool") or {}).get("tool") == "wait_for" and v
+    last = until(waits, "a wait for its own check to be the longest tool")["lines"][-1]
+    said = run("times", t)[1]
+    check(last["longest_tool"]["asked"] == GATE and last["tools_not_back"] == 1 and "; 1 tool still runs" in said,
+          "a wait for a check of its own is told by the check's command, and still runs", said)
+    open_gate(h, f"a{t}")
+
+    # The check after it, which the test holds, and its end.
     at_gate(h, "c*")
     past(time.time())
     v = times(t)
@@ -72,6 +84,9 @@ def task_times(base, others):
           and turns[-1]["agent"] == "Claude Code" and turns[-1]["cost_usd"] is not None and turns[-1]["tokens"] is not None
           and [c["state"] for c in checks] == ["passed"] and v["sums"]["cost_usd"] == turns[-1]["cost_usd"],
           "the turn is told with its agent, cost and tokens, and the check with how it ended", json.dumps(v))
+    check(all(l["tools_seconds"] + l["without_tools_seconds"] == l["seconds"] for l in turns) and sum(l["tools_used"] for l in turns) == 4
+          and turns[-1]["tools_not_back"] == 0 and v["sums"]["tools_seconds"] == sum(l["tools_seconds"] for l in turns) < v["sums"]["agents_seconds"],
+          "each line of the turn says how long its tools ran, without the wait for the person", json.dumps(v))
     check(v["lines"][-1]["what"] == "wait" and v["lines"][-1]["for"] is None,
           "what the record does not explain is not known", json.dumps(v))
     code, said = run("times", t)
@@ -99,6 +114,7 @@ def task_times(base, others):
     told = [(l["what"], l.get("state") or l.get("for")) for l in v["lines"]]
     first = told.index(("turn", "interrupted"))
     then = told.index(("turn", "done"))
+    check(v["lines"][first]["tools_used"] == 0 and "    started no tool\n" in run("times", t)[1], "a turn that started no tool says so", run("times", t)[1])
     # In whole seconds a quick restart may have no length, and then no line: nothing else stands there.
     check(first < then and set(told[first + 1:then]) <= {("wait", "restart")}, "a turn that a restart cut and that went on is two, with the restart between", json.dumps(v))
 

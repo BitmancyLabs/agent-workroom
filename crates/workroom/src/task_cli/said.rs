@@ -1039,6 +1039,49 @@ fn ran(one: &Value, hidden: bool) -> String {
     out
 }
 
+/// `used 41 tools and waited 27 min 3 s for tools; ...`: what a turn's line says of its tools; none where it is not known.
+fn tools(line: &Value) -> Option<String> {
+    let used = line["tools_used"].as_i64()?;
+    let not_back = line["tools_not_back"].as_i64().unwrap_or(0);
+    let longest = &line["longest_tool"];
+    let waited = lasted(&line["tools_seconds"]);
+    let s = |n: i64| if n == 1 { "" } else { "s" };
+    // A tool is counted where it began: one of these may go on below, and what was waited for may have begun above.
+    let mut out = match (used, longest.is_null()) {
+        (0, true) if not_back == 0 => return Some("started no tool".into()),
+        (0, _) => format!("waited {waited} for what it had begun above"),
+        (n, true) => {
+            let each = if n == 1 { "" } else { "each " };
+            let ended = line["goes_on"] != true && not_back == 0;
+            let here = if ended { "" } else { " in this part" };
+            format!("used {n} tool{}, {each}for under a second{here}", s(n))
+        }
+        (n, false) => format!("used {n} tool{} and waited {waited} for tools", s(n)),
+    };
+    let without = lasted(&line["without_tools_seconds"]);
+    out.push_str(&format!("; no tool ran for {without}"));
+    if !longest.is_null() {
+        let took = lasted(&longest["seconds"]);
+        out.push_str(&format!("; the longest took {took}"));
+        // Neither is told of a hidden attempt.
+        if !text(longest, "tool").is_empty() {
+            let [tool, asked] = ["tool", "asked"].map(|k| plain(text(longest, k)));
+            out.push_str(&format!(": {tool}, {asked}"));
+        }
+    }
+    if not_back > 0 {
+        let how = match (text(line, "state"), line["open"] == true) {
+            ("running", true) if not_back == 1 => "still runs",
+            ("running", true) => "still run",
+            // It waits for a person's answer meanwhile.
+            ("running", false) => "not back yet",
+            _ => "did not come back",
+        };
+        out.push_str(&format!("; {not_back} tool{} {how}", s(not_back)));
+    }
+    Some(out)
+}
+
 /// `342 thousand tokens new, 8.1 million from the cache, 23 thousand written`: the kinds that are known; none for none.
 fn tokens(of: &Value) -> Option<String> {
     let count = |n: i64| {
@@ -1110,8 +1153,18 @@ pub fn times(v: &Value) -> String {
         }
         let (from, lasted) = (when(&line["from"]), lasted(&line["seconds"]));
         out.push_str(&format!("{from}  {lasted:>15}  {said}\n"));
+        if let Some(tools) = tools(line) {
+            let under = from.chars().count() + 21;
+            out.push_str(&format!("{:under$}{tools}\n", ""));
+        }
     }
     let sums = &v["sums"];
+    let mut worked = lasted(&sums["agents_seconds"]);
+    if !sums["tools_seconds"].is_null() {
+        let tools = lasted(&sums["tools_seconds"]);
+        let without = and_without(&sums["turns_tools_not_known"]);
+        worked.push_str(&format!(", {tools} of it waiting for tools{without}"));
+    }
     let reasons: Vec<String> = sums["waited_for"]
         .as_array()
         .into_iter()
@@ -1124,8 +1177,7 @@ pub fn times(v: &Value) -> String {
         format!(" (most of it: {})", reasons.join(", "))
     };
     out.push_str(&format!(
-        "\nAgents worked: {}\nChecks ran:    {} while no agent worked, {} beside a turn\nWaited:        {}{most}\nIn all:        {}\n",
-        lasted(&sums["agents_seconds"]),
+        "\nAgents worked: {worked}\nChecks ran:    {} while no agent worked, {} beside a turn\nWaited:        {}{most}\nIn all:        {}\n",
         lasted(&sums["checks_seconds"]),
         lasted(&sums["checks_beside_seconds"]),
         lasted(&sums["waited_seconds"]),
@@ -1254,6 +1306,30 @@ mod tests {
                 format!("Used in all:   1.2 million tokens new, 12.3 thousand written{said}\n");
             assert!(times(&v).contains(&line), "{line}");
         }
+        assert!(!said.contains(" tool"), "{said}");
+        let long = json!({"seconds": 1025, "tool": "wait_for", "asked": "make test"});
+        for (used, seconds, longest, not_back, state, words) in [
+            (0, 0, Value::Null, 0, "done", "started no tool\n"),
+            (3, 0, Value::Null, 0, "done", "used 3 tools, each for under a second; no tool ran for 1 h 9 min 5 s\n"),
+            // A person was asked about it: it runs in the turn's next line, where another tool is counted.
+            (1, 0, Value::Null, 0, "goes on", "used 1 tool, for under a second in this part; no tool ran for 1 h 9 min 5 s\n"),
+            (1, 1200, json!({"seconds": 1200, "tool": "Bash", "asked": "cargo test"}), 0, "done", "used 1 tool and waited 20 min for tools; no tool ran for 49 min 5 s; the longest took 20 min: Bash, cargo test\n"),
+            (2, 0, Value::Null, 1, "running", "used 2 tools, each for under a second in this part; no tool ran for 1 h 9 min 5 s; 1 tool not back yet\n"),
+            (41, 1623, long.clone(), 1, "stopped", "used 41 tools and waited 27 min 3 s for tools; no tool ran for 42 min 2 s; the longest took 17 min 5 s: wait_for, make test; 1 tool did not come back\n"),
+            (0, 1025, json!({"seconds": 1025, "tool": null}), 2, "running", "waited 17 min 5 s for what it had begun above; no tool ran for 52 min; the longest took 17 min 5 s; 2 tools not back yet\n"),
+        ] {
+            let new = json!({"tools_used": used, "tools_seconds": seconds, "without_tools_seconds": 4145 - seconds,
+                "longest_tool": longest, "tools_not_back": not_back, "state": state, "goes_on": state == "goes on"});
+            let line = v["lines"][0].as_object_mut().unwrap();
+            line.extend(new.as_object().unwrap().clone());
+            let said = times(&v);
+            assert!(said.contains(&format!("   {words}")), "{words}: {said}");
+        }
+        v["lines"][0]["open"] = json!(true);
+        assert!(times(&v).contains("; 2 tools still run\n"));
+        v["sums"]["tools_seconds"] = json!(1623);
+        v["sums"]["turns_tools_not_known"] = json!(1);
+        assert!(times(&v).contains("Agents worked: 1 h 9 min 5 s, 27 min 3 s of it waiting for tools, and 1 turn not known\n"));
         v["lines"][1]["for"] = json!("finish");
         assert!(times(&v).contains("waited for its Finish"));
         v["hidden"] = json!(true);
