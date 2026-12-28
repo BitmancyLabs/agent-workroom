@@ -166,7 +166,7 @@ fn one_of(words: &[&'static str], kept: &Value) -> Option<&'static str> {
 impl Chain {
     /// All of it, for a list that goes on later. Every field is named here and in [`Chain::of_kept`], with nothing left
     /// out by `..`: one that is added does not compile until both say what becomes of it.
-    fn kept(&self) -> Value {
+    pub(super) fn kept(&self) -> Value {
         let Chain {
             cause: Cause { principal, by },
             moves,
@@ -208,7 +208,7 @@ impl Chain {
     }
 
     /// What [`Chain::kept`] kept; `None` where it cannot be read.
-    fn of_kept(v: &Value) -> Option<Chain> {
+    pub(super) fn of_kept(v: &Value) -> Option<Chain> {
         let text = |v: &Value| v.as_str().map(str::to_string);
         let there = |k: &str| Some(&v[k]).filter(|x| !x.is_null());
         Some(Chain {

@@ -116,6 +116,7 @@ impl Engine {
             commands: Mutex::new(HashMap::new()),
             command_waiters: Mutex::default(),
             making: Mutex::new(HashSet::new()),
+            updating: Mutex::new(HashSet::new()),
             intake: Mutex::new(intake::Intake::default()),
             firing: Mutex::new(()),
             scratches: scratch::Watch::default(),

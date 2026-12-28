@@ -9,9 +9,34 @@
 //! - Asked for again, it is not asked twice; Update from the base asked for at rest makes it at once.
 //! - The task's agent may ask for it too (`bring_in_newest`), when the person asks it to finish and the base has moved
 //!   on: the person is then not sent to press a button first. It only ever brings the project's own base into the
-//!   task's own branch; what goes into the project stays the person's Finish.
+//!   task's own branch; what goes into the project stays the person's Finish. In a workflow's step, what follows the
+//!   turn then waits for the update (`actions/after_update.rs`); a person's Update waits for the workflow instead.
 
 use super::*;
+
+/// The key of the item's `flow` that says that its agent asked for the newest version in the turn that runs.
+pub(super) const ASKED: &str = "newest_asked";
+/// The key that holds what is to follow that turn once the update is made.
+pub(super) const OUTCOME: &str = "after_update";
+/// The key of the item's kept facts that says why the update that this waits for was not made.
+pub(super) const NOT_MADE: &str = "update_not_made";
+
+/// Does what follows a turn of the item wait for an update?
+pub(super) fn holds_an_outcome(task: &Value) -> bool {
+    task["flow"]
+        .as_str()
+        .and_then(|f| serde_json::from_str::<Value>(f).ok())
+        .is_some_and(|f| f[OUTCOME].is_object())
+}
+
+/// A thread makes the update of this task that waited, until this is dropped.
+struct Updating<'a>(&'a Engine, i64);
+
+impl Drop for Updating<'_> {
+    fn drop(&mut self) {
+        lock(&self.0.updating).remove(&self.1);
+    }
+}
 
 /// The tool, as `tools/list` gives it. `kept`: a plain folder, whose person is not told of git.
 pub(super) fn newest_tool(base: &str, kept: bool) -> Value {
@@ -100,6 +125,14 @@ impl Engine {
         }
         let task = self.row("tasks", task_id)?;
         self.update_when_turn_ends(task_id, &task, &self.agent_actor(task_id))?;
+        // Also where the person's Update waited already: what follows this turn waits for it now.
+        self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE tasks SET flow = json_set(CASE flow WHEN '' THEN '{}' ELSE flow END, '$.' || ?1, json('true')) WHERE id = ?2",
+                params![ASKED, task_id],
+            )
+        })?;
         Ok("The newest version comes into your work copy when this turn ends. End your turn now: if anything has to be \
             combined, Workroom starts your next turn and names the files."
             .to_string())
@@ -122,6 +155,17 @@ impl Engine {
                 params![task_id],
             )
         });
+    }
+
+    /// The update is made now, and no longer waits. Where an outcome waits for it, it is owed until what came of it is
+    /// known ([`Engine::update_settled`]): a stop in the middle, or another thread, would else take it for made.
+    pub(super) fn update_is_asked_now(&self, task_id: i64) {
+        if !self
+            .row("tasks", task_id)
+            .is_ok_and(|t| holds_an_outcome(&t))
+        {
+            self.update_waits_no_more(task_id);
+        }
     }
 
     /// Make the update from the base that waited for a turn's end, when the task is at rest now. Called where a
@@ -150,17 +194,35 @@ impl Engine {
             return;
         }
         if self.row_at_rest(task_id).is_err() {
-            // Its workflow acts first, and may take long over it: the turn's work is checked meanwhile.
+            // Its workflow acts first, and may take long over it: the turn's work is checked meanwhile. Not where the
+            // turn's agent asked for the update: the workflow has let the item go then (`actions/after_update.rs`).
             self.check_after_turn(task_id);
+            return;
+        }
+        // One thread makes it. Another that comes meanwhile leaves it to that one.
+        if !lock(&self.updating).insert(task_id) {
+            return;
+        }
+        let _done = Updating(self, task_id);
+        // Read again: since the look above that one may have been through, or the turn's end may have put away the outcome
+        // that waits for this.
+        let Ok(task) = self.row("tasks", task_id) else {
+            return;
+        };
+        if !self.update_comes(task_id) {
             return;
         }
         let by = task["update_after"]
             .as_str()
             .unwrap_or("person")
             .to_string();
-        self.update_waits_no_more(task_id);
+        let owed = holds_an_outcome(&task);
+        self.update_is_asked_now(task_id);
         let person = task["update_person_id"].as_str().unwrap_or("");
         let made = people::by(person, || self.update_by(task_id, &by));
+        if owed {
+            self.update_settled(task_id, &made);
+        }
         // The turn's own work, where the update changed nothing or was not made: left to this at the turn's end. A
         // turn that combines the two is running otherwise, and its end has a check of its own.
         if matches!(self.running_session(task_id), Ok(None)) {

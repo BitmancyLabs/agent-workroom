@@ -127,7 +127,7 @@ impl Engine {
             self.commit_rest(task_id, 0, wt, "work not yet committed, before an update")
                 .map_err(failed)?;
             if let Some(note) = self
-                .base_up_first(copy.id, &other, base_remote::Look::Update)
+                .base_up_at_update(task_id, copy.id, &other)?
                 .filter(|n| !n.is_null())
             {
                 self.emit(task_id, 0, "note", note);
