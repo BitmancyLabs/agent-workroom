@@ -1,6 +1,6 @@
 //! A task's copy of the project that has grown past what a sandbox is handed ([`Engine::copy_limits`]: with nothing
-//! set, the project's own size and 4 GB), as an agent's builds make it grow. Every turn needs a sandbox, a message's, a workflow's and an
-//! update's alike, so such a task could do nothing more until somebody deleted files by hand.
+//! set, the project's own size and 4 GB), as an agent's builds make it grow. Every turn needs a sandbox, a message's, a
+//! workflow's and an update's alike, so such a task could do nothing more until somebody deleted files by hand.
 //!
 //! It is made smaller in steps, and the copy is made once more as soon as it fits ([`Engine::copy_or_clear`]). What may
 //! go is decided by `worktree::made_again`: only what git ignores and a known tool can make again with no network.
