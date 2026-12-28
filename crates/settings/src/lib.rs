@@ -179,6 +179,10 @@ pub const MACHINE_PAUSE_BELOW: &str = "machine.pause_below";
 /// many days what a still task keeps of it goes in any case (`engine::disk_room`). The first is worked out from the disk
 /// when nothing sets it. 0: never.
 pub const MACHINE_FREE_DISK: &str = "machine.free_disk";
+/// How long a check, a setup or an agent's own run of a check may go on (`engine::check`), and the most memory one
+/// sandbox may hold (`engine::sandbox_room`).
+pub const MACHINE_COMMAND_MINUTES: &str = "machine.command_minutes";
+pub const MACHINE_SANDBOX_MEMORY: &str = "machine.sandbox_memory";
 pub const MACHINE_BUILDS_DAYS: &str = "machine.builds_days";
 
 /// How long a turn may go without a line from its agent program before it is ended ([`Settings::quiet_secs`]).
@@ -602,6 +606,20 @@ impl Settings {
         self.get(MACHINE_COMMAND_MEMORY)
             .filter(|(v, _)| !v.is_empty())
             .map(|_| self.count(MACHINE_COMMAND_MEMORY))
+    }
+
+    /// How many seconds a check, a setup or an agent's own run of a check may take, 0 for as long as it needs
+    /// ([`MACHINE_COMMAND_MINUTES`]).
+    pub fn machine_command_secs(&self) -> u64 {
+        self.count(MACHINE_COMMAND_MINUTES) * 60
+    }
+
+    /// The most GB of memory one sandbox may hold, 0 for no limit; none when nothing sets it, and the machine's own
+    /// memory says ([`MACHINE_SANDBOX_MEMORY`]).
+    pub fn machine_sandbox_memory(&self) -> Option<u64> {
+        self.get(MACHINE_SANDBOX_MEMORY)
+            .filter(|(v, _)| !v.is_empty())
+            .map(|_| self.count(MACHINE_SANDBOX_MEMORY))
     }
 
     /// Below how many GB of free memory commands are paused, 0 for never; none when nothing sets it, and the machine's

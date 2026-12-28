@@ -15,7 +15,7 @@
 //!   workflows that decide what a run is given) is never pushed: the check ends with an error that says so.
 //! - **Read with gh**, from the repository the push went to (its owner and name read from the remote's address, so a
 //!   fork's checks are read from the fork). The commit's check runs, waited for until every one has ended and every
-//!   check suite with runs is complete (a job waiting on another has no run yet), for [`CI_WAIT`] at most; a failed
+//!   check suite with runs is complete (a job waiting on another has no run yet), for [`Engine::command_time`] at most; a failed
 //!   one's log, when it is a GitHub Actions job, for the lines that say a failure, with a few
 //!   around the first of them, and the end of the step that failed ([`log_words`]).
 //! - **The same result as a local check.** It is kept, shown, recorded and sent back to the agent as any check is.
@@ -35,7 +35,7 @@
 //! The person's CI must run on pushes to `workroom-check/*` branches; when no check starts within [`CI_START`] and
 //! GitHub has made no run of the commit either, the check could not run, and says so. A run that GitHub has made and
 //! not begun (its machines are all taken, or an earlier run of the branch goes first) has no check yet: that is
-//! waited for, [`CI_WAIT`] at most, the task says so, and [`CI_WAIT`] for the run itself counts from when its first
+//! waited for, [`Engine::command_time`] at most, the task says so, and [`Engine::command_time`] for the run itself counts from when its first
 //! check is there. A wait in GitHub's line that runs out ends with an error, and GitHub is asked to cancel the run.
 //! Two more ends are errors of their own, and cancel nothing: a run that ended without a check (cancelled before it
 //! began), and a question about the commit's runs that GitHub does not answer [`GH_TRIES`] times in a row (a run
@@ -47,9 +47,6 @@ use std::collections::BTreeSet;
 
 /// The branch a task's commit is pushed to for its check, before the task's name (`workroom-check/t7`).
 pub(super) const CI_BRANCH: &str = "workroom-check/";
-/// The longest Workroom waits for the remote's checks to end, and the longest it waits before that for GitHub to
-/// begin a run it has made: each has this time, so a check can take twice as long in all.
-const CI_WAIT: Duration = Duration::from_secs(45 * 60);
 /// How long a commit may have no check run before Workroom asks which runs GitHub has made of it: with none, the CI
 /// does not run on the branch.
 const CI_START: Duration = Duration::from_secs(4 * 60);
@@ -1232,7 +1229,7 @@ impl Engine {
         let start = crate::test_hooks::number(test_hook!("WORKROOM_TEST_CI_START_MS"))
             .map_or(CI_START, Duration::from_millis);
         let whole = crate::test_hooks::number(test_hook!("WORKROOM_TEST_CI_WAIT_MS"))
-            .map_or(CI_WAIT, Duration::from_millis);
+            .map_or_else(|| self.command_time(), Duration::from_millis);
         // A run that GitHub has made and not begun: whether that was said (once), whether the reading waits for one
         // now, whether the clock was set anew when it began (once), how often gh could not say which runs there
         // are, and whether the runs were found ended with no check at the look before.

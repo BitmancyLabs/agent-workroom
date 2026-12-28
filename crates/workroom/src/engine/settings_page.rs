@@ -120,6 +120,14 @@ fn used_when(key: &str) -> (&'static str, &'static str) {
             "It is used from now on.",
             "used from now on",
         ),
+        settings::MACHINE_COMMAND_MINUTES => (
+            "It is used for the next check or setup that starts. One that runs keeps the time it started with.",
+            "used for the next check or setup",
+        ),
+        settings::MACHINE_SANDBOX_MEMORY => (
+            "It is used for the next sandbox that starts: the next check, and an agent's next new sandbox.",
+            "used for the next sandbox",
+        ),
         settings::MACHINE_FREE_DISK | settings::MACHINE_BUILDS_DAYS => (
             "It is used at the next look at the disk, within a minute when there is too little room, and else within a day.",
             "used at the next look at the disk",

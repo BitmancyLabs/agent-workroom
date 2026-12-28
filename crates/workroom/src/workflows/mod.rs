@@ -155,7 +155,7 @@ pub const DEFAULT_ASK_AGAIN: i64 = 1;
 pub const MAX_ASK_AGAIN: i64 = 3;
 /// How long a command may run, in seconds, where it does not say; and the longest it may say.
 pub const DEFAULT_TIMEOUT: i64 = 600;
-pub const MAX_TIMEOUT: i64 = 3600;
+pub const MAX_TIMEOUT: i64 = 24 * 3600;
 /// The longest workflow file.
 pub const MAX_TEXT: usize = 64 << 10;
 /// How many moves a workflow may make on one item by itself, over the item's whole life. Then it stops and the

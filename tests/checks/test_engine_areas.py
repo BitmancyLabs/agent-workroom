@@ -79,7 +79,6 @@ check_fix Engine::big_words
 check_fix Engine::lead_news
 check_fix Engine::prompt_for
 check_fix Engine::queued
-check_line turn_line::memory
 disk_room Engine::bringing_back
 examples Engine::add_workflow
 finish_line Engine::after_making
@@ -105,7 +104,6 @@ mcp_server Engine::asks_here
 mcp_server asking::ask_tool
 memory Engine::lead_project
 memory Engine::workroom_server_for
-memory_watch turn_line::memory
 messages/deliver Engine::begin_turn_with
 messages/deliver Engine::row_at_rest
 messages/deliver Engine::send

@@ -19,8 +19,6 @@ use std::os::fd::OwnedFd;
 use std::sync::atomic::AtomicU64;
 use std::time::Instant;
 
-/// The longest a check may run before Workroom ends it.
-const CHECK_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// Why a check that a stop of Workroom ended has no result: it runs again (`checks_after_restart`).
 pub(super) const CUT_BY_A_STOP: &str = "Workroom ended while it ran";
 /// What a task says when a check that Workroom's end cut begins again.
@@ -83,9 +81,6 @@ impl Stop {
         }
     }
 }
-/// The longest for a check the person let start sandboxes or browsers of its own (`check_fix::CHECK_NEEDS`): a
-/// project's whole verification, page tests in a browser included.
-pub(super) const HEAVY_CHECK_TIMEOUT: Duration = Duration::from_secs(45 * 60);
 /// How long an agent's own run may write nothing before Workroom ends it as stuck. Nobody watches such a run, and it
 /// holds a place on the machine that another waits for; on a crowded machine a run that goes on is slow, but not silent.
 const SILENT_TIMEOUT: Duration = Duration::from_secs(10 * 60);
@@ -281,6 +276,8 @@ pub(super) struct Fenced {
 pub(super) struct Limits<'a> {
     /// Until it ends.
     most: Duration,
+    /// The same as the person set it, for the words.
+    said: Duration,
     /// With nothing written.
     silent: Option<Duration>,
     /// Set when it is to end now.
@@ -295,6 +292,7 @@ impl From<Duration> for Limits<'_> {
     fn from(most: Duration) -> Self {
         Limits {
             most,
+            said: most,
             silent: None,
             stop: None,
             ceiling: None,
@@ -304,6 +302,18 @@ impl From<Duration> for Limits<'_> {
 }
 
 impl<'a> Limits<'a> {
+    /// The time a person's settings give a command ([`Engine::command_time`]). `WORKROOM_TEST_COMMAND_MS` (`test_hooks.rs`)
+    /// makes it so many milliseconds for the flow check, unless it has no end; the words still say the time set.
+    pub(super) fn as_set(most: Duration) -> Limits<'a> {
+        let hook = crate::test_hooks::number(test_hook!("WORKROOM_TEST_COMMAND_MS"));
+        Limits {
+            most: hook
+                .filter(|_| most < sandbox_room::NO_END)
+                .map_or(most, Duration::from_millis),
+            ..Limits::from(most)
+        }
+    }
+
     /// The same for what runs with no sandbox, where `open` says that it does.
     pub(super) fn open(self, open: Option<&'a NoSandbox>) -> Limits<'a> {
         Limits { open, ..self }
@@ -311,24 +321,19 @@ impl<'a> Limits<'a> {
 
     /// A run that an agent asked for: as long as the project's own check, not when it is stuck, and not when its flag
     /// in the task's line says that it is to end.
-    pub(super) fn of_an_agent(stop: &'a AtomicBool) -> Limits<'a> {
+    pub(super) fn of_an_agent(stop: &'a AtomicBool, most: Duration) -> Limits<'a> {
         Limits {
-            most: HEAVY_CHECK_TIMEOUT,
             silent: Some(silent_timeout()),
             stop: Some(stop),
-            ceiling: None,
-            open: None,
+            ..Limits::as_set(most)
         }
     }
 
-    /// The project's check: its own limit, and a person's stop.
-    fn of_the_check(stop: &'a AtomicBool) -> Limits<'a> {
+    /// The project's check: the time a check may take ([`Engine::command_time`]), and a person's stop.
+    fn of_the_check(stop: &'a AtomicBool, most: Duration) -> Limits<'a> {
         Limits {
-            most: HEAVY_CHECK_TIMEOUT,
-            silent: None,
             stop: Some(stop),
-            ceiling: None,
-            open: None,
+            ..Limits::as_set(most)
         }
     }
 
@@ -338,21 +343,22 @@ impl<'a> Limits<'a> {
     }
 
     /// The most memory its sandbox may hold, `most` when it has no ceiling, as systemd reads it.
-    pub(super) fn memory_max(&self, most: &str) -> String {
-        self.ceiling
-            .map_or_else(|| most.to_string(), |c| c.bytes().to_string())
+    pub(super) fn memory_max(&self, most: String) -> String {
+        self.ceiling.map_or(most, |c| c.bytes().to_string())
     }
 
-    /// Both limits of an agent's run, for the description of the tool that starts it.
-    pub(super) fn told() -> String {
+    /// Both limits of an agent's run, for the description of the tool that starts it. `most`: the time a command may
+    /// take, none for as long as it needs.
+    pub(super) fn told(most: Option<Duration>) -> String {
         let minutes = |d: Duration| d.as_secs() / 60;
-        format!(
-            "It stops a command after {} minutes ({} when the person let the check use more), or once it has written \
-             nothing for {}.",
-            minutes(CHECK_TIMEOUT),
-            minutes(HEAVY_CHECK_TIMEOUT),
-            minutes(SILENT_TIMEOUT)
-        )
+        let silent = minutes(SILENT_TIMEOUT);
+        match most {
+            Some(most) => format!(
+                "It stops a command after {} minutes, or once it has written nothing for {silent}.",
+                minutes(most)
+            ),
+            None => format!("It stops a command once it has written nothing for {silent} minutes."),
+        }
     }
 
     /// Why a program that was ended for one of the two was ended.
@@ -361,7 +367,7 @@ impl<'a> Limits<'a> {
             (FencedEnd::Silent, Some(silent)) => too_quiet(silent),
             _ => format!(
                 "it ran longer than {} minutes and was ended",
-                self.most.as_secs() / 60
+                self.said.as_secs() / 60
             ),
         }
     }
@@ -1107,7 +1113,7 @@ impl Engine {
                     (
                         &format!("c{cid}"),
                         Keeps::CheckCopy(key),
-                        Limits::of_the_check(stop).open(open),
+                        Limits::of_the_check(stop, self.command_time()).open(open),
                     ),
                     &agent,
                     &copy,
@@ -1225,16 +1231,16 @@ impl Engine {
         if let Some(given) = quick {
             given.show_in(&mut start);
         }
-        let mut limit = limits;
-        // A check that starts sandboxes or a browser runs many more processes and threads than one test program.
+        let limit = limits;
+        // A check that starts sandboxes or a browser needs more than one test program does.
         let heavy = !needs.is_empty();
         if std::env::var_os("XDG_RUNTIME_DIR").is_some()
             && Path::new(fence::bwrap::SYSTEMD_RUN).exists()
         {
             start.scope = Some(Scope {
                 unit: None,
-                memory_max: limit.memory_max(if heavy { "8G" } else { "4G" }),
-                tasks_max: if heavy { 4096 } else { 512 },
+                memory_max: limit.memory_max(self.sandbox_memory(heavy)),
+                tasks_max: sandbox_room::TASKS_MAX,
                 extra_props: Vec::new(),
             });
         }
@@ -1288,11 +1294,6 @@ impl Engine {
                         let _ = worktree::view_work_at(&view_dir, fence::bwrap::SANDBOX_WORK);
                     }
                 };
-                limit.most = limit.most.min(if heavy {
-                    HEAVY_CHECK_TIMEOUT
-                } else {
-                    CHECK_TIMEOUT
-                });
                 match quick {
                     None => {
                         in_place();
@@ -2354,7 +2355,7 @@ mod tests {
     #[test]
     fn a_run_that_was_ended_says_which_limit_it_reached() {
         let never = AtomicBool::new(false);
-        let agents = Limits::of_an_agent(&never);
+        let agents = Limits::of_an_agent(&never, Duration::from_secs(45 * 60));
         let long = agents.ran_out(&FencedEnd::TimedOut);
         assert!(long.contains("longer than 45 minutes"), "{long}");
         let stuck = agents.ran_out(&FencedEnd::Silent);
@@ -2363,13 +2364,20 @@ mod tests {
             "{stuck}"
         );
         assert!(too_quiet(Duration::from_secs(5)).contains("5 seconds"));
-        let told = Limits::told();
+        let told = Limits::told(Some(Duration::from_secs(90 * 60)));
         assert!(
-            told.contains("15 minutes (45 ") && told.contains("nothing for 10"),
+            told.contains("after 90 minutes") && told.contains("nothing for 10"),
+            "{told}"
+        );
+        let told = Limits::told(None);
+        assert!(
+            !told.contains("after") && told.contains("nothing for 10 minutes"),
             "{told}"
         );
         // The project's own check has the one limit alone.
-        assert!(Limits::from(CHECK_TIMEOUT).silent.is_none());
+        assert!(Limits::of_the_check(&never, Duration::from_secs(60))
+            .silent
+            .is_none());
     }
 
     #[test]

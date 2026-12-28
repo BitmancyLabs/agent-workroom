@@ -11,7 +11,7 @@ const MAX_LISTED: usize = 2000;
 const SCAN_DEPTH: usize = 4;
 const SCAN_DEPTH_MAX: usize = 6;
 /// How long a clone may take.
-const CLONE_TIME: Duration = Duration::from_secs(600);
+const CLONE_TIME: Duration = Duration::from_secs(60 * 60);
 
 /// The person's home folder, by its real path.
 fn user_home() -> Option<PathBuf> {

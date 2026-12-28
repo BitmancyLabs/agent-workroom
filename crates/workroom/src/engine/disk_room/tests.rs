@@ -243,8 +243,8 @@ fn a_link_leads_nowhere() {
 fn the_room_kept_free_fits_the_disk() {
     assert_eq!(own_floor(Some(16 * GB)), 4 * GB);
     assert_eq!(own_floor(Some(32 * GB)), 5 * GB);
-    assert_eq!(own_floor(Some(256 * GB)), 256 * GB / 10);
-    assert_eq!(own_floor(Some(4096 * GB)), 50 * GB);
+    assert_eq!(own_floor(Some(256 * GB)), 256 * GB / 20);
+    assert_eq!(own_floor(Some(4096 * GB)), 20 * GB);
     assert_eq!(own_floor(None), 0);
 }
 

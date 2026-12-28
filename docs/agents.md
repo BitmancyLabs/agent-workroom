@@ -682,7 +682,7 @@ not in the project's CI), the command that writes its made files again, a check 
 `run_check`, and a workflow's command. While one goes, the next starts only when the machine has room:
 
 - **Memory**, `machine.command_memory`: so many GB must be free. When you set nothing it is a quarter of the machine's
-  memory, at most 8 GB (what one check may take in its sandbox). A command takes its memory only after it has started,
+  memory, at most 8 GB. A command takes its memory only after it has started,
   so for 15 seconds each one that has just started counts as still needing as much: two never start on the same free
   memory.
 - **Number**, `machine.commands`: how many big commands go at once. Off until you set it: a number cannot tell what a
@@ -725,7 +725,7 @@ command that may not come. After a stop that Workroom was not asked for (a crash
 (ten unless you change it), then cuts what still runs. A check that takes longer than that would be cut by every
 restart, and where updates come often it would never end. So Workroom remembers which commands a restart cut, and the
 next restart waits for the task's next command of that kind until it has ended by itself: up to 45 minutes from
-when that command got its place on the machine, which is as long as a check may run, and half a minute more for
+when that command got its place on the machine, also where a check may take longer, and half a minute more for
 what follows its end. The line under the top bar says so, and until when. Only that command is waited for longer;
 whatever else still runs when it has ended is cut, half a minute later at the most. A check that ends sooner than
 the cut one had run does not make Workroom forget the long one. When a check as long as the cut one has come to
@@ -740,6 +740,21 @@ it, as a line of text that does not say whether it is heavy, and many commands a
 takes counts, so the next command of the line waits for it when another goes; and the agent is told to use `run_check`
 for anything heavy whose result it needs and not its files. When such commands fill the memory all the same, they are
 paused, as the next part says.
+
+### How long a command may take, and how much memory
+
+Two limits hold for one command. Both follow your machine and your projects, and both can be changed or switched off:
+
+- **Time**, `machine.command_minutes`: how long a project's check, its setup, the command that writes files again or a
+  check an agent runs with `run_check` may take before Workroom ends it. An hour when you set nothing; 0 for as long as
+  it takes. A check in the project's CI is waited for as long. Time in line, and time paused, does not count. An agent's own
+  run is also ended when it has written nothing for 10 minutes, since nobody watches it. A workflow's command has a time of its
+  own, in the workflow ([workflows.md](workflows.md)).
+- **Memory**, `machine.sandbox_memory`: how many GB one sandbox may hold, that is an agent with the commands it runs, or
+  one check, setup or workflow's command. What takes more is ended by the system. When you set nothing it is half of the
+  machine's memory, at least 4 GB, and at least 8 GB where the project's check may start sandboxes or browsers. 0: no limit.
+  It is a ceiling, not memory set apart. On a machine where something else needs its memory, such as a model server,
+  set a lower number. It needs systemd; without it there is no such limit.
 
 ### Commands pause while memory is short
 
@@ -769,7 +784,7 @@ What the test runs of a task's agent build is kept, so that the next run builds 
 for each open task. So that a disk does not fill with files that can be made again, Workroom removes them by itself:
 
 - **When there is too little room**: `machine.free_disk` says how many GB are to stay free. When you set nothing it is a
-  tenth of the disk, at least 5 GB and at most 50 GB, and never more than a quarter of it. While less is free, Workroom
+  twentieth of the disk, at least 5 GB and at most 20 GB, and never more than a quarter of it. While less is free, Workroom
   removes what it kept for the task that has been still the longest, then the next, and stops as soon as there is enough.
   A task must have been still for an hour; the less room is left, the shorter, down to ten minutes when half of it or less
   is left. 0 switches it off.
@@ -792,8 +807,8 @@ makes again with no network. They are deleted whole and at once, also a file tha
 once a day in each organization, and at every start once less than half of the room is free. Where only tasks of another
 organization hold something, it is said only then, and none of them is named. The new task starts all the same.
 
-Docker keeps a tenth of the disk or 10 GB for its builds and clears the oldest first; Gradle and GitHub drop a build
-nobody used for 7 days. Workroom's numbers follow them.
+The room is for the next few builds, not a share of the disk to keep empty: many a laptop's disk is nine tenths full for
+good. Gradle and GitHub, too, drop a build nobody used for 7 days.
 
 ### API keys
 

@@ -2303,7 +2303,7 @@ impl Engine {
             (
                 &format!("ready-{id}"),
                 check::Keeps::Folder(&mut kept),
-                check::HEAVY_CHECK_TIMEOUT,
+                self.command_time(),
             ),
             &self.project_agent(project),
             &copy,

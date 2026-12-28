@@ -43,7 +43,7 @@ try {
   await b.wait("#ps-check-ci-again", 5000);
   const row = await b.evaluate("document.querySelector('#ps-check-ci-again').closest('.setting').innerText");
   ok(await on("#ps-check-ci-again") === false && /Run what failed in CI once more/.test(row) && /names a file the task changed/.test(row)
-    && /still says what failed the first time/.test(row) && /What it costs/.test(row) && /Both runs together have 45 minutes/.test(row),
+    && /still says what failed the first time/.test(row) && /What it costs/.test(row) && /Both runs together have the time a check may take/.test(row),
     "with the check in the project's CI, the settings offer to have what failed run once more: off, and they say what it does and what it costs", row);
   await b.click("#ps-check-save");
   await waitFor(async () => (await project())?.check_ci === "github", "the check in CI to be saved", 10000);

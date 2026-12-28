@@ -163,6 +163,11 @@ pub fn clone(url: &str, into: &Path, timeout: std::time::Duration) -> Result<Rep
         "protocol.https.allow=always",
         "-c",
         "protocol.ssh.allow=always",
+        // A server that sends next to nothing for a minute has stopped: the time it has is for a slow line.
+        "-c",
+        "http.lowSpeedLimit=1000",
+        "-c",
+        "http.lowSpeedTime=60",
         "clone",
         "-q",
         "--no-recurse-submodules",

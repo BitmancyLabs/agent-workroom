@@ -178,38 +178,6 @@ fn still_words(need: u64, free: u64) -> String {
     )
 }
 
-/// The machine's memory that is free for a new program, in bytes.
-fn free_memory() -> Option<u64> {
-    free_in(&std::fs::read_to_string(meminfo()).ok()?)
-}
-
-/// The machine's memory, in bytes: all of it, and what is free for a new program.
-pub(super) fn memory() -> (Option<u64>, Option<u64>) {
-    let meminfo = std::fs::read_to_string(meminfo()).unwrap_or_default();
-    (bytes_in(&meminfo, "MemTotal:"), free_in(&meminfo))
-}
-
-fn free_in(meminfo: &str) -> Option<u64> {
-    bytes_in(meminfo, "MemAvailable:")
-}
-
-fn bytes_in(meminfo: &str, name: &str) -> Option<u64> {
-    let kb = meminfo.lines().find_map(|l| l.strip_prefix(name))?;
-    kb.split_whitespace()
-        .next()?
-        .parse::<u64>()
-        .ok()
-        .map(|kb| kb * 1024)
-}
-
-/// Where the free memory is read. `WORKROOM_TEST_MEMINFO_FILE` (`test_hooks.rs`) names another file, so that the flow
-/// check sees memory run short and come free.
-fn meminfo() -> PathBuf {
-    test_hook!("WORKROOM_TEST_MEMINFO_FILE")
-        .unwrap_or_else(|| "/proc/meminfo".into())
-        .into()
-}
-
 /// What of the line is kept in memory only.
 #[derive(Default)]
 pub(super) struct Room {
@@ -335,7 +303,7 @@ impl Engine {
             accounts,
             turns: agents.machine_turns,
             memory,
-            free: (memory > 0).then(free_memory).flatten(),
+            free: (memory > 0).then(crate::memory::free).flatten(),
             settling: room
                 .built
                 .is_some_and(|b| b.elapsed() < check_line::settle()),
@@ -1584,11 +1552,6 @@ mod tests {
             ..l
         };
         assert_eq!(walk(&l, &[], &line)[0], Goes);
-        assert_eq!(
-            free_in("MemTotal: 9 kB\nMemAvailable:    2048 kB\n"),
-            Some(2048 * 1024)
-        );
-        assert_eq!(free_in("MemTotal: 9 kB\n"), None);
     }
 
     #[test]

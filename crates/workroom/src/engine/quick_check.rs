@@ -594,7 +594,7 @@ mod tests {
         end_of(
             &one,
             ran,
-            check::Limits::of_an_agent(&AtomicBool::new(false)),
+            check::Limits::of_an_agent(&AtomicBool::new(false), Duration::from_secs(60)),
         )
     }
 
@@ -610,7 +610,7 @@ mod tests {
             end_of(
                 &followed,
                 ran,
-                check::Limits::of_an_agent(&AtomicBool::new(false)),
+                check::Limits::of_an_agent(&AtomicBool::new(false), Duration::from_secs(60)),
             )
         };
         let hidden = end("sh -c 'echo a.txt:3; exit 1' | tail -5");

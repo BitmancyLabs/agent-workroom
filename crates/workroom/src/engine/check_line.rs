@@ -106,12 +106,12 @@ pub(super) type Cut = (i64, String, i64, u64);
 /// remembered: a restart waits longer for a command that runs, never for a line of this list.
 pub(super) const CUT_KNOWN_FOR: i64 = 24 * 60 * 60;
 
-/// The longest a command that a restart cut before may run before a restart stops waiting for it: Workroom's own
-/// limit for the longest check (`check::HEAVY_CHECK_TIMEOUT`), counted from when the command began.
+/// The longest a command that a restart cut before may run before a restart stops waiting for it, counted from when the
+/// command began. Not the time a check may take (`machine.command_minutes`): nothing new starts while a restart waits.
+const CUT_WAITED_FOR: u64 = 45 * 60;
+
 fn waited_at_most() -> Duration {
-    Duration::from_secs(crate::clock::minutes_waited(
-        check::HEAVY_CHECK_TIMEOUT.as_secs(),
-    ))
+    Duration::from_secs(crate::clock::minutes_waited(CUT_WAITED_FOR))
 }
 
 /// How long a restart still waits, past its own time, for a command that has run for `ran`: for one of a kind a
@@ -1217,7 +1217,7 @@ fn short_words(short: Option<Short>, has: &Has, must: u64, small: bool) -> Strin
 impl Engine {
     fn has_room(&self) -> Has {
         let agents = self.agents();
-        let (total, free) = turn_line::memory();
+        let (total, free) = crate::memory::all_and_free();
         Has {
             most: agents.machine_commands,
             need: agents

@@ -218,6 +218,7 @@ mod runs_as;
 mod said;
 mod said_upkeep;
 mod same_files;
+mod sandbox_room;
 mod saved;
 mod scratch;
 mod server_off;

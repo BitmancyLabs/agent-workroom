@@ -310,7 +310,7 @@ The actions, each list carried out in the order written:
 | `use_outcome` | take the outcome word that was reported and follow it |
 | `wait_for_person` | stop and wait for you; the step's outcome words are your choices |
 | `move_to: STEP` | go on to a step |
-| `run_command: {run: [...], timeout: N}` | run a program. `run` is a list of words, the program first; never one line for a shell. `timeout` is in seconds, at most 3600, 600 when not said. With `run_again_after_restart: true` it runs again when a restart of Workroom cut it, and only then; see below |
+| `run_command: {run: [...], timeout: N}` | run a program. `run` is a list of words, the program first; never one line for a shell. `timeout` is in seconds, at most 86400 (a day), 600 when not said. With `run_again_after_restart: true` it runs again when a restart of Workroom cut it, and only then; see below |
 | `run_check` | wait for the project's own check of the item's work, and follow what it says: `ok`, `failed` or `not-run`. See [The project's check in a step](#the-projects-check-in-a-step) |
 | `run_quick_check` | wait for the project's quick check of the item's work, and follow what it says: `nothing-found`, `found` or `not-run`. It never stands for the project's check. See [The quick check in a step](#the-quick-check-in-a-step) |
 | `create_items: [{title, prompt, workflow}]` | make new items under this one, each on a workflow of the same organization |

@@ -660,10 +660,10 @@ impl BrowserParts {
 }
 
 /// The tool, as `tools/list` gives it, for a project with a check, a quick check or both.
-pub(super) fn check_tool(project: &Value) -> Value {
+pub(super) fn check_tool(project: &Value, most: Option<Duration>) -> Value {
     let full = has_check(project);
     let Some(quick) = quick_check::command_of(project) else {
-        return full_tool();
+        return full_tool(most);
     };
     let of_quick = format!(
         "quick true runs the project's quick check, `{quick}`: a command the person set that looks at the files this \
@@ -672,7 +672,7 @@ pub(super) fn check_tool(project: &Value) -> Value {
          project's check, and does not say that the work is finished."
     );
     let mut tool = if full {
-        let mut tool = full_tool();
+        let mut tool = full_tool(most);
         let said = tool["description"].as_str().unwrap_or("").to_string();
         tool["description"] = json!(format!("{of_quick}\n\n{said}"));
         tool
@@ -680,7 +680,7 @@ pub(super) fn check_tool(project: &Value) -> Value {
         // No word of tests here: the project may hold none.
         json!({
             "name": "run_check",
-            "description": format!("Run the project's quick check, or one shell command of yours, on your work copy as it is now, in a sandbox with no network and no sign-in. {of_quick} With neither quick nor a command it runs the quick check: this project has no other check. {SHORT_ALREADY} A run that is not over within about {} seconds goes on by itself: the call comes back with the run's number, so do other work meanwhile and get the result with wait_for. Your runs go one after the other, and one may wait until this machine has room beside other tasks' heavy commands: the call says so at once. Each reads your work copy when it begins; one that still waits when your turn ends is not made. {} Your work copy is not changed.", HELD.as_secs(), check::Limits::told()),
+            "description": format!("Run the project's quick check, or one shell command of yours, on your work copy as it is now, in a sandbox with no network and no sign-in. {of_quick} With neither quick nor a command it runs the quick check: this project has no other check. {SHORT_ALREADY} A run that is not over within about {} seconds goes on by itself: the call comes back with the run's number, so do other work meanwhile and get the result with wait_for. Your runs go one after the other, and one may wait until this machine has room beside other tasks' heavy commands: the call says so at once. Each reads your work copy when it begins; one that still waits when your turn ends is not made. {} Your work copy is not changed.", HELD.as_secs(), check::Limits::told(most)),
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -717,10 +717,10 @@ fn has_check(project: &Value) -> bool {
 }
 
 /// The tool of a project that has a check and no quick one.
-fn full_tool() -> Value {
+fn full_tool(most: Option<Duration>) -> Value {
     json!({
         "name": "run_check",
-        "description": format!("Run the project's check, or one shell command of yours, on your work copy as it is now (what you changed, committed or not), in the sandbox the project's check runs in: no network, no sign-in, the project's tools, and what the person let the check use (sandboxes of its own, this machine's browsers). Use it to run only the tests that failed while you fix them, such as one test file or the test runner's own filter for one test (cargo test NAME, pytest -k NAME). {SHORT_ALREADY} A run whose output says that no test ran is said to have tested nothing. A run that is not over within about {} seconds goes on by itself: the call comes back with the run's number, so do other work meanwhile and get the result with wait_for. Your runs go one after the other: one you ask for while another goes waits in line, and the call says so at once, and behind which; so does one that waits until this machine has room beside other tasks' heavy commands. A run reads your work copy when it begins, so what you change after that is not in it; one that still waits when your turn ends is not made. A folder a run makes at the top of your work copy that the project ignores and your work copy does not have, or has with nothing in it (target/, dist/), is kept for your next run, so a build where nothing changed is quick. With no command it runs the whole check, which can take many minutes. {} Nothing else it writes there is kept: your work copy is not changed.", HELD.as_secs(), check::Limits::told()),
+        "description": format!("Run the project's check, or one shell command of yours, on your work copy as it is now (what you changed, committed or not), in the sandbox the project's check runs in: no network, no sign-in, the project's tools, and what the person let the check use (sandboxes of its own, this machine's browsers). Use it to run only the tests that failed while you fix them, such as one test file or the test runner's own filter for one test (cargo test NAME, pytest -k NAME). {SHORT_ALREADY} A run whose output says that no test ran is said to have tested nothing. A run that is not over within about {} seconds goes on by itself: the call comes back with the run's number, so do other work meanwhile and get the result with wait_for. Your runs go one after the other: one you ask for while another goes waits in line, and the call says so at once, and behind which; so does one that waits until this machine has room beside other tasks' heavy commands. A run reads your work copy when it begins, so what you change after that is not in it; one that still waits when your turn ends is not made. A folder a run makes at the top of your work copy that the project ignores and your work copy does not have, or has with nothing in it (target/, dist/), is kept for your next run, so a build where nothing changed is quick. With no command it runs the whole check, which can take many minutes. {} Nothing else it writes there is kept: your work copy is not changed.", HELD.as_secs(), check::Limits::told(most)),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1391,7 +1391,7 @@ impl Engine {
                     (turn_id, n, place, run.tries),
                     command,
                     (&run.work, repo, &head),
-                    check::Limits::of_an_agent(&stop),
+                    check::Limits::of_an_agent(&stop, self.command_time()),
                     no_copy,
                 )
                 .unwrap_or_else(|e| End {
@@ -1419,7 +1419,7 @@ impl Engine {
                 &format!("a{task_id}"),
                 kept.as_mut()
                     .map_or(check::Keeps::Nothing, check::Keeps::Folder),
-                check::Limits::of_an_agent(&stop).open(open.as_ref()),
+                check::Limits::of_an_agent(&stop, self.command_time()).open(open.as_ref()),
             ),
             &run.agent,
             &run.work,
@@ -2121,7 +2121,7 @@ mod tests {
     #[test]
     fn a_quick_check_is_offered_beside_a_check_or_alone_in_words_that_fit_any_work() {
         let texts = json!({"quick_check": "sh words.sh", "check_command": ""});
-        let alone = check_tool(&texts);
+        let alone = check_tool(&texts, None);
         let said = alone["description"].as_str().unwrap();
         assert!(said.contains("`sh words.sh`") && said.contains("no other check"));
         for of_code in ["test", "build", "commit it", "cargo"] {
@@ -2129,7 +2129,7 @@ mod tests {
         }
         assert!(!check_instructions(&texts).contains("tests"));
         let both = json!({"quick_check": "sh words.sh", "check_command": "make ci"});
-        let tool = check_tool(&both);
+        let tool = check_tool(&both, None);
         assert!(tool["inputSchema"]["properties"]["quick"].is_object());
         assert!(tool["description"]
             .as_str()
@@ -2138,7 +2138,7 @@ mod tests {
         assert!(check_instructions(&both).contains("quick true"));
         // Without one, nothing is said of it.
         let full = json!({"check_command": "make ci"});
-        assert!(!check_tool(&full).to_string().contains("quick check"));
+        assert!(!check_tool(&full, None).to_string().contains("quick check"));
         assert!(!check_instructions(&full).contains("quick"));
     }
 
