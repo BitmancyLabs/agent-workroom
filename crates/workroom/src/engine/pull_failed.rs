@@ -220,7 +220,7 @@ impl Engine {
         // Said once it is kept.
         let mut news = String::new();
         // What was asked for already is read in a paused project too: nothing begins with that.
-        let mut found = if second.is_none() && self.project_held(project_id, 0).is_some() {
+        let found = if second.is_none() && self.project_held(project_id, 0).is_some() {
             // Looked at again once the project goes on.
             json!({"left": PAUSED, "tries": 0})
         } else {
@@ -303,11 +303,24 @@ impl Engine {
                 Err(_) => left("what failed there could not be read"),
             }
         };
+        self.keep_failed(row, before, found, line, &news)
+    }
+
+    /// Keep in the row what a look found, and say `news` once it is kept. Null as in `look_at_failed`.
+    fn keep_failed(
+        &self,
+        row: &Value,
+        before: &Value,
+        mut found: Value,
+        line: bool,
+        news: &str,
+    ) -> Value {
+        let task_id = row["task_id"].as_i64().unwrap_or(0);
         found["of"] = row["sent"].clone();
         if line {
             found["line"] = json!(true);
         }
-        if second.is_some() {
+        if runs_again(before).is_some() {
             found["again"] = before["again"].clone();
             found["asked"] = before["asked"].clone();
             // A look that could not read it takes it from nobody.
