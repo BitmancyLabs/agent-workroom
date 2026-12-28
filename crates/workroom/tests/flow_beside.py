@@ -157,6 +157,7 @@ def beside(base, others):
         both(n)
         h.ok("POST", f"/api/tasks/{n}/check/stop")
         h.wait(n, lambda v: not checks(v), secs=20)
+        until(lambda: ran(n), "the stopped check to be in the record")
         h.kill(signal.SIGTERM); h.start()
         v = end(n)
         check(v["workflow"]["needs_person"] and v["workflow"]["why"].startswith("you stopped the project's check (") and len(ran(n)) == 1, "a check the person stopped is not run again after a restart", json.dumps([way(n), ran(n), v["workflow"]["why"]]))

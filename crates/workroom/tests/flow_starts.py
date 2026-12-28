@@ -3,9 +3,10 @@ What the parts share is in flowlib.py."""
 import shutil, signal, sqlite3, threading, time
 from flowlib import check, idle, new_repo, says, until, Workroom
 
-# Files of installed packages in the big task's worktree: enough that copying them takes many times as long as a whole
-# start of a task without them, on any machine.
-MANY = 20000
+# Files of installed packages in the big task's worktree. How long copying them takes counts for nothing: the start is held
+# just before it copies them (`held`). So what these checks see is a start under way; that the copying itself holds nothing
+# others need is not seen here.
+MANY = 200
 
 
 # seconds: 40
@@ -52,14 +53,21 @@ def starts(base, others):
             thread = threading.Thread(target=run); thread.start()
             return thread
 
-        first = ask("first", lambda: h.call("POST", f"/api/tasks/{big}/prompt", {"text": "sleep 3\nsay first"}))
-        until((h.home / "sessions" / f"s{sid}" / "work" / "node_modules").is_dir, "the big task's files are being copied", every=0.01)
+        def hold(name, text):
+            """A message to the big task, given while its files are being copied; `held.unlink()` lets them be done."""
+            held.write_text("")
+            thread = ask(name, lambda: h.call("POST", f"/api/tasks/{big}/prompt", {"text": text}))
+            until(lambda: held.read_text() == "waits", "the big task's files to be on their way", every=0.05)
+            return thread
+
+        first = hold("first", "sleep 3\nsay first")
         second = ask("second", lambda: h.call("POST", f"/api/tasks/{big}/prompt", {"text": "say second"}))
         discard = ask("discard", lambda: h.call("POST", f"/api/tasks/{big}/discard"))
         h.prompt(small, "say meanwhile")
         alone = len(prompts(big)) == 1
-        check(alone and len(prompts(small)) == 2, "a task starts while another task's files are still being copied",
+        check(alone and len(prompts(small)) == 2, "a task starts while another task's start is still under way, its files not copied",
               f"the big task had {len(prompts(big))} turns when the small one had started")
+        held.unlink()
         for thread in (first, second, discard):
             thread.join()
         check(answers["first"][0] == 200 and answers["second"][0] == 200 and answers["discard"][0] == 409,
@@ -75,14 +83,13 @@ def starts(base, others):
             work = h.home / "sessions" / f"s{sid}" / "work"
             shutil.rmtree(work, ignore_errors=True)  # an idle task's old copy: seen again, it is the new one
             h.start()
-            thread = ask(name, lambda: h.call("POST", f"/api/tasks/{big}/prompt", {"text": "say " + name}))
-            until((work / "node_modules").is_dir, "the big task's files are being copied again", every=0.01)
-            return thread
+            return hold(name, "say " + name)
 
         # Six turns so far today: a budget of seven has room for one of two that start together.
         h.ok("POST", "/api/budgets", {"id": "seven", "scope": "org:default", "measure": "turns", "limit": 7, "period": "total"})
         late = copying("over the budget")
         h.prompt(small, "say the seventh")
+        held.unlink()
         late.join()
         status, said = answers["over the budget"]
         check(status == 409 and "the budget for the organization Default (7 turns in all)" in said.get("error", "") and len(h.task(big)["turns"]) == 3 and len(h.task(small)["turns"]) == 3,
@@ -91,6 +98,7 @@ def starts(base, others):
         h.ok("POST", "/api/budgets/seven/remove")
         late = copying("in a paused project")
         h.ok("POST", f"/api/projects/{project}/pause", {})
+        held.unlink()
         late.join()
         status, said = answers["in a paused project"]
         check(status == 409 and "is paused" in said.get("error", "") and len(h.task(big)["turns"]) == 3,

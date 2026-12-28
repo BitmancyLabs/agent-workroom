@@ -83,6 +83,7 @@ def people(base, others):
           "a name that is too long, has two lines or is no text is refused")
     h.prompt(t, "say after the name")
     h.wait(t, lambda v: idle(v) and "after the name" in says(v))
+    h.recorded()
     ledger = (home / "record" / "ledger.ndjson").read_text("utf-8")
     hidden = [called, json.dumps(called)[1:-1]]
     check(kept("person.name") == [("person", me)] and not any(n in ledger for n in hidden)

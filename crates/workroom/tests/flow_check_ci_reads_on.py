@@ -101,7 +101,7 @@ def check_ci_reads_on(base, others):
           "and the check's output says that an earlier check pushed the commit it read", end["output"][:400])
     # The last check's own time, in whole seconds and at the most.
     own = (end["ended_ts"] - second["started_ts"] + 1) * 1000
-    ran = [e["detail"]["duration_ms"] for e in h.entries("check.run", task=t)]
+    ran = until(lambda: [e["detail"]["duration_ms"] for e in h.entries("check.run", task=t)], "the check to stand in the record")
     check(end["id"] == second["id"] and 3000 <= end["duration_ms"] <= max(3000, own) and len(ran) == 1 and ran[0] <= own,
           "the time the task shows is the whole run's: from when the commit was made for the push to when the CI's runs "
           "ended, not to when Workroom read them; the record keeps what the last check itself took",

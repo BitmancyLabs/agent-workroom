@@ -29,6 +29,7 @@ try {
   b = await openBrowser(`${base}/chrome`);
   const ready = () => b.until("['ready for you', 'answer ready to read'].includes(document.querySelector('#t-state').textContent)","the turn to end", 40000);
   const shot = (name) => (pictures ? b.shot(path.join(pictures, name)) : null);
+  const recorded = async () => JSON.stringify(await w.get("/api/record?limit=50"));
   const mode = () => b.evaluate("document.querySelector('#task-mode').dataset.value");
   // The page's one menu for a choice (the design kit's Picker), driven as a person does: its button, then the item with
   // these words. `menuOf` opens it, reads each item as [label, help] and closes it again with Escape.
@@ -138,7 +139,7 @@ try {
   const waited = await b.evaluate("fetch('/api/settings').then((r) => r.json()).then((v) => v.restart)");
   await b.click("#settings-restart .rb-go");
   await b.until("!document.querySelector('#consent').hidden && /changed/.test(document.querySelector('#consent-changed').textContent)", "the page to come back after the restart", 40000);
-  ok(waited === true && await b.evaluate("fetch('/api/settings').then((r) => r.json()).then((v) => !v.restart)") && /workroom\.restart/.test(await b.evaluate("fetch('/api/record?limit=50').then((r) => r.text())")),
+  ok(waited === true && await b.evaluate("fetch('/api/settings').then((r) => r.json()).then((v) => !v.restart)") && /workroom\.restart/.test(await recorded()),
     "Restart Workroom starts it again, writes it to the record, and \"Before you start\" still asks about the tool folder");
   await b.click("#consent-accept"); await b.until("document.querySelector('#consent').hidden", "the acceptance");
   // The look and notifications are this browser's own, in Settings too: light, dark, or as the system is.
@@ -188,7 +189,7 @@ try {
   await runsWhen("asked"); await b.click("#ps-check-save");
   await b.until("/runs it when you ask/.test(document.querySelector('#toast').textContent)", "the check to be set to run when asked");
   ok(await b.evaluate("fetch('/api/state').then((r) => r.json()).then((s) => s.projects[0].check_when)") === "asked"
-    && /project\.check_when/.test(await b.evaluate("fetch('/api/record?limit=50').then((r) => r.text())")),
+    && /project\.check_when/.test(await recorded()),
     "the check can be set to run only when asked, beside the command, and the record says so");
   await runsWhen("turn"); await b.click("#ps-check-save");
   await b.until("fetch('/api/state').then((r) => r.json()).then((s) => s.projects[0].check_when === 'turn')", "the check to run after each turn again");
@@ -880,6 +881,7 @@ try {
   await b.until("/field-notes[\\s\\S]*added/.test(document.querySelector('#project-picker-folders')?.textContent ?? '')", "the listing to know the new project", 15000);
   ok(true, "opened again, the dialog knows what was added");
   await b.click("#project-cancel");
+  await w.get("/api/record?limit=1"); // nothing waits to go into it
   const rec = fs.readFileSync(`${base}/data/record/ledger.ndjson`, "utf8");
   ok(/project\.keep/.test(rec) && /project\.new_folder/.test(rec), "keeping a plain folder and making a new one are in the record");
   ok(b.errors.length === 0, "no script error, and nothing the page's content rules refused", b.errors.join("; "));
@@ -987,7 +989,7 @@ try {
   ok(/Write/.test(await b.text("#ps-allowed .allowed-row")), "the project's settings list what it always allows", await b.text("#ps-allowed"));
   await b.click("#ps-allowed .allowed-remove");
   await b.until("!document.querySelector('#ps-allowed .allowed-row') && /Nothing yet/.test(document.querySelector('#ps-allowed').textContent)", "the rule to be taken back");
-  ok(/project\.rule_removed/.test(await b.evaluate("fetch('/api/record?limit=50').then((r) => r.text())")), "taking it back is in the record");
+  ok(/project\.rule_removed/.test(await recorded()), "taking it back is in the record");
   // Workroom keeps no decisions of its own: a project's settings ask for no areas, there is no Decisions page, and a
   // line an agent starts with DECISION: is shown as the agent said it.
   ok(await b.evaluate("!document.querySelector('#ps-areas') && !document.querySelector('[data-section=decision-areas]')") && !/decision/i.test(await b.text("#project-settings")),

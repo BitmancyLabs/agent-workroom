@@ -12,7 +12,10 @@ def clashing_files(base, others):
     one that is gone. A spreadsheet in a plain folder is one too, and its agent is told to propose first."""
     d = Desk(base, others, "clashing")
     h = d.h
-    of = lambda p: h.ok("GET", f"/api/projects/{p['id']}/clashes")["clash"]
+    def of(p):
+        h.recorded()  # what clashed is found in the record
+        return h.ok("GET", f"/api/projects/{p['id']}/clashes")["clash"]
+
     quiet = lambda p, file: h.ok("POST", f"/api/projects/{p['id']}/clashes/quiet", {"file": file})["clash"]
 
     # Each task writes both lists, and so does the project meanwhile.

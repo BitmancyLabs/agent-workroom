@@ -127,6 +127,7 @@ def tool_keys(base, others):
         # From a terminal, and what the doctor says.
         cli = lambda *words, typed=None: subprocess.run([WORKROOM, "config", "mcp", "notes", *words, "--home", str(h.home)], env=h.env, input=typed, capture_output=True, text=True)
         doctor = lambda: subprocess.run([WORKROOM, "doctor", "--home", str(h.home)], env=h.env, capture_output=True, text=True).stdout
+        h.recorded()  # what the page did stands in the record before what another program does
         without, kept = doctor(), cli("key", typed=SECOND + "\n")
         check("notes: no key is set" in without and kept.returncode == 0 and "ends in Qr7s" in kept.stdout and "ends in Qr7s" in cli("key", "status").stdout
               and "notes: a key is kept" in doctor() and look()["problem"] == "", "a key can be given in a terminal, and the doctor says whether there is one", (kept.stdout + kept.stderr).replace(SECOND, "KEY"))

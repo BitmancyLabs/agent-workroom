@@ -59,6 +59,7 @@ def ready_ahead(base, others):
     def made(what):
         tip = git(repo, "rev-parse", "main").strip()
         until(lambda: said().get("commit") == tip and said()["state"] == "made", what, secs=60)
+        until(lambda: any(e["detail"].get("commit") == tip and e["detail"]["state"] == "made" for e in h.entries("project.ready_made")), what + " to stand in the record")
 
     def ahead(t):
         """The copies made ahead that there are of task `t`, whole or not."""
