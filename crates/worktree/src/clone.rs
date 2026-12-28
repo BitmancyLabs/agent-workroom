@@ -163,11 +163,12 @@ pub fn clone(url: &str, into: &Path, timeout: std::time::Duration) -> Result<Rep
         "protocol.https.allow=always",
         "-c",
         "protocol.ssh.allow=always",
-        // A server that sends next to nothing for a minute has stopped: the time it has is for a slow line.
+        // A line that carries next to nothing for ten minutes has stopped, over ssh too; a server that gathers a large
+        // repository says little for some.
         "-c",
         "http.lowSpeedLimit=1000",
         "-c",
-        "http.lowSpeedTime=60",
+        "http.lowSpeedTime=600",
         "clone",
         "-q",
         "--no-recurse-submodules",
@@ -175,7 +176,10 @@ pub fn clone(url: &str, into: &Path, timeout: std::time::Duration) -> Result<Rep
         url,
     ])
     .arg(into);
-    let mut child = spawn_as_person(&mut c, "ssh -o BatchMode=yes")?;
+    let mut child = spawn_as_person(
+        &mut c,
+        "ssh -o BatchMode=yes -o ServerAliveInterval=60 -o ServerAliveCountMax=10",
+    )?;
     // As in a fetch: what ssh, or a connection it keeps for later, holds open after git has ended is not waited for.
     let err = Drain::start(child.stderr.take(), 64 * 1024);
     let status = match wait_bounded(&mut child, timeout, None, |_| {}) {

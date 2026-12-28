@@ -7,7 +7,7 @@
 //!
 //! What this does not promise: that the check means anything. It is the person's command. Its copy has no git
 //! metadata, as the agent's has none, so a command that runs git finds no repository. It may run for
-//! `CHECK_TIMEOUT` at most. The result changes nothing by itself: nothing is merged or refused because of it.
+//! [`Engine::command_time`] at most. The result changes nothing by itself: nothing is merged or refused because of it.
 
 use super::command_memory::Ceiling;
 use super::how_runs::{open_path, NoSandbox};
@@ -342,9 +342,11 @@ impl<'a> Limits<'a> {
         Limits { ceiling, ..self }
     }
 
-    /// The most memory its sandbox may hold, `most` when it has no ceiling, as systemd reads it.
-    pub(super) fn memory_max(&self, most: String) -> String {
-        self.ceiling.map_or(most, |c| c.bytes().to_string())
+    /// The most memory its sandbox may hold, as systemd reads it: its ceiling, and never more than `most`, what any
+    /// sandbox may hold.
+    pub(super) fn memory_max(&self, most: Option<u64>) -> String {
+        let ceiling = self.ceiling.map(|c| c.bytes());
+        sandbox_room::as_systemd(ceiling.into_iter().chain(most).min())
     }
 
     /// Both limits of an agent's run, for the description of the tool that starts it. `most`: the time a command may

@@ -25,6 +25,11 @@ fn own_most(total: Option<u64>, heavy: bool) -> u64 {
     total.map_or(least, |t| (t / 2).max(least))
 }
 
+/// A limit of memory as systemd reads it (`MemoryMax`).
+pub(super) fn as_systemd(most: Option<u64>) -> String {
+    most.map_or_else(|| "infinity".to_string(), |b| b.to_string())
+}
+
 impl Engine {
     /// How long a check, a setup or an agent's own run of a check may take; none for as long as it needs.
     pub(super) fn command_limit(&self) -> Option<Duration> {
@@ -37,12 +42,12 @@ impl Engine {
         self.command_limit().unwrap_or(NO_END)
     }
 
-    /// The most memory a sandbox may hold, as systemd reads it.
-    pub(super) fn sandbox_memory(&self, heavy: bool) -> String {
+    /// The most memory a sandbox may hold, in bytes; none when the person wants no limit.
+    pub(super) fn sandbox_memory(&self, heavy: bool) -> Option<u64> {
         match self.agents().machine_sandbox_memory {
-            Some(0) => "infinity".to_string(),
-            Some(gb) => format!("{gb}G"),
-            None => own_most(crate::memory::all_and_free().0, heavy).to_string(),
+            Some(0) => None,
+            Some(gb) => Some(gb.saturating_mul(GB)),
+            None => Some(own_most(crate::memory::all_and_free().0, heavy)),
         }
     }
 }
@@ -76,12 +81,12 @@ mod tests {
             (
                 "\n[machine]\ncommand_minutes = \"180\"\nsandbox_memory = \"12\"\n",
                 minutes(180),
-                Some("12G"),
+                Some(Some(12 * GB)),
             ),
             (
                 "\n[machine]\ncommand_minutes = \"0\"\nsandbox_memory = \"0\"\n",
                 None,
-                Some("infinity"),
+                Some(None),
             ),
         ] {
             let dir = TestDir::new("workroom-sandbox-room", "said");

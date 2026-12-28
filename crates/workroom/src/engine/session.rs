@@ -1128,7 +1128,7 @@ impl Engine {
             start.scope = Some(Scope {
                 unit: None,
                 // With a browser the agent's sandbox gets what a check with one gets.
-                memory_max: self.sandbox_memory(browsers),
+                memory_max: sandbox_room::as_systemd(self.sandbox_memory(browsers)),
                 tasks_max: sandbox_room::TASKS_MAX,
                 extra_props: Vec::new(),
             });

@@ -13,7 +13,7 @@
 //!   hours, a command takes minutes, so waiting for commands has an end in sight and waiting for turns has none.
 //! - **A command that a restart cut before is waited for past that time.** Else a command that takes longer than
 //!   the wait would be cut at every restart, and never end where updates come often. It is known by its task and
-//!   its kind (`check_line.rs`), and waited for until it ends by itself, for as long as Workroom lets a check run
+//!   its kind (`check_line.rs`), and waited for until it ends by itself, for an hour
 //!   at the most, counted from the command's start. Not when the restart was asked for "now", and never past a cap
 //!   set for that one restart (`at_most_minutes`). The other commands that run are not waited for longer: when
 //!   that one has ended, the restart is made as soon as what follows its end is done, and half a minute later at

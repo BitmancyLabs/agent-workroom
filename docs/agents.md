@@ -724,7 +724,7 @@ command that may not come. After a stop that Workroom was not asked for (a crash
 **A command that a restart cut is waited for the next time.** A restart waits some minutes for the commands that run
 (ten unless you change it), then cuts what still runs. A check that takes longer than that would be cut by every
 restart, and where updates come often it would never end. So Workroom remembers which commands a restart cut, and the
-next restart waits for the task's next command of that kind until it has ended by itself: up to 45 minutes from
+next restart waits for the task's next command of that kind until it has ended by itself: up to an hour from
 when that command got its place on the machine, also where a check may take longer, and half a minute more for
 what follows its end. The line under the top bar says so, and until when. Only that command is waited for longer;
 whatever else still runs when it has ended is cut, half a minute later at the most. A check that ends sooner than

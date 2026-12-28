@@ -1694,7 +1694,7 @@ it was before. What is promised of them:
   (`PIP_FIND_LINKS`, `UV_FIND_LINKS`, `PIP_NO_INDEX`, `UV_OFFLINE`); nothing of Workroom's own environment is passed. Its words go to the fence as they are written: no shell, nothing filled
   in. Its output is cut to its last 32 KB, has anything shaped like a sign-in token taken out, and is kept as an
   event; the record has its hash. What it writes does not come back to the task's branch. It may run for its
-  `timeout` (an hour at most) and is ended with everything it started. It starts only after "Before you start" is
+  `timeout` (a day at most) and is ended with everything it started. It starts only after "Before you start" is
   accepted. That text does not name workflow commands: a command reaches less than the agent the text already
   describes (the same fence, no network, no sign-in), and a change that only lets less happen asks nothing
   (`consent::covers`). A test in `crates/workroom/tests/flow_workflow_actions.py` holds the fence: the command cannot read a file outside the
@@ -1800,7 +1800,7 @@ it was before. What is promised of them:
   long it had run (one row of `upkeep`, `engine/kept_places.rs`), and the start after it knows them by task and kind
   of command (every `run_check` of a task's agent is one kind). While the task's next command of that kind runs, a
   restart waits until it has ended by itself and what follows its end is done (a check's result is written), at
-  most until the command has run for 45 minutes from its start; not when it was asked for
+  most until the command has run for an hour from its start; not when it was asked for
   "now", and never past a cap. The other commands that run are not waited for longer: they are cut when that one has
   ended and what follows its end is done, half a minute after its end at the most. `until` in `GET /api/restart` is the later time, `usual` the time that was set, and the item says
   `cut_before` where the restart does wait longer for it; the record's `workroom.restart` names in
@@ -1812,7 +1812,7 @@ it was before. What is promised of them:
   command that hangs holds up one restart, not every one. (An entry whose command never runs as long again stays for
   its day: a restart then waits for the task's commands of that kind until they end by themselves.) A project's ready-made
   build is not remembered: it gives way by itself. The price: while such
-  a restart waits, no new turn and no new long command starts for anyone, for up to 45 minutes in place of ten;
+  a restart waits, no new turn and no new long command starts for anyone, for up to an hour in place of ten;
   "Restart now" ends that. From the ask on no new turn starts and no new
   command that takes long (none that goes through that line, also one known to be small): a turn that asks for one
   stands in line and is told why; what an agent runs itself in its sandbox, such as git or reading files, goes on. A

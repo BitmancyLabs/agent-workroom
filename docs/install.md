@@ -118,7 +118,7 @@ sudo loginctl enable-linger $USER
 service that runs, or **Restart Workroom** on the page) no new turn starts and no new command that takes long. Checks
 and other long commands that run then come to their end, and Workroom restarts as soon as none is left, or after 10
 minutes at most (`restart.wait_minutes`; `--wait MINUTES` or `--at-most MINUTES` for one restart). A command that
-an earlier restart cut is waited for longer the next time, until it has ended by itself (45 minutes from its start at
+an earlier restart cut is waited for longer the next time, until it has ended by itself (an hour from its start at
 the most), so that a check longer than the wait still comes to an end where updates are frequent. No new turn or long
 command starts in that time either; `--at-most` and `--now` hold all the same. A turn is not
 waited for: one that still runs is cut, the task and its agent are told so, its work so far is kept, and it goes on by

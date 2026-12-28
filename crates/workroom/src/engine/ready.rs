@@ -52,6 +52,9 @@ use super::cargos;
 use super::check::tail;
 use super::*;
 
+/// The longest a build made ahead may take where a check has no end (`machine.command_minutes` is 0): nobody watches one,
+/// and the builds of the other projects wait for it.
+const WITH_NO_END: Duration = Duration::from_secs(6 * 60 * 60);
 /// The longest command taken, as a check's.
 const MAX_COMMAND: usize = 2000;
 /// How much of the end of a failed build's output is kept to show.
@@ -2303,7 +2306,7 @@ impl Engine {
             (
                 &format!("ready-{id}"),
                 check::Keeps::Folder(&mut kept),
-                self.command_time(),
+                self.command_limit().unwrap_or(WITH_NO_END),
             ),
             &self.project_agent(project),
             &copy,

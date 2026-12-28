@@ -381,7 +381,7 @@ const USAGE: &str = "usage: workroom service install [--dry-run] [WAIT] | restar
   restart, and install over a service that runs, wait for the checks and other long commands that run, not for
   agents' turns: a turn is cut at the restart and goes on by itself. --now does not wait. --wait: for how many
   minutes, in place of the settings'; a command like one that an earlier restart cut is waited for longer, until
-  it ends (it may run 45 minutes at the most).
+  it ends (an hour from its start at the most).
   --at-most: no longer than this, whatever else is said";
 
 /// `workroom service`.
