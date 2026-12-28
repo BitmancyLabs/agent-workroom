@@ -59,7 +59,7 @@ fn the_turns_go_out_as_one_commit_by_the_person_the_same_every_time() {
     assert_eq!(field(&dir, &sent, "%ai|%ci"), field(&dir, &tip, "%ci|%ci"));
     assert_eq!(
         field(&dir, &sent, "%B"),
-        "Add b\n\nWorkroom item T1.\n\nAssisted-by: Claude Code (Workroom)\nAssisted-by: Codex (Workroom)"
+        "Add b\n\nWorkroom item T1.\n\nAssisted-by: Agent (Workroom)"
     );
     let again = one_commit_by(&dir, &tip, &on, None, "Add b\n\nWorkroom item T1.", PAT).unwrap();
     assert_eq!(again, sent);

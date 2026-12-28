@@ -545,7 +545,10 @@ impl Engine {
             return Ok(Made::Stopped);
         }
         let commit = match ask.message {
-            Some(message) => worktree::conclude(s, ask.how, dir, message),
+            Some(text) => {
+                let programs = &self.programs();
+                worktree::conclude(s, ask.how, dir, worktree::Message { text, programs })
+            }
             None => worktree::amend(dir),
         }
         .map_err(not)?;

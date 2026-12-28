@@ -251,7 +251,13 @@ pub fn take_made(dir: &Path, made: &[String]) -> Result<Wrote, String> {
 
 /// Commit what is staged in the folder [`join`] made. An update is Workroom's own commit; a finish and a keep carry the
 /// person's name, as [`merge`] and [`keep_work`] do. Gives the commit it was at when nothing is new.
-pub fn conclude(s: &Sides, how: Join, dir: &Path, message: &str) -> Result<String, String> {
+pub fn conclude<'a>(
+    s: &Sides,
+    how: Join,
+    dir: &Path,
+    message: impl Into<Message<'a>>,
+) -> Result<String, String> {
+    let message = message.into();
     if how == Join::Update && merge_head(dir).is_none() {
         let (code, _, err) = run(dir, &["diff", "--cached", "--quiet"])?;
         match code {
@@ -266,7 +272,7 @@ pub fn conclude(s: &Sides, how: Join, dir: &Path, message: &str) -> Result<Strin
     };
     let message = match how {
         Join::Finish => finish_message(s.repo, s.base, s.was, s.work, message)?,
-        _ => message.to_string(),
+        _ => message.text.to_string(),
     };
     if how == Join::Finish && !base_let_go_of(s.repo, s.was, s.base, s.tip, s.work)? {
         if let Some(online) = online_in(s.repo, s.base, s.work) {
