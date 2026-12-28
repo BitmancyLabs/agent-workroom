@@ -209,7 +209,7 @@ def restart_waits(base, others):
         again = f"c{h.task(checked)['check']['id']}"
         at_gate(h, again)
         open_gate(h, again)
-        until(lambda: h.task(checked)["check"]["state"] == "passed", "the check that runs again to end", 60, 0.05)
+        until(lambda: h.task(checked)["check"]["state"] == "passed" and h.entries("check.run", task=checked), "the check that runs again to end, and to be in the record", 60, 0.05)
         check(any("Workroom was restarted before the check had ended: it runs again." in n for n in notes(h.task(checked))) and len(h.entries("check.run", task=checked)) == 1,
               "a check that was cut runs again by itself, and its task says so", str(notes(h.task(checked))))
         h.ok("POST", f"/api/projects/{p}/check-command", {"command": ""})

@@ -109,6 +109,7 @@ def intake(base, others):
         got = h.ok("POST", "/api/hooks/inbox/secret")
         secret = got["secret"]
         kfile = h.home / "hooks" / "inbox.secret"
+        h.recorded()
         everywhere = cfg.read_text() + (h.home / "record" / "ledger.ndjson").read_text() + json.dumps(h.ok("GET", "/api/hooks")) + json.dumps(h.ok("GET", "/api/state"))
         check(secret.startswith("whsec_") and len(base64.b64decode(secret[6:])) == 32 and kfile.read_text().strip() == secret
               and stat.S_IMODE(kfile.stat().st_mode) == 0o600 and stat.S_IMODE(kfile.parent.stat().st_mode) == 0o700

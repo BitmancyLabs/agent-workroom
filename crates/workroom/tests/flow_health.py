@@ -38,6 +38,7 @@ def health(base, others):
               "accepted, that check passes, and the whole answer is its worst check", str(v)[:400])
 
         ledger = home / "record" / "ledger.ndjson"
+        h.recorded()
         text = ledger.read_text()
         ledger.write_text(text + '{"seq":999999,"forged":true}\n')
         status, v = h.call("GET", "/api/health")

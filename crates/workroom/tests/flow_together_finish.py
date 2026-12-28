@@ -183,7 +183,7 @@ def together_finish(base, others):
     h.ok("POST", f"/api/projects/{login}/pause", {"paused": False})
     v = h.wait(t, lambda v: (v["task"].get("finish_line") or {}).get("kind") == "combined")
     check(file("login", "src/b.txt") == "good meanwhile" and v["task"]["state"] == "idle" and "newer work in its projects" in v["task"]["finish_line"]["words"] and any("ewer work in the project login" in n for n in notes(v)), "a clash there in line goes to its agent, and the result to the person", json.dumps([v["task"]["finish_line"], notes(v)[-8:]]))
-    s, said = h.finish(t)
+    s, said = h.goes_in(t)
     check(s == 200 and file("login", "src/b.txt") == "good all three", "finished again, it is in", json.dumps(said)[:300])
     s, said = h.call("POST", f"/api/tasks/{t}/unkeep", {})
     check(s == 409, "it is not undone in one project alone", str(said))

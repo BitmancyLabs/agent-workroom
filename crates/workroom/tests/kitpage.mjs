@@ -75,16 +75,26 @@ export async function bootWorkroom(name, { files = {}, accept = true, askName = 
     if (r.status < 200 || r.status > 299) throw new Error(`${method} ${p}: ${r.status} ${JSON.stringify(data)}`);
     return data;
   };
-  // A task can look at rest a moment before its workflow has taken its turn's end up. A message or a move is answered 409
-  // "acting on it now" then, and a person waits and sends it again. So does this, for that answer only, as flowlib.py does.
-  const post = async (p, body, end = Date.now() + 20000) => {
-    try { return await call("POST", p, body); } catch (e) {
-      if (!/^\/api\/tasks\/\d+\/(prompt|move)$/.test(p) || !/: 409 .*acting on it now/.test(e.message) || Date.now() > end) throw e;
+  // A task can look at rest a moment before its workflow has taken its turn's end up. What is asked of it is answered 409
+  // "acting on it now" then, and a person waits and asks again. So does this, for that answer only, and never for a press
+  // that stops something, as flowlib.py does.
+  const post = async (p, body, began = Date.now(), again = false) => {
+    try {
+      const data = await call("POST", p, body);
+      if (again) console.log(`note   ${p} went through after ${(Date.now() - began) / 1000} s: the task's workflow was acting on it`);
+      return data;
+    } catch (e) {
+      if (/^\/api\/tasks\/\d+\/(.+\/)?(stop|out)$/.test(p) || !/: 409 .*acting on it now/.test(e.message) || Date.now() > began + 20000) throw e;
     }
     await sleep(200);
-    return post(p, body, end);
+    return post(p, body, began, true);
   };
-  const get = (p) => call("GET", p);
+  // Read once no step is kept beside the record, where one goes when the disk is slow, to be in the record a moment later;
+  // `recorded` in flowlib.py does the same.
+  const get = async (p) => {
+    if (/^\/api\/record(\?|$)/.test(p)) await waitFor(async () => !fs.existsSync(`${base}/data/record/waiting.ndjson`), "the steps kept beside the record to go into it", 30000);
+    return call("GET", p);
+  };
   // Asks for a restart that waits for nothing. Workroom does not replace itself before the answer is written
   // (`api/restart.rs`), so a lost one is a fault.
   const restartNow = () => post("/api/restart", { now: true });

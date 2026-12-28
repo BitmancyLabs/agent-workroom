@@ -78,5 +78,6 @@ def adding(h, base, home, repo):
     check(status == 400 and not (home / "x").exists(), "nor inside Workroom's own data", d)
     status, d = h.call("POST", "/api/projects/new-folder", {"parent": str(base), "name": "other"}, headers={"origin": "http://evil.example"})
     check(status == 403 and not (base / "other").exists(), "a new folder is made only from Workroom's own page", d)
+    h.recorded()
     rec = (home / "record" / "ledger.ndjson").read_text()
     check('"project.track"' in rec and '"project.new_folder"' in rec, "starting to track and making a folder are in the record")

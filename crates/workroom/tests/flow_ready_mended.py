@@ -42,6 +42,7 @@ def ready_mended(base, others):
     def made(what):
         tip = git(repo, "rev-parse", "main").strip()
         until(lambda: said().get("commit") == tip and said()["state"] == "made", what, secs=60)
+        until(lambda: any(e["detail"].get("commit") == tip and e["detail"]["state"] == "made" for e in h.entries("project.ready_made")), what + " to stand in the record")
 
     run = lambda command: "wr run_check " + json.dumps({"command": command})
     begin = lambda title, prompt: h.new_task(p, prompt, title=title, mode="accept-edits", start=True)
@@ -150,7 +151,7 @@ def ready_mended(base, others):
     until(lambda: entries()[n:n + 3] == ["damaged", "failed", "failed"], "the one in its place to fail twice", secs=60)
     until(lambda: said().get("again_in", 0) >= 4, "the second pause to be longer than the first")
     (outside / "stop").unlink()
-    until(lambda: said()["state"] == "made", "one in its place", secs=60)
+    until(lambda: said()["state"] == "made" and entries()[-1] == "made", "one in its place, in the record too", secs=60)
     tries = entries()[n:]
     check(tries[0] == "damaged" and set(tries[1:-1]) == {"failed"} and tries[-1] == "made" and "first b" in told and "makes a new one" in note,
           "a damaged build is made again once, and one that merely failed meanwhile does not count", json.dumps([tries, told, note]))

@@ -627,7 +627,8 @@ def acp_flow(base, others):
               and [o["label"] for o in q["input"]["questions"][0]["options"]] == ["main", "next"],
               "the question is a request for the person in the shape of Claude Code's own, so the page shows the same card", str(q)[:400])
         waiting = w.ok("GET", "/api/state")["waiting"]
-        asked_rec = record_of(w, t, "permission.ask")
+        # The question is shown a moment before its entry is written.
+        asked_rec = until(lambda: record_of(w, t, "permission.ask"), "the question to be in the record", 20, 0.1)
         check([x["permission_id"] for x in waiting] == [q["id"]] and asked_rec and asked_rec[0]["tool"] == "AskUserQuestion" and asked_rec[0]["what"] == "Which base?",
               "it waits on the person across tasks, and the record has it as permission.ask, as Claude Code's question", str(waiting)[:300] + str(asked_rec)[:300])
         w.ok("POST", f"/api/permissions/{q['id']}/answer", {"decision": "allow", "answers": {"Which base?": "next"}})

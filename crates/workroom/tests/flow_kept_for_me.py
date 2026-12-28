@@ -203,7 +203,7 @@ def kept_for_me(base, others):
         h.move(ended, "end")
         h.move(asks, "asks")
         kept = [w.line(t).get("for") for t in four]
-        needs = asks in h.ok("GET", "/api/state")["needs_you"]["tasks"]
+        needs = until(lambda: asks in h.ok("GET", "/api/state")["needs_you"]["tasks"], "the step to ask the person")
 
         # An Update pressed while there is no room waits ahead of the held turn: its combining stays when that turn goes.
         one = w.cfg.parent / "prompts" / "one.md"

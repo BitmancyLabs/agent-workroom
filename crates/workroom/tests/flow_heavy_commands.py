@@ -230,6 +230,7 @@ def heavy_commands(base, others):
     for x in (c, d):
         until(lambda: state(x) == "passed", "both checks to run", 40, 0.05)
         at_most[x] = since()
+    until(lambda: all(record_of(h, x, "check.run") for x in (c, d)), "both checks to stand in the record")
     runs = [e["task"] if "task" in e else e["subject"] for e in h.entries("check.run")][-2:]
     check(all(record_of(h, x, "check.run")[0]["duration_ms"] <= at_most[x] for x in (c, d)) and str(c) in str(runs[0]) and str(d) in str(runs[1]),
           "a stop gives the place back, the next go in their order, and the wait is not counted as their time", str(runs))
@@ -460,7 +461,7 @@ def heavy_commands_made(base, others):
     stop(long)
     again(before)
     # The check that stood in line never began: the one that passes is another, begun after the restart.
-    until(lambda: state(t) == "passed", "the check to run after the restart")
+    until(lambda: state(t) == "passed" and record_of(h, t, "check.run"), "the check to run after the restart")
     check({x["task"]: x["waited"] for x in at_work} == {long: True, t: False} and held["words"].startswith("The project's check does not start now: Workroom is about to restart")
           and h.task(t)["check"]["id"] != first and len(record_of(h, t, "check.run")) == 1,
           "a restart that waits starts no command that stands in line, and says so: it runs once, after the restart", json.dumps([at_work, held, h.task(t)["check"]]))

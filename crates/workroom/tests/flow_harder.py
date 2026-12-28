@@ -66,6 +66,7 @@ def review(base, others, name, which):
         wt = pathlib.Path(v["task"]["worktree"])
         check(not record_of(h, t, "permission.ask") and any(e["kind"] == "answer" and e["data"]["by"] == "rule" and e["data"]["decision"] == "deny" for e in v["events"]),
               "a request that names the sign-in file is refused by rule, without asking")
+        h.recorded()
         stored = b"".join(f.read_bytes() for f in home.glob("workroom.db*")) + (home / "record" / "ledger.ndjson").read_bytes()
         check(token.encode() not in stored and token not in json.dumps(v) and any("a key or sign-in was here" in x for x in says(v)),
               "a token the agent printed is in no event, no stored line and no record entry")

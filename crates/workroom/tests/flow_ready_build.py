@@ -38,6 +38,7 @@ def ready_build(base, others):
 
     def made(what, state="made"):
         until(lambda: said().get("commit") == tip() and said()["state"] == state, what, secs=60)
+        until(lambda: any(e["detail"].get("commit") == tip() and e["detail"]["state"] == state for e in h.entries("project.ready_made")), what + " to stand in the record")
         return said()
 
     def run(t, command, before=""):

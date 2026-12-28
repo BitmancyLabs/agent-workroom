@@ -2,7 +2,6 @@
 What the parts share is in flowlib.py."""
 import json
 import threading
-import time
 from flowlib import answer_all, check, new_repo, until, Workroom
 
 
@@ -13,7 +12,8 @@ def team_project(base, others):
     for it. The person names another project or none later, and the first one's folder is taken back. An agent that asks
     to read a folder asks in the team chat: the person lets it alone read it, or everyone with one answer, and it goes on
     there. A project of another organization, and one whose folder may not be shared, is refused and nothing is made."""
-    h = Workroom(base / "h-team-project", {"WORKROOM_TEST_SLOW_START": "1500"}).start(); others.append(h)
+    held = base / "team-project-held"  # while it is there, a chat "slow start" is not done being given its files
+    h = Workroom(base / "h-team-project", {"WORKROOM_TEST_SLOW_START": str(held)}).start(); others.append(h)
     for name in ("Alpha", "Beta"):
         h.ok("POST", "/api/orgs/default/agents", {"name": name, "kind": "claude"})
     projects = {}
@@ -144,9 +144,10 @@ def team_project(base, others):
     late = h.ok("POST", "/api/rooms", {"agents": ["alpha", "beta"], "name": "Launch, slow start", "project": spring})
     lid, chats["alpha"] = late["room"]["id"], next(a["task"] for a in late["agents"] if a["id"] == "alpha")
     words = {"text": f"@alpha\ncat {at}/brief.md\ntail [Workroom, not"}
+    held.write_text("")
     asking = threading.Thread(target=h.ok, args=("POST", f"/api/rooms/{lid}/say", words)); asking.start()
-    time.sleep(0.7); before = h.task(chats["alpha"])["turns"]
-    h.ok("POST", f"/api/rooms/{lid}/project", {"project": autumn}); asking.join()
+    until(lambda: held.read_text() == "waits", "its files to be on their way", 30, 0.05); before = h.task(chats["alpha"])["turns"]
+    h.ok("POST", f"/api/rooms/{lid}/project", {"project": autumn}); held.unlink(); asking.join()
     said = until(lambda: [e["data"]["text"] for e in answer_all(h, chats["alpha"])["events"] if e["kind"] == "say" and "tail" not in e["data"]["text"]], "its answer", 30)
     check(before == [] and any("the brief of Spring launch" in x for x in said) and "Spring launch" in told("alpha") and "Autumn" not in told("alpha"),
           "a project changed while the sandbox is made is told of only once the agent reads it", str([before, said]))

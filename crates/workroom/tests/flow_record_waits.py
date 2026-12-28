@@ -18,6 +18,7 @@ def record_waits(base, others):
     kept = home / "record" / "waiting.ndjson"
 
     def refuse(on):
+        h.holds_record_back = on
         # The record's own table takes nothing while this is there, as when the database stays locked at that moment;
         # Workroom's other tables go on, so that a step can happen.
         with sqlite3.connect(home / "workroom.db", timeout=20) as db:
@@ -44,7 +45,7 @@ def record_waits(base, others):
 
     refuse(False)
     until(lambda: len(h.entries("task.archive")) == 2, "the steps to go in by themselves", 20, 0.1)
-    got = h.entries("task.archive")
+    got = h.entries("task.archive", late=True)
     check([e["subject"] for e in got] == [f"task/{a}", f"task/{b}"]
           and all(e["detail"]["late"]["happened"] <= e["ts"] for e in got) and not kept.exists(),
           "they go in in the order they happened, each with when that was, and nothing waits any more", str(got))

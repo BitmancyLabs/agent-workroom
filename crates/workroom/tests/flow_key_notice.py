@@ -130,6 +130,7 @@ def key_notice(base, others):
     code2, _, err2 = run("hand-over", t, "--why", f"try {key}", "--anyway")
     check(code == 1 and words in err and "--anyway" in err and code2 == 0, "why a task is handed over is held back on the terminal the same way", err + err2)
 
+    h.recorded()
     record = (base / "h-key" / "record" / "ledger.ndjson").read_text()
     kept = {action for action in ("prompt.send", "prompt.queue", "prompt.queue.edit", "task.create", "project.own_words", "side.ask", "agent_note.add", "agent_skill.add", "task.hand_over") if f'"{action}"' in record}
     check(key[:9] not in record and not [n for n in lines if n[:16] in record or n[-16:] in record] and len(kept) == 9,

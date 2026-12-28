@@ -90,7 +90,7 @@ def stop_new(base, others):
     one = titled("Made one")
     until(lambda: line(one), "the item another workflow made to wait")
     why = lambda n, limit=1: f"{n} item{'s wait' if n != 1 else ' waits'} for you, and nothing new starts while {limit} or more do."
-    v = h.task(one)
+    v = h.wait(one, lambda v: not v["workflow"]["busy"])
     check(line(one)["words"] == "Waiting to start: it is next" and line(one)["why"] == why(6) and line(one)["for"] == "start" and line(one)["begins"],
           "six kinds wait for the person and count, the others do not; the new item says how many", json.dumps(line(one)))
     bells = [n for n in h.ok("GET", "/api/notices")["notices"] if n["task_id"] == one]

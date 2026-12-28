@@ -33,10 +33,15 @@ START_LIMIT = 120
 # the one warning a start may print before its first line here. It says the machine is busy, which a machine that runs
 # several parts at once is, and proves nothing about Workroom.
 BUSY = "Workroom could not find out whether Claude Code can run commands on this computer"
+# The presses that stop something of a task, or take it out of a line.
+STOPS = re.compile(r"^/api/tasks/\d+/(.+/)?(stop|out)$")
+
 # How the lines begin that a start prints before it where a part gave it such a home: a database it has to change first,
-# or a change of an agent's notes that a stop cut and that it cannot finish yet. They are no warning, and are read past.
+# or a change of an agent's notes that a stop cut and that it cannot finish yet. Also where the disk is too slow for a step
+# of the start itself, which then goes into the record a moment later (`recorded`). They are no warning, and are read past.
 READ_PAST = ("Workroom has to change its database for this version", "Workroom keeps a copy of its database before it changes it",
-             "workroom: a change of an agent's notes is not finished")
+             "workroom: a change of an agent's notes is not finished",
+             "workroom: the record cannot be written now", "workroom: the record is written again")
 
 
 class TookTooLong(BaseException):
@@ -141,6 +146,7 @@ class Workroom:
     def __init__(self, home, extra_env=None, accept=True):
         self.home, self.proc, self.url, self.accept = home, None, None, accept
         self.printed = threading.Lock()  # see `how_it_is`
+        self.holds_record_back = False  # a part that keeps the record from being written says so: see `recorded`
         self.program = WORKROOM  # a part that replaces the program under the running one names a copy
         self.env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "LANG")}
         # A settings file of the person who runs the checks is not read: each run names one that is not there.
@@ -189,6 +195,8 @@ class Workroom:
         return self.call("GET", "/api/health")[1].get("checks", {}).get("cut-work:left", [{}])[0].get("observedValue") or 0
 
     def call(self, method, path, body=None, headers=None):
+        if path.split("?")[0] == "/api/record":
+            self.recorded()
         data = None if method == "GET" else json.dumps(body or {}).encode()
         h = {"content-type": "application/json"} if method != "GET" else {}
         h.update(headers or {})
@@ -202,6 +210,14 @@ class Workroom:
             if path == "/api/restart" or not isinstance(e, ConnectionError):
                 raise
             raise type(e)(f"{method} {path}: {e}; {self.how_it_is()}") from e
+
+    def recorded(self):
+        """Wait until no step is kept beside the record. Where the disk takes longer than the second that Workroom gives it,
+        as on a busy machine, a step that happened is kept there and goes into the record a moment later (`recorder.rs`).
+        `call` asks this before it reads the record, and a part that reads the file itself asks it too."""
+        if not self.holds_record_back:
+            kept = pathlib.Path(self.home) / "record" / "waiting.ndjson"
+            until(lambda: not kept.exists(), "the steps kept beside the record to go into it", 30, 0.05)
 
     def how_it_is(self):
         """For a call that got no answer: whether Workroom still runs, or how it ended. What it printed last is a line of
@@ -219,11 +235,23 @@ class Workroom:
         print(f"note   what the Workroom of {pathlib.Path(self.home).name} printed last: {said.decode(errors='replace')[-3000:]!r}", flush=True)
         return how
 
-    def ok(self, method, path, body=None):
-        status, data = self.call(method, path, body)
-        if status != 200:
-            raise AssertionError(f"{method} {path} gave {status}: {data}")
-        return data
+    def ok(self, method, path, body=None, secs=20):
+        """Ask for what has to go through, and give the answer. A task can look at rest a moment before its workflow has
+        taken its turn's end up; what a person asks of it then is answered 409 "acting on it now; wait for it, or stop
+        it", and a person waits and asks again. So does this, for that answer only, and says how long it took. A press
+        that stops something (`STOPS`) is never asked again: that answer names it as the way out."""
+        began, refused = time.time(), False
+        while True:
+            status, data = self.call(method, path, body)
+            took = time.time() - began
+            if status == 200:
+                if refused:
+                    print(f"note   {path} went through after {took:.1f} s: the task's workflow was acting on it", flush=True)
+                return data
+            refused = status == 409 and "acting on it now" in data.get("error", "") and not STOPS.search(path)
+            if not refused or took > secs:
+                raise AssertionError(f"{method} {path} gave {status}: {data}")
+            time.sleep(0.2)
 
     def restart_now(self, body=None):
         """Ask for a restart that waits for nothing, and give the answer. Workroom does not replace itself before that
@@ -244,29 +272,12 @@ class Workroom:
         return tid
 
     def prompt(self, tid, text, secs=20, **more):
-        """Send a message to a task as its reply box does. A task with a workflow can look at rest a moment before the
-        workflow has taken its turn's end up; the server then answers 409 "acting on it now", and a person waits and
-        sends again. So does this, for that answer only."""
-        end = time.time() + secs
-        while True:
-            status, said = self.call("POST", f"/api/tasks/{tid}/prompt", {"text": text, **more})
-            if status == 200:
-                return said
-            if not (status == 409 and "acting on it now" in said.get("error", "")) or time.time() > end:
-                raise AssertionError(f"POST /api/tasks/{tid}/prompt gave {status}: {said}")
-            time.sleep(0.2)
+        """Send a message to a task as its reply box does."""
+        return self.ok("POST", f"/api/tasks/{tid}/prompt", {"text": text, **more}, secs)
 
     def move(self, tid, step, secs=20, **more):
-        """Move a task to a step as the board does. As with a message, a task whose workflow has not yet taken its
-        turn's end up is answered 409 "acting on it now", and a person waits and moves it again; so does this."""
-        end = time.time() + secs
-        while True:
-            status, said = self.call("POST", f"/api/tasks/{tid}/move", {"step": step, **more})
-            if status == 200:
-                return said
-            if not (status == 409 and "acting on it now" in said.get("error", "")) or time.time() > end:
-                raise AssertionError(f"POST /api/tasks/{tid}/move gave {status}: {said}")
-            time.sleep(0.2)
+        """Move a task to a step as the board does."""
+        return self.ok("POST", f"/api/tasks/{tid}/move", {"step": step, **more}, secs)
 
     def go(self, tid, name="go"):
         """Let the stand-in agent of a task go on from its `waitfor NAME`."""
@@ -314,12 +325,16 @@ class Workroom:
         raise AssertionError(f"timed out on task {tid}: state={view['task']['state']} note={view['task']['note']!r} "
                              f"pending={len(view['permissions'])} last={[(e['kind'], e['data']) for e in view['events'][-4:]]}")
 
-    def entries(self, action=None, task=None, prefix=None, limit=100000):
+    def entries(self, action=None, task=None, prefix=None, limit=100000, late=False):
         """The record's entries, oldest first: all of them, or a task's (`task`), of one action (`action`) or of the
         actions whose names start with `prefix`. The API gives the newest 500 unless asked for more, which would drop
-        older entries without a word, so this asks for `limit`."""
+        older entries without a word, so this asks for `limit`. Whether an entry had to wait (`recorded`) is left out of
+        its detail but with `late`: a part that compares a whole detail does not ask that."""
         query = f"?limit={limit}" + (f"&task={task}" if task is not None else "")
-        return [e for e in self.ok("GET", "/api/record" + query)["entries"]
+        every = self.ok("GET", "/api/record" + query)["entries"]
+        for e in every if not late else []:
+            e["detail"].pop("late", None)
+        return [e for e in every
                 if (action is None or e["action"] == action) and (prefix is None or e["action"].startswith(prefix))]
 
     def written(self):
