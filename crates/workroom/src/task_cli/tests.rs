@@ -2,7 +2,74 @@ use super::*;
 
 fn given(args: &[&str]) -> Given {
     let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
-    Given::read(&args, &["--message", "--request"], &["--allow", "--deny"]).unwrap_or_default()
+    let answer = COMMANDS.iter().find(|c| c.name == "answer").unwrap();
+    Given::read(&args, answer.valued, answer.switches).unwrap_or_default()
+}
+
+#[test]
+fn an_answer_from_a_file_goes_to_one_question_alone() {
+    let q = |all: Value| json!({"id": 5, "waiting": [{"kind": "question", "request": 9, "questions": all}]});
+    let one = q(json!([{"question": "q0"}]));
+    let two = q(json!([{"question": "q0"}, {"question": "q1"}]));
+    let dir = testdir::TestDir::new("workroom-task-cli", "answer");
+    let file = dir.path().join("answer.txt");
+    std::fs::write(&file, "\"Blue\",\nnot 'red'\n").unwrap();
+    let file = file.to_str().unwrap();
+    let (_, body) = answer_for(&one, &given(&["5", "--file", file]))
+        .ok()
+        .unwrap();
+    assert_eq!(body["answers"], json!({"q0": "\"Blue\",\nnot 'red'\n"}));
+    for (status, args, said) in [
+        (&two, &["5", "-"][..], "it asks 2 questions"),
+        (&one, &["5", "-", "--allow"][..], "leave --allow and"),
+        (&one, &["5", "-", "--deny"][..], "leave --allow and"),
+        (&one, &["5", "Blue", "--file", file][..], "only one of them"),
+    ] {
+        let got = why(answer_for(status, &given(args)));
+        assert!(got.contains(said), "{args:?}: {got}");
+    }
+}
+
+/// As `ready_to_finish` in engine/tasks.rs has it: work at rest is taken, and nothing else.
+#[test]
+fn finish_names_anyway_only_where_workroom_takes_it() {
+    let names = |status: Value| not_ready(5, &status).contains("--anyway");
+    let at = |state: &str, standing: &str| names(json!({"state": state, "standing": standing}));
+    let rests = "failed stopped interrupted check_failed check_unsure quick_check_found decide held asks resting restarting \
+                 starts_later in_line agent_paused before_you_start waits_for_room waits_for_items";
+    for word in rests.split_whitespace() {
+        // Never started, or while its turn runs, it is refused under the same word.
+        let named = ["idle", "new", "working"].map(|state| at(state, word));
+        assert_eq!(named, [true, false, false], "{word}");
+        let place = json!({"state": "online", "newer": false});
+        assert!(!names(
+            json!({"state": "idle", "standing": word, "finish_line": place})
+        ));
+    }
+    for word in ["online", "online_back", "answered", "working"] {
+        assert!(!at("idle", word), "{word}");
+    }
+    // With files left behind, `finish` names it by this alone: not while the workflow may be at the task, but where its
+    // work is done and only its check runs.
+    let works = json!({"state": "idle", "standing": "working"});
+    assert_eq!(
+        [false, true].map(|r| takes_finish(&works, r)),
+        [false, true]
+    );
+    for state in ["merged", "done", "discarded"] {
+        assert!(!at(state, state), "{state}");
+    }
+    let attempt = |kept: i64| json!({"id": 5, "state": "idle", "standing": "failed", "attempt": {"kept": kept, "words": "W"}});
+    assert!(names(attempt(5)) && !names(attempt(0)) && !names(attempt(6)));
+    // Sent back at once, as its check could not be started.
+    let left = |at: &str| {
+        sent_back(
+            &json!({"id": 5, "state": "idle", "standing": at, "finish_line": {"state": "left", "kind": "check"}}),
+        )
+    };
+    assert_eq!(left("online_back"), " Take it on: workroom task finish 5.");
+    assert_eq!(left("check_failed"), " --anyway finishes it as it is");
+    assert_eq!(left("sent_back"), "");
 }
 
 fn why<T>(r: Result<T, Fault>) -> String {
@@ -142,19 +209,19 @@ fn an_answer_never_goes_to_a_request_that_was_not_meant() {
 #[test]
 fn finish_names_the_check_before_anyway_only_where_the_check_did_not_pass() {
     assert_eq!(
-        not_ready(5, &json!({"standing": "check_failed"})),
+        not_ready(5, &json!({"state": "idle", "standing": "check_failed"})),
         "not finished: task 5 is not ready (its check did not pass). See `workroom task show 5`. \
          If the work is not at fault, `workroom task check 5` runs the check again, and only what it then finds counts. \
          --anyway brings the work in although its check did not pass"
     );
     assert_eq!(
-        not_ready(5, &json!({"standing": "check_unsure"})),
+        not_ready(5, &json!({"state": "idle", "standing": "check_unsure"})),
         "not finished: task 5 is not ready (its check is not known to have passed: look at it). See `workroom task show 5`. \
          If the work is not at fault, `workroom task check 5` runs the check again, and only what it then finds counts. \
          --anyway brings the work in although its check is not known to have passed"
     );
     assert_eq!(
-        not_ready(5, &json!({"standing": "failed"})),
+        not_ready(5, &json!({"state": "idle", "standing": "failed"})),
         "not finished: task 5 is not ready (its last turn failed). See `workroom task show 5`. \
          --anyway finishes it as it is"
     );

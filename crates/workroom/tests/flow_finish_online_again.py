@@ -47,9 +47,24 @@ def finish_online_again(base, others):
         code, said = run("finish")
         check(code == 1 and "GitHub was not told to merge the pull request of task" in said and why in said and "--online" not in said, "where a person merges it now, it offers nothing that Workroom would refuse", f"{code} {said}")
     h.ok("POST", f"/api/projects/{w.p}/finish-by", {"online": True, "rules": True, "hold": ""})
+    (base / "words.md").write_text("Words of my own\n")
+    code, said = run("finish", "--head", head, "--online", "acme/widget:rules", "--title", "Mine", "--text-file", str(base / "words.md"))
+    check(code == 3 and said.startswith("The pull request is open already, so the title and the text you gave are not used there.\n") and said.endswith(command)
+          and kind() == "off" and told_to() == 2, "a title for a pull request that is open is said to be unused, and nothing is sent", f"{code} {said}")
     code, said = run("finish", "--head", head, "--online", "acme/widget:rules")
     check(code == 0 and "GitHub is told to merge" in said and url in said, "called with what that names, it has GitHub merge it again", f"{code} {said}")
     until(lambda: told_to() == 3 and w.pulls()[0]["auto"] and w.standing(t) == "online", "the task to go on online")
+
+    # Turned off there, and the project is paused: GitHub is told once it is resumed.
+    w.out("off"); until(lambda: kind() == "off", "it to be turned off there")
+    h.ok("POST", f"/api/projects/{w.p}/pause", {})
+    code, said = run("finish", "--head", head, "--online", "acme/widget:rules")
+    check(code == 0 and said.startswith("Nothing was told to GitHub yet, as the project is paused. Once you resume it,") and url in said
+          and "GitHub is told" not in said and told_to() == 3, "in a paused project it says that GitHub was told nothing yet", f"{code} {said}")
+    h.ok("POST", f"/api/projects/{w.p}/pause", {"paused": False})
+    until(lambda: told_to() == 4 and w.pulls()[0]["auto"], "GitHub to be told once the project is resumed")
+    code, said = run("finish")
+    check(code == 1 and "waiting to be merged there" in said and "--anyway" not in said, "one that waits online is refused, with no word of --anyway", f"{code} {said}")
 
     w.act("close", 7); until(lambda: kind() == "closed", "the pull request to be closed")
     code, said = run("finish")
