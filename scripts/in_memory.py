@@ -60,13 +60,16 @@ def make(memory):
     """A new folder and the handle that holds it, or neither where no folder can be held."""
     while True:
         made = tempfile.mkdtemp(prefix=NAME, dir=memory)
-        handle = held(made, wait=True)
+        # Another run may take it for one that was left, in the moment before it is held: gone before it is opened, or after.
+        try:
+            handle = held(made, wait=True)
+        except FileNotFoundError:
+            continue
         if handle is None:
             remove(made)
             return None, None
         if os.path.isdir(made):
             return made, handle
-        # Another run took it for one that was left, in the moment before it was held.
         os.close(handle)
 
 
