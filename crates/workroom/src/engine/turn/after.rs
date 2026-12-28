@@ -3,6 +3,27 @@
 
 use super::*;
 
+const STARTED_ONCE_MORE: &str = "The agent's program ended right at its start, before it had read the message, and did not say why. It is started once more. Nothing is lost.";
+
+/// Whether the turn's program ended by itself before it had read its prompt, without a word on either output. What it
+/// said would be the reason, and what follows goes by it (`finish.rs`); without any there is only another try.
+fn ended_unasked(ctx: &TurnCtx, end: &TurnEnd) -> bool {
+    let unread = end
+        .error
+        .as_ref()
+        .is_some_and(|why| why.starts_with(NOT_WRITTEN));
+    let silent = match ctx.kind.protocol() {
+        Protocol::Acp => end.acp.never_opened(),
+        _ => !end.init_seen,
+    };
+    unread
+        && silent
+        && end.result.is_none()
+        && end.said.is_empty()
+        && end.stderr.trim().is_empty()
+        && matches!(end.outcome, Some(Outcome::Program(_)))
+}
+
 impl Engine {
     /// Run the turn on a thread of its own. An error when there is no thread: then nothing of the turn ran.
     pub(super) fn run_on_a_thread(
@@ -42,7 +63,16 @@ impl Engine {
         ctx: &TurnCtx,
         runs_as: &who_runs::RunsAs,
     ) {
-        let end = self.drive(live, ctx);
+        let mut end = self.drive(live, ctx);
+        // Nobody has read the prompt, and no words say why: the program is started once more, in the same turn.
+        if ended_unasked(ctx, &end)
+            && lock(&live.ended_early).is_none()
+            && !live.stop_asked.load(Ordering::SeqCst)
+            && self.ended_by(ctx.turn_id).0.is_empty()
+        {
+            self.tell(ctx.task_id, ctx.sid, STARTED_ONCE_MORE);
+            end = self.drive(live, ctx);
+        }
         // What the agent said last, for the task's workflow: an outcome is read from it. The program's
         // result is its model's last message; when that was empty (a local model often ends a turn
         // with an empty message after its answer and its outcome line), the last words the model wrote
@@ -167,5 +197,47 @@ impl Engine {
                 &format!("it could not be started again: {}", e.text),
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_program_that_read_nothing_and_said_nothing_is_started_once_more() {
+        let gone = || TurnEnd {
+            error: Some(format!("{NOT_WRITTEN}: Broken pipe (os error 32)")),
+            outcome: Some(Outcome::Program(1)),
+            ..TurnEnd::default()
+        };
+        let is = |end: TurnEnd| ended_unasked(&TurnCtx::for_tests(), &end);
+        assert!(is(gone()));
+        // It said why, it had begun, or it may have read the prompt.
+        assert!(!is(TurnEnd {
+            stderr: "No conversation found".into(),
+            ..gone()
+        }));
+        assert!(!is(TurnEnd {
+            init_seen: true,
+            ..gone()
+        }));
+        assert!(!is(TurnEnd {
+            said: "hello".into(),
+            ..gone()
+        }));
+        assert!(!is(TurnEnd {
+            error: None,
+            ..gone()
+        }));
+        // The sandbox refused it, or something ended it.
+        assert!(!is(TurnEnd {
+            outcome: Some(Outcome::Fence("no room".into())),
+            ..gone()
+        }));
+        assert!(!is(TurnEnd {
+            outcome: Some(Outcome::Killed(9)),
+            ..gone()
+        }));
     }
 }
