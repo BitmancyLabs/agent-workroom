@@ -117,8 +117,11 @@ export function Shell() {
 
   // The record is checked again a few seconds after a step that writes to it.
   useEffect(() => live.listen({ event: (e) => {
-    // Steps wait to be written down, or no longer: the Record page, if it is open, shows it too.
-    if (e.kind === "record_waiting") { void checkRecord(); void queryClient.invalidateQueries({ queryKey: ["record-all"] }); }
+    // Steps wait to be written down, or no longer: the Record page, or a task's Record tab, shows it too if it is open.
+    if (e.kind === "record_waiting") {
+      void checkRecord();
+      void queryClient.invalidateQueries({ predicate: ({ queryKey: [of, , part] }) => of === "record-all" || of === "task" && /^record/.test(String(part)) });
+    }
     else if (["state", "ask", "answer", "check"].includes(e.kind)) recordSoon();
   } }), []);
   useEffect(() => { if (isReady && route.view === "task") reloadSoon(); }, [isReady, route]);

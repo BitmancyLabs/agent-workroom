@@ -1,8 +1,8 @@
 // seconds: 12
-// fits: crates/workroom/src/recorder* crates/workroom/web-app/src/shell/NotWritten.tsx crates/workroom/web-app/src/lib/record*
+// fits: crates/workroom/src/recorder* crates/workroom/web-app/src/shell/NotWritten.tsx crates/workroom/web-app/src/lib/record* crates/workroom/web-app/src/task/RecordPane.tsx crates/workroom/web-app/src/task/Review.tsx
 // The record while it cannot be written, as a person meets it: the button at the top and the Record page say how many
 // steps wait, a red line over every page says when they stand nowhere but in memory, and once it works again each is
-// shown with when it happened, all without reading the page again.
+// shown with when it happened, all without reading the page again. A task's Record tab too.
 //   node pages-record-waits.mjs WORKROOM [PICTURE-FOLDER]
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -74,5 +74,25 @@ try {
   ok(/This happened at .+ and was written down at .+, because the record could not be written sooner\./.test(more) && !/"id"|late/.test(more),
     "opened, one says when it happened and when it was written down, in plain words", more);
   await w.shot("record-written-later.png");
+
+  // The Record tab of the task it happened to says the same, and no longer once it is written.
+  await b.goto(`${w.url}#task-${ids[0]}`);
+  await b.wait("[data-tab=record]", 10000); await b.click("[data-tab=record]"); await b.wait("#verify-banner.ok", 10000);
+  refuse(true);
+  await post(`/api/tasks/${ids[0]}/archive`, { archived: false });
+  await b.until("/not in the record yet/.test(document.querySelector('#verify-banner:not(.ok)')?.textContent)", "the open Record tab to say that a step waits", 15000);
+  refuse(false);
+  await b.until("!!document.querySelector('#verify-banner.ok')", "the open Record tab to say that all is written", 15000);
+  ok(/Brought back from the archive/.test(await b.text("#record-body")), "a task's open Record tab says when a step waits, and shows it once it is written", await b.text("#record-body"));
+
+  // Beside its changes stand the newest steps of the record: such a step comes there too.
+  await b.click("[data-tab=changes]"); await b.wait("#rv-record [data-action='task.archive']", 10000);
+  const shown = await b.evaluate("document.querySelectorAll('#rv-record [data-action=\"task.archive\"]').length");
+  refuse(true);
+  await post(`/api/tasks/${ids[0]}/archive`);
+  await waits("1 step");
+  refuse(false);
+  await b.until(`document.querySelectorAll('#rv-record [data-action="task.archive"]').length === ${shown + 1}`, "the newest steps beside the changes to show it", 15000);
+  ok(true, "the newest steps beside a task's changes show it too, once it is written");
 } catch (e) { await w.done(e); }
 await w.done();
