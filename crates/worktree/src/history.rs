@@ -71,7 +71,7 @@ pub(crate) fn keeps_a_history(git_dir: &Path) -> bool {
 /// Whether `dir` is in a git repository of its own (the person's), when nothing of Workroom's keeps it: then it is
 /// added as that repository, never kept a second way.
 pub fn in_a_repository(dir: &Path) -> bool {
-    !is_kept(dir) && one_line(dir, &["rev-parse", "--show-toplevel"]).is_ok()
+    !is_kept(dir) && around(dir).is_some()
 }
 
 /// Start keeping a plain folder's history in a new repository at `git_dir` (which must not exist yet), with a first

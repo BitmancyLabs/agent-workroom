@@ -187,10 +187,9 @@ pub(crate) fn unsaved(at: &Path, twin: &Path, link: bool) -> Result<Option<&'sta
     Ok(open.then_some("with work in it that is not committed there"))
 }
 
-/// Ask git in the repository at `at` itself, never in one around it. Anything it says beside its answer is an error.
+/// Ask git in the repository at `at`. Anything it says beside its answer is an error.
 fn ask_only(at: &Path, args: &[&str]) -> Result<String, String> {
     let out = command(at, args)
-        .env("GIT_CEILING_DIRECTORIES", at.parent().unwrap_or(at))
         .output()
         .map_err(|e| format!("git could not be started: {e}"))?;
     // 1 is `git config` that found nothing.
