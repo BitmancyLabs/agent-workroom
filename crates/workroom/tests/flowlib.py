@@ -235,23 +235,28 @@ class Workroom:
         print(f"note   what the Workroom of {pathlib.Path(self.home).name} printed last: {said.decode(errors='replace')[-3000:]!r}", flush=True)
         return how
 
-    def ok(self, method, path, body=None, secs=20):
-        """Ask for what has to go through, and give the answer. A task can look at rest a moment before its workflow has
-        taken its turn's end up; what a person asks of it then is answered 409 "acting on it now; wait for it, or stop
-        it", and a person waits and asks again. So does this, for that answer only, and says how long it took. A press
-        that stops something (`STOPS`) is never asked again: that answer names it as the way out."""
+    def patiently(self, method, path, body=None, secs=20):
+        """Ask as `call` does, and give its (status, answer). A task can look at rest a moment before its workflow has taken
+        its turn's end up; what a person asks of it then is answered 409 "acting on it now; wait for it, or stop it", and a
+        person waits and asks again. So does this, for that answer only, and says how long it took. A press that stops
+        something (`STOPS`) is never asked again: that answer names it as the way out."""
         began, refused = time.time(), False
         while True:
             status, data = self.call(method, path, body)
             took = time.time() - began
-            if status == 200:
-                if refused:
-                    print(f"note   {path} went through after {took:.1f} s: the task's workflow was acting on it", flush=True)
-                return data
+            if refused and status == 200:
+                print(f"note   {path} went through after {took:.1f} s: the task's workflow was acting on it", flush=True)
             refused = status == 409 and "acting on it now" in data.get("error", "") and not STOPS.search(path)
             if not refused or took > secs:
-                raise AssertionError(f"{method} {path} gave {status}: {data}")
+                return status, data
             time.sleep(0.2)
+
+    def ok(self, method, path, body=None, secs=20):
+        """Ask for what has to go through (`patiently`), and give the answer."""
+        status, data = self.patiently(method, path, body, secs)
+        if status != 200:
+            raise AssertionError(f"{method} {path} gave {status}: {data}")
+        return data
 
     def restart_now(self, body=None):
         """Ask for a restart that waits for nothing, and give the answer. Workroom does not replace itself before that
@@ -287,9 +292,9 @@ class Workroom:
         until(work.is_dir, f"the work copy of task {tid}'s agent")
         (work / name).write_text("")
 
-    def finish(self, tid, **more):
+    def finish(self, tid, secs=20, **more):
         """Finish (merge) a task as the page does: naming the commit its diff shows. Returns (status, answer)."""
-        return self.call("POST", f"/api/tasks/{tid}/merge", {"head": self.ok("GET", f"/api/tasks/{tid}/diff")["head"], **more})
+        return self.patiently("POST", f"/api/tasks/{tid}/merge", {"head": self.ok("GET", f"/api/tasks/{tid}/diff")["head"], **more}, secs)
 
     def goes_in(self, tid, **more):
         """Finish a task just after the line had to do with it or its project, and wait until its work is in. Returns Finish's
@@ -313,15 +318,25 @@ class Workroom:
     def wait(self, tid, want, secs=40):
         """Wait until `want(view)` holds; return the view. A turn that has ended is not over yet for a moment, and Workroom
         refuses, or puts in line, what is asked of the task then: that moment is waited out here, so that no test asks in
-        it. What it brings may be more than was waited for (a check that began): then the view is the one before."""
+        it. What it brings may be more than was waited for (a check that began): then the view is the one before. Where it
+        is the workflow that acts on the turn's end just now, and what was waited for is that it does nothing, the wait
+        goes on: the view before would lack what the workflow says and does. It is given, with a note, where what was
+        waited for does not come again, as the workflow has gone on past it."""
         end = time.time() + secs
-        view = None
+        view = before = None
         while time.time() < end:
             view = self.task(tid)
             if want(view):
                 now = self.past_end(tid, view)
-                return now if want(now) else view
+                if want(now):
+                    return now
+                if not now["workflow"]["busy"]:
+                    return view
+                before = view
             time.sleep(0.1)
+        if before:
+            print(f"note   task {tid}: its workflow went on past what was waited for, and that did not come again in {secs} s", flush=True)
+            return before
         raise AssertionError(f"timed out on task {tid}: state={view['task']['state']} note={view['task']['note']!r} "
                              f"pending={len(view['permissions'])} last={[(e['kind'], e['data']) for e in view['events'][-4:]]}")
 
