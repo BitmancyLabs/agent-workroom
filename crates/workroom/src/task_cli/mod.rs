@@ -950,7 +950,18 @@ fn check(client: &Client, given: &Given) -> Done {
 
 /// Why `finish` leaves a task that is not ready as it is, and what the caller can do.
 fn not_ready(id: i64, status: &Value) -> String {
+    if let Some((why, way)) = said::back(status) {
+        let url = said::plain(text(&status["finish_line"], "url"));
+        let way = match way.as_str() {
+            "" => way,
+            way => format!(" Take it on: {way}."),
+        };
+        return format!(
+            "not finished: task {id} is online, and {why}.{way} Its pull request: {url}"
+        );
+    }
     let anyway = match text(status, "standing") {
+        "online_back" => "",
         "check_failed" => "--anyway brings the work in although its check did not pass",
         "check_unsure" => {
             "--anyway brings the work in although its check is not known to have passed"
@@ -967,6 +978,47 @@ fn not_ready(id: i64, status: &Value) -> String {
         "not finished: task {id} is not ready ({}). See `workroom task show {id}`.{again} {anyway}",
         said::stands(status)
     )
+    .trim_end()
+    .to_string()
+}
+
+/// Have GitHub merge a pull request by itself again, as the page's button does; before that, say what it would be told.
+fn merge_again(client: &Client, given: &Given, id: i64, now: &Value, online: &Value) -> Done {
+    let not_told = |why: &str| {
+        Fault::Failed(format!(
+            "not finished: GitHub was not told to merge the pull request of task {id}: {why}"
+        ))
+    };
+    let (head, goes) = (text(now, "head"), text(online, "goes"));
+    let url = said::plain(text(&now["finish_line"], "url"));
+    // Workroom would refuse it: nothing is offered.
+    if online["rules"] != true {
+        let held = said::plain(text(online, "held"));
+        return Err(match (text(online, "why"), held.as_str()) {
+            ("", "") => not_told("somebody merges this project's work online now. Merge it there"),
+            ("", _) => not_told(&format!("it changes {held}, which a person merges there")),
+            (why, _) => not_told(why),
+        });
+    }
+    // The request names no commit and no repository, and takes no words: what the caller names is compared here.
+    let named = given.value("--head") == Some(head) && given.value("--online") == Some(goes);
+    if !named || given.value("--draft").or(given.value("--title")).is_some() {
+        let told = json!({"sent": false, "head": head, "online": online});
+        print(given, &told, || said::asks_to_merge(id, head, goes, &url));
+        return Ok(said::NEEDS_AN_ANSWER);
+    }
+    let path = format!("/api/tasks/{id}/finish-line/online-rules");
+    client.post(&path, &json!({})).map_err(|r| match r {
+        Refused::Said(why) => not_told(&why),
+        other => other.into(),
+    })?;
+    let did = format!(
+        "GitHub is told to merge the pull request of task {id} by itself, once the repository's rules are met:\n  {url}\n  \
+         See how it ends: workroom task wait {id}\n"
+    );
+    print_done(given, id, status(client, id), json!({}), &did, |_| {
+        did.clone()
+    })
 }
 
 fn finish(client: &Client, given: &Given) -> Done {
@@ -989,11 +1041,18 @@ fn finish(client: &Client, given: &Given) -> Done {
         && (now["check"]["state"] == "running"
             || ["running", "waiting"].contains(&text(&now["quick_check"], "state")))
         && now["last_turn"]["state"] == "done";
-    // One that changed no file has nothing to bring in: its Finish closes it.
-    let ready = checks
-        || ["ready", "answer", "ended", "sent_back", "line_to_finish"]
-            .contains(&text(&now, "standing"));
-    if !ready && !given.on("--anyway") {
+    let online_back = text(&now, "standing") == "online_back";
+    let ready = if online_back {
+        said::back(&now).is_some_and(|(why, _)| why.is_empty())
+    } else {
+        // One that changed no file has nothing to bring in: its Finish closes it.
+        checks
+            || ["ready", "answer", "ended", "sent_back", "line_to_finish"]
+                .contains(&text(&now, "standing"))
+    };
+    // It changes nothing for one that is online.
+    let anyway = given.on("--anyway") && !online_back;
+    if !ready && !anyway {
         return Err(Fault::Failed(not_ready(id, &now)));
     }
     let diff = diff?;
@@ -1008,6 +1067,9 @@ fn finish(client: &Client, given: &Given) -> Done {
             )));
         }
     }
+    if online_back && text(&now["finish_line"], "kind") == "off" {
+        return merge_again(client, given, id, &now, online);
+    }
     // Nothing goes online before the caller was told what goes, and where: the command that sends it names both.
     // One that saves the draft always ends here.
     let named = given.value("--head").is_some() && given.value("--online").is_some();
@@ -1015,7 +1077,7 @@ fn finish(client: &Client, given: &Given) -> Done {
         print(
             given,
             &json!({"sent": false, "head": head, "online": online, "files": diff["files"]}),
-            || said::asks_to_send(id, head, online, &diff, save, given.on("--anyway")),
+            || said::asks_to_send(id, head, online, &diff, save, anyway),
         );
         return Ok(said::NEEDS_AN_ANSWER);
     }
