@@ -29,6 +29,29 @@ fn a_merge_in_progress_is_seen_with_no_git_program() {
     assert!(!merging(Path::new("")), "a task with no copy yet");
 }
 
+/// A task's folder that has lost its `.git` lies in whatever repository is further up: a home folder kept in git, say.
+#[test]
+fn a_folder_with_no_repository_of_its_own_uses_none_further_up() {
+    let (temp, dir, _) = repo("further-up");
+    let head = one_line(&dir, &["rev-parse", "HEAD"]).unwrap();
+    let copy = dir.join("tasks/t1");
+    std::fs::create_dir_all(&copy).unwrap();
+    std::fs::write(copy.join("b.txt"), "the agent's\n").unwrap();
+    std::fs::write(dir.join("own.txt"), "the person's\n").unwrap();
+    let by_a_link = temp.join("link");
+    std::os::unix::fs::symlink(&copy, &by_a_link).unwrap();
+    for at in [&copy, &by_a_link] {
+        assert!(commit_work(at, "work", "agent").is_err(), "{at:?}");
+        assert!(uncommitted(at).is_err() && crate::head(at).is_err());
+        // Who asks whether there is one further up is told.
+        assert!(inspect(at).unwrap_err().contains("is inside a repository"));
+        assert!(in_a_repository(at) && can_start_tracking(at).is_err());
+    }
+    assert_eq!(one_line(&dir, &["rev-parse", "HEAD"]).unwrap(), head);
+    let staged = git(&dir, &["diff", "--cached", "--name-only"]).unwrap();
+    assert_eq!(staged, "", "nothing of theirs is taken in");
+}
+
 #[test]
 fn a_branch_is_deleted_only_when_the_base_holds_it_and_no_worktree_has_it() {
     let (_temp, dir, wt) = repo("branchgone");

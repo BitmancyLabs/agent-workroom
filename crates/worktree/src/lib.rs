@@ -32,7 +32,8 @@ const AGENT_EMAIL: &str = "agent@workroom.localhost"; // leak-gate: allow a made
 /// The git command, set up the careful way. Every call in this file goes through here but `person_identity`, `clone`
 /// and `fetch_upstream`. One that compares the files of a folder is kept out of the repositories it links to, for their
 /// settings may name programs: a changed file there is no change here, another commit is. `git add` has no such option
-/// ([`add_everything`]).
+/// ([`add_everything`]). And git is never let use a repository that `dir` only lies in: a task's folder that has lost its
+/// own would have its work committed there, with all else that is in it. Who asks whether there is one calls [`around`].
 fn command(dir: &Path, args: &[&str]) -> Command {
     let compares = ["status", "diff", "diff-files", "diff-index"].contains(&verb(args));
     let verb_at = args.iter().position(|a| compares && *a == verb(args));
@@ -68,6 +69,15 @@ fn command(dir: &Path, args: &[&str]) -> Command {
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("LC_ALL", "C.UTF-8")
         .stdin(std::process::Stdio::null());
+    // By its real path: git goes by where it stands, not by a link that led there.
+    // (No help below a folder with a colon in its name: git reads a list there, parted by colons.)
+    if let Some(above) = std::fs::canonicalize(dir)
+        .ok()
+        .as_deref()
+        .and_then(Path::parent)
+    {
+        c.env("GIT_CEILING_DIRECTORIES", above);
+    }
     // A plain folder whose history Workroom keeps: its repository is named here, never by anything in the folder.
     if let Some((folder, git_dir)) = kept_for(dir) {
         c.env("GIT_DIR", git_dir).env("GIT_WORK_TREE", folder);
@@ -225,10 +235,17 @@ pub struct Repo {
     pub head: String,
 }
 
+/// The top folder of the repository that `dir` is in, be it its own or one further up.
+fn around(dir: &Path) -> Option<String> {
+    let mut up = command(dir, &["rev-parse", "--show-toplevel"]);
+    let out = up.env_remove("GIT_CEILING_DIRECTORIES").output().ok()?;
+    let top = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success() && !top.is_empty()).then_some(top)
+}
+
 /// `path` must be the top folder of a git repository with at least one commit and a branch checked out.
 pub fn inspect(path: &Path) -> Result<Repo, String> {
-    let top = one_line(path, &["rev-parse", "--show-toplevel"])
-        .map_err(|_| format!("{} is not a git repository", path.display()))?;
+    let top = around(path).ok_or(format!("{} is not a git repository", path.display()))?;
     let same = std::fs::canonicalize(&top).ok() == std::fs::canonicalize(path).ok();
     if !same {
         return Err(format!(

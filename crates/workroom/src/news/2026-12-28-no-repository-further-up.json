@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-28",
+  "time": "09:15",
+  "kind": "fixed",
+  "title": "A task's work never lands in another folder's history",
+  "body": "If a task's folder was damaged and your home folder is kept in git, Workroom could save the task's work, and other files there, in that history. Now it leaves it alone and tells you that the work was not saved.",
+  "open": "",
+  "moved": []
+}

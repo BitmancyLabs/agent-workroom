@@ -328,3 +328,31 @@ def unreadable_copy_cut(base, others):
     part, copy = w.part(t)
     cut(t, copy, "a copy of another project", part)
     h.kill(signal.SIGTERM)
+
+
+# fits: crates/worktree/src/lib.rs crates/worktree/src/commit.rs
+# seconds: 10
+def unreadable_copy_in_git(base, others):
+    """Workroom's own folder lies in a repository of the person's, as in a home folder whose settings are kept in git. A
+    task's folder that has lost its `.git` uses that one for nothing, and what else lies there goes into no commit."""
+    around = new_repo(base / "home-in-git")
+    (around / "own.txt").write_text("the person's, in no commit\n")
+    stands = lambda: [git(around, *a) for a in (("log", "--format=%H", "--all"), ("diff", "--cached", "--name-only"))]
+    before = stands()
+    w = Copies(around, others, "uc-in-git")
+    h = w.h
+    t, copy = w.task()
+    gone(copy)
+    h.prompt(t, "writenow more.txt more")
+    v = h.wait(t, lambda v: idle(v) and len(v["turns"]) == 2)
+    said = " ".join(notes(v))
+    check((copy / "more.txt").exists() and stands() == before, "the repository further up has no commit more, and nothing staged", json.dumps([before, stands()]))
+    check("Not committed" in said, "and the conversation says that the work was not saved", said[:900])
+    lay = lies_in(copy)
+    status, why = w.discard(t)
+    check(status == 200 and stands() == before, "Discard goes through, and leaves it alone too", why)
+    w.is_aside(t, lay, "Discard, inside another repository")
+    # A folder that only lies in a repository is refused as before, with the folder to add.
+    (around / "deeper").mkdir()
+    status, refused = h.call("POST", "/api/projects", {"path": str(around / "deeper"), "start_tracking": True})
+    check(status == 400 and "is inside a repository" in refused["error"], "a folder inside a repository is still no project of its own", json.dumps(refused))

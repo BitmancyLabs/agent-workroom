@@ -6,12 +6,12 @@ use super::*;
 /// not track, or the top folder of a repository with no commit yet. A folder inside another repository cannot: that
 /// repository's top folder is the project, and the error names it.
 pub fn can_start_tracking(dir: &Path) -> Result<(), String> {
-    match one_line(dir, &["rev-parse", "--show-toplevel"]) {
-        Err(_) => Ok(()),
-        Ok(top) if std::fs::canonicalize(&top).ok() != std::fs::canonicalize(dir).ok() => Err(
+    match around(dir) {
+        None => Ok(()),
+        Some(top) if std::fs::canonicalize(&top).ok() != std::fs::canonicalize(dir).ok() => Err(
             format!("it is inside the git repository {top}; add that folder instead"),
         ),
-        Ok(_) => match one_line(dir, &["rev-parse", "--verify", "-q", "HEAD"]) {
+        Some(_) => match one_line(dir, &["rev-parse", "--verify", "-q", "HEAD"]) {
             Err(_) => Ok(()),
             Ok(_) => Err("it is a git repository already".into()),
         },
