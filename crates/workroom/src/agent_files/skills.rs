@@ -188,6 +188,21 @@ pub(super) fn parse(name: &str, text: &str) -> Result<(Note, Vec<String>), Strin
     Ok((note, unused))
 }
 
+/// A whole SKILL.md the person pasted: its name, what it says, and the keys of its header that are not taken over. Only
+/// words are, so `metadata` is one of them.
+pub fn pasted(text: &str) -> Result<(String, String, Vec<String>), String> {
+    let text = text.replace("\r\n", "\n");
+    let keys = keys(header(&text)?.0)?;
+    let name = text_of(&keys, "name")?.ok_or("its header has no name")?;
+    let (note, _) = parse(&name, &text)?;
+    let left = keys
+        .into_iter()
+        .map(|e| e.key)
+        .filter(|k| k != "name" && k != "description")
+        .collect();
+    Ok((name, note.text, left))
+}
+
 /// Which lines of a header belong to each key, up to the line `end`; those before the first key belong to none.
 fn blocks(keys: &[Entry], end: usize) -> Vec<Range<usize>> {
     keys.iter()
@@ -442,6 +457,30 @@ mod tests {
         let one_line = file("stock", "metadata: {author: Mo}\n");
         assert!(render("stock", &note("New.\n\nSteps."), Some(&one_line)).is_err());
         assert!(render("stock", &note("New.\n\nSteps."), Some("No header.")).is_err());
+    }
+
+    #[test]
+    fn a_pasted_file_gives_its_name_and_words_and_names_what_is_left_out() {
+        let text = file(
+            "stock",
+            "allowed-tools: Bash\nmetadata:\n  author: Mo\nlicense: MIT\n",
+        );
+        let read = (
+            "stock".to_string(),
+            "What it is for.\n\nThe steps.".to_string(),
+            vec!["allowed-tools".into(), "metadata".into(), "license".into()],
+        );
+        assert_eq!(pasted(&text), Ok(read.clone()));
+        assert_eq!(pasted(&text.replace('\n', "\r\n")), Ok(read));
+        for no_skill in [
+            "The steps.",
+            "---\nA line above and below.\n---\nWords.",
+            "---\nname: stock\n---\nSteps.",
+            "---\ndescription: For.\n---\nSteps.",
+            "---\nname: stock\ndescription: For.\n",
+        ] {
+            assert!(pasted(no_skill).is_err(), "{no_skill}");
+        }
     }
 
     #[test]

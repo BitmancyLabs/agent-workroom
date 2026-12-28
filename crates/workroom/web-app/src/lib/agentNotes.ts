@@ -62,6 +62,13 @@ export function skillParts(says: string): { about: string; text: string } | null
 }
 export const skillSays = (about: string, text: string) => `${about.replace(/\s+/g, " ")}\n\n${text}`;
 
+/** What a pasted text says when it is a whole SKILL.md: the server reads it, and saves nothing. Else why it could not be read.
+ *  Only a text that begins as such a file does, with a line of ---, is asked about; none for another. */
+export async function readSkillFile(org: string, agent: string, file: string): Promise<{ name: string; text: string; unused: string[] } | string | null> {
+  if (!/^\uFEFF?---[^\S\n]*\n/.test(file)) return null;
+  return api("POST", notesPath(org, agent, "skill"), { file }).catch((e: Error) => e.message.replace(/\.$/, ""));
+}
+
 export function useAgentNotes(org: string, agent: string, kind: Learned) {
   useLiveReread([["agent-notes"]], (e) => e.kind === "state", { ms: 400, mode: "throttle" });
   return useQuery<AgentNotes>({ queryKey: ["agent-notes", org, agent, kind],

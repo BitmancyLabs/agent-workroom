@@ -1,7 +1,7 @@
 // What an agent learned, on its panel: its notes, and its skills. Each with its date and the task it came from, to change or
 // remove, and the latest changes, each to undo. Each is a file beside the agent's own; a change here is made at once, apart
 // from Save. A skill is longer: it shows what it is for, and opens to be read.
-import { useId, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { AlertTriangle, BookMarked, ChevronDown, NotebookPen, Pencil, Plus, Trash2, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { ErrorState, LoadingRows } from "@/components/workbench/load-state";
 import { agentsPath } from "../lib/queries";
-import { noteAct, notePath, notesPath, SKILL_ABOUT, SKILL_TEXT, skillParts, skillSays, useAgentNotes, type AgentNote, type Learned, type NoteChange } from "../lib/agentNotes";
+import { noteAct, notePath, notesPath, readSkillFile, SKILL_ABOUT, SKILL_TEXT, skillParts, skillSays, useAgentNotes, type AgentNote, type Learned, type NoteChange } from "../lib/agentNotes";
 import { takenOut } from "../lib/keyNotice";
 import { useOpenTask } from "../lib/openTask";
 import { dateTime } from "../lib/time";
@@ -60,8 +60,8 @@ export function SkillFields({ says, onChange, autoFocus }: { says: string; onCha
 }
 
 const NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-/** A skill being written; `named`, one that is there: it keeps its name. */
-function WritingSkill({ named, first, save, onDone }: { named?: string; first: string; save: (name: string, says: string) => Promise<boolean>; onDone: () => void }) {
+/** A skill being written; `named`, one that is there: it keeps its name. `read` reads a whole SKILL.md pasted for a new one. */
+function WritingSkill({ named, first, read, save, onDone }: { named?: string; first: string; read?: (file: string) => ReturnType<typeof readSkillFile>; save: (name: string, says: string) => Promise<boolean>; onDone: () => void }) {
   const id = useId();
   const [name, setName] = useState(named ?? "");
   const [says, setSays] = useState(first);
@@ -76,13 +76,42 @@ function WritingSkill({ named, first, save, onDone }: { named?: string; first: s
     setBusy(false);
     if (ok) onDone(); else setSays(takenOut());
   };
+  // What came of a pasted SKILL.md; empty before one was, and again once the fields are emptied. `paste` counts both, so
+  // that a late answer says nothing of what is gone.
+  const [came, setCame] = useState("");
+  const paste = useRef(0);
+  const anew = () => { paste.current++; setCame(""); };
+  // A long how-to makes its field tall, and the page follows the paste to its end: back to what is said of it.
+  const line = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => { if (came) line.current?.scrollIntoView({ block: "nearest" }); }, [came]);
+  const now = useRef("");
+  useLayoutEffect(() => { now.current = `${name}\n${says}`; });
+  // The paste goes in as plain text first, and stays so where it is no SKILL.md, or where what it is for or the how-to was
+  // begun before it, or anything written since. A name typed before it stays: nothing the person wrote is replaced.
+  const pasted = (file: string, at: HTMLInputElement | HTMLTextAreaElement) => {
+    const over = at.value.slice(at.selectionStart ?? 0, at.selectionEnd ?? 0);
+    // Pasted over all there was is pasted into an empty form.
+    if (!read || (says.trim() && !(at instanceof HTMLTextAreaElement && over.trim() === says.trim()))) return;
+    const cut = file.length > at.maxLength - at.value.length + over.length;
+    anew();
+    setTimeout(async () => {
+      const then = now.current, mine = paste.current;
+      const skill = await read(file);
+      if (!skill || paste.current !== mine) return;
+      if (typeof skill === "string") return setCame(`This could not be read as a SKILL.md: ${skill}. What you pasted stays as plain text${cut ? ", and only its beginning is there: the field could not hold all of it" : ""}.`);
+      if (now.current !== then) return;
+      setName(name || skill.name); setSays(skill.text); setWrong("");
+      setCame(`Filled in from the SKILL.md.${skill.unused.length ? ` Not taken over from its header: ${skill.unused.join(", ")}.` : ""}`);
+    }, 0);
+  };
   return (
-    <div className="note-writing flex min-w-0 flex-col gap-2">
+    <div className="note-writing flex min-w-0 flex-col gap-2" onPaste={(e) => pasted(e.clipboardData.getData("text/plain").replace(/\r\n/g, "\n"), e.target as HTMLInputElement)}>
+      {read ? <p ref={line} role="status" className="skill-pasted scroll-my-20 text-xs text-muted-foreground wrap-anywhere">{came || "Have a SKILL.md? Paste the whole of it here before you write anything else, and it fills the fields."}</p> : null}
       {named ? <p className="font-mono text-sm font-semibold wrap-anywhere">{named}</p> : <>
         <label htmlFor={id} className="text-xs font-semibold text-muted-foreground">Name</label>
-        <Input id={id} autoFocus className="skill-name" value={name} maxLength={64} autoComplete="off" placeholder="clean-stock-list" onChange={(e) => { setName(e.target.value); setWrong(""); }} />
+        <Input id={id} autoFocus className="skill-name" value={name} maxLength={64} autoComplete="off" placeholder="clean-stock-list" onChange={(e) => { setName(e.target.value); setWrong(""); if (!says.trim()) anew(); }} />
       </>}
-      <SkillFields says={says} autoFocus={!!named} onChange={(v) => { setSays(v); setWrong(""); }} />
+      <SkillFields says={says} autoFocus={!!named} onChange={(v) => { setSays(v); setWrong(""); if (!v.trim()) anew(); }} />
       {wrong ? <p role="alert" className="text-xs font-medium text-destructive">{wrong}</p> : null}
       <div className="flex flex-wrap items-center gap-2">
         <Button type="button" className="note-keep wb-press h-9 rounded-full px-4" disabled={busy} onClick={() => void done()}>{busy ? "Saving…" : "Save the skill"}</Button>
@@ -183,7 +212,7 @@ export function LearnedPart({ org, agent, kind }: { org: string; agent: string; 
             {v.notes.length ? <ul className="flex flex-col divide-y">{v.notes.map((n) => <Note key={n.id} n={n} org={org} agent={agent} kind={kind} most={v.most_note} />)}</ul>
               : adding ? null : <p className="note-none px-4 py-3 text-sm text-muted-foreground">{none}</p>}
             <div className="px-4 py-3">
-              {adding && kind === "skill" ? <WritingSkill first="" onDone={() => setAdding(false)} save={(name, text) => noteAct(org, notesPath(org, agent, kind), { name, text }, "Added. The agent is told of it in new tasks.")} />
+              {adding && kind === "skill" ? <WritingSkill first="" onDone={() => setAdding(false)} read={(file) => readSkillFile(org, agent, file)} save={(name, text) => noteAct(org, notesPath(org, agent, kind), { name, text }, "Added. The agent is told of it in new tasks.")} />
                 : adding ? <Writing label="A new note" first="" most={v.most_note} onDone={() => setAdding(false)} save={(text) => noteAct(org, notesPath(org, agent, kind), { text }, "Added. It is told in new tasks.")} />
                 : <Button type="button" variant="outline" className="note-add wb-press h-9 rounded-full" onClick={() => setAdding(true)}><Plus />{`Add a ${kind}`}</Button>}
             </div>

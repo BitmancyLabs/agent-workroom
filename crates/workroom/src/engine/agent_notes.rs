@@ -778,8 +778,13 @@ impl Engine {
         Ok(())
     }
 
-    /// `POST …/notes` or `…/skills`: one of the person's own. A skill is named (`name`).
+    /// `POST …/notes` or `…/skills`: one of the person's own. A skill is named (`name`). With `file`, a whole SKILL.md,
+    /// in place of them, a skill's only answers what that file says, for the page to fill its fields: nothing is saved.
     pub fn add_agent_note(&self, org: &str, agent: &str, kind: Kind, body: &Value) -> R<Value> {
+        if let (Kind::Skill, Some(file)) = (kind, body["file"].as_str()) {
+            let (name, text, unused) = skills::pasted(file).map_err(|why| no(400, why))?;
+            return Ok(json!({"name": name, "text": text, "unused": unused}));
+        }
         let text = learned::words(kind, text_in(body, "text")).map_err(|why| no(400, why))?;
         let name = match kind {
             Kind::Note => "",
