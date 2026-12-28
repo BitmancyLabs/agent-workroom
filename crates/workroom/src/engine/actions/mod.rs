@@ -52,6 +52,7 @@ use crate::workflows::{
     MAX_ITEMS_PER_ACTION, MAX_ITEM_DEPTH, OUTCOME_LINE, QUICK_FOUND, QUICK_NOTHING,
 };
 
+mod after_update;
 mod agents;
 mod beside;
 mod between;
@@ -267,6 +268,7 @@ impl Flow {
         self.0["limit"] = json!(false);
         self.0["after"] = Value::Null;
         no_room_wait(&mut self.0);
+        after_update::no_wait(&mut self.0);
         self
     }
 

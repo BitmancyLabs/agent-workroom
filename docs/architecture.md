@@ -50,7 +50,8 @@ copy of your files. What it wrote comes back through one checked path, and you r
    (`tasks.update_after`, `task.update_waits`, `engine/update_waits.rs`): it is made where a waiting message would go,
    before that message, and after a restart of Workroom. The task's agent can ask for it as well, with Workroom's
    `bring_in_newest` tool, when the person asks it to finish and the base has moved on; it brings the base into the
-   task and nothing into the project. Finish on a task whose base has newer work on the same files changes nothing
+   task and nothing into the project. In a workflow's step, what follows that turn waits in the item's row until the
+   update is made and combined (`engine/actions/after_update.rs`). Finish on a task whose base has newer work on the same files changes nothing
    and says so with the files (`api.combine`): the page asks there, and one press updates the task, where the agent
    combines the two. Update asked for again while the two are not combined asks the agent again.
    A file that cannot carry both sides in its text (a document, a spreadsheet, a picture, or a file one side removed)

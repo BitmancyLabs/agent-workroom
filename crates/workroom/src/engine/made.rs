@@ -664,7 +664,7 @@ impl Engine {
             });
             held = self.starting.of(task_id);
             drop(making);
-            self.update_waits_no_more(task_id);
+            self.update_is_asked_now(task_id);
             if self.running_session(task_id)?.is_some() {
                 return Ok((held, AtUpdate::TurnRuns));
             }

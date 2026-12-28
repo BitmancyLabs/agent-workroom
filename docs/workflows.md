@@ -682,6 +682,15 @@ check that you send back from the item's page.
 - The item stays in the step it was in. The turn is none of the step's: its `turn_end` list does not run, no outcome is
   asked for, and it does not count for `independent_of`. A turn of the step that waits for its account's reset still
   starts again after it. Only a failed check that goes to the step's own agent is a turn of the step like any other.
+- <a id="newest-first"></a>**The step's agent asks for the newest version itself**
+  ([`bring_in_newest`](messages.md#the-newest-version-bring_in_newest)) and ends its turn: the update is made first, and
+  only then does the step's `turn_end` list run, with the outcome the agent gave. So a check that the outcome leads to
+  runs on the merged commit. Where files have two versions, the item stays in its step until they are one, also when
+  the combining is stopped or fails and you press Update again, and after a restart; then the outcome counts. It counts no more once
+  the item is moved or another turn of the step ends. An update that cannot be made moves nothing: the item waits for
+  you and says why. So it does where a newer version is online and can't be fetched, or your project's copy can't be
+  brought up to it by itself (`base.check_remote = "update"`, or finished work that goes in online). An Update that you press while a turn runs doesn't hold the workflow up: it is made once the workflow
+  is through with that turn.
 - You see who it would be before you press anything: under **Changes** in the item's details, in the question Finish asks,
   and in the line of finished work. `GET /api/tasks/N` has it as `combines` in `workflow`: `agent`, `name`, `of` (`writer`,
   `step` or `item`), and `instead_of` and `why` where another one stands in. It is null for an item on `simple`, which has

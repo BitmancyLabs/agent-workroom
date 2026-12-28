@@ -941,7 +941,19 @@ impl Engine {
         let updated = self.update_and_look(task_id, "person", look)?;
         // What it was sent back out of the line of finished work for is seen to now.
         self.finish_updated(task_id);
+        self.update_is_through(task_id);
         Ok(updated)
+    }
+
+    /// An update was made, or its last file was settled, as the person asked: the workflow looks at the item again where
+    /// it waits for that (`actions/after_update.rs`).
+    pub(super) fn update_is_through(&self, task_id: i64) {
+        if self
+            .row("tasks", task_id)
+            .is_ok_and(|t| update_waits::holds_an_outcome(&t))
+        {
+            self.after_making(task_id);
+        }
     }
 
     /// [`Engine::update`], asked for by `by`: the person, or the task's agent (`bring_in_newest`).
@@ -956,6 +968,20 @@ impl Engine {
             self.after_making(task_id);
         }
         done
+    }
+
+    /// What came of the update that an outcome waits for: written first, and only then is the update owed no more. One
+    /// that was made as far as two versions of files, or files still to be written, is waited for still by those.
+    pub(super) fn update_settled(&self, task_id: i64, made: &R<Value>) {
+        let under_way = self.combining(task_id) || self.made_waits(task_id);
+        let why = match made {
+            // A turn began first, and the update waits for its end.
+            Ok(_) if !under_way && !matches!(self.running_session(task_id), Ok(None)) => return,
+            Err(e) if !under_way => json!({"why": e.text}),
+            _ => Value::Null,
+        };
+        self.flow_keep(task_id, update_waits::NOT_MADE, &why);
+        self.update_waits_no_more(task_id);
     }
 
     /// [`Engine::update_by`]. `ran` is set when the command that writes the project's made files ran.
@@ -1010,7 +1036,8 @@ impl Engine {
                 self.not_while_flowing(task_id)?;
             }
             // Asked for now, it no longer waits.
-            self.update_waits_no_more(task_id);
+            self.update_is_asked_now(task_id);
+            crate::test_hooks::wait(test_hook!("WORKROOM_TEST_UPDATE_HOLD"));
             let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
             let (branch, base) = (task["branch"].as_str().unwrap_or(""), project.base_branch());
             let wt = Path::new(task["worktree"].as_str().unwrap_or(""));
@@ -1052,7 +1079,7 @@ impl Engine {
                 // What others added to its pull request comes first: the person looks at both together.
                 let added = self.pull_added_in(&task, &project)?;
                 // With base.check_remote = "update", the base is brought up to date with its remote branch first.
-                let first = self.base_up_first(task_id, &project, base_remote::Look::Update);
+                let first = self.base_up_at_update(task_id, task_id, &project)?;
                 // A plain folder: the person's newest files are what the task is brought up to.
                 self.save_kept(&project, &format!("task {task_id} was brought up to date"))?;
                 let base_tip =

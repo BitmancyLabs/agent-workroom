@@ -145,7 +145,7 @@ impl Engine {
                 db::rows(
                     c,
                     "SELECT to_task AS id FROM messages WHERE state = 'waiting' UNION SELECT task_id AS id FROM queued \
-                     UNION SELECT id FROM seen_tasks WHERE update_after != '' ORDER BY id",
+                     UNION SELECT id FROM seen_tasks WHERE update_after != '' OR flow LIKE '%\"after_update\":{%' ORDER BY id",
                     [],
                 )
             })

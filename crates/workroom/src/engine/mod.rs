@@ -1278,6 +1278,8 @@ pub struct Engine {
     /// Tasks whose made files are written again now, at an update or a finish (`made.rs`): each is in `flowing` and in
     /// `commands` too, and this tells it from a workflow's.
     making: Mutex<HashSet<i64>>,
+    /// Tasks whose update that waited for a turn's end is made now, each by one thread (`update_waits.rs`).
+    updating: Mutex<HashSet<i64>>,
     /// Schedules' next times and hooks' counts, in memory (`intake.rs`).
     intake: Mutex<intake::Intake>,
     /// Held while a schedule or a hook makes an item: one at a time.

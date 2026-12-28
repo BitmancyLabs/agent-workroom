@@ -203,21 +203,64 @@ impl Engine {
     /// when the setting is not `update`, or the project has no base that follows a remote branch: then the look of
     /// [`Engine::look_at_base_remote`] is made as before.
     pub(super) fn base_up_first(&self, task_id: i64, project: &Value, look: Look) -> Option<Value> {
+        // Quiet where the fetch failed, as the look is: the work goes on from the base as it is.
+        self.base_up(task_id, project, look)
+            .unwrap_or(Some(Value::Null))
+    }
+
+    /// The same before an update of the task merges the base of `project` into `copy`, the task or its part in another
+    /// project. Where what follows a turn waits for the newest version, a fetch that failed, and newer work online that
+    /// the base could not be moved to, are an update that is not made: it would go on with the old work.
+    pub(super) fn base_up_at_update(
+        &self,
+        task_id: i64,
+        copy: i64,
+        project: &Value,
+    ) -> R<Option<Value>> {
+        let up = self.base_up(copy, project, Look::Update);
+        let waits = |t: Value| update_waits::holds_an_outcome(&t);
+        if !self.row("tasks", task_id).is_ok_and(waits) {
+            return Ok(up.unwrap_or(Some(Value::Null)));
+        }
+        let why = match up {
+            Ok(Some(mut note)) if note["base_behind"].is_object() => {
+                let why = clip(note["output"].as_str().unwrap_or(""), 300);
+                // Said with its button, which brings the base up to date.
+                note["text"] = json!("A newer version of this project is online, and the copy here could not be brought up to it by itself. So this task was not updated.");
+                self.emit(task_id, 0, "note", note);
+                format!(
+                    "a newer version is online, and the project's copy here could not be brought up to it ({})",
+                    why.trim_end_matches('.')
+                )
+            }
+            Ok(note) => return Ok(note),
+            Err(why) => format!(
+                "what is new online could not be fetched ({})",
+                clip(why.trim(), 300)
+            ),
+        };
+        Err(no(409, why))
+    }
+
+    /// [`Engine::base_up_first`], or why the fetch failed.
+    fn base_up(&self, task_id: i64, project: &Value, look: Look) -> Result<Option<Value>, String> {
         let by_itself = crate::settings::Settings::load()
             .map(|s| s.base_updates_itself())
             .unwrap_or(false);
         // Where finished work goes in online, the project here is only ever a copy of that.
         let by_itself = by_itself || self.pull_goes(task_id, project);
         if !by_itself || project["kind"] == chats::CHATS || super::kept::is_kept(project) {
-            return None;
+            return Ok(None);
         }
         let dir = project.folder();
         let base = project.base_branch();
         if dir.is_empty() || base.is_empty() {
-            return None;
+            return Ok(None);
         }
         let repo = Path::new(dir);
-        let up = worktree::upstream_of(repo, base)?;
+        let Some(up) = worktree::upstream_of(repo, base) else {
+            return Ok(None);
+        };
         let upstream = up.short();
         let project_id = project["id"].as_i64().unwrap_or(0);
         if let Err(why) = worktree::fetch_upstream(repo, &up, FETCH_TIMEOUT) {
@@ -227,11 +270,10 @@ impl Engine {
                 &subject(task_id),
                 json!({"base": base, "upstream": upstream, "why": clip(&why, 500)}),
             );
-            // Quiet, as the look is: the work goes on from the base as it is.
-            return Some(Value::Null);
+            return Err(why);
         }
         let done = worktree::forward_or_landed(repo, base, &up);
-        Some(match done {
+        Ok(Some(match done {
             Ok(worktree::FastForward::UpToDate) => Value::Null,
             Ok(moved) => {
                 self.base_changed(task_id, project_id, base, &upstream, &moved, "workroom");
@@ -250,11 +292,11 @@ impl Engine {
                     up: &up,
                 };
                 if matches!(look, Look::Finish) && self.has_online(task_id, &at) {
-                    return Some(Value::Null);
+                    return Ok(Some(Value::Null));
                 }
                 let behind = worktree::behind_upstream(repo, base, &up).unwrap_or(0);
                 let Some(new) = new_online(repo, base, &up, behind) else {
-                    return Some(Value::Null);
+                    return Ok(Some(Value::Null));
                 };
                 // By itself Workroom only moves the base forward. Commits of the base's own that the remote lacks
                 // (work finished here and not yet pushed) are kept by a merge, which is the person's to ask for.
@@ -270,7 +312,7 @@ impl Engine {
                     "output": behind_git_words(base, &upstream, behind, Some(&why)), "warn": true,
                     "base_behind": {"project": project_id, "task": task_id, "base": base, "upstream": upstream, "behind": behind}})
             }
-        })
+        }))
     }
 
     /// The base was moved, by `actor` (the person's button, or Workroom by the setting): the record has it.

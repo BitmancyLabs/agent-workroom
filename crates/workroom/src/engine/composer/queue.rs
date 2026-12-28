@@ -186,6 +186,8 @@ impl Engine {
         }
         // An update from the base asked for while the turn ran goes first: the message goes to the updated files.
         self.update_waiting(task_id);
+        // Then what the item's workflow does with a turn whose agent asked for that update.
+        self.outcome_after_update(task_id);
         // The task waits in line for room: its messages go from there, or after what it waits with.
         if !self.in_line(task_id) {
             self.send_waiting(task_id, None);

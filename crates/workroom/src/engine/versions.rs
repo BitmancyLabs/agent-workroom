@@ -1649,6 +1649,7 @@ impl Engine {
     pub fn settle_versions(self: &Arc<Self>, task_id: i64, body: &Value) -> R<Value> {
         let settled = self.settle_now(task_id, body)?;
         self.finish_combines_again(task_id);
+        self.update_is_through(task_id);
         Ok(settled)
     }
 

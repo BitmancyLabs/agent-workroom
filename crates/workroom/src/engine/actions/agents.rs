@@ -815,7 +815,9 @@ impl Engine {
                             .is_some_and(|a| !a.is_empty())
                     })
         });
+        let mut asked_newest = false;
         self.flow_put(task_id, |f| {
+            asked_newest = after_update::turn_ended(f, steps_own);
             // One of the step's that waits to start again is under way still, whatever ran in between.
             if steps_own && f["running"]["action"] == "start_agent" {
                 f["running"] = Value::Null;
@@ -901,7 +903,10 @@ impl Engine {
                     ))
                 }
             }
-            self.flow_chain(task_id, "turn_end", chain);
+            // Where the agent asked for the newest version, that comes first: the item's being let go makes the update.
+            if !(asked_newest && self.waits_for_update(task_id, &chain)) {
+                self.flow_chain(task_id, "turn_end", chain);
+            }
         }
         self.flow_done(claim);
     }
