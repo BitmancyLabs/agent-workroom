@@ -3,7 +3,7 @@
   "time": "21:15",
   "kind": "fixed",
   "title": "A check that was cancelled online is named",
-  "body": "When a check of finished work is cancelled online, for example because it ran too long, the task now says which one and what to do. Once the check has run again there, Workroom goes by how it ended.",
+  "body": "When a check of finished work is cancelled online, for example because it ran too long, the task now says which one and what to do. Once such a check of the pull request itself has run again there, Workroom goes by how it ended.",
   "open": "",
   "moved": []
 }

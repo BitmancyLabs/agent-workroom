@@ -812,9 +812,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    the project is paused nothing is asked for. A check in GitHub's merge queue has no such second time.
    The person has it, with the reason, where another service said
    so, the lines cannot be read, or the project is paused (until it goes on). Where no job of GitHub's own failed and one was
-   cancelled (by a time limit there, a newer run or a person), the task names it and how long it had run. That is asked about
-   again with each look (`cancelled`), so once somebody has it run again, how it ends then counts. The person has it with no
-   reason of its own where somebody added commits. A check that failed in GitHub's merge queue goes the same way once the work was thrown out of it a second
+   cancelled (by a time limit there, a newer run or a person), the task names it and how long it had run. On the pull request
+   itself that is asked about again with each look (`cancelled`), so once somebody has it run again, how it ends then counts;
+   in GitHub's merge queue it is not. The person has it with no reason of its own where somebody added commits. A check that failed in GitHub's merge queue goes the same way once the work was thrown out of it a second
    time, but only where the run tested this work on nothing but the project's own newest version. GitHub is asked once then
    for its `merge_group` runs: the last one of this pull request begun since it joined again, whose branch is named
    `gh-readonly-queue/BASE/pr-NUMBER-SHA`, with a SHA that the project's branch online has. With others' work in the run,

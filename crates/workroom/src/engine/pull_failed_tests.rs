@@ -229,7 +229,12 @@ fn what_no_agent_can_mend_is_the_persons_and_says_why() {
 #[test]
 fn a_job_that_was_cancelled_there_is_named_and_looked_at_again_once_it_runs_again() {
     for end in ["failure", "success"] {
-        let cancelled = json!([["links", "cancelled", ""], ["spelling", "success", ""]]);
+        // The last one only says that not all the others passed.
+        let cancelled = json!([
+            ["links", "cancelled", ""],
+            ["spelling", "success", ""],
+            ["all checks", "failure", "links: cancelled", "last"]
+        ]);
         let (o, t) = failed(&format!("pf-cancelled-{end}"), &cancelled, "");
         // Longer ago than other checks are waited for.
         let sql = "UPDATE pull_requests SET since = since - 8000 WHERE task_id = ?1";

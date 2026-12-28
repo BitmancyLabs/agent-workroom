@@ -87,7 +87,7 @@ pub(super) fn words(row: &Value) -> Option<(String, String)> {
             format!(
                 "It did not run to its end: {which}. A time limit there, a newer run or a person does that, so it says \
                  nothing of the work, and its agent was not given it. Have it run again there: once it has passed, \
-                 nothing is in the way any more"
+                 this is out of the way"
             ),
         ));
     }
