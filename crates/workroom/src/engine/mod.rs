@@ -98,6 +98,9 @@ mod clashing_files;
 mod clock;
 mod combining;
 mod command_memory;
+mod command_sandbox;
+#[cfg(test)]
+mod command_sandbox_tests;
 mod composer;
 mod conversation_file;
 mod copilot_login;

@@ -59,6 +59,22 @@ pub(super) struct Given<'a> {
 /// Whether the command may run on a copy of the work; the error is why not, in words.
 type MayRun<'a> = Box<dyn Fn(&Path) -> Result<(), String> + 'a>;
 
+#[cfg(test)]
+impl<'a> Given<'a> {
+    /// One that is heard by nobody and may run on any work, for a test of what a sandbox holds.
+    pub(super) fn for_tests(base: &'a str, kept: PathBuf, lists: PathBuf) -> Given<'a> {
+        Given {
+            base,
+            kept,
+            lists,
+            hear: Arc::new(|_| {}),
+            stop: Arc::default(),
+            counts: Mutex::new((0, 0)),
+            may_run: Box::new(|_| Ok(())),
+        }
+    }
+}
+
 impl Given<'_> {
     /// Show the folders and name them, in a sandbox about to be started.
     pub(super) fn show_in(&self, start: &mut Start) {
