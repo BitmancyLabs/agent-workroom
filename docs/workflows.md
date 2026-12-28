@@ -1271,6 +1271,14 @@ coordinator, the Start of a proposed task, or the end of a task it waited for.
 - While its agent [is paused](agents.md#pause-an-agent), nothing is refused: the item goes to its step, and the turn there
   waits until you start the agent again. It is the agent the step runs that counts. A turn the pause stopped is dropped when
   the item is moved, by you or by the workflow, or when its step is run again.
+- <a id="while-the-account-rests"></a>While its agent's account [rests after its usage limit](agents.md#accounts), nothing is
+  refused either: the item goes to its step, shows "resting until" with the time, and the turn there starts once by itself
+  15 seconds after the reset. Where [`agent.fallback`](agents.md#accounts) names several accounts and all of them rest, it
+  starts on the one that is free first. That holds for whatever brought the item there: an outcome, a move, a schedule,
+  another agent, or your Start. To go on sooner, set another account for the step's agent on the Agents page and run the
+  step again, give the item another account where the step names no agent, or move the item. A message you write meanwhile,
+  or that waited for the reset already, goes after the step's turn, in a turn of its own. A budget that is used up still
+  refuses the start, and so does **Run the agent here** while the account rests.
 - When the item came to its step and the agent could not start there, your Start runs that step again, with its prompt.
 
 **Run the agent here** on the item's page runs the agent on the item's text where the item is, and leaves the workflow
@@ -1287,13 +1295,15 @@ it after an outcome you choose; a message that waits stays, for the agent the ta
 **A step's cut turn ends when its item leaves the step**, whoever moves it and wherever to. A turn that a usage limit or a
 restart cut, and that was to start again by itself, is dropped at the move, and the task says so. What it had written is kept.
 
-- **Moved away and back**, the item has no cut turn left. While the account still rests, the step's new start is refused,
-  the item waits for you and says why, and nothing starts by itself at the reset: start the step again then. A step you run
-  again without leaving it keeps its cut turn, which goes on at the reset where the new start was refused.
+- **Moved away and back**, the item has no cut turn left. While the account still rests, the step's new start
+  [waits for the reset](#while-the-account-rests) and runs the step from its beginning. A step you run again without leaving
+  it does the same: its cut turn does not go on, and the task says so. Moved to a step that starts nobody, nothing starts at
+  the reset.
 - **What you wrote and what other agents sent is no turn of the step.** It goes on after the move, with the agent of the
   step the item is in then. So does what Workroom asks for itself.
 - **Your message in a step with a `comment` list that starts the agent** does start a turn of the step. Cut before its agent
-  began, your words and files stay with the item, and the next agent is told them once. Cut later, the turn ends with the step.
+  began, or cut by a usage limit at any time, your words and files stay with the item, and the next agent is told them once.
+  Cut later by a restart, the turn ends with the step.
 - **Whatever a dropped turn was given before its agent began** is not lost: your words and files go to the next agent,
   once, in the order you said them, and another agent's message waits with the item again.
 

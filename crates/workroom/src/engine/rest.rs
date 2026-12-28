@@ -7,7 +7,7 @@
 //!   (`account.rest`), and shows it with the account (`/api/accounts`);
 //! - refuses, with that time, to start another turn on the account while it rests, as a used-up budget does, so no
 //!   turn is sent only to be turned away; a person's message to an item on it waits in the item's line instead, and
-//!   goes by itself once the limit has reset;
+//!   goes by itself once the limit has reset. So does the start of a workflow's step, in the line of turns (`turn_line.rs`);
 //! - starts the cut turn again by itself once the limit has reset (`resume_after_limit`, looked at with the
 //!   schedules), on the same account and in the same conversation, once: with the request as it first was, for
 //!   whoever started it, and on the chain of messages between agents it was on. A turn that was such a start
@@ -216,6 +216,16 @@ impl Engine {
         })
     }
 
+    /// When what waits in the line for an account goes: its reset with the margin after it, if that is not over.
+    pub(super) fn goes_after_rest(&self, account: &str) -> Option<i64> {
+        let now = crate::clock::clock();
+        let sql = "SELECT until + ?3 AS at FROM account_rest WHERE account = ?1 AND at > ?2";
+        self.db(|c| db::one(c, sql, params![account, now, AFTER_RESET_SECS]))
+            .ok()
+            .flatten()?["at"]
+            .as_i64()
+    }
+
     /// Whether an account's rest has ended less than `AFTER_RESET_SECS` ago.
     pub(in crate::engine) fn just_reset(&self, account: &str, now: i64) -> bool {
         self.db(|c| {
@@ -255,6 +265,18 @@ impl Engine {
     /// the list says where work goes on at a usage limit, which such a server has none of, so nothing in it says that
     /// the work may leave the person's own servers, or cost anything.
     pub(super) fn fallback_from(&self, from: &str, task_id: i64) -> Option<String> {
+        let rests = self.resting(from).is_some();
+        let can = |a: &str| self.can_run(a) && (rests || self.own_server(a).is_some());
+        self.fallbacks(from, task_id, can)?.into_iter().next()
+    }
+
+    /// The accounts of `agent.fallback` after `from`, going round, that the settings offer for the item and that `can`.
+    pub(super) fn fallbacks(
+        &self,
+        from: &str,
+        task_id: i64,
+        can: impl Fn(&str) -> bool,
+    ) -> Option<Vec<String>> {
         // An attempt waits for its own account: the person compares what each of them made.
         if self.is_unkept_attempt(task_id) {
             return None;
@@ -266,12 +288,23 @@ impl Engine {
         };
         let order = self.agents().fallback.clone();
         let at = order.iter().position(|a| a == from)?;
-        let rests = self.resting(from).is_some();
-        order[at + 1..]
-            .iter()
-            .chain(order[..at].iter())
-            .find(|a| self.can_run(a) && (rests || self.own_server(a).is_some()) && offered(a))
-            .cloned()
+        let others = order[at + 1..].iter().chain(order[..at].iter());
+        Some(others.filter(|a| can(a) && offered(a)).cloned().collect())
+    }
+
+    /// The account whose reset a turn of the task waits for that would run on `own`, and when it goes then: the first of all
+    /// that may take it for `any`, else its own. None where one of them is free.
+    pub(super) fn first_reset(&self, task: i64, own: String, any: bool) -> Option<(String, i64)> {
+        let others = self.fallbacks(&own, task, |a| !self.server_off(a));
+        let at = self.goes_after_rest(&own)?;
+        let mut first = (own, at);
+        for other in others.unwrap_or_default() {
+            let at = self.goes_after_rest(&other)?;
+            if any && at < first.1 {
+                first = (other, at);
+            }
+        }
+        Some(first)
     }
 
     /// Before a turn: an item whose account rests moves to the account `fallback_to` named, in a new conversation

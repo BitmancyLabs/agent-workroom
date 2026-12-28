@@ -12,7 +12,7 @@
 //! 6. `restart` or `limit`: what cut the turn or held it back, over now.
 //!
 //! A task in the line for room has its reason from there (`turn_line.rs`), but for the third and the fourth
-//! ([`Engine::say_line`]).
+//! ([`Engine::say_line`]), and for one that stands there until its account's reset: that is `limit` here.
 
 use std::cell::OnceCell;
 
@@ -140,6 +140,9 @@ impl Engine {
     /// the task is in the line for room.
     pub(super) fn waits_for(&self, task: &Value, row: Option<&Value>, all: &HoldsAll) -> Value {
         let id = task["id"].as_i64().unwrap_or(0);
+        if let Some(at) = all.line_of(self, id)["at"].as_i64() {
+            return limit(at);
+        }
         let Some(row) = row.filter(|_| !self.in_line(id)) else {
             return Value::Null;
         };
@@ -283,6 +286,10 @@ impl Engine {
         // One that waits for other tasks says so (`starts_after.rs`), with what holds it once they are finished.
         if line.is_null() || line["for"] == "after" {
             return line;
+        }
+        // Its account rests: that is what it `waits` for, as a cut turn does.
+        if line["for"] == "limit" {
+            return Value::Null;
         }
         let restart = all.restart(self);
         // The line's own word for a restart is `held` too: it is told from the rest by what is asked here.

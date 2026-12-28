@@ -91,7 +91,7 @@ fn undone_of(turns: &[Value]) -> Option<String> {
 
 impl Engine {
     /// Whether the step the item is in names an agent, which the start of a turn puts on it whoever is on it now.
-    fn step_names_agent(&self, row: &Value) -> bool {
+    pub(super) fn step_names_agent(&self, row: &Value) -> bool {
         let text = |key: &str| row[key].as_str().unwrap_or("");
         Self::on_own_workflow(row)
             && self.version(text("workflow_sha")).is_ok_and(|parsed| {

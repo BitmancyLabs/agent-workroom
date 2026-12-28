@@ -13,7 +13,7 @@ import { Picker } from "@/components/workbench/picker";
 import { cn } from "@/lib/utils";
 import { Said } from "@/components/app/said";
 import { act, api, takenOut } from "../lib/api";
-import { checkWaits, commandWaits, isClosed, quickWaits, type CommandWaits } from "../lib/words";
+import { checkWaits, commandWaits, isClosed, isResting, quickWaits, restWords, type CommandWaits } from "../lib/words";
 import { awaited, CATEGORY_DOT, commandAwaited, workflowPlace } from "../lib/workflows";
 
 type FlowStep = { id: string; name: string; category: string; manual: boolean; final: boolean; agent?: string | null; starts?: boolean };
@@ -111,7 +111,10 @@ export function FlowBar({ id, task, flow, finish }: { id: number; task: any; flo
   const waits = open && awaited(flow);
   // Nor does anything while its agent is paused, however long: the person can take it to another step meanwhile.
   const paused = open && !working && task.line?.for === "paused";
-  const idle = open && (!flow.busy || waits || paused) && !working;
+  // Nor while its account rests until its limit resets: the step can be run again too, once its agent has another account.
+  const rests = open && !flow.held && isResting(task) && task.waits.for === "limit";
+  const canRunAgain = flow.can_run_again || (rests && !flow.step?.final);
+  const idle = open && (!flow.busy || waits || paused || rests) && !working;
   // An outcome is chosen while nothing runs on the item: the program refuses one while a turn runs, whoever began it.
   const offered: { word: string; to: string }[] = idle && (!waits || command) ? flow.offered ?? [] : [];
   const moveTo = steps.filter((s) => s.manual && s.id !== flow.step?.id);
@@ -119,7 +122,7 @@ export function FlowBar({ id, task, flow, finish }: { id: number; task: any; flo
   // An item not started yet starts by moving to a step: the first one in the file that a person may move it to and
   // that starts its agent when an item comes in is offered as the start. A step with an agent that nothing starts is
   // not: moving there would start nothing. The others stay in Move to.
-  const first = task.state === "new" && idle && !flow.held ? moveTo.find((s) => !!s.starts && !s.final) : undefined;
+  const first = task.state === "new" && idle && !flow.held && !rests ? moveTo.find((s) => !!s.starts && !s.final) : undefined;
   const run = async (fn: () => Promise<unknown>, ok: string) => {
     setBusyHere(true);
     try { return await act(fn, ok); } finally { setBusyHere(false); }
@@ -137,6 +140,7 @@ export function FlowBar({ id, task, flow, finish }: { id: number; task: any; flo
   if (command) status = { tone: "quiet", text: `In this step ${placeWords(commandWaits(task))}, and starts by itself.` };
   else if (flow.busy && commandWaits(task) && !goesOn) status = { tone: "quiet", text: "In this step a command waits for room on this machine." };
   else if (flow.busy && paused) status = { tone: "quiet", text: "This step waits for its agent, which you paused." };
+  else if (flow.busy && rests) status = { tone: "quiet", text: `This step waits for its account, ${restWords(task)}.` };
   else if (flow.busy) status = { tone: "live", text: `In this step ${runningWords(flow, room)}.` };
   else if (flow.held) status = { tone: "warn", text: flow.why || "It came from outside and waits for you to let it in." };
   else if (flow.needs_person) status = { tone: "bad", text: flow.why || "The workflow could not go on by itself." };
@@ -165,7 +169,7 @@ export function FlowBar({ id, task, flow, finish }: { id: number; task: any; flo
           <Said className="min-w-0 break-words" text={status.text} max={flow.limit ? 1500 : undefined} />
         </div>
       )}
-      {open && (flow.held || offered.length > 0 || flow.can_run_again || (idle && moveTo.length > 0) || flow.can_stop_check || finish) && (
+      {open && (flow.held || offered.length > 0 || canRunAgain || (idle && moveTo.length > 0) || flow.can_stop_check || finish) && (
         <div className="flex flex-wrap items-center gap-2">
           {first && (
             <Button id="t-flow-start" size="sm" className="wb-press h-8 rounded-full" disabled={busyHere}
@@ -182,7 +186,7 @@ export function FlowBar({ id, task, flow, finish }: { id: number; task: any; flo
             </Button>
           )}
           {!flow.held && <Choices id={id} ids="t-flow" offered={offered} name={name} strong={!!asked} busy={busyHere} />}
-          {!flow.held && !asked && !first && flow.can_run_again && (
+          {!flow.held && !asked && !first && canRunAgain && (
             <Button id="t-flow-again" size="sm" variant={flow.needs_person ? "default" : "outline"} className="wb-press h-8 rounded-full" disabled={busyHere}
               title="Enter this step once more: its prompt, its agent and its actions, as when the item first came in" onClick={() => void again()}>
               <RotateCw />Run this step again

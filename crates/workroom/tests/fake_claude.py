@@ -77,7 +77,7 @@ What it does is written in the prompt, one command a line; other lines are ignor
   authfail [always]        the first time (or always): end as the real program does when its sign-in was revoked
   limit SECONDS [TEXT]     the first time in a conversation: end as the real program does when its account's usage
                            limit refused the turn, saying it resets in SECONDS; with TEXT, only where the sign-in
-                           it was shown holds TEXT
+                           it was shown holds TEXT. SECONDS `none`: it says no time
   limitnow SECONDS         the first time in a task: the same before anything is said, its conversation's name included
   limitalways SECONDS      the same, every time: an account whose limit never lets a turn through. Each time in a
                            conversation the reset is SECONDS further off than the time before
@@ -1161,8 +1161,9 @@ while True:
             if (verb == "limitalways" or not os.path.exists(marker)) and only in signin:
                 open(marker, "a").write("x")
                 times = os.path.getsize(marker)
-                out({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": int(time.time()) + times * int(secs or "10"),
-                     "rateLimitType": "five_hour", "overageStatus": "rejected", "isUsingOverage": False}, "session_id": sid})
+                if secs != "none":
+                    out({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": int(time.time()) + times * int(secs or "10"),
+                         "rateLimitType": "five_hour", "overageStatus": "rejected", "isUsingOverage": False}, "session_id": sid})
                 text = "You've hit your limit · resets 3pm"
                 say(text)
                 out({"type": "result", "subtype": "success", "is_error": True, "result": text, "session_id": sid, "total_cost_usd": 0.0,

@@ -281,8 +281,9 @@ def kept_answers_held(base, others):
 # fits: crates/workroom/src/engine/composer/queue.rs crates/workroom/src/engine/composer/mod.rs crates/workroom/src/engine/actions/outcomes.rs
 # seconds: 15
 def kept_answers_moved(base, others):
-    """The item is moved, or an outcome chosen, while a message waits for the reset: it goes then, once, with the words of
-    that choice. And one that a budget refuses goes back to the box, with the one written behind it."""
+    """The item is moved, or an outcome chosen, while a message waits for the reset: the step's start waits for it too and
+    goes first, with the words of that choice, and the message goes behind it, once. And one that a budget refuses goes
+    back to the box, with the one written behind it."""
     try:
         w = Clocked(base, others, "kept-v", {"WORKROOM_CONFIG": str(base / "kept-v.toml")})
         h, p = w.h, w.project
@@ -301,11 +302,14 @@ def kept_answers_moved(base, others):
         for t in (moved, chosen):
             h.prompt(t, "say m1\ntold")
         h.prompt(spent, "say m1")
-        h.move(moved, "work", message="look at the blue one")
-        h.ok("POST", f"/api/tasks/{chosen}/outcome", {"word": "more", "message": "look at the blue one"})
+        words = "look at the blue one\ntold\nsay looked\noutcome ready"  # an outcome's line comes with the last words said once more
+        h.move(moved, "work", message=words)
+        h.ok("POST", f"/api/tasks/{chosen}/outcome", {"word": "more", "message": words})
         for t in (moved, chosen):
-            v = comes_to(h, t, "work")
-            check(order(v) == [] and len(v["turns"]) == 1 and len(v["queued"]) == 1, "a step that starts its agent is refused while the account rests, and the message still waits", str(v["queued"]))
+            until(lambda: h.entries("turn.line", task=t), "the step's start to wait in the line")
+            v = h.task(t)
+            check(v["task"]["step"] == "work" and idle(v) and not waits_for_you(v) and order(v) == [] and len(v["turns"]) == 1 and len(v["queued"]) == 1 and waits_for(v) == "limit",
+                  "a step that starts its agent waits while the account rests, and the message still waits", str((v["queued"], v["task"]["waits"])))
 
         reset = h.entries("account.rest", task=cut)[0]["detail"]["until"]
         w.move_to(reset + 2)
@@ -317,8 +321,9 @@ def kept_answers_moved(base, others):
             time.sleep(2)
             v = h.task(t)
             told = [s for s in says(v) if s.startswith("told: ")]
-            check(ok and order(v) == ["m1"] and len(v["turns"]) == 2 and len(told) == 1 and told[0].count("look at the blue one") == 1,
-                  f"after the reset the message goes once in an item that was {how}, with the words of that choice", detail + str(told))
+            check(ok and order(v) == ["m1"] and len(v["turns"]) == 3 and "say m1" in v["turns"][2]["prompt"]
+                  and [s.count("look at the blue one") for s in told] == [1, 0],
+                  f"after the reset the step of an item that was {how} starts once, with the words of that choice, and the message goes once behind it", detail + str(told))
         v = h.wait(spent, lambda v: not v["queued"])
         back = [e["data"]["text_back"] for e in v["events"] if e["kind"] == "note" and e["data"].get("text_back")]
         check(back == ["say m1", "say m2"] and len(v["turns"]) == 3, "one that a budget refuses goes back to the box, and so does the one behind it", str(back))

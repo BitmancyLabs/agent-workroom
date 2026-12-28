@@ -296,15 +296,16 @@ impl Engine {
             put_on.give_back(no(409, ""));
             return self.waits_for_agent(start, asked, &pause, &first.given, &extra);
         }
-        self.limits_let_through(asked, &chosen)
+        let rests = self
+            .limits_let_through(asked, &chosen)
             .map_err(|e| put_on.give_back(e))?;
 
         // Its place on the account and the machine, kept until the turn is there, and asked for before the files are
         // copied: a turn there is no room for waits in line, and what was put on the item for it is given back.
-        // One that leaves the rest of a plan to the person takes none.
+        // One that leaves the rest of a plan to the person takes none, nor does one that waits for its account's reset.
         let model = chosen.task["model"].as_str().unwrap_or("");
         let kept = !asked_for && self.kept_back(&chosen.agent.id, model).is_some();
-        let place = if kept {
+        let place = if kept || rests {
             None
         } else {
             self.place(
@@ -625,10 +626,15 @@ impl Engine {
     }
 
     /// The person's limits, before anything is made for the turn: a budget that is used up refuses it here, and so does
-    /// an account resting after its usage limit, saying until when.
-    fn limits_let_through(&self, asked: Asked, chosen: &Chosen) -> R<()> {
+    /// an account resting after its usage limit, saying until when. Not a turn that a workflow starts: that one waits for
+    /// the reset in the line, which is what this says.
+    fn limits_let_through(&self, asked: Asked, chosen: &Chosen) -> R<bool> {
         self.budget_gate(&chosen.task, &chosen.agent, asked.by)?;
-        self.rest_gate(asked.task_id, &chosen.agent.id)
+        if asked.by.starts_with("workflow:") {
+            return Ok(self.resting(&chosen.agent.id).is_some());
+        }
+        self.rest_gate(asked.task_id, &chosen.agent.id)?;
+        Ok(false)
     }
 
     /// There is no room for the turn: it waits in line, and its `start` ends here.

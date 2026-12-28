@@ -97,11 +97,13 @@ export function AccountStop({ stop, st, task, fixed }: { stop: AccountStopFacts;
   const here = useHere();
   const { go } = useNav();
   const options = othersFor(task.chat ? here?.st ?? st : st, task);
+  // The cut turn goes on, or the start of its step waits for the same reset.
+  const resumes = task.resumes_at ?? task.waits?.at;
   const limit = stop.why === "limit", server = stop.why === "server", waits = server && !!task.line;
   return (
     <div id="account-stop" className={`banner ${waits ? "info" : "bad"}`} role="status" data-why={stop.why}>
       <p><b>{waits ? `The model server of ${stop.name} doesn’t answer, so this task waits.` : server ? `The model server of ${stop.name} stopped answering, so this task stopped.` : limit ? `${stop.name} has reached its usage limit, so this task stopped.` : `${stop.name} is not signed in, so this task stopped.`}</b>{" "}
-        {waits ? "It goes on by itself once the server answers, or now with another agent or account." : task.resumes_at ? `It goes on by itself at ${hm(task.resumes_at)}, or sooner with another agent or account.` : ""}</p>
+        {waits ? "It goes on by itself once the server answers, or now with another agent or account." : resumes ? `It goes on by itself at ${hm(resumes)}, or sooner with another agent or account.` : ""}</p>
       {fixed ? <p>This step has its own agent. Pick what that agent runs as on the Agents page.</p>
         : isOpenAttempt(task) ? <p>{onceKept(task)}</p>
         : options.length ? <RunAsPick id="account-stop" options={options} taskId={task.id} goOn running={task.state === "working"} label="Switch and go on"
