@@ -243,10 +243,13 @@ def workflow_actions(base, others):
         until(deeper, "an item's item's item", 30, 0.1)
         v = h.wait(chain[-1], lambda v: v["workflow"]["needs_person"])
         refused = h.acted(chain[-1], "create_items")
-        check(len(chain) == 3 and len(h.ok("GET", "/api/state")["tasks"]) == before + 3 and v["workflow"]["children"] == [] and "2 deep at most" in v["workflow"]["why"]
-              and [(e["detail"]["result"], e["detail"]["made"], e["detail"]["depth"]) for e in refused] == [("refused", [], 2)]
-              and [h.task(t)["workflow"]["needs_person"] for t in chain[:2]] == [False, False],
-              "an item that an item's item made makes none: the refusal is in the record and it waits for the person", json.dumps(v["workflow"])[:400])
+        # What is wrong is said with the check: it failed once in GitHub's line, and nobody could tell which of these it was.
+        after = h.ok("GET", "/api/state")["tasks"]
+        found = [len(chain), len(after) - before, v["workflow"]["children"], "2 deep at most" in v["workflow"]["why"],
+                 [(e["detail"]["result"], e["detail"]["made"], e["detail"]["depth"]) for e in refused], [h.task(t)["workflow"]["needs_person"] for t in chain[:2]]]
+        check(found == [3, 3, [], True, [("refused", [], 2)], [False, False]],
+              "an item that an item's item made makes none: the refusal is in the record and it waits for the person",
+              json.dumps([found, v["workflow"]["why"], [h.task(t)["workflow"].get("why") for t in chain[:2]], [[t["id"], t["title"], t["state"]] for t in after[-6:]]]))
         twenty = "create_items: [%s]" % ", ".join("{title: Piece %d, workflow: part}" % n for n in range(20))
         add(workflow_yaml("many", "one",
             step_yaml("one", "One", "active", on={"enter": [twenty, "move_to: two"]}),
