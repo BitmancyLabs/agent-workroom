@@ -59,8 +59,9 @@ impl Online {
         self.clock_waits();
     }
 
-    /// The engine's clock looks at no pull request of the project and sends no failure of one back to its agent, or it
-    /// would do so between any two steps of a test. Said of each new engine; the test looks itself (`look`).
+    /// The engine looks at no pull request of the project by itself and sends no failure of one back to its agent, or it
+    /// would do so between any two steps of a test: at the end of a turn, say, as its clock stands still in a unit test
+    /// (`clock.rs`). Said of each new engine; the test looks itself (`look`).
     pub fn clock_waits(&self) {
         self.p.wait("no look of the clock goes on", || {
             lock(&self.p.e.pulls.looking).insert(self.p.project)
