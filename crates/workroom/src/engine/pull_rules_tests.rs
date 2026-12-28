@@ -155,10 +155,13 @@ fn a_message_to_its_agent_stops_it_and_a_press_lets_it_go_on() {
     o.look();
     assert_ne!(o.p.state(t), "merged", "nobody merges it");
     o.there(&["say", &n, "mergeStateStatus", "BLOCKED"]);
+    // The press has the pull requests looked at, at once.
+    o.clock_looks();
     o.p.e.pull_rules_again(t).unwrap();
     o.p.wait("GitHub to be told again", || {
         o.pulls()[0]["auto"] == "squash"
     });
+    o.clock_waits();
     o.there(&["met", &n]);
     o.p.wait("it to come in", || {
         o.look();
@@ -297,16 +300,13 @@ fn github_brings_those_that_are_behind_up_to_date_one_at_a_time() {
     let (one, two) = (o.p.task("a.txt", "two\n"), o.p.task("b.txt", "two\n"));
     let (a, b) = (sent(&o, one).to_string(), sent(&o, two).to_string());
     o.look();
-    // The clock's look would see what is said there one by one, and bring up the wrong one in between.
-    let alone = o.alone();
-    let look = || o.p.e.pulls_walk(o.p.project);
     o.there(&["push", "newer.txt", "x"]);
     for n in [&a, &b] {
         o.there(&["say", n, "mergeStateStatus", "BEHIND"]);
     }
     // The first waits for somebody to look at it: it holds nobody up.
     o.there(&["say", &a, "reviewDecision", "REVIEW_REQUIRED"]);
-    look();
+    o.look();
     assert_eq!(
         (
             told(&o, &format!("pulls/{a}/update")),
@@ -320,9 +320,8 @@ fn github_brings_those_that_are_behind_up_to_date_one_at_a_time() {
     // While the checks of that one run, no other is touched.
     o.there(&["say", &b, "checks", "PENDING"]);
     o.there(&["say", &a, "reviewDecision", "APPROVED"]);
-    look();
+    o.look();
     assert_eq!(told(&o, &format!("pulls/{a}/update")), 0);
-    drop(alone);
     o.there(&["say", &b, "checks", "SUCCESS"]);
     o.there(&["met", &b]);
     o.look();
@@ -646,27 +645,24 @@ fn a_check_that_never_ends_holds_up_the_others_for_two_hours_only() {
     let (one, two) = (o.p.task("a.txt", "two\n"), o.p.task("b.txt", "two\n"));
     let (a, b) = (sent(&o, one).to_string(), sent(&o, two).to_string());
     o.look();
-    // The clock's look would bring the second up too, before the checks of the first are said to run.
-    let _alone = o.alone();
-    let look = || o.p.e.pulls_walk(o.p.project);
     o.there(&["push", "newer.txt", "x"]);
     for n in [&a, &b] {
         o.there(&["say", n, "mergeStateStatus", "BEHIND"]);
     }
-    look();
+    o.look();
     o.there(&["say", &a, "checks", "PENDING"]);
     let updates = |n: &str| told(&o, &format!("pulls/{n}/update"));
     older(&o, 3600);
-    look();
+    o.look();
     assert_eq!((updates(&a), updates(&b)), (1, 0));
     older(&o, CHECKS);
     // An answer that did not come is asked for again.
     let down = o.p.dir.join("down");
     std::fs::write(&down, "connection reset by peer\tupdate-branch").unwrap();
-    look();
+    o.look();
     assert_eq!(o.p.view(two)["still"], false);
     std::fs::remove_file(&down).unwrap();
-    look();
+    o.look();
     assert_eq!((updates(&a), updates(&b)), (1, 2));
     assert_eq!(o.pulls()[1]["says"]["mergeStateStatus"], "BLOCKED");
 }
@@ -690,6 +686,7 @@ fn a_look_that_is_asked_for_while_one_goes_on_comes_after_it() {
     o.look();
     let next = || lock(&o.p.e.pulls.next).get(&o.p.project).copied();
     lost_answer(&o, "pullRequest(number");
+    o.clock_looks();
     o.p.e.pull_look_now(o.p.project);
     o.p.wait("a look has asked GitHub", || {
         o.p.e.pulls_soon();
@@ -697,11 +694,18 @@ fn a_look_that_is_asked_for_while_one_goes_on_comes_after_it() {
     });
     o.p.e.pull_look_now(o.p.project);
     let asked = next();
+    // Each look asks for the checks once; where that fails, it asks again without them.
+    let looks = || told(&o, "statusCheckRollup");
+    let before = looks();
     go(&o);
     o.p.wait("that look is over", || {
         !lock(&o.p.e.pulls.looking).contains(&o.p.project)
     });
-    assert_eq!(next(), asked, "the next one is due at once");
+    // The clock may have begun that one, and even ended it, before this test looked.
+    assert!(
+        next() == asked || looks() > before,
+        "the next one is due at once"
+    );
 }
 
 #[test]
@@ -1174,22 +1178,18 @@ fn out_of_the_line_and_still_open_at_one_look_nothing_is_said_before_the_next() 
     let n = sent(&o, t).to_string();
     o.look();
     older(&o, A_WHILE);
-    // The clock looks at nothing in between.
-    let alone = o.alone();
-    let look = || o.p.e.pulls_walk(o.p.project);
     o.there(&["say", &n, "isInMergeQueue", "yes"]);
-    look();
+    o.look();
     assert_eq!(rules(&o, t), (ON.into(), "queued".into()));
     let before = o.said(t);
     // GitHub takes it out, and gives no reason: a moment later it merges it.
     o.there(&["off", &n, ""]);
     o.there(&["say", &n, "isInMergeQueue", "no"]);
-    look();
+    o.look();
     assert_eq!(rules(&o, t), (ON.into(), String::new()));
     assert_eq!(o.p.e.standing_word(t), "online");
     assert_eq!((o.said(t), o.p.notices("pull-")), (before, 0));
     o.there(&["merge", &n, "squash"]);
-    drop(alone);
     o.p.wait("it to come in", || {
         o.look();
         o.p.state(t) == "merged"
