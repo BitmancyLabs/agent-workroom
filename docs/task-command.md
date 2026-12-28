@@ -107,6 +107,9 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
 - **How to read `times`:** every moment is in exactly one line, so the lines add up to the whole. What ran at the same
   time is named in the line ("at the same time"), and that time counts once: as the agent's where a turn ran beside a
   check. A wait whose reason the record does not say reads "not known", as does a cost no program reported.
+  A task that its workflow, or a person, moved to a step of the kind `done` "waited for its Finish" until a Finish, a
+  message, a turn or another move; a check in between has its own line and does not end the wait. The record does not
+  say when a task without a workflow of its own was ready to finish, so that wait reads "not known".
 - **The port** is the one of the settings; `--port N` names another.
 - **Your name** is `--as NAME`, or `WORKROOM_DRIVER` once for all your commands (below).
 
