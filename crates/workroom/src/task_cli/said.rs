@@ -962,6 +962,18 @@ fn waited_for(wait: &Value) -> &str {
     }
 }
 
+/// How many characters of what ended a check a line of [`times`] has.
+const MAX_ENDED_BY: usize = 120;
+
+/// `, and 2 turns not known`: how many turns a sum of [`times`] leaves out; nothing where it has them all.
+fn and_without(turns: &Value) -> String {
+    match turns.as_i64().unwrap_or(0) {
+        ..1 => String::new(),
+        1 => ", and 1 turn not known".into(),
+        n => format!(", and {n} turns not known"),
+    }
+}
+
 /// A turn or a check in a line of [`times`]. `hidden`: who did it, and what it used, stays out.
 fn ran(one: &Value, hidden: bool) -> String {
     let state = text(one, "state");
@@ -981,14 +993,19 @@ fn ran(one: &Value, hidden: bool) -> String {
             "found" => "found something",
             "unsure" => "not known to have passed",
             "error" => "came to no end of its own",
-            "dropped" | "cut" => match text(one, "ended_by") {
-                "" => "was ended",
-                "restart" => "was ended by a restart of Workroom",
-                why => return format!("{which}, was ended: {}", plain(why)),
-            },
+            "dropped" | "cut" => "was ended",
             other => other,
         };
-        return format!("{which}, {how}");
+        let by = match text(one, "ended_by") {
+            "" => return format!("{which}, {how}"),
+            "restart" => return format!("{which}, was ended by a restart of Workroom"),
+            by => plain(by).replace('\n', " "),
+        };
+        let how = if state == "stopped" { "was ended" } else { how };
+        // Some name all that could help; the line has room for what it was. `--json` has the whole.
+        let short: String = by.chars().take(MAX_ENDED_BY).collect();
+        let more = if short.len() < by.len() { "…" } else { "" };
+        return format!("{which}, {how}: {short}{more}");
     }
     let mut out = format!("turn {}", one["turn"]);
     if !text(one, "agent").is_empty() {
@@ -1108,15 +1125,14 @@ pub fn times(v: &Value) -> String {
         lasted(&sums["all_seconds"]),
     ));
     if let Some(tokens) = tokens(sums).filter(|_| !hidden) {
-        out.push_str(&format!("Used in all:   {tokens}\n"));
+        let without = and_without(&sums["turns_without_tokens"]);
+        out.push_str(&format!("Used in all:   {tokens}{without}\n"));
     }
-    let without = sums["turns_without_cost"].as_i64().unwrap_or(0);
     let mut cost = dollars(&sums["cost_usd"]);
     if hidden {
         cost = "hidden, as who did it is, until you choose".into();
-    } else if without > 0 && !sums["cost_usd"].is_null() {
-        let turns = if without == 1 { "turn" } else { "turns" };
-        cost.push_str(&format!(", and {without} {turns} not known"));
+    } else if !sums["cost_usd"].is_null() {
+        cost.push_str(&and_without(&sums["turns_without_cost"]));
     }
     out.push_str(&format!("Cost in all:   {cost}\n"));
     if !text(sums, "no_cost").is_empty() {
@@ -1225,6 +1241,12 @@ mod tests {
         }
         let mut numbers = said.split(|c: char| !c.is_ascii_digit());
         assert!(numbers.all(|n| n.len() <= 4), "{said}");
+        for (without, said) in [(0, ""), (1, ", and 1 turn not known")] {
+            v["sums"]["turns_without_tokens"] = json!(without);
+            let line =
+                format!("Used in all:   1.2 million tokens new, 12.3 thousand written{said}\n");
+            assert!(times(&v).contains(&line), "{line}");
+        }
         v["lines"][1]["for"] = json!("finish");
         assert!(times(&v).contains("waited for its Finish"));
         v["hidden"] = json!(true);
@@ -1251,9 +1273,15 @@ mod tests {
                 "was ended: it was settled",
             ),
             ("dropped", Value::Null, "was ended"),
+            ("error", Value::Null, "came to no end of its own"),
+            ("error", json!("a\nb"), "came to no end of its own: a b"),
+            ("stopped", Value::Null, "stopped"),
+            ("stopped", json!("settled"), "was ended: settled"),
         ] {
             assert_eq!(said(state, by, false), format!("{named}{how}"));
         }
+        let long = said("error", json!("é".repeat(MAX_ENDED_BY + 1)), false);
+        assert!(long.ends_with(&format!(": {}…", "é".repeat(MAX_ENDED_BY))));
         let first = said("passed", Value::Null, true);
         assert_eq!(first, format!("{named}which goes on below"));
         // A turn of which no kind is known says nothing of tokens.

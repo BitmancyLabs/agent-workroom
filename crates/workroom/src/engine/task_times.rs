@@ -180,6 +180,8 @@ fn waits_said(task: i64, entries: &[Value], turns: &[i64], cut: &[i64]) -> Vec<(
     let (mut now, mut before, mut rest_over) = (Why::Start, None, i64::MAX);
     let mut said = vec![(i64::MIN, now)];
     let mut closed = false;
+    // Whether a turn that the workflow was to start is held back for a restart that waits.
+    let mut held = false;
     for (ts, _, entry) in all {
         if now == Why::Rest && ts > rest_over {
             now = Why::Unknown;
@@ -198,8 +200,17 @@ fn waits_said(task: i64, entries: &[Value], turns: &[i64], cut: &[i64]) -> Vec<(
             "task.move" if detail["by"] == "unchanged" => true,
             _ => closed,
         };
+        // Its entry has that in place of the turn's number: the times alone do not say that anything was to begin.
+        let holds =
+            action == "workflow.action" && detail["turn"] == restart::HELD && !now.outlasts(action);
         now = match action {
             "" => Why::Unknown,
+            _ if holds => Why::Restart,
+            "workroom.start" | "workroom.restart_off" if held => {
+                before = None;
+                Why::Unknown
+            }
+            "workroom.restart_off" => now,
             "workroom.restart" => {
                 before.get_or_insert(now);
                 Why::Restart
@@ -243,6 +254,7 @@ fn waits_said(task: i64, entries: &[Value], turns: &[i64], cut: &[i64]) -> Vec<(
             other if now.outlasts(other) => now,
             _ => Why::Unknown,
         };
+        held = holds || held && now == Why::Restart;
         said.push((ts, now));
     }
     if now == Why::Rest {
@@ -475,19 +487,20 @@ impl Engine {
                     params![task_id],
                 )?,
                 // `begun`: when it had its place on the machine and its command started. `ended_by`: "restart", or the words
-                // kept with a quick check that was dropped. One a stop of Workroom cut is `dropped` too once that was
-                // told, and has no end; one dropped with no words had any of several reasons.
+                // kept with one that came to no end of its own. A quick check a stop of Workroom cut is `dropped` too once
+                // that was told, and has no end; one dropped with no words had any of several reasons.
                 db::rows(
                     c,
                     "SELECT id, 0 AS quick, state, started_ts, ended_ts, (SELECT MIN(e.ts) FROM events e WHERE e.task_id = ?1 \
-                       AND e.kind = 'check' AND json_extract(e.data, '$.check') = k.id AND json_extract(e.data, '$.state') = 'running') AS begun, NULL AS ended_by \
+                       AND e.kind = 'check' AND json_extract(e.data, '$.check') = k.id AND json_extract(e.data, '$.state') = 'running') AS begun, \
+                       CASE WHEN state = 'error' AND why = ?2 THEN 'restart' WHEN state IN ('error', ?3) THEN NULLIF(why, '') END AS ended_by \
                      FROM checks k WHERE task_id = ?1 UNION ALL \
                      SELECT id, 1, state, started_ts, ended_ts, (SELECT MIN(e.ts) FROM events e WHERE e.task_id = ?1 AND e.kind = 'note' \
                        AND e.ts >= q.started_ts AND json_extract(e.data, '$.check_quick') = 'running' AND json_extract(e.data, '$.run') = q.run), \
                        CASE WHEN state = 'cut' OR (state = 'dropped' AND ended_ts = 0) THEN 'restart' \
-                         WHEN state = 'dropped' THEN NULLIF(why, '') END \
+                         WHEN state IN ('dropped', 'error') THEN NULLIF(why, '') END \
                      FROM quick_checks q WHERE task_id = ?1 ORDER BY 4",
-                    params![task_id],
+                    params![task_id, check::CUT_BY_A_STOP, check::NOT_NEEDED],
                 )?,
                 db::one(
                     c,
@@ -503,7 +516,7 @@ impl Engine {
         let closed = TaskState::is_closed(&task);
         let ended = over.and_then(|e| e["ts"].as_i64()).filter(|_| closed);
         let to = ended.unwrap_or_else(now).max(from);
-        let of_all = ["workroom.start", "workroom.restart"];
+        let of_all = ["workroom.start", "workroom.restart", "workroom.restart_off"];
         let subject = subject(task_id);
         let (_, entries) = self.record_last(usize::MAX, &mut |e| {
             let action = e["action"].as_str().unwrap_or("");
@@ -534,7 +547,9 @@ impl Engine {
             runs.push(run_of(t, still.collect(), said, &downs, to));
         }
         for k in &checks {
-            let said = json!({"what": "check", "check": k["id"], "quick": k["quick"] == 1, "state": k["state"], "ended_by": k["ended_by"]});
+            // Of a hidden attempt without its names, as wherever its check is shown.
+            let ended_by = k["ended_by"].as_str().map(|by| self.said_of(task_id, by));
+            let said = json!({"what": "check", "check": k["id"], "quick": k["quick"] == 1, "state": k["state"], "ended_by": ended_by});
             let still = vec![(int(k, "started_ts"), int(k, "begun"))];
             runs.push(run_of(k, still, said, &downs, to));
         }
@@ -555,6 +570,10 @@ impl Engine {
             let known = turns.iter().filter_map(|t| t[kind].as_i64());
             sums[kind] = json!(known.reduce(|a, b| a + b).filter(|_| !hidden));
         }
+        // One that runs is not counted, as with the cost.
+        let missing = |t: &&Value| t["tokens"].is_null() && t["state"] != "running";
+        let without = turns.iter().filter(missing).count();
+        sums["turns_without_tokens"] = json!((!hidden).then_some(without));
         Ok(
             json!({"id": task_id, "title": task["title"], "from": from, "to": to, "ended": closed, "hidden": hidden,
             "lines": lines, "sums": sums}),
@@ -759,7 +778,73 @@ mod tests {
         let said = [json!("restart"), json!("restart"), json!("it was settled")];
         let said = said.into_iter().chain([Value::Null]);
         assert_eq!(by, (1..).zip(said).collect::<Vec<_>>());
+        assert_eq!(v["sums"]["turns_without_tokens"], 0);
+        // A check of the project says what is kept of why, and only where it came to no end of its own.
+        set("DELETE FROM quick_checks");
+        set("INSERT INTO turns (session_id, prompt, state, started_ts, ended_ts) VALUES (1, 'p', 'done', 151, 152)");
+        for (table, state, why, by) in [
+            ("checks", "error", check::STOPPED, Some(check::STOPPED)),
+            ("checks", "error", check::CUT_BY_A_STOP, Some("restart")),
+            ("checks", check::NOT_NEEDED, "settled", Some("settled")),
+            ("checks", "error", "", None),
+            ("checks", "failed", "it ended with 1", None),
+            (
+                "quick_checks",
+                "error",
+                check::STOPPED,
+                Some(check::STOPPED),
+            ),
+        ] {
+            set(&format!("INSERT INTO {table} (task_id, head, command, state, started_ts, ended_ts, why) VALUES (1, 'a', 'c', '{state}', 160, 170, '{why}')"));
+            let v = e.task_times(id).unwrap();
+            let mut lines = v["lines"].as_array().unwrap().iter();
+            let line = lines.find(|l| l["what"] == "check").unwrap();
+            assert_eq!(line["ended_by"], json!(by), "{table} {state} {why}");
+            assert_eq!(v["sums"]["turns_without_tokens"], 1);
+            set(&format!("DELETE FROM {table}"));
+        }
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_turn_held_back_for_a_restart_waits_for_it_and_a_task_with_nothing_to_begin_does_not() {
+        let ends = |ts: i64, how: &str| entry(ts, &format!("workroom.{how}"), json!({}));
+        let starts = |turn: i64| {
+            let detail = json!({"action": "start_agent", "result": "started", "turn": turn});
+            entry(20, "workflow.action", detail)
+        };
+        let none = |from: i64, to: i64| (What::Wait(Why::Unknown), from, to);
+        let of = |why: Why, from: i64, to: i64| (What::Wait(why), from, to);
+        let (held, came, up) = (
+            starts(restart::HELD),
+            ends(40, "restart"),
+            ends(43, "start"),
+        );
+        // The task's turn ended at 10, and its next was to begin at 20.
+        let lines = after_a_turn(&[held.clone(), came.clone(), up.clone()], 60);
+        let want = [none(10, 20), of(Why::Restart, 20, 43), none(43, 60)];
+        assert_eq!(lines, want);
+        // Until now while the restart waits; called off, what follows is not known again.
+        let lines = after_a_turn(std::slice::from_ref(&held), 60);
+        assert_eq!(lines, [none(10, 20), of(Why::Restart, 20, 60)]);
+        let lines = after_a_turn(&[held.clone(), ends(30, "restart_off")], 60);
+        let want = [none(10, 20), of(Why::Restart, 20, 30), none(30, 60)];
+        assert_eq!(lines, want);
+        // Nothing was to begin, or it stands in the line: only the restart itself is named.
+        let only = [none(10, 40), of(Why::Restart, 40, 43), none(43, 60)];
+        assert_eq!(after_a_turn(&[came.clone(), up.clone()], 60), only);
+        let in_line = starts(turn_line::IN_LINE);
+        assert_eq!(after_a_turn(&[in_line, came, up], 60), only);
+        assert_eq!(after_a_turn(&[ends(30, "restart_off")], 60), [none(10, 60)]);
+        // A person's choice that opens meanwhile is the task's own reason, also once the restart is called off.
+        let choice = entry(25, "workflow.flag", json!({}));
+        let lines = after_a_turn(&[held, choice, ends(30, "restart_off")], 60);
+        let want = [
+            none(10, 20),
+            of(Why::Restart, 20, 25),
+            of(Why::Choice, 25, 60),
+        ];
+        assert_eq!(lines, want);
     }
 
     #[test]
