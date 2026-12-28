@@ -33,7 +33,7 @@ steps:
     category: done
 `;
 const item = (id) => get(`/api/tasks/${id}`);
-const shows = (css) => b.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(css)}); return !!e && !e.hidden && !!e.getClientRects().length; })()`);
+const shows = (css) => b.evaluate(`!!document.querySelector(${JSON.stringify(css)})?.checkVisibility({ visibilityProperty: true })`);
 const open = async (id) => { await b.goto(`${w.url}#task-${id}`); await b.wait(`#t-key[data-id="${id}"]`, 20000); };
 
 try {
