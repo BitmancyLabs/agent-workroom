@@ -56,6 +56,15 @@ pub(super) fn shorten(text: &str, max: usize) -> String {
     format!("{head}…")
 }
 
+/// Names in words: "a, b and c".
+pub(super) fn listed(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.to_string(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
 /// A line without the mark its block starts with: a quote, a heading, a list item, a box to tick.
 fn block(line: &str) -> &str {
     let mut l = line;

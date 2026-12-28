@@ -13,7 +13,7 @@ one changes nothing else.
 |---|---|---|
 | Ready for you | An item's turn ended and nothing more runs on it now. A step that waits for you says why; otherwise the notification shows the first line of what the agent said last. A quick chat says that the agent answered. An item its workflow brought to a final `done` step says it is done in its workflow, and that Finish is left. Later, the notification says where the item stands when that changed: merged, discarded, or done in its workflow with Finish left to do. | The item |
 | Asks you | An agent asks a permission or a question. The notification says whether it still waits. | The item |
-| Failed | An item's turn failed, with why. Or GitHub refused to run what failed in a project's CI once more, as the key lacks a right: once for each key, and again only after it has worked with that key in between. | The item; for GitHub's refusal, the project |
+| Failed | An item's turn failed, with why. Or its update left two versions of a file, and waits for you to choose: "choose which version to keep", with the files, also where no turn asked. One question has one notification: work in the line of finished work says only that it did not go in, and the same question asked again tells nothing while the notification is unread. Once that is read, a turn that ends well while the choice still waits, or a wait of its workflow that ends, tells of the choice again in place of "ready for you". Or GitHub refused to run what failed in a project's CI once more, as the key lacks a right: once for each key, and again only after it has worked with that key in between. | The item; for GitHub's refusal, the project |
 | Interrupted | Workroom was stopped (or killed) while an item's turn ran, the third turn of its conversation in a row that a stop cut. Its work so far is kept; a follow-up goes on. A turn cut once or twice goes on by itself and tells nothing. | The item |
 | Held for you | A message between agents is held for you, or one to another project waits for your yes ([messages.md](messages.md)). The notification says whether it still waits. | The item it was sent to; for one to another project, the item that asks |
 | Budget | A budget passed its warning mark (once per budget and period, [budgets.md](budgets.md)). | The item whose turn passed it |
@@ -29,9 +29,9 @@ have been quiet for too long. An ask always reaches you.
 An item you put aside (below) tells you nothing until it is back. When its time has come, one notification says so.
 
 Each is written once, where it happens, so a restart tells nothing again. One that tells of what is settled since
-counts as read by itself: an ask answered, or cancelled when its turn was stopped or cut, and an item told ready,
-failed, interrupted or made that has since been merged, discarded or set to work again. A turn you stopped yourself tells you
-nothing. A notification about what you have open in front of you (the item's page, the team chat) counts as read
+counts as read by itself: an ask answered, or cancelled when its turn was stopped or cut, a choice between two
+versions of a file once it is made, and an item told ready, failed, interrupted or made that has since been merged,
+discarded or set to work again. A turn you stopped yourself tells you nothing. A notification about what you have open in front of you (the item's page, the team chat) counts as read
 at once. Workroom keeps the newest 500.
 
 ## Put aside until later

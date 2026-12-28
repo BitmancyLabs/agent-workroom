@@ -973,6 +973,8 @@ impl Engine {
         if ran.get() {
             self.after_making(task_id);
         }
+        // It may have asked the person with no turn, whose end would tell the bell.
+        self.notice_choice_at_rest(task_id);
         done
     }
 

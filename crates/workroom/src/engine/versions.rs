@@ -23,6 +23,7 @@ use base64ct::{Base64, Encoding};
 use worktree::{Choice, Clash, Side, Version};
 
 use super::combining::Told;
+use super::glance::listed;
 use super::*;
 
 /// The folder the versions are in, below `shares::SHARE_ROOT`.
@@ -131,15 +132,6 @@ fn first_big(text: &str) -> String {
     c.next()
         .map(|f| f.to_uppercase().chain(c).collect())
         .unwrap_or_default()
-}
-
-/// Names in words: "a, b and c".
-fn listed(names: &[&str]) -> String {
-    match names {
-        [] => String::new(),
-        [one] => one.to_string(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-    }
 }
 
 /// That the person has to choose a version of these files, as a sentence without its end.
@@ -1791,6 +1783,7 @@ impl Engine {
         })?;
         self.drop_task_lives(task_id);
         self.clear_versions(task_id);
+        self.read_version_notices(task_id);
         // Where only the project's version was kept, the page offers no Finish: there is nothing to add.
         let next = if worktree::same_files(wt, &tip, &head) {
             "It has no change of its own left, so there is nothing to finish: discard it, or tell the agent what to do next."
@@ -1806,8 +1799,9 @@ impl Engine {
         Ok(())
     }
 
-    /// The turn that ended with a file to choose is not a failed one once the person chose.
+    /// The turn that ended with a file to choose is not a failed one once the person chose, and the bell asks no more.
     fn no_longer_waits(&self, task_id: i64) {
+        self.read_version_notices(task_id);
         let _ = self.db(|c| {
             db::exec(
                 c,

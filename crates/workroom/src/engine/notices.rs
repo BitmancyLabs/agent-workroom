@@ -6,7 +6,7 @@
 //!
 //! - `asks`: an agent asks a permission or a question (one per request)
 //! - `ready`: an item's turn ended and nothing more runs on it, so it waits for the person
-//! - `failed`: an item's turn failed, or GitHub refused what a project's settings have it asked (`ci_ask_went`)
+//! - `failed`: an item's turn failed, its update waits for a choice between two versions, or GitHub refused what a project's settings have it asked (`ci_ask_went`)
 //! - `interrupted`: an item's turn, or its workflow's command, was cut by a restart of Workroom (`recover.rs`)
 //! - `held`: a message between agents is held for the person, or one to another project waits for their yes
 //! - `budget`: a budget passed its warning mark (once per budget and period)
@@ -38,6 +38,18 @@ pub(super) struct Notice<'a> {
 /// How the keys begin of the notices that a piece of work given to several agents can be chosen from.
 pub(super) fn choice_key(try_id: i64) -> String {
     format!("choose-{try_id}-")
+}
+
+/// In the key of every notice that tells of a choice between two versions of a file, before the number of the ask.
+const VERSIONS: &str = "-versions-";
+
+/// How such a key ends. `ask`: the line of the conversation that asked, or 0 where the task's own copy asks nothing.
+pub(super) fn of_versions(ask: i64) -> String {
+    format!("{VERSIONS}{ask}")
+}
+
+fn choose_title(title: &str) -> String {
+    format!("{title}: choose which version to keep")
 }
 
 impl Engine {
@@ -253,27 +265,152 @@ impl Engine {
             return;
         }
         if self.goes_on_by_itself(task_id) {
+            // A step that waits for a check keeps nobody from choosing.
+            self.notice_choice(&task, "");
             return;
         }
         let turn = self.turn(turn_id).ok();
         let title = self.title_with_attempt(task_id, task["title"].as_str().unwrap_or("An item"));
         match &turn {
-            Some(turn) if turn.state == "failed" => self.notice(Notice {
-                key: format!("failed-{turn_id}"),
-                kind: "failed",
-                task_id,
-                room_id: 0,
-                title: if turn.outcome.starts_with(versions::WAITS) {
-                    format!("{title}: choose which version to keep")
-                } else {
-                    format!("{title}: the turn failed")
-                },
-                body: turn.outcome.clone(),
-            }),
+            Some(turn) if turn.state == "failed" => {
+                let waits = turn.outcome.starts_with(versions::WAITS);
+                if waits && self.notice_choice(&task, "") {
+                    return;
+                }
+                self.notice(Notice {
+                    key: format!("failed-{turn_id}"),
+                    kind: "failed",
+                    task_id,
+                    room_id: 0,
+                    title: if waits {
+                        choose_title(&title)
+                    } else {
+                        format!("{title}: the turn failed")
+                    },
+                    body: turn.outcome.clone(),
+                });
+                // An update that waited for this turn's end may have asked since.
+                self.notice_choice(&task, "");
+            }
             Some(turn) if turn.state == "done" => {
                 self.notice_ready(&task, format!("ready-{turn_id}"), said)
             }
-            _ => {}
+            _ => {
+                self.notice_choice(&task, "");
+            }
+        }
+    }
+
+    /// The last two times the update that a task at rest is in the middle of asked the person which version to keep,
+    /// newest first: the number of each line of the conversation (`id`), and its `files`.
+    pub(super) fn choice_asks(&self, task: &Value) -> Vec<Value> {
+        let wt = Path::new(task["worktree"].as_str().unwrap_or(""));
+        if TaskState::of(task) != Some(TaskState::Idle) {
+            return Vec::new();
+        }
+        let Some(began) = worktree::merge_began(wt) else {
+            return Vec::new();
+        };
+        let began = began
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        // An ask of an earlier update, which is over, is none of this one.
+        self.db(|c| {
+            db::rows(
+                c,
+                "SELECT id, json_extract(data, '$.ask_versions') AS files FROM events \
+                 WHERE task_id = ?1 AND kind = 'note' AND ts >= ?2 AND json_valid(data) \
+                 AND json_extract(data, '$.ask_versions') IS NOT NULL ORDER BY id DESC LIMIT 2",
+                params![task["id"].as_i64().unwrap_or(0), began],
+            )
+        })
+        .unwrap_or_default()
+    }
+
+    /// An update was asked for: where it left a choice between two versions with no turn, the bell tells of it now. While
+    /// what follows a turn is not over, that turn's own notice does (`notice_after_turn`).
+    pub(super) fn notice_choice_at_rest(&self, task_id: i64) {
+        if lock(&self.following).contains_key(&task_id) {
+            return;
+        }
+        if let Ok(task) = self.row("tasks", task_id) {
+            self.notice_choice(&task, "");
+        }
+    }
+
+    /// Whether a choice between two versions waits for the person in the task's copy. The bell has one notice of it,
+    /// written here unless it is there already. Asked again for the same files, an unread one stands for that ask too.
+    /// Not while a turn runs or waits in line, whose end tells, nor for the line of finished work, which says it itself.
+    /// `ended`: the key of the turn's end or the wait's that brings the item to the person now, or empty. That is news
+    /// again where what was told of the choice is read.
+    fn notice_choice(&self, task: &Value, ended: &str) -> bool {
+        let task_id = task["id"].as_i64().unwrap_or(0);
+        let asks = self.choice_asks(task);
+        let Some(ask) = asks.first() else {
+            return false;
+        };
+        if !matches!(self.running_session(task_id), Ok(None))
+            || self.in_line(task_id)
+            || self.waits_for_command(task_id)
+            || self.finish_combining(task_id)
+        {
+            return false;
+        }
+        let open = worktree::unsettled(Path::new(task["worktree"].as_str().unwrap_or("")));
+        let open = open.unwrap_or_default();
+        let files: Vec<&str> = open.iter().map(|c| c.file.as_str()).collect();
+        if files.is_empty() {
+            return false;
+        }
+        let of = |ask: &Value| of_versions(ask["id"].as_i64().unwrap_or(0));
+        let its = of(ask);
+        let told = self.db(|c| {
+            if let Some(before) = asks.get(1).filter(|b| b["files"] == ask["files"]) {
+                db::exec(
+                    c,
+                    "UPDATE notices SET key = replace(key, ?2, ?3) WHERE task_id = ?1 AND key LIKE '%' || ?2 \
+                     AND read_ts = 0 AND (cleared_ts = 0 OR ts = 0)",
+                    params![task_id, of(before), its],
+                )?;
+            }
+            db::one(
+                c,
+                "SELECT id FROM notices WHERE task_id = ?1 AND key LIKE '%' || ?2 \
+                 AND (?3 = '' OR (read_ts = 0 AND (cleared_ts = 0 OR ts = 0)))",
+                params![task_id, its, ended],
+            )
+        });
+        if !matches!(told, Ok(None)) {
+            return true;
+        }
+        // One of other files asks for what is no longer so.
+        self.read_version_notices(task_id);
+        self.notice(Notice {
+            key: match ended {
+                "" => format!("choice-{task_id}{its}"),
+                _ => format!("{ended}{its}"),
+            },
+            kind: "failed",
+            task_id,
+            room_id: 0,
+            title: choose_title(&self.notice_title(task_id)),
+            body: format!("{}: {}", versions::WAITS, glance::listed(&files)),
+        });
+        true
+    }
+
+    /// The choice between two versions in the task is made: no notice of it is unread any more, whoever wrote it.
+    pub(super) fn read_version_notices(&self, task_id: i64) {
+        let marked = self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE notices SET read_ts = ?1 WHERE task_id = ?2 AND read_ts = 0 AND key LIKE '%' || ?3 || '%'",
+                params![now(), task_id, VERSIONS],
+            )
+        });
+        if marked.is_ok_and(|n| n > 0) {
+            let told = json!({"marked": "settled", "task_id": task_id});
+            self.emit(0, 0, "notice", told);
         }
     }
 
@@ -281,7 +418,7 @@ impl Engine {
     /// first: that the person can choose is told once for all of them (`tell_of_choices`).
     pub(super) fn notice_ready(&self, task: &Value, key: String, said: &str) {
         let task_id = task["id"].as_i64().unwrap_or(0);
-        if self.is_unkept_attempt(task_id) {
+        if self.is_unkept_attempt(task_id) || self.notice_choice(task, &key) {
             return;
         }
         let title = task["title"].as_str().unwrap_or("An item");
@@ -588,6 +725,160 @@ fn local_paths(home: &Path, text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::finish_line::tests::{place, Place};
+
+    /// A task that changed a.txt, which the project removed since: its update asks with no turn.
+    fn removed(name: &str) -> (Place, i64) {
+        let p = place(name, false);
+        let hash = p.e.consent_view().unwrap()["hash"].clone();
+        p.e.accept_consent(hash.as_str().unwrap()).unwrap();
+        let t = p.task("a.txt", "mine\n");
+        std::fs::remove_file(p.dir.join("project/a.txt")).unwrap();
+        worktree::commit_all(&p.dir.join("project"), "gone", "test").unwrap();
+        (p, t)
+    }
+
+    /// The task's notices, oldest first: title, body and whether each is unread.
+    fn bell(p: &Place, t: i64) -> Vec<(String, String, bool)> {
+        let sql = "SELECT title, body, read_ts FROM notices WHERE task_id = ?1 ORDER BY id";
+        let rows = p.e.db(|c| db::rows(c, sql, params![t])).unwrap();
+        let text = |v: &Value| v.as_str().unwrap().to_string();
+        rows.iter()
+            .map(|n| (text(&n["title"]), text(&n["body"]), n["read_ts"] == 0))
+            .collect()
+    }
+
+    fn choose(unread: bool) -> (String, String, bool) {
+        let title = "t: choose which version to keep".to_string();
+        (
+            title,
+            "Two versions wait for your choice: a.txt".into(),
+            unread,
+        )
+    }
+
+    /// A turn of the task's that ended so.
+    fn turn(p: &Place, t: i64, state: &str, outcome: &str) -> i64 {
+        let sql = "INSERT INTO turns (session_id, prompt, state, outcome, started_ts) \
+                   SELECT id, 'p', ?2, ?3, 1 FROM sessions WHERE task_id = ?1";
+        p.e.db(|c| db::insert(c, sql, params![t, state, outcome]))
+            .unwrap()
+    }
+
+    #[test]
+    fn a_choice_that_came_at_rest_is_told_once_until_it_is_made() {
+        let (p, t) = removed("bell-rest");
+        p.e.update(t, false).unwrap();
+        assert_eq!(bell(&p, t), [choose(true)]);
+        // Asked again: the unread one stands for it, also where a wait for a check ends then.
+        p.e.update(t, false).unwrap();
+        p.e.notice_after_wait(t, "ready-1".into(), "Done.");
+        assert_eq!(bell(&p, t), [choose(true)]);
+        // Read, it is told of a new ask.
+        p.set("UPDATE notices SET read_ts = 1 WHERE task_id = ?1", t);
+        p.e.update(t, false).unwrap();
+        assert_eq!(bell(&p, t), [choose(false), choose(true)]);
+        let made = json!({"choices": {"a.txt": "agent"}});
+        p.e.settle_versions(t, &made).unwrap();
+        assert_eq!(bell(&p, t), [choose(false), choose(false)]);
+    }
+
+    /// The person asks the agent about the two versions first: a turn that only reads leaves the question as it was.
+    #[test]
+    fn a_turn_or_a_wait_that_ends_while_the_choice_still_waits_is_told() {
+        let (p, t) = removed("bell-answered");
+        p.e.update(t, false).unwrap();
+        p.e.set_task(t, TaskState::Working, "");
+        p.e.set_task(t, TaskState::Idle, "");
+        assert_eq!(bell(&p, t), [choose(false)], "read as the task worked");
+        let turn = turn(&p, t, "done", "");
+        for _ in 0..2 {
+            p.e.notice_after_turn(t, turn, "They differ so.");
+            assert_eq!(bell(&p, t), [choose(false), choose(true)]);
+        }
+        p.set("UPDATE notices SET read_ts = 1 WHERE task_id = ?1", t);
+        p.e.notice_after_wait(t, "wait-1".into(), "Done.");
+        assert_eq!(bell(&p, t)[2..], [choose(true)]);
+        let made = json!({"choices": {"a.txt": "agent"}});
+        p.e.settle_versions(t, &made).unwrap();
+        assert!(bell(&p, t).iter().all(|n| *n == choose(false)));
+    }
+
+    #[test]
+    fn a_choice_asked_as_a_turn_ends_is_told_in_place_of_ready() {
+        for (state, step) in [("done", ""), ("stopped", ""), ("done", "run_check")] {
+            let (p, t) = removed("bell-turn-end");
+            let turn = turn(&p, t, state, "");
+            let follows = p.e.following(t);
+            p.e.update(t, false).unwrap();
+            assert_eq!(bell(&p, t), [], "what follows the turn is not over");
+            if !step.is_empty() {
+                let flow = json!({"running": {"action": step}});
+                p.set(
+                    &format!("UPDATE tasks SET flow = '{flow}' WHERE id = ?1"),
+                    t,
+                );
+                assert!(p.e.goes_on_by_itself(t));
+            }
+            p.e.notice_after_turn(t, turn, "All done.");
+            drop(follows);
+            assert_eq!(bell(&p, t), [choose(true)], "{state} {step}");
+        }
+    }
+
+    /// The choice can be made while a turn is held until Workroom has restarted.
+    #[test]
+    fn a_choice_that_came_while_a_turn_is_held_is_told_at_once() {
+        let (p, t) = removed("bell-held");
+        p.set(
+            "INSERT INTO resume_after_limit (session_id, task_id, at, since, prompt, why, held) \
+             SELECT id, task_id, 0, 1, 'p', 'restart', 1 FROM sessions WHERE task_id = ?1",
+            t,
+        );
+        assert!(p.e.turn_held(t));
+        p.e.update(t, false).unwrap();
+        assert_eq!(bell(&p, t), [choose(true)]);
+        p.set("DELETE FROM resume_after_limit WHERE task_id = ?1", t);
+        let turn = turn(&p, t, "done", "");
+        p.e.notice_after_turn(t, turn, "All done.");
+        assert_eq!(bell(&p, t), [choose(true)]);
+    }
+
+    #[test]
+    fn a_choice_that_a_turn_left_is_told_as_that_turns_end() {
+        let (p, t) = removed("bell-turn-left");
+        let follows = p.e.following(t);
+        p.e.update(t, false).unwrap();
+        let turn = turn(&p, t, "failed", &choose(true).1);
+        p.e.notice_after_turn(t, turn, "");
+        drop(follows);
+        assert_eq!(bell(&p, t), [choose(true)]);
+        p.set("UPDATE tasks SET state = 'discarded' WHERE id = ?1", t);
+        p.e.read_settled_notices(t);
+        assert_eq!(bell(&p, t), [choose(false)]);
+    }
+
+    #[test]
+    fn a_choice_in_the_line_of_finished_work_is_told_by_the_line_alone() {
+        let (p, t) = removed("bell-line");
+        p.set(
+            "INSERT INTO finish_line (task_id, project_id, pos, since, run, state, seen, choices, kind, why) \
+             VALUES (?1, 1, 1, 1, 1, 'combines', 'x', '', 'choose', 'both changed a.txt')",
+            t,
+        );
+        p.e.update_by(t, finish_combine::FOR_THE_LINE).unwrap();
+        assert_eq!(bell(&p, t), []);
+        p.walk();
+        let told = bell(&p, t);
+        assert!(told.len() == 1 && told[0].0 == "t did not go in" && told[0].2);
+        // Asked again, and the end of a wait: it is that question's one entry.
+        p.e.update(t, false).unwrap();
+        p.e.notice_after_wait(t, "ready-1".into(), "Done.");
+        assert_eq!(bell(&p, t), told);
+        let made = json!({"choices": {"a.txt": "mine"}});
+        p.e.settle_versions(t, &made).unwrap();
+        assert!(!bell(&p, t)[0].2, "the choice is made");
+    }
 
     #[test]
     fn an_ask_names_a_file_from_its_work_copys_top_not_the_sandboxs_folder() {

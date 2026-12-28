@@ -565,6 +565,9 @@ impl Engine {
                 params![task_id, project_id, now(), run, seen, choices, checked, pos, int(&shown, "rounds"), people::at_hand(), goes, parts, says, held],
             )
         })?;
+        if !choices.is_empty() {
+            self.read_version_notices(task_id);
+        }
         Ok(())
     }
 
@@ -1591,8 +1594,14 @@ impl Engine {
             json!({"text": format!("Left the line: {why}. Nothing of it went in."), "warn": true}),
         );
         let title = self.row("tasks", task_id).unwrap_or(Value::Null);
+        let mut key = format!("finish-left-{task_id}-{}", int(row, "since"));
+        // It names the choice that waits, and is the one entry of it.
+        if matches!(kind, "choice" | "choose") {
+            let asks = self.choice_asks(&title);
+            key += &notices::of_versions(asks.first().map_or(0, |a| int(a, "id")));
+        }
         self.notice(notices::Notice {
-            key: format!("finish-left-{task_id}-{}", int(row, "since")),
+            key,
             kind: "failed",
             task_id,
             room_id: 0,

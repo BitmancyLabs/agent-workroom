@@ -967,6 +967,18 @@ fn a_choice_between_two_versions_holds_only_for_the_versions_that_were_seen() {
         (p.view(two)["kind"].as_str(), p.read("b.txt")),
         (Some("choice"), "mine again\n".into())
     );
+    // The bell asks until they choose again, not until the work is in.
+    let unread = || {
+        let sql = "SELECT id FROM notices WHERE task_id = ?1 AND read_ts = 0";
+        p.e.db(|c| db::rows(c, sql, params![two])).unwrap().len()
+    };
+    p.wait("the bell to say so", || unread() == 1);
+    assert!(p.finish(two).unwrap_err().api.unwrap()["both_changed"].is_array());
+    let _moving = p.e.finish_begin(p.project).unwrap();
+    let choices = json!({"b.txt": "agent"});
+    p.e.merge(two, Some(&head(two)), Some(&choices), "")
+        .unwrap();
+    assert_eq!((p.state(two), unread()), ("idle".into(), 0));
 }
 
 /// Workroom ends at `at` while `t` goes in; then it starts again over the same data.
