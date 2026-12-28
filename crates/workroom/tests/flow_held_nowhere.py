@@ -102,8 +102,9 @@ def held_nowhere(base, others):
         def with_commit():
             t, copy = w.task()
             git(copy, *by_file, "update", "--init")
-            # On no branch, as the update leaves it.
-            (copy / "lib" / "new.txt").write_text("new\n"); git(copy / "lib", "add", "-A"); git(copy / "lib", "commit", "-q", "-m", "new")
+            # On no branch, as the update leaves it. Named after the task: the same commit made twice in one second is one, and
+            # the first is online by the time of the second.
+            (copy / "lib" / "new.txt").write_text("new\n"); git(copy / "lib", "add", "-A"); git(copy / "lib", "commit", "-q", "-m", f"new {t}")
             for press in ("first", "second"):
                 said = refused(w, t, [copy], f"a submodule with a commit of its own, the {press} press", "Commit and push what is in that repository, or, if nobody needs it, take its folder out.")
                 check(f"the folder 'lib' {COMMITS}, and {APART}" in said and "set aside" not in said, "it says why", said)
