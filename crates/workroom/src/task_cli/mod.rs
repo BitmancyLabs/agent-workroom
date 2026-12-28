@@ -512,8 +512,9 @@ fn start(client: &Client, given: &Given) -> Done {
             // It is made, and its agent may have started: called again, this would make a second one.
             Err(e) => {
                 let why = format!("whether its agent started is not known: {}", e.why());
-                let read = Err(Refused::NoAnswer(why));
-                return print_done(given, id, read, json!({}), &did, |_| String::new());
+                let made = json!({"id": id, "agent_started": null, "not_read": why});
+                print(given, &made, || said::start_not_known(id, &why));
+                return Ok(0);
             }
         }
         did = format!("Started task {id}.\n");
@@ -744,8 +745,11 @@ fn send(client: &Client, given: &Given) -> Done {
     let waits = sent["queued"]
         .as_array()
         .is_some_and(|q| q.iter().any(|m| m["id"] == sent["queued_now"]));
-    let did = if waits {
-        format!("Task {id} has your message and reads it when its turn ends.\n")
+    // Some agent programs take a message in while they work, others only between turns.
+    let did = if waits && sent["task"]["state"] == "working" {
+        format!("Task {id} has your message. It waits for the agent, which reads it in this turn, or at the latest once this turn and the messages before it are done. If the turn fails or is stopped, the task then waits for you, or its project is paused, it stays in the line until you send it on the page.\n")
+    } else if waits {
+        format!("Task {id} has your message. It waits until the agent can start on it.\n")
     } else {
         format!("Sent to task {id}.\n")
     };
@@ -893,6 +897,11 @@ fn already_there(id: i64, step: &str, flow: &Value, words: bool) -> String {
     out
 }
 
+/// The start of why a choice or a step's second run was refused: the item changed its step meanwhile.
+fn went_on(id: i64, from: &str, at: &str) -> String {
+    format!("task {id} went from the step {from:?} to {at:?} meanwhile, and nothing was done: `workroom task show {id}`")
+}
+
 /// Choose an outcome or move an item, and say where it is then and whether an agent started.
 fn go_on(client: &Client, given: &Given, what: &str) -> Done {
     let again = given.on("--again");
@@ -907,6 +916,13 @@ fn go_on(client: &Client, given: &Given, what: &str) -> Done {
         json!({"step": flow["step"]["id"], "again": true})
     } else {
         let want = given.words.get(1).ok_or_else(missing)?.trim();
+        // As a script's unset variable gives it.
+        if want.is_empty() {
+            return Err(Fault::Failed(match what {
+                "outcome" => format!("the word is empty, and nothing was done: name an outcome of the task's step, as in `workroom task choose {id} WORD`"),
+                _ => format!("the step is empty, and nothing was done: name the step to move to, as in `workroom task move {id} STEP`"),
+            }));
+        }
         match what {
             "outcome" => json!({ "word": want }),
             _ => json!({"step": step_named(&flow["steps"], want).map_err(Fault::Failed)?}),
@@ -922,7 +938,37 @@ fn go_on(client: &Client, given: &Given, what: &str) -> Done {
     if words {
         body["message"] = json!(text_of(given, word)?);
     }
-    let done = post_words(client, given, &format!("/api/tasks/{id}/{what}"), body)?;
+    let to = text(&body, "step").to_string();
+    let done = match post_words(client, given, &format!("/api/tasks/{id}/{what}"), body) {
+        Err(Refused::Said(why)) => {
+            // The item may have changed its step since it was looked at: that is said first.
+            let now = view(client, id).unwrap_or_default();
+            let (from, at) = (
+                text(&flow["step"], "id"),
+                text(&now["workflow"]["step"], "id"),
+            );
+            // The built-in workflow offers no outcome and runs no step again.
+            let builtin = flow["builtin"] != json!(false);
+            return Err(match what {
+                _ if at.is_empty() || at == from => Fault::Failed(why),
+                "outcome" if builtin => Fault::Failed(why),
+                _ if again && builtin => Fault::Failed(went_on(id, from, at) + " shows it"),
+                "outcome" => Fault::Failed(
+                    went_on(id, from, at)
+                        + &format!(" says what can be chosen now. Workroom's reason: {why}"),
+                ),
+                _ if again => Fault::Failed(
+                    went_on(id, from, at)
+                        + &format!(
+                            " shows it, and --again, typed once more, is for the step {at:?}"
+                        ),
+                ),
+                _ if at == to => stays(at),
+                _ => Fault::Failed(why),
+            });
+        }
+        done => done?,
+    };
     // It came into that step since it was looked at.
     if done["same"] == json!(true) {
         return Err(stays(text(&done, "step")));

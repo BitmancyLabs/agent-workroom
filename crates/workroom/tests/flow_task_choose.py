@@ -70,5 +70,11 @@ def task_choose(base, others):
     check([c for c, _ in no] == [1] * 6 and "it has approve, rework" in no[0][1] and "has no step" in no[1][1]
           and "built-in workflow" in no[3][1] and [run("choose", t)[0], run("move", t)[0]] == [2, 2] and len(h.entries("task.move", task=t)) == moves,
           "what the workflow does not offer is refused in Workroom's words, and nothing moves", str(no))
+    empty = [run("choose", t, ""), run("move", t, " "), run("move", plain, "")]
+    check([c for c, _ in empty] == [1] * 3 and f"the word is empty, and nothing was done: name an outcome of the task's step, as in `workroom task choose {t} WORD`" in empty[0][1]
+          and all("the step is empty, and nothing was done: name the step to move to, as in `workroom task move" in x for _, x in empty[1:])
+          and len(h.entries("task.move", task=t)) == moves, "an empty step or word is refused in the command's own words, and nothing moves", str(empty))
+    check("--again" in run("show", t)[1] and not any("--again" in run(how, plain)[1] for how in ("show", "wait")),
+          "--again is named where a step can run once more, and not on the built-in workflow")
     code, said = run("choose", t, "approve")
     check(code == 0 and "is in End now. No agent started on it." in said, "an outcome needs no words, and may end the workflow", said)

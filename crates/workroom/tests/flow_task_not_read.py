@@ -4,10 +4,11 @@ import json, socket, subprocess, threading
 from flowlib import check, new_repo, rested, step_yaml, workflow_yaml, Workroom, WORKROOM
 
 
-def cut_after(h, last, lost=False):
+def cut_after(h, last, lost=False, first=None):
     """The port of a stand-in between the command and Workroom, which passes each request on until Workroom has answered
     the one that begins with `last`; that answer is `lost` too when asked. From then on it ends every connection without
-    an answer, as a Workroom does that goes down to restart."""
+    an answer, as a Workroom does that goes down to restart. With `first`, that is done before `last` is passed on, and
+    nothing is cut."""
     real, gone = h.url.split("//")[1], threading.Event()
     server = socket.create_server(("127.0.0.1", 0))
 
@@ -20,10 +21,13 @@ def cut_after(h, last, lost=False):
                 body = f.read(length)
                 if gone.is_set():
                     continue
+                at_last = head.startswith(f"{last} HTTP".encode())
+                if at_last and first:
+                    first()
                 with socket.create_connection(real.split(":")) as to:
                     to.sendall(head.replace(f"Host: 127.0.0.1:{server.getsockname()[1]}".encode(), f"Host: {real}".encode()) + b"\r\n" + body)
                     answer = to.makefile("rb").read()
-                if head.startswith(f"{last} HTTP".encode()):
+                if at_last and not first:
                     gone.set()
                     if lost:
                         continue
@@ -40,12 +44,12 @@ def task_not_read(base, others):
     the task could not be read afterwards, and ends with 0, so that no script does it a second time."""
     h = Workroom(base / "h-task-not-read").start(); others.append(h)
     p = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-task-not-read"))})["id"]
-    waiting = lambda id, name: step_yaml(id, name, "waiting", on={"enter": ["wait_for_person"]}, outcomes={"approve": "end", "again": "ask"})
-    h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("asks", "ask", waiting("ask", "Your word"),
+    waiting = lambda id, name, **more: step_yaml(id, name, "waiting", on={"enter": ["wait_for_person"]}, outcomes={"approve": "end", "again": "ask", **more})
+    h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("asks", "ask", waiting("ask", "Your word", ready="end"),
         waiting("look", "Look at it"), step_yaml("end", "End", "done"))})
 
-    def run(last, *args, lost=False):
-        r = subprocess.run([WORKROOM, "task", *map(str, args), "--port", str(cut_after(h, last, lost))], env=h.env, cwd=base,
+    def run(last, *args, **how):
+        r = subprocess.run([WORKROOM, "task", *map(str, args), "--port", str(cut_after(h, last, **how))], env=h.env, cwd=base,
                            capture_output=True, text=True, timeout=60)
         return r.returncode, r.stdout, r.stderr
 
@@ -84,11 +88,13 @@ def task_not_read(base, others):
     made = run("POST /api/tasks", "start", "say x", "--project", p)
     m = h.ok("GET", "/api/tasks?all=1")["tasks"][0]["id"]
     started = run(f"POST /api/tasks/{m + 1}/start", "start", "say x", "--project", p, "--json"); h.wait(m + 1, rested)
-    check(unread(made, f"Made task {m}.", m) and "whether its agent started is not known" in made[1] and unread_json(started, m + 1)
+    check(made[0] == 0 and made[1].startswith(f"Made task {m}, but whether its agent started is not known: ") and "could not be read" not in made[1]
+          and made[1].endswith(f"\n  Look again: workroom task show {m}\n") and unread_json(started, m + 1)
           and len(h.ok("GET", "/api/tasks?all=1")["tasks"]) == before + 2, "a start gives the number of the task it made", str([made, started]))
     # The answer to the start itself is lost: its agent did start, and the command does not say that it did not.
     lost = run(f"POST /api/tasks/{m + 2}/start", "start", "say x", "--project", p, "--json", lost=True)
-    check("whether its agent started is not known" in unread_json(lost, m + 2).get("not_read", ""),
+    said = unread_json(lost, m + 2)
+    check("whether its agent started is not known" in said.get("not_read", "") and said.get("agent_started", "") is None,
           "a start whose own answer is lost gives the task's number, and does not say that nothing started", str(lost))
     h.wait(m + 2, rested)
     given = run(f"POST /api/tasks/{t}/hand-over", "hand-over", t)
@@ -98,3 +104,34 @@ def task_not_read(base, others):
     no = [run(f"POST /api/tasks/{item}/move", "move", item, "nowhere"), run(f"GET /api/tasks/{item}?after={2 ** 63 - 1}", "move", item, "look")]
     check([c for c, _, _ in no] == [1, 1] and all(out == "" and err for _, out, err in no) and h.task(item)["task"]["step"] == "ask",
           "what was refused, or did not reach Workroom, still ends with 1", str(no))
+
+    # The item changes its step after the command looked at it and before what it asks for is there.
+    def meanwhile(step, what, *args):
+        def goes():
+            h.move(item, step); h.wait(item, lambda v: v["task"]["step"] == step and rested(v))
+        return run(f"POST /api/tasks/{item}/{what}", *args, first=goes)
+
+    late = [meanwhile("look", "move", "move", item, "--again"), meanwhile("ask", "move", "move", item, "ask", "words"),
+            meanwhile("look", "outcome", "choose", item, "ready", "words")]
+    went = f'task {item} went from the step "ask" to "look" meanwhile, and nothing was done: `workroom task show {item}` '
+    check([c for c, _, _ in late] == [1] * 3 and went + "shows it, and --again" in late[0][2] and '"again": true' not in late[1][2]
+          and f'task {item} is in the step "ask" already, and nothing was done: --again runs it once more' in late[1][2]
+          and went + "says what can be chosen now. Workroom's reason: " in late[2][2] and h.task(item)["task"]["step"] == "look",
+          "what a step's change meanwhile gets refused is said in the command's own words", str(late))
+
+    # The same on the built-in workflow, where nothing can be chosen and no step runs again.
+    late = []
+    for what, *args in ("move", "move", "--again"), ("outcome", "choose", "ready"):
+        plain = h.new_task(p, "say hi", title="Built in")
+        def starts():
+            h.ok("POST", f"/api/tasks/{plain}/start"); h.wait(plain, rested)
+        late.append(run(f"POST /api/tasks/{plain}/{what}", args[0], plain, *args[1:], first=starts))
+    check([c for c, _, _ in late] == [1] * 2 and "meanwhile, and nothing was done" in late[0][2] and "built-in workflow" in late[1][2]
+          and not any("--again" in err or "can be chosen" in err for _, _, err in late),
+          "on the built-in workflow a step's change meanwhile names nothing that is refused there", str(late))
+
+    # Workroom refuses to start the agent of the task that was made: its project is paused in between.
+    m = h.ok("GET", "/api/tasks?all=1")["tasks"][0]["id"] + 1
+    refused = run(f"POST /api/tasks/{m}/start", "start", "say x", "--project", p, first=lambda: h.ok("POST", f"/api/projects/{p}/pause", {}))
+    check(refused[0] == 1 and f"task {m} was made but not started: " in refused[2] and h.task(m)["turns"] == [],
+          "a start whose agent Workroom refuses to start ends with 1 and names the task it made", str(refused))
