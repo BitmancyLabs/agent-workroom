@@ -398,6 +398,19 @@ impl Engine {
         }
     }
 
+    /// Keep the real end of Workroom's own quick check. Only when the first save fails is the run ended early (with
+    /// its full result text), so a run behind it does not wait while `save` retries on a full disk.
+    fn save_quick_result(
+        &self,
+        (task_id, n, row): (i64, i64, i64),
+        (end, output, ms): (&CheckEnd, &str, i64),
+        result: &check_line::End,
+    ) {
+        self.quick_after_save(row, end, output, ms, || {
+            self.check_line.end(task_id, n, result.clone());
+        });
+    }
+
     /// The project's quick check for the agent of `task` in its turn `turn_id`, on the work copy `work` as it is now:
     /// what the agent is told, and how it ended (`nothing`, `found` or `error`). It is run `n` of the task's line, and
     /// its turn there has come, and it has its `place` on the machine (`check_line.rs`), so its time begins here.
@@ -530,26 +543,6 @@ impl Engine {
         let output = check::tail(&redact(&end.output), check_fix::RUN_CHECK_OUTPUT);
         let counts = *lock(&given.counts);
         let ended = ended_words(&end);
-        // Kept before it is told: whoever acts on the event finds it.
-        if let Some(row) = after {
-            self.quick_after_kept(row, &end, &output, ms);
-        }
-        self.note(
-            task_id,
-            if itself { "workroom" } else { "agent" },
-            "check.quick",
-            json!({"turn": (!itself).then_some(turn_id), "after_turn": itself,"command": command, "no_sandbox": open.is_some(), "state": end.state, "exit_code": end.exit_code,
-                "duration_ms": ms, "why": clip(&end.why, 600), "head": head, "base": given.base,
-                "changed": counts.0, "removed": counts.1, "output_sha256": ledger::hex::sha256_hex(&output)}),
-        );
-        self.emit(
-            task_id,
-            0,
-            "note",
-            json!({"text": format!("The quick check {}{ended}", if tries { "of what the agent tried in its copy " } else { "" }),
-                "check_quick": end.state, "run": n, "why": end.why, "tried": tries,
-                "output": check::tail(&output, SHOWN), "command": command, "duration_ms": ms, "after_turn": itself}),
-        );
         let printed = if output.trim().is_empty() {
             "It printed nothing.".to_string()
         } else {
@@ -571,7 +564,7 @@ impl Engine {
         } else {
             ""
         };
-        Ok(check_line::End {
+        let result = check_line::End {
             text: format!(
                 "The project's quick check {ended}{code}, after {:.1} s. It was given {}.{anew} It is a quick look at this \
                  task's changes and not the project's check: say what it looked at, not that the work passed.\n{printed}",
@@ -579,7 +572,28 @@ impl Engine {
                 counted(counts),
             ),
             state: end.state,
-        })
+        };
+        // Kept before it is told: whoever acts on the event finds it.
+        if let Some(row) = after {
+            self.save_quick_result((task_id, n, row), (&end, &output, ms), &result);
+        }
+        self.note(
+            task_id,
+            if itself { "workroom" } else { "agent" },
+            "check.quick",
+            json!({"turn": (!itself).then_some(turn_id), "after_turn": itself,"command": command, "no_sandbox": open.is_some(), "state": end.state, "exit_code": end.exit_code,
+                "duration_ms": ms, "why": clip(&end.why, 600), "head": head, "base": given.base,
+                "changed": counts.0, "removed": counts.1, "output_sha256": ledger::hex::sha256_hex(&output)}),
+        );
+        self.emit(
+            task_id,
+            0,
+            "note",
+            json!({"text": format!("The quick check {}{ended}", if tries { "of what the agent tried in its copy " } else { "" }),
+                "check_quick": end.state, "run": n, "why": end.why, "tried": tries,
+                "output": check::tail(&output, SHOWN), "command": command, "duration_ms": ms, "after_turn": itself}),
+        );
+        Ok(result)
     }
 }
 

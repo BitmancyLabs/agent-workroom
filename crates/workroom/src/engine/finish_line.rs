@@ -341,12 +341,13 @@ impl Engine {
 
     /// The task's work is in, and not one of those a command for all that went in together is for.
     fn finish_forget(&self, task_id: i64) {
-        let _ = self.db(|c| {
+        self.save_once(&format!("that task {task_id} left the finish line"), |c| {
             db::exec(
                 c,
                 "DELETE FROM finish_line WHERE task_id = ?1 AND state = 'going'",
                 params![task_id],
             )
+            .map(|_| ())
         });
     }
 
@@ -368,12 +369,13 @@ impl Engine {
 
     /// The part `id` of a task did not go into its project: no row of it stays there.
     pub(super) fn finish_part_out(&self, id: i64) {
-        let _ = self.db(|c| {
+        self.save_once(&format!("that part {id} left the finish line"), |c| {
             db::exec(
                 c,
                 "DELETE FROM finish_line WHERE task_id = ?1 AND state IN ('waits', 'going')",
                 params![id],
             )
+            .map(|_| ())
         });
     }
 
@@ -944,18 +946,22 @@ impl Engine {
     /// Nobody waits in the project's line any more, so its run is over: which tasks went in together is forgotten. Not
     /// where a command is still to run once for all of them (`finish_group`), which forgets them itself.
     fn run_over(&self, project_id: i64) {
-        let _ = self.db(|c| {
-            db::exec(
-                c,
-                &format!(
-                    "DELETE FROM finish_line WHERE project_id = ?1 AND state = 'in' AND NOT EXISTS \
-                     (SELECT 1 FROM finish_line WHERE project_id = ?1 AND state IN ('waits', 'going')) AND NOT EXISTS \
-                     (SELECT 1 FROM {} WHERE id = ?1 AND after_group != '')",
-                    project_folder::ROWS
-                ),
-                params![project_id],
-            )
-        });
+        self.save_once(
+            &format!("that the finish run of project {project_id} ended"),
+            |c| {
+                db::exec(
+                    c,
+                    &format!(
+                        "DELETE FROM finish_line WHERE project_id = ?1 AND state = 'in' AND NOT EXISTS \
+                         (SELECT 1 FROM finish_line WHERE project_id = ?1 AND state IN ('waits', 'going')) AND NOT EXISTS \
+                         (SELECT 1 FROM {} WHERE id = ?1 AND after_group != '')",
+                        project_folder::ROWS
+                    ),
+                    params![project_id],
+                )
+                .map(|_| ())
+            },
+        );
     }
 
     /// Let every project's line go on, each in a thread of its own. Called with the clock's look every few seconds and
@@ -1226,13 +1232,17 @@ impl Engine {
 
     /// A Finish that was refused with its answer: nothing of it stays.
     fn finish_put_back(&self, task_id: i64) {
-        let _ = self.db(|c| {
-            db::exec(
-                c,
-                "DELETE FROM finish_line WHERE task_id = ?1 AND state IN ('waits', 'going')",
-                params![task_id],
-            )
-        });
+        self.save_once(
+            &format!("that refused task {task_id} left the finish line"),
+            |c| {
+                db::exec(
+                    c,
+                    "DELETE FROM finish_line WHERE task_id = ?1 AND state IN ('waits', 'going')",
+                    params![task_id],
+                )
+                .map(|_| ())
+            },
+        );
     }
 
     /// Start the check that a task's work needs to go in. Where it cannot be started, the task leaves with the reason, and
@@ -1243,14 +1253,18 @@ impl Engine {
             return;
         };
         let person = self.person_for("workroom", "", task_id);
-        let _ = self.db(|c| {
-            db::exec(
-                c,
-                "INSERT INTO checks (task_id, project_id, head, command, by, state, why, started_ts, ended_ts, person_id) \
-                 SELECT ?1, id, ?2, check_command, 'workroom', 'error', ?3, ?4, ?4, ?6 FROM project_rows WHERE id = ?5",
-                params![task_id, text(row, "seen"), e.text, now(), int(row, "project_id"), person],
-            )
-        });
+        self.save_once(
+            &format!("that the check of task {task_id} could not run"),
+            |c| {
+                db::exec(
+                    c,
+                    "INSERT INTO checks (task_id, project_id, head, command, by, state, why, started_ts, ended_ts, person_id) \
+                     SELECT ?1, id, ?2, check_command, 'workroom', 'error', ?3, ?4, ?4, ?6 FROM project_rows WHERE id = ?5",
+                    params![task_id, text(row, "seen"), e.text, now(), int(row, "project_id"), person],
+                )
+                .map(|_| ())
+            },
+        );
         let why = format!("its check could not run: {}", e.text);
         self.finish_leaves(row, &why, "check");
     }
@@ -1523,13 +1537,17 @@ impl Engine {
                 params![key.as_str()],
             )
         });
-        let _ = self.db(|c| {
-            db::exec(
-                c,
-                "UPDATE finish_line SET still = ?1 WHERE task_id = ?2 AND state = 'waits'",
-                params![words, task_id],
-            )
-        });
+        self.save_may_lose(
+            &format!("why task {task_id} waits in the finish line"),
+            |c| {
+                db::exec(
+                    c,
+                    "UPDATE finish_line SET still = ?1 WHERE task_id = ?2 AND state = 'waits'",
+                    params![words, task_id],
+                )
+                .map(|_| ())
+            },
+        );
         // Not known whether it was said is not a reason to say it with every look.
         if matches!(said, Ok(None)) {
             let told_in = self.told_in(task_id);
@@ -1615,7 +1633,10 @@ impl Engine {
 
     /// See [`kept_out`].
     pub(super) fn finish_kept_out(&self, task_id: i64, why: &str) {
-        let _ = self.db(|c| kept_out(c, task_id, why, ""));
+        self.save_once(
+            &format!("why task {task_id} was kept out of finishing"),
+            |c| kept_out(c, task_id, why, ""),
+        );
     }
 
     // ------------------------------------------------------------------ what the person does
@@ -1672,13 +1693,17 @@ impl Engine {
     /// The task is closed with nothing to bring in: what is kept of its being sent back goes. One that waits in the line
     /// is never closed (`done.rs`), and nothing here has the line looked along: closing brings no work in, of any task.
     pub(super) fn finish_closed(&self, task_id: i64) {
-        let _ = self.db(|c| {
-            db::exec(
-                c,
-                "DELETE FROM finish_line WHERE task_id = ?1 AND state = 'left'",
-                params![task_id],
-            )
-        });
+        self.save_once(
+            &format!("that closed task {task_id} left the finish line"),
+            |c| {
+                db::exec(
+                    c,
+                    "DELETE FROM finish_line WHERE task_id = ?1 AND state = 'left'",
+                    params![task_id],
+                )
+                .map(|_| ())
+            },
+        );
     }
 
     /// The person had the task brought up to date: what it was sent back for is being seen to. One that waits is
@@ -1958,13 +1983,17 @@ impl Engine {
         if text(row, "still") == what {
             return false;
         }
-        let _ = self.db(|c| {
-            db::exec(
-                c,
-                "UPDATE finish_line SET still = ?1 WHERE task_id = ?2 AND state = 'going'",
-                params![what, task_id],
-            )
-        });
+        self.save_may_lose(
+            &format!("what finish step of task {task_id} still waits"),
+            |c| {
+                db::exec(
+                    c,
+                    "UPDATE finish_line SET still = ?1 WHERE task_id = ?2 AND state = 'going'",
+                    params![what, task_id],
+                )
+                .map(|_| ())
+            },
+        );
         self.line_changed();
         true
     }
@@ -2124,13 +2153,17 @@ impl Engine {
         }
         let named = json!(files).to_string();
         if text(&half, "files") != named {
-            let _ = self.db(|c| {
-                db::exec(
-                    c,
-                    "UPDATE finish_half SET files = ?1 WHERE project_id = ?2",
-                    params![named, project_id],
-                )
-            });
+            self.save_may_lose(
+                &format!("the files left half finished in project {project_id}"),
+                |c| {
+                    db::exec(
+                        c,
+                        "UPDATE finish_half SET files = ?1 WHERE project_id = ?2",
+                        params![named, project_id],
+                    )
+                    .map(|_| ())
+                },
+            );
             half["files"] = json!(named);
         }
         if let Some(look) = look {

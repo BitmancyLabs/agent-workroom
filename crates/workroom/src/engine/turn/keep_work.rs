@@ -389,13 +389,17 @@ impl Engine {
                     json!({"session": sid, "turn": ctx.turn_id, "commit": sha, "concludes_update": merging.is_some()}),
                 );
                 if let Some(base_tip) = merging {
-                    let _ = self.db(|c| {
-                        db::exec(
-                            c,
-                            "UPDATE tasks SET base_sha = ?1 WHERE id = ?2",
-                            params![base_tip, task_id],
-                        )
-                    });
+                    self.save_once(
+                        &format!("the base commit of task {task_id} after an update"),
+                        |c| {
+                            db::exec(
+                                c,
+                                "UPDATE tasks SET base_sha = ?1 WHERE id = ?2",
+                                params![base_tip, task_id],
+                            )
+                            .map(|_| ())
+                        },
+                    );
                     self.clear_versions(task_id);
                     self.tell(task_id, sid, &concluded.unwrap_or_default());
                 }
