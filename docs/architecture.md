@@ -662,9 +662,10 @@ copy of your files. What it wrote comes back through one checked path, and you r
    moved whole to `unreadable-copies/` in the data folder, which only its owner can read. The conversation says where it is,
    and so does the record (`work.problem`, "set aside"). Where Workroom is stopped after the move and before it was said, the
    first look at finished tasks after the start says it: it goes through `unreadable-copies/` for folders that no
-   conversation names (`tell_untold_aside`). So it is at a Discard, which goes through, as a task whose project is
-   gone could never be discarded otherwise; when a task is taken up again or its keep is undone, which make the copy again;
-   and at the look at finished tasks. These three leave the folder as it is while the project itself can't be read, for it is
+   conversation names (`tell_untold_aside`). So it is at a Discard: at once where the copy itself is broken, and while the
+   project can't be read only at the person's second press, as the copy may be well again later, and a task whose project
+   is gone could never be discarded otherwise. So it is, too, when a task is taken up again or its keep is undone, which
+   make the copy again, and at the look at finished tasks. These three leave the folder as it is while the project itself can't be read, for it is
    well again once the project is back. A folder with nothing in it is deleted. A removal of Workroom's own renames the
    folder before it deletes a file (`.tN.removing-...`), and only what has such a name is cleared as its leftover. Where the
    move fails, also because the folder is on another disk, nothing is deleted and the reason is said. Nothing clears
@@ -677,6 +678,19 @@ copy of your files. What it wrote comes back through one checked path, and you r
    disk can't do that, as with the project on another, the submodule is cut off like the folder. In a copy git can't read
    such a one may have work of its own: its history is then kept in the project's git folder, in `workroom-submodules/`
    under the name of the folder set aside, which the conversation names and nothing clears.
+   Before a turn that may write begins, Workroom asks whether git can read the task's folder and its copies of other
+   projects (`engine/copy_unread.rs`, asked in `begin_turn_steps`, `engine/turn/begin.rs`, which every run of an agent
+   passes). After a first no it asks once more a moment later. If git still can't, no turn starts, and the conversation
+   says once for each reason what can't be read, where it is and what helps, with git's words, at most 500 characters,
+   under Details. A turn that only reads starts as ever. A message waits in the task's line of messages, over a restart
+   too, and each look asks again before it lets one go. A turn that a restart cut is kept, with no try counted, and goes
+   on first; a workflow's item needs the person meanwhile, with that sentence as the reason, and so does one whose step
+   could not start its agent. Update, a check by hand and Finish are refused with the same sentence. Where
+   something is refused, as a step's start is too, it ends with what to do before trying again, as nothing of that goes
+   on by itself. A Discard that a pull request holds back in any case (`pull_may_go`) says that first. Discard sets the
+   broken folder aside, and nothing that waits starts after it until the person writes: that message takes the task up
+   again in a new folder with its last saved work, and what waited goes too. A folder is missed only where one should
+   be: a finished or discarded task has none on purpose. Where git itself can't be started, that is what is said.
    For a project whose remote takes work by pull request, Review & finish also offers Push branch and Open draft PR
    (`engine/publish.rs`): `git push REMOTE COMMIT:refs/heads/BRANCH`, and for the second `gh pr create --draft` after
    it. The commit is one for the whole work, in the person's name (`worktree::one_commit`), and a later one goes on top of

@@ -1069,6 +1069,12 @@ mod tests {
         // A second account of `agent.fallback`, for an item whose own one rests.
         let more = "kinds = \"claude,b\"\nfallback = \"claude,b\"\n[accounts.b]\nkind = \"claude\"\n[machine]\nturns = \"1\"\n";
         let e = crate::engine::tests::engine_in(dir, more);
+        // Its folder is one git can read, else no turn of its starts.
+        let made = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .arg(dir)
+            .status();
+        assert!(made.unwrap().success());
         let facts = crate::consent::Facts::of_agents(&e.agents(), &e.home);
         e.accept_consent(&crate::consent::hash(&facts)).unwrap();
         let parsed = json!({"steps": [step]});

@@ -125,8 +125,9 @@ impl Beside {
 impl Engine {
     /// Save what is not committed yet in the task's copy and in its copies of other projects. An error means that one
     /// could not be saved, and that nothing was let go. A folder that is no working worktree any more has nothing git can
-    /// save, and a task whose project is gone could never be discarded otherwise: it is to be set aside as it is. All
-    /// copies are looked at before a refusal. `pressed` is when the person asked for the Discard ([`Engine::aside_now`]).
+    /// save: it is to be set aside as it is. While its project can't be read, it may be well again later, so the person's
+    /// first press is refused; the next goes through, as a task whose project is gone could never be discarded otherwise.
+    /// All copies are looked at before a refusal. `pressed` is when the person asked for the Discard ([`Engine::aside_now`]).
     pub(super) fn save_copies(&self, task: &Value, pressed: Option<Instant>) -> R<Beside> {
         let task_id = task["id"].as_i64().unwrap_or(0);
         let mut beside = Beside::default();
@@ -138,8 +139,13 @@ impl Engine {
             if !wt.is_dir() {
                 continue;
             }
-            if !worktree::is_worktree(wt) {
-                beside.aside.push((copy, None));
+            if let Some(unread) = self.copy_unread(&copy, task_id) {
+                match pressed {
+                    Some(_) if unread.away => {
+                        failed.push((copy, String::new(), unread.what, false));
+                    }
+                    _ => beside.aside.push((copy, None)),
+                }
                 continue;
             }
             let id = copy["id"].as_i64().unwrap_or(0);

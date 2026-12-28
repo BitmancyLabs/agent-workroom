@@ -284,6 +284,24 @@ impl Engine {
         if !now && flow.waiting_for_person() == "held" {
             return;
         }
+        // Git can't read the task's folder: the message waits for that, and each look asks again. Asked only here, where one
+        // would go. A place in the line for room is given to others meanwhile.
+        if let Some(unread) = self.unread_for_turn(&task, writer::Ask::Nothing) {
+            self.say_unread(task_id, &unread);
+            if let Some((_, preface)) = from_line {
+                let _ = self.db(|c| {
+                    db::exec(
+                        c,
+                        "UPDATE queued SET rest = 1, extra = CASE WHEN ?2 != '' AND json_valid(extra) \
+                         THEN json_set(extra, '$.preface', ?2) ELSE extra END WHERE id = ?1",
+                        params![next["id"].as_i64(), preface],
+                    )
+                });
+                self.leave_line(task_id);
+                self.line_soon();
+            }
+            return;
+        }
         let whose = people::of(&next);
         people::by(whose, || self.send_now(&task, &next, from_line));
     }

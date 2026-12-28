@@ -101,6 +101,7 @@ mod command_memory;
 mod composer;
 mod conversation_file;
 mod copilot_login;
+mod copy_unread;
 mod cut_before;
 mod cut_runs;
 pub mod cuts;

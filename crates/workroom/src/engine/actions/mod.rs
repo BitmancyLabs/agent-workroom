@@ -1041,6 +1041,22 @@ impl Engine {
         self.flow_state(task_id);
     }
 
+    /// The step's turn that was cut is kept until git can read the task's folder (`copy_unread.rs`): the item waits for the
+    /// person, with `why`, and with none it does no more. What runs stays written down, as the turn goes on by itself.
+    pub(in crate::engine) fn flow_waits_for_folder(&self, task_id: i64, why: Option<String>) {
+        let task = self.row("tasks", task_id).unwrap_or_default();
+        let flow = Flow::of(&task);
+        let waits = flow.waiting() == "flagged";
+        if flow.0["running"]["action"] != "start_agent" || waits == why.is_some() {
+            return;
+        }
+        self.flow_put(task_id, |f| {
+            f["waiting"] = json!(if why.is_some() { "flagged" } else { "" });
+            f["why"] = json!(why.unwrap_or_default());
+        });
+        self.flow_state(task_id);
+    }
+
     /// A task that was made from outside (a webhook) is held: it is in its first step, and nothing of that step
     /// runs until the person lets it. A task on the built-in workflow runs nothing by itself anyway.
     pub(super) fn flow_hold(&self, task_id: i64, why: &str) {

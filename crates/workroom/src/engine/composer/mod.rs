@@ -433,11 +433,25 @@ impl Engine {
         let behind = ask == super::writer::Ask::Nothing
             && !extra.after_turn
             && self.promised_waits(&task)?;
+        // Git can't read the task's folder: the message waits until it can (`copy_unread.rs`). What a button asks for is
+        // refused with that instead.
+        let asks_folder = ask == super::writer::Ask::Nothing
+            && !running
+            && task["state"] != TaskState::New
+            && self.task_held(task_id).is_none();
+        let unread = asks_folder
+            .then(|| self.unread_for_turn(&task, ask))
+            .flatten();
+        if let Some(unread) = &unread {
+            self.say_unread(task_id, unread);
+        }
+        let unread = unread.is_some();
         // Messages held back after a turn that failed stay held: one written now, with nothing running, goes now.
-        if resting || running || restarts || in_line || making || behind {
-            // Waiting for the account's reset, the restart or a command, not for a turn: it goes after that, whatever
-            // the item's last turn came to, as the person was told.
-            let rest = !running && (behind || (resting || restarts || making) && !in_line);
+        if resting || running || restarts || in_line || making || behind || unread {
+            // Waiting for the account's reset, the restart, the folder or a command, not for a turn: it goes after that,
+            // whatever the item's last turn came to, as the person was told.
+            let rest =
+                !running && (behind || (resting || restarts || making || unread) && !in_line);
             return self.message_waits(task_id, &text, &extra, rest, &referred);
         }
         // Where the step the task is in says what a person's message sets off (`on: comment`), that is what

@@ -654,6 +654,7 @@ impl Engine {
             ));
         }
         self.not_while_flowing(task_id)?;
+        self.needs_its_copies(&task)?;
         let wt = Path::new(task["worktree"].as_str().unwrap_or(""));
         if worktree::merge_head(wt).is_some() {
             let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
@@ -1042,6 +1043,7 @@ impl Engine {
             }
             // Asked for now, it no longer waits.
             self.update_is_asked_now(task_id);
+            self.needs_its_copies(&task)?;
             crate::test_hooks::wait(test_hook!("WORKROOM_TEST_UPDATE_HOLD"));
             let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
             let (branch, base) = (task["branch"].as_str().unwrap_or(""), project.base_branch());
@@ -1587,7 +1589,9 @@ impl Engine {
         }
         self.not_while_flowing(task_id)?;
         self.finish_not_owed(task_id)?;
-        // First of all: where it can't be, nothing is let go.
+        // What no second press gets past is said before what one does.
+        self.pull_may_go(task_id)?;
+        // Before all that lets go of something: where it can't be, nothing is.
         let beside = self.save_copies(&task, pressed)?;
         self.pull_let_go(task_id)?;
         // One set aside by a Discard that did not get further (Workroom was stopped) is not said to be removed.
@@ -1610,7 +1614,7 @@ impl Engine {
         self.clear_versions(task_id);
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
         let folder = project.folder();
-        let known = removed || tidy::can_read(Path::new(folder));
+        let known = removed || copy_unread::can_read(Path::new(folder));
         // Null where nobody can say.
         let branch_kept = known.then_some(!branch.is_empty());
         let mut detail = json!({"branch": branch, "worktree": worktree, "worktree_removed": removed, "branch_kept": branch_kept});
