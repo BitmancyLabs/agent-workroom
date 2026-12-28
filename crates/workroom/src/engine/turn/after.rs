@@ -3,6 +3,24 @@
 
 use super::*;
 
+const STARTED_ONCE_MORE: &str = "The agent's program ended right at its start, before it had read the message, and did not say why. It is started once more. Nothing is lost.";
+
+/// Whether the turn's program ended by itself with not a line on either output. It had not read its prompt then: Claude
+/// Code answers what it offers ahead of it, and an ACP agent is sent it only once its conversation is open. That of an ACP
+/// agent kept ready is open from the start: it may have worked on the prompt, which is not sent twice. What a program said
+/// would be the reason, and what follows goes by it (`finish.rs`); without a word there is only another try.
+fn ended_unasked(end: &TurnEnd) -> bool {
+    // A reason of Workroom's own is another end.
+    let gone = end
+        .error
+        .as_ref()
+        .is_none_or(|why| why.starts_with(NOT_WRITTEN) || why.starts_with(acp::NOT_OPENED));
+    gone && !end.heard
+        && end.acp.never_opened()
+        && end.stderr.trim().is_empty()
+        && matches!(end.outcome, Some(Outcome::Program(_)))
+}
+
 impl Engine {
     /// Run the turn on a thread of its own. An error when there is no thread: then nothing of the turn ran.
     pub(super) fn run_on_a_thread(
@@ -42,7 +60,18 @@ impl Engine {
         ctx: &TurnCtx,
         runs_as: &who_runs::RunsAs,
     ) {
-        let end = self.drive(live, ctx);
+        let mut end = self.drive(live, ctx);
+        // Nobody has read the prompt, and no words say why: the program is started once more, in the same turn.
+        if ended_unasked(&end)
+            && lock(&live.ended_early).is_none()
+            && !live.stop_asked.load(Ordering::SeqCst)
+            && self.ended_by(ctx.turn_id).0.is_empty()
+        {
+            self.tell(ctx.task_id, ctx.sid, STARTED_ONCE_MORE);
+            self.note(ctx.task_id, "workroom", "work.problem", json!({"session": ctx.sid, "turn": ctx.turn_id,
+                "what": "the agent's program ended at its start without a word, and was started once more", "outcome": format!("{:?}", end.outcome), "why": end.error}));
+            end = self.drive(live, ctx);
+        }
         // What the agent said last, for the task's workflow: an outcome is read from it. The program's
         // result is its model's last message; when that was empty (a local model often ends a turn
         // with an empty message after its answer and its outcome line), the last words the model wrote
@@ -166,6 +195,41 @@ impl Engine {
                 ctx.turn_id,
                 &format!("it could not be started again: {}", e.text),
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_program_that_said_nothing_at_all_is_started_once_more() {
+        let gone = |error: Option<&str>| TurnEnd {
+            error: error.map(str::to_string),
+            outcome: Some(Outcome::Program(1)),
+            ..TurnEnd::default()
+        };
+        // The message went into its input before it ended, or did not; an ACP agent opened no conversation.
+        let broken = format!("{NOT_WRITTEN}: Broken pipe (os error 32)");
+        let not_opened = format!("{}: it ended", acp::NOT_OPENED);
+        for error in [None, Some(broken.as_str()), Some(not_opened.as_str())] {
+            assert!(ended_unasked(&gone(error)), "{error:?}");
+        }
+        // It said something, on either output; Workroom ended it; the sandbox refused it; something else ended it.
+        let mut others = [
+            gone(None),
+            gone(Some("a line longer than 16 MiB")),
+            gone(None),
+            gone(None),
+            gone(None),
+        ];
+        others[0].heard = true;
+        others[2].stderr = "No conversation found".into();
+        others[3].outcome = Some(Outcome::Fence("no room".into()));
+        others[4].outcome = Some(Outcome::Killed(9));
+        for end in others {
+            assert!(!ended_unasked(&end), "{:?} {:?}", end.error, end.outcome);
         }
     }
 }

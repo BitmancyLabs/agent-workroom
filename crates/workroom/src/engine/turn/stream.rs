@@ -59,6 +59,7 @@ impl Engine {
         if line.trim().is_empty() {
             return;
         }
+        end.heard = true;
         // Before anything is stored or shown: a sign-in token an agent printed goes no further than this line.
         let line = &*redact(line);
         self.frame(ctx, "in", line);

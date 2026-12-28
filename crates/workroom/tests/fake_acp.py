@@ -63,6 +63,8 @@ What it does is written in the prompt, one command a line; other lines are ignor
                            `pi` (a marked line of Workroom's extension) or `turn` (the turn's own, in the answer)
   after                    what `used antigravity` said last is said once more after the answer, with a new title
   vanish FILE              write one more line to FILE, say nothing, and end at once, as one the system ended
+  vanishmute FILE          the same before it has said anything of the turn, not even that it began, and by itself, with
+                           code 1
   mcp                      say which MCP servers its conversation was opened with (`mcpServers` of `session/new` or
                            `session/load`)
   net HOST PORT            ask the sandbox's proxy for a tunnel to HOST:PORT, and say its answer
@@ -458,6 +460,11 @@ def run_prompt(msg):
         update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": only[0]}})
         out({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "end_turn"}})
         return
+    for line in prompt.split("\n"):
+        if line.strip().startswith("vanishmute "):
+            with open(line.strip().split(" ", 1)[1], "a") as f:
+                f.write("done\n")
+            os._exit(1)
     last = f"turn {conversation['turns']} of this conversation" + (" (loaded)" if conversation.get("loaded") else "")
     say(sid, last)
     # A conversation whose reply was cut off (`cutoff`): asked to go on, it is cut again, or goes on once.
