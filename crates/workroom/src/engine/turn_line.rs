@@ -1157,11 +1157,21 @@ impl Engine {
             });
         let mut go = Vec::new();
         for (e, _, v) in look.line {
-            if v == Verdict::Goes && room.starting.insert(e.task_id) {
+            if v == Verdict::Goes && self.stands_so(&e) && room.starting.insert(e.task_id) {
                 go.push(e);
             }
         }
         (go, still)
+    }
+
+    /// Whether a turn of the line is there as the look read it. What held it may have ended after that, and have changed
+    /// its row: the start of a paused agent has the turn take the agent as its file is now. Then the next look starts it,
+    /// which whoever changes the line asks for.
+    fn stands_so(&self, e: &Entry) -> bool {
+        e.behind
+            || self
+                .line_entry(e.task_id)
+                .is_some_and(|now| now.row == e.row)
     }
 
     fn start_from_line(self: &Arc<Self>, e: &Entry) {
@@ -2308,5 +2318,42 @@ mod tests {
         assert!(ask(), "it starts no sooner than the reset");
         rests(now() - 1);
         assert!(!ask(), "after it, its place is kept again");
+    }
+
+    /// The look reads the line first, and then what holds each turn: a pause that ends in between is over for a turn whose
+    /// row was read before it, and that row does not say yet that the agent is to be taken as its file is now.
+    #[test]
+    fn a_turn_whose_agent_starts_again_during_a_look_does_not_begin_as_it_stood_before() {
+        let (_dir, e) = engine("line-during-look", "");
+        e.accept_consent(&crate::consent::hash(&e.facts())).unwrap();
+        let sql = |all: &str| {
+            e.db(|c| c.execute_batch(all).map_err(|e| e.to_string()))
+                .unwrap()
+        };
+        for _ in 0..12 {
+            line_up(&e, task(&e), "p", "person", composer::Extra::default());
+        }
+        sql("UPDATE tasks SET named_agent = 'nia'");
+        for round in 0..20 {
+            sql("UPDATE turn_line SET anew = 0, now = 1;
+                 INSERT INTO agent_pauses (org, agent, life, name, since, person_id) VALUES ('default', 'nia', 0, 'Nia', 1, '')");
+            lock(&e.room).starting.clear();
+            let go = std::thread::scope(|s| {
+                let looks = s.spawn(|| {
+                    let since = Instant::now();
+                    loop {
+                        let (go, _) = e.line_next();
+                        if !go.is_empty() || since.elapsed() > Duration::from_secs(20) {
+                            return go;
+                        }
+                    }
+                });
+                std::thread::sleep(Duration::from_millis(5 + round));
+                sql("BEGIN IMMEDIATE; DELETE FROM agent_pauses; UPDATE turn_line SET anew = 1; COMMIT");
+                looks.join().unwrap()
+            });
+            assert!(!go.is_empty(), "round {round}: none starts");
+            assert!(go.iter().all(|e| e.row["anew"] == 1), "round {round}");
+        }
     }
 }
