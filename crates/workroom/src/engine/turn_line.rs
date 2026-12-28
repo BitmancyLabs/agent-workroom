@@ -435,6 +435,8 @@ impl Engine {
         let mut row = behind.into_iter().find(turn_behind::is_steps_start)?;
         row["task_id"] = json!(ask.task_id);
         row["since"] = ask.row["since"].clone();
+        // Its agent as the file is now, as where it comes up (`come_up_in`): what held it may have been its pause.
+        row["anew"] = json!(1);
         if ask.let_go {
             row["now"] = ask.row["now"].clone();
         }
@@ -2355,5 +2357,31 @@ mod tests {
             assert!(!go.is_empty(), "round {round}: none starts");
             assert!(go.iter().all(|e| e.row["anew"] == 1), "round {round}");
         }
+    }
+
+    /// A step's start that waits behind Workroom's request to combine takes its agent as its file is now, as one that comes
+    /// up does: the pause that held both may have been the time in which the file was changed.
+    #[test]
+    fn a_start_in_place_of_a_request_takes_its_agent_anew() {
+        let (_dir, e) = engine("line-instead-anew", "");
+        e.accept_consent(&crate::consent::hash(&e.facts())).unwrap();
+        let t = task(&e);
+        line_up(&e, t, "step", "workflow", composer::Extra::default());
+        let ask = composer::Extra {
+            ask: writer::Ask::Combine,
+            ..composer::Extra::default()
+        };
+        line_up(&e, t, "combine", "workroom", ask);
+        let sql = |all: &str| {
+            e.db(|c| c.execute_batch(all).map_err(|e| e.to_string()))
+                .unwrap()
+        };
+        sql("UPDATE tasks SET named_agent = 'nia';
+             INSERT INTO agent_pauses (org, agent, life, name, since, person_id) VALUES ('default', 'nia', 0, 'Nia', 1, '')");
+        assert!(e.line_next().0.is_empty(), "held by the pause");
+        sql("BEGIN IMMEDIATE; DELETE FROM agent_pauses; UPDATE turn_line SET anew = 1; COMMIT");
+        let (go, _) = e.line_next();
+        assert!(go.len() == 1 && go[0].behind && go[0].text("prompt") == "step");
+        assert_eq!(go[0].row["anew"], 1);
     }
 }
