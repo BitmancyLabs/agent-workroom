@@ -109,7 +109,7 @@ def together_work(base, others):
     n = len(h.task(t)["turns"])
     h.prompt(t, "writenow ../more/login-keys/e.txt fifth\nleak ../more/papers/leak.txt\nwritenow ../more/papers/f.txt sixth\nsleepfirst 120\nwritenow g.txt seventh")
     until(lambda: (pathlib.Path(h.home) / "sessions").glob("s*/more/papers/f.txt").__next__() if list((pathlib.Path(h.home) / "sessions").glob("s*/more/papers/f.txt")) else None, "the agent's files")
-    h.kill(); h.start()
+    h.kill(); h.start(cut_waits=True)
     until(lambda: h.task(t)["turns"][n]["state"] == "interrupted", "the cut turn to be brought back")
     check(show(login, "e.txt") == "fifth" and show(docs, "f.txt") == "sixth" and git(of(docs), "ls-files", "leak.txt") == "",
           "killed in the middle, what it had written in each comes back and is kept, but for the token")

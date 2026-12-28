@@ -159,14 +159,24 @@ class Workroom:
         self.env.update(WORKROOM_TEST_WHOLE_LINES="1")
         self.env.update(extra_env or {})
 
-    def start(self, back=True):
+    def start(self, back=True, cut_waits=False):
         """Start Workroom and wait for its page. The page opens before the work of turns the last stop cut is brought
-        back; with `back` this waits for that too, so that a part can read right away what a start leaves behind."""
+        back; with `back` this waits for that too, so that a part can read right away what a start leaves behind.
+
+        A turn that the last stop cut starts again by itself at the first look of the clock, 5 seconds after the start. A part
+        that does something in the task before that says `cut_waits`, or it has 5 seconds for it, which a busy machine
+        takes longer than: the clock of this start is a day behind, so the turn's time has not come."""
+        env = dict(self.env)
+        if cut_waits:
+            assert "WORKROOM_TEST_CLOCK_FILE" not in env, "the part has a clock of its own: put that one back instead"
+            behind = pathlib.Path(self.home).parent / f"{pathlib.Path(self.home).name}-clock"
+            behind.write_text(str(-24 * 3600))
+            env["WORKROOM_TEST_CLOCK_FILE"] = str(behind)
         # "Before you start" is read and accepted as a person would in a terminal, for the settings of this start.
         if self.accept:
             subprocess.run([WORKROOM, "consent", "accept", CONSENT, "--home", str(self.home)], env=self.env, check=True,
                            capture_output=True, text=True)
-        self.proc = subprocess.Popen([str(self.program), "start", "--home", str(self.home), "--port", "0"], env=self.env,
+        self.proc = subprocess.Popen([str(self.program), "start", "--home", str(self.home), "--port", "0"], env=env,
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         self.url = first_line(self.proc, str(pathlib.Path(self.home).name)).split(" is at ")[1].strip().rstrip("/")
         end = time.time() + 60
