@@ -105,13 +105,16 @@ impl Engine {
     /// when two looks in a row say so, the second begun once the first has ended.
     fn task_status_when(&self, task_id: i64, wait: u64, row_read: impl Fn()) -> R<Value> {
         let until = Instant::now() + Duration::from_secs(wait.min(LONGEST_WAIT));
-        let mut before = "";
+        let (mut before, mut choice) = ("", false);
         loop {
             let all = waits::HoldsAll::default();
             let (task, standing, own) = self.standing_when(task_id, &all, &row_read)?;
+            // Of one that goes on by itself this is asked when its word is new, not at every look: it may run git.
             let at_rest = !GOES_ON.contains(&standing);
+            choice = (at_rest || choice || standing != before) && self.choice_waits(&task);
+            let at_rest = at_rest || choice;
             if standing == before && at_rest || !at_rest && Instant::now() >= until {
-                return self.status_of(task, standing, &own);
+                return self.status_of(task, standing, choice, &own);
             }
             before = standing;
             if !at_rest {
@@ -141,7 +144,10 @@ impl Engine {
         let mut tasks: Vec<Value> = rows
             .iter()
             .filter_map(|r| self.standing(r["id"].as_i64()?, &all_held).ok())
-            .map(|(task, standing, own)| self.in_short(task, standing, &own))
+            .map(|(task, standing, own)| {
+                let choice = self.choice_waits(&task);
+                self.in_short(task, standing, choice, &own)
+            })
             .collect();
         // One row for all attempts at the same work; those that were not kept beside the other discarded tasks.
         tried.retain(|a| project.is_none_or(|p| a["project_id"] == json!(p)));
@@ -360,8 +366,50 @@ impl Engine {
         Ok(self.word_of_files(task, || rows.unfetched.contains(&task_id)))
     }
 
-    fn in_short(&self, mut task: Value, standing: &str, own: &AtOnce) -> Value {
-        let next = self.whose_move(&task, standing, own);
+    /// Whether an update of the task waits for the person to choose between two versions of a file, and Workroom takes
+    /// that choice now (`settle_now` in `versions.rs`). Its last turn does not say it: there may have been none, or one
+    /// since that failed.
+    ///
+    /// For nearly every task this is one look at whether a file is there. Git is asked only of one that rests in the
+    /// middle of an update in which the person was asked, and git's word is the last: a file that is settled waits for
+    /// nobody, whoever settled it.
+    fn choice_waits(&self, task: &Value) -> bool {
+        let id = task["id"].as_i64().unwrap_or(0);
+        let wt = Path::new(task["worktree"].as_str().unwrap_or(""));
+        if TaskState::of(task) != Some(TaskState::Idle) {
+            return false;
+        }
+        let Some(began) = worktree::merge_began(wt) else {
+            return false;
+        };
+        let began = began
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        // An ask of an earlier update, which is over, is none of this one.
+        let asked = self.db(|c| {
+            db::one(
+                c,
+                "SELECT id FROM events WHERE task_id = ?1 AND kind = 'note' AND ts >= ?2 AND json_valid(data) \
+                 AND json_extract(data, '$.ask_versions') IS NOT NULL LIMIT 1",
+                params![id, began],
+            )
+        });
+        asked.is_ok_and(|a| a.is_some())
+            && matches!(self.running_session(id), Ok(None))
+            && !lock(&self.following).contains_key(&id)
+            && !self.in_line(id)
+            && self.not_while_flowing(id).is_ok()
+            && worktree::unsettled(wt).is_ok_and(|open| !open.is_empty())
+    }
+
+    /// `choice`: [`Engine::choice_waits`].
+    fn in_short(&self, mut task: Value, standing: &str, choice: bool, own: &AtOnce) -> Value {
+        // What stops its work already stays the reason.
+        let word = match choice && !whose_move::STOPS.contains(&standing) {
+            true => "choice",
+            false => standing,
+        };
+        let next = self.whose_move(&task, word, own);
         self.say_runs_as(&mut task);
         let project = self
             .row("projects", task["project_id"].as_i64().unwrap_or(0))
@@ -377,7 +425,7 @@ impl Engine {
             _ => Value::Null,
         };
         json!({
-            "quick_check": quick, "step_waits": step_waits,
+            "quick_check": quick, "step_waits": step_waits, "choice_waits": choice,
             "id": task["id"], "title": task["title"], "project": project["name"], "project_id": task["project_id"],
             "state": task["state"], "standing": standing, "needs_you": next["who"] == "you", "move": next,
             "runs_as": task["runs_as"], "runs_as_name": task["runs_as_name"], "agent": actions::own_agent_of(&task)["agent_name"],
@@ -385,7 +433,7 @@ impl Engine {
         })
     }
 
-    fn status_of(&self, task: Value, standing: &str, own: &AtOnce) -> R<Value> {
+    fn status_of(&self, task: Value, standing: &str, choice: bool, own: &AtOnce) -> R<Value> {
         let id = task["id"].as_i64().unwrap_or(0);
         let check = match self.last_check(id) {
             Value::Null => Value::Null,
@@ -453,9 +501,10 @@ impl Engine {
             "went_in_check": if after_merge { self.not_passed(id, task["head_sha"].as_str().unwrap_or("")) } else { Value::Null },
             "after_finish": if after.is_null() { Value::Null } else { json!({"state": after["after_finish"], "text": after["text"]}) },
         });
-        if let (Some(out), Value::Object(short)) =
-            (out.as_object_mut(), self.in_short(task, standing, own))
-        {
+        if let (Some(out), Value::Object(short)) = (
+            out.as_object_mut(),
+            self.in_short(task, standing, choice, own),
+        ) {
             out.extend(short);
         }
         self.say_attempt(&mut out, "move");
@@ -710,6 +759,62 @@ mod tests {
             e.task_status(id, 0).unwrap()["after_finish"]["state"],
             "failed"
         );
+    }
+
+    #[test]
+    fn a_choice_waits_from_its_ask_until_git_has_no_such_file_open() {
+        let (dir, e) = engine("standing-choice");
+        let hash = e.consent_view().unwrap()["hash"].clone();
+        e.accept_consent(hash.as_str().unwrap()).unwrap();
+        let wt = dir.path().join("copy");
+        let git = |script: &str| {
+            let script = format!("git() {{ command git -c user.name=a -c user.email=a@example.invalid \"$@\"; }}\n{script}");
+            let mut sh = std::process::Command::new("sh");
+            sh.args(["-c", &script]).current_dir(&wt).output().unwrap();
+        };
+        std::fs::create_dir(&wt).unwrap();
+        git("git init -q -b main . && echo a | tee gone text && git add . && git commit -qm a && git checkout -qb task \
+             && echo b | tee gone text && git commit -qam b && git checkout -q main && git rm -q gone && echo c > text \
+             && git commit -qam c && git checkout -q task; git merge -q main");
+        assert_eq!(worktree::unsettled(&wt).unwrap().len(), 1);
+        let id = task(&e, "idle", "done");
+        let set = |sql: &str| e.db(|c| db::exec(c, sql, params![id])).unwrap();
+        e.db(|c| {
+            let sql = "UPDATE tasks SET worktree = ?1 WHERE id = ?2";
+            db::exec(c, sql, params![wt.to_str(), id])
+        })
+        .unwrap();
+        let waits = || e.task_status(id, 0).unwrap()["choice_waits"] == true;
+        assert!(!waits(), "nobody was asked");
+        event(
+            &e,
+            id,
+            "note",
+            json!({"text": "x", "ask_versions": ["gone"]}),
+        );
+        assert!(waits());
+        set("UPDATE turns SET state = 'failed', outcome = 'other' WHERE session_id = (SELECT id FROM sessions WHERE task_id = ?1)");
+        assert!(waits(), "whatever became of a turn since");
+        // A turn that a restart holds goes on by itself, and the choice can be made meanwhile: a wait ends at once.
+        set("INSERT INTO resume_after_limit (session_id, task_id, at, since, prompt, why) VALUES (1, ?1, 9, 1, 'p', 'restart')");
+        let (asked, now) = (Instant::now(), e.task_status(id, 20).unwrap());
+        assert_eq!(
+            (&now["standing"], &now["choice_waits"]),
+            (&json!("restarting"), &json!(true))
+        );
+        assert!(now["move"]["why"] == "choice" && asked.elapsed() < Duration::from_secs(10));
+        set("DELETE FROM resume_after_limit WHERE task_id = ?1");
+        let follows = e.following(id);
+        assert!(!waits(), "a turn's end is not over");
+        drop(follows);
+        // The ask of an update before this one.
+        set("UPDATE events SET ts = 5 WHERE task_id = ?1");
+        assert!(!waits());
+        set("UPDATE events SET ts = 4000000000 WHERE task_id = ?1");
+        assert!(waits());
+        // Chosen, and a text is left for the agent: the update is under way still.
+        git("git rm -q gone");
+        assert!(worktree::merging(&wt) && !waits());
     }
 
     #[test]

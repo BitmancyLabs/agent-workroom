@@ -50,12 +50,21 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
 | `choose TASK WORD [TEXT]` | Chooses that outcome of the workflow step the task is in, with words for the next agent if you like |
 | `move TASK STEP [TEXT]` or `move TASK --again [TEXT]` | Moves the task to that step of its workflow, by the step's id or name, or runs its present step once more |
 | `update TASK` | Brings newer work of the base branch into the task |
+| `keep TASK WORD` or `keep TASK FILE=WORD...` | Chooses which version of a file to keep, where an update of the task waits for that: `mine` (the project's version, whoever made it), `agent` (the task's) or `both`. One word is for every file that waits |
 | `check TASK` | Runs the project's check on the task's last commit, as "Run the check" on the page does. Use it when a check failed for a reason outside the work, such as a service that was down: only what the check then finds counts. It does not wait for the end; `wait` does. `--stop` stops the check that runs |
 | `finish TASK` | Merges it, as Finish on the page does. Closes one that changed no file |
 | `done TASK` | Closes a task that changed no file: there is nothing to bring in. Its answer stays readable, and `send` opens it again |
 | `hand-over TASK` | Gives the task to the person: the next move is theirs. `--why TEXT` says why, on the page too |
 
 - **The text** of `start`, `send`, `choose` and `move` is an argument, `-` for standard input, or `--file FILE`.
+- **When an update waits for a choice** between two versions of a file, `show`, `wait` and `list` say so, however the
+  task's last turn ended, and `wait` ends with 3. `show` and `wait` name each file, what each word keeps of it and what is
+  then in no file, and print the commands that go on. While the agent works, its turn waits in line or its workflow acts
+  on the task, Workroom takes no choice, and the task reads as it does then. `keep` takes a word for every file that waits,
+  or sends nothing and ends with 2. The word comes after the last `=`; a name that starts with a dash goes after `--`.
+  Where one side removed the file, `both` keeps the changed one. `keep` then says what was kept, and whether the update is
+  through or an agent goes on with other files. Where Workroom refuses, `keep` prints its words and ends with 1. That can also
+  be after the choice was kept, where the agent could not be asked to go on: `show` says how the task stands.
 - **To send work back in a workflow**, use `move` or `choose`: at a step where a message starts nothing, `send` reaches
   the task's agent but leaves the task in its step, so the steps after it do not run again.
 - **The project** is the one whose folder you are in, or `--project` with its name, folder or id.
@@ -164,9 +173,9 @@ any program that runs as you can give any name.
 | Exit code | Meaning |
 |---|---|
 | 0 | It was done. For `wait`: the work is there (ready to finish, an answer to read, finished, or closed with nothing to bring in) |
-| 1 | It could not be done. For `wait`: the task went wrong (a failed or stopped turn, a failed check, a quick check that found something, a failed command after Finish, discarded) |
+| 1 | It could not be done. For `wait`: the task went wrong (a failed or stopped turn with no choice between two versions waiting, a failed check, a quick check that found something, a failed command after Finish, discarded) |
 | 2 | The command was called wrongly |
-| 3 | `wait` only: the task needs an answer or a decision, or was never started |
+| 3 | `wait` only: the task needs an answer or a decision, such as which version of a file to keep, or was never started |
 | 4 | `wait` only: the time is up, and the task still works or could not be read during an update |
 
 A command that changes something reads the task once more after it, to print how it stands. When that fails, such as
@@ -195,6 +204,7 @@ In both:
 |---|---|
 | `id`, `title`, `project`, `project_id`, `created_ts` | The task |
 | `standing` | Where it stands, in one word (below) |
+| `choice_waits` | `true` while an update of it waits for a choice between two versions of a file that can be made now. `standing` stays what it was, such as `ready` or `failed`: look at this first. `wait` ends with 3 then, whatever `standing` says |
 | `needs_you` | `true` when the next move is the person's, also to finish it or to read its answer |
 | `move` | Whose move it is: `who` (`you`, `maker`, or empty for nobody), `why`, `maker` (`kind`, `id`, `name`), `since` (when it began to wait for the maker), `seen` (when the maker was last heard of), `quiet` (too long ago), and `words` |
 | `runs_as`, `runs_as_name` | The agent program or account that runs it: `claude`, `Claude Code` |
@@ -209,8 +219,10 @@ For one task also:
 |---|---|
 | `waiting` | What waits for an answer. Each has a `kind`: `permission`, `plan` or `question` (with the number `request`), `folder` or `workflow` |
 | `workflow` | With `show`, `wait`, `answer`, `choose` and `move`: its `step`, the outcomes that step offers (`offered`: `word`, `to`), and all `steps`. `null` on the built-in workflow |
+| `versions` | With `show` and `wait`, only while `choice_waits`: the files that wait (`versions`: `file`, `says`, `theirs` and `ours` with `who` and `removed`, `second`, `went`, `came`), and whether its agent can combine them or bring the change over (`agent`) |
+| `kept` | After `keep`: what Workroom said of it, line by line: `text`, and `file` where the line is about one |
 | `moved` | After `choose` and `move`: the `step` it was put into, and `agent_started`: `false` when its step ended and started none, `null` while the step still runs and none has started yet |
-| `not_read` | Only after a command that did what it was asked and could not read the task afterwards, or a `start` that got no more answer once the task was made: why, in words. Of the other keys there are then only `id` and what the action itself answered (`moved`, `merge_commit`, `agent_started`) |
+| `not_read` | Only after a command that did what it was asked and could not read the task afterwards, or a `start` that got no more answer once the task was made: why, in words. Of the other keys there are then only `id` and what the action itself answered (`moved`, `kept`, `merge_commit`, `agent_started`) |
 | `agent_started` | Only after a `start` that got no more answer once the task was made: `null`, as whether its agent started is not known |
 | `last_reply` | The agent's last words: `ts`, `text`. `null` before it said any |
 | `last_turn` | Its last turn that ended: `state`, `outcome` (of one that Workroom's end cut: how often, and whether it goes on by itself), `ended_ts` |
@@ -274,6 +286,8 @@ curl http://127.0.0.1:7480/api/tasks/12/start -H 'content-type: application/json
   says that it waits, and the page answers it. "Always allow" is on the page too.
 - **Show the diff:** `git diff` with the task's `branch`, or the page. For a plain folder, `finish` takes every
   changed file; choosing among them is on the page.
+- **Show or fetch a version of a file that waits for a choice,** or have the agent look where the change to a removed file
+  belongs: on the page. So is the choice that a Finish into a plain folder asks for.
 - **Attach files or set a goal at the start:** on the page.
 - **Quick chats** are not in the list.
 - **Wait for several tasks at once:** run one `wait` for each.

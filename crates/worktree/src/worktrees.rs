@@ -331,16 +331,19 @@ pub fn remove_branch_if_held(repo: &Path, branch: &str, base: &str) -> Result<bo
 /// Whether a merge is in progress in this folder, by git's own files alone: no git program is started, so it may be asked
 /// at every turn.
 pub fn merging(dir: &Path) -> bool {
+    merge_began(dir).is_some()
+}
+
+/// When the merge in progress in this folder began, asked the same way; none when there is none.
+pub fn merge_began(dir: &Path) -> Option<std::time::SystemTime> {
     let dot = dir.join(".git");
     let git_dir = match std::fs::read_to_string(&dot) {
         // A worktree's is a file that says where its folder is.
-        Ok(text) => match text.trim().strip_prefix("gitdir:") {
-            Some(at) => dir.join(at.trim()),
-            None => return false,
-        },
+        Ok(text) => dir.join(text.trim().strip_prefix("gitdir:")?.trim()),
         Err(_) => dot,
     };
-    dir.is_absolute() && git_dir.join("MERGE_HEAD").is_file()
+    let file = git_dir.join("MERGE_HEAD").metadata().ok()?;
+    (dir.is_absolute() && file.is_file()).then(|| file.modified().ok())?
 }
 
 /// The commit a merge in progress in this folder is bringing in, if there is one.
