@@ -614,6 +614,20 @@ try {
     assert.equal(time.ago(undefined, now), "");
     assert.equal(time.ago(0, now), "");
   });
+  check("a length of time is as the working line has it under an hour, then hours and minutes, and days from two on", () => {
+    assert.deepEqual([0, 59, 245, 3599, 3600, 45_700, 2 * 86400 - 1, 2 * 86400, 3 * 86400 + 5].map(time.longWords),
+      ["0s", "59s", "4m 05s", "59m 59s", "1h 00m", "12h 41m", "47h 59m", "2 days", "3 days"]);
+  });
+  check("what a task waited for is said on its page in the command's words, for every reason the server gives", () => {
+    const read = (file) => readFileSync(join(app, file), "utf8");
+    const between = (text, from, to) => text.split(from)[1].split(to)[0];
+    const keys = [...between(read("../src/engine/task_times.rs"), "fn word(self)", "\n    }\n").matchAll(/Why::\w+ => "(\w+)"/g)].map((m) => m[1]).sort();
+    const command = Object.fromEntries([...between(read("../src/task_cli/said.rs"), "fn waited_for(", "\n}\n").matchAll(/"(\w+)" => "([^"]+)"/g)].map((m) => [m[1], m[2]]));
+    const page = Object.fromEntries([...between(read("src/task/TimesCard.tsx"), "const WAITS", "\n};").matchAll(/^ {2}(\w+): "([^"]+)",$/gm)].map((m) => [m[1], m[2]]));
+    assert.ok(keys.length > 10, `only ${keys.length} found`);
+    assert.deepEqual(Object.keys(page).sort(), keys);
+    assert.deepEqual(page, command);
+  });
   check("how far a time is, in words, either way", () => {
     assert.equal(time.rel(now - 30, now), "just now");
     assert.equal(time.rel(now + 30, now), "in under a minute");

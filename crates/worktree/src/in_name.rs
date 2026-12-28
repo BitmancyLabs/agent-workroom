@@ -6,13 +6,42 @@
 //! there before the task began goes along as it is: the base's own commits, where they are not online yet.
 //!
 //! **In the person's name**, with their address: a pre-push check for a public remote allows their own. The agent that
-//! wrote it is named in an `Assisted-by:` line. The task's branch is not touched.
+//! wrote it is named in an `Assisted-by:` line, by its program ([`Message`]). The task's branch is not touched.
 //!
 //! **The same every time** for the same work, its date being that of the work's newest commit: the commit a person was
 //! shown before a push is the one that goes. A later push of more work goes on top of the last one sent
 //! ([`last_sent`]), so it needs no force.
 
 use super::*;
+use std::collections::BTreeMap;
+
+/// The name of each account's program, by the account's id, which the commits of its turns are made under.
+pub type Programs = BTreeMap<String, String>;
+
+static NO_PROGRAMS: Programs = Programs::new();
+
+/// What a commit made for the project says. An account's id is the person's own word (a customer's name, say) and none of
+/// the project's readers' business: each agent is named by its program, and one that `programs` does not know is "Agent".
+/// Text alone knows none.
+#[derive(Clone, Copy)]
+pub struct Message<'a> {
+    pub text: &'a str,
+    pub programs: &'a Programs,
+}
+
+impl<'a> From<&'a str> for Message<'a> {
+    fn from(text: &'a str) -> Self {
+        let programs = &NO_PROGRAMS;
+        Message { text, programs }
+    }
+}
+
+impl<'a> Message<'a> {
+    /// What the message calls the agent whose turns were committed under `id`.
+    pub(crate) fn agent(self, id: &str) -> &'a str {
+        self.programs.get(id).map_or("Agent", String::as_str)
+    }
+}
 
 /// Where the commit that was last sent of a branch is kept, for each address it went to (`SENT/PLACE/BRANCH`).
 const SENT: &str = "refs/workroom/sent";
@@ -85,7 +114,13 @@ pub fn forget_sent(repo: &Path, place: Option<&str>, branch: &str) -> Result<(),
 
 /// Who made the commits of `tip` that none of `on` has, as lines for a message: each agent as `Assisted-by:`, anybody
 /// else but the person and this program as `Co-Authored-By:`.
-fn made_by(repo: &Path, tip: &str, on: &[String], person: &str) -> Result<Vec<String>, String> {
+fn made_by(
+    repo: &Path,
+    tip: &str,
+    on: &[String],
+    person: &str,
+    message: Message,
+) -> Result<Vec<String>, String> {
     let mut args = vec!["log", "--reverse", "--format=%an%x00%ae", tip, "--not"];
     args.extend(on.iter().map(String::as_str));
     let mut lines: Vec<String> = Vec::new();
@@ -95,8 +130,8 @@ fn made_by(repo: &Path, tip: &str, on: &[String], person: &str) -> Result<Vec<St
         };
         let name = name.trim();
         let line = match mail {
+            AGENT_EMAIL => format!("Assisted-by: {} (Workroom)", message.agent(name)),
             _ if name.is_empty() => continue,
-            AGENT_EMAIL => format!("Assisted-by: {name} (Workroom)"),
             EMAIL => continue,
             mail if mail.eq_ignore_ascii_case(person) => continue,
             mail => format!("Co-Authored-By: {name} <{mail}>"),
@@ -111,14 +146,15 @@ fn made_by(repo: &Path, tip: &str, on: &[String], person: &str) -> Result<Vec<St
 /// The commit to send for the work at `tip`: its files, as one commit by `person` (name, mail) that follows `on`, and
 /// `last`, the one sent before. `last` itself where it has all of that already; `tip` where nothing in it is new.
 /// `tip` has to have each of `on`: what one of them has besides would be undone.
-pub fn one_commit_by(
+pub fn one_commit_by<'a>(
     repo: &Path,
     tip: &str,
     on: &[String],
     last: Option<&str>,
-    message: &str,
+    message: impl Into<Message<'a>>,
     person: (&str, &str),
 ) -> Result<String, String> {
+    let message = message.into();
     for commit in on {
         if !is_ancestor(repo, commit, tip)? {
             return Err(format!("the work does not have {commit} in it"));
@@ -140,10 +176,11 @@ pub fn one_commit_by(
         // The one sent before comes first: what is new since then is what the commit shows.
         parents.sort_by_key(|p| p != last);
     }
-    let lines = made_by(repo, tip, on, person.1)?;
+    let lines = made_by(repo, tip, on, person.1, message)?;
+    let text = message.text.trim_end();
     let message = match lines.is_empty() {
-        true => format!("{}\n", message.trim_end()),
-        false => format!("{}\n\n{}\n", message.trim_end(), lines.join("\n")),
+        true => format!("{text}\n"),
+        false => format!("{text}\n\n{}\n", lines.join("\n")),
     };
     let date = one_line(repo, &["log", "-1", "--format=@%ct %ci", tip])?;
     // The seconds, and the zone they were written in.
@@ -166,12 +203,12 @@ pub fn one_commit_by(
 }
 
 /// [`one_commit_by`] the person, as their git settings name them (this program where they name nobody).
-pub fn one_commit(
+pub fn one_commit<'a>(
     repo: &Path,
     tip: &str,
     on: &[String],
     last: Option<&str>,
-    message: &str,
+    message: impl Into<Message<'a>>,
 ) -> Result<String, String> {
     let (name, mail) = person_identity(repo);
     one_commit_by(repo, tip, on, last, message, (&name, &mail))

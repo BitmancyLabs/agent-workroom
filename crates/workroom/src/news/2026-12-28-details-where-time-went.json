@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-28",
+  "time": "20:15",
+  "kind": "new",
+  "title": "A task's Details say where its time went",
+  "body": "How long agents worked, how much of that they waited for tools, how long checks ran, and what the task waited for. Below that are the three things that took longest.",
+  "open": "",
+  "moved": []
+}

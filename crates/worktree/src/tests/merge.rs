@@ -60,8 +60,8 @@ fn a_task_lands_as_one_commit_and_what_a_turn_wrote_and_a_later_one_took_away_is
         "{message}"
     );
     assert!(
-        message.contains("Co-Authored-By: "),
-        "the agent is named beside the person: {message}"
+        message.contains("Co-Authored-By: Agent <"),
+        "the agent is named beside the person, not by its id: {message}"
     );
 }
 

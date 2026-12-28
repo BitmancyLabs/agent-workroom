@@ -927,6 +927,10 @@ impl Engine {
         let repo = Path::new(project.folder());
         let base = project.base_branch();
         let was = task["base_sha"].as_str().unwrap_or("");
+        let message = worktree::Message {
+            text: message,
+            programs: &self.programs(),
+        };
         worktree::merge(repo, base, was, head, message).map_err(|e| match e {
             worktree::NotMerged::Clash(files) => combine_first(
                 base,

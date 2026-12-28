@@ -95,6 +95,22 @@ fn what_a_later_turn_took_out_is_not_sent() {
 }
 
 #[test]
+fn an_accounts_id_is_not_in_the_commit_that_is_pushed() {
+    let _one = lock(&ONE);
+    let (p, _, there) = online("push-account");
+    let id = p.task("b.txt", "two\n");
+    p.accounts_work(id);
+    assert!(push(&p, id).starts_with("Pushed "));
+    let commits = format!("main..task/t{id}");
+    let log = git(&there, &["log", "--format=fuller", &commits]);
+    assert_eq!(
+        Place::named(&log, "Assisted-by: "),
+        ["Agent", "Claude Code", "Antigravity CLI"],
+        "{log}"
+    );
+}
+
+#[test]
 fn more_work_is_pushed_on_top_and_anybody_elses_commit_is_not_undone() {
     let _one = lock(&ONE);
     let (p, here, there) = online("push-again");

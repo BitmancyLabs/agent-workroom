@@ -271,7 +271,8 @@ pub(crate) fn in_the_way(repo: &Path, range: &str, again: &str) -> Result<Option
 }
 
 /// Put a task's work on the base branch, in the project's own folder, as ONE new commit on the base (a squash merge):
-/// the person's name on it, and each other author of the task's commits named in a `Co-Authored-By` line. The base
+/// the person's name on it, and each other author of the task's commits named in a `Co-Authored-By` line, an agent by its
+/// program ([`Message`]). The base
 /// branch must be the one checked out there. `commit` is the full hash of what the person read: work that reached
 /// the task's branch after it does not come along. A merge that does not go through is taken back.
 ///
@@ -283,15 +284,15 @@ pub(crate) fn in_the_way(repo: &Path, range: &str, again: &str) -> Result<Option
 /// onto the base ([`own_change`]), not what the old base held besides.
 ///
 /// Work that joined the newest version online ([`merge_online_in`]) brings it along: the commit follows both.
-pub fn merge(
+pub fn merge<'a>(
     repo: &Path,
     base: &str,
     was: &str,
     commit: &str,
-    message: &str,
+    message: impl Into<Message<'a>>,
 ) -> Result<String, NotMerged> {
     let own = own_change(repo, was, base, commit)?;
-    let message = finish_message(repo, base, was, commit, message)?;
+    let message = finish_message(repo, base, was, commit, message.into())?;
     let (how, online) = match own {
         Some(_) => (How::Pick, None),
         None => (How::Squash, online_in(repo, base, commit)),
@@ -308,7 +309,7 @@ pub(crate) fn finish_message(
     base: &str,
     was: &str,
     commit: &str,
-    message: &str,
+    message: Message,
 ) -> Result<String, String> {
     let (_, email) = person_identity(repo);
     let tip = head_of(repo, base)?;
@@ -319,16 +320,17 @@ pub(crate) fn finish_message(
     };
     // Whoever wrote what is online already has it under their own name there.
     let online = online_in(repo, base, commit);
-    let others =
-        authors_besides(repo, since, commit, online.as_deref(), &email).unwrap_or_default();
+    let others = authors_besides(repo, since, commit, online.as_deref(), &email, message)
+        .unwrap_or_default();
+    let text = message.text;
     if others.is_empty() {
-        return Ok(message.to_string());
+        return Ok(text.to_string());
     }
     let lines: Vec<String> = others
         .iter()
         .map(|a| format!("Co-Authored-By: {a}"))
         .collect();
-    Ok(format!("{message}\n\n{}", lines.join("\n")))
+    Ok(format!("{text}\n\n{}", lines.join("\n")))
 }
 
 /// Why a merge into the project did not happen. Nothing changed there.
@@ -371,13 +373,14 @@ enum How {
 }
 
 /// The authors of the commits `since..commit`, as `Name <email>`, first seen first, leaving out `email` (the person)
-/// and the commits of `online`.
+/// and the commits of `online`. An agent has the name that `message` gives it.
 fn authors_besides(
     repo: &Path,
     since: &str,
     commit: &str,
     online: Option<&str>,
     email: &str,
+    message: Message,
 ) -> Result<Vec<String>, String> {
     let range = format!("{since}..{commit}");
     let not_online = online.map(|o| format!("^{o}"));
@@ -386,12 +389,16 @@ fn authors_besides(
     let out = git(repo, &args)?;
     let mut seen: Vec<String> = Vec::new();
     for line in out.lines().map(str::trim).filter(|l| !l.is_empty()) {
-        let theirs = line
+        let (name, theirs) = line
             .rsplit_once('<')
-            .map(|(_, e)| e.trim_end_matches('>'))
-            .unwrap_or("");
-        if !theirs.eq_ignore_ascii_case(email) && !seen.iter().any(|s| s == line) {
-            seen.push(line.to_string());
+            .map(|(name, e)| (name.trim(), e.trim_end_matches('>')))
+            .unwrap_or_default();
+        let line = match theirs {
+            AGENT_EMAIL => format!("{} <{AGENT_EMAIL}>", message.agent(name)),
+            _ => line.to_string(),
+        };
+        if !theirs.eq_ignore_ascii_case(email) && !seen.contains(&line) {
+            seen.push(line);
         }
     }
     Ok(seen)
