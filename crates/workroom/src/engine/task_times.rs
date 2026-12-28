@@ -159,7 +159,7 @@ struct Line {
     checked: i64,
 }
 
-fn int(v: &Value, key: &str) -> i64 {
+pub(super) fn int(v: &Value, key: &str) -> i64 {
     v[key].as_i64().unwrap_or(0)
 }
 
@@ -555,6 +555,13 @@ impl Engine {
             let still = mine.map(|p| (int(p, "asked_ts"), int(p, "answered_ts")));
             runs.push(run_of(t, still.collect(), said, &downs, to));
         }
+        let of = turns.iter().zip(&runs).map(|(t, run)| times_tools::Turn {
+            id: int(t, "id"),
+            session: int(t, "session_id"),
+            from: run.from,
+            to: run.to,
+        });
+        let of: Vec<times_tools::Turn> = of.collect();
         for k in &checks {
             // Of a hidden attempt without its names, as wherever its check is shown.
             let ended_by = k["ended_by"].as_str().map(|by| self.said_of(task_id, by));
@@ -566,7 +573,9 @@ impl Engine {
         let cut: Vec<i64> = cut.map(|d| d.start).collect();
         let began: Vec<i64> = turns.iter().map(|t| int(t, "started_ts")).collect();
         let waits = waits_said(task_id, &entries, &began, &cut);
-        let (lines, mut sums) = told(&runs, &lay(&runs, &waits, from, to), !closed);
+        let (mut lines, mut sums) = told(&runs, &lay(&runs, &waits, from, to), !closed);
+        let calls = self.calls_of(task_id, &of)?;
+        times_tools::tell(&mut lines, &mut sums, &of, &calls, hidden);
         let cost = if hidden {
             json!({"cost_usd": null, "turns_without_cost": null, "no_cost": null})
         } else {
@@ -1169,7 +1178,13 @@ mod tests {
     fn a_hidden_attempt_says_when_it_worked_and_neither_who_nor_what_it_cost() {
         let (dir, e, id) = made("times-hidden", "'done', 110, 150, 0.25, ''");
         let set = |sql: &str| e.db(|c| db::exec(c, sql, [])).unwrap();
+        let bash = r#"{"id": "c", "name": "Bash", "input": {"command": "Lovelace"}}"#;
+        set(&format!("INSERT INTO events (ts, task_id, session_id, kind, data) VALUES (120, 1, 1, 'tool', '{bash}')"));
         let open = e.task_times(id).unwrap();
+        assert_eq!(
+            open["lines"][1]["longest_tool"],
+            json!({"seconds": 30, "tool": "Bash", "asked": "Lovelace"})
+        );
         assert_eq!(
             (&open["lines"][1]["agent"], &open["sums"]["cost_usd"]),
             (&json!("Ada"), &json!(0.25))
@@ -1182,7 +1197,8 @@ mod tests {
             hidden["hidden"] == true && hidden["lines"][1]["seconds"] == 40,
             "{hidden}"
         );
-        for secret in ["Ada", "0.25", "98765"] {
+        assert_eq!(hidden["lines"][1]["tools_seconds"], 30);
+        for secret in ["Ada", "0.25", "98765", "Bash", "Lovelace"] {
             assert!(!hidden.to_string().contains(secret), "{hidden}");
         }
         assert_eq!(
