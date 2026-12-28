@@ -397,13 +397,16 @@ def wrs(calls):
 shell_folder = os.getcwd()  # where the last `shell` command ended
 store = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "fake-sessions")
 os.makedirs(store, exist_ok=True)
-# A test may have it end at once, with code 1 and not a word, as often as the number in this file says.
+# A test may have it end at once with code 1, as often as the number in this file says: with not a word, or with those
+# behind the number as a plain line on its output.
 ends_at_once = os.path.join(store, "ends-at-once")
 if "--permission-prompt-tool" in args and os.path.exists(ends_at_once):
-    times = int(open(ends_at_once).read())
-    if times:
+    times, _, words = open(ends_at_once).read().partition(" ")
+    if int(times):
         with open(ends_at_once, "w") as f:
-            f.write(str(times - 1))
+            f.write(f"{int(times) - 1} {words}".strip())
+        if words:
+            print(words, flush=True)
         sys.exit(1)
 
 
