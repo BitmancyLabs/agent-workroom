@@ -702,10 +702,7 @@ impl Engine {
             ends.push(apart.prompt.len());
             extra.apart = Some(Box::new(apart));
         }
-        if !changes.is_empty() {
-            let kept = json!({"ends": ends, "changes": changes});
-            self.flow_keep(task_id, shown_change::KIND, &kept);
-        }
+        self.keep_shown_change(&now_task, &told, &ends, &changes);
         // The commit the turn starts on: its outcome will be about the work from here.
         let head = self.head_now(task_id);
         // Written before the turn starts: a Workroom that starts and finds it knows a turn of the workflow's was

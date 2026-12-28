@@ -4,8 +4,8 @@
 
 use std::path::Path;
 
-/// Where in the work copy attached files are saved. The folder holds an ignore file of its own, so nothing in it is in
-/// a task's commit.
+/// Where in the work copy attached files are saved, and the change a step showed (`actions/shown_change.rs`). The folder
+/// holds an ignore file of its own, so nothing in it is in a task's commit.
 pub(super) const SAVED_DIR: [&str; 2] = [".workroom", "attachments"];
 
 const IGNORE: &[u8] =
@@ -17,8 +17,7 @@ pub(super) fn kept_out_of_commits(wt: &Path) -> Result<(), String> {
     use rustix::fs::{openat, unlinkat, AtFlags, Mode, OFlags};
     use std::io::Read;
     // Through a link on the way git takes nothing in.
-    let real = |at: &str| std::fs::symlink_metadata(wt.join(at)).is_ok_and(|m| m.is_dir());
-    if !real(SAVED_DIR[0]) || !real(&SAVED_DIR.join("/")) {
+    if !is_there(wt) {
         return Ok(());
     }
     for _ in 0..2 {
@@ -35,6 +34,12 @@ pub(super) fn kept_out_of_commits(wt: &Path) -> Result<(), String> {
         let _ = unlinkat(&dir, ".gitignore", AtFlags::empty());
     }
     Err("the ignore file of the attached files could not be put back".into())
+}
+
+/// Is the folder [`SAVED_DIR`] in `work`, with no link on the way?
+pub(super) fn is_there(work: &Path) -> bool {
+    let real = |at: &str| std::fs::symlink_metadata(work.join(at)).is_ok_and(|m| m.is_dir());
+    real(SAVED_DIR[0]) && real(&SAVED_DIR.join("/"))
 }
 
 /// The folder [`SAVED_DIR`] in `work`, made where it is not there, opened without following a link.

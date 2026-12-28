@@ -1,14 +1,14 @@
 """The flow check's `restart_shown` part, in a Workroom of its own: `flow.py WORKROOM --only restart_shown` runs it alone.
 What the parts share is in flowlib.py."""
-import re, signal
-from flowlib import check, new_repo, rested, says, step_yaml, workflow_yaml, Workroom
+import json, pathlib, re, signal
+from flowlib import check, git, new_repo, rested, says, step_yaml, workflow_yaml, Workroom
 
 
 # fits: crates/workroom/src/engine/actions/shown_change.rs crates/workroom/src/engine/recover.rs crates/workroom/src/engine/actions/since_last.rs
 # seconds: 30
 def restart_shown(base, others):
     """A restart cuts the turn of a step that shows its agent the item's change: the message that starts it again names the
-    command that prints the change in place of the change, where the agent may run it, and is whole where it may not."""
+    command that prints the change in place of the change, where the agent may run it, and a file that holds it where not."""
     try:
         cfg = base / "rs-settings" / "config.toml"
         for name, text in {"agents/builder": "---\nname: Builder\nkind: claude\nmode: accept-edits\n---\nbuild-rule\n",
@@ -40,10 +40,20 @@ def restart_shown(base, others):
             block = re.search(r"The change on the item's branch.*?\((\w+\.\.\w+)\).*?\n```(?=\n|$)", first, re.S)
             before, after = first.split(block[0])
             command = "".join(re.findall(r"`(git diff [^`]+)`", again))
-            whole = again.endswith(first) and not command
-            short = before in again and again.endswith(after) and "+made line" not in again and command and len(again) < len(first) - len(block[0]) + 1200
-            check(whole if word == "read" else short, f"access {word}: the change is " + ("sent again, as git may not run there" if word == "read" else "not sent again, all else is"), again[:900])
+            files = re.findall(r"`(\.workroom/[^`]+)`", again)
+            short = before in again and again.endswith(after) and "+made line" not in again and len(again) < len(first) - len(block[0]) + 1200
+            check(short and (len(files) == 1 and not command if word == "read" else command and not files),
+                  f"access {word}: the change is not sent again, all else is, with " + ("the file that holds it, as git may not run there" if word == "read" else "the command that prints it"), again[:900])
             h.go(t); h.wait(t, rested, secs=60)
+            if word == "read":
+                h.prompt(t, f"read {files[0]}")
+                v = h.wait(t, lambda v: v["turns"][-1]["prompt"].startswith("read") and rested(v), secs=60)
+                got = [e["data"] for e in v["events"] if e["kind"] == "tool_result"][-1]
+                wt = pathlib.Path(v["task"]["worktree"])
+                held = wt / files[0]
+                # The stand-in reads a file's first 2000 characters.
+                check(held.read_text() == block[0] and json.dumps(block[0][:1500])[1:-1] in json.dumps(got) and ".workroom" not in git(wt, "status", "--porcelain", "-uall"),
+                      "the step's agent reads the change as it was shown in that file, which git does not name", str(got)[:600])
             h.prompt(t, f"bash {command or 'git diff ' + block[1]}")
             v = h.wait(t, lambda v: v["turns"][-1]["prompt"].startswith("bash") and rested(v), secs=60)
             got = str([e["data"] for e in v["events"] if e["kind"] == "tool_result"][-1])
@@ -57,6 +67,10 @@ def restart_shown(base, others):
               "of a change shown whole and since the last turn neither is sent again, and each has its command", again[:1800])
         h.env.pop("WORKROOM_RULES_COMMANDS"); cut()
         again = looks(item["try"], 5)[-1]
-        check(again.endswith(first), "cut again where a command asks a person first, it is sent the whole request", again[:600])
+        check("```diff" not in again and "`git diff" not in again and len(set(re.findall(r"`\.workroom/[^`]+`", again))) == 2,
+              "cut again where a command asks a person first, it is told a file for each change instead", again[:1800])
+        there = held.is_file()
+        status, _ = h.goes_in(item["read"])
+        check(there and status == 200 and not wt.exists(), "a finished task's folder that holds only that file is cleared", f"{there} {status} {wt.exists()}")
     except Exception as e:
         check(False, "the restart_shown part ran to its end", repr(e)[:900])

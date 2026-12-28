@@ -1785,9 +1785,13 @@ it was before. What is promised of them:
   same conversation, for whoever started it, with the request as it first was (`workroom.recover` says
   `starts_again`), and an agent that was answering its team chat is asked again there. Of that request, only the item's
   change that the step had shown (`show`) is left out: a sentence with the command that prints it stands there instead
-  (`engine/actions/shown_change.rs`). It is found by its place and its digest, kept as the turn was started, and the request
-  is whole where it is not found, where newer work was left out of it, or where the command would be refused or would ask a
-  person first: so always in a step that only reads, which may not run git. A question it had asked goes
+  (`engine/actions/shown_change.rs`). Where the command would be refused or would ask a person first, so always in a step
+  that only reads, which may not run git, the sentence names a file: as the turn was started, Workroom wrote the change as it
+  was shown to `.workroom/attachments/shown-change~N.md` in the task's worktree, by the rules for attached files (in no
+  commit, no link followed, no reason to keep a finished task's worktree). It is named only while it is a plain file there
+  with the digest kept for the change, so what an agent does to it reaches no other step. The change is found in the
+  request by its place and its digest, kept as the turn was started, and the request is whole where it is not found, where
+  newer work was left out of it, or where neither the command nor the file would do. A question it had asked goes
   with the cut turn; the agent is told which it was, and asks again. Only an end nobody asked for counts against a turn
   (`engine/cuts.rs`): a crash, a kill, a power cut. It may be the turn's own doing, so the third in a row of one
   conversation leaves it to the person, with a notification. A restart that was asked for never does, and neither does a
