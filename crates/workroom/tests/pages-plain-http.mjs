@@ -169,6 +169,9 @@ try {
 
   // Copy: with no Clipboard API, the folder's Copy button still copies, and says so.
   // The folder is under Details for developers, at the panel's foot: scrolled to and opened as a person does.
+  // Cards above it are drawn as their answers come, "Where its time went" the last, and push it out of the window again:
+  // scrolled to once they are there.
+  await b.wait("#d-times", 20000); await b.settle();
   await b.evaluate("document.querySelector('#d-dev').scrollIntoView({ block: 'center' })");
   await b.tap("#d-dev > summary");
   await b.evaluate("document.querySelector('#d-worktree').scrollIntoView({ block: 'center' })");
