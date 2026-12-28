@@ -15,6 +15,7 @@ use serde_json::{json, Value};
 use crate::engine::whose_move::{self, Driver};
 
 pub(crate) mod client;
+mod keep;
 mod said;
 mod words;
 
@@ -140,6 +141,13 @@ const COMMANDS: &[Command] = &[
         valued: &[],
         switches: &[],
         run: update,
+    },
+    Command {
+        name: "keep",
+        usage: "TASK mine|agent|both | [--] FILE=mine|agent|both...",
+        valued: &[],
+        switches: &[],
+        run: keep::keep,
     },
     Command {
         name: "check",
@@ -634,7 +642,7 @@ fn only_task(given: &Given) -> Result<i64, Fault> {
 
 fn show(client: &Client, given: &Given) -> Done {
     let id = only_task(given)?;
-    let mut status = with_flow(client, status(client, id)?);
+    let mut status = keep::with_versions(client, with_flow(client, status(client, id)?));
     // A Workroom of another version may not say it: the task is shown all the same.
     let restart = client.get("/api/restart").unwrap_or_default();
     status["restart"] = said::of_restart(&restart, id);
@@ -697,7 +705,7 @@ fn wait(client: &Client, given: &Given) -> Done {
                 (ever, lost, updating) = (true, None, None);
                 let up = until.is_some_and(|u| Instant::now() >= u);
                 if up || said::wait_code(&status) != said::TIME_IS_UP {
-                    break with_flow(client, paged(client, status));
+                    break keep::with_versions(client, with_flow(client, paged(client, status)));
                 }
             }
             // It is there and at work, however long that takes.
@@ -726,7 +734,7 @@ fn wait(client: &Client, given: &Given) -> Done {
     };
     print(given, &status, || {
         let page = text(&status, "page");
-        format!("{}{}", said::line(&status), said::waiting(&status, page))
+        said::line(&status) + &said::waiting(&status, page) + &keep::waiting(&status)
     });
     Ok(said::wait_code(&status))
 }
@@ -1089,9 +1097,11 @@ fn check(client: &Client, given: &Given) -> Done {
 /// Whether Workroom takes a Finish of the task as it stands: of any work at rest (`ready_to_finish` in engine/tasks.rs),
 /// but of no quick chat, no attempt other than the one that was kept, and nothing that is online already.
 /// Nor of one that works while it rests, unless it is `ready`: its workflow may be at it, which the status does not tell.
+/// Nor before the choice that its update waits for.
 fn takes_finish(status: &Value, ready: bool) -> bool {
     let (attempt, place) = (&status["attempt"], &status["finish_line"]);
     text(status, "state") == "idle"
+        && status["choice_waits"] != true
         && !["answered", "online", "online_back"].contains(&text(status, "standing"))
         && (ready || text(status, "standing") != "working")
         && (attempt.is_null() || (attempt["kept"] == status["id"] && attempt["trial"] != true))

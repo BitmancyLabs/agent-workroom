@@ -11,6 +11,10 @@ pub const TIME_IS_UP: u8 = 4;
 
 /// Where a task stands, in words; and, of one whose Finish is the person's to press, that a person merges it online.
 pub fn standing(status: &Value) -> String {
+    // However its last turn ended: no Finish is taken before it, and nothing is lost meanwhile.
+    if status["choice_waits"] == true {
+        return "its update waits for you to choose which version of a file to keep".into();
+    }
     match plain(text(status, "person_merges")).as_str() {
         "" => stands_at(status),
         held => format!(
@@ -187,6 +191,7 @@ pub fn stands(status: &Value) -> String {
 /// person has answered or decided, 1 when it went wrong.
 pub fn wait_code(status: &Value) -> u8 {
     match text(status, "standing") {
+        _ if status["choice_waits"] == true => NEEDS_AN_ANSWER,
         // A person looks at what a command could not say of itself.
         "finished" if text(&status["after_finish"], "state") == "unsure" => NEEDS_AN_ANSWER,
         "finished"
@@ -238,8 +243,10 @@ fn indented(text: &str, by: &str) -> String {
 /// in says what keeps the rest of its finish waiting.
 pub fn line(status: &Value) -> String {
     let place = &status["finish_line"];
-    let in_it = ["line_to_finish", "sent_back", "online", "online_back"]
-        .contains(&text(status, "standing"));
+    let chooses = status["choice_waits"] == true;
+    let in_it = !chooses
+        && ["line_to_finish", "sent_back", "online", "online_back"]
+            .contains(&text(status, "standing"));
     let at = stands(status);
     let (mut stands, mut more) = (at.clone(), String::new());
     if in_it && !text(place, "words").is_empty() {
@@ -256,7 +263,7 @@ pub fn line(status: &Value) -> String {
         stands = plain(text(place, "words"));
         more = format!("  {}.\n", plain(text(place, "why")));
     }
-    if status["kept_out"].is_object() {
+    if status["kept_out"].is_object() && !chooses {
         let id = &status["id"];
         stands = at;
         more = format!("  Finish it again: workroom task finish {id}\n{more}");
@@ -274,7 +281,7 @@ pub fn line(status: &Value) -> String {
 /// Of a task whose pull request does not go on by itself: why `finish` refuses it, empty where that takes it on, and the
 /// commands that take it on, empty where none does. Nothing where it is not known what is in its way.
 pub fn back(status: &Value) -> Option<(&'static str, String)> {
-    if text(status, "standing") != "online_back" {
+    if text(status, "standing") != "online_back" || status["choice_waits"] == true {
         return None;
     }
     let id = &status["id"];
@@ -324,7 +331,7 @@ pub fn asks_to_merge(id: i64, head: &str, goes: &str, url: &str) -> String {
 }
 
 /// `word` as one word of a shell's.
-fn quoted(word: &str) -> String {
+pub fn quoted(word: &str) -> String {
     format!("'{}'", word.replace('\'', "'\\''"))
 }
 
@@ -706,7 +713,7 @@ pub fn show(status: &Value, page: &str) -> String {
     if queued > 0 {
         out.push_str(&format!("  Messages that wait for its turn: {queued}\n"));
     }
-    let waits = waiting(status, page);
+    let waits = waiting(status, page) + &super::keep::waiting(status);
     if !waits.is_empty() {
         out.push_str(&format!("\n{waits}"));
     }
@@ -1445,6 +1452,20 @@ mod tests {
         );
         status["kept_out"]["mended"] = json!(false);
         assert!(!line(&status).contains("mended"));
+    }
+
+    #[test]
+    fn a_choice_that_waits_is_said_before_all_else_the_task_stands_at() {
+        for word in ["ready", "failed", "restarting", "online_back", "sent_back"] {
+            let status = json!({"id": 5, "title": "T", "standing": word, "choice_waits": true, "person_merges": "a",
+                "kept_out": {"why": "W"}, "finish_line": {"state": "left", "kind": "choose", "words": "W"}});
+            assert_eq!(
+                line(&status),
+                "Task 5 (T): its update waits for you to choose which version of a file to keep.\n",
+                "{word}"
+            );
+            assert_eq!(wait_code(&status), NEEDS_AN_ANSWER, "{word}");
+        }
     }
 
     #[test]
