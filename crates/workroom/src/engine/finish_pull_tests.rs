@@ -56,6 +56,20 @@ impl Online {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
         *lock(&self.p.e.pulls.stands_in) = Some(gh.to_string_lossy().into_owned());
+        self.clock_waits();
+    }
+
+    /// The engine's clock looks at no pull request of the project and sends no failure of one back to its agent, or it
+    /// would do so between any two steps of a test. Said of each new engine; the test looks itself (`look`).
+    pub fn clock_waits(&self) {
+        self.p.wait("no look of the clock goes on", || {
+            lock(&self.p.e.pulls.looking).insert(self.p.project)
+        });
+    }
+
+    /// For what the clock's looks do, and those that a press begins: they come from now on, until `clock_waits`.
+    pub fn clock_looks(&self) {
+        lock(&self.p.e.pulls.looking).remove(&self.p.project);
     }
 
     pub fn on(name: &str) -> Online {
@@ -112,25 +126,12 @@ impl Online {
         self.p.view(id)
     }
 
-    /// A look at them of the test's own. The engine's looks go on beside it: one that asked GitHub before the test did
-    /// something there is waited for, or it would keep what it heard over what this one hears.
+    /// A look at them of the test's own: the only one there is (`clock_waits`).
     pub fn look(&self) {
-        let _alone = self.alone();
-        self.p.e.pulls_walk(self.p.project);
-    }
-
-    /// Nobody else looks at them until this is dropped, the engine's clock neither, which begins a look every few seconds:
-    /// for a test in which it matters how many looks there were. It looks with `pulls_walk` itself meanwhile.
-    pub fn alone(&self) -> pull_follow::Looking {
         self.p.wait("nobody is at the line", || {
             self.p.e.finish_is_free(self.p.project)
         });
-        let looking = std::cell::RefCell::new(None);
-        self.p.wait("no other look goes on", || {
-            *looking.borrow_mut() = self.p.e.pulls_looking(self.p.project);
-            looking.borrow().is_some()
-        });
-        looking.into_inner().unwrap()
+        self.p.e.pulls_walk(self.p.project);
     }
 
     pub fn said(&self, id: i64) -> String {
@@ -953,9 +954,8 @@ fn one_merged_as_a_commit_that_is_not_said_is_asked_about_again() {
     let o = Online::on("fp-as-none");
     let t = o.p.task("a.txt", "two\n");
     o.finish(t);
-    // Said before it is merged: the clock's look may come in between.
-    o.there(&["say", "7", "mergeCommit", "none"]);
     o.there(&["merge", "7", "merge", "bob"]);
+    o.there(&["say", "7", "mergeCommit", "none"]);
     o.look();
     assert_eq!(
         (&o.row(t)["state"], o.p.view(t)["still"].clone()),

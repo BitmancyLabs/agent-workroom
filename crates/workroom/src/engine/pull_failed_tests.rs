@@ -2,29 +2,19 @@
 //! `finish_pull_tests.rs`.
 // fits: engine/pull_failed.rs engine/pull_follow.rs engine/check_ci.rs tests/fake_gh_pulls.py
 
-use super::super::finish_pull::tests::{git, Online};
+use super::super::finish_pull::tests::{again, git, Online};
 use super::*;
 
 const LOG: &str =
     "##[group]Run links\nbroken link: prices.html\n##[error]Process completed with exit code 1.";
 
-/// A task whose work is online.
-fn there(name: &str) -> (Online, i64) {
+/// A task whose work is online, and whose checks there ended so.
+fn failed(name: &str, jobs: &Value, other: &str) -> (Online, i64) {
     let o = Online::on(name);
     let t = o.p.task("a.txt", "two\n");
     o.finish(t);
-    (o, t)
-}
-
-/// Its checks there ended so. The jobs come first: the clock's look in between would find none for what failed.
-fn fails(o: &Online, jobs: &Value, other: &str) {
-    ran(o, jobs, other);
     o.there(&["say", "7", "checks", "FAILURE"]);
-}
-
-fn failed(name: &str, jobs: &Value, other: &str) -> (Online, i64) {
-    let (o, t) = there(name);
-    fails(&o, jobs, other);
+    ran(&o, jobs, other);
     (o, t)
 }
 
@@ -41,9 +31,12 @@ fn links() -> Value {
 
 /// The same in a project that has what failed run once more.
 fn failed_once(name: &str, jobs: &Value, other: &str) -> (Online, i64) {
-    let (o, t) = there(name);
+    let o = Online::on(name);
     once_more(&o);
-    fails(&o, jobs, other);
+    let t = o.p.task("a.txt", "two\n");
+    o.finish(t);
+    o.there(&["say", "7", "checks", "FAILURE"]);
+    ran(&o, jobs, other);
     (o, t)
 }
 
@@ -95,6 +88,7 @@ fn one_at_a_time(o: &mut Online) -> turn_line::Taken {
     let gh = lock(&o.p.e.pulls.stands_in).clone();
     o.p.e = crate::engine::tests::engine_in(&o.p.dir, "[machine]\nturns = \"1\"\n");
     *lock(&o.p.e.pulls.stands_in) = gh;
+    o.clock_waits();
     let hash = crate::consent::hash(&o.p.e.facts());
     o.p.e.accept_consent(&hash).unwrap();
     let other = o.p.task("b.txt", "two\n");
@@ -132,7 +126,7 @@ fn it_goes_back_once_for_each_commit_also_after_a_restart() {
     // Stopped after it was sent and before the row said so: the next Workroom reads that in the conversation.
     let cut = "UPDATE pull_requests SET way = 'goes_back', failed = json_remove(failed, '$.given') WHERE task_id = ?1";
     o.p.set(cut, t);
-    o.p.e = crate::engine::finish_line::tests::open(&o.p.dir);
+    o = again(o);
     goes(&o, t);
     assert_eq!((sent(&o, t), way(&o, t)), (1, "check".into()));
     assert_eq!(kept(&o.row(t))["given"], true);
@@ -220,14 +214,12 @@ fn what_no_agent_can_mend_is_the_persons_and_says_why() {
         assert!(why.contains("GitHub has no lines of it"), "{why}");
         assert_eq!(o.p.notices("pull-"), 1);
     }
-    // The sign-in may not read what a job wrote: asked for a few times, and none of them is the clock's.
-    let (o, t) = there("pf-unread");
-    let _alone = o.alone();
-    fails(&o, &json!([["links", "failure", null]]), "");
-    walk(&o);
-    walk(&o);
+    // The sign-in may not read what a job wrote: asked for a few times.
+    let (o, t) = failed("pf-unread", &json!([["links", "failure", null]]), "");
+    o.look();
+    o.look();
     assert_eq!((way(&o, t), o.p.notices("pull-")), (String::new(), 0));
-    walk(&o);
+    o.look();
     goes(&o, t);
     let why = text(&o.p.view(t), "why").to_string();
     assert!(why.contains("could not be read"), "{why}");
@@ -240,7 +232,8 @@ fn a_commit_that_somebody_added_there_is_not_the_agents() {
     let t = o.p.task("a.txt", "two\n");
     o.finish(t);
     o.there(&["add", "7", "b.txt", "of somebody"]);
-    fails(&o, &links(), "");
+    o.there(&["say", "7", "checks", "FAILURE"]);
+    ran(&o, &links(), "");
     o.look();
     goes(&o, t);
     assert_eq!((way(&o, t), sent(&o, t)), ("check".into(), 0));
@@ -378,7 +371,8 @@ fn before_a_full_step(name: &str) -> (Online, i64, i64) {
     let t = o.p.task("a.txt", "two\n");
     o.finish(t);
     o.look();
-    fails(&o, &links(), "");
+    o.there(&["say", "7", "checks", "FAILURE"]);
+    ran(&o, &links(), "");
     let other = o.p.task("b.txt", "two\n");
     on_a_workflow(&o, t, r#""max_items": 1"#, Some(other));
     // One that was in the step before comes back to it past the limit.
@@ -399,6 +393,7 @@ fn one_that_waits_for_room_keeps_no_look_from_the_projects_others() {
     o.look();
     o.there(&["merge", "8", "squash"]);
     // The clock's look, in its order.
+    o.clock_looks();
     o.p.e.pull_look_now(o.p.project);
     o.p.e.online_failures_go();
     o.p.e.pulls_soon();
@@ -421,6 +416,7 @@ fn where_the_step_is_full_it_waits_for_room_once_and_goes_when_there_is_some() {
     o.p.wait("it to move", || {
         o.said(t).contains("Moved from Finished to Building")
     });
+    o.clock_looks();
     o.p.wait("the clock's look to find it moved", || {
         o.p.e.online_failures_go();
         way(&o, t) == "check"
@@ -470,10 +466,12 @@ fn nothing_is_concluded_while_its_workflow_acts_on_it() {
 
 #[test]
 fn in_a_paused_project_it_is_the_persons_until_that_goes_on() {
-    let (o, t) = there("pf-paused");
-    // Paused before it fails, or the clock's look would find that first.
-    pause(&o, 5);
-    fails(&o, &links(), "");
+    let (o, t) = failed("pf-paused", &links(), "");
+    let pause = |ts: i64| {
+        let sql = format!("UPDATE projects SET paused_ts = {ts} WHERE id = ?1");
+        o.p.set(&sql, o.p.project);
+    };
+    pause(5);
     o.look();
     let place = o.p.view(t);
     assert_eq!(place["still"], true, "{place}");
@@ -481,13 +479,13 @@ fn in_a_paused_project_it_is_the_persons_until_that_goes_on() {
         text(&place, "why").contains("while the project is paused"),
         "{place}"
     );
-    pause(&o, 0);
+    pause(0);
     o.look();
     assert_eq!(way(&o, t), GOES_BACK);
     let why = || text(&o.p.view(t), "why").to_string();
     assert!(why().ends_with("Its agent gets that next"), "{}", why());
     // Paused only now, after its lines were read.
-    pause(&o, 5);
+    pause(5);
     let once = "Its agent gets that once the project goes on";
     assert!(why().ends_with(once), "{}", why());
 }
@@ -503,7 +501,8 @@ fn github_does_not_merge_what_went_back() {
     o.finish(t);
     o.look();
     assert_eq!(o.pulls()[0]["auto"], "squash");
-    fails(&o, &links(), "");
+    o.there(&["say", "7", "checks", "FAILURE"]);
+    ran(&o, &links(), "");
     o.look();
     goes(&o, t);
     o.p.wait("GitHub to be told", || o.pulls()[0]["auto"].is_null());
@@ -522,7 +521,8 @@ fn one_that_passes_the_second_time_goes_on_as_if_it_had_at_once() {
     let t = o.p.task("a.txt", "two\n");
     o.finish(t);
     o.look();
-    fails(&o, &links(), "");
+    o.there(&["say", "7", "checks", "FAILURE"]);
+    ran(&o, &links(), "");
     // Asked, GitHub shows the first time for a moment yet; then the second goes on.
     waits(&o, t);
     waits(&o, t);
@@ -580,12 +580,8 @@ fn what_deserves_no_second_time_goes_its_way_at_once() {
     o.look();
     assert_eq!((way(&o, t), asks(&o)), (GOES_BACK.into(), 0));
     // Somebody had it run once more there already: that counts, and there is no third time.
-    let (o, t) = there("pf-by-hand");
-    once_more(&o);
-    let alone = o.alone();
-    fails(&o, &links(), "");
+    let (o, t) = failed_once("pf-by-hand", &links(), "");
     second(&o, "failure", LOG, "FAILURE");
-    drop(alone);
     o.look();
     assert_eq!((way(&o, t), asks(&o)), (GOES_BACK.into(), 0));
     // The project does not say so.
@@ -601,8 +597,7 @@ fn where_github_refuses_the_words_say_which_sign_in_lacks_what() {
         ("", "gh uses on this computer"),
         ("git", "git uses for this repository"),
     ] {
-        let (o, t) = there(&format!("pf-refused{key}"));
-        once_more(&o);
+        let (o, t) = failed_once(&format!("pf-refused{key}"), &links(), "");
         let helper = "!f() { echo username=pat; echo password=gits; }; f";
         git(&o.folder(), &["config", "credential.helper", helper]);
         let with = project_folder::set(&format!("finish_key = '{key}'"), 1);
@@ -610,8 +605,6 @@ fn where_github_refuses_the_words_say_which_sign_in_lacks_what() {
         let no =
             "gh: Resource not accessible by personal access token (HTTP 403)\trerun-failed-jobs";
         std::fs::write(o.p.dir.join("down"), no).unwrap();
-        // Only now, or the clock's look would ask before GitHub refuses.
-        fails(&o, &links(), "");
         o.look();
         assert_eq!((way(&o, t), asks(&o)), (GOES_BACK.into(), 1));
         let said = o.said(t);
@@ -628,10 +621,8 @@ fn where_github_refuses_the_words_say_which_sign_in_lacks_what() {
 
 #[test]
 fn while_the_project_is_paused_nothing_is_run_once_more() {
-    let (o, t) = there("pf-second-paused");
-    once_more(&o);
+    let (o, t) = failed_once("pf-second-paused", &links(), "");
     pause(&o, 5);
-    fails(&o, &links(), "");
     o.look();
     assert_eq!((way(&o, t), asks(&o)), ("check".into(), 0));
     pause(&o, 0);
@@ -656,12 +647,11 @@ fn a_second_time_that_takes_too_long_is_the_persons_until_it_ends() {
         // While it runs, nothing has failed for GitHub.
         second(&o, "", "", "PENDING");
         waits(&o, t);
-        let _alone = o.alone();
         let sql =
             "UPDATE pull_requests SET failed = json_set(failed, '$.asked', 1) WHERE task_id = ?1";
         o.p.set(sql, t);
         let theirs = || {
-            walk(&o);
+            o.look();
             let why = text(&o.p.view(t), "why").to_string();
             assert!(
                 why.contains("once more there, and that has not ended"),
@@ -684,7 +674,7 @@ fn a_second_time_that_takes_too_long_is_the_persons_until_it_ends() {
             "SUCCESS"
         };
         second(&o, end, LOG, says);
-        walk(&o);
+        o.look();
         let (goes_on, words) = match end {
             "failure" => (GOES_BACK, "That was the second time"),
             _ => ("", "passed only the second time"),
@@ -699,14 +689,12 @@ fn newer_work_ends_the_wait_for_a_second_time() {
     // The person wrote to its agent, which changed something: the second time says nothing of that.
     let (o, t) = failed_once("pf-second-moved", &links(), "");
     waits(&o, t);
-    // No look of the engine's own has read the row of before.
-    let _alone = o.alone();
     o.p.works(t, "a.txt", "three\n");
     let head = worktree::head(&o.wt(t)).unwrap();
     let sql = format!("UPDATE tasks SET head_sha = '{head}' WHERE id = ?1");
     o.p.set(&sql, t);
     second(&o, "failure", LOG, "FAILURE");
-    walk(&o);
+    o.look();
     goes(&o, t);
     assert_eq!((sent(&o, t), asks(&o)), (0, 1));
     assert!(!o.said(t).contains("second time"), "{}", o.said(t));
@@ -714,9 +702,7 @@ fn newer_work_ends_the_wait_for_a_second_time() {
 
 #[test]
 fn a_look_that_a_whole_finish_overtook_writes_nothing() {
-    let (o, t) = there("pf-overtaken");
-    let _alone = o.alone();
-    fails(&o, &links(), "");
+    let (o, t) = failed("pf-overtaken", &links(), "");
     let project = o.p.e.row("projects", o.p.project).unwrap();
     let before = o.row(t);
     let repo = finish_pull::repo_of(&before, &project).unwrap();
@@ -765,7 +751,7 @@ fn a_new_commit_is_asked_about_anew_and_a_closed_task_not_at_all() {
 }
 
 /// Work that GitHub merges by itself, thrown out of its line once, and in it again. Nobody but the test looks at it.
-fn in_line_again(name: &str) -> (Online, i64, pull_follow::Looking) {
+fn in_line_again(name: &str) -> (Online, i64) {
     let o = Online::on(name);
     let rules = project_folder::set("finish_merge = 'rules'", 1);
     o.p.set(&rules, o.p.project);
@@ -773,16 +759,10 @@ fn in_line_again(name: &str) -> (Online, i64, pull_follow::Looking) {
     let t = o.p.task("a.txt", "two\n");
     o.finish(t);
     o.look();
-    let alone = o.alone();
     o.there(&["line", "7", "main", &links().to_string()]);
     out(&o);
     assert_eq!((row_int(&o, t, "again"), line_asks(&o)), (1, 0));
-    (o, t, alone)
-}
-
-/// A look of the test's own, which has the place.
-fn walk(o: &Online) {
-    o.p.e.pulls_walk(o.p.project);
+    (o, t)
 }
 
 /// The project is paused since `ts`, or goes on (0).
@@ -800,14 +780,14 @@ fn out(o: &Online) {
     o.there(&["out", "7", "failed_checks"]);
     let sql = "UPDATE pull_requests SET rules_at = rules_at - 60, since = since - 60 WHERE project_id = ?1";
     o.p.set(sql, o.p.project);
-    walk(o);
+    o.look();
 }
 
 /// The same a second time, after a run of it `on` that ended so. The second look is the one that decides.
 fn out_again(o: &Online, on: &str, jobs: &Value) {
     o.there(&["line", "7", on, &jobs.to_string()]);
     out(o);
-    walk(o);
+    o.look();
 }
 
 /// How often GitHub was asked for the runs in its line.
@@ -831,7 +811,7 @@ fn is_the_persons(o: &Online, t: i64, says: &str) {
 
 #[test]
 fn thrown_out_of_githubs_line_again_its_agent_gets_it_once_and_what_it_mends_goes_in() {
-    let (mut o, t, alone) = in_line_again("pf-line");
+    let (mut o, t) = in_line_again("pf-line");
     o.there(&["line", "7", "main", &links().to_string()]);
     out(&o);
     assert_eq!(
@@ -839,7 +819,7 @@ fn thrown_out_of_githubs_line_again_its_agent_gets_it_once_and_what_it_mends_goe
         (String::new(), 0),
         "one look decides nothing"
     );
-    walk(&o);
+    o.look();
     assert_eq!((way(&o, t), o.p.notices("pull-")), (GOES_BACK.into(), 0));
     let check = o.p.e.online_failure(t).unwrap();
     let told = check_fix::online_told("", text(&check, "output"), check["line"] == true);
@@ -855,21 +835,16 @@ fn thrown_out_of_githubs_line_again_its_agent_gets_it_once_and_what_it_mends_goe
         !told.contains("Links of") && !told.contains("exactly the work"),
         "{told}"
     );
-    // Workroom ends before it was sent: the next one has what was read. Paused meanwhile, so that its clock does not send
-    // it before the test looks.
-    drop(alone);
-    pause(&o, 5);
+    // Workroom ends before it was sent: the next one has what was read.
     let _room = one_at_a_time(&mut o);
-    let alone = o.alone();
-    pause(&o, 0);
-    walk(&o);
-    walk(&o);
+    o.look();
+    o.look();
     goes(&o, t);
     assert_eq!(sent(&o, t), 1, "{}", o.said(t));
     o.p.wait("GitHub to be told", || {
         text(&o.row(t), "rules") == pull_rules::HELD
     });
-    walk(&o);
+    o.look();
     goes(&o, t);
     assert_eq!(
         (sent(&o, t), line_asks(&o), o.p.notices("pull-")),
@@ -877,7 +852,6 @@ fn thrown_out_of_githubs_line_again_its_agent_gets_it_once_and_what_it_mends_goe
     );
     assert_eq!(o.pulls()[0]["auto"], Value::Null);
     // Mended and finished again, it goes in.
-    drop(alone);
     o.p.e.leave_line(t);
     o.p.works(t, "a.txt", "two, better\n");
     o.finish(t);
@@ -896,7 +870,7 @@ fn thrown_out_of_githubs_line_again_its_agent_gets_it_once_and_what_it_mends_goe
 
 #[test]
 fn finished_again_with_the_same_commit_what_failed_in_the_line_before_counts_for_nothing() {
-    let (o, t, _alone) = in_line_again("pf-line-same");
+    let (o, t) = in_line_again("pf-line-same");
     out_again(&o, "main", &links());
     // Its agent had it, and found nothing to mend.
     o.p.e.online_failure_over(t, true);
@@ -917,7 +891,7 @@ fn finished_again_with_the_same_commit_what_failed_in_the_line_before_counts_for
     let row = o.row(t);
     assert_eq!(row["sent"], before["sent"]);
     assert_ne!(row["seen"], before["seen"]);
-    walk(&o);
+    o.look();
     out(&o);
     out_again(&o, "main", &links());
     assert_eq!((way(&o, t), line_asks(&o)), (GOES_BACK.into(), 2));
@@ -925,19 +899,19 @@ fn finished_again_with_the_same_commit_what_failed_in_the_line_before_counts_for
 
 #[test]
 fn what_failed_in_the_line_with_others_work_or_cannot_be_told_is_the_persons() {
-    let (o, t, _alone) = in_line_again("pf-line-others");
+    let (o, t) = in_line_again("pf-line-others");
     out_again(&o, "others", &links());
     is_the_persons(&o, t, "others' work was tested together with it");
     // Their press has it join again, and what failed before counts for nothing then.
     o.p.e.pull_rules_again(t).unwrap();
     assert!(kept(&o.row(t)).is_null());
 
-    let (o, t, _alone) = in_line_again("pf-line-name");
+    let (o, t) = in_line_again("pf-line-name");
     out_again(&o, "something-else", &links());
     is_the_persons(&o, t, "can't tell for sure what was tested");
 
     // Only runs of the time before this work was sent.
-    let (o, t, _alone) = in_line_again("pf-line-before");
+    let (o, t) = in_line_again("pf-line-before");
     o.p.set(
         "UPDATE pull_requests SET since = since + 9000 WHERE task_id = ?1",
         t,
@@ -946,22 +920,22 @@ fn what_failed_in_the_line_with_others_work_or_cannot_be_told_is_the_persons() {
     is_the_persons(&o, t, "can't tell for sure what was tested");
 
     // Another service's check failed there.
-    let (o, t, _alone) = in_line_again("pf-line-service");
+    let (o, t) = in_line_again("pf-line-service");
     out_again(&o, "main", &json!([]));
     is_the_persons(&o, t, "GitHub has no lines of it");
 
     // The sign-in may not read it: asked for a few times.
-    let (o, t, _alone) = in_line_again("pf-line-unread");
+    let (o, t) = in_line_again("pf-line-unread");
     out_again(&o, "main", &json!([["links", "failure", null]]));
-    walk(&o);
+    o.look();
     assert_eq!((way(&o, t), o.p.notices("pull-")), (String::new(), 0));
-    walk(&o);
+    o.look();
     is_the_persons(&o, t, "could not be read");
 }
 
 #[test]
 fn with_a_commit_of_somebody_on_top_nothing_is_read_of_the_line() {
-    let (o, t, _alone) = in_line_again("pf-line-added");
+    let (o, t) = in_line_again("pf-line-added");
     o.there(&["add", "7", "b.txt", "of somebody"]);
     out_again(&o, "main", &links());
     goes(&o, t);
@@ -973,25 +947,25 @@ fn with_a_commit_of_somebody_on_top_nothing_is_read_of_the_line() {
 
 #[test]
 fn what_failed_in_the_line_waits_while_the_project_is_paused() {
-    let (o, t, _alone) = in_line_again("pf-line-paused");
+    let (o, t) = in_line_again("pf-line-paused");
     pause(&o, 5);
     out_again(&o, "main", &links());
     let why = text(&o.p.view(t), "why").to_string();
     assert!(why.contains("while the project is paused"), "{why}");
     assert_eq!((way(&o, t), line_asks(&o)), ("check".into(), 0));
     pause(&o, 0);
-    walk(&o);
+    o.look();
     assert_eq!((way(&o, t), line_asks(&o)), (GOES_BACK.into(), 1));
 }
 
 #[test]
 fn what_failed_in_the_line_is_the_persons_where_the_settings_send_nothing_back() {
-    let (o, t, _alone) = in_line_again("pf-line-never");
+    let (o, t) = in_line_again("pf-line-never");
     let never = project_folder::set("check_fix = '0'", 1);
     o.p.set(&never, o.p.project);
     out_again(&o, "main", &links());
     goes(&o, t);
-    walk(&o);
+    o.look();
     let place = o.p.view(t);
     assert_eq!((text(&place, "kind"), sent(&o, t)), ("off", 0), "{place}");
     assert!(text(&place, "why").contains("Links of @ann"), "{place}");

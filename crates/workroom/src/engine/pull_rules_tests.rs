@@ -35,12 +35,10 @@ fn by_rules(name: &str) -> Online {
 
 /// The person's Finish, before GitHub is asked about it again: it waits for a check there.
 fn sent(o: &Online, id: i64) -> i64 {
-    // From its opening on, or the clock's look could have GitHub merge it at once.
-    let opens_as = o.p.dir.join("state");
-    std::fs::write(&opens_as, "BLOCKED").unwrap();
     o.finish(id);
-    std::fs::remove_file(opens_as).unwrap();
-    int(&o.row(id), "number")
+    let number = int(&o.row(id), "number");
+    o.there(&["say", &number.to_string(), "mergeStateStatus", "BLOCKED"]);
+    number
 }
 
 fn rules(o: &Online, id: i64) -> (String, String) {
@@ -157,10 +155,13 @@ fn a_message_to_its_agent_stops_it_and_a_press_lets_it_go_on() {
     o.look();
     assert_ne!(o.p.state(t), "merged", "nobody merges it");
     o.there(&["say", &n, "mergeStateStatus", "BLOCKED"]);
+    // The press has the pull requests looked at, at once.
+    o.clock_looks();
     o.p.e.pull_rules_again(t).unwrap();
     o.p.wait("GitHub to be told again", || {
         o.pulls()[0]["auto"] == "squash"
     });
+    o.clock_waits();
     o.there(&["met", &n]);
     o.p.wait("it to come in", || {
         o.look();
@@ -242,13 +243,11 @@ fn turned_off_there_the_person_is_told_and_nothing_is_turned_on_by_itself() {
 fn what_somebody_added_and_nobody_read_here_is_not_merged_by_itself() {
     let o = by_rules("pr-added");
     let t = o.p.task("a.txt", "two\n");
-    // The clock's look would tell GitHub to merge it before that is added.
-    let _alone = o.alone();
     let n = sent(&o, t).to_string();
     o.there(&["add", &n, "theirs.txt", "x"]);
     let sql = "UPDATE pull_requests SET rules_at = rules_at - 100 WHERE task_id = ?1";
     o.p.e.db(|c| db::exec(c, sql, params![t])).unwrap();
-    o.p.e.pulls_walk(o.p.project);
+    o.look();
     assert_eq!(told(&o, "pr merge"), 0);
     assert_eq!(rules(&o, t), (OFF.into(), ADDED_WAY.into()));
     let why = text(&o.p.view(t), "why").to_string();
@@ -301,16 +300,13 @@ fn github_brings_those_that_are_behind_up_to_date_one_at_a_time() {
     let (one, two) = (o.p.task("a.txt", "two\n"), o.p.task("b.txt", "two\n"));
     let (a, b) = (sent(&o, one).to_string(), sent(&o, two).to_string());
     o.look();
-    // The clock's look would see what is said there one by one, and bring up the wrong one in between.
-    let alone = o.alone();
-    let look = || o.p.e.pulls_walk(o.p.project);
     o.there(&["push", "newer.txt", "x"]);
     for n in [&a, &b] {
         o.there(&["say", n, "mergeStateStatus", "BEHIND"]);
     }
     // The first waits for somebody to look at it: it holds nobody up.
     o.there(&["say", &a, "reviewDecision", "REVIEW_REQUIRED"]);
-    look();
+    o.look();
     assert_eq!(
         (
             told(&o, &format!("pulls/{a}/update")),
@@ -324,9 +320,8 @@ fn github_brings_those_that_are_behind_up_to_date_one_at_a_time() {
     // While the checks of that one run, no other is touched.
     o.there(&["say", &b, "checks", "PENDING"]);
     o.there(&["say", &a, "reviewDecision", "APPROVED"]);
-    look();
+    o.look();
     assert_eq!(told(&o, &format!("pulls/{a}/update")), 0);
-    drop(alone);
     o.there(&["say", &b, "checks", "SUCCESS"]);
     o.there(&["met", &b]);
     o.look();
@@ -569,12 +564,10 @@ fn written_to_while_github_takes_it_with_no_answer_it_is_told_not_to() {
 fn after_a_lost_answer_a_finish_that_somebody_merges_is_not_merged_by_github() {
     let o = by_rules("pr-lost-more");
     let t = o.p.task("a.txt", "two\n");
-    // The clock's next look would find out that GitHub took it.
-    let alone = o.alone();
     let n = sent(&o, t).to_string();
     lost_answer(&o, "pr merge");
     go(&o);
-    o.p.e.pulls_walk(o.p.project);
+    o.look();
     assert_eq!(
         (&o.row(t)["armed"], &o.pulls()[0]["auto"]),
         (&json!(ASKED), &json!("squash"))
@@ -587,7 +580,6 @@ fn after_a_lost_answer_a_finish_that_somebody_merges_is_not_merged_by_github() {
         (&o.row(t)["armed"], &o.pulls()[0]["auto"]),
         (&json!(""), &Value::Null)
     );
-    drop(alone);
     o.there(&["met", &n]);
     o.look();
     assert_ne!(o.p.state(t), "merged");
@@ -653,27 +645,24 @@ fn a_check_that_never_ends_holds_up_the_others_for_two_hours_only() {
     let (one, two) = (o.p.task("a.txt", "two\n"), o.p.task("b.txt", "two\n"));
     let (a, b) = (sent(&o, one).to_string(), sent(&o, two).to_string());
     o.look();
-    // The clock's look would bring the second up too, before the checks of the first are said to run.
-    let _alone = o.alone();
-    let look = || o.p.e.pulls_walk(o.p.project);
     o.there(&["push", "newer.txt", "x"]);
     for n in [&a, &b] {
         o.there(&["say", n, "mergeStateStatus", "BEHIND"]);
     }
-    look();
+    o.look();
     o.there(&["say", &a, "checks", "PENDING"]);
     let updates = |n: &str| told(&o, &format!("pulls/{n}/update"));
     older(&o, 3600);
-    look();
+    o.look();
     assert_eq!((updates(&a), updates(&b)), (1, 0));
     older(&o, CHECKS);
     // An answer that did not come is asked for again.
     let down = o.p.dir.join("down");
     std::fs::write(&down, "connection reset by peer\tupdate-branch").unwrap();
-    look();
+    o.look();
     assert_eq!(o.p.view(two)["still"], false);
     std::fs::remove_file(&down).unwrap();
-    look();
+    o.look();
     assert_eq!((updates(&a), updates(&b)), (1, 2));
     assert_eq!(o.pulls()[1]["says"]["mergeStateStatus"], "BLOCKED");
 }
@@ -697,6 +686,7 @@ fn a_look_that_is_asked_for_while_one_goes_on_comes_after_it() {
     o.look();
     let next = || lock(&o.p.e.pulls.next).get(&o.p.project).copied();
     lost_answer(&o, "pullRequest(number");
+    o.clock_looks();
     o.p.e.pull_look_now(o.p.project);
     o.p.wait("a look has asked GitHub", || {
         o.p.e.pulls_soon();
@@ -1140,47 +1130,44 @@ fn what_github_or_somebody_merges_asks_nothing_of_the_person() {
 
 #[test]
 fn joining_again_waits_for_an_answer_and_goes_by_the_setting_of_now() {
-    let look = |o: &Online| o.p.e.pulls_walk(o.p.project);
     let out = |name: &str| {
         let o = by_rules(name);
         let t = o.p.task("a.txt", "two\n");
-        // It matters what each look finds: the clock begins none.
-        let alone = o.alone();
         let n = sent(&o, t).to_string();
-        look(&o);
+        o.look();
         o.there(&["out", &n, "failed_checks"]);
         older(&o, A_WHILE);
-        (o, t, alone)
+        (o, t)
     };
     // GitHub cannot be reached in that moment: it is asked again with the next look.
-    let (o, t, _alone) = out("pr-out-down");
+    let (o, t) = out("pr-out-down");
     let down = o.p.dir.join("down");
     std::fs::write(&down, "HTTP 502\tpr merge\n").unwrap();
-    look(&o);
+    o.look();
     assert_eq!(rules(&o, t), (ON.into(), String::new()));
     std::fs::remove_file(down).unwrap();
-    look(&o);
+    o.look();
     let row = o.row(t);
     assert_eq!((&row["armed"], int(&row, "again")), (&row["sent"], 1));
     assert_eq!(o.pulls()[0]["auto"], "squash");
     // The person has somebody merge such work since.
-    let (o, t, _alone) = out("pr-out-hold");
+    let (o, t) = out("pr-out-hold");
     let set = json!({"online": true, "rules": true, "hold": "*.txt"});
     o.p.e.set_finish_by(o.p.project, &set).unwrap();
-    look(&o);
-    look(&o);
+    o.look();
+    o.look();
     assert_eq!((rules(&o, t).0.as_str(), told(&o, "pr merge")), (OFF, 1));
     let why = text(&o.p.view(t), "why").to_string();
     assert!(why.contains("checks failed while it waited"), "{why}");
     // Taken out for another reason than checks, it is the person's.
-    let (o, t, _alone) = out("pr-out-else");
+    let (o, t) = out("pr-out-else");
     o.there(&[
         "out",
         &int(&o.row(t), "number").to_string(),
         "queue_cleared",
     ]);
-    look(&o);
-    look(&o);
+    o.look();
+    o.look();
     assert_eq!((rules(&o, t).0.as_str(), told(&o, "pr merge")), (OFF, 1));
 }
 
@@ -1191,22 +1178,18 @@ fn out_of_the_line_and_still_open_at_one_look_nothing_is_said_before_the_next() 
     let n = sent(&o, t).to_string();
     o.look();
     older(&o, A_WHILE);
-    // The clock looks at nothing in between.
-    let alone = o.alone();
-    let look = || o.p.e.pulls_walk(o.p.project);
     o.there(&["say", &n, "isInMergeQueue", "yes"]);
-    look();
+    o.look();
     assert_eq!(rules(&o, t), (ON.into(), "queued".into()));
     let before = o.said(t);
     // GitHub takes it out, and gives no reason: a moment later it merges it.
     o.there(&["off", &n, ""]);
     o.there(&["say", &n, "isInMergeQueue", "no"]);
-    look();
+    o.look();
     assert_eq!(rules(&o, t), (ON.into(), String::new()));
     assert_eq!(o.p.e.standing_word(t), "online");
     assert_eq!((o.said(t), o.p.notices("pull-")), (before, 0));
     o.there(&["merge", &n, "squash"]);
-    drop(alone);
     o.p.wait("it to come in", || {
         o.look();
         o.p.state(t) == "merged"
