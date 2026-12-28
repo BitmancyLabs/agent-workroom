@@ -20,6 +20,7 @@ def comes_back_cut(base, others):
     until(lambda: any(len(h.task(t)["turns"]) == 2 for t in both), "one of the two to go on")
     one, two = sorted(both, key=lambda t: -len(h.task(t)["turns"])); running(one, 2)
     check(w.line(two).get("for") == "turns", "a cut turn waits in line for room", str(w.line(two)))
+    until(lambda: len(record_of(h, one, "prompt.send")) == 2, "its start to stand in the record")
     h.kill(); w.later(4000); h.start()
     for t, n, how in ((one, 3, ["after_pause", "after_restart"]), (two, 2, ["after_pause"])):
         running(t, n); h.go(t)

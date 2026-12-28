@@ -115,6 +115,9 @@ def check_at_finish(base, others):
     code, said = cli("finish", a)
     check(code == 1 and "its check did not pass" in said and state(a) == "idle", "with the reason known, finish refuses it", f"{code} {said}")
     code, said = cli("finish", a, "--anyway")
+    if "Going into main now" in said:  # the line was still at the end of its look: it goes in a moment later
+        until(lambda: state(a) == "merged", "it to go in")
+        said = cli("show", a)[1]
     check(code == 0 and state(a) == "merged" and ran(a) == ["failed"], "and --anyway finishes it, with no other check", f"{code} {said} {ran(a)}")
     note = lambda t: [e["data"]["text"] for e in h.task(t)["events"] if e["kind"] == "note" and "Merged " in e["data"].get("text", "")][-1]
     went = lambda t: h.entries("task.merge", task=t)[-1]["detail"].get("check")
