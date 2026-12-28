@@ -150,6 +150,13 @@ async function openBrowserOnce(profileParent, args) {
     while (Date.now() < end) { if (await evaluate(expression).catch(() => false)) return; await sleep(50); }
     throw new Error(`page: timed out waiting for ${what}`);
   }
+  // The same for a page that loads. Of one that never comes, a line of its own says what stands there instead: a page of
+  // the app that broke, an error of the browser's own, or nothing. Not the error: scripts/second_go.py reads that.
+  const loaded = (expression, what, ms) => until(expression, what, ms).catch(async (e) => {
+    const there = await evaluate("`${location.href}, ${document.readyState}: ${document.body?.innerText.trim().replace(/\\s+/g, ' ').slice(0, 400) || 'nothing'}`").catch((x) => x.message);
+    console.log(`note   what stood there in place of ${what}: ${there}`);
+    throw e;
+  });
   // Waits for the page to settle (SETTLED), at most `ms`; says whether it did. What a check reads next is then what
   // the page shows after the action, not halfway through it.
   const settle = (ms = 3000) => evaluate(SETTLED(ms)).catch(() => false);
@@ -211,12 +218,12 @@ async function openBrowserOnce(profileParent, args) {
         heard.add(h);
       });
     },
-    async goto(url) { await send("Page.navigate", { url }); await until("document.readyState === 'complete' && !!document.querySelector('#project-add')", "the page to load", 60000); },
+    async goto(url) { await send("Page.navigate", { url }); await loaded("document.readyState === 'complete' && !!document.querySelector('#project-add')", "the page to load", 60000); },
     // Loads the page again from the server, at the address it is at, until `ready` (an expression) holds in the page that
     // comes. The old document is marked, as it answers for some ms more: a wait for what it shows too would be over at
     // once, and the next look finds a page with nothing in it yet. So no test loads a page again by itself
     // (tests/checks/test_page_reload.py).
-    async reload(ready = "!!document.querySelector('#project-add')", ms = 60000) { await evaluate("window.__beforeReload = true"); await send("Page.reload", {}); await until(`!window.__beforeReload && document.readyState === 'complete' && (${ready})`, "the page to load again", ms); },
+    async reload(ready = "!!document.querySelector('#project-add')", ms = 60000) { await evaluate("window.__beforeReload = true"); await send("Page.reload", {}); await loaded(`!window.__beforeReload && document.readyState === 'complete' && (${ready})`, "the page to load again", ms); },
     wait: (css, ms) => until(`!!document.querySelector(${q(css)})`, css, ms),
     gone: (css, ms) => until(`!document.querySelector(${q(css)})`, `${css} to go away`, ms),
     visible: (css) => evaluate(`(() => { const e = document.querySelector(${q(css)}); return !!e && !e.hidden && e.offsetParent !== null; })()`),
