@@ -88,6 +88,10 @@ export async function signInAgain(typed: string): Promise<string> {
   return ended ? d.error || `failed (${r.status})` : "";
 }
 
+// A good answer that broke off on its way fails like one that never came: what it would have brought (a new backup code) is
+// not known, and nothing says "done". A refusal says enough by its status.
+const answerOf = (r: Response) => r.json().catch((e) => { if (r.ok) throw e; return {}; });
+
 /** What came of a backup code: the next one, to be shown before the page goes on (`goOn`); or what is wrong, and with which
  *  field, if it is one's. */
 export type WithCode = { ok: true; code: string } | { ok: false; error: string; field: "code" | "new" | null };
@@ -96,11 +100,11 @@ export type WithCode = { ok: true; code: string } | { ok: false; error: string; 
 export async function newPasswordWithCode(typedCode: string, typedNew: string): Promise<WithCode> {
   withCode = true;
   const refused = async (error: string, field: "code" | "new" | null): Promise<WithCode> => { withCode = false; await lookAgain(); return { ok: false, error, field }; };
-  let r: Response;
+  let r: Response, d;
   try {
     r = await fetch("/api/signin/backup-code", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: typedCode, new: typedNew }) });
-  } catch { return refused("No answer came from Workroom, so the password may have changed or not. Try to sign in with the new one first.", null); }
-  const d = await r.json().catch(() => ({}));
+    d = await answerOf(r);
+  } catch { return refused("No answer came from Workroom, so the password may have changed or not. Try to sign in with the new one first. If that works, this backup code is over: make a new one in Settings, under Signing in.", null); }
   if (!r.ok || typeof d.code !== "string") return refused(d.error || `failed (${r.status})`, r.status === 400 ? "new" : [401, 409, 429].includes(r.status) ? "code" : null);
   try { localStorage.setItem(SIGNED_IN, "1"); } catch { /* private mode: no Sign out offered */ }
   return { ok: true, code: d.code };
@@ -119,11 +123,10 @@ export async function changePassword(typedNow: string, typedNew: string): Promis
     body: JSON.stringify({ now: typedNow, new: typedNew }) });
   const mine = changing = sent.catch(() => {});
   void mine.finally(() => { if (changing === mine) changing = null; });
-  let r: Response;
-  try { r = await sent; } catch {
-    return { ok: false, error: "No answer came from Workroom, so the password may have changed or not. If this page asks for it, try the new one first.", field: null };
+  let r: Response, d;
+  try { r = await sent; d = await answerOf(r); } catch {
+    return { ok: false, error: "No answer came from Workroom, so the password may have changed or not. If this page asks for it, try the new one first. If it did change, a backup code you had ended with it: make a new one here.", field: null };
   }
-  const d = await r.json().catch(() => ({}));
   if (r.ok) return { ok: true, signedIn: d.signed_in === true, code: typeof d.code === "string" ? d.code : null };
   if (r.status === 401 && await signInEnded()) return { ok: false, error: "Not done: your sign-in had ended. Do it again now that you are signed in.", field: null };
   const field = r.status === 401 || r.status === 429 ? "now" : r.status === 400 ? "new" : null;
