@@ -151,13 +151,14 @@ def warm_turns(base, others):
 
     def ended_at_work():
         """a kept program that ended after it read the next prompt: the prompt is not sent again"""
-        t = h.new_task(project, "pid", title="Ends at work", kind="spoken", start=True)
-        h.wait(t, idle)
-        h.prompt(t, "vanish made.txt")
-        v = h.wait(t, lambda v: idle(v) and len(v["turns"]) == 2)
-        made = pathlib.Path(v["task"]["worktree"]) / "made.txt"
-        check(v["turns"][-1]["state"] == "failed" and made.read_text() == "done\n" and not record_of(h, t, "agent.kept_gone"),
-              "a kept program that ended with the prompt read is not given it again by another", f"{v['turns'][-1]} {made.read_text()!r}"[:600])
+        for verb, how in (("vanish", "killed"), ("vanishmute", "by itself, without a word")):
+            t = h.new_task(project, "pid", title="Ends at work", kind="spoken", start=True)
+            h.wait(t, idle)
+            h.prompt(t, f"{verb} made.txt")
+            v = h.wait(t, lambda v: idle(v) and len(v["turns"]) == 2)
+            made = pathlib.Path(v["task"]["worktree"]) / "made.txt"
+            check(v["turns"][-1]["state"] == "failed" and made.read_text() == "done\n" and not record_of(h, t, "agent.kept_gone"),
+                  f"a kept program that ended with the prompt read ({how}) is not given it again by another", f"{v['turns'][-1]} {made.read_text()!r}"[:600])
 
     def expires():
         """a kept program unused for agent.warm_minutes is ended"""

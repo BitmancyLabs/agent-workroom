@@ -1097,6 +1097,8 @@ struct TurnEnd {
     /// The equal calls in a row, the agent's and each helper's.
     rounds: going_round::Rounds,
     init_seen: bool,
+    /// The program wrote a line on its output, whatever it said.
+    heard: bool,
     /// The turn went to a program kept ready from the last one: nothing started, so no start is said.
     kept: bool,
     /// The page was told the model is thinking (Claude Code's `thinking_tokens`): once a turn.
