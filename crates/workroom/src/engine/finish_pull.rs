@@ -239,7 +239,7 @@ pub(super) fn words(row: &Value) -> (String, String) {
                 pull_rules::PERSON => {
                     return (
                         format!("Waits for a person to merge it online, because it changes {held}"),
-                        "No check is in its way there. If GitHub asks for a review, that comes first. Merge it in its pull request".into(),
+                        "Its checks there passed, or none has shown so far. If GitHub asks for a review, that comes first. Merge it in its pull request".into(),
                     )
                 }
                 pull_rules::BY_GITHUB => who_merges_it(true, held),
@@ -637,7 +637,8 @@ impl Engine {
     }
 
     /// Hold a Finish to where the person was told it goes: `online` in the request is what they were shown (`goes`: the
-    /// repository, and who merges there), and is not there where the work goes into the project here.
+    /// repository, and who merges there), and is not there where the work goes into the project here. And to what they were
+    /// told of its check, wherever it goes.
     pub fn finish_shown(&self, task_id: i64, body: &Value) -> R<()> {
         // An attempt still to be chosen from goes nowhere, and is not told where its work would.
         self.not_an_attempt(task_id, "finished")?;
@@ -649,7 +650,7 @@ impl Engine {
             return Err(not_sent(text(&ask, "why")));
         }
         if goes == shown {
-            return Ok(());
+            return self.finish_still_known(task_id, &project, body);
         }
         Err(Refusal {
             api: Some(json!({"finish_online": ask})),

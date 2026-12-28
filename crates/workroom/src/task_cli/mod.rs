@@ -941,6 +941,8 @@ fn finish(client: &Client, given: &Given) -> Done {
             "--save-draft sends nothing: leave --online out".into(),
         ));
     }
+    // Read before how the task stands: a check that fails after this is told below, or refuses the Finish.
+    let diff = client.get(&format!("/api/tasks/{id}/diff"));
     let now = status(client, id)?;
     // The page shows these before it asks; here nobody is asked, so they stop it unless the caller says so.
     // Work that is done and whose check still runs waits for that in the line, as on the page; so does what was sent back
@@ -957,7 +959,7 @@ fn finish(client: &Client, given: &Given) -> Done {
     if !ready && !given.on("--anyway") {
         return Err(Fault::Failed(not_ready(id, &now)));
     }
-    let diff = client.get(&format!("/api/tasks/{id}/diff"))?;
+    let diff = diff?;
     let head = given.value("--head").unwrap_or(text(&diff, "head"));
     let online = &diff["online"];
     let goes_online = !text(online, "repo").is_empty();
@@ -980,7 +982,7 @@ fn finish(client: &Client, given: &Given) -> Done {
         );
         return Ok(said::NEEDS_AN_ANSWER);
     }
-    let body = json!({"head": head, "online": given.value("--online"), "says": says});
+    let body = json!({"head": head, "checked": diff["checked"], "online": given.value("--online"), "says": says});
     let merged = post_in_line(client, given, id, "merge", &body)?;
     // Its check could not be started: it was sent back at once, and stands in no line.
     if merged["finish_line"]["state"] == "left" {

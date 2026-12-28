@@ -666,6 +666,63 @@ fn where_the_check_waits_for_finish_work_goes_in_only_with_a_check_of_its_very_c
     assert_eq!(stands(), Check::Fine);
 }
 
+/// A check that ends badly between the question of Finish and the Finish: the person was not told, so nothing goes in and
+/// nothing stands in the line. Asked anew, they are told, and it is theirs to look past.
+#[test]
+fn a_check_that_failed_since_the_question_refuses_the_finish() {
+    in_both("fl-told", |p| {
+        // As the request comes: first what was shown is held to, then the work goes in.
+        let sends = |t: i64, checked: Value| {
+            let head = p.e.diff_to_finish(t).unwrap()["head"].clone();
+            p.e.finish_shown(t, &json!({"head": head, "checked": checked}))
+        };
+        let ends = |t: i64, state: &str, why: &str| {
+            let sql = format!("UPDATE checks SET state = '{state}', why = '{why}' WHERE id = (SELECT MAX(id) FROM checks WHERE task_id = ?1)");
+            p.set(&sql, t);
+        };
+        let t = p.task("a.txt", "2\n");
+        assert_eq!(p.e.diff_to_finish(t).unwrap()["checked"], 0);
+        for (state, why, words) in [
+            ("failed", "", "its check did not pass"),
+            ("unsure", "", "its check is not known to have passed"),
+            ("error", "no room", "its check could not run: no room"),
+        ] {
+            p.check(t, "running");
+            let asked = p.e.diff_to_finish(t).unwrap();
+            assert!(asked["not_passed"].is_null(), "{asked}");
+            let told = asked["checked"].clone();
+            assert!(sends(t, told.clone()).is_ok(), "it still runs");
+            ends(t, state, why);
+            let no = sends(t, told).unwrap_err();
+            assert_eq!(no.status, 409);
+            assert!(no.text.contains(words), "{}", no.text);
+            assert_eq!((p.went_in(t), p.view(t)), (0, Value::Null));
+            // Without a number, and with one that is too high: as ever.
+            assert!(sends(t, Value::Null).is_ok());
+            assert!(sends(t, json!(i64::MAX)).is_ok());
+            let now = p.e.diff_to_finish(t).unwrap();
+            assert_eq!(now["not_passed"]["state"], state);
+            assert!(sends(t, now["checked"].clone()).is_ok(), "{state}");
+        }
+        // One that passed, or was stopped, is nothing they had to be told.
+        for (state, why) in [("passed", ""), ("stopped", ""), ("error", check::STOPPED)] {
+            p.check(t, "running");
+            let told = p.e.diff_to_finish(t).unwrap()["checked"].clone();
+            ends(t, state, why);
+            assert!(sends(t, told).is_ok(), "{state} {why}");
+        }
+        // A task that stands in the line keeps its place: the line sends it back.
+        p.check(t, "running");
+        let told = p.e.diff_to_finish(t).unwrap()["checked"].clone();
+        p.held(|| {
+            assert_eq!(p.finish(t).unwrap()["in_line"], true);
+            ends(t, "failed", "");
+            assert!(sends(t, told).is_ok());
+        });
+        p.wait("it left", || p.view(t)["state"] == "left");
+    });
+}
+
 /// Finish pressed again after the check failed and before the line looked: nobody has been told of the failure, so it is
 /// not looked past. Whatever says when the project's check runs.
 #[test]

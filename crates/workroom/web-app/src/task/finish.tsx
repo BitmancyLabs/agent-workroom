@@ -34,7 +34,8 @@ export const hasCheck = (v: any) => !!v.project.check_command || !!(v.task.also?
 
 // Work whose check did not pass on it goes in all the same when the person says so: named before anything else. Where it
 // failed on this version and can run again (`again`, set in `useFinish`), that way comes first. It says to finish once the
-// check has passed, not that Finish waits: a check that fails before Finish arrives counts there as known.
+// check has passed, not that Finish waits. A check that fails while the question stands open refuses the Finish
+// (`checked` in `useFinish`), and the next question names it.
 const checkStands = (diff: any, whose = "The project's check", goes = "takes the work in") =>
   (!diff?.not_passed ? "" : `${whose} ${diff.not_passed.words}${diff.not_passed.current ? " on this version" : ""}. ` + (diff.again
     ? `It can run again first: press “Run the check” in the task's details, and finish once it has passed. Only what that check finds counts. Or Finish ${goes} as it is, although its check failed. `
@@ -166,7 +167,7 @@ export function useFinish(): [ReactNode, (id: number, base: string, head?: strin
       if (!says) return false;
     } else if (!(await confirm({ name: "task-finish", ...ask, no: "Not yet" }))) return false;
     const ok = partsOf(diff).length ? "Added to its projects." : diff?.kept ? "Kept in your folder." : `Added to ${base}.`;
-    const merge = (choices?: Record<string, Pick>) => api("POST", `/api/tasks/${id}/merge`, { head: at, choices, online: diff?.online?.goes, says: says ?? undefined });
+    const merge = (choices?: Record<string, Pick>) => api("POST", `/api/tasks/${id}/merge`, { head: at, checked: diff?.checked, choices, online: diff?.online?.goes, says: says ?? undefined });
     // Some files have two versions: the answer names them, and the person chooses before anything changes.
     const asked: { versions?: Versions; combine?: Combine } = {};
     const merged = await act(() => merge().catch((e: ApiError) => {
