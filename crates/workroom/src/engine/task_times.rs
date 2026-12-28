@@ -30,6 +30,7 @@ enum Why {
     Start,
     Answer,
     Choice,
+    Finish,
     TurnLine,
     CheckLine,
     FinishLine,
@@ -48,6 +49,7 @@ impl Why {
             Why::Start => "start",
             Why::Answer => "answer",
             Why::Choice => "choice",
+            Why::Finish => "finish",
             Why::TurnLine => "turn_line",
             Why::CheckLine => "check_line",
             Why::FinishLine => "finish_line",
@@ -59,8 +61,8 @@ impl Why {
         })
     }
 
-    /// Whether the task still waits for this after an entry that begins no wait itself. The record says each end of the
-    /// first three, so no other entry ends them.
+    /// Whether the task still waits for this after an entry that begins no wait itself. The record says each end of
+    /// `Start`, `FinishLine`, `Online` and `Finish`, so no other entry ends them.
     fn outlasts(self, action: &str) -> bool {
         let ends = [
             "task.start",
@@ -84,10 +86,27 @@ impl Why {
             "session.git_view",
             "prompt.queue",
             "task.base_",
+            // Workroom's housekeeping of the task, as `work.cleared` above.
+            "builds.cleared",
+            "session.settings_",
+            "permission.rule_dropped",
         ];
+        // What ends the wait for a Finish besides `ends`: a message, another move, the task's end. A turn ends any. A
+        // check does not: its time is its own, and after it the task waits on, unless what it found leads it away.
+        let ends_finish = [
+            "prompt.",
+            "task.comment",
+            "task.move",
+            "task.done",
+            "task.discard",
+        ];
+        let begins = |list: &[&str]| list.iter().any(|b| action.starts_with(b));
         !ends.contains(&action)
-            && (matches!(self, Why::Start | Why::FinishLine | Why::Online)
-                || beside.iter().any(|b| action.starts_with(b)))
+            && match self {
+                Why::Start | Why::FinishLine | Why::Online => true,
+                Why::Finish => !begins(&ends_finish),
+                _ => begins(&beside),
+            }
     }
 }
 
@@ -158,6 +177,7 @@ fn waits_said(task: i64, entries: &[Value], turns: &[i64], cut: &[i64]) -> Vec<(
     all.sort_by_key(|(ts, rank, _)| (*ts, *rank));
     let (mut now, mut before, mut rest_over) = (Why::Start, None, i64::MAX);
     let mut said = vec![(i64::MIN, now)];
+    let mut closed = false;
     for (ts, _, entry) in all {
         if now == Why::Rest && ts > rest_over {
             now = Why::Unknown;
@@ -168,6 +188,13 @@ fn waits_said(task: i64, entries: &[Value], turns: &[i64], cut: &[i64]) -> Vec<(
         let names = |key: &str| {
             let of = detail[key].as_array();
             of.is_some_and(|l| l.contains(&json!(task)))
+        };
+        closed = match action {
+            "task.merge" | "task.done" | "task.discard" => true,
+            "task.reopen" => false,
+            // Reopened by a message whose turn changed nothing: finished still, with no other entry that says so.
+            "task.move" if detail["by"] == "unchanged" => true,
+            _ => closed,
         };
         now = match action {
             "" => Why::Unknown,
@@ -199,6 +226,14 @@ fn waits_said(task: i64, entries: &[Value], turns: &[i64], cut: &[i64]) -> Vec<(
                 if detail["action"] == "wait_for_person" && detail["result"] == "waiting" =>
             {
                 Why::Choice
+            }
+            // Ready to finish; not one that never started, or whose Finish was made already.
+            "task.move"
+                if detail["category"] == "done"
+                    && !closed
+                    && !matches!(now, Why::Start | Why::FinishLine | Why::Online) =>
+            {
+                Why::Finish
             }
             "agent.pause" if names("stopped") => Why::Pause,
             "agent.resume" if names("went_on") || names("waited") => Why::Unknown,
@@ -763,6 +798,128 @@ mod tests {
             combined(false),
             [Why::FinishLine, Why::Unknown, Why::Unknown]
         );
+    }
+
+    /// The lines of a task whose one turn ran from 0 to 10, with these entries after it.
+    fn after_a_turn(entries: &[Value], to: i64) -> Vec<(What, i64, i64)> {
+        let mut lines = laid(
+            &[run(true, 1, 0, 10, &[])],
+            &waits_said(5, entries, &[0], &[]),
+            to,
+        );
+        assert_eq!(lines.remove(0), (What::Run(0), 0, 10));
+        lines
+    }
+
+    #[test]
+    fn housekeeping_ends_no_wait_for_a_person_and_a_stop_does() {
+        let asks = json!({"action": "wait_for_person", "result": "waiting"});
+        let lines = |between: &str| {
+            let entries = [
+                entry(10, "workflow.action", asks.clone()),
+                entry(60, between, json!({})),
+                entry(80, "task.move", json!({"category": "active"})),
+            ];
+            after_a_turn(&entries, 90)
+        };
+        let (choice, unknown) = (What::Wait(Why::Choice), What::Wait(Why::Unknown));
+        for kept in [
+            "builds.cleared",
+            "work.cleared",
+            "session.settings_removed",
+            "permission.rule_dropped",
+        ] {
+            assert_eq!(lines(kept), [(choice, 10, 80), (unknown, 80, 90)], "{kept}");
+        }
+        assert_eq!(lines("session.stop"), [(choice, 10, 60), (unknown, 60, 90)]);
+    }
+
+    #[test]
+    fn a_task_that_is_ready_to_finish_waits_for_its_finish_until_something_ends_that() {
+        let lines = |category: Value, then: &str| {
+            let entries = [
+                entry(
+                    10,
+                    "task.move",
+                    json!({"to": "ready", "category": category}),
+                ),
+                entry(10, "turn.end", json!({})),
+                entry(30, "builds.cleared", json!({})),
+                entry(70, then, json!({})),
+            ];
+            after_a_turn(&entries, 90)
+        };
+        let wait = |why, from, to| (What::Wait(why), from, to);
+        assert_eq!(
+            lines(json!("done"), "finish.line"),
+            [wait(Why::Finish, 10, 70), wait(Why::FinishLine, 70, 90)]
+        );
+        for end in ["prompt.queue", "task.comment", "task.move"] {
+            let told = [wait(Why::Finish, 10, 70), wait(Why::Unknown, 70, 90)];
+            assert_eq!(lines(json!("done"), end), told, "{end}");
+        }
+        // A quick check that ends after the move and a full one take their own time only; a move back after them ends it.
+        let (quick, full) = (run(false, 2, 12, 20, &[]), run(false, 3, 40, 60, &[]));
+        let runs = [run(true, 1, 0, 10, &[]), quick, full];
+        for (then, why) in [
+            ("finish.line", Why::FinishLine),
+            ("task.move", Why::Unknown),
+        ] {
+            let entries = [
+                entry(10, "task.move", json!({"category": "done"})),
+                entry(10, "turn.end", json!({})),
+                entry(20, "check.quick", json!({})),
+                entry(60, "check.run", json!({})),
+                entry(70, then, json!({"category": "active"})),
+            ];
+            let waits = waits_said(5, &entries, &[0], &[]);
+            let told_of = [
+                (What::Run(0), 0, 10),
+                wait(Why::Finish, 10, 12),
+                (What::Run(1), 12, 20),
+                wait(Why::Finish, 20, 40),
+                (What::Run(2), 40, 60),
+                wait(Why::Finish, 60, 70),
+                wait(why, 70, 90),
+            ];
+            assert_eq!(laid(&runs, &waits, 90), told_of, "{then}");
+            let (_, sums) = told(&runs, &lay(&runs, &waits, 0, 90), true);
+            assert_eq!(
+                sums["waited_for"][0],
+                json!({"for": "finish", "seconds": 32})
+            );
+        }
+        // Another kind of step, or an entry that does not say which: not known.
+        for other in [json!("stopped"), Value::Null] {
+            assert_eq!(lines(other, "turn.end"), [wait(Why::Unknown, 10, 90)]);
+        }
+        // One that never started waits for its start, wherever it is moved.
+        let moved = [entry(10, "task.move", json!({"category": "done"}))];
+        assert_eq!(
+            waits_said(5, &moved, &[], &[]).last().unwrap().1,
+            Why::Start
+        );
+    }
+
+    #[test]
+    fn a_task_that_is_finished_already_waits_for_no_finish() {
+        let done = |ts, by: &str| entry(ts, "task.move", json!({"category": "done", "by": by}));
+        let last = |entries: &[Value], turns: &[i64]| {
+            let said = waits_said(5, entries, turns, &[]);
+            said.last().unwrap().1
+        };
+        // Moved by hand after it was closed.
+        for end in ["task.merge", "task.done", "task.discard"] {
+            let moved = [entry(20, end, json!({})), done(30, "")];
+            assert_eq!(last(&moved, &[5]), Why::Unknown, "{end}");
+        }
+        // Reopened by a message: finished still where its turn changed nothing, and ready again where it did.
+        let again = |by: &str| {
+            let reopened = entry(30, "task.reopen", json!({}));
+            [entry(20, "task.merge", json!({})), reopened, done(50, by)]
+        };
+        assert_eq!(last(&again("unchanged"), &[5, 40]), Why::Unknown);
+        assert_eq!(last(&again("workflow"), &[5, 40]), Why::Finish);
     }
 
     /// A task made at 100, with a turn from 110 on as `turn` says, in an engine of its own.

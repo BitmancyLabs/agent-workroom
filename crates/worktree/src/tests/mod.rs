@@ -7,6 +7,7 @@ mod clash;
 mod clone;
 mod commit;
 mod cut;
+mod cut_off;
 mod held_nowhere;
 mod history;
 mod in_name;

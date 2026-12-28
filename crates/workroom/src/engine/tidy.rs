@@ -15,8 +15,9 @@
 //!   moved aside (`worktree::worktree_set_aside`); its files, gigabytes of build output maybe, are deleted after, on
 //!   a thread of their own, so nothing else waits for that (`delete_aside`);
 //! - a worktree that git can't read any more is not removed: it is moved to `unreadable-copies` in the data folder, and
-//!   the task says so (`set_copy_aside`, which a Discard, a reopening and the undo of a keep go through too). Where
-//!   Workroom was stopped between the two, the first look after the start says it (`tell_untold_aside`);
+//!   the task says so (`set_copy_aside`, which a Discard, a reopening and the undo of a keep go through too). Git there
+//!   is cut off from the project (`worktree::cut_off`). Where Workroom was stopped after the move, the first look after
+//!   the start does it (`cut_left_aside`) and says it (`tell_untold_aside`);
 //! - the task's branch is deleted, but only when the base branch holds its last commit and no worktree has it
 //!   checked out.
 //!
@@ -95,6 +96,28 @@ pub(super) fn can_read(repo: &Path) -> bool {
     worktree::is_worktree(repo) || (worktree::is_kept(repo) && worktree::head(repo).is_ok())
 }
 
+/// Swap what is at two names in one step ([`worktree::Swap`]).
+pub(super) fn swap(a: &Path, b: &Path) -> std::io::Result<()> {
+    use rustix::fs::{renameat_with, RenameFlags, CWD};
+    Ok(renameat_with(CWD, a, CWD, b, RenameFlags::EXCHANGE)?)
+}
+
+/// Cut a folder in `unreadable-copies`, or one in it, off its project ([`worktree::cut_off`]). The log says where it fails.
+fn cut_off(aside: &Path, folder: &Path) {
+    let name = aside.file_name().unwrap_or_default().to_string_lossy();
+    if let Err(e) = worktree::cut_off(folder, &aside.with_file_name(format!(".{name}.git"))) {
+        eprintln!("workroom: git in {} may still reach the project, as its .git file could not be replaced: {e}", folder.display());
+    }
+}
+
+/// Of which task a folder in `unreadable-copies` is, and when it was moved there, by its name ([`Engine::set_copy_aside`]).
+fn aside_name(folder: &std::fs::DirEntry) -> Option<(i64, i64)> {
+    let name = folder.file_name().to_string_lossy().into_owned();
+    let mut parts = name.strip_prefix('t')?.split('-');
+    let mut number = || parts.next()?.parse::<i64>().ok();
+    Some((number()?, number()?))
+}
+
 /// The task whose conversation tells of a copy: the copy's own, or the one it is a part of.
 fn told_in(copy: &Value) -> i64 {
     let of = copy["part_of"].as_i64().filter(|of| *of != 0);
@@ -130,17 +153,24 @@ impl Engine {
         let dir = self.home.join("unreadable-copies");
         let moved = crate::fsutil::private_dir(&dir).and_then(|()| {
             let to = crate::fsutil::free_name(&dir, &format!("t{id}-{}", now()));
-            worktree::worktree_set_aside(repo, wt, &to).map(|()| to)
+            // So that the flow check can stop Workroom there, with the folder still in use.
+            let ready = || crate::test_hooks::wait(test_hook!("WORKROOM_TEST_SLOW_HISTORIES"));
+            let linked = worktree::set_aside_with_histories(repo, wt, &to, swap, ready)?;
+            Ok((to, linked))
         });
-        let to = moved.map_err(|mut e| {
+        let (to, linked) = moved.map_err(|mut e| {
             // EXDEV: a rename goes no further than its disk.
             if e.contains("(os error 18)") {
                 e = format!("{} is on another disk than Workroom's own folder", wt.display());
             }
             format!("{what}. The folder could not be set aside either, so it stays where it is, with everything in it: {e}")
         })?;
-        // So that the flow check can stop Workroom here (`tell_untold_aside`).
+        // So that the flow check can stop Workroom here (`cut_left_aside`, `tell_untold_aside`).
         crate::test_hooks::wait(test_hook!("WORKROOM_TEST_SLOW_ASIDE"));
+        cut_off(&to, &to);
+        for submodule in linked {
+            cut_off(&to, &to.join(submodule));
+        }
         worktree::drop_joining(repo, wt);
         self.tell_aside(copy, &whose, &to, &what);
         Ok(Some(to))
@@ -156,9 +186,35 @@ impl Engine {
             detail["part_of"] = json!(task_id);
         }
         self.note(id, "workroom", "work.problem", detail);
+        let cut = match (worktree::is_cut_off(to), to.join(worktree::LINK_WAS)) {
+            (true, was) if was.symlink_metadata().is_ok() => " Git commands no longer work there; what its .git file held is beside it, in .git-was.",
+            (true, _) => " Git commands no longer work there.",
+            // A repository of its own.
+            _ if to.join(".git").is_dir() => "",
+            _ => " It could not be cut off from the project, so make no commit there.",
+        };
+        let project = self.row("projects", copy["project_id"].as_i64().unwrap_or(0));
+        let kept = project.map(|p| worktree::histories_kept_words(Path::new(p.folder()), to));
+        let kept = kept.ok().flatten().unwrap_or_default();
         // The place comes first: the page cuts a long reason short.
-        let text = format!("The task's folder{whose} was set aside with everything in it, and is now at {}. Take from it what you still need: Workroom does not delete it by itself. {why}.", to.display());
+        let text = format!("The task's folder{whose} was set aside with everything in it, and is now at {}. Take from it what you still need: Workroom does not delete it by itself.{cut}{kept} {why}.", to.display());
         self.emit(task_id, 0, "note", json!({"text": text, "set_aside": to}));
+    }
+
+    /// Cut off each copy that was set aside and still has its link: by an earlier version, or Workroom was stopped right
+    /// after the move. Also one that was told of, or whose task is gone.
+    fn cut_left_aside(&self) {
+        let folders = std::fs::read_dir(self.home.join("unreadable-copies"));
+        for folder in folders.into_iter().flatten().flatten() {
+            let (at, name) = (folder.path(), aside_name(&folder));
+            let Some((id, _)) = name.filter(|_| at.is_dir() && !worktree::is_cut_off(&at)) else {
+                continue;
+            };
+            let task_id = self.row("tasks", id).map_or(id, |copy| told_in(&copy));
+            // One that is being set aside now is cut off once this is free.
+            let _one_at_a_time = self.starting.of(task_id);
+            cut_off(&at, &at);
+        }
     }
 
     /// Tell of the copies that were set aside and that no conversation names: Workroom was stopped between the move and
@@ -169,10 +225,7 @@ impl Engine {
             return;
         };
         for folder in folders.flatten() {
-            let name = folder.file_name().to_string_lossy().into_owned();
-            let mut parts = name.strip_prefix('t').unwrap_or("").split('-');
-            let mut number = || parts.next().and_then(|n| n.parse::<i64>().ok());
-            let (Some(id), Some(moved)) = (number(), number()) else {
+            let Some((id, moved)) = aside_name(&folder) else {
                 continue;
             };
             let Ok(copy) = self.row("tasks", id) else {
@@ -472,13 +525,13 @@ impl Engine {
     /// Once a day, and at the first look after a start: the merged tasks whose worktree or branch is still there
     /// (merged by an earlier version, or kept at the merge for something not committed that is gone since).
     pub(super) fn tidy_tick(&self, now: i64) {
-        {
+        let first = {
             let mut last = lock(&self.tidied);
             if *last != 0 && now - *last < TIDY_EVERY_SECS {
                 return;
             }
-            *last = now;
-        }
+            std::mem::replace(&mut *last, now) == 0
+        };
         let frames = self.forget_old_frames(now);
         let runs = self.forget_old_after_finish(now);
         let views = self.forget_left_git_views();
@@ -532,6 +585,9 @@ impl Engine {
         let ours = self.home.join("worktrees");
         for repo in &repos {
             worktree::prune_under(repo, &ours);
+        }
+        if first {
+            self.cut_left_aside();
         }
         self.tell_untold_aside();
         self.delete_left_aside();

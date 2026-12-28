@@ -269,6 +269,13 @@ fn nothing_an_inner_repositorys_settings_name_is_started() {
         assert!(wt.join(format!("{place}-2.txt")).exists());
         quiet(&format!("a merge in two ways, set in the {place}"));
     }
+    // The last commit alone has it, and the setting for all is given with it.
+    by_hand(&wt, &["config", "--unset", "submodule.o=w n.ignore"]);
+    git(&wt, &["rm", "-q", "-f", ".gitmodules"]).unwrap();
+    let given = link_settings(&wt);
+    assert!(given.contains(&"submodule.o=w n.ignore".into()));
+    assert!(given.contains(&"diff.ignoreSubmodules".into()));
+    git(&wt, &["reset", "-q", "HEAD", "--", ".gitmodules"]).unwrap();
     git(&wt, &["checkout", "-q", "--", ".gitmodules"]).unwrap();
 
     // Another commit in it is a change, and is taken in; so is its going.

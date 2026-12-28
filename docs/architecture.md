@@ -626,11 +626,11 @@ copy of your files. What it wrote comes back through one checked path, and you r
    why, and what the next press does; for a task that works in several projects, each copy that can't be saved. What a
    Finish leaves the worktree for, a folder that can't be opened or a repository with work of its own, counts as such
    work, as git only warns of the one and commits a link to the other, but not one the ignore rules or a task's
-   commits leave out. The history of a submodule is in the project and not in the task's folder, and would go though
-   the folder is kept: with work of its own it is refused each time, until that is pushed or the folder is taken out.
-   The next press looks and tries to save again. Where the same is still in the way, the copy is set aside whole, as
-   one that git can't read is (below), the task is discarded, and the conversation and the record say where the folder
-   is and why. What was told is kept in memory only, and a press counts as a first one again after another reason or
+   commits leave out. The history of a submodule is in the project and not in the task's folder, so it is moved into that
+   before the copy is set aside (below); where the disk can't do that, a submodule with work of its own is refused each
+   time, until that is pushed or its folder is taken out. The next press looks and tries to save again. Where the same
+   is still in the way, the copy is set aside whole, as one that git can't read is (below), the task is discarded, and
+   the conversation and the record say where the folder is and why. What was told is kept in memory only, and a press counts as a first one again after another reason or
    another copy, a turn, a restart, or a save that went through; so does one that came before the refusal was given (a
    double click). Reasons are compared word for word, but for the names of git's own temporary files and the numbers
    of processes. A full disk or a used-up quota is refused each time, since room can be made. A Discard of Workroom's
@@ -650,6 +650,14 @@ copy of your files. What it wrote comes back through one checked path, and you r
    folder before it deletes a file (`.tN.removing-...`), and only what has such a name is cleared as its leftover. Where the
    move fails, also because the folder is on another disk, nothing is deleted and the reason is said. Nothing clears
    `unreadable-copies/`, and the look at disk room does not count it: a copy with its build output can take gigabytes.
+   Git commands no longer work in a folder set aside, and what its `.git` file held is beside it in `.git-was`
+   (`worktree::cut_off`): the task may have a new folder with the same entry in the project by then, and a commit typed in
+   the old one would land on its branch. One still linked, set aside by an earlier version or right before a stop, is cut
+   off at the first look after a start; folders set aside before this change keep their submodules' links. A submodule's
+   history is swapped with its `.git` file in one step before the move, so git works there as in any repository. Where the
+   disk can't do that, as with the project on another, the submodule is cut off like the folder. In a copy git can't read
+   such a one may have work of its own: its history is then kept in the project's git folder, in `workroom-submodules/`
+   under the name of the folder set aside, which the conversation names and nothing clears.
    For a project whose remote takes work by pull request, Review & finish also offers Push branch and Open draft PR
    (`engine/publish.rs`): `git push REMOTE COMMIT:refs/heads/BRANCH`, and for the second `gh pr create --draft` after
    it. The commit is one for the whole work, in the person's name (`worktree::one_commit`), and a later one goes on top of
@@ -1796,9 +1804,13 @@ it was before. What is promised of them:
   same conversation, for whoever started it, with the request as it first was (`workroom.recover` says
   `starts_again`), and an agent that was answering its team chat is asked again there. Of that request, only the item's
   change that the step had shown (`show`) is left out: a sentence with the command that prints it stands there instead
-  (`engine/actions/shown_change.rs`). It is found by its place and its digest, kept as the turn was started, and the request
-  is whole where it is not found, where newer work was left out of it, or where the command would be refused or would ask a
-  person first: so always in a step that only reads, which may not run git. A question it had asked goes
+  (`engine/actions/shown_change.rs`). Where the command would be refused or would ask a person first, so always in a step
+  that only reads, which may not run git, the sentence names a file: as the turn was started, Workroom wrote the change as it
+  was shown to `.workroom/attachments/shown-change~N.md` in the task's worktree, by the rules for attached files (in no
+  commit, no link followed, no reason to keep a finished task's worktree). It is named only while it is a plain file there
+  with the digest kept for the change, so what an agent does to it reaches no other step. The change is found in the
+  request by its place and its digest, kept as the turn was started, and the request is whole where it is not found, where
+  newer work was left out of it, or where neither the command nor the file would do. A question it had asked goes
   with the cut turn; the agent is told which it was, and asks again. Only an end nobody asked for counts against a turn
   (`engine/cuts.rs`): a crash, a kill, a power cut. It may be the turn's own doing, so the third in a row of one
   conversation leaves it to the person, with a notification. A restart that was asked for never does, and neither does a

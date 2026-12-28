@@ -881,6 +881,7 @@ fn waited_for(wait: &Value) -> &str {
         "start" => "its start",
         "answer" => "a person's answer",
         "choice" => "a person's choice in its workflow",
+        "finish" => "its Finish",
         "turn_line" => "a place in the line for a turn",
         "check_line" => "a place in the line for a check",
         "finish_line" => "its place in the line to finish",
@@ -1089,6 +1090,8 @@ mod tests {
         ] {
             assert!(said.contains(words), "{words}: {said}");
         }
+        v["lines"][1]["for"] = json!("finish");
+        assert!(times(&v).contains("waited for its Finish"));
         v["hidden"] = json!(true);
         assert!(times(&v).contains("Cost in all:   hidden") && !times(&v).contains("tokens"));
     }

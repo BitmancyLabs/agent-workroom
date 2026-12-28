@@ -297,13 +297,16 @@ fn github_brings_those_that_are_behind_up_to_date_one_at_a_time() {
     let (one, two) = (o.p.task("a.txt", "two\n"), o.p.task("b.txt", "two\n"));
     let (a, b) = (sent(&o, one).to_string(), sent(&o, two).to_string());
     o.look();
+    // The clock's look would see what is said there one by one, and bring up the wrong one in between.
+    let alone = o.alone();
+    let look = || o.p.e.pulls_walk(o.p.project);
     o.there(&["push", "newer.txt", "x"]);
     for n in [&a, &b] {
         o.there(&["say", n, "mergeStateStatus", "BEHIND"]);
     }
     // The first waits for somebody to look at it: it holds nobody up.
     o.there(&["say", &a, "reviewDecision", "REVIEW_REQUIRED"]);
-    o.look();
+    look();
     assert_eq!(
         (
             told(&o, &format!("pulls/{a}/update")),
@@ -317,8 +320,9 @@ fn github_brings_those_that_are_behind_up_to_date_one_at_a_time() {
     // While the checks of that one run, no other is touched.
     o.there(&["say", &b, "checks", "PENDING"]);
     o.there(&["say", &a, "reviewDecision", "APPROVED"]);
-    o.look();
+    look();
     assert_eq!(told(&o, &format!("pulls/{a}/update")), 0);
+    drop(alone);
     o.there(&["say", &b, "checks", "SUCCESS"]);
     o.there(&["met", &b]);
     o.look();
@@ -329,12 +333,12 @@ fn github_brings_those_that_are_behind_up_to_date_one_at_a_time() {
         "brought up to date by GitHub, all of it is what was sent"
     );
     // One that GitHub cannot bring up to date is the person's.
-    o.there(&["say", &a, "mergeStateStatus", "BEHIND"]);
     std::fs::write(
         o.p.dir.join("down"),
         "gh: merge conflict between base and head (HTTP 422)\tupdate-branch",
     )
     .unwrap();
+    o.there(&["say", &a, "mergeStateStatus", "BEHIND"]);
     o.look();
     let place = o.p.view(one).clone();
     assert_eq!(place["still"], true);
@@ -642,24 +646,27 @@ fn a_check_that_never_ends_holds_up_the_others_for_two_hours_only() {
     let (one, two) = (o.p.task("a.txt", "two\n"), o.p.task("b.txt", "two\n"));
     let (a, b) = (sent(&o, one).to_string(), sent(&o, two).to_string());
     o.look();
+    // The clock's look would bring the second up too, before the checks of the first are said to run.
+    let _alone = o.alone();
+    let look = || o.p.e.pulls_walk(o.p.project);
     o.there(&["push", "newer.txt", "x"]);
     for n in [&a, &b] {
         o.there(&["say", n, "mergeStateStatus", "BEHIND"]);
     }
-    o.look();
+    look();
     o.there(&["say", &a, "checks", "PENDING"]);
     let updates = |n: &str| told(&o, &format!("pulls/{n}/update"));
     older(&o, 3600);
-    o.look();
+    look();
     assert_eq!((updates(&a), updates(&b)), (1, 0));
     older(&o, CHECKS);
     // An answer that did not come is asked for again.
     let down = o.p.dir.join("down");
     std::fs::write(&down, "connection reset by peer\tupdate-branch").unwrap();
-    o.look();
+    look();
     assert_eq!(o.p.view(two)["still"], false);
     std::fs::remove_file(&down).unwrap();
-    o.look();
+    look();
     assert_eq!((updates(&a), updates(&b)), (1, 2));
     assert_eq!(o.pulls()[1]["says"]["mergeStateStatus"], "BLOCKED");
 }
