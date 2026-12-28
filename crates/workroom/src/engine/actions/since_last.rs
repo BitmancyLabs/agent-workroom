@@ -7,9 +7,12 @@ use worktree::{Diff, Newer};
 /// The most file names told in one list.
 const MAX_NAMES: usize = 200;
 
+/// What the agent is told, what the record says was shown, and where the change begins in the first ([`told`]).
+type Since = (String, Value, Option<usize>);
+
 impl Engine {
-    /// What the agent is told, and what the record says was shown. None where no turn has ended in the step yet.
-    pub(super) fn since_last(&self, task: &Value, step: &str) -> Option<(String, Value)> {
+    /// None where no turn has ended in the step yet.
+    pub(super) fn since_last(&self, task: &Value, step: &str) -> Option<Since> {
         let id = task["id"].as_i64()?;
         let note = self.flow_kept(id, &format!("note:{step}"));
         note["ts"].as_i64()?;
@@ -31,7 +34,8 @@ impl Engine {
             .map_or((0, false), |(d, ..)| (d.files.len(), d.cut));
         let shown = json!({"what": "since_last", "turn": note["turn"], "from": from, "head": head, "finished": finished,
             "files": files, "cut": cut, "problem": change.as_ref().err()});
-        Some((told(&note, &shown, &change), shown))
+        let (told, change_at) = told(&note, &shown, &change);
+        Some((told, shown, change_at))
     }
 }
 
@@ -52,11 +56,13 @@ fn names<'a>(files: impl ExactSizeIterator<Item = &'a String>) -> String {
     redact(&some.join(", ")).into_owned()
 }
 
+/// What the agent is told, and where the change begins that ends it. None where it has no change, or not all of the one
+/// between the two commits: newer work was left out, which no short command does.
 fn told(
     note: &Value,
     shown: &Value,
     change: &Result<(Diff, Newer, Vec<String>), String>,
-) -> String {
+) -> (String, Option<usize>) {
     let agent = note["agent"].as_str().filter(|a| !a.is_empty());
     let mut told = format!(
         "This step has had a turn on this item before ({}, {}).",
@@ -72,8 +78,8 @@ fn told(
     let (d, newer, undone) = match change {
         Ok(c) => c,
         Err(e) => {
-            return told
-                + &format!("What changed in the item's work since that turn cannot be shown: {e}.")
+            let why = "What changed in the item's work since that turn cannot be shown";
+            return (format!("{told}{why}: {e}."), None);
         }
     };
     if shown["finished"] == true {
@@ -93,13 +99,15 @@ fn told(
     if !undone.is_empty() {
         told += &format!("\n\nIn these files the item holds its older text, so newer project work in them may be undone (what is shown here does not have them): {}.", names(undone.iter()));
         if d.files.is_empty() {
-            return told;
+            return (told, None);
         }
         told += "\n\n";
     }
     if d.files.is_empty() {
-        return told + "The item has changed nothing in its work since.";
+        told += "The item has changed nothing in its work since.";
+        return (told, None);
     }
+    let change_at = (!matches!(newer, Newer::LeftOut(_))).then_some(told.len());
     let at = |k: &str| shown[k].as_str().unwrap_or("");
     let (from, head, n) = (at("from"), at("head"), d.files.len());
     let cut = if d.cut { CUT } else { "" };
@@ -110,7 +118,7 @@ fn told(
         let all = names(d.files.iter().map(|f| &f.1));
         told += &format!("The files that changed, also those the patch does not reach: {all}\n\n");
     }
-    told + &fenced_block("diff", &redact(&d.patch))
+    (told + &fenced_block("diff", &redact(&d.patch)), change_at)
 }
 
 #[cfg(test)]
@@ -139,7 +147,7 @@ mod tests {
             cut,
         };
         let shown = json!({"from": "a", "head": "b"});
-        told(&note, &shown, &Ok((d, newer, undone)))
+        told(&note, &shown, &Ok((d, newer, undone))).0
     }
 
     #[test]

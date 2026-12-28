@@ -1783,7 +1783,11 @@ it was before. What is promised of them:
 - **A restart does not lose work under way.** An agent's turn that a restart cuts (an update, a crash, a restart from
   the page) has its work brought back and committed, and starts again by itself as soon as Workroom is up, in the
   same conversation, for whoever started it, with the request as it first was (`workroom.recover` says
-  `starts_again`), and an agent that was answering its team chat is asked again there. A question it had asked goes
+  `starts_again`), and an agent that was answering its team chat is asked again there. Of that request, only the item's
+  change that the step had shown (`show`) is left out: a sentence with the command that prints it stands there instead
+  (`engine/actions/shown_change.rs`). It is found by its place and its digest, kept as the turn was started, and the request
+  is whole where it is not found, where newer work was left out of it, or where the command would be refused or would ask a
+  person first: so always in a step that only reads, which may not run git. A question it had asked goes
   with the cut turn; the agent is told which it was, and asks again. Only an end nobody asked for counts against a turn
   (`engine/cuts.rs`): a crash, a kill, a power cut. It may be the turn's own doing, so the third in a row of one
   conversation leaves it to the person, with a notification. A restart that was asked for never does, and neither does a

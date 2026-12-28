@@ -1020,7 +1020,8 @@ machine had not begun: it goes on waiting, runs once, and its list goes on after
 A Workroom that starts and finds an item whose command was cut in the middle leaves it in its step, waiting for you, and says
 so, unless the action has `run_again_after_restart: true`: then it runs again from the start, on the same commit. An item that waits for the project's check goes on waiting, and a check the restart cut runs again (one that runs in the project's CI is read on from where it is). An
 agent's turn the restart cut goes on by itself in the same conversation, as every cut turn does whose item stays in its step,
-and what follows its end (`use_outcome`, say) follows as if it had not been cut; only the third cut in a row of one
+and what follows its end (`use_outcome`, say) follows as if it had not been cut; the item's change that the step had shown it is not
+sent again where it can run the command it is told instead without asking (so not in a step that only reads); only the third cut in a row of one
 conversation is left to you. What never ran is not held back: an item whose items all ended while Workroom was stopped, or just
 before it stopped, gets its `children_done` at the start, and an item whose blockers all ended meanwhile its `unblocked`. A
 Workroom that is told to stop first lets a workflow that is acting come to rest, for a few seconds at most. One that ends in a

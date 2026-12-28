@@ -532,12 +532,15 @@ impl Engine {
         let mut since = shows("since_last")
             .then(|| self.since_last(&now_task, at.step_id()))
             .flatten();
-        let told_turns: Vec<Value> = since.iter().map(|(_, s)| s["turn"].clone()).collect();
+        // Where the item's change stands in what is told, for a start again after a restart (`shown_change.rs`).
+        let mut changes: Vec<Value> = Vec::new();
+        let told_turns: Vec<Value> = since.iter().map(|(_, s, _)| s["turn"].clone()).collect();
         for what in at.step["show"].as_array().into_iter().flatten() {
             match what.as_str().unwrap_or("") {
                 "since_last" => {
-                    if let Some((told, what)) = since.take() {
+                    if let Some((told, what, at)) = since.take() {
                         parts.push(told);
+                        changes.extend(at.and_then(|at| shown_change::last_of(&parts, at, &what)));
                         shown.push(what);
                     }
                 }
@@ -564,6 +567,7 @@ impl Engine {
                         )
                     });
                     shown.push(json!({"what": "diff", "base": base, "head": head, "files": d.files.len(), "cut": d.cut}));
+                    changes.extend(shown_change::last_of(&parts, 0, &shown[shown.len() - 1]));
                 }
                 "check" => {
                     let (told, kept) = self.check_shown(&now_task);
@@ -686,6 +690,7 @@ impl Engine {
         // Where the turn has to wait, it is kept without what the person said, which stays with the item until it begins.
         let mut told_sha = ledger::hex::sha256_hex(&told);
         let mut waits_sha = told_sha.clone();
+        let mut ends = vec![told.len()];
         if !persons.is_empty() {
             parts.drain(persons);
             if own == 0 {
@@ -694,7 +699,12 @@ impl Engine {
             apart.prompt = parts.join("\n\n");
             apart.chose = chose.clone();
             waits_sha = ledger::hex::sha256_hex(&apart.prompt);
+            ends.push(apart.prompt.len());
             extra.apart = Some(Box::new(apart));
+        }
+        if !changes.is_empty() {
+            let kept = json!({"ends": ends, "changes": changes});
+            self.flow_keep(task_id, shown_change::KIND, &kept);
         }
         // The commit the turn starts on: its outcome will be about the work from here.
         let head = self.head_now(task_id);
