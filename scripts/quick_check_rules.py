@@ -97,6 +97,8 @@ RULES = [
     *[(ENGINE + name, "flow:every_part") for name in (
         "check.rs", "check_fix.rs", "quick_check.rs", "shell.rs", "setup.rs", "after_finish.rs", "actions/command.rs")],
     (ENGINE + "command_memory.rs", "flow:heavy_commands"),
+    (ENGINE + "command_sandbox.rs", "flow:check_fix flow:task_setup flow:packages flow:venv_links flow:workflow_actions"),
+    (ENGINE + "command_sandbox_tests.rs", "unit:workroom"),
     (ENGINE + "check_line.rs", "flow:slow_calls flow:check_fix flow:quick_check flow:heavy_commands page:turn-line"),
     (ENGINE + "wait_for.rs", "flow:slow_calls flow:messages flow:same_tools"),
     (ENGINE + "made.rs", "flow:made_files flow:combine flow:heavy_commands"),

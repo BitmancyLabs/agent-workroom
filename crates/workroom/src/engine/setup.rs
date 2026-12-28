@@ -21,12 +21,12 @@
 //! - It runs in a folder of its own, so a tool that writes the folder's path into what it installs (a Python virtual
 //!   environment) makes a copy that does not run in the agent's folder: install those with a path of their own.
 
-use super::check::place_word;
-use super::how_runs::{open_path, NoSandbox};
+use super::how_runs::NoSandbox;
 use std::time::Instant;
 
 use super::check::{offline_hint, tail, Fenced, FencedEnd};
 use super::command_memory::Ceiling;
+use super::command_sandbox::{begin, cleared, CommandSandbox};
 use super::*;
 
 /// The longest command taken.
@@ -384,53 +384,21 @@ impl Engine {
         before: impl FnOnce(&Path),
         after: impl FnOnce(&Path),
     ) -> Result<(Vec<SetupEnd>, Result<fence::session::Receipt, String>), String> {
-        // What a run that Workroom's end cut off left behind goes first.
-        if let Ok(top) = fence::sys::open_dir_readable(dir) {
-            let _ = fence::remove::empty_dir(&top);
-        }
-        crate::fsutil::private_dir(dir)?;
         let limits = check::Limits::as_set(self.command_time())
             .within(ceiling)
             .open(open);
-        let mut start = self.start_for(what, dir, open.is_some());
-        start.scratch = self.scratch_root()?;
-        start.home_on_disk = true;
-        start.limits = most;
-        if std::fs::symlink_metadata(entry::SYSTEM_LINKS).is_ok_and(|m| m.is_dir()) {
-            start.ro_binds.push((
-                entry::SYSTEM_LINKS.to_string(),
-                entry::SYSTEM_LINKS.to_string(),
-            ));
-        }
-        start.ro_binds.extend(agent.tool_binds());
-        start.ro_binds.extend(agent.extra_ro.iter().cloned());
-        let path = match open {
-            Some(_) => Some(open_path(agent.fenced_path())),
-            None => agent.fenced_path(),
-        };
-        if let Some(path) = path {
-            start.env.insert("PATH".into(), path);
-        }
-        if let Some(dir) = self.packages_shown(agent) {
-            for (name, value) in super::packages::env_for(&dir, true) {
-                start.env.insert(name.into(), value);
-            }
-        }
-        if std::env::var_os("XDG_RUNTIME_DIR").is_some()
-            && Path::new(fence::bwrap::SYSTEMD_RUN).exists()
-        {
-            start.scope = Some(Scope {
-                unit: None,
-                memory_max: limits.memory_max(self.sandbox_memory(false)),
-                tasks_max: super::sandbox_room::TASKS_MAX,
-                extra_props: Vec::new(),
-            });
-        }
-        let mut fence = Session::start(start)
-            .map_err(|e| format!("{} could not be made: {e}", place_word(open.is_some())))?;
+        let mut fence = begin(self.command_start(CommandSandbox {
+            what,
+            dir,
+            agent,
+            open: open.is_some(),
+            path: agent.fenced_path(),
+            env: BTreeMap::new(),
+            limits: most,
+            memory_max: limits.memory_max(self.sandbox_memory(false)),
+        })?)?;
         if let Err(e) = fence.hand_in(work) {
-            let _ = fence.discard();
-            let _ = std::fs::remove_dir(dir);
+            cleared(fence, dir);
             return Err(format!(
                 "the work copy could not be handed to the sandbox: {e}"
             ));
@@ -460,8 +428,7 @@ impl Engine {
         } else {
             fence.take_back().map_err(|e| e.to_string())
         };
-        let _ = fence.discard();
-        let _ = std::fs::remove_dir(dir);
+        cleared(fence, dir);
         Ok((ends, back))
     }
 }

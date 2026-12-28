@@ -1,9 +1,10 @@
 //! The `run_command` action: a step's command run in a sandbox of its own, on the task's last commit.
 
 use super::*;
-use crate::engine::check::{place_word, Limits};
+use crate::engine::check::Limits;
 use crate::engine::check_line::Place;
-use crate::engine::how_runs::{open_path, NoSandbox};
+use crate::engine::command_sandbox::{begin, cleared, CommandSandbox};
+use crate::engine::how_runs::NoSandbox;
 
 /// The first line of a command that ran again without the build output kept from the item's earlier commands.
 const TOO_BIG_NOTE: &str =
@@ -245,7 +246,7 @@ impl Engine {
     /// with each of them, until the copy is more than a sandbox is handed and the item would stop for it: it goes, and the
     /// command runs once more on the commit alone, as the project's check does (`check.rs`).
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn command_in_sandbox(
+    pub(in crate::engine) fn command_in_sandbox(
         &self,
         task_id: i64,
         agent: &AgentEntry,
@@ -307,63 +308,21 @@ impl Engine {
             }
         };
         let dir = self.home.join("commands").join(format!("t{task_id}"));
-        // What a run that Workroom's end cut off left behind goes first.
-        if let Ok(top) = fence::sys::open_dir_readable(&dir) {
-            let _ = fence::remove::empty_dir(&top);
-        }
-        if let Err(e) = crate::fsutil::private_dir(&dir) {
-            return failed(e);
-        }
-        let mut start = self.start_for("command", &dir, open.is_some());
-        start.scratch = match self.scratch_root() {
-            Ok(root) => root,
-            Err(why) => return failed(why),
-        };
-        // In memory all the same when the step gives the command something that can be a key (`Spec::gets_a_secret`).
-        start.home_on_disk = true;
-        start.limits = self
-            .copy_room()
-            .limits(crate::copy_size::Own::of(worktree, head));
-        if std::fs::symlink_metadata(entry::SYSTEM_LINKS).is_ok_and(|m| m.is_dir()) {
-            start.ro_binds.push((
-                entry::SYSTEM_LINKS.to_string(),
-                entry::SYSTEM_LINKS.to_string(),
-            ));
-        }
-        start.ro_binds.extend(agent.tool_binds());
-        start.ro_binds.extend(agent.extra_ro.iter().cloned());
-        start.env = env;
-        let path = match open {
-            Some(_) => Some(open_path(agent.fenced_path())),
-            None => agent.fenced_path(),
-        };
-        if let Some(path) = path {
-            start.env.insert("PATH".into(), path);
-        }
-        // Where the project's downloaded Python packages are (`packages.rs`). A value the command came with stays.
-        if let Some(dir) = self.packages_shown(agent) {
-            for (name, value) in crate::engine::packages::env_for(&dir, true) {
-                start.env.entry(name.into()).or_insert(value);
-            }
-        }
-        if std::env::var_os("XDG_RUNTIME_DIR").is_some()
-            && Path::new(fence::bwrap::SYSTEMD_RUN).exists()
-        {
-            start.scope = Some(Scope {
-                unit: None,
-                memory_max: sandbox_room::as_systemd(self.sandbox_memory(false)),
-                tasks_max: sandbox_room::TASKS_MAX,
-                extra_props: Vec::new(),
-            });
-        }
-        let mut fence = match Session::start(start) {
+        let start = self.command_start(CommandSandbox {
+            what: "command",
+            dir: &dir,
+            agent,
+            open: open.is_some(),
+            path: agent.fenced_path(),
+            env,
+            limits: self
+                .copy_room()
+                .limits(crate::copy_size::Own::of(worktree, head)),
+            memory_max: sandbox_room::as_systemd(self.sandbox_memory(false)),
+        });
+        let mut fence = match start.and_then(begin) {
             Ok(f) => f,
-            Err(e) => {
-                return failed(format!(
-                    "{} could not be made: {e}",
-                    place_word(open.is_some())
-                ))
-            }
+            Err(why) => return failed(why),
         };
         let end = match fence.hand_in(&copy) {
             Err(e) => failed(format!(
@@ -384,8 +343,7 @@ impl Engine {
         if fence.take_back().is_err() {
             self.drop_check_copy(&key);
         }
-        let _ = fence.discard();
-        let _ = std::fs::remove_dir(&dir);
+        cleared(fence, &dir);
         end
     }
 

@@ -10,7 +10,8 @@
 //! [`Engine::command_time`] at most. The result changes nothing by itself: nothing is merged or refused because of it.
 
 use super::command_memory::Ceiling;
-use super::how_runs::{open_path, NoSandbox};
+use super::command_sandbox::{begin, cleared, CommandSandbox};
+use super::how_runs::NoSandbox;
 use super::parts::Followed;
 use super::*;
 use std::cell::Cell;
@@ -449,15 +450,6 @@ pub(super) enum FencedEnd {
 
 /// How often it is asked whether what runs with no sandbox still may.
 const OPEN_LOOK: Duration = Duration::from_secs(3);
-
-/// Where a run is made, for the words that say it could not be.
-pub(super) fn place_word(open: bool) -> &'static str {
-    if open {
-        "its own copy of the work"
-    } else {
-        "the sandbox"
-    }
-}
 
 /// Where a run in the check's sandbox keeps what it built, for the next one.
 pub(super) enum Keeps<'a> {
@@ -1198,85 +1190,39 @@ impl Engine {
         let limits: Limits<'a> = limits.into();
         let open = limits.open.is_some();
         let dir = self.home.join("checks").join(run);
-        // What a run that Workroom's end cut off left behind goes first, as for a setup (`setup.rs`): an agent's runs
-        // take the same name each time (`a12` for task 12), and the sandbox refuses a folder that is not empty. Runs
-        // of one name never overlap: the agent's stand in a line (`check_line.rs`), and a check's name is its own.
-        if let Ok(top) = fence::sys::open_dir_readable(&dir) {
-            let _ = fence::remove::empty_dir(&top);
-        }
-        if let Err(e) = crate::fsutil::private_dir(&dir) {
-            return failed(e);
-        }
-        let mut start = self.start_for("check", &dir, open);
-        start.scratch = match self.scratch_root() {
-            Ok(root) => root,
-            Err(why) => return failed(why),
-        };
-        start.home_on_disk = true;
-        start.limits = self
-            .copy_room()
-            .limits(crate::copy_size::Own::of(repo, head));
-        if std::fs::symlink_metadata(entry::SYSTEM_LINKS).is_ok_and(|m| m.is_dir()) {
-            start.ro_binds.push((
-                entry::SYSTEM_LINKS.to_string(),
-                entry::SYSTEM_LINKS.to_string(),
-            ));
-        }
-        start.ro_binds.extend(agent.tool_binds());
-        start.ro_binds.extend(agent.extra_ro.iter().cloned());
-        // The repository, read-only (`worktree::view`), at the commit checked: its folder and the repository's objects
-        // at their own paths. The work copy gets a `.git` file that names it, below.
-        let view_dir = self.home.join("git-views").join(run);
-        let _ = std::fs::remove_dir_all(&view_dir);
-        let objects = worktree::objects_of(repo).ok();
-        if let Some(objects) = &objects {
-            if crate::fsutil::private_dir(&view_dir).is_ok() {
-                for p in [&view_dir, objects] {
-                    let p = p.to_string_lossy().into_owned();
-                    start.ro_binds.push((p.clone(), p));
-                }
-            }
-        }
-        let mut path = agent.fenced_path();
         // What the person let the check use besides its files (`check_fix.rs`): sandboxes of its own, and the
         // machine's Playwright browsers, read-only, with the fonts they draw with. Still no network and no sign-in.
+        let browsers = if needs.contains(&"browsers") {
+            check_fix::BrowserParts::find(&self.home)
+        } else {
+            check_fix::BrowserParts::default()
+        };
+        // A check that starts sandboxes or a browser needs more than one test program does.
+        let heavy = !needs.is_empty();
+        let mut start = match self.command_start(CommandSandbox {
+            what: "check",
+            dir: &dir,
+            agent,
+            open,
+            path: browsers.path(agent.fenced_path()),
+            env: BTreeMap::new(),
+            limits: self
+                .copy_room()
+                .limits(crate::copy_size::Own::of(repo, head)),
+            memory_max: limits.memory_max(self.sandbox_memory(heavy)),
+        }) {
+            Ok(start) => start,
+            Err(why) => return failed(why),
+        };
+        let view_dir = self.home.join("git-views").join(run);
+        let viewed = show_view(&mut start, &view_dir, repo);
         start.nested = needs.contains(&"nested") && !open;
-        if needs.contains(&"browsers") {
-            let parts = check_fix::BrowserParts::find(&self.home);
-            start.ro_binds.extend(parts.binds.iter().cloned());
-            if let Some(b) = &parts.browsers {
-                start
-                    .env
-                    .insert("PLAYWRIGHT_BROWSERS_PATH".into(), b.clone());
-            }
-            path = parts.path(path);
-        }
-        if open {
-            path = Some(open_path(path));
-        }
-        if let Some(path) = path {
-            start.env.insert("PATH".into(), path);
-        }
-        if let Some(dir) = self.packages_shown(agent) {
-            for (name, value) in super::packages::env_for(&dir, true) {
-                start.env.insert(name.into(), value);
-            }
+        start.ro_binds.extend(browsers.binds);
+        if let Some(b) = browsers.browsers {
+            start.env.insert("PLAYWRIGHT_BROWSERS_PATH".into(), b);
         }
         if let Some(given) = quick {
             given.show_in(&mut start);
-        }
-        let limit = limits;
-        // A check that starts sandboxes or a browser needs more than one test program does.
-        let heavy = !needs.is_empty();
-        if std::env::var_os("XDG_RUNTIME_DIR").is_some()
-            && Path::new(fence::bwrap::SYSTEMD_RUN).exists()
-        {
-            start.scope = Some(Scope {
-                unit: None,
-                memory_max: limit.memory_max(self.sandbox_memory(heavy)),
-                tasks_max: sandbox_room::TASKS_MAX,
-                extra_props: Vec::new(),
-            });
         }
         // A run that starts from a ready-made build finds its work where that build was made (`ready.rs`): the same
         // copy of the work, under another name.
@@ -1286,9 +1232,9 @@ impl Engine {
             if (open && kept.same_place()) || kept.waits(copy, |n| left_out_of(copy, n)));
         let same_place = !waits && matches!(&keeps, Keeps::Folder(kept) if kept.same_place());
         start.work_same_place = same_place;
-        let mut fence = match Session::start(start) {
+        let mut fence = match begin(start) {
             Ok(f) => f,
-            Err(e) => return failed(format!("{} could not be made: {e}", place_word(open))),
+            Err(why) => return failed(why),
         };
         // The agent's own runs (`run_check`, no check copy of their own): what an earlier run built is put back (see
         // `built_in` and `built_out`), so a run where nothing to build changed does not build it all again. The folder
@@ -1319,7 +1265,7 @@ impl Engine {
                     built_in(&keep.folder, work, &names);
                     handed = Some(names);
                 }
-                if objects.is_some() && view_dir.is_dir() {
+                if viewed && view_dir.is_dir() {
                     self.check_git_view(&view_dir, repo, fence.work_copy(), head);
                 }
                 // What the command is given is made: from here on git in the sandbox finds the work where it is shown.
@@ -1331,7 +1277,7 @@ impl Engine {
                 match quick {
                     None => {
                         in_place();
-                        self.prepare_and_run(&mut fence, (prepare, command), limit, own)
+                        self.prepare_and_run(&mut fence, (prepare, command), limits, own)
                     }
                     // Nothing has run in the sandbox yet: the lists are of the work copy as the agent has it.
                     Some(given) => match given.before_run(&view_dir, fence.work_copy()) {
@@ -1342,12 +1288,12 @@ impl Engine {
                             let ran = self.run_in_fence(
                                 &mut fence,
                                 (&argv, Some(&followed)),
-                                limit,
+                                limits,
                                 MAX_CHECK_OUTPUT,
                                 Some(&given.stop),
                                 Some(given.hear.clone()),
                             );
-                            quick_check::end_of(&followed, ran, limit)
+                            quick_check::end_of(&followed, ran, limits)
                         }
                     },
                 }
@@ -1377,8 +1323,7 @@ impl Engine {
                 self.drop_check_copy(key);
             }
         }
-        let _ = fence.discard();
-        let _ = std::fs::remove_dir(&dir);
+        cleared(fence, &dir);
         let _ = std::fs::remove_dir_all(&view_dir);
         end
     }
@@ -2352,6 +2297,23 @@ fn built_out(
             let _ = std::fs::rename(&at, keep.join(&name));
         }
     }
+}
+
+/// Show a check the repository, read-only (`worktree::view`), at the commit checked: its folder `view_dir`, made anew,
+/// and the repository's objects at their own paths. The work copy gets a `.git` file that names it once it is handed in
+/// ([`Engine::check_git_view`]). Gives whether the repository's objects were found.
+fn show_view(start: &mut Start, view_dir: &Path, repo: &Path) -> bool {
+    let _ = std::fs::remove_dir_all(view_dir);
+    let Ok(objects) = worktree::objects_of(repo) else {
+        return false;
+    };
+    if crate::fsutil::private_dir(view_dir).is_ok() {
+        for p in [view_dir, &objects] {
+            let p = p.to_string_lossy().into_owned();
+            start.ro_binds.push((p.clone(), p));
+        }
+    }
+    true
 }
 
 /// Why a check that waits for room is not to be run any more, from its task's row as it is now; empty while it is.
