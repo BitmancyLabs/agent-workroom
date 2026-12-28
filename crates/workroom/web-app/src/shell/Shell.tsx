@@ -26,7 +26,7 @@ import { needsCount, orgName, useBesideFits, useHere, useNewOrgs, useOrgOfPlace,
 import { useMe } from "../lib/me";
 import { useOrg } from "../lib/org";
 import { queryClient } from "../lib/query";
-import { addressOf, along, go, place, setCovered, useBeside, useRoute, type View } from "../lib/route";
+import { addressOf, along, go, InSight, place, setCovered, useBeside, useRoute, type View } from "../lib/route";
 import { otherTheme, setTheme, useDark } from "../lib/theme";
 import { isClosed, plural, stageOf } from "../lib/words";
 import { clockTime } from "../lib/time";
@@ -187,7 +187,7 @@ export function Shell() {
             out by the width it has where it stands. */}
         <div id="places" ref={placesRef} className="relative flex min-h-0 flex-1 overflow-hidden">
         <div data-place="main" ref={mainPlaceRef} className="@container/main flex min-h-0 min-w-0 flex-1 flex-col" inert={covers}>
-        <NarrowPlace value={narrow}>
+        <NarrowPlace value={narrow}><InSight value={!covers}>
         <main id="main" className={cn(isReady && frameClass(route, narrow))}>
           <section id="view-overview" ref={overviewRef} className="view legacy wb-enter fill-mode-backwards" hidden={!shows("overview")}>{overview && kept("overview") && <Overview el={overview} />}</section>
           <section id="view-needs" className="view kit wb-enter fill-mode-backwards" hidden={!shows("needs")}>{kept("needs") && <NeedsView />}</section>
@@ -205,7 +205,7 @@ export function Shell() {
             {task && isOpen && route.view === "task" && route.task !== null && <TaskOrAsk key={route.task} id={route.task} frame={task} want={taskWant} />}
           </div>
         </main>
-        </NarrowPlace>
+        </InSight></NarrowPlace>
         </div>
         {beside && <Beside beside={beside} over={tight} />}
         </div>

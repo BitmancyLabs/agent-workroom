@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 import { closeBeside, putAside, takeFocus } from "../lib/beside";
 import { useHere } from "../lib/here";
 import { escapeTaken } from "../lib/overlay";
-import { go, InBeside, useNav, type Beside as Place } from "../lib/route";
+import { go, InBeside, InSight, useNav, type Beside as Place } from "../lib/route";
 import { nameOfPlace } from "./places";
 import { frameClass, pageOf, PlaceView } from "./PlaceView";
 
@@ -94,7 +94,7 @@ function Frame({ beside: { where, aside, route }, over }: { beside: Place; over:
           {act("aside", Minus, "Put aside: a button above the reply box brings it back", `Put ${words} aside`, putAside)}
           {act("close", X, "Close (Escape)", `Close ${words}`, closeBeside)}
         </header>
-        <NarrowPlace value={narrow}><div id="beside-main" ref={setBody} className={frameClass(route, narrow)}><PlaceView route={route} /></div></NarrowPlace>
+        <NarrowPlace value={narrow}><div id="beside-main" ref={setBody} className={frameClass(route, narrow)}><InSight value={!aside}><PlaceView route={route} /></InSight></div></NarrowPlace>
       </section>
     </>
   );
