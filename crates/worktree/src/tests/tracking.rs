@@ -77,3 +77,27 @@ fn a_folder_inside_a_repository_is_not_tracked_on_its_own() {
     assert!(start_tracking(&sub, "x").is_err());
     assert!(!sub.join(".git").exists());
 }
+
+#[test]
+fn a_folder_of_workrooms_own_gets_its_own_repository_inside_another_one() {
+    // The second has a colon in its name, which git's own limit on how far up it looks can't hold.
+    for name in ["home", "ho:me"] {
+        let home = temp("own-inside").join(name);
+        let own = home.join("workroom/chats");
+        std::fs::create_dir_all(&own).unwrap();
+        git(&home, &["init", "-q", "-b", "main"]).unwrap();
+        commit_as_person(&home, "theirs", true).unwrap();
+        std::fs::write(home.join("private.txt"), "mine\n").unwrap();
+        let before = head(&home).unwrap();
+        assert!(start_tracking(&own, "x").is_err() && !own.join(".git").exists());
+        let made = track_own(&own, "Quick chats start here").unwrap();
+        assert!(own.join(".git").is_dir() && made.head != before, "{name}");
+        assert_eq!(head(&home).unwrap(), before, "{name}");
+        let staged = git(&home, &["diff", "--cached", "--name-only"]).unwrap();
+        assert_eq!(staged.trim(), "", "{name}");
+        // One that stands already is never added to.
+        git(&own, &["checkout", "-q", "--detach"]).unwrap();
+        assert!(track_own(&own, "again").is_err());
+        assert_eq!(head(&own).unwrap(), made.head);
+    }
+}

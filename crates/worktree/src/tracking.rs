@@ -33,8 +33,20 @@ pub fn ignore_line(path: &str) -> String {
 /// machine and is written this once: from then on the repository is the person's. Nothing is sent anywhere. An empty folder gets an empty first commit, since a task starts from a commit.
 pub fn start_tracking(dir: &Path, message: &str) -> Result<Repo, String> {
     can_start_tracking(dir)?;
-    if one_line(dir, &["rev-parse", "--show-toplevel"]).is_err() {
+    track_own(dir, message)
+}
+
+/// The same for a folder of Workroom's own, which gets its own repository wherever it lies: also inside another one, as
+/// below a home folder that is kept in git.
+pub fn track_own(dir: &Path, message: &str) -> Result<Repo, String> {
+    // Asked by name, as what holds git back from a repository further up fails below a folder with a colon in its name
+    // ([`command`]): all that lies there would go into a commit of the person's.
+    let own = around(dir)
+        .is_some_and(|top| std::fs::canonicalize(top).ok() == std::fs::canonicalize(dir).ok());
+    if !own {
         git(dir, &["init", "-q", "-b", "main"])?;
+    } else if one_line(dir, &["rev-parse", "--verify", "-q", "HEAD"]).is_ok() {
+        return Err("it is a git repository already".into());
     }
     leave_out_build_output(dir)?;
     add_everything(dir, &|args| git(dir, args))?;
