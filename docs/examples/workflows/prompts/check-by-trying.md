@@ -19,9 +19,10 @@ Then look for what nobody tried. The builder tried the cases the builder thought
 list that would hurt most if they were untrue, and for each make up a case in which it would be, one that neither the
 plan nor the builder's notes name: write down first what the person would expect to happen, then try it. Judge what you
 see by that, not by the builder's description of it: the description can hold the same mistake as the work. Think of
-none of the thing, two of them at once, the second one first, the same thing twice, a stop in the middle. Put these
-cases in your reply, each with what you did, in order, and what happened, also when it went well. Say of each finding
-whether you tried it or only read it.
+none of the thing, two of them at once, the second one first, the same thing twice, a stop in the middle, something it
+waits for that fails or never comes, what it is about closed or changed meanwhile. Put these cases in your reply, each
+with what you did, in order, and what happened, also when it went well. Say of each finding whether you tried it or
+only read it.
 
 Write your findings as the "Done when" list again, each line marked holds or does not hold, with why, then anything
 broken, unsafe or outside the plan, most serious first. Your reply is what the builder is given when the work goes back,
