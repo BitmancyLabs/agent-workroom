@@ -18,6 +18,7 @@ import { Links } from "./Links";
 import { Requests } from "./Requests";
 import { SharedFolders } from "./Shares";
 import { SidesCard } from "./Sides";
+import { TimesCard } from "./TimesCard";
 import { WhyThis } from "./WhyThis";
 import { grantWords } from "./Asks";
 import { act, api } from "../lib/api";
@@ -62,8 +63,10 @@ function KV({ id, className, pairs }: { id: string; className: string; pairs: Pa
   return <dl id={id} className={className}>{pairs.filter(Boolean).flatMap((p) => { const [k, v, cls] = p as [string, ReactNode, string?]; return [<dt key={`${k}-t`}>{k}</dt>, <dd key={`${k}-d`} className={cls ?? ""}>{v}</dd>]; })}</dl>;
 }
 
-export function Details({ v, st, now, files, diffPending, fileCount, onClose, onReview, primary, more, tabs, pane }: {
+export function Details({ v, st, now, files, diffPending, fileCount, onClose, onReview, primary, more, shown, tabs, pane }: {
   v: any; st: any; now: number; files: DiffFile[]; diffPending: boolean; fileCount: number; onClose: () => void;
+  // Whether a person can see the panel: what is asked for only then goes by it.
+  shown: boolean;
   onReview?: () => void; primary: ReactNode; more: ReactNode;
   // Beside the conversation the panel has tabs, as Claude Code's panes do: Overview is these cards, the others a pane
   // (the changes, the record, the messages) shown in their place. The cards stay on the page, hidden, so what is
@@ -171,6 +174,8 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
         {/* In sight, not behind a pointer: a phone has none, and what a cost means is asked at once. */}
         {spend ? <p id="d-cost-why" className="dim small">{costWords(spend, [...v.turns, ...sessions].map((x: any) => x.no_cost))}</p> : null}
       </section>
+
+      {shown && !pane && !chat && (v.turns.length || c || v.quick_check) ? <TimesCard task={task.id} steps={v.workflow?.steps ?? []} /> : null}
 
       {task.lead_of ? <section className="d-card"><h4 className="d-card-h">Its project's tasks</h4><LeadOverview st={st} projectId={Number(task.lead_of)} /></section> : null}
 

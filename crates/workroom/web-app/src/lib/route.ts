@@ -145,6 +145,8 @@ const BESIDE: Nav = {
 };
 /** Whether this part of the page is drawn in the page beside a task: shell/Beside.tsx says so around it. */
 export const InBeside = createContext(false);
+/** Whether this place can be seen: not the main one under a page that lies over it, nor a page beside that is put aside. */
+export const InSight = createContext(true);
 export const useNav = (): Nav => (useContext(InBeside) ? BESIDE : MAIN);
 export function useRoute(): Route {
   return useSyncExternalStore(listen, useContext(InBeside) ? besideRoute : getRoute);

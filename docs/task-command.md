@@ -141,6 +141,8 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
   A task that its workflow, or a person, moved to a step of the kind `done` "waited for its Finish" until a Finish, a
   message, a turn or another move; a check in between has its own line and does not end the wait. The record does not
   say when a task without a workflow of its own was ready to finish, so that wait reads "not known".
+- **On the page,** a task's Details show the same sums of time, under "Where its time went", and what took
+  longest: three lines at most, none of them a wait whose reason is not known.
 - **What a turn's time went to** is said under its line, indented. It is part of that line's time, not more of it:
 
   ```text

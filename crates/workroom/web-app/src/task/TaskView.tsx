@@ -1,7 +1,7 @@
 // One task: its head and its conversation, and the panel beside them (over them on a narrow window or a phone) with
 // the Overview / Changes / Record / Messages tabs. It reads the task from /api/tasks/:id and follows it on the live connection.
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChatBox, type Bridge, type View } from "../chat/Composer";
 import { AgentOff } from "./AgentOff";
@@ -54,7 +54,7 @@ import { ReplyTo } from "./ReplyTo";
 import { SaidMarks } from "./SaidMarks";
 import { SHOWN_MS, showPlace } from "./showPlace";
 import { ownWordsOf, ownWordsUsed } from "../lib/ownWords";
-import { useNav } from "../lib/route";
+import { InSight, useNav } from "../lib/route";
 import { AskAside } from "./Sides";
 import { AsideButton } from "../shell/AsideButton";
 import { openProjectSettings, openSettings } from "../lib/openSettings";
@@ -215,6 +215,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const [info, setInfo] = useState(false);
   const narrow = useNarrow(useMemo(() => frame.closest<HTMLElement>("[data-place]") ?? frame, [frame]));
   const detailsShown = narrow ? info : docked;
+  const inSight = useContext(InSight);
   const phone = useNarrow(null);
   // The panel holds the task's other views as tabs, as Claude Code's panes do, beside the conversation or over it on a
   // narrow page or a phone: the conversation stays where it is while the changes, the record or the messages are read
@@ -584,7 +585,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
           pending={stillPending(pending, events, v.queued ?? []).filter((p) => !p.queue)} preparing={preparing} onStop={() => void actions.stop()} onFinish={show.merge ? () => void actions.merge() : undefined} now={now} />
       </div>
       <Details v={seen} st={st} now={now} files={files} diffPending={diff.isPending} fileCount={countOfWork(diff.data)} onClose={() => setInfo(false)}
-        tabs={tabBar} pane={tab !== "session" ? panes : undefined}
+        shown={detailsShown && inSight} tabs={tabBar} pane={tab !== "session" ? panes : undefined}
         onReview={() => { setInfo(false); setTab("changes"); }}
         primary={<>
           {button("start", "primary", "Start the agent")}

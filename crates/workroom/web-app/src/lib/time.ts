@@ -76,3 +76,5 @@ export function timeSpent(v: { task: { state: string; state_ts?: number | null }
 }
 /** A time worked, as the working line and the details both write it: "32s", "4m 05s". */
 export const spentWords = (s: number) => (s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`);
+/** A length of time that may be long, in seconds: as `spentWords` under an hour, then "12h 41m", and from two days on "3 days". */
+export const longWords = (s: number) => (s < 3600 ? spentWords(s) : s < 2 * 86400 ? `${Math.floor(s / 3600)}h ${String(Math.floor(s / 60) % 60).padStart(2, "0")}m` : `${Math.round(s / 86400)} days`);
