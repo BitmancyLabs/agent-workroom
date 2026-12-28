@@ -69,9 +69,9 @@ class Online:
         self.act("ran", 7, json.dumps([["Spelling", "success", ""], ["Links", "failure", log]]))
         self.act("say", 7, "checks", "FAILURE")
 
-    def out(self):
-        """GitHub throws it out of its line, more than a minute after it was told to merge it."""
-        self.act("out", 7, "failed_checks")
+    def out(self, how="out"):
+        """GitHub throws it out of its line, or it is turned `off` there, more than a minute after GitHub was told to merge it."""
+        self.act(how, 7, "failed_checks")
         with contextlib.closing(sqlite3.connect(self.h.home / "workroom.db", timeout=20, isolation_level=None)) as db:
             db.execute("UPDATE pull_requests SET rules_at = rules_at - 60, since = since - 60")
 

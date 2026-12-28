@@ -102,9 +102,18 @@ def task_command(base, others):
     js("send", q["id"], "waitfor go"); h.wait(q["id"], lambda v: v["task"]["state"] == "working")
     code, out, _ = run("send", q["id"], "say and this")
     h.go(q["id"])
-    check(code == 0 and "It waits for the agent, which reads it in this turn, or at the latest once this turn and" in out
-          and "If the turn fails or is stopped, the task then waits for you, or its project is paused, it stays in the line until you send it" in out and run("wait", q["id"])[0] == 0,
-          "a message sent while a turn runs is said to wait for the agent, not for the turn's end", out)
+    check(code == 0 and out == f"Task {q['id']} has your message: its agent reads it in this turn, or when the turn is over. "
+          "If the turn fails or is stopped, or the project is paused, it waits with the task until a turn takes it.\n" and run("wait", q["id"])[0] == 0,
+          "a message sent while a turn runs is said to be read in it or after it, and what holds it", out)
+    long = 'It is "blue",\nand not \'red\'.\n'
+    (base / "answer.txt").write_text(long)
+    for way, text in ((("--file", base / "answer.txt"), None), (("-",), long)):
+        js("send", q["id"], "ask Which colour now?|Red|Blue")
+        asks, both = run("wait", q["id"])[0], run("answer", q["id"], "Blue", *way, text=text)
+        still, given = js("show", q["id"])[1]["standing"], run("answer", q["id"], *way, text=text)
+        stored = h.entries("permission.answer", task=q["id"])[-1]["detail"].get("answers")
+        check(asks == 3 and both[0] == 2 and still == "asks" and given[0] == 0 and stored == {"Which colour now?": long} and run("wait", q["id"])[0] == 0,
+              "a long answer is given from a file or from standard input, and with a word beside it nothing is sent", str((both, still, given, stored)))
 
     # Called wrongly, or for what is not there: 2 or 1, words or JSON, and nothing is made.
     before = len(h.ok("GET", "/api/tasks?all=1")["tasks"])

@@ -44,8 +44,8 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
 | `show TASK` | Where it stands, what waits for an answer, the check, what went wrong, the agent's last reply |
 | `wait TASK` | Returns when the task needs someone or is done. `--timeout SECONDS` limits it |
 | `times TASK` | Where its time and money went, from its making until now or its end: each turn, each check, each wait and what it was for, then the sums. It only reads |
-| `send TASK TEXT` | Sends the agent a message. While a turn runs, the message waits for the agent, which reads it in that turn when its program takes messages in while it works, or at the latest once that turn and the messages before it are done ([agents.md](agents.md#messages-written-while-the-agent-works)). If the turn fails or is stopped, the task then waits for you, or its project is paused, it stays in the line until you send it on the page |
-| `answer TASK ANSWER...` | Answers what the agent asks: one answer for each question, in quotes |
+| `send TASK TEXT` | Sends the agent a message. While a turn runs, the agent reads it in that turn, or when the turn is over ([agents.md](agents.md#messages-written-while-the-agent-works)). If the turn fails or is stopped, or the project is paused, the message waits with the task until a turn takes it |
+| `answer TASK ANSWER...` | Answers what the agent asks: one answer for each question, in quotes. Where it asks one question, the answer can come from `--file FILE`, or from standard input with `-` |
 | `answer TASK --allow` or `--deny` | Answers a request to use a tool, or a plan. `--message WHY` goes with `--deny` |
 | `choose TASK WORD [TEXT]` | Chooses that outcome of the workflow step the task is in, with words for the next agent if you like |
 | `move TASK STEP [TEXT]` or `move TASK --again [TEXT]` | Moves the task to that step of its workflow, by the step's id or name, or runs its present step once more |
@@ -79,7 +79,9 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
   one that was never finished; an older pull request of it may still be open. So it is where another agent's message had
   its agent go on while its pull request was open.
 - **`finish` refuses** a task that is not ready, such as one whose check failed or whose quick check found something.
-  Where the check failed and the work is not at fault, run `check` again first. `--anyway` finishes it as it is.
+  Where the check failed and the work is not at fault, run `check` again first. `--anyway` finishes it as it is;
+  the refusal does not name it while a turn runs or for work that is online, which Workroom does not take with it either.
+  Nor does it take a task with an unfinished merge in its folder, where the refusal may still name it.
   Where its check had not passed on what went in, the answer says so, and so do the task's conversation and the record.
   A check that fails while the task stands in line is not looked past, by a second `finish` or by `--anyway`: the task
   leaves the line first, with the reason. One that fails while `finish` is at work refuses it, also with `--anyway`: run
@@ -96,10 +98,12 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
   file `wait` goes on while the checks there run, and ends with 3 once only that person's merge is missing.
 - **`finish` on a task whose pull request does not go on without you** does what that needs, or refuses and names it;
   `--anyway` changes nothing there. Where GitHub does not merge it by itself any more, it has GitHub merge it again: it
-  first says so and ends with 3, and the command it prints does it. One that was closed, or merged into another branch,
-  is finished as any other. After a failed check, a clash, newer work or something added there, run `update` first. Where
-  changes were asked for, write to its agent; where a person has to merge it, they do that online. `show` and `wait`
-  print the way on after `Take it on:`.
+  first says so and ends with 3, and the command it prints does it. While the project is paused, GitHub is told only once
+  you resume it. A title or a text given for a pull request that is open already is not used: `finish` says so
+  (`"words_unused": true` with `--json`), sends nothing and prints the command without them.
+  One that was closed, or merged into another branch, is finished as any other. After a failed check, a clash, newer
+  work or something added there, run `update` first. Where changes were asked for, write to its agent; where a person has
+  to merge it, they do that online. `show` and `wait` print the way on after `Take it on:`.
 - **To edit the drafted words**, `finish TASK --head COMMIT --save-draft FILE` writes the text to a new file, sends
   nothing and ends with 3. Change the file, and run the command it prints: that has the title, to change there, and the
   file. A file that is there already is left as it is, and it ends with 1; so it does where no pull request would be opened.

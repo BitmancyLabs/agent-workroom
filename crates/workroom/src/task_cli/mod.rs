@@ -115,8 +115,8 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "answer",
-        usage: "TASK ANSWER... | --allow | --deny [--message WHY]  [--request N] [--anyway]",
-        valued: &["--message", "--request"],
+        usage: "TASK ANSWER... | - | --file FILE | --allow | --deny [--message WHY]  [--request N] [--anyway]",
+        valued: &["--message", "--request", "--file"],
         switches: &["--allow", "--deny", "--anyway"],
         run: answer,
     },
@@ -747,7 +747,7 @@ fn send(client: &Client, given: &Given) -> Done {
         .is_some_and(|q| q.iter().any(|m| m["id"] == sent["queued_now"]));
     // Some agent programs take a message in while they work, others only between turns.
     let did = if waits && sent["task"]["state"] == "working" {
-        format!("Task {id} has your message. It waits for the agent, which reads it in this turn, or at the latest once this turn and the messages before it are done. If the turn fails or is stopped, the task then waits for you, or its project is paused, it stays in the line until you send it on the page.\n")
+        format!("Task {id} has your message: its agent reads it in this turn, or when the turn is over. If the turn fails or is stopped, or the project is paused, it waits with the task until a turn takes it.\n")
     } else if waits {
         format!("Task {id} has your message. It waits until the agent can start on it.\n")
     } else {
@@ -795,8 +795,16 @@ fn answer_for<'a>(status: &'a Value, given: &Given) -> Result<(&'a Value, Value)
     let words = given.words.get(1..).unwrap_or(&[]);
     let wrong = |why: &str| Err(Fault::Wrong(why.into()));
     let why = given.value("--message").unwrap_or("");
+    let from_file = given.value("--file").is_some() || words.iter().any(|w| w == "-");
+    let one_of = words.len() + usize::from(given.value("--file").is_some());
     match (given.on("--allow"), given.on("--deny"), words) {
         (true, true, _) => wrong("--allow or --deny, not both"),
+        (allow, deny, _) if from_file && (allow || deny) => {
+            wrong("- and --file give the answer to a question: leave --allow and --deny out")
+        }
+        _ if from_file && one_of > 1 => {
+            wrong("an answer in quotes, - for standard input, or --file FILE: only one of them")
+        }
         (_, true, []) => Ok((one, json!({"decision": "deny", "message": why}))),
         (_, _, _) if !why.is_empty() => wrong("--message goes with --deny: it says why"),
         (_, true, _) => wrong("--deny takes no answer beside it (--message says why)"),
@@ -804,7 +812,7 @@ fn answer_for<'a>(status: &'a Value, given: &Given) -> Result<(&'a Value, Value)
             wrong("it asks a question: give the answer itself, in quotes")
         }
         (true, _, []) => Ok((one, json!({"decision": "allow"}))),
-        (false, _, []) => wrong("say the answer, --allow or --deny"),
+        (false, _, []) if !from_file => wrong("say the answer, --allow or --deny"),
         (_, _, _) if one["kind"] != "question" => {
             wrong("it asks for a permission: answer with --allow or --deny")
         }
@@ -815,6 +823,18 @@ fn answer_for<'a>(status: &'a Value, given: &Given) -> Result<(&'a Value, Value)
                 .flatten()
                 .map(|q| text(q, "question"))
                 .collect();
+            if from_file && questions.len() != 1 {
+                return Err(Fault::Wrong(format!(
+                    "it asks {} questions, and - or --file answers only one: give one answer each, in their order, in quotes",
+                    questions.len()
+                )));
+            }
+            // Read last: what is refused reads nothing.
+            let read = match from_file {
+                true => vec![text_of(given, words.first())?],
+                false => Vec::new(),
+            };
+            let words = if from_file { &read[..] } else { words };
             if questions.len() != words.len() {
                 return Err(Fault::Wrong(format!(
                     "it asks {} question(s) and {} answer(s) were given: one each, in their order, in quotes",
@@ -1066,6 +1086,29 @@ fn check(client: &Client, given: &Given) -> Done {
     })
 }
 
+/// Whether Workroom takes a Finish of the task as it stands: of any work at rest (`ready_to_finish` in engine/tasks.rs),
+/// but of no quick chat, no attempt other than the one that was kept, and nothing that is online already.
+/// Nor of one that works while it rests, unless it is `ready`: its workflow may be at it, which the status does not tell.
+fn takes_finish(status: &Value, ready: bool) -> bool {
+    let (attempt, place) = (&status["attempt"], &status["finish_line"]);
+    text(status, "state") == "idle"
+        && !["answered", "online", "online_back"].contains(&text(status, "standing"))
+        && (ready || text(status, "standing") != "working")
+        && (attempt.is_null() || (attempt["kept"] == status["id"] && attempt["trial"] != true))
+        && (text(place, "state") != "online" || place["newer"] == true)
+}
+
+/// What to do about a task that Finish sent back at once, as its check could not be started or it does not fit.
+fn sent_back(status: &Value) -> String {
+    match (said::back(status), text(status, "standing")) {
+        (Some((_, way)), _) if !way.is_empty() => format!(" Take it on: {way}."),
+        (_, "check_failed" | "check_unsure") if takes_finish(status, false) => {
+            " --anyway finishes it as it is".into()
+        }
+        _ => String::new(),
+    }
+}
+
 /// Why `finish` leaves a task that is not ready as it is, and what the caller can do.
 fn not_ready(id: i64, status: &Value) -> String {
     if let Some((why, way)) = said::back(status) {
@@ -1079,7 +1122,7 @@ fn not_ready(id: i64, status: &Value) -> String {
         );
     }
     let anyway = match text(status, "standing") {
-        "online_back" => "",
+        _ if !takes_finish(status, false) => "",
         "check_failed" => "--anyway brings the work in although its check did not pass",
         "check_unsure" => {
             "--anyway brings the work in although its check is not known to have passed"
@@ -1120,19 +1163,31 @@ fn merge_again(client: &Client, given: &Given, id: i64, now: &Value, online: &Va
     }
     // The request names no commit and no repository, and takes no words: what the caller names is compared here.
     let named = given.value("--head") == Some(head) && given.value("--online") == Some(goes);
-    if !named || given.value("--draft").or(given.value("--title")).is_some() {
-        let told = json!({"sent": false, "head": head, "online": online});
-        print(given, &told, || said::asks_to_merge(id, head, goes, &url));
+    let words = given.value("--draft").or(given.value("--title")).is_some();
+    if !named || words {
+        let told = json!({"sent": false, "head": head, "online": online, "words_unused": words});
+        print(given, &told, || {
+            said::words_unused(words).to_string() + &said::asks_to_merge(id, head, goes, &url)
+        });
         return Ok(said::NEEDS_AN_ANSWER);
     }
+    // Workroom keeps the request while the project is paused, and tells GitHub nothing until it is resumed.
+    let state = client.get("/api/state")?;
+    let mut projects = state["projects"].as_array().into_iter().flatten();
+    let paused = projects
+        .any(|p| p["id"] == now["project_id"] && p["paused_ts"].as_i64().is_some_and(|ts| ts > 0));
     let path = format!("/api/tasks/{id}/finish-line/online-rules");
     client.post(&path, &json!({})).map_err(|r| match r {
         Refused::Said(why) => not_told(&why),
         other => other.into(),
     })?;
+    let told = if paused {
+        format!("Nothing was told to GitHub yet, as the project is paused. Once you resume it, Workroom has GitHub merge the pull request of task {id} by itself")
+    } else {
+        format!("GitHub is told to merge the pull request of task {id} by itself")
+    };
     let did = format!(
-        "GitHub is told to merge the pull request of task {id} by itself, once the repository's rules are met:\n  {url}\n  \
-         See how it ends: workroom task wait {id}\n"
+        "{told}, once the repository's rules are met:\n  {url}\n  See how it ends: workroom task wait {id}\n"
     );
     print_done(given, id, status(client, id), json!({}), &did, |_| {
         did.clone()
@@ -1151,13 +1206,6 @@ fn finish(client: &Client, given: &Given) -> Done {
     // Read before how the task stands: a check that fails after this is told below, or refuses the Finish.
     let diff = client.get(&format!("/api/tasks/{id}/diff"));
     let now = status(client, id)?;
-    // The page shows these before it asks; here nobody is asked, so they stop it unless the caller says so.
-    let left = diff.as_ref().map_or("", |diff| text(diff, "left_behind"));
-    if !left.is_empty() && text(&now, "state") == "idle" && !given.on("--anyway") {
-        return Err(Fault::Failed(format!(
-            "not finished: {left} See `workroom task show {id}`. --anyway finishes the task without them"
-        )));
-    }
     // Work that is done and whose check still runs waits for that in the line, as on the page; so does what was sent back
     // once it is finished again.
     // A quick check that runs then gives way to the check that Finish starts.
@@ -1174,6 +1222,15 @@ fn finish(client: &Client, given: &Given) -> Done {
             || ["ready", "answer", "ended", "sent_back", "line_to_finish"]
                 .contains(&text(&now, "standing"))
     };
+    // The page shows these before it asks; here nobody is asked, so they stop it unless the caller says so. Not where
+    // Workroom takes no Finish: what is said of that comes first.
+    let left = diff.as_ref().map_or("", |diff| text(diff, "left_behind"));
+    let taken = takes_finish(&now, ready) || (online_back && ready);
+    if !left.is_empty() && taken && !given.on("--anyway") {
+        return Err(Fault::Failed(format!(
+            "not finished: {left} See `workroom task show {id}`. --anyway finishes the task without them"
+        )));
+    }
     // It changes nothing for one that is online.
     let anyway = given.on("--anyway") && !online_back;
     if !ready && !anyway {
@@ -1197,11 +1254,16 @@ fn finish(client: &Client, given: &Given) -> Done {
     // Nothing goes online before the caller was told what goes, and where: the command that sends it names both.
     // One that saves the draft always ends here.
     let named = given.value("--head").is_some() && given.value("--online").is_some();
-    if save.is_some() || (goes_online && !named) {
+    // Nor with words that a pull request which is open already does not take.
+    let unused = online["number"].is_i64() && !says.is_null();
+    if save.is_some() || (goes_online && !named) || unused {
         print(
             given,
-            &json!({"sent": false, "head": head, "online": online, "files": diff["files"]}),
-            || said::asks_to_send(id, head, online, &diff, save, anyway),
+            &json!({"sent": false, "head": head, "online": online, "files": diff["files"], "words_unused": unused}),
+            || {
+                said::words_unused(unused).to_string()
+                    + &said::asks_to_send(id, head, online, &diff, save, anyway)
+            },
         );
         return Ok(said::NEEDS_AN_ANSWER);
     }
@@ -1210,8 +1272,9 @@ fn finish(client: &Client, given: &Given) -> Done {
     // Its check could not be started: it was sent back at once, and stands in no line.
     if merged["finish_line"]["state"] == "left" {
         return Err(Fault::Failed(format!(
-            "not finished: {}. See `workroom task show {id}`; --anyway finishes it as it is",
-            text(&merged["finish_line"], "words")
+            "not finished: {}. See `workroom task show {id}`.{}",
+            text(&merged["finish_line"], "words"),
+            status(client, id).map_or(String::new(), |now| sent_back(&now))
         )));
     }
     let by_hand = if diff["uncommitted"].as_i64().unwrap_or(0) > 0 {

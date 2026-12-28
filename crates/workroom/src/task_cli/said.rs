@@ -305,6 +305,15 @@ pub fn back(status: &Value) -> Option<(&'static str, String)> {
     })
 }
 
+/// Said first where a title or a text was `given` for a pull request that is open already.
+pub fn words_unused(given: bool) -> &'static str {
+    if given {
+        "The pull request is open already, so the title and the text you gave are not used there.\n"
+    } else {
+        ""
+    }
+}
+
 /// What `finish` would have GitHub told of a pull request it stopped merging by itself, and the command that does it.
 pub fn asks_to_merge(id: i64, head: &str, goes: &str, url: &str) -> String {
     let repo = goes.split(':').next().unwrap_or("");
