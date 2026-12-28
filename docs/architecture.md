@@ -481,7 +481,8 @@ copy of your files. What it wrote comes back through one checked path, and you r
    failed, the first of them with a few lines around (8 before and 5 after, so a deep traceback lacks its outer
    frames), then the last 25 lines up to the end of the step that failed (the log's last
    `##[error]Process completed with exit code N.`), not the clean-up after it. A log with no such line gives its own
-   last 25 lines instead. The agent is sent this of the first failed job only, at most 4500 bytes: where it is longer,
+   last 25 lines instead. The agent is sent this of the job that failed first only (the last is often one that
+   just says that another failed), at most 4500 bytes: where it is longer,
    its middle is left out. The commit is as public as the repository. In CI the
    agent's code runs outside the sandbox, with the network and whatever the CI gives a push to the branch, so the
    setting says to give those branches no secret, and a commit that changes `.github/` is not pushed. A failed run is

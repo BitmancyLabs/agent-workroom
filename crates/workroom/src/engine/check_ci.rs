@@ -326,9 +326,10 @@ pub(super) fn first_job(output: &str) -> Option<String> {
 /// suite (one run of one workflow) it belongs to (0: not known).
 type Run = (i64, String, bool, String, String, (i64, i64, i64));
 
-/// The checks of a commit, from gh's lines ([`RUNS_JQ`]); None when a line is not one.
+/// The checks of a commit, from gh's lines ([`RUNS_JQ`]), in the order they ended; None when a line is not one. GitHub
+/// gives the newest first: often a job that waits for the others and only says that one of them failed.
 fn runs_of(lines: &str) -> Option<Vec<Run>> {
-    lines
+    let mut runs: Vec<Run> = lines
         .lines()
         .filter(|l| !l.trim().is_empty())
         .map(|l| {
@@ -349,7 +350,13 @@ fn runs_of(lines: &str) -> Option<Vec<Run>> {
                 ),
             ))
         })
-        .collect()
+        .collect::<Option<_>>()?;
+    // One that goes on, or does not say when it ended, comes last.
+    runs.sort_by_key(|r| match r.5 .1 {
+        0 => i64::MAX,
+        ended => ended,
+    });
+    Some(runs)
 }
 
 /// The failed runs of a commit, apart: those that failed by themselves, and the echoes. A job that only reports
@@ -1767,6 +1774,12 @@ mod tests {
         );
         assert!(!runs[1].2 && runs[1].3.is_empty());
         assert_eq!(runs_of("").unwrap(), vec![]);
+        // The one that only sums up is named first by GitHub, and ended last.
+        let lines = "9\tchecks\tcompleted\tfailure\t\t40\t43\t5\n8\tpage\tin_progress\t\t\t11\t0\t5\n\
+                     7\tflow\tcompleted\tsuccess\t\t10\t39\t5\n6\tunit tests\tcompleted\tfailure\t\t10\t30\t5\n";
+        let runs = runs_of(lines).unwrap();
+        let names: Vec<&str> = runs.iter().map(|r| r.1.as_str()).collect();
+        assert_eq!(names, ["unit tests", "flow", "checks", "page"]);
         assert!(runs_of("not a line of runs").is_none());
         assert!(runs_of("x\ta\tcompleted\tsuccess\t\t0\t0\t0").is_none());
         assert!(runs_of("7\ta\tcompleted\tsuccess\t\tsoon\t0\t0").is_none());
