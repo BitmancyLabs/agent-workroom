@@ -70,6 +70,9 @@ def task_keep(base, others):
     h.ok("POST", f"/api/tasks/{page}/versions", {"choices": {DASH: "mine", EQUALS: "agent"}})
     stands = [(s["standing"], s["choice_waits"], s["state"], s["note"]) for s in (h.ok("GET", f"/api/tasks/{x}/status") for x in (t, page))]
     check(stands[0] == stands[1] and not stands[0][1], "it stands as after the same choice on the page", str(stands))
+    status, said = h.goes_in(t)
+    code, _, why = run(h, "keep", t, "mine")
+    check(status == 200 and code == 1 and "this task is finished already: there is nothing to choose in it" in why, "of a finished task it says so", f"{said} {why}")
 
     d.project(("notes.txt",))
     t = h.new_task(d.p, "writenow own.txt one", title="Two versions", mode="accept-edits", start=True)
@@ -87,6 +90,21 @@ Its update waits for you to choose which version to keep:
   A changed version that is not kept can still be had from the task's conversation on the page.
   Keep, for example: workroom task keep {t} mine
 """ in shown, "the whole block says whose side each word keeps", shown)
+
+    d.project((DASH, "both.txt"))
+    t = h.new_task(d.p, "writenow both.txt task", title="Two versions", mode="accept-edits", start=True)
+    h.wait(t, lambda v: v["turns"] and idle(v))
+    (d.copy(t) / DASH).write_text("task\n")
+    (d.repo / "both.txt").write_text("project\n"); git(d.repo, "rm", "-q", "--", DASH); d.commit()
+    h.ok("POST", f"/api/projects/{d.p}/pause", {})
+    run(h, "update", t)
+    check(d.open(t) == [DASH, "both.txt"], "one file waits for a choice and one for the agent", str(d.open(t)))
+    code, out, why = run(h, "keep", t, "agent")
+    check(code == 0 and "Your choice is kept. The agent has not gone on with the other files yet: the project" in out and "is paused" in out
+          and d.open(t) == ["both.txt"], "a choice is kept where the agent cannot be started, and keep says both", out + why)
+    h.ok("POST", f"/api/projects/{d.p}/pause", {"paused": False})
+    code, out, why = run(h, "update", t)
+    check(code == 0 and len(h.wait(t, idle)["turns"]) == 2, "an update has the agent go on", out + why)
 
     w = Combining(base, others, "keep-turn")
     t = w.left_open(mine={"offer.docx": put("offer.docx", PRICE)}, theirs={"offer.docx": DATE})
