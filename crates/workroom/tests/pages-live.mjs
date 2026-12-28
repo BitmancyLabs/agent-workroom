@@ -1,7 +1,7 @@
 // The live stream on the page: events are numbered one after another, so one that skips a number means an event did
 // not come, and the page reads again what it shows. Here the browser loses one of the agent's messages on its way
 // (as a page did when the server sent two events out of order); the task's page shows it all the same, while the turn
-// still runs, with no reload.
+// still runs, with no reload. And an answer of which only half came is asked for again.
 //   node pages-live.mjs WORKROOM [PICTURE-FOLDER]
 import { startWorkroom, sleep, waitFor } from "./kitpage.mjs";
 
@@ -98,6 +98,25 @@ try {
   const card = await b.evaluate(`document.querySelector('.need[data-task="${cutId}"]')?.textContent ?? ''`);
   ok(/^Stopped/.test(card) && /Stopped by you: send a follow-up to go on/.test(card) && !/your turn/.test(card) && !/half\.txt/.test(card),
     "the Needs you card says the turn was stopped, not the last thing it did", card);
+
+  // Workroom goes away while it writes an answer: half of it reached the browser, with the status of a good one. It
+  // counts as no answer, and the list is asked for again; taken for an empty one it broke the whole page.
+  await b.onLoad(`(() => {
+    const f = window.fetch;
+    window.__asked = 0;
+    window.fetch = async (u, o) => {
+      const r = await f(u, o);
+      if (String(u).split("?")[0] !== "/api/accounts" || window.__asked++) return r;
+      const text = await r.text();
+      return new Response(text.slice(0, text.length / 2), { status: r.status, headers: r.headers });
+    };
+  })()`);
+  await b.evaluate(`location.hash = "accounts"`);
+  await b.reload();
+  await b.until("window.__asked > 1 && !!document.querySelector('#view-accounts h1') || !!document.querySelector('[data-wb-crash]')", "the accounts to be asked for again", 10000).catch(() => {});
+  await b.settle();
+  ok(await b.evaluate("window.__asked > 1 && !document.querySelector('[data-wb-crash]') && !!document.querySelector('#view-accounts h1')"),
+    "an answer that broke off half way is asked for again, and the page stands", await b.evaluate("window.__asked + ' ' + document.body.innerText.slice(0, 300)"));
 } catch (e) {
   ok(false, "the walk ended early", e.stack);
 } finally {

@@ -40,7 +40,13 @@ export async function api<T = any>(method: "GET" | "POST", path: string, body?: 
     if (method === "POST") { const e = new ApiError("Not done: your sign-in had ended. Do it again now that you are signed in."); e.status = 401; throw e; }
     res = await call();
   }
-  const data = await res.json().catch(() => ({}));
+  // Every answer is JSON. One that is not whole (Workroom went away while it wrote it) is no answer, and never an empty
+  // one: a page that takes `{}` for its list breaks. A refusal says enough by its status.
+  const data = await res.json().catch((e) => {
+    if (!res.ok) return {};
+    if (signal?.aborted) throw e;
+    throw new Error(`Workroom's answer broke off on its way.${method === "POST" ? " It may be done all the same: look before you do it again." : ""}`);
+  });
   if (data.api?.key) {
     const said = await askAboutKey(data.error, data.api.key);
     if (said === "anyway") return api(method, path, { ...(body as object), key_anyway: true }, signal);
