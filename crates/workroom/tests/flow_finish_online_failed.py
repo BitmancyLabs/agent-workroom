@@ -1,10 +1,11 @@
 """The flow check's parts of a check that fails online, each in a Workroom of its own: `finish_online_failed` (a workflow says
 where it goes), `finish_online_failed_line` (it fails in GitHub's line for merging), `finish_online_failed_agent` (no such
-workflow) and `finish_online_failed_nothing` (the agent finds nothing to mend). `flow.py WORKROOM --only
+workflow), `finish_online_failed_twice` (what failed runs once more there first) and `finish_online_failed_nothing` (the
+agent finds nothing to mend). `flow.py WORKROOM --only
 finish_online_failed` runs one alone. What the parts share is in flowlib.py."""
 import contextlib, json, os, pathlib, sqlite3, subprocess
 from flow_finish_check_follows import owed, wait
-from flowlib import check, git, idle, new_repo, rested, step_yaml, until, workflow_yaml, Workroom
+from flowlib import WORKROOM, check, git, idle, new_repo, rested, step_yaml, until, workflow_yaml, Workroom
 
 # The stand-in for gh and GitHub that this part puts on the PATH: what it does is said at its top.
 STAND_IN = pathlib.Path(__file__).with_name("fake_gh_pulls.py")
@@ -177,6 +178,48 @@ def finish_online_failed_agent(base, others):
     w.online(t)
     w.merged(t)
     check((w.repo / "list.txt").read_text().strip() == "right" and len(w.pulls()) == 1, "what it mended went into the same pull request, and into the project")
+
+
+# fits: crates/workroom/src/engine/pull_failed.rs crates/workroom/src/engine/check_ci.rs crates/workroom/src/engine/pull_follow.rs
+# seconds: 30
+def finish_online_failed_twice(base, others):
+    """In a project that has what failed run once more: one that fails both times goes to the agent with the lines of the
+    second time, and one that passes then goes in. A wait begun before the failure waits through both times."""
+    w = Online(base, others, "oft"); h = w.h
+    # On only while the work is online: Finish has its own check run here.
+    once_more = lambda on: h.ok("POST", f"/api/projects/{w.p}/check-command", {"command": "echo all is well", "quick": "echo looked", "when": "finish", "in_ci": on, "ci_again": on})
+    asks = lambda: (w.there / "log").read_text().count("rerun-failed-jobs")
+    chance = "the machine there had no answer\n##[error]Process completed with exit code 1."
+
+    def second(end, log, says):
+        # The whole first, as a look may come between the two.
+        w.act("say", 7, "checks", says); w.act("again", 7, json.dumps([["Spelling", "success", ""], ["Links", end, log]]))
+
+    t = w.made("writenow page.txt wrong", "Page")
+    w.online(t); once_more(True)
+    begun = wait(h, t)
+    w.fails(chance)
+    until(lambda: asks() == 1, "GitHub to be asked to run it once more")
+    second("", "", "PENDING")
+    until(lambda: "runs once more there" in json.dumps(h.task(t)["task"]["finish_line"]), "the task to say so")
+    shown = subprocess.run([WORKROOM, "task", "show", str(t), "--port", h.url.rsplit(":", 1)[1]], env=h.env, capture_output=True, text=True).stdout
+    check("runs once more there" in shown and w.standing(t) == "online" and not told(h.task(t)), "while it runs once more the task says so, waits online, and its agent has nothing", shown)
+    second("failure", LOG.format("page.txt"), "FAILURE")
+    v = h.wait(t, lambda v: idle(v) and len(v["turns"]) == 2)
+    check(len(told(v)) == 1 and "writenow page.txt right" in told(v)[0] and "had no answer" not in told(v)[0], "failed again, its agent gets the lines of the second time", json.dumps(told(v)))
+    said = begun()
+    check(owed(said, t, "a check failed online"), "and only then the wait ends", str(said))
+    once_more(False); w.act("say", 7, "checks", "PENDING")
+    w.online(t); once_more(True)
+    begun = wait(h, t)
+    w.fails(chance)
+    until(lambda: asks() == 2, "GitHub to be asked once for the new commit")
+    second("success", "", "SUCCESS")
+    until(lambda: any("passed only the second time" in s for s in notes(h.task(t))), "the conversation to say so")
+    w.merged(t)
+    v = h.task(t)
+    check(begun()[0] == 0 and len(told(v)) == 1 and asks() == 2 and len([s for s in notes(v) if "passed only the second time" in s]) == 1,
+          "one that passes the second time goes in, which is said once, and the wait ends well", json.dumps(notes(v)))
 
 
 # fits: crates/workroom/src/engine/pull_failed.rs crates/workroom/src/engine/pull_follow.rs crates/workroom/src/engine/actions/project_check.rs crates/workroom/src/engine/check_fix.rs

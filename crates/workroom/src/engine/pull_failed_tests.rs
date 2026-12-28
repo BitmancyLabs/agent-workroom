@@ -2,7 +2,7 @@
 //! `finish_pull_tests.rs`.
 // fits: engine/pull_failed.rs engine/pull_follow.rs engine/check_ci.rs tests/fake_gh_pulls.py
 
-use super::super::finish_pull::tests::Online;
+use super::super::finish_pull::tests::{git, Online};
 use super::*;
 
 const LOG: &str =
@@ -27,6 +27,51 @@ fn links() -> Value {
         ["spelling", "success", ""],
         ["Links of @ann", "failure", LOG]
     ])
+}
+
+/// The same in a project that has what failed run once more.
+fn failed_once(name: &str, jobs: &Value, other: &str) -> (Online, i64) {
+    let o = Online::on(name);
+    once_more(&o);
+    let t = o.p.task("a.txt", "two\n");
+    o.finish(t);
+    o.there(&["say", "7", "checks", "FAILURE"]);
+    ran(&o, jobs, other);
+    (o, t)
+}
+
+fn once_more(o: &Online) {
+    let on = project_folder::set("check_ci = 'github', check_ci_again = 'once'", 1);
+    o.p.set(&on, o.p.project);
+}
+
+/// The second time goes on so there, and GitHub says this of the whole.
+fn second(o: &Online, end: &str, log: &str, says: &str) {
+    let jobs = json!([["spelling", "success", ""], ["Links of @ann", end, log]]);
+    // The whole first: the engine's own look may come between the two.
+    o.there(&["say", "7", "checks", says]);
+    o.there(&["again", "7", &jobs.to_string()]);
+}
+
+/// How often GitHub was asked to run something once more.
+fn asks(o: &Online) -> usize {
+    let log = std::fs::read_to_string(o.p.dir.join("log")).unwrap();
+    log.matches("rerun-failed-jobs").count()
+}
+
+/// It waits online for what runs once more, and its agent has nothing.
+fn waits(o: &Online, t: i64) {
+    o.look();
+    goes(o, t);
+    let place = o.p.view(t);
+    assert_eq!((way(o, t), sent(o, t)), (String::new(), 0), "{place}");
+    assert_eq!(o.p.e.standing_word(t), "online");
+    let words = place.to_string();
+    assert!(
+        words.contains("What failed online runs once more there"),
+        "{words}"
+    );
+    assert_eq!(asks(o), 1);
 }
 
 /// How often the task's agent was sent it, or it was put in the line of turns, as the conversation says.
@@ -461,6 +506,218 @@ fn github_does_not_merge_what_went_back() {
     o.look();
     assert_eq!(text(&o.row(t), "rules"), pull_rules::HELD);
     assert_eq!(o.pulls()[0]["state"], "OPEN");
+}
+
+#[test]
+fn one_that_passes_the_second_time_goes_on_as_if_it_had_at_once() {
+    let o = Online::on("pf-second");
+    once_more(&o);
+    let rules = project_folder::set("finish_merge = 'rules'", 1);
+    o.p.set(&rules, o.p.project);
+    std::fs::write(o.p.dir.join("state"), "BLOCKED").unwrap();
+    let t = o.p.task("a.txt", "two\n");
+    o.finish(t);
+    o.look();
+    o.there(&["say", "7", "checks", "FAILURE"]);
+    ran(&o, &links(), "");
+    // Asked, GitHub shows the first time for a moment yet; then the second goes on.
+    waits(&o, t);
+    waits(&o, t);
+    second(&o, "", "", "PENDING");
+    waits(&o, t);
+    assert_eq!(o.pulls()[0]["auto"], "squash", "GitHub merges it still");
+    second(&o, "success", "", "SUCCESS");
+    o.there(&["met", "7"]);
+    o.p.wait("it to come in", || {
+        o.look();
+        o.p.state(t) == "merged"
+    });
+    let said = o.said(t);
+    let once = |words: &str| assert_eq!(said.matches(words).count(), 1, "{words}: {said}");
+    once("so GitHub was asked to run it once more");
+    once("passed only the second time. The first time, 1 check did not pass (Links of @ann)");
+    assert_eq!((sent(&o, t), asks(&o), o.p.notices("pull-")), (0, 1, 0));
+}
+
+#[test]
+fn one_that_fails_twice_goes_back_with_the_second_lines_also_over_a_restart() {
+    let (mut o, t) = failed_once("pf-twice", &links(), "");
+    waits(&o, t);
+    // The next Workroom.
+    let _room = one_at_a_time(&mut o);
+    waits(&o, t);
+    let log = LOG.replace("prices.html", "news.html");
+    second(&o, "failure", &log, "FAILURE");
+    o.look();
+    assert_eq!((way(&o, t), asks(&o)), (GOES_BACK.into(), 1));
+    let check = o.p.e.online_failure(t).unwrap();
+    let told = text(&check, "output");
+    assert!(
+        told.contains("news.html") && !told.contains("prices.html"),
+        "{told}"
+    );
+    assert!(!told.contains("@ann"), "{told}");
+    assert!(o
+        .said(t)
+        .contains("Links of @ann. That was the second time."));
+    goes(&o, t);
+    o.look();
+    assert_eq!((sent(&o, t), asks(&o)), (1, 1));
+}
+
+#[test]
+fn what_deserves_no_second_time_goes_its_way_at_once() {
+    // Its lines name a file of the work.
+    let named = json!([["links", "failure", "a.txt has a broken link"]]);
+    let (o, t) = failed_once("pf-named", &named, "");
+    o.look();
+    assert_eq!((way(&o, t), asks(&o)), (GOES_BACK.into(), 0));
+    // Another service failed too, which would stay so.
+    let (o, t) = failed_once("pf-service", &links(), "failure");
+    o.look();
+    assert_eq!((way(&o, t), asks(&o)), (GOES_BACK.into(), 0));
+    // Somebody had it run once more there already: that counts, and there is no third time.
+    let (o, t) = failed_once("pf-by-hand", &links(), "");
+    second(&o, "failure", LOG, "FAILURE");
+    o.look();
+    assert_eq!((way(&o, t), asks(&o)), (GOES_BACK.into(), 0));
+    // The project does not say so.
+    let (o, t) = failed("pf-off", &links(), "");
+    o.look();
+    assert_eq!((way(&o, t), asks(&o)), (GOES_BACK.into(), 0));
+    assert!(!o.said(t).contains("once more"), "{}", o.said(t));
+}
+
+#[test]
+fn where_github_refuses_the_words_say_which_sign_in_lacks_what() {
+    for (key, whose) in [
+        ("", "gh uses on this computer"),
+        ("git", "git uses for this repository"),
+    ] {
+        let (o, t) = failed_once(&format!("pf-refused{key}"), &links(), "");
+        let helper = "!f() { echo username=pat; echo password=gits; }; f";
+        git(&o.folder(), &["config", "credential.helper", helper]);
+        let with = project_folder::set(&format!("finish_key = '{key}'"), 1);
+        o.p.set(&with, o.p.project);
+        let no =
+            "gh: Resource not accessible by personal access token (HTTP 403)\trerun-failed-jobs";
+        std::fs::write(o.p.dir.join("down"), no).unwrap();
+        o.look();
+        assert_eq!((way(&o, t), asks(&o)), (GOES_BACK.into(), 1));
+        let said = o.said(t);
+        assert!(
+            said.contains(&format!(
+                "GitHub did not take the ask. The key that {whose}"
+            )) && said.contains("Actions: Read and write"),
+            "{said}"
+        );
+        let told = text(&o.p.e.online_failure(t).unwrap(), "output").to_string();
+        assert!(!told.contains("Read and write"), "{told}");
+    }
+}
+
+#[test]
+fn while_the_project_is_paused_nothing_is_run_once_more() {
+    let (o, t) = failed_once("pf-second-paused", &links(), "");
+    pause(&o, 5);
+    o.look();
+    assert_eq!((way(&o, t), asks(&o)), ("check".into(), 0));
+    pause(&o, 0);
+    waits(&o, t);
+    // Paused after it was asked for: what comes of it is read, and nothing begins.
+    pause(&o, 5);
+    waits(&o, t);
+    second(&o, "failure", LOG, "FAILURE");
+    o.look();
+    assert_eq!(way(&o, t), GOES_BACK);
+    let why = text(&o.p.view(t), "why").to_string();
+    assert!(why.ends_with("once the project goes on"), "{why}");
+}
+
+#[test]
+fn a_second_time_that_takes_too_long_is_the_persons_until_it_ends() {
+    for end in ["failure", "success"] {
+        let (o, t) = failed_once(&format!("pf-second-long-{end}"), &links(), "");
+        waits(&o, t);
+        let sql = "UPDATE pull_requests SET since = since - 8000 WHERE task_id = ?1";
+        o.p.set(sql, t);
+        // While it runs, nothing has failed for GitHub.
+        second(&o, "", "", "PENDING");
+        waits(&o, t);
+        let _alone = o.alone();
+        let sql =
+            "UPDATE pull_requests SET failed = json_set(failed, '$.asked', 1) WHERE task_id = ?1";
+        o.p.set(sql, t);
+        let theirs = || {
+            walk(&o);
+            let why = text(&o.p.view(t), "why").to_string();
+            assert!(
+                why.contains("once more there, and that has not ended"),
+                "{why}"
+            );
+            assert_eq!(o.p.e.standing_word(t), "online_back");
+            assert_eq!((way(&o, t), o.p.notices("pull-")), ("check".into(), 1));
+        };
+        theirs();
+        theirs();
+        // One look that could not read it changes nothing.
+        let down = o.p.dir.join("down");
+        std::fs::write(&down, "gh: Server Error (HTTP 502)\tcheck-runs").unwrap();
+        theirs();
+        std::fs::remove_file(down).unwrap();
+        // It ends after all.
+        let says = if end == "failure" {
+            "FAILURE"
+        } else {
+            "SUCCESS"
+        };
+        second(&o, end, LOG, says);
+        walk(&o);
+        let (goes_on, words) = match end {
+            "failure" => (GOES_BACK, "That was the second time"),
+            _ => ("", "passed only the second time"),
+        };
+        assert_eq!((way(&o, t), asks(&o)), (goes_on.into(), 1));
+        assert_eq!(o.said(t).matches(words).count(), 1, "{}", o.said(t));
+    }
+}
+
+#[test]
+fn newer_work_ends_the_wait_for_a_second_time() {
+    // The person wrote to its agent, which changed something: the second time says nothing of that.
+    let (o, t) = failed_once("pf-second-moved", &links(), "");
+    waits(&o, t);
+    // No look of the engine's own has read the row of before.
+    let _alone = o.alone();
+    o.p.works(t, "a.txt", "three\n");
+    let head = worktree::head(&o.wt(t)).unwrap();
+    let sql = format!("UPDATE tasks SET head_sha = '{head}' WHERE id = ?1");
+    o.p.set(&sql, t);
+    second(&o, "failure", LOG, "FAILURE");
+    walk(&o);
+    goes(&o, t);
+    assert_eq!((sent(&o, t), asks(&o)), (0, 1));
+    assert!(!o.said(t).contains("second time"), "{}", o.said(t));
+}
+
+#[test]
+fn a_look_that_a_whole_finish_overtook_writes_nothing() {
+    let (o, t) = failed("pf-overtaken", &links(), "");
+    let _alone = o.alone();
+    let project = o.p.e.row("projects", o.p.project).unwrap();
+    let before = o.row(t);
+    let repo = finish_pull::repo_of(&before, &project).unwrap();
+    // The same commit was sent again since that look read the row.
+    let sql = "UPDATE pull_requests SET since = since + 1 WHERE task_id = ?1";
+    o.p.set(sql, t);
+    let look = |row: &Value| {
+        o.p.e
+            .look_at_failed(&project, &repo, row, &Value::Null, false)
+    };
+    assert!(look(&before).is_null());
+    assert!(kept(&o.row(t)).is_null());
+    assert!(look(&o.row(t))["output"].is_string());
+    assert!(kept(&o.row(t))["output"].is_string());
 }
 
 #[test]
