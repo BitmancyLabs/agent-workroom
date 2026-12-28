@@ -11,5 +11,11 @@ in your reply, under "The person asked", and nothing else there: the checker see
 If the item turns out to be bigger than the notes say, or touches something they do not mention, stop, say what you
 found and end with the outcome `blocked`.
 
+Before you finish, ask of each thing you added or changed what the checker will ask: what happens when there is none of
+it, when there are two at once, when the same comes twice, when the work stops in the middle, when something it waits
+for fails or never comes, and when what it is about was closed or changed meanwhile? Try the ones that would hurt most.
+Mend what goes wrong. What you leave as it is, say plainly, and promise nowhere more than holds.
+When the work came back to you, ask it only of what you changed since.
+
 When you are finished, go through the "Done when" list: for each line, whether it holds and where that can be seen.
 End with the outcome `done`.
