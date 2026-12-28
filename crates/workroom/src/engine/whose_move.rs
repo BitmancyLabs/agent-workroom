@@ -106,11 +106,28 @@ impl Engine {
     /// - `words`: what to say of the maker, to be followed by the time `seen` when `quiet`
     /// - `later`, `put_aside`, `not_later` and `goes_on`: what the person has put aside, or can't ([`Engine::say_later`])
     ///
-    /// `rows`: those the word was made of ([`Engine::at_once`]).
-    pub(super) fn whose_move(&self, task: &Value, word: &str, rows: &AtOnce) -> Value {
+    /// - `choice`: only while a choice between two versions of a file waits, that and the files, in words
+    ///
+    /// `rows`: those the word was made of ([`Engine::at_once`]). `files`: those the person has to choose a version of
+    /// ([`Engine::choice_waits`]).
+    pub(super) fn whose_move(
+        &self,
+        task: &Value,
+        word: &str,
+        files: &[String],
+        rows: &AtOnce,
+    ) -> Value {
+        // What stops its work already stays the reason.
+        let word = match !files.is_empty() && !STOPS.contains(&word) {
+            true => "choice",
+            false => word,
+        };
         let mut said = self.next_move(task, word, rows);
         if said["who"] == "you" {
             self.say_later(&mut said, task, rows);
+        }
+        if !files.is_empty() {
+            said["choice"] = json!(versions::waits_words(files));
         }
         said
     }
@@ -118,19 +135,12 @@ impl Engine {
     /// The same, whether the person has put it aside or not.
     fn next_move(&self, task: &Value, word: &str, rows: &AtOnce) -> Value {
         let id = task["id"].as_i64().unwrap_or(0);
-        // The last turn left two versions of a file for the person to choose from: it is told as a failed turn.
-        let versions_to_choose = || {
-            rows.last_turn(id)["outcome"]
-                .as_str()
-                .is_some_and(|o| o.starts_with(versions::WAITS))
-        };
         // The line stands still on this task for something only the person can put right.
         let line_stands = || {
             let place = rows.finish(id);
             place["state"] == "waits" && !place["still"].as_str().unwrap_or("").is_empty()
         };
         let word = match word {
-            "failed" if versions_to_choose() => "choice",
             "line_to_finish" if line_stands() => "line_stands",
             // Merged online, and only the person can say what comes of what keeps it out of their folder.
             "online_back" if rows.merged_online(id) => "line_stands",
@@ -383,7 +393,7 @@ impl Engine {
         if let Some(rows) = rows.filter(|r| r.steady()) {
             let mut row = task.clone();
             return match self.word_for(&mut row, rows.is_busy(id), all, rows) {
-                Ok(word) => self.whose_move(&row, word, rows),
+                Ok(word) => self.whose_move(&row, word, &self.choice_waits(&row), rows),
                 Err(_) => nobody(""),
             };
         }
@@ -401,7 +411,12 @@ impl Engine {
         match read {
             Ok((mut row, word, own)) => {
                 row["state_ts"] = json!(rest);
-                self.whose_move(&row, word, &own)
+                // A check that runs is no such move: the choice waits beside it, as the command says too.
+                let choice = match task["acted_on"] == true {
+                    true => Vec::new(),
+                    false => self.choice_waits(&row),
+                };
+                self.whose_move(&row, word, &choice, &own)
             }
             Err(_) => nobody(""),
         }
