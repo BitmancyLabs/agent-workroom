@@ -35,10 +35,12 @@ fn by_rules(name: &str) -> Online {
 
 /// The person's Finish, before GitHub is asked about it again: it waits for a check there.
 fn sent(o: &Online, id: i64) -> i64 {
+    // From its opening on, or the clock's look could have GitHub merge it at once.
+    let opens_as = o.p.dir.join("state");
+    std::fs::write(&opens_as, "BLOCKED").unwrap();
     o.finish(id);
-    let number = int(&o.row(id), "number");
-    o.there(&["say", &number.to_string(), "mergeStateStatus", "BLOCKED"]);
-    number
+    std::fs::remove_file(opens_as).unwrap();
+    int(&o.row(id), "number")
 }
 
 fn rules(o: &Online, id: i64) -> (String, String) {
@@ -240,11 +242,13 @@ fn turned_off_there_the_person_is_told_and_nothing_is_turned_on_by_itself() {
 fn what_somebody_added_and_nobody_read_here_is_not_merged_by_itself() {
     let o = by_rules("pr-added");
     let t = o.p.task("a.txt", "two\n");
+    // The clock's look would tell GitHub to merge it before that is added.
+    let _alone = o.alone();
     let n = sent(&o, t).to_string();
     o.there(&["add", &n, "theirs.txt", "x"]);
     let sql = "UPDATE pull_requests SET rules_at = rules_at - 100 WHERE task_id = ?1";
     o.p.e.db(|c| db::exec(c, sql, params![t])).unwrap();
-    o.look();
+    o.p.e.pulls_walk(o.p.project);
     assert_eq!(told(&o, "pr merge"), 0);
     assert_eq!(rules(&o, t), (OFF.into(), ADDED_WAY.into()));
     let why = text(&o.p.view(t), "why").to_string();
@@ -565,10 +569,12 @@ fn written_to_while_github_takes_it_with_no_answer_it_is_told_not_to() {
 fn after_a_lost_answer_a_finish_that_somebody_merges_is_not_merged_by_github() {
     let o = by_rules("pr-lost-more");
     let t = o.p.task("a.txt", "two\n");
+    // The clock's next look would find out that GitHub took it.
+    let alone = o.alone();
     let n = sent(&o, t).to_string();
     lost_answer(&o, "pr merge");
     go(&o);
-    o.look();
+    o.p.e.pulls_walk(o.p.project);
     assert_eq!(
         (&o.row(t)["armed"], &o.pulls()[0]["auto"]),
         (&json!(ASKED), &json!("squash"))
@@ -581,6 +587,7 @@ fn after_a_lost_answer_a_finish_that_somebody_merges_is_not_merged_by_github() {
         (&o.row(t)["armed"], &o.pulls()[0]["auto"]),
         (&json!(""), &Value::Null)
     );
+    drop(alone);
     o.there(&["met", &n]);
     o.look();
     assert_ne!(o.p.state(t), "merged");
@@ -697,11 +704,18 @@ fn a_look_that_is_asked_for_while_one_goes_on_comes_after_it() {
     });
     o.p.e.pull_look_now(o.p.project);
     let asked = next();
+    // Each look asks for the checks once; where that fails, it asks again without them.
+    let looks = || told(&o, "statusCheckRollup");
+    let before = looks();
     go(&o);
     o.p.wait("that look is over", || {
         !lock(&o.p.e.pulls.looking).contains(&o.p.project)
     });
-    assert_eq!(next(), asked, "the next one is due at once");
+    // The clock may have begun that one, and even ended it, before this test looked.
+    assert!(
+        next() == asked || looks() > before,
+        "the next one is due at once"
+    );
 }
 
 #[test]
@@ -1126,44 +1140,47 @@ fn what_github_or_somebody_merges_asks_nothing_of_the_person() {
 
 #[test]
 fn joining_again_waits_for_an_answer_and_goes_by_the_setting_of_now() {
+    let look = |o: &Online| o.p.e.pulls_walk(o.p.project);
     let out = |name: &str| {
         let o = by_rules(name);
         let t = o.p.task("a.txt", "two\n");
+        // It matters what each look finds: the clock begins none.
+        let alone = o.alone();
         let n = sent(&o, t).to_string();
-        o.look();
+        look(&o);
         o.there(&["out", &n, "failed_checks"]);
         older(&o, A_WHILE);
-        (o, t)
+        (o, t, alone)
     };
     // GitHub cannot be reached in that moment: it is asked again with the next look.
-    let (o, t) = out("pr-out-down");
+    let (o, t, _alone) = out("pr-out-down");
     let down = o.p.dir.join("down");
     std::fs::write(&down, "HTTP 502\tpr merge\n").unwrap();
-    o.look();
+    look(&o);
     assert_eq!(rules(&o, t), (ON.into(), String::new()));
     std::fs::remove_file(down).unwrap();
-    o.look();
+    look(&o);
     let row = o.row(t);
     assert_eq!((&row["armed"], int(&row, "again")), (&row["sent"], 1));
     assert_eq!(o.pulls()[0]["auto"], "squash");
     // The person has somebody merge such work since.
-    let (o, t) = out("pr-out-hold");
+    let (o, t, _alone) = out("pr-out-hold");
     let set = json!({"online": true, "rules": true, "hold": "*.txt"});
     o.p.e.set_finish_by(o.p.project, &set).unwrap();
-    o.look();
-    o.look();
+    look(&o);
+    look(&o);
     assert_eq!((rules(&o, t).0.as_str(), told(&o, "pr merge")), (OFF, 1));
     let why = text(&o.p.view(t), "why").to_string();
     assert!(why.contains("checks failed while it waited"), "{why}");
     // Taken out for another reason than checks, it is the person's.
-    let (o, t) = out("pr-out-else");
+    let (o, t, _alone) = out("pr-out-else");
     o.there(&[
         "out",
         &int(&o.row(t), "number").to_string(),
         "queue_cleared",
     ]);
-    o.look();
-    o.look();
+    look(&o);
+    look(&o);
     assert_eq!((rules(&o, t).0.as_str(), told(&o, "pr merge")), (OFF, 1));
 }
 

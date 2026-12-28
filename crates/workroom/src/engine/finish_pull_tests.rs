@@ -953,8 +953,9 @@ fn one_merged_as_a_commit_that_is_not_said_is_asked_about_again() {
     let o = Online::on("fp-as-none");
     let t = o.p.task("a.txt", "two\n");
     o.finish(t);
-    o.there(&["merge", "7", "merge", "bob"]);
+    // Said before it is merged: the clock's look may come in between.
     o.there(&["say", "7", "mergeCommit", "none"]);
+    o.there(&["merge", "7", "merge", "bob"]);
     o.look();
     assert_eq!(
         (&o.row(t)["state"], o.p.view(t)["still"].clone()),

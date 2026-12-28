@@ -8,13 +8,23 @@ use super::*;
 const LOG: &str =
     "##[group]Run links\nbroken link: prices.html\n##[error]Process completed with exit code 1.";
 
-/// A task whose work is online, and whose checks there ended so.
-fn failed(name: &str, jobs: &Value, other: &str) -> (Online, i64) {
+/// A task whose work is online.
+fn there(name: &str) -> (Online, i64) {
     let o = Online::on(name);
     let t = o.p.task("a.txt", "two\n");
     o.finish(t);
+    (o, t)
+}
+
+/// Its checks there ended so. The jobs come first: the clock's look in between would find none for what failed.
+fn fails(o: &Online, jobs: &Value, other: &str) {
+    ran(o, jobs, other);
     o.there(&["say", "7", "checks", "FAILURE"]);
-    ran(&o, jobs, other);
+}
+
+fn failed(name: &str, jobs: &Value, other: &str) -> (Online, i64) {
+    let (o, t) = there(name);
+    fails(&o, jobs, other);
     (o, t)
 }
 
@@ -31,12 +41,9 @@ fn links() -> Value {
 
 /// The same in a project that has what failed run once more.
 fn failed_once(name: &str, jobs: &Value, other: &str) -> (Online, i64) {
-    let o = Online::on(name);
+    let (o, t) = there(name);
     once_more(&o);
-    let t = o.p.task("a.txt", "two\n");
-    o.finish(t);
-    o.there(&["say", "7", "checks", "FAILURE"]);
-    ran(&o, jobs, other);
+    fails(&o, jobs, other);
     (o, t)
 }
 
@@ -213,12 +220,14 @@ fn what_no_agent_can_mend_is_the_persons_and_says_why() {
         assert!(why.contains("GitHub has no lines of it"), "{why}");
         assert_eq!(o.p.notices("pull-"), 1);
     }
-    // The sign-in may not read what a job wrote: asked for a few times.
-    let (o, t) = failed("pf-unread", &json!([["links", "failure", null]]), "");
-    o.look();
-    o.look();
+    // The sign-in may not read what a job wrote: asked for a few times, and none of them is the clock's.
+    let (o, t) = there("pf-unread");
+    let _alone = o.alone();
+    fails(&o, &json!([["links", "failure", null]]), "");
+    walk(&o);
+    walk(&o);
     assert_eq!((way(&o, t), o.p.notices("pull-")), (String::new(), 0));
-    o.look();
+    walk(&o);
     goes(&o, t);
     let why = text(&o.p.view(t), "why").to_string();
     assert!(why.contains("could not be read"), "{why}");
@@ -231,8 +240,7 @@ fn a_commit_that_somebody_added_there_is_not_the_agents() {
     let t = o.p.task("a.txt", "two\n");
     o.finish(t);
     o.there(&["add", "7", "b.txt", "of somebody"]);
-    o.there(&["say", "7", "checks", "FAILURE"]);
-    ran(&o, &links(), "");
+    fails(&o, &links(), "");
     o.look();
     goes(&o, t);
     assert_eq!((way(&o, t), sent(&o, t)), ("check".into(), 0));
@@ -370,8 +378,7 @@ fn before_a_full_step(name: &str) -> (Online, i64, i64) {
     let t = o.p.task("a.txt", "two\n");
     o.finish(t);
     o.look();
-    o.there(&["say", "7", "checks", "FAILURE"]);
-    ran(&o, &links(), "");
+    fails(&o, &links(), "");
     let other = o.p.task("b.txt", "two\n");
     on_a_workflow(&o, t, r#""max_items": 1"#, Some(other));
     // One that was in the step before comes back to it past the limit.
@@ -463,12 +470,10 @@ fn nothing_is_concluded_while_its_workflow_acts_on_it() {
 
 #[test]
 fn in_a_paused_project_it_is_the_persons_until_that_goes_on() {
-    let (o, t) = failed("pf-paused", &links(), "");
-    let pause = |ts: i64| {
-        let sql = format!("UPDATE projects SET paused_ts = {ts} WHERE id = ?1");
-        o.p.set(&sql, o.p.project);
-    };
-    pause(5);
+    let (o, t) = there("pf-paused");
+    // Paused before it fails, or the clock's look would find that first.
+    pause(&o, 5);
+    fails(&o, &links(), "");
     o.look();
     let place = o.p.view(t);
     assert_eq!(place["still"], true, "{place}");
@@ -476,13 +481,13 @@ fn in_a_paused_project_it_is_the_persons_until_that_goes_on() {
         text(&place, "why").contains("while the project is paused"),
         "{place}"
     );
-    pause(0);
+    pause(&o, 0);
     o.look();
     assert_eq!(way(&o, t), GOES_BACK);
     let why = || text(&o.p.view(t), "why").to_string();
     assert!(why().ends_with("Its agent gets that next"), "{}", why());
     // Paused only now, after its lines were read.
-    pause(5);
+    pause(&o, 5);
     let once = "Its agent gets that once the project goes on";
     assert!(why().ends_with(once), "{}", why());
 }
@@ -498,8 +503,7 @@ fn github_does_not_merge_what_went_back() {
     o.finish(t);
     o.look();
     assert_eq!(o.pulls()[0]["auto"], "squash");
-    o.there(&["say", "7", "checks", "FAILURE"]);
-    ran(&o, &links(), "");
+    fails(&o, &links(), "");
     o.look();
     goes(&o, t);
     o.p.wait("GitHub to be told", || o.pulls()[0]["auto"].is_null());
@@ -518,8 +522,7 @@ fn one_that_passes_the_second_time_goes_on_as_if_it_had_at_once() {
     let t = o.p.task("a.txt", "two\n");
     o.finish(t);
     o.look();
-    o.there(&["say", "7", "checks", "FAILURE"]);
-    ran(&o, &links(), "");
+    fails(&o, &links(), "");
     // Asked, GitHub shows the first time for a moment yet; then the second goes on.
     waits(&o, t);
     waits(&o, t);
@@ -577,8 +580,12 @@ fn what_deserves_no_second_time_goes_its_way_at_once() {
     o.look();
     assert_eq!((way(&o, t), asks(&o)), (GOES_BACK.into(), 0));
     // Somebody had it run once more there already: that counts, and there is no third time.
-    let (o, t) = failed_once("pf-by-hand", &links(), "");
+    let (o, t) = there("pf-by-hand");
+    once_more(&o);
+    let alone = o.alone();
+    fails(&o, &links(), "");
     second(&o, "failure", LOG, "FAILURE");
+    drop(alone);
     o.look();
     assert_eq!((way(&o, t), asks(&o)), (GOES_BACK.into(), 0));
     // The project does not say so.
@@ -594,7 +601,8 @@ fn where_github_refuses_the_words_say_which_sign_in_lacks_what() {
         ("", "gh uses on this computer"),
         ("git", "git uses for this repository"),
     ] {
-        let (o, t) = failed_once(&format!("pf-refused{key}"), &links(), "");
+        let (o, t) = there(&format!("pf-refused{key}"));
+        once_more(&o);
         let helper = "!f() { echo username=pat; echo password=gits; }; f";
         git(&o.folder(), &["config", "credential.helper", helper]);
         let with = project_folder::set(&format!("finish_key = '{key}'"), 1);
@@ -602,6 +610,8 @@ fn where_github_refuses_the_words_say_which_sign_in_lacks_what() {
         let no =
             "gh: Resource not accessible by personal access token (HTTP 403)\trerun-failed-jobs";
         std::fs::write(o.p.dir.join("down"), no).unwrap();
+        // Only now, or the clock's look would ask before GitHub refuses.
+        fails(&o, &links(), "");
         o.look();
         assert_eq!((way(&o, t), asks(&o)), (GOES_BACK.into(), 1));
         let said = o.said(t);
@@ -618,8 +628,10 @@ fn where_github_refuses_the_words_say_which_sign_in_lacks_what() {
 
 #[test]
 fn while_the_project_is_paused_nothing_is_run_once_more() {
-    let (o, t) = failed_once("pf-second-paused", &links(), "");
+    let (o, t) = there("pf-second-paused");
+    once_more(&o);
     pause(&o, 5);
+    fails(&o, &links(), "");
     o.look();
     assert_eq!((way(&o, t), asks(&o)), ("check".into(), 0));
     pause(&o, 0);
@@ -702,8 +714,9 @@ fn newer_work_ends_the_wait_for_a_second_time() {
 
 #[test]
 fn a_look_that_a_whole_finish_overtook_writes_nothing() {
-    let (o, t) = failed("pf-overtaken", &links(), "");
+    let (o, t) = there("pf-overtaken");
     let _alone = o.alone();
+    fails(&o, &links(), "");
     let project = o.p.e.row("projects", o.p.project).unwrap();
     let before = o.row(t);
     let repo = finish_pull::repo_of(&before, &project).unwrap();
