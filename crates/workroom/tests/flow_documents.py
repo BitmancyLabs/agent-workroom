@@ -53,9 +53,9 @@ class Desk:
         self.base, self.others, self.made, self.name = base, others, 0, name
         self.up()
 
-    def up(self):
+    def up(self, **how):
         self.settings = self.base / f"{self.name}.toml"
-        self.h = Workroom(self.base / f"h-{self.name}", {"WORKROOM_CONFIG": str(self.settings)}).start(); self.others.append(self.h)
+        self.h = Workroom(self.base / f"h-{self.name}", {"WORKROOM_CONFIG": str(self.settings)}).start(**how); self.others.append(self.h)
 
     def project(self, files, plain):
         self.made += 1
@@ -357,7 +357,7 @@ def a_restart(d):
     t = d.behind(p, [put("offer.docx", PRICE)], [put("offer.docx", DATE), "onversions " + put("offer.docx", BOTH), "onversions sleep 120"])
     d.h.ok("POST", f"/api/tasks/{t}/update")
     d.h.wait(t, lambda v: sum(e["kind"] == "tool_result" for e in v["events"]) >= 2)
-    d.h.kill(); d.up()
+    d.h.kill(); d.up(cut_waits=True)
     v = d.h.wait(t, idle)
     status, said = d.h.finish(t)
     check(status == 409 and said["api"].get("both_changed") == ["offer.docx"] and said["api"]["agent"] and (folder / "offer.docx").read_bytes() == PRICE,

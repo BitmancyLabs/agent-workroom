@@ -134,7 +134,7 @@ def cut_by_a_restart(d):
     seen = sum(e["kind"] == "tool_result" for e in d.h.task(t)["events"])
     d.h.ok("POST", f"/api/tasks/{t}/update")
     d.h.wait(t, lambda v: sum(e["kind"] == "tool_result" for e in v["events"]) > seen)
-    d.h.kill(); d.up()
+    d.h.kill(); d.up(cut_waits=True)
     v = d.h.wait(t, idle)
     open_now = d.h.ok("GET", f"/api/tasks/{t}/versions")["both_changed"]
     check(open_now == ["old.txt"] and len(v["turns"]) == turns + 1, "after a restart in the middle the removed file is still the person's to choose", str(open_now))
