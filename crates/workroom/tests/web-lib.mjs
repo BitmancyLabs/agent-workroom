@@ -1333,6 +1333,16 @@ try {
     assert.equal(state({ state: "working" }, null, 1), "asks");
     assert.equal(state({}, { state: "ready" }), undefined, "the card itself");
   });
+  // A stop of Workroom in the middle of an answer: the status of a good one, and half its text.
+  const { changePassword, newPasswordWithCode } = await load("signin", { react: "export const useSyncExternalStore = () => null;" });
+  globalThis.fetch = async () => new Response('{"signed_in":true,"co', { status: 200 });
+  const brokeOff = [await changePassword("a", "b"), await newPasswordWithCode("a", "b")];
+  globalThis.fetch = async () => new Response("", { status: 429 });
+  const turnedDown = [await changePassword("a", "b"), await newPasswordWithCode("a", "b")];
+  check("a new page password whose answer broke off is not said to be set: a new backup code may have been lost with it", () => {
+    for (const r of brokeOff) assert.ok(!r.ok && /^No answer came from Workroom/.test(r.error), JSON.stringify(r));
+    assert.deepEqual(turnedDown.map((r) => [r.ok, r.error, r.field]), [[false, "failed (429)", "now"], [false, "failed (429)", "code"]]);
+  });
 } finally {
   rmSync(out, { recursive: true, force: true });
 }
