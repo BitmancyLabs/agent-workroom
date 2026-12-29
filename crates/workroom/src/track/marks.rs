@@ -456,6 +456,32 @@ fn cursor(c: &Connection) -> Result<i64, String> {
     .map_err(err)
 }
 
+/// Whether there are events of the kinds marks are read from past the cursor.
+pub fn unread(c: &Connection) -> Result<bool, String> {
+    let from = cursor(c)?;
+    c.prepare_cached(
+        "SELECT EXISTS (SELECT 1 FROM events INDEXED BY events_kind_task \
+           WHERE kind IN ('note', 'check', 'prompt') AND id > ?1)",
+    )
+    .map_err(err)?
+    .query_row(params![from], |r| r.get(0))
+    .map_err(err)
+}
+
+/// The timestamp of the newest event read for marks (at or before the cursor, in case the cursor's event was deleted),
+/// or none when no event has been read yet.
+pub fn read_until(c: &Connection) -> Result<Option<i64>, String> {
+    let from = cursor(c)?;
+    if from <= 0 {
+        return Ok(None);
+    }
+    c.prepare_cached("SELECT ts FROM events WHERE id <= ?1 ORDER BY id DESC LIMIT 1")
+        .map_err(err)?
+        .query_row(params![from], |r| r.get(0))
+        .optional()
+        .map_err(err)
+}
+
 /// The next events nobody has read yet, and what they say. It only reads: any connection will do.
 pub fn next(c: &Connection) -> Result<Batch, String> {
     let from = cursor(c)?;
@@ -532,4 +558,29 @@ pub fn keep(c: &Connection, batch: &Batch, now: i64) -> Result<(), String> {
     )
     .map_err(err)?;
     tx.commit().map_err(err)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_until_uses_newest_event_up_to_cursor_when_cursor_event_is_gone() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(crate::db::SCHEMA).unwrap();
+        c.execute_batch(
+            "INSERT INTO events (id, ts, task_id, session_id, kind, data) VALUES
+               (2, 100, 1, 1, 'note', '{}'),
+               (4, 200, 1, 1, 'note', '{}'),
+               (6, 300, 1, 1, 'note', '{}');",
+        )
+        .unwrap();
+        assert_eq!(read_until(&c).unwrap(), None);
+        c.execute(
+            "INSERT INTO upkeep (name, stage, lines, ts) VALUES (?1, 'reading', 5, 250)",
+            params![CURSOR],
+        )
+        .unwrap();
+        assert_eq!(read_until(&c).unwrap(), Some(200));
+    }
 }

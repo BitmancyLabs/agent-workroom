@@ -19,6 +19,7 @@
 //! Area: Views.
 
 use super::*;
+use crate::track::turn_times::{self, Down};
 
 /// How many reasons for waiting the sums name.
 const NAMED: usize = 3;
@@ -139,12 +140,6 @@ impl Run {
             Why::CheckLine
         }
     }
-}
-
-/// An end of Workroom, and the start after it. No turn or check goes through one.
-struct Down {
-    stop: i64,
-    start: i64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -502,31 +497,30 @@ fn costs(turns: &[Value]) -> Value {
     json!({"cost_usd": said.then_some(sum), "turns_without_cost": without, "no_cost": why.join("; ")})
 }
 
-/// The end of Workroom that cut the turn or check of a row: it had not ended when the next start came.
-fn cut_by<'a>(row: &Value, downs: &'a [Down]) -> Option<&'a Down> {
-    let (from, ended) = (int(row, "started_ts"), int(row, "ended_ts"));
-    downs
-        .iter()
-        .find(|d| from < d.start && (ended == 0 || ended >= d.start))
+fn cut_by(row: &Value, downs: &[Down]) -> Option<Down> {
+    turn_times::cut_by(int(row, "started_ts"), int(row, "ended_ts"), downs)
 }
 
 /// The turn or check of a row: until `now` while it runs, and no longer than until the end of Workroom that cut it.
 /// `still` are the times it stood still, one that is not over with an end of 0.
 fn run_of(row: &Value, still: Vec<(i64, i64)>, said: Value, downs: &[Down], now: i64) -> Run {
-    let from = int(row, "started_ts").min(now);
-    let to = match (cut_by(row, downs), int(row, "ended_ts")) {
-        (Some(d), _) => d.stop,
-        (None, 0) if row["state"] == "running" => now,
-        (None, 0) => from,
-        (None, ended) => ended,
-    };
-    let to = to.clamp(from, now);
-    let until = |b: i64| if b == 0 { to } else { b.min(to) };
+    let (from, to) = turn_times::turn_bounds(
+        int(row, "started_ts"),
+        int(row, "ended_ts"),
+        row["state"] == "running",
+        now,
+        downs,
+        |_| Ok(0),
+    )
+    .unwrap_or((
+        int(row, "started_ts").min(now),
+        int(row, "started_ts").min(now),
+    ));
     Run {
         turn: said["what"] == "turn",
         from,
         to,
-        still: still.into_iter().map(|(a, b)| (a, until(b))).collect(),
+        still: turn_times::clip_still(to, &still),
         said,
     }
 }
@@ -666,20 +660,13 @@ impl Engine {
     /// The ends of Workroom that the record's `entries` tell of. One that was asked for says when it was; of any other
     /// the last sign of the task before the next start is all that is known.
     fn downs(&self, task_id: i64, entries: &[Value]) -> R<Vec<Down>> {
-        let (mut downs, mut asked) = (Vec::new(), None);
-        for e in entries {
-            let ts = int(e, "ts");
-            if e["action"] == "workroom.restart" {
-                asked = Some(ts);
-            } else if e["action"] == "workroom.start" {
-                let sql =
-                    "SELECT COALESCE(MAX(ts), 0) AS ts FROM events WHERE task_id = ?1 AND ts < ?2";
-                let last = || self.db(|c| db::one(c, sql, params![task_id, ts]));
-                let stop = match asked.take() {
-                    Some(stop) => stop,
-                    None => int(&last()?.unwrap_or(Value::Null), "ts"),
-                };
-                downs.push(Down { stop, start: ts });
+        let pairs = entries
+            .iter()
+            .map(|e| (e["action"].as_str().unwrap_or(""), int(e, "ts")));
+        let mut downs = turn_times::downs_of(pairs);
+        for d in &mut downs {
+            if d.stop == 0 {
+                d.stop = self.db(|c| turn_times::last_event_before(c, task_id, d.start))?;
             }
         }
         Ok(downs)

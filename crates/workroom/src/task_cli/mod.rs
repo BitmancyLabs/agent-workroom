@@ -16,7 +16,7 @@ use crate::engine::whose_move::{self, Driver};
 
 pub(crate) mod client;
 mod keep;
-mod said;
+pub(crate) mod said;
 mod words;
 
 use client::{Client, Refused};

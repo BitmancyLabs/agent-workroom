@@ -186,7 +186,7 @@ mod parts_update;
 mod parts_worktrees;
 mod per_turn;
 mod pi_thinking;
-mod placing;
+pub(crate) mod placing;
 pub(crate) use placing::{Placing, Thing};
 mod plan_usage;
 mod probe;

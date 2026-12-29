@@ -8,6 +8,7 @@
 
 use super::task_times::int;
 use super::*;
+use crate::track::turn_times::covered;
 
 /// How many characters of a tool's name, and of what it was asked, are told.
 const MAX_ASKED: usize = 80;
@@ -55,17 +56,6 @@ fn short(text: &str) -> String {
     let cut: String = line.chars().take(MAX_ASKED).collect();
     let more = if cut.len() < line.len() { "…" } else { "" };
     cut + more
-}
-
-/// The seconds in which at least one of `spans` goes on.
-fn covered(mut spans: Vec<(i64, i64)>) -> i64 {
-    spans.sort_unstable();
-    let (mut sum, mut until) = (0, i64::MIN);
-    for (from, to) in spans {
-        sum += (to - from.max(until)).max(0);
-        until = until.max(to);
-    }
-    sum
 }
 
 /// The calls of each of `turns`, None for one with no event at all. `events`: the task's calls and answers in their

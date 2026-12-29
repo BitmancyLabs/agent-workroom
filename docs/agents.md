@@ -1148,7 +1148,7 @@ What is not known is said, not guessed:
 |---|---|
 | `org` | The organization; `default` without it |
 | `days` | Only tasks worked on in the last so many days; all without it |
-| `by` | `agent` (without it), `workflow` or `step`: whose short numbers are listed |
+| `by` | `agent` (without it), `workflow`, `step` or `pattern`: whose short numbers are listed (`pattern`: what work that came back cost, below) |
 | `agent`, with `life` | One agent's whole record. `life` tells agents of the same id apart, as the list gives it; without it, the latest |
 | `login`; `unknown=1` | The whole record of a login's work with no named agent; of the turns whose agent is not known |
 | `workflow`; with `step` | The whole record of a workflow's work, or of one of its steps |
@@ -1162,6 +1162,27 @@ a part of `cost.usd`. Until December 2026 these counted as tasks, mostly as drop
 `tasks`, `finished`, `dropped`, `open`, `sent_back`, `follow_ups`, `each_finished` and the list `tasks` are without them.
 `counting: true` says that older events are still being read, as after the first start with this record, and
 that the numbers will grow.
+
+#### What work that came back cost
+
+`GET /api/track-record?by=pattern&days=N` and `workroom look-back [--days N] [--org ORG] [--json] [--home DIR]` count
+what recent tasks spent on work that came back, by fixed rules and with no model:
+
+- `check`: the project's check failed, or a command or check of a step failed (including a check that ran beside a reader).
+- `returned_by_agent`: a step of the workflow whose agent sent the work back.
+- `returned_by_person`: a person sent the work back, or reopened a finished task.
+
+For each mark, the turns counted are those that began after the mark was made, up to the first of: the next mark of any
+kind (including a person's message, other than the message that reopens the task), the end of the next turn in the
+step that sent it back (that turn counted too, for `returned_by_agent` and `returned_by_person`), or the first check of
+the task that passes (for `check`). Every turn is in at most one pattern. Adjacent marks of the same pattern with no
+turn begun between them count as one time; where two marks of different patterns have no turn between them, the earlier
+one has no turns and the later one gets them. A turn that was cut, stopped or refused still counts its time, and ends
+nothing. Seconds leave out time spent waiting for a person's answer; a running turn is counted until now and reported. A turn with no reported cost is counted in
+`turns_without_cost` (never as 0), and dollars of tasks whose costs are not all known (`whole`) are left out and
+counted in `tasks_without_all_costs`. Attempts that were not kept and trials are excluded. `examples` lists at most
+three tasks (the costliest by seconds); a task whose project moved to another organization keeps its id alone.
+`workroom look-back` defaults to 14 days and only reads the database (`counting: true` when events are still unread).
 
 ## Organizations
 

@@ -82,7 +82,7 @@ impl Outcome {
 
 /// What a task is to the work it was made for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Role {
+pub(super) enum Role {
     /// Counted as a task: any task, and an attempt whose choice is open.
     Task,
     /// The attempt that was kept, of this piece of work (`tries.id`): counted as any task is.
@@ -94,7 +94,7 @@ enum Role {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Choice {
+pub(super) enum Choice {
     /// It was discarded by itself, and the choice between the others is still to be made.
     Open,
     /// Another one was kept.
@@ -104,23 +104,24 @@ enum Choice {
 }
 
 impl Role {
-    fn is_task(self) -> bool {
+    pub(super) fn is_task(self) -> bool {
         matches!(self, Role::Task | Role::Kept(_))
     }
 }
 
 #[derive(Debug)]
-struct Turn {
-    id: i64,
-    started: i64,
-    state: String,
-    org: String,
+pub(super) struct Turn {
+    pub(super) id: i64,
+    pub(super) started: i64,
+    pub(super) ended: i64,
+    pub(super) state: String,
+    pub(super) org: String,
     account: String,
     kind: String,
     workflow: String,
-    step: String,
+    pub(super) step: String,
     model: String,
-    cost: Option<f64>,
+    pub(super) cost: Option<f64>,
     agent: Option<String>,
     life: i64,
     version: i64,
@@ -145,32 +146,35 @@ impl Turn {
 }
 
 #[derive(Debug)]
-struct Mark {
+pub(super) struct Mark {
+    pub(super) id: i64,
     turn: i64,
-    kind: String,
-    by: String,
+    pub(super) ts: i64,
+    pub(super) kind: String,
+    pub(super) by: String,
+    pub(super) step: String,
 }
 
 #[derive(Debug)]
-struct Task {
-    id: i64,
-    title: String,
-    project: i64,
+pub(super) struct Task {
+    pub(super) id: i64,
+    pub(super) title: String,
+    pub(super) project: i64,
     project_name: String,
     outcome: Outcome,
-    role: Role,
+    pub(super) role: Role,
     /// On a workflow of the person's own, whose steps can send work back.
     steps: bool,
     /// Its project has a check, so one can fail.
     checked: bool,
     /// Every turn of it, of whoever, was counted whole.
-    whole: bool,
-    turns: Vec<Turn>,
-    marks: Vec<Mark>,
+    pub(super) whole: bool,
+    pub(super) turns: Vec<Turn>,
+    pub(super) marks: Vec<Mark>,
 }
 
 /// All that can be counted.
-pub struct Work(Vec<Task>);
+pub struct Work(pub(super) Vec<Task>);
 
 /// Read it. `since`: only tasks with a turn begun then or later (0: all of them), each with all its turns.
 pub fn load(c: &Connection, since: i64) -> Result<Work, String> {
@@ -244,7 +248,7 @@ pub fn load(c: &Connection, since: i64) -> Result<Work, String> {
     let mut st = c
         .prepare(&format!(
             "SELECT task_id, turn_id, started_ts, state, CASE org WHEN '' THEN ?3 ELSE org END, account, kind, workflow, \
-               step, model, cost_usd, agent, agent_life, agent_version, whole \
+               step, model, cost_usd, agent, agent_life, agent_version, whole, ended_ts \
              FROM meter WHERE state != ?2 AND {} ORDER BY turn_id",
             only("task_id")
         ))
@@ -278,11 +282,12 @@ pub fn load(c: &Connection, since: i64) -> Result<Work, String> {
             agent: r.get(11).map_err(err)?,
             life: r.get(12).map_err(err)?,
             version: r.get(13).map_err(err)?,
+            ended: r.get(15).map_err(err)?,
         });
     }
     let mut st = c
         .prepare(&format!(
-            "SELECT task_id, turn_id, kind, by FROM work_marks WHERE {} ORDER BY id",
+            "SELECT task_id, turn_id, kind, by, id, ts, step FROM work_marks WHERE {} ORDER BY id",
             only("task_id")
         ))
         .map_err(err)?;
@@ -303,6 +308,9 @@ pub fn load(c: &Connection, since: i64) -> Result<Work, String> {
             turn: r.get(1).map_err(err)?,
             kind,
             by: r.get(3).map_err(err)?,
+            id: r.get(4).map_err(err)?,
+            ts: r.get(5).map_err(err)?,
+            step: r.get(6).map_err(err)?,
         });
     }
     tasks.retain(|t| !t.turns.is_empty());

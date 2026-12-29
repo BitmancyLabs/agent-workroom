@@ -210,14 +210,20 @@ impl Engine {
             (Some(_), None) => "workflow",
             _ => "agent",
         });
-        let by = By::parse(by).ok_or_else(|| no(400, "by is agent, workflow or step"))?;
+        let is_pattern = by == "pattern";
+        let by = if is_pattern {
+            None
+        } else {
+            Some(By::parse(by).ok_or_else(|| no(400, "by is agent, workflow, step or pattern"))?)
+        };
         let days: Option<i64> = asked
             .days
-            .map(|d| d.parse().ok().filter(|d| (1..=36_500).contains(d)))
-            .map(|d| d.ok_or_else(|| no(400, "days is a whole number of days, 1 or more")))
+            .map(|d| track::patterns::parse_days(d).map_err(|e| no(400, e)))
             .transpose()?;
         let since = days.map_or(0, |d| now() - d * 86_400);
-        self.note_agent_folders(Some(org));
+        if !is_pattern {
+            self.note_agent_folders(Some(org));
+        }
         let all_read = self
             .read_marks(Some(Instant::now() + PATIENCE))
             .map_err(failed)?;
@@ -227,6 +233,15 @@ impl Engine {
             .unchecked_transaction()
             .map_err(|e| no(500, format!("database: {e}")))?;
         let counting = !all_read || !older::done(&c).map_err(failed)?;
+        let Some(by) = by else {
+            let downs = track::turn_times::record_downs(&crate::paths::record_file(&self.home))
+                .map_err(failed)?;
+            let placing = page_reads::reading(|| self.placed())?;
+            return track::patterns::answer(&c, org, days, now(), counting, &downs, |id| {
+                placing.of_task(id).map(str::to_string)
+            })
+            .map_err(failed);
+        };
         let mut answer = match self.track_subject(&c, asked, org)? {
             None => {
                 let work = count::load(&c, since).map_err(failed)?;
