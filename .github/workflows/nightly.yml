@@ -1,0 +1,142 @@
+# Every night: build the release archive on Ubuntu 22.04 (as release.yml does), install it in a clean Ubuntu 24.04
+# container, check the narrow AppArmor fix from `workroom doctor --json`, and judge the systemd user service from it.
+# Never runs in the merge queue and no rule waits for it.
+name: Nightly
+
+on:
+  schedule:
+    - cron: "23 7 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths: [".github/workflows/nightly.yml", "tests/install/archive_install.sh", "tests/install/narrow_apparmor_fix.py", "tests/install/service_live.py", "scripts/install.sh"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-22.04, ubuntu-22.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: { persist-credentials: false }
+      - name: Build the page
+        run: scripts/build_page.sh
+      - name: Build the archive and its sum
+        id: dist
+        run: |
+          set -euo pipefail
+          archive="$(make -s dist | tail -n 1)"
+          (cd dist && sha256sum -- *.tar.gz > SHA256SUMS && cat SHA256SUMS)
+          echo "path=$archive" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: archive-${{ matrix.runner }}
+          path: |
+            ${{ steps.dist.outputs.path }}
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 3
+
+  clean:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, artifact: archive-ubuntu-22.04 }
+          - { runner: ubuntu-24.04-arm, artifact: archive-ubuntu-22.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with: { name: "${{ matrix.artifact }}", path: given }
+      - name: Install the archive on a clean Ubuntu 24.04
+        # `workroom start` needs a sandbox that starts, so a program in the container has to be let make user namespaces: by
+        # this runner's kernel, and by Docker. The setting a person's Ubuntu begins with is tried by the job `service`.
+        env:
+          DOCKER_ARGS: --privileged
+        run: |
+          set -euo pipefail
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          archive="$(find given -maxdepth 1 -name '*.tar.gz')"
+          test -f "$archive"
+          tests/install/archive_install.sh "$archive" given/SHA256SUMS
+
+  service:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, artifact: archive-ubuntu-22.04 }
+          - { runner: ubuntu-24.04-arm, artifact: archive-ubuntu-22.04-arm }
+    # Directly on the runner because a container has no systemd user manager.
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with: { name: "${{ matrix.artifact }}", path: given }
+      - name: Install bubblewrap and socat, keeping Ubuntu's userns restriction on
+        run: |
+          set -euo pipefail
+          scripts/ci_install_sandbox.sh
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+          fi
+      - name: Install the archive
+        run: |
+          set -euo pipefail
+          archive="$(find given -maxdepth 1 -name '*.tar.gz')"
+          test -f "$archive"
+          sh scripts/install.sh --archive "$archive" --sha256sums given/SHA256SUMS
+      - name: Check the narrow AppArmor fix printed by workroom doctor
+        run: python3 tests/install/narrow_apparmor_fix.py "$HOME/.local/bin/workroom"
+      - name: Install and judge the systemd user service
+        env:
+          WORKROOM_SERVICE_TEST: required
+        run: python3 tests/install/service_live.py "$HOME/.local/bin/workroom"
+
+  tell:
+    needs: [build, clean, service]
+    if: ${{ always() && github.event_name == 'schedule' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Keep one issue for nightly failures
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RESULTS: ${{ needs.build.result }} ${{ needs.clean.result }} ${{ needs.service.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          failed=false
+          for r in $RESULTS; do [ "$r" = success ] || failed=true; done
+          num="$(gh issue list --repo "$GH_REPO" --label nightly-failed --state open --json number --jq '.[0].number // empty')"
+          if [ "$failed" = true ]; then
+            if [ -n "$num" ]; then
+              gh issue comment "$num" --repo "$GH_REPO" --body "The nightly run failed again: $RUN_URL"
+            else
+              gh label create nightly-failed --repo "$GH_REPO" --force --description "The nightly build and install failed" --color B60205
+              gh issue create --repo "$GH_REPO" --label nightly-failed --title "The nightly run fails" --body "The nightly run failed: $RUN_URL"
+            fi
+          elif [ -n "$num" ]; then
+            gh issue close "$num" --repo "$GH_REPO" --comment "The nightly run passed: $RUN_URL"
+          fi

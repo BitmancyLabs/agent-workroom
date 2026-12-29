@@ -109,8 +109,11 @@ def main():
             failures.append(f"the unit runs this program with the settings it was installed with:\n{text}")
         if f"runs as the service {name}.service, at http://127.0.0.1:{port}/" not in r.stdout:
             failures.append(f"install says where the page is:\n{r.stdout}{r.stderr}")
-        if "cargo target folder" not in r.stdout:
-            failures.append(f"install of a cargo build says the next build replaces it:\n{r.stdout}")
+        parts = program.parts
+        in_target = any(a == "target" and b in ("release", "debug") for a, b in zip(parts, parts[1:]))
+        if in_target != ("cargo target folder" in r.stdout):
+            said = "says" if in_target else "must not say"
+            failures.append(f"install of {program} {said} the next build replaces it:\n{r.stdout}")
         status = run("status")
         if "active, enabled" not in status.stdout or f"127.0.0.1:{port}" not in status.stdout:
             failures.append(f"status says it runs, and where:\n{status.stdout}")

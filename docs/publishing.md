@@ -93,6 +93,14 @@ trying it.
 A pull request that changes the workflow or the `Makefile` runs the build half, without a release, so the workflow is
 tried before a tag needs it.
 
+`.github/workflows/nightly.yml` checks the release path every night at 07:23 UTC (and by hand, or on a pull request
+that changes the workflow or one of the files it tries). It never runs in the merge queue and no
+rule waits for it. It builds the archive and `SHA256SUMS` on Ubuntu 22.04 for x86-64 and ARM64, installs each in a
+clean Ubuntu 24.04 container with no compiler or Node.js (`tests/install/archive_install.sh`), and on Ubuntu 24.04
+runners checks the narrow AppArmor fix printed by `workroom doctor --json` and runs `tests/install/service_live.py` on
+the installed archive. A failing scheduled run comments on (or opens) the one open issue labelled `nightly-failed`,
+titled "The nightly run fails"; a passing one closes it.
+
 No release is built on a personal machine, and no publishing key is stored on one. A published version is never
 changed: a bad one is marked as such and followed by a new one.
 
