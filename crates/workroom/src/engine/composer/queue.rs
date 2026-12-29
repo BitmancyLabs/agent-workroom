@@ -216,6 +216,7 @@ impl Engine {
         let none_goes = self.message_goes(task_id).is_ok_and(|goes| !goes);
         if none_goes && self.leave_line(task_id) {
             self.line_soon();
+            self.lead_after_line(task_id);
         }
     }
 
@@ -301,8 +302,10 @@ impl Engine {
                         .map(|_| ())
                     },
                 );
-                self.leave_line(task_id);
-                self.line_soon();
+                if self.leave_line(task_id) {
+                    self.line_soon();
+                    self.lead_after_line(task_id);
+                }
             }
             return;
         }
@@ -374,16 +377,20 @@ impl Engine {
                 return;
             }
             // Taken out of the line meanwhile, which keeps the message; else the task leaves the line with it.
-            if from_line.is_some() {
-                if !self.leave_line(task_id) {
-                    return;
-                }
+            let left_line = from_line.is_some();
+            if left_line && !self.leave_line(task_id) {
+                return;
+            }
+            if left_line {
                 self.line_soon();
             }
             // Given back to the person, as it is now, unless another turn took it or the person dropped it meanwhile.
             if let Ok(Some(taken)) = self.db(|c| take_queued(c, id)) {
                 let text = taken["text"].as_str().unwrap_or("");
                 self.message_back(task_id, &e.text, text, &Extra::whole_in(&taken));
+            }
+            if left_line {
+                self.lead_after_line(task_id);
             }
         }
         if let Ok(q) = self.queued(task_id) {

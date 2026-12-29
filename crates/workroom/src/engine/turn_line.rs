@@ -1115,8 +1115,11 @@ impl Engine {
 
     /// The person took back a message that waits: a task that waited in line only to send it waits no more.
     pub(super) fn line_message_dropped(&self, task_id: i64) -> R<()> {
-        if self.in_line_for_a_message(task_id) && !self.message_goes(task_id)? {
-            self.leave_line(task_id);
+        if self.in_line_for_a_message(task_id)
+            && !self.message_goes(task_id)?
+            && self.leave_line(task_id)
+        {
+            self.lead_after_line(task_id);
         }
         Ok(())
     }
@@ -1308,26 +1311,39 @@ impl Engine {
                     self.tell(task_id, e.row["session_id"].as_i64().unwrap_or(0), words);
                 }
             }
-            Err(why) => {
-                // Taken out of the line, or its task closed, while its start was under way: that was said then. Or what
-                // Workroom asks for itself has its place now, and it waits behind that.
-                let its = |now: Entry| {
-                    ["prompt", "stopped", "step"]
-                        .iter()
-                        .all(|k| now.row[k] == e.row[k])
-                };
-                let left = if e.behind {
-                    // The request it was to take the place of goes alone now.
-                    self.drop_behind(task_id, turn_behind::is_steps_start)
-                } else {
-                    self.line_entry(task_id).is_some_and(its) && self.leave_line(task_id)
-                };
-                if !left {
-                    return;
-                }
-                self.line_start_failed(task_id, e, &why);
-                self.line_soon();
+            Err(why) => self.line_start_refused(task_id, e, &why),
+        }
+    }
+
+    /// A turn from the line was refused: leave the line if it still holds this entry (holding a coordinator's news
+    /// first so no reader sees it out of line and unheld), say why it failed, and look at the line and waiting news.
+    fn line_start_refused(&self, task_id: i64, e: &Entry, why: &Refusal) {
+        // Taken out of the line, or its task closed, while its start was under way: that was said then. Or what
+        // Workroom asks for itself has its place now, and it waits behind that.
+        let its = |now: Entry| {
+            ["prompt", "stopped", "step"]
+                .iter()
+                .all(|k| now.row[k] == e.row[k])
+        };
+        let left = if e.behind {
+            // The request it was to take the place of goes alone now.
+            self.drop_behind(task_id, turn_behind::is_steps_start)
+        } else {
+            let owns = self.line_entry(task_id).is_some_and(its);
+            // Hold news before leaving the line: `wake` has early refusals before `lead_was_refused` (such as
+            // turned-off messaging), and holding it first prevents a race once the row is gone.
+            if owns && e.text("how") == "wake" {
+                self.lead_hold_waiting(task_id);
             }
+            owns && self.leave_line(task_id)
+        };
+        if !left {
+            return;
+        }
+        self.line_start_failed(task_id, e, why);
+        self.line_soon();
+        if e.text("how") != "wake" {
+            self.lead_after_line(task_id);
         }
     }
 
