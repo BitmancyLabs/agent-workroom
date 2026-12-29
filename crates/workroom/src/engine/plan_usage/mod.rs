@@ -22,7 +22,20 @@ pub(super) mod from_turn;
 mod kept;
 
 use super::*;
-use kept::{Plan, Told, SHELF};
+use kept::{Look, Plan, Told, SHELF};
+
+/// Whether `kind` can say how much of its plan is used.
+fn has_plan(kind: AgentKind) -> bool {
+    matches!(
+        kind,
+        AgentKind::Claude | AgentKind::Copilot | AgentKind::Antigravity
+    )
+}
+
+/// Key shared by [`usage`] and a turn's end, which has no program path or sign-in file stamp.
+fn who(kind: AgentKind, env: &[(&str, String)]) -> String {
+    format!("{} {:?}", kind.word(), env)
+}
 
 /// How long a program is given to start, ask its maker's server and answer.
 const ASK_TIME: Duration = Duration::from_secs(15);
@@ -87,14 +100,42 @@ pub(super) fn usage(login: &Login, status: &Value, afresh: Afresh) -> Value {
         said::stamp(login.login_file)
     );
     let now = crate::clock::clock();
-    let fresh = match afresh {
-        Afresh::Nothing => false,
-        Afresh::Due => SHELF.due(&key, now),
-        Afresh::Programs | Afresh::Everything => true,
+    let look = match afresh {
+        Afresh::Nothing => Look::List,
+        Afresh::Due if SHELF.due(&key, now) => Look::Fresh,
+        Afresh::Due => Look::DueOnly,
+        Afresh::Programs | Afresh::Everything => Look::Fresh,
     };
-    let told = SHELF.told(&key, now, fresh, ask);
+    let told = SHELF.told(&key, &who(login.kind, login.env), now, look, ask);
     let sign_in = (login.kind == AgentKind::Claude).then(|| claude::sign_in(status));
     in_json(source, told, sign_in)
+}
+
+impl Engine {
+    /// A turn of `ctx`'s account ended: mark its plan out of date for the next read of the list, and tell any open
+    /// Accounts page. No program is started here.
+    pub(in crate::engine) fn plan_turn_ended(&self, ctx: &TurnCtx) {
+        if ctx.own_server || !has_plan(ctx.kind) {
+            return;
+        }
+        let agents = self.agents();
+        let home = agents
+            .every
+            .user_home
+            .clone()
+            .or_else(crate::paths::user_home);
+        let Some(row) = self
+            .account_rows(&agents, home.as_deref())
+            .into_iter()
+            .find(|r| r.id == ctx.account && r.kind == ctx.kind && r.server.is_none())
+        else {
+            return;
+        };
+        SHELF.turn_ended(&who(row.kind, &row.env), crate::clock::clock());
+        // Its own event kind (never `plan_numbers`, whose listener replaces `from_turn`), with `agent` so an
+        // organization's page learns nothing of an account it may not use (`api/apart.rs`).
+        self.emit_passing(0, "plan_turn_ended", json!({"agent": ctx.account}));
+    }
 }
 
 /// Lets every kept answer go: a program was signed in, updated or installed from the page.
@@ -287,6 +328,36 @@ cat >/dev/null"#,
                 "{said}"
             );
         }
+    }
+
+    #[test]
+    fn only_a_plan_account_marks_its_turn_end_and_tells_open_pages() {
+        let dir = testdir::TestDir::new("workroom-plan-usage", "turn-end");
+        let e = crate::engine::tests::engine_in(&dir, "");
+        let page = e.subscribe();
+        // A model server or key account, or a program without plan usage, changes nothing.
+        for ctx in [
+            TurnCtx {
+                own_server: true,
+                ..TurnCtx::for_tests()
+            },
+            TurnCtx {
+                kind: AgentKind::Pi,
+                account: "pi".into(),
+                ..TurnCtx::for_tests()
+            },
+        ] {
+            e.plan_turn_ended(&ctx);
+        }
+        assert!(page.try_recv().is_err());
+        // A plan account emits `plan_turn_ended` (not `plan_numbers`) under `agent`, unstored.
+        e.plan_turn_ended(&TurnCtx::for_tests());
+        let (id, line) = page.try_recv().expect("the open page is told");
+        let event: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(
+            (id, event["kind"].as_str(), event["data"]["agent"].as_str()),
+            (0, Some("plan_turn_ended"), Some("claude"))
+        );
     }
 
     #[test]

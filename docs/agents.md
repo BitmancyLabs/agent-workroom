@@ -997,10 +997,16 @@ A quota that not every turn of an agent draws on says so in `for`: `{"model": "O
 the answer does not say. `no_limits` is true when the program answered that there is nothing to tell.
 
 A program is asked how much of its plan is used at most every five minutes, and only while the list is asked for or a
-turn may be held for [the part you keep](#keep-part-of-a-plan-for-yourself). When
+turn may be held for [the part you keep](#keep-part-of-a-plan-for-yourself). When a turn of an account ends, what is
+kept of that account's plan counts as out of date: an open Accounts page reads the list once and the program is asked
+again in the background, at most once a minute for each account. A turn that ended within that minute still gets a
+newer number once the minute is up, while the page keeps reading every three seconds; with no Accounts page open, a
+turn's end starts no program. The part you keep still goes by the five-minute age alone, so many turns do not each wait
+for the program before they start. When
 it cannot be asked, its last numbers stay for up to a day, without those of a window that has started again since:
 `as_of` says when they are from (Unix seconds) and `plan_why` why there are none newer. After each failure in a row the
-next ask waits twice as long, up to an hour. `asking` is true while it is being asked again. "Check again" on the page
+next ask waits twice as long, up to an hour. `asking` is true while it is being asked again (or waiting out the minute
+after a turn ended). "Check again" on the page
 (`?fresh=1`) asks at once, and so does the page by itself when a program's sign-in, update or install there has ended:
 of the programs only (`?fresh=programs`), not of your model servers.
 
