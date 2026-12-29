@@ -62,8 +62,15 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with: { name: "${{ matrix.artifact }}", path: given }
       - name: Install the archive on a clean Ubuntu 24.04
+        # `workroom start` needs a sandbox that starts, so a program in the container has to be let make user namespaces: by
+        # this runner's kernel, and by Docker. The setting a person's Ubuntu begins with is tried by the job `service`.
+        env:
+          DOCKER_ARGS: --privileged
         run: |
           set -euo pipefail
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
           archive="$(find given -maxdepth 1 -name '*.tar.gz')"
           test -f "$archive"
           tests/install/archive_install.sh "$archive" given/SHA256SUMS

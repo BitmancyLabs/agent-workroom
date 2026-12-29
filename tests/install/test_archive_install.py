@@ -134,6 +134,8 @@ class NightlyWorkflowTest(unittest.TestCase):
             else:
                 self.assertNotIn(": write", job, name)
         self.assertIn("retention-days: 3", self.jobs["build"])
+        for need in ("DOCKER_ARGS: --privileged", "kernel.apparmor_restrict_unprivileged_userns=0"):
+            self.assertIn(need, self.jobs["clean"])
         self.assertIn("kernel.apparmor_restrict_unprivileged_userns=1", self.jobs["service"])
         self.assertIn("WORKROOM_SERVICE_TEST: required", self.jobs["service"])
 
