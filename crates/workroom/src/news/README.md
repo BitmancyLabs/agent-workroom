@@ -19,7 +19,7 @@ folder when it is built, so there is no list to add it to, and two pull requests
 - The file's name without `.json` is the entry's id. Workroom remembers by it what it has told, so an entry already
   merged is never renamed: it would be told again.
 - `date` and `time` are when you write the entry, in UTC: `date -u '+%Y-%m-%d %H:%M'` prints both. The page shows the
-  date.
+  day it was where the reader is.
 - `kind` says what kind of change it is, for the person who reads it. Every entry has one:
   - `"new"`: something you could not do before
   - `"improved"`: something you had, now better

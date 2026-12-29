@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-29",
+  "time": "03:40",
+  "kind": "fixed",
+  "title": "What's new shows the day each change was made where you are",
+  "body": "What's new listed each change under the day it was written in UTC, so west of UTC the newest changes stood under tomorrow. Now the page turns each one into the day it was in your own time zone, and groups them there.",
+  "open": "",
+  "moved": []
+}
