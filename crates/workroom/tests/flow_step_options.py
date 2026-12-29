@@ -15,7 +15,7 @@ def step_options(base, others):
         (root / "agents" / "builder.md").write_text("---\nname: Builder\nkind: claude\nmode: accept-edits\n---\nbuild-rule\n")
         (root / "agents" / "reader.md").write_text("---\nname: Reader\nkind: claude\nmode: accept-edits\n---\nread-rule\n")
         (root / "prompts").mkdir()
-        h = Workroom(base / "h-so", {"WORKROOM_CONFIG": str(cfg)}).start(); others.append(h)
+        h = Workroom(base / "h-so", {"WORKROOM_CONFIG": str(cfg), "WORKROOM_RULES_READ_COMMANDS": "allow"}).start(); others.append(h)
         repo = new_repo(base / "repo-so")
         (repo / "CLAUDE.md").write_text("base-rule\n")
         git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "the project's instructions")
@@ -32,7 +32,7 @@ def step_options(base, others):
         # --- access: read. The step's agent tries every way it has to change the work: a file written without
         # asking, a file it asks to write, a command that writes. Then a step that writes follows, with the same
         # named agent, in the same session.
-        prompt("look.md", "read README.md\nwritenow planted.txt by-the-reader\nwritenow sub/deep.txt by-the-reader\nwrite asked.txt by-the-reader\nbash echo by-a-command > by-command.txt\noutcome done\n")
+        prompt("look.md", "read README.md\nwritenow planted.txt by-the-reader\nwritenow sub/deep.txt by-the-reader\nwrite asked.txt by-the-reader\nbash echo by-a-command > by-command.txt\nbash git status --short\noutcome done\n")
         prompt("fix.md", "writenow fixed.txt fixed\noutcome done\n")
         add(workflow_yaml("reads", "todo",
             step_yaml("todo", "To do", "backlog"),
@@ -60,9 +60,11 @@ def step_options(base, others):
         files = git(wt, "show", "--name-only", "--format=", "HEAD").split()
         check("could not write planted.txt" in said and "Read-only file system" in said and "could not write sub/deep.txt" in said,
               "in a step with access: read the agent's working folder is read-only: a file it writes without asking is refused by the sandbox itself", said[:600])
-        check("not allowed to write asked.txt: This step only reads the work" in said and "not allowed to run it: This step only reads the work" in said
-              and [e["data"]["decision"] for e in v["events"] if e["kind"] == "answer" and e["data"].get("by") != "person"][:2] == ["deny", "deny"] and v["permissions"] == [],
-              "and its requests to change a file, or to run a command that does more than read, are refused before any rule or person is asked", said[:600])
+        check("not allowed to write asked.txt: This step only reads the work" in said
+              and "not allowed to run it: This step only reads the work" in said and "output to a file" in said
+              and [e["data"]["decision"] for e in v["events"] if e["kind"] == "answer" and e["data"].get("by") != "person"][:3] == ["deny", "deny", "allow"]
+              and v["permissions"] == [],
+              "and its requests to change a file, or to run a command that does more than read, are refused with why; git status runs unasked", said[:600])
         check(looked["commit_sha"] == "" and looked["state"] == "done" and commits == [fixed["commit_sha"]] and files == ["fixed.txt"]
               and not any((wt / n).exists() for n in ("planted.txt", "sub", "asked.txt", "by-command.txt")) and git(wt, "status", "--porcelain").strip() == ""
               and not [x for x in (h.home / "sessions").rglob("planted.txt")],

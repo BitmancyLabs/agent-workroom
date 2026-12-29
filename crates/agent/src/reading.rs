@@ -444,6 +444,9 @@ fn redirect_target(chars: &[char], at: usize, out: bool) -> Option<usize> {
     Some(i)
 }
 
+mod looks;
+pub use looks::*;
+
 #[cfg(test)]
 mod tests {
     use super::only_reads;

@@ -1769,7 +1769,8 @@ it was before. What is promised of them:
   with the commit the branch stayed at, and `session.sandbox` says `work: read-only`). The same holds when
   Workroom stopped while such a turn ran: the turn's row says it only read (`turns.read_only`), and the start after
   empties its work copy and brings nothing back (`workroom.recover` has `read_only: true`). And a request to change
-  a file, or to run a command that does more than read (`reading::only_reads`), is refused before the person's
+  a file, or to run a command that does more than read (`reading::only_reads`; with the sandbox on, the wider
+  `reading::looks` decides commands through `rules::decide_read_only_command`), is refused before the person's
   rules and grants are asked; a mode that accepts edits without asking does not apply. The project's
   instructions (its `CLAUDE.md` and `AGENTS.md`, which Workroom hands to the agent) are given to such a turn as the
   files were at the task's base commit, so an agent that changed the work has not written them. What the turn still is:
@@ -1847,8 +1848,8 @@ it was before. What is promised of them:
   written down as still outside before the turn counts as over, so before a new sandbox can take its folder, and neither the
   person nor the agent is told that it is back. Of that request, only the item's
   change that the step had shown (`show`) is left out: a sentence with the command that prints it stands there instead
-  (`engine/actions/shown_change.rs`). Where the command would be refused or would ask a person first, so always in a step
-  that only reads, which may not run git, the sentence names a file: as the turn was started, Workroom wrote the change as it
+  (`engine/actions/shown_change.rs`). Where the command would be refused or would ask a person first, such as in a step
+  that only reads without the sandbox or where git may not run unasked, the sentence names a file: as the turn was started, Workroom wrote the change as it
   was shown to `.workroom/attachments/shown-change~N.md` in the task's worktree, by the rules for attached files (in no
   commit, no link followed, no reason to keep a finished task's worktree). It is named only while it is a plain file there
   with the digest kept for the change, so what an agent does to it reaches no other step. The change is found in the

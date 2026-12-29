@@ -162,8 +162,9 @@ What the example's review step is, and is not:
   message, besides the step's prompt, the item and the outcome words
   ([What a step shows its agent](#what-a-step-shows-its-agent)). It reads the files too, as they are in the
   item's last commit and worktree.
-- **It runs nothing, so test results are shown to it.** A step that only reads refuses every command that does
-  more than read, the tests included, and the example's prompt tells the reviewer not to try. `command_output`
+- **It runs nothing, so test results are shown to it.** A step that only reads refuses commands that do more than
+  look (builds, tests, scripts, loops, variables, `$( )`, output to a file), and the example's prompt tells the
+  reviewer not to try. `command_output`
   gives it the end of the output of the last `run_command` on the item, with its result. The example's
   file has no such command, because which one it is depends on your project. New workflow on the page asks for
   it ("Command that tests the work"; `"check": "make test"` in `POST /api/orgs/ORG/workflow-examples/ID`): given
@@ -790,8 +791,16 @@ starts while the item is in the step gets the item's work to read and nothing to
   item's branch is where it was; the sandbox and its copy are removed. The step after it starts from the branch.
   The same when Workroom is stopped while the turn runs: at the next start its copy is removed, and nothing of it
   is brought back.
-- A request to change a file is refused, and so is a command that does more than read (listing, reading,
-  searching); a command that only reads, and every other tool, is decided by your rules as in any turn. A named
+- A request to change a file is refused. With the sandbox on, a command that only looks runs: reading, listing and
+  searching files, `git` with look-only subcommands (`log`, `diff`, `show`, `status`, `blame`, `grep`, `ls-files`,
+  `ls-tree`, `rev-parse`, `rev-list`, `describe`, `shortlog`, `cat-file`, `merge-base`, `name-rev`, `check-ignore`,
+  and `--version`) without options that write or start a program, `awk`/`gawk`/`mawk` without `system`, `getline`,
+  `@`, single `|` or `>` after `print`/`printf`, `xargs` before a plain reading program, and non-option patterns (none
+  for `uniq`).
+  Variables, assignments, `$( )`, escapes, comments, loops, scripts and output to a file stay refused, and a refusal
+  names what stopped it. Under the rule `ask`, `git` is refused if the work holds a `HEAD` entry or a `.git` entry below the top or the
+  turn shows a folder you shared or another part of the project; with `rules.read_commands = allow` allowed commands run without asking. With the sandbox
+  off, only the narrower reading list applies. Every other tool is decided by your rules as in any turn. A named
   agent whose mode accepts edits accepts none here, and one that plans first does not plan here: with nothing it
   could change, there is no plan to approve, so it reads and reports ([agents.md](agents.md)).
 - It holds for every turn that starts in the step: the one `start_agent` begins, and one your message begins.
@@ -1030,8 +1039,8 @@ A Workroom that starts and finds an item whose command was cut in the middle lea
 so, unless the action has `run_again_after_restart: true`: then it runs again from the start, on the same commit. An item that waits for the project's check goes on waiting, and a check the restart cut runs again (one that runs in the project's CI is read on from where it is). An
 agent's turn the restart cut goes on by itself in the same conversation, as every cut turn does whose item stays in its step,
 and what follows its end (`use_outcome`, say) follows as if it had not been cut; the item's change that the step had shown it is not
-sent again: it is told the command that prints it or, where it may not run that without asking (so always in a step that
-only reads), a file in its working folder that holds it as it was shown. Where neither the command
+sent again: it is told the command that prints it or, where it may not run that without asking (for instance in a step that
+only reads with the sandbox off or where `git` may not run), a file in its working folder that holds it as it was shown. Where neither the command
 nor the file will do, the whole request is sent again. Only the third cut in a row of one
 conversation is left to you. What never ran is not held back: an item whose items all ended while Workroom was stopped, or just
 before it stopped, gets its `children_done` at the start, and an item whose blockers all ended meanwhile its `unblocked`. A

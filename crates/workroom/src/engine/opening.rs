@@ -79,6 +79,7 @@ impl Engine {
             recorder: Arc::new(recorder),
             hub: Mutex::new(Vec::new()),
             live: Mutex::new(HashMap::new()),
+            git_repos: Mutex::new(HashMap::new()),
             bringing: Mutex::new(HashMap::new()),
             starting: starting::Gate::default(),
             connecting: services::Connecting::default(),
@@ -203,12 +204,7 @@ impl Engine {
         engine.check_waits_again(None);
         engine.bring_back(cut_turns, theirs);
         // What Accounts shows is asked once now, so the first visit to it does not wait on the programs (`said.rs`).
-        let warm = Arc::clone(&engine);
-        let _ = std::thread::Builder::new()
-            .name("accounts-warm".into())
-            .spawn(move || {
-                let _ = warm.accounts_view(Afresh::Nothing);
-            });
+        warm_accounts(&engine);
         Ok(engine)
     }
 
@@ -227,4 +223,13 @@ impl Engine {
             let _ = self.db(|c| crate::database::logged(c, id));
         }
     }
+}
+
+fn warm_accounts(engine: &Arc<Engine>) {
+    let warm = Arc::clone(engine);
+    let _ = std::thread::Builder::new()
+        .name("accounts-warm".into())
+        .spawn(move || {
+            let _ = warm.accounts_view(Afresh::Nothing);
+        });
 }

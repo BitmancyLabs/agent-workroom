@@ -234,6 +234,34 @@ fn a_command_that_only_reads_goes_ahead_unless_the_rules_say_otherwise() {
 }
 
 #[test]
+fn the_wider_look_list_does_not_let_commands_run_in_a_step_that_writes() {
+    let r = Rules::default();
+    for line in [
+        "git log --oneline -5 -- a.rs | head",
+        "git status --short",
+        "awk -F: '$3 > 5 {print $1}' a",
+        "git ls-files | xargs grep -ln x",
+    ] {
+        assert!(!crate::reading::only_reads(line), "{line:?}");
+        assert!(crate::reading::parts(line).is_none_or(|ps| ps.iter().any(|p| !p.reads())));
+        assert_eq!(
+            decide("Bash", Some(line), &[], &r),
+            Decision::Ask,
+            "{line:?}"
+        );
+        assert_eq!(
+            decide_read_only_command("Bash", Some(line), &[], &r, &|| None),
+            Ok(Decision::Allow(LOOKS))
+        );
+    }
+    let err = decide_read_only_command("Bash", Some("make"), &[], &r, &|| None).unwrap_err();
+    assert!(
+        err.contains("`make` is not a command that only reads"),
+        "{err}"
+    );
+}
+
+#[test]
 fn a_project_grant_holds_in_every_task_and_says_so() {
     let g = Grant {
         tool: "Write".into(),
