@@ -120,22 +120,38 @@ export function AskWhy({ p }: { p: any }) {
 const USUAL = ["replace_all", "run_in_background"];
 const besides = (i: any, shown: string[]) => Object.entries(i).filter(([k, v]) => !shown.includes(k) && !(v === false && USUAL.includes(k)))
   .map(([k, v]) => `${k}: ${saidPlain(v)}`);
-const isEdit = (e: any) => typeof e?.old_string === "string" && ["string", "undefined"].includes(typeof e.new_string);
-const editLines = (e: any) => [...diffLines("-", e.old_string), ...diffLines("+", e.new_string ?? "")];
+// Known file-request shapes, from this repository only: Claude Code (`file_path`, fake_claude.py), Model only (`path`,
+// crates/chat-agent/src/tools.rs) and Antigravity CLI (`Path`, engine/gate.rs / fake_acp.py). Non-Claude shapes apply
+// only to file-change tools, never to commands, web asks, or added tools.
+type FileShape = { path: string; content?: string; old: string; next: string; edits?: string; allowMissingNext?: boolean };
+const FILE_SHAPES: FileShape[] = [
+  { path: "file_path", content: "content", old: "old_string", next: "new_string", edits: "edits", allowMissingNext: true },
+  { path: "path", content: "content", old: "old_text", next: "new_text" },
+  { path: "Path", old: "Target", next: "Replacement", edits: "Edits" },
+];
+const fileShapeOf = (p: any): FileShape | undefined => {
+  const i = p.input ?? {};
+  return FILE_SHAPES.find((s) => (s.path === "file_path" || CHANGE_TOOLS.includes(p.tool)) && typeof i[s.path] === "string");
+};
+const isPair = (e: any, s: FileShape) => typeof e?.[s.old] === "string" && (typeof e[s.next] === "string" || (!!s.allowMissingNext && e[s.next] === undefined));
+const pairLines = (e: any, s: FileShape) => [...diffLines("-", e[s.old]), ...diffLines("+", e[s.next] ?? "")];
+export const isFileAsk = (p: any) => !COMMAND_TOOLS.includes(p.tool) && !webAsk(p)?.text && !sentWords(p) && !!fileShapeOf(p);
 export function askExactly(p: any): string {
   const i = p.input ?? {};
   if (COMMAND_TOOLS.includes(p.tool) && i.command) {
     return [`$ ${local(commandOf(p))}`, ...besides(i, ["command", "description", "timeout"])].join("\n");
   }
   const told = webAsk(p)?.text ?? sentWords(p);
-  if (told || typeof i.file_path !== "string") return told || JSON.stringify(i, null, 2);
-  const lines = [local(i.file_path)], shown = ["file_path"];
-  if (typeof i.content === "string") { lines.push("", i.content); shown.push("content"); }
+  const s = told ? undefined : fileShapeOf(p);
+  if (told || !s) return told || JSON.stringify(i, null, 2);
+  const raw = i[s.path], shownPath = local(raw);
+  const lines = [shownPath || (raw ? "." : "")], shown = [s.path];
+  if (s.content && typeof i[s.content] === "string") { lines.push("", i[s.content]); shown.push(s.content); }
   // Every line of the old text and of the new one is marked, as a diff marks them, not only each one's first.
-  if (isEdit(i)) { lines.push("", ...editLines(i)); shown.push("old_string", "new_string"); }
-  if (Array.isArray(i.edits) && i.edits.every(isEdit)) {
-    for (const e of i.edits) lines.push("", ...editLines(e), ...besides(e, ["old_string", "new_string"]));
-    shown.push("edits");
+  if (isPair(i, s)) { lines.push("", ...pairLines(i, s)); shown.push(s.old, s.next); }
+  if (s.edits && Array.isArray(i[s.edits]) && i[s.edits].length > 0 && i[s.edits].every((e: any) => isPair(e, s))) {
+    for (const e of i[s.edits]) lines.push("", ...pairLines(e, s), ...besides(e, [s.old, s.next]));
+    shown.push(s.edits);
   }
   const rest = besides(i, shown);
   return [...lines, ...(rest.length ? ["", ...rest] : [])].join("\n");
