@@ -1,0 +1,1 @@
+- When saving a check, restart, finish, pull request, message, team chat, trial or attempt fails, Workroom now logs it and warns about important losses on its status check instead of staying silent. A check or quick check result is saved before Workroom shows or records it.

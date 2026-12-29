@@ -204,29 +204,40 @@ impl Engine {
 
     fn pull_rules_set(&self, row: &Value, rules: &str, why: &str) {
         let why = clip(why.trim(), 300).trim_end_matches('.').to_string();
-        let _ = self.db(|c| {
-            db::exec(
-                c,
-                "UPDATE pull_requests SET rules = ?1, rules_why = ?2 WHERE task_id = ?3 AND number = ?4 AND rules = ?5",
-                params![
-                    rules,
-                    why,
-                    int(row, "task_id"),
-                    int(row, "number"),
-                    text(row, "rules")
-                ],
-            )
-        });
+        self.save_once(
+            &format!("the merge rules of task {}'s pull request", int(row, "task_id")),
+            |c| {
+                db::exec(
+                    c,
+                    "UPDATE pull_requests SET rules = ?1, rules_why = ?2 WHERE task_id = ?3 AND number = ?4 AND rules = ?5",
+                    params![
+                        rules,
+                        why,
+                        int(row, "task_id"),
+                        int(row, "number"),
+                        text(row, "rules")
+                    ],
+                )
+                .map(|_| ())
+            },
+        );
     }
 
     fn pull_armed(&self, row: &Value, armed: &str) {
-        let _ = self.db(|c| {
-            db::exec(
-                c,
-                "UPDATE pull_requests SET armed = ?1, rules_at = ?2 WHERE task_id = ?3 AND number = ?4",
-                params![armed, now(), int(row, "task_id"), int(row, "number")],
-            )
-        });
+        self.save_once(
+            &format!(
+                "whether task {}'s pull request merges by itself",
+                int(row, "task_id")
+            ),
+            |c| {
+                db::exec(
+                    c,
+                    "UPDATE pull_requests SET armed = ?1, rules_at = ?2 WHERE task_id = ?3 AND number = ?4",
+                    params![armed, now(), int(row, "task_id"), int(row, "number")],
+                )
+                .map(|_| ())
+            },
+        );
     }
 
     /// GitHub does not merge it by itself any more, and nothing here tells it to again before the person does.

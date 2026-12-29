@@ -405,7 +405,8 @@ def said_not_lost_older(base, others):
 # seconds: 50
 def said_not_lost_message(base, others):
     """The same for a message with a file, over a restart too; for one that waits with a command or for room in a step; and
-    beside a turn of the step that the pause stopped, which is told nothing of what waits behind it."""
+    beside a turn that the pause stopped, which is told nothing of what waits behind it: what a step's had been told goes to the
+    next, and a message's goes on after it."""
     w = Told(base, others, "nm", settings='[machine]\ncommands = "1"\n')
     h = w.h
     write = lambda t, text: h.prompt(t, text, attachments=[{"name": "list.txt", "text": FILE}])
@@ -443,11 +444,13 @@ def said_not_lost_message(base, others):
     h.wait(twice, lambda v: working(v) and TWO in v["turns"][-1]["prompt"]); h.go(twice)
     texts = lambda v: [x["prompt"] for x in v["turns"]]
     w.once(left, "a message's turn that was stopped, then its step run again with a note", [], [ONE], last="stays")
-    v = h.task(left)
-    check(len(v["turns"]) == 3 and "message-ran" not in says(v), "that turn does not go on", json.dumps(texts(v))[:900])
+    h.wait(left, lambda v: says(v).count("begun") == 2, 60)
+    h.go(left)
+    v = h.wait(left, lambda v: "message-ran" in says(v) and rested(v), 60)
+    check(len(v["turns"]) == 4 and ONE in v["turns"][2]["prompt"] and "say message-ran" in v["turns"][3]["prompt"], "the message's turn goes on after the step's, once", json.dumps(texts(v))[:900])
     v = h.wait(twice, lambda v: rested(v) and v["task"]["step"] == "rest")
-    check([(ONE in x, TWO in x) for x in texts(v) if ONE in x or TWO in x] == [(True, False), (False, True)],
-          "a turn that began with a note and was stopped by a pause: the next is told the new note alone", json.dumps(texts(v))[:900])
+    check([(x.count(ONE), x.count(TWO)) for x in texts(v) if ONE in x or TWO in x] == [(1, 0), (1, 1)],
+          "a turn that began with a note and was stopped by a pause: the next is told that note and the new one, once each", json.dumps(texts(v))[:900])
 
     # With a command that waits for its place, moved on with no note.
     w.flow("hold", step_yaml("go", "Holds", "active", on={"enter": [f'run_command: {{ run: {json.dumps(["bash", "-c", GATE])}, timeout: 300 }}']}, outcomes={"ok": "end", "failed": "end"}))

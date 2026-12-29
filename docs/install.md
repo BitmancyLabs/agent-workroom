@@ -16,10 +16,10 @@ What Workroom needs, the ways to install it, and how to keep it running. The sho
   sign-in file. With no agent program at all, add a model server of your own or an API key on the page: Workroom
   starts and says so, and nothing runs until one is there.
 - To build from source: Rust through [rustup](https://rustup.rs), which fetches the version this repository names by
-  itself, a C compiler, and `make` for the clone's commands (`build-essential` on Debian or Ubuntu, `gcc make` on
-  Fedora). The page is built with Node.js 22.12 or newer: the one on your PATH, or else one the script downloads from
-  nodejs.org, checks, and keeps in `~/.cache/workroom` (about 120 MB to download with the page's packages, 600 MB on
-  disk).
+  itself, `curl`, a C compiler, and `make` for the clone's commands (`curl build-essential` on Debian or Ubuntu,
+  `curl gcc make` on Fedora). It takes about 5 to 15 minutes, about 2.5 GB of disk, and at least 4 GB of memory. The
+  page is built with Node.js 22.12 or newer: the one on your PATH, or else one the script downloads from nodejs.org,
+  checks, and keeps in `~/.cache/workroom` (about 120 MB to download with the page's packages, 600 MB on disk).
 
 `workroom doctor` checks all of that, starts a sandboxed program to be sure, and prints the fix for each problem. On
 Ubuntu 24.04 that includes letting bubblewrap make user namespaces. It never runs `sudo` itself: you run the fix, then
@@ -31,7 +31,7 @@ into the record. It asks again when a setting widens what an agent can reach.
 
 ## Install it
 
-`scripts/install.sh` (the second line of the README's Quick start) puts the two programs, `workroom` and
+`scripts/install.sh` (the last line of the first step in the README's Quick start) puts the two programs, `workroom` and
 `workroom-fence`, side by side in `~/.local/bin`. It never runs `sudo`, changes no system setting and edits no shell file: when that folder is
 not on your PATH it prints the line to add. Run it again to update; your data and settings stay. It takes these
 options after `sh -s --` (or after `sh install.sh`):
@@ -49,7 +49,10 @@ options after `sh -s --` (or after `sh install.sh`):
 With a release, the script downloads this machine's archive and the release's `SHA256SUMS`, and installs nothing
 unless they match. It builds the source only when the releases page says there is no release, or with
 `--from-source`; when it cannot tell, it stops. It installs only into a folder that is yours and that nobody else can
-write in. The same by hand, for version `X.Y.Z` on x86-64 (`aarch64` for ARM64), with the
+write in, and makes its own folders so. On Ubuntu, Debian and Fedora you have a group of your own, with your name and
+nobody else in it: a folder that only this group can write in counts as yours alone. When the script cannot make sure
+of that, it refuses the folder and prints the command that closes it (`chmod go-w`). The same by hand,
+for version `X.Y.Z` on x86-64 (`aarch64` for ARM64), with the
 [releases page](https://github.com/BitmancyLabs/agent-workroom/releases):
 
 ```

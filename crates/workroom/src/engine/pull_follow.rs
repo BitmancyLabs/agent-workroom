@@ -187,7 +187,10 @@ impl Engine {
             );
             let sql =
                 "UPDATE pull_requests SET person_merges = ?1 WHERE task_id = ?2 AND sent = ?3";
-            let _ = self.db(|c| db::exec(c, sql, params![held.as_str(), id, text(r, "sent")]));
+            self.save_may_lose(
+                &format!("which files of task {id}'s pull request wait for a person"),
+                |c| db::exec(c, sql, params![held.as_str(), id, text(r, "sent")]).map(|_| ()),
+            );
             r["person_merges"] = held;
         }
         let mut of: Vec<(Repo, Vec<&Value>)> = Vec::new();
@@ -236,14 +239,21 @@ impl Engine {
     /// GitHub could not be asked about it: since when is kept, and after a day the person is told.
     fn pull_unknown(&self, row: &Value, why: &str) {
         let why = clip(why.lines().last().unwrap_or("").trim(), 200);
-        let _ = self.db(|c| {
-            db::exec(
-                c,
-                "UPDATE pull_requests SET unread = CASE unread WHEN 0 THEN ?1 ELSE unread END, why = ?2 \
-                 WHERE task_id = ?3 AND number = ?4 AND state = ?5",
-                params![now(), why, int(row, "task_id"), int(row, "number"), text(row, "state")],
-            )
-        });
+        self.save_once(
+            &format!(
+                "that task {}'s pull request could not be read",
+                int(row, "task_id")
+            ),
+            |c| {
+                db::exec(
+                    c,
+                    "UPDATE pull_requests SET unread = CASE unread WHEN 0 THEN ?1 ELSE unread END, why = ?2 \
+                     WHERE task_id = ?3 AND number = ?4 AND state = ?5",
+                    params![now(), why, int(row, "task_id"), int(row, "number"), text(row, "state")],
+                )
+                .map(|_| ())
+            },
+        );
         self.pull_says(int(row, "task_id"));
     }
 
@@ -417,13 +427,20 @@ impl Engine {
         if text(row, "way") == way {
             return;
         }
-        let _ = self.db(|c| {
-            db::exec(
-                c,
-                "UPDATE pull_requests SET way = ?1, why = ?2 WHERE task_id = ?3 AND state = 'merged'",
-                params![way, why.unwrap_or_default(), int(row, "task_id")],
-            )
-        });
+        self.save_once(
+            &format!(
+                "why task {}'s merged pull request waits",
+                int(row, "task_id")
+            ),
+            |c| {
+                db::exec(
+                    c,
+                    "UPDATE pull_requests SET way = ?1, why = ?2 WHERE task_id = ?3 AND state = 'merged'",
+                    params![way, why.as_deref().unwrap_or(""), int(row, "task_id")],
+                )
+                .map(|_| ())
+            },
+        );
         self.pull_says(int(row, "task_id"));
         self.line_changed();
     }
@@ -588,13 +605,17 @@ impl Engine {
         if text(row, "way") == way && text(row, "why") == why {
             return;
         }
-        let _ = self.db(|c| {
-            db::exec(
-                c,
-                "UPDATE pull_requests SET way = ?1, why = ?2 WHERE task_id = ?3 AND state = 'merged'",
-                params![way, why, task_id],
-            )
-        });
+        self.save_once(
+            &format!("why task {task_id}'s merged pull request is not in the project"),
+            |c| {
+                db::exec(
+                    c,
+                    "UPDATE pull_requests SET way = ?1, why = ?2 WHERE task_id = ?3 AND state = 'merged'",
+                    params![way, why, task_id],
+                )
+                .map(|_| ())
+            },
+        );
         self.pull_says(task_id);
         self.line_changed();
     }
@@ -612,13 +633,17 @@ impl Engine {
         match kept {
             Ok(None) => {}
             Ok(Some(head)) => {
-                let _ = self.db(|c| {
-                    db::exec(
-                        c,
-                        "UPDATE tasks SET head_sha = ?1 WHERE id = ?2",
-                        params![head, task_id],
-                    )
-                });
+                self.save_once(
+                    &format!("the newest commit of task {task_id} after a partial merge"),
+                    |c| {
+                        db::exec(
+                            c,
+                            "UPDATE tasks SET head_sha = ?1 WHERE id = ?2",
+                            params![head, task_id],
+                        )
+                        .map(|_| ())
+                    },
+                );
             }
             Err(why) => return self.pull_not_here(row, "folder", &why),
         }

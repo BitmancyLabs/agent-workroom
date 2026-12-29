@@ -174,29 +174,37 @@ talks about git there.
 
 You need Linux (x86-64 or ARM64). Do this as yourself, not as root.
 
-**1. Install.** There is no release yet, so the script builds Workroom from its source, which takes a few minutes. When
-Rust or a C compiler is missing, it stops and prints the commands that install them.
+**1. Install.** There is no release yet, so the script builds Workroom from its source. That takes about 5 to 15 minutes,
+about 2.5 GB of disk, and at least 4 GB of memory while it builds.
 
 ```sh
-sudo apt-get install bubblewrap socat git          # Fedora: sudo dnf install bubblewrap socat git
+sudo apt-get update
+sudo apt-get install bubblewrap socat git curl build-essential
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none
+. "$HOME/.cargo/env"
 curl -fsSL https://raw.githubusercontent.com/BitmancyLabs/agent-workroom/main/scripts/install.sh | sh
 ```
 
-**2. Set it up.** This checks your computer, says how to fix what is missing, and shows what agents will be able to
-reach before any of them starts.
+On Fedora, `sudo dnf install bubblewrap socat git curl gcc` takes the place of the first two lines. If you have Rust
+through rustup already, leave out the two lines after them.
+
+**2. Start it,** and open <http://127.0.0.1:7480/> in a browser on the same computer.
 
 ```sh
-workroom setup
-```
-
-**3. Start it,** and open <http://127.0.0.1:7480/> in a browser on the same computer.
-
-```sh
+export PATH="$HOME/.local/bin:$PATH"
 workroom start
 ```
 
+The first line lets this terminal find `workroom`. When the script ended with a line about your PATH, run the lines it
+printed instead: they do the same for the next terminals too.
+
+The page leads you through the rest: the check of your computer, your accounts, your rules, the first project and the
+first task. `workroom setup` does the checks, the settings and "Before you start" in a terminal instead. While a check of
+the computer fails, `workroom start` does not open the page: it prints how to mend it and ends. Run what it prints, then
+`workroom start` again. On Ubuntu 24.04 and newer that can be a command that lets the sandbox start.
+
 An agent program that is signed in on your computer is used as it is. With none, add a model server of your own or an
-API key on the page. Then add a project, which can be any folder, and press **New task**.
+API key on the page.
 
 To keep it running in the background, use `workroom service install`
 ([more](docs/install.md#run-it-as-a-service)). Other ways to install, updating and removing are in
@@ -278,9 +286,9 @@ what they cost.
 
 ## Status
 
-Early: version 0.0.1, and no release yet. It runs on Linux only; macOS and Windows are not supported. The name may still
-change. What is here and what comes next is in [docs/roadmap.md](docs/roadmap.md), and what changed is in
-[CHANGELOG.md](CHANGELOG.md).
+Early: version 0.0.1, and no release yet. It runs on Linux only; macOS and Windows are not supported, and Windows' WSL 2
+has not been tried. The name may still change. What is here and what comes next is in
+[docs/roadmap.md](docs/roadmap.md), and what changed is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Documentation
 

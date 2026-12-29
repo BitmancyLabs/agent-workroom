@@ -340,7 +340,8 @@ resets; paid overage does not count). The turn ends, and Workroom:
   so in the conversation, once, as the task's state does; a rest that then lasts longer is one more line. Where you have
   paused its agent too, the line for the rest names both. A turn that a workflow's step started goes on only while its item
   is in that step: once the item leaves it, the cut turn is dropped, and the task says so
-  ([workflows.md](workflows.md#moving-a-task-by-hand)). Your messages and other agents' go on.
+  ([workflows.md](workflows.md#moving-a-task-by-hand)). What you had written for it goes to the next agent. Your messages
+  and other agents' go on, after the start of a new step's agent.
 
 <a id="messages-that-wait-for-something-else-than-a-turn"></a>**Messages that wait for something else than a turn.** A
 message you write while the account rests, while Workroom waits to restart or while the project's files are made again
@@ -1681,9 +1682,13 @@ about the agent, not about [commands that wait for memory](#commands-pause-while
   goes in.
 - **Start again** lists the turns that were stopped and what waits. They go on by themselves: first the stopped turns, in
   their old order and in the same conversation, each told that you had paused it; then the rest, oldest first. Each
-  starts once, as there is [room](#how-many-turns-run-at-once). A turn that waits is dropped when its item has left the step
-  or the step was started anew, and the task says so of one that was under way. Your messages stay. Where you press Stop on
-  a turn that goes on, what waited behind it for the same task does not start either.
+  starts once, as there is [room](#how-many-turns-run-at-once). A step's turn that waits is dropped when its item has left
+  the step or the step was started anew, and the task says so of one that was under way. What you had written for it
+  [goes to the next agent](workflows.md#moving-a-task-by-hand). Your messages stay, and so does a turn that was stopped while it
+  worked on one: it goes on after the start of the new step, with the agent the task has then, and at once where that one
+  is not paused. It ends only with the item. Where you press Stop on a turn that goes on, what waited behind it for the
+  same task does not start either; of a turn on a message of yours the task says so, and you send that message again if you
+  still want it.
 - **Whatever else holds a turn still does**: a paused project, a budget, an account that rests, the part of a plan you
   keep. With several, it goes on when the last is over.
 - **If you change its file meanwhile**, its tasks on Workroom's built-in workflow go on with the agent as it is then, and

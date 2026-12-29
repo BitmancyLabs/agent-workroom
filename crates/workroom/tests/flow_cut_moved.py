@@ -17,7 +17,7 @@ prompts_of = lambda v: [x["prompt"] for x in v["turns"]]
 
 class Moved(Cut):
     """One whose clock can be moved, with an agent on a second account (`free`), and a workflow whose steps start an agent on
-    the first account (`one`, `two`), start nobody (`parked`, `desk`, `bench`, `spare`), or wait for the person (`asks`, `talk`;
+    the first account (`one`, `two`, `next`), start nobody (`parked`, `desk`, `bench`, `spare`), or wait for the person (`asks`, `talk`;
     `ends` after a turn)."""
     def __init__(self, base, others, name, one, holds=()):
         self.clock, self.ahead = base / f"{name}-clock", 0
@@ -31,7 +31,7 @@ class Moved(Cut):
                   step("other", "free", WORKS, prompt="prompts/two.md"),
                   step("talk", "careful", {"enter": ["wait_for_person"], "comment": ["start_agent"], "turn_end": ["use_outcome"]}, prompt="prompts/one.md"),
                   step("asks", "careful", {"enter": ["wait_for_person"]}, "spare"), step("parked", None), step("desk", "careful"), step("bench", "careful"), step("spare", "free"),
-                  step("ends", "careful", {"turn_end": ["wait_for_person"]}))
+                  step("ends", "careful", {"turn_end": ["wait_for_person"]}), step("next", "quick", WORKS, "parked", prompt="prompts/two.md"))
 
     later = Ahead.later
 
@@ -104,7 +104,7 @@ def cut_moved(base, others):
     h.move(t["No step kept"], "bench")
     h.move(mine["Theirs"], "bench"), h.move(mine["Mine"], "bench")
     w.pause(agent="quick")
-    h.move(mine["Mine to a paused one"], "two")
+    h.move(mine["Mine to a paused one"], "next")  # whose turn, which goes first, does not end the item
     for name in ("Parked", "An outcome", "Ended", "Wrote more", "By a comment"):
         v = h.wait(t[name], rested)
         # The message that waits in the last one does start a turn at the reset.
@@ -198,6 +198,7 @@ def cut_moved_whole(base, others):
     def each(t, n, what, *words):
         text = w.sent(t, n)
         check(whole(text, ONE, FILE, f"say along-{t}", *words) and "say one-ran" not in text, what, text[-1800:])
+        check("may have read what the person wrote" not in text, "and not that an agent before it may have read them, as none had begun", text[-1800:])
         return text
 
     every = stays, parked, free, asks, twice = [begun(x) for x in ("Stays", "Parked", "Free", "Asks", "Cut twice")]

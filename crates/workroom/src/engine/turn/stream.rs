@@ -132,7 +132,7 @@ impl Engine {
             if id.is_empty() {
                 return Ok(());
             }
-            cut_before::drop_in(c, task_id)
+            cut_before::named_in(c, task_id)
         });
         // A program kept ready says it started with every message it is given: it did not, and the kept-ready
         // note already said what the turn waits for.

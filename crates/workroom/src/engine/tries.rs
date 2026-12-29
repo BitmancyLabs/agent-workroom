@@ -395,13 +395,15 @@ impl Engine {
         });
         for t in open.unwrap_or_default() {
             let kept = t["merged"].as_i64().unwrap_or(0);
-            let _ = self.db(|c| {
+            let id = t["id"].as_i64().unwrap_or(0);
+            self.save_once(&format!("the outcome of try {id}"), |c| {
                 db::exec(
                     c,
                     "UPDATE tries SET state = CASE ?1 WHEN 0 THEN 'none' ELSE 'kept' END, kept_task = ?1, \
                        decided_ts = ?2 WHERE id = ?3 AND state = 'open'",
-                    params![kept, now(), t["id"].as_i64()],
+                    params![kept, now(), id],
                 )
+                .map(|_| ())
             });
         }
         let undone = self.db(|c| {
@@ -460,12 +462,13 @@ impl Engine {
                 self.happened(actor, "try.none", &project, detail);
             }
             // After the entry: a stop between the two says it twice rather than never.
-            let _ = self.db(|c| {
+            self.save_may_lose(&format!("that try {id} was recorded"), |c| {
                 db::exec(
                     c,
                     "UPDATE tries SET recorded = 1 WHERE id = ?1",
                     params![id],
                 )
+                .map(|_| ())
             });
             for task in &tasks {
                 let text = match kept {

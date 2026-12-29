@@ -4,6 +4,7 @@ Each test runs the script as a person would, in a home folder of its own, and ju
 import hashlib
 import os
 import pathlib
+import pwd
 import shutil
 import subprocess
 import tarfile
@@ -24,8 +25,33 @@ def stand_in(path, version):
     path.chmod(0o755)
 
 
+ME, GID = pwd.getpwuid(os.getuid()).pw_name, os.getgid()
+# What `getent passwd` and `getent group` say, and whether a folder that group can write in is then the person's own.
+OWN_GROUP = {
+    "their own": (f"{ME}:x:1:{GID}::/:/bin/sh", f"{ME}:x:{GID}:", True),
+    "names only them": (f"{ME}:x:1:{GID}::/:/bin/sh", f"{ME}:x:{GID}:{ME}", True),
+    "another member": (f"{ME}:x:1:{GID}::/:/bin/sh", f"{ME}:x:{GID}:other", False),
+    "them and another member": (f"{ME}:x:1:{GID}::/:/bin/sh", f"{ME}:x:{GID}:{ME},other", False),
+    "another user's first group": (f"{ME}:x:1:{GID}::/:/bin/sh\nother:x:2:{GID}::/:/bin/sh", f"{ME}:x:{GID}:", False),
+    "another name": (f"{ME}:x:1:{GID}::/:/bin/sh", f"staff:x:{GID}:", False),
+    "not their first group": (f"{ME}:x:1:{GID + 1}::/:/bin/sh", f"{ME}:x:{GID}:", False),
+    "they are not listed": (f"other:x:2:{GID + 1}::/:/bin/sh", f"{ME}:x:{GID}:", False),
+    "no such group": (f"{ME}:x:1:{GID}::/:/bin/sh", "other:x:0:", False),
+    "getent fails": (None, None, False),
+}
+
+
+def stand_in_getent(folder, users, groups):
+    """A getent, to be first on PATH, that gives these answers, or fails."""
+    path = folder / "getent"
+    path.write_text("#!/bin/sh\nexit 2\n" if users is None else
+                    f"#!/bin/sh\n[ \"$1\" = passwd ] && echo '{users}' || echo '{groups}'\n")
+    path.chmod(0o755)
+
+
 class InstallScript(unittest.TestCase):
     def setUp(self):
+        self.addCleanup(os.umask, os.umask(0o022))
         self.tmp = pathlib.Path(tempfile.mkdtemp())
         self.home = self.tmp / "home"
         self.home.mkdir()
@@ -55,6 +81,7 @@ class InstallScript(unittest.TestCase):
     def run_script(self, *words, path_has_bin=False, script=SCRIPT):
         env = {
             "HOME": str(self.home),
+            "TMPDIR": str(self.tmp),
             "PATH": os.pathsep.join(
                 ([str(self.bin)] if path_has_bin else []) + [str(self.fakes), "/usr/bin", "/bin"]
             ),
@@ -71,7 +98,7 @@ class InstallScript(unittest.TestCase):
         self.assertIn("Installed: workroom 0.1.0", r.stdout)
         # Not on PATH: the line to add is printed, and the next steps name the program by its path.
         self.assertIn(f'export PATH="{self.bin}:$PATH"', r.stdout)
-        self.assertIn(f"{self.bin}/workroom setup", r.stdout)
+        self.assertRegex(r.stdout, rf"Next:\n  {self.bin}/workroom start .*\n  {self.bin}/workroom setup ")
         self.assertEqual(list(self.bin.glob(".*.new")), [], "no half-written copy is left")
 
     def test_an_archive_that_does_not_match_is_refused_and_nothing_is_installed(self):
@@ -165,11 +192,16 @@ class InstallScript(unittest.TestCase):
             found = shutil.which(tool)
             if found:
                 (bare / tool).symlink_to(found)
-        env = {"HOME": str(self.home), "PATH": str(bare)}
-        r = subprocess.run(["sh", str(SCRIPT), "--from-source"], env=env, capture_output=True, text=True, timeout=60)
+        env = {"HOME": str(self.home), "TMPDIR": str(self.tmp), "PATH": str(bare)}
+        # And with no bubblewrap, socat or git where the script looks for them: said at the same stop.
+        script = SCRIPT.read_text()
+        self.assertIn('"/usr/bin/${p%%:*}"', script)
+        script = script.replace('"/usr/bin/${p%%:*}"', f'"{bare}/${{p%%:*}}"')
+        r = subprocess.run(["sh", "-s", "--", "--from-source"], input=script, env=env, capture_output=True, text=True, timeout=60)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("rustup", r.stderr)
         self.assertIn("a C compiler", r.stderr)
+        self.assertRegex(r.stderr, "to run: .* bubblewrap socat git\n")
         self.assertFalse((self.bin / "workroom").exists())
         # Said before anything is fetched: nothing was cloned for a build that could not run.
         self.assertFalse((self.home / ".cache" / "workroom").exists())
@@ -188,7 +220,7 @@ class InstallScript(unittest.TestCase):
 
     def run_piped(self, *words):
         """The script as `curl ... | sh` runs it: from its text, with no file name to find a clone by."""
-        env = {"HOME": str(self.home), "PATH": os.pathsep.join([str(self.fakes), "/usr/bin", "/bin"]),
+        env = {"HOME": str(self.home), "TMPDIR": str(self.tmp), "PATH": os.pathsep.join([str(self.fakes), "/usr/bin", "/bin"]),
                "WORKROOM_RELEASES_URL": "https://example.invalid/releases"}
         return subprocess.run(["sh", "-s", "--", *words], input=SCRIPT.read_text(), env=env, capture_output=True,
                               text=True, timeout=60)
@@ -221,10 +253,66 @@ class InstallScript(unittest.TestCase):
         r = self.run_script("--archive", str(archive), "--sha256sums", str(sums))
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("others can write in", r.stderr)
+        self.assertIn(f'chmod go-w "{self.bin}"', r.stderr)
         self.assertFalse((self.bin / "workroom").exists())
         # Sticky, as /tmp is, only whoever owns a file may replace it.
         self.bin.chmod(0o1777)
         self.assertEqual(self.run_script("--archive", str(archive), "--sha256sums", str(sums)).returncode, 0)
+
+    def test_under_ubuntus_own_mask_what_it_makes_is_closed_to_others(self):
+        archive, _ = self.archive()
+        os.umask(0o002)
+        r = self.run_script("--archive", str(archive))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        for made in (self.bin.parent, self.bin, self.bin / "workroom", self.bin / "workroom-fence"):
+            self.assertEqual(made.stat().st_mode & 0o777, 0o755, made)
+
+    def test_under_ubuntus_own_mask_the_folder_of_the_source_is_closed_to_others(self):
+        self.archive()
+        built = self.tmp / "build" / "workroom-0.1.0-x86_64-linux"
+        self.fake_curl("https://example.invalid/releases")
+        (self.fakes / "git").write_text('#!/bin/sh\nfor last; do :; done\n[ "$1" != clone ] || mkdir "$last"\n')
+        (self.fakes / "cargo").write_text(f'#!/bin/sh\nmkdir -p target/release && cp "{built}"/workroom* target/release\n')
+        (self.fakes / "git").chmod(0o755)
+        os.umask(0o002)
+        r = self.run_piped()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("Installed: workroom 0.1.0", r.stdout)
+        cache = self.home / ".cache" / "workroom"
+        self.assertEqual([p.stat().st_mode & 0o777 for p in (cache, cache / "source")], [0o755, 0o755])
+
+    def test_a_folder_only_the_persons_own_group_can_write_in_is_taken(self):
+        archive, _ = self.archive()
+        self.bin.mkdir(parents=True)
+        for case, (users, groups, own) in OWN_GROUP.items():
+            with self.subTest(case):
+                stand_in_getent(self.fakes, users, groups)
+                (self.bin / "workroom").unlink(missing_ok=True)
+                self.bin.chmod(0o775)
+                r = self.run_script("--archive", str(archive))
+                self.assertEqual((r.returncode == 0, (self.bin / "workroom").exists()), (own, own), r.stderr)
+                self.assertEqual("others can write in" in r.stderr, not own)
+        # Not when everybody can write in it, nor when an access list (the + of ls) lets someone else in.
+        stand_in_getent(self.fakes, *OWN_GROUP["their own"][:2])
+        self.bin.chmod(0o777)
+        self.assertIn("others can write in", self.run_script("--archive", str(archive)).stderr)
+        self.bin.chmod(0o775)
+        (self.fakes / "ls").write_text("#!/bin/sh\necho 'drwxrwxr-x+ 2 me me 40 Jan 1 00:00 bin'\n")
+        (self.fakes / "ls").chmod(0o755)
+        self.assertIn("others can write in", self.run_script("--archive", str(archive)).stderr)
+        # BusyBox's ls never shows an access list (and knows no --version): there it cannot be ruled out.
+        (self.fakes / "ls").write_text("#!/bin/sh\n[ \"$1\" != --version ] || exit 1\necho 'drwxrwxr-x 2 me me 40 Jan 1 00:00 bin'\n")
+        self.assertIn("others can write in", self.run_script("--archive", str(archive)).stderr)
+
+    def test_a_folder_that_is_a_link_is_refused_with_words_that_help(self):
+        archive, _ = self.archive()
+        (self.home / "programs").mkdir()
+        self.bin.parent.mkdir()
+        self.bin.symlink_to(self.home / "programs")
+        r = self.run_script("--archive", str(archive))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("is a link", r.stderr)
+        self.assertNotIn("chmod", r.stderr)
 
     def test_a_file_planted_where_a_copy_is_made_is_not_written_through(self):
         archive, sums = self.archive()

@@ -100,9 +100,9 @@ impl Engine {
             })
     }
 
-    /// The person takes the task from its paused agent: the turn that the pause stopped goes on with whoever has the task
-    /// then, and is told that, and not that the person started it again.
-    fn stopped_given(&self, task_id: i64) -> R<()> {
+    /// Another agent has the task from here on: the turn that the pause stopped goes on with that one, and is told that, and
+    /// not that the person started it again.
+    pub(super) fn stopped_given(&self, task_id: i64) -> R<()> {
         let told = params![
             task_id,
             agent_pause::PAUSE,

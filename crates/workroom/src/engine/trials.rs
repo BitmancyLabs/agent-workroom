@@ -350,7 +350,7 @@ impl Engine {
     /// the trial: the discards that follow are a person's steps. They are done as after any choice
     /// ([`Engine::settle_tries`]).
     pub(super) fn end_trials(&self) {
-        let _ = self.db(|c| {
+        self.save_once("trials whose suggestion is decided", |c| {
             db::exec(
                 c,
                 "UPDATE tries SET state = 'none', decided_ts = ?1, chosen_by = COALESCE((SELECT NULLIF(s.person_id, '') \
@@ -359,6 +359,7 @@ impl Engine {
                    (SELECT 1 FROM suggestions s WHERE s.id = r.suggestion AND s.state = 'open'))",
                 params![now()],
             )
+            .map(|_| ())
         });
         let open = self.db(|c| {
             db::rows(
@@ -373,14 +374,19 @@ impl Engine {
             if project.is_err() || self.trial_is_here(&t) {
                 continue;
             }
-            let _ = self.db(|c| {
-                db::exec(
-                    c,
-                    "UPDATE tries SET state = 'none', decided_ts = ?1, chosen_by = COALESCE(NULLIF(?3, ''), person_id) \
-                     WHERE id = ?2 AND state = 'open'",
-                    params![now(), t["id"].as_i64(), people::at_hand()],
-                )
-            });
+            let id = t["id"].as_i64().unwrap_or(0);
+            self.save_once(
+                &format!("that trial {id} ended after its project moved"),
+                |c| {
+                    db::exec(
+                        c,
+                        "UPDATE tries SET state = 'none', decided_ts = ?1, chosen_by = COALESCE(NULLIF(?3, ''), person_id) \
+                         WHERE id = ?2 AND state = 'open'",
+                        params![now(), id, people::at_hand()],
+                    )
+                    .map(|_| ())
+                },
+            );
         }
     }
 

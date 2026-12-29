@@ -787,6 +787,18 @@ impl Engine {
         Ok(())
     }
 
+    /// Keep that a task's branch was pushed, for a finish sent online.
+    fn save_pull_pushed(&self, task_id: i64) {
+        self.save_once(&format!("that task {task_id}'s branch was pushed"), |c| {
+            db::exec(
+                c,
+                "UPDATE pull_requests SET way = 'pushed' WHERE task_id = ?1 AND state = 'sending'",
+                params![task_id],
+            )
+            .map(|_| ())
+        });
+    }
+
     fn pull_send(
         &self,
         task: &Value,
@@ -932,13 +944,7 @@ impl Engine {
             )
             .map_err(|e| not_sent(said_no(&e)))?;
         }
-        let _ = self.db(|c| {
-            db::exec(
-                c,
-                "UPDATE pull_requests SET way = 'pushed' WHERE task_id = ?1 AND state = 'sending'",
-                params![task_id],
-            )
-        });
+        self.save_pull_pushed(task_id);
         self.finish_cut_here("online-pushed");
         let (pull, was_there) = match number {
             0 => self.pull_of(there, &branch, &sent, words)?,

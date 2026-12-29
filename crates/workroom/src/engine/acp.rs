@@ -793,7 +793,7 @@ impl Engine {
                     if id.is_empty() {
                         return Ok(());
                     }
-                    cut_before::drop_in(c, ctx.task_id)
+                    cut_before::named_in(c, ctx.task_id)
                 });
                 end.acp.session = id;
                 self.acp_offered(live, ctx, &v["result"], end);

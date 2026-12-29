@@ -156,7 +156,7 @@ def step_rests(base, others):
 # seconds: 35
 def step_rests_accounts(base, others):
     """Two accounts of `agent.fallback` rest, the second free first: a step's start waits for that one and runs there. The
-    person's own cut turn waits for its own account, and goes first where both wait. Before that a start is let go sooner in each
+    person's own cut turn goes on after it where both wait. Before that a start is let go sooner in each
     of the two ways that the conversation names."""
     w = Rests(base, others, "sa")
     h = w.h
@@ -183,18 +183,22 @@ def step_rests_accounts(base, others):
     w.rests(first, soon)
     check("Second" in told(h.task(first))[0], "the account that is free first is named", told(h.task(first))[0])
     h.move(mine, "two")
-    v = w.rests(mine, late)
-    check(len(v["turns"]) == 2 and not any("does not go on" in n for n in notes(v)), "the person's own cut turn stays first, and is waited for", json.dumps(notes(v)[-3:]))
+    until(lambda: told(h.task(mine)), "the step's start to wait")  # until then the person's cut turn waits, for its own account
+    v = w.rests(mine, soon)
+    check(len(v["turns"]) == 2 and not any("does not go on" in n for n in notes(v)), "the step's start waits before the person's own cut turn, which is kept", json.dumps(notes(v)[-3:]))
     w.goes_at(soon)
     v = w.ran(first, "work-ran", 60)
     check(v["task"]["kind"] == "b" and w.began(first, 1) >= soon + MARGIN and len(v["turns"]) == 1, "the start goes on the account that is free first, 15 seconds after its reset", json.dumps([v["task"]["kind"], w.began(first, 1) - soon]))
-    check(w.quiet(mine) == [2], "while the person's cut turn waits for its own account")
+    w.ran(mine, "work-ran", 60)
+    went = w.began(mine, 3)
+    check(w.quiet(mine) == [3], "while the person's cut turn waits for its own account")
     w.goes_at(late)
-    v = w.ran(mine, "work-ran", 90)
-    v = w.turns(mine, 4)
+    # Its words hold the limit, which cuts it in its new conversation too: that it starts is what counts.
+    v = h.wait(mine, lambda v: len(v["turns"]) == 4, 90)
+    check(w.quiet(mine) == [4], "each of the item with both starts once")
     account = [x[0] for x in w.rows("SELECT m.account FROM meter m JOIN turns t ON t.id = m.turn_id JOIN sessions s ON s.id = t.session_id WHERE s.task_id = ? ORDER BY t.id", mine)]
-    check("say mine-ran" in v["turns"][2]["prompt"] and "say work-ran" in v["turns"][3]["prompt"] and account[2] == "claude" and w.began(mine, 3) >= late + MARGIN,
-          "then the person's goes on there, and the step's after it", json.dumps([account, prompts_of(v)])[-900:])
+    check("say work-ran" in v["turns"][2]["prompt"] and "say mine-ran" in v["turns"][3]["prompt"] and account[2:] == ["b", "claude"] and soon + MARGIN <= went < late and w.began(mine, 4) >= late + MARGIN,
+          "the step's of the item with both goes there too, and the person's after it on its own account", json.dumps([account, prompts_of(v)])[-900:])
     h.kill(signal.SIGTERM)
 
 

@@ -5,9 +5,10 @@
 //! [`Engine::whole_of`] for it.
 //!
 //! What a turn was given is otherwise only in memory. So where its session has no conversation, it is kept with the turn, in
-//! the step that writes it ([`keep_in`]), until the conversation is named or the turn is over ([`drop_in`]). Of its files
-//! only those are kept that the task has nowhere else; the others are named by a digest of their bytes. The messages of
-//! other agents that the turn had taken are not in it: they wait again ([`Whole::messages_wait_in`]). Until the
+//! the step that writes it ([`keep_in`]), until the conversation is named or the turn is over ([`named_in`], [`drop_in`]).
+//! The person's words that it is told are kept beside it until it is over, whatever its session has ([`TOLD`]).
+//! Of the files only those are kept that the task has nowhere else; the others are named by a digest of their bytes. The
+//! messages of other agents that the turn had taken are not in it: they wait again ([`Whole::messages_wait_in`]). Until the
 //! conversation is named the turn is given no further one, nor the person's ([`Engine::is_unnamed`]).
 
 use base64ct::{Base64, Encoding};
@@ -16,7 +17,9 @@ use sha2::{Digest, Sha256};
 use super::*;
 
 /// The key of the task's kept facts (`workflow_kept`) under which the turn is.
-const KEPT: &str = "turn_whole";
+pub(super) const KEPT: &str = "turn_whole";
+/// And the person's words that the turn was told, which it gives back to the item where it is cut and dropped.
+pub(super) const TOLD: &str = "turn_told";
 
 /// A turn whose agent had not begun.
 pub(super) struct Whole {
@@ -99,10 +102,11 @@ fn files_of(c: &Connection, task_id: i64) -> Result<HashMap<String, String>, Str
 }
 
 /// Keep a turn that has no conversation yet, with whatever else `c` writes: `extra` as `composer::Extra::stored_whole`
-/// gives it.
+/// gives it. Or, as `kind` [`TOLD`], only what the person `said` of it.
 pub(super) fn keep_in(
     c: &Connection,
     (task_id, turn): (i64, i64),
+    kind: &str,
     woken: &[Value],
     mut extra: Value,
 ) -> Result<(), String> {
@@ -128,20 +132,26 @@ pub(super) fn keep_in(
     db::exec(
         c,
         "INSERT OR REPLACE INTO workflow_kept (task_id, kind, data, ts) VALUES (?1, ?2, ?3, ?4)",
-        params![task_id, KEPT, data.to_string(), now()],
+        params![task_id, kind, data.to_string(), now()],
     )
     .map(|_| ())
 }
 
-/// The turn has its conversation, or is over.
-pub(super) fn drop_in(c: &Connection, task_id: i64) -> Result<(), String> {
+/// The turn has its conversation: cut from here on, it goes on in that one.
+pub(super) fn named_in(c: &Connection, task_id: i64) -> Result<(), String> {
     let sql = "DELETE FROM workflow_kept WHERE task_id = ?1 AND kind = ?2";
     db::exec(c, sql, params![task_id, KEPT]).map(|_| ())
 }
 
-fn whole_in(c: &Connection, task_id: i64, turn: i64) -> Result<Option<Whole>, String> {
+/// The turn is over.
+pub(super) fn drop_in(c: &Connection, task_id: i64) -> Result<(), String> {
+    let sql = "DELETE FROM workflow_kept WHERE task_id = ?1 AND kind IN (?2, ?3)";
+    db::exec(c, sql, params![task_id, KEPT, TOLD]).map(|_| ())
+}
+
+fn whole_in(c: &Connection, task_id: i64, turn: i64, kind: &str) -> Result<Option<Whole>, String> {
     let sql = "SELECT data FROM workflow_kept WHERE task_id = ?1 AND kind = ?2";
-    let row = db::one(c, sql, params![task_id, KEPT])?.unwrap_or_default();
+    let row = db::one(c, sql, params![task_id, kind])?.unwrap_or_default();
     let mut kept: Value =
         serde_json::from_str(row["data"].as_str().unwrap_or("")).unwrap_or_default();
     if kept["turn"] != json!(turn) {
@@ -159,9 +169,13 @@ fn whole_in(c: &Connection, task_id: i64, turn: i64) -> Result<Option<Whole>, St
             let Some(named) = file["kept"].as_str() else {
                 continue;
             };
-            // Without its bytes the turn is not whole.
+            // Without its bytes the turn is not whole; the person's words alone go on without the file.
             let Some(bytes) = there.get(named) else {
-                return Ok(None);
+                if kind == KEPT {
+                    return Ok(None);
+                }
+                **file = Value::Null;
+                continue;
             };
             if file.get("text").is_some() {
                 let text = Base64::decode_vec(bytes).map_err(|e| e.to_string())?;
@@ -171,15 +185,26 @@ fn whole_in(c: &Connection, task_id: i64, turn: i64) -> Result<Option<Whole>, St
             }
         }
     }
-    extra["whole"] = json!(true);
+    extra["whole"] = json!(kind == KEPT);
+    for list in ["images", "files", "docs"] {
+        if let Some(Value::Array(files)) = extra.pointer_mut(&format!("/said/1/{list}")) {
+            files.retain(|f| !f.is_null());
+        }
+    }
     Ok(Some(Whole { turn, woken, extra }))
 }
 
 impl Engine {
+    /// What the person said that the turn was told, as a stored `extra`. Null once the turn is over, or where it was nothing.
+    pub(super) fn told_of_person(&self, task_id: i64, turn: i64) -> Value {
+        let told = self.db(|c| whole_in(c, task_id, turn, TOLD));
+        told.ok().flatten().map_or(Value::Null, |told| told.extra)
+    }
+
     /// The turn as it was started, where it has no conversation yet. None for one that has, and for one that a Workroom wrote
     /// which kept nothing of it: those go on from where they were.
     pub(super) fn whole_of(&self, task_id: i64, turn: i64) -> Option<Whole> {
-        self.db(|c| whole_in(c, task_id, turn)).ok().flatten()
+        self.db(|c| whole_in(c, task_id, turn, KEPT)).ok().flatten()
     }
 
     /// Whether a turn of the task that was cut before its agent began is to start again by itself.
@@ -228,7 +253,7 @@ mod tests {
                 "INSERT INTO task_attachments (task_id, extra) VALUES (1, ?1)",
                 params![made_with],
             )?;
-            keep_in(c, (1, 7), &[json!({"id": 4})], extra.clone())
+            keep_in(c, (1, 7), KEPT, &[json!({"id": 4})], extra.clone())
         })
         .unwrap();
         let kept = e
@@ -252,6 +277,37 @@ mod tests {
         assert!(e.whole_of(1, 7).is_none());
         e.db(|c| drop_in(c, 1)).unwrap();
         assert_eq!(count(&e, "SELECT COUNT(*) FROM workflow_kept"), 0);
+    }
+
+    /// What the person said alone never looks like a whole turn, stays once the conversation has its name, and goes on
+    /// without a file whose bytes are gone. It goes when the turn is over.
+    #[test]
+    fn what_the_person_said_is_kept_to_the_end_of_the_turn_and_is_no_whole_turn() {
+        let dir = testdir::TestDir::new("wr", "cut-before-told");
+        let e = crate::engine::tests::engine_in(&dir, "");
+        let docs =
+            json!([{"name": "gone.pdf", "data": "AAAA"}, {"name": "here.pdf", "data": "BBBB"}]);
+        let said = json!({"said": ["make it blue", {"docs": docs}]});
+        e.db(|c| {
+            let sql = "INSERT INTO item_files (task_id, name, data) VALUES (1, 'gone.pdf', 'AAAA')";
+            db::exec(c, sql, [])?;
+            keep_in(c, (1, 7), TOLD, &[], said.clone())?;
+            named_in(c, 1)
+        })
+        .unwrap();
+        assert!(e.whole_of(1, 7).is_none());
+        let told = |turn| composer::Extra::from_stored(&e.told_of_person(1, turn)).said;
+        let names = || {
+            let (text, extra) = *told(7).flatten().unwrap();
+            assert_eq!(text, "make it blue");
+            extra.docs.into_iter().map(|d| d.name).collect::<Vec<_>>()
+        };
+        assert_eq!(names(), ["gone.pdf", "here.pdf"]);
+        e.db(|c| db::exec(c, "DELETE FROM item_files", [])).unwrap();
+        assert_eq!(names(), ["here.pdf"]);
+        assert!(told(8).is_none(), "of that turn alone");
+        e.db(|c| drop_in(c, 1)).unwrap();
+        assert!(told(7).is_none());
     }
 
     /// A message that comes before the kept turn has started neither takes its place nor starts a turn of its own: it is given

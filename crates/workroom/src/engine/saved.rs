@@ -118,6 +118,18 @@ impl Engine {
     /// check. Only for a thread that nobody waits for and that holds no lock.
     #[track_caller]
     pub(super) fn save(&self, what: &str, f: impl Fn(&Connection) -> Result<(), String>) {
+        self.save_then(what, || {}, f);
+    }
+
+    /// Like [`Self::save`], calling `on_late` once (with no lock held) after the first failed try, if not refused.
+    #[track_caller]
+    pub(super) fn save_then(
+        &self,
+        what: &str,
+        on_late: impl FnOnce(),
+        f: impl Fn(&Connection) -> Result<(), String>,
+    ) {
+        let mut on_late = Some(on_late);
         let n = self.unsaved.next.fetch_add(1, Ordering::Relaxed);
         while let Err(why) = self.try_to_save(&f) {
             if why.contains(page_reads::REFUSED) {
@@ -126,6 +138,9 @@ impl Engine {
                 return self.unsaved.lost(what, &why);
             }
             self.unsaved.tried(n, what, why);
+            if let Some(late) = on_late.take() {
+                late();
+            }
             std::thread::sleep(AGAIN);
         }
         self.unsaved.done(n);
@@ -136,6 +151,15 @@ impl Engine {
     pub(super) fn save_once(&self, what: &str, f: impl Fn(&Connection) -> Result<(), String>) {
         if let Err(why) = self.try_to_save(&f) {
             self.unsaved.lost(what, &why);
+        }
+    }
+
+    /// Where losing the write only costs a second look or repeats a note: one try, one log line, not counted in the
+    /// health check.
+    #[track_caller]
+    pub(super) fn save_may_lose(&self, what: &str, f: impl Fn(&Connection) -> Result<(), String>) {
+        if let Err(why) = self.try_to_save(&f) {
+            eprintln!("workroom: {what} could not be saved (may be lost): {why}");
         }
     }
 
@@ -317,5 +341,528 @@ mod tests {
             ),
             "{said}"
         );
+    }
+
+    #[test]
+    fn the_end_of_a_check_is_saved_before_it_is_told_and_recorded() {
+        let dir = testdir::TestDir::new("wr", "saved-check-end");
+        let worktree = dir.join("wt");
+        std::fs::create_dir_all(&worktree).unwrap();
+        let eng = engine_in(&dir, "");
+        let task = eng
+            .db(|c| {
+                let project = project_folder::for_a_test(c, "one", "/tmp/no-such-one")?;
+                db::exec(
+                    c,
+                    &project_folder::set("check_command = 'true'", 1),
+                    params![project],
+                )?;
+                db::insert(
+                    c,
+                    "INSERT INTO tasks (project_id, title, prompt, state, worktree, kind, created_ts) \
+                     VALUES (?1, 't', 'p', 'idle', ?2, 'no-such-agent', 1)",
+                    params![project, worktree.to_string_lossy()],
+                )
+            })
+            .unwrap();
+        let row_state = || {
+            eng.db(|c| {
+                db::one(
+                    c,
+                    "SELECT state FROM checks WHERE task_id = ?1 ORDER BY id DESC LIMIT 1",
+                    params![task],
+                )
+            })
+            .unwrap()
+            .and_then(|r| r["state"].as_str().map(str::to_string))
+        };
+        let end_event = || {
+            eng.db(|c| {
+                db::one(
+                    c,
+                    "SELECT data FROM events WHERE task_id = ?1 AND kind = 'check' \
+                     AND json_extract(data, '$.state') != 'running' ORDER BY id DESC LIMIT 1",
+                    params![task],
+                )
+            })
+            .unwrap()
+            .and_then(|r| serde_json::from_str::<Value>(r["data"].as_str().unwrap_or("")).ok())
+            .and_then(|v| v["state"].as_str().map(str::to_string))
+        };
+        let record_state = || {
+            eng.record_entries(Some(task), Some("check.run"), 9)
+                .unwrap()["entries"]
+                .as_array()
+                .and_then(|a| a.last())
+                .and_then(|e| e["detail"]["state"].as_str().map(str::to_string))
+        };
+        let saved = || eng.health()["checks"]["work:saved"][0].clone();
+
+        locked(&eng, "no_check_end", "UPDATE OF state ON checks");
+        let done = {
+            let eng = Arc::clone(&eng);
+            std::thread::spawn(move || eng.check_once(task, "workroom"))
+        };
+        let by = std::time::Instant::now() + Duration::from_secs(60);
+        while saved()["status"] == "pass" && !done.is_finished() {
+            assert!(std::time::Instant::now() < by, "never tried to save");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // Before the row can be written, neither the record nor the closing event claims the check ended.
+        assert_eq!(record_state(), None, "record must wait for the row");
+        assert_eq!(end_event(), None, "closing event must wait for the row");
+        assert_eq!(row_state().as_deref(), Some("running"));
+        let said = saved();
+        assert_eq!(said["status"], "warn", "{said}");
+        assert!(
+            said["words"]
+                .as_str()
+                .unwrap_or("")
+                .contains(&format!("the result of a check of task {task}")),
+            "{said}"
+        );
+
+        eng.db(|c| db::exec(c, "DROP TRIGGER no_check_end", []))
+            .unwrap();
+        done.join().unwrap();
+        assert_eq!(row_state().as_deref(), Some("error"));
+        assert_eq!(end_event().as_deref(), Some("error"));
+        assert_eq!(record_state().as_deref(), Some("error"));
+        assert_eq!(saved()["status"], "pass", "{}", saved());
+    }
+
+    #[test]
+    fn the_end_of_a_quick_check_is_saved_before_it_is_told_and_recorded() {
+        let dir = testdir::TestDir::new("wr", "saved-quick-end");
+        let worktree = dir.join("wt");
+        std::fs::create_dir_all(&worktree).unwrap();
+        let eng = engine_in(&dir, "");
+        let (task, project, row) = eng
+            .db(|c| {
+                let project = project_folder::for_a_test(c, "one", "/tmp/no-such-one")?;
+                db::exec(
+                    c,
+                    &project_folder::set("quick_check = 'true'", 1),
+                    params![project],
+                )?;
+                let task = db::insert(
+                    c,
+                    "INSERT INTO tasks (project_id, title, prompt, state, worktree, created_ts) \
+                     VALUES (?1, 't', 'p', 'idle', ?2, 1)",
+                    params![project, worktree.to_string_lossy()],
+                )?;
+                let row = db::insert(
+                    c,
+                    "INSERT INTO quick_checks (task_id, head, command, run, state, started_ts) \
+                     VALUES (?1, 'abc', 'true', 1, 'running', 1)",
+                    params![task],
+                )?;
+                Ok((task, project, row))
+            })
+            .unwrap();
+        let n = eng.join_run(task, "true", true).unwrap();
+        let run = quick_after::Runs { n, row };
+        lock(&eng.quick_after).insert(task, run);
+        let task_row = eng.row("tasks", task).unwrap();
+        let project_row = eng.row("projects", project).unwrap();
+        let quick_row = || {
+            eng.db(|c| {
+                db::one(
+                    c,
+                    "SELECT state, why FROM quick_checks WHERE id = ?1",
+                    params![row],
+                )
+            })
+            .unwrap()
+            .map(|r| {
+                (
+                    r["state"].as_str().unwrap_or("").to_string(),
+                    r["why"].as_str().unwrap_or("").to_string(),
+                )
+            })
+        };
+        let end_note = || {
+            eng.db(|c| {
+                db::one(
+                    c,
+                    "SELECT data FROM events WHERE task_id = ?1 AND kind = 'note' \
+                     AND json_extract(data, '$.check_quick') NOT IN ('running', 'room', 'waiting', 'dropped') \
+                     ORDER BY id DESC LIMIT 1",
+                    params![task],
+                )
+            })
+            .unwrap()
+            .and_then(|r| serde_json::from_str::<Value>(r["data"].as_str().unwrap_or("")).ok())
+            .map(|v| {
+                (
+                    v["check_quick"].as_str().unwrap_or("").to_string(),
+                    v["why"].as_str().unwrap_or("").to_string(),
+                )
+            })
+        };
+        let record_end = || {
+            eng.record_entries(Some(task), Some("check.quick"), 9)
+                .unwrap()["entries"]
+                .as_array()
+                .and_then(|a| a.last())
+                .map(|e| {
+                    (
+                        e["detail"]["state"].as_str().unwrap_or("").to_string(),
+                        e["detail"]["why"].as_str().unwrap_or("").to_string(),
+                    )
+                })
+        };
+        let saved = || eng.health()["checks"]["work:saved"][0].clone();
+
+        locked(&eng, "no_quick_end", "UPDATE OF state ON quick_checks");
+        let done = {
+            let eng = Arc::clone(&eng);
+            let wt = worktree.clone();
+            std::thread::spawn(move || {
+                // `fence_bin` is `/bin/true`, so `quick_check_call` finishes without a sandbox and reaches
+                // `quick_after_save` (which calls `check_line.end` on the first failed try) -> `note` -> `emit`.
+                let place = eng.heavy_place(task, "test", &|| false, &|| {}).unwrap();
+                let stop = AtomicBool::new(false);
+                let limit = check::Limits::of_an_agent(&stop, Duration::from_secs(5));
+                eng.quick_check_call(
+                    (&task_row, &project_row, Some(row)),
+                    (0, n, place, false),
+                    "true",
+                    (&wt, &wt, "abc"),
+                    limit,
+                    None,
+                )
+            })
+        };
+        let by = std::time::Instant::now() + Duration::from_secs(60);
+        while saved()["status"] == "pass" && !done.is_finished() {
+            assert!(std::time::Instant::now() < by, "never tried to save");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // `on_late` runs right after the health check turns to warn, so wait for `Seen::Ended` itself.
+        let end = loop {
+            match eng.check_line.seen(task, n) {
+                check_line::Seen::Ended(end) => break end,
+                other => {
+                    assert!(
+                        std::time::Instant::now() < by,
+                        "task line was not released when save was late, got {other:?}"
+                    );
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+        };
+        assert!(
+            !end.text.is_empty(),
+            "early check_line::end must carry the result text"
+        );
+        // Before the row can be written, neither the record nor the end note claims the quick check ended.
+        assert_eq!(record_end(), None, "record must wait for the row");
+        assert_eq!(end_note(), None, "end note must wait for the row");
+        assert_eq!(quick_row().map(|(s, _)| s).as_deref(), Some("running"));
+        let said = saved();
+        assert_eq!(said["status"], "warn", "{said}");
+        assert!(
+            said["words"]
+                .as_str()
+                .unwrap_or("")
+                .contains(&format!("the result of quick check {row}")),
+            "{said}"
+        );
+
+        eng.db(|c| db::exec(c, "DROP TRIGGER no_quick_end", []))
+            .unwrap();
+        let returned = done.join().unwrap().unwrap();
+        match eng.check_line.seen(task, n) {
+            check_line::Seen::Ended(end) => assert_eq!(end.text, returned.text),
+            other => panic!("expected Ended, got {other:?}"),
+        }
+        // `quick_after_ended`'s fallback ("it could not be made") must not overwrite the saved end.
+        eng.quick_after_ended(task, run);
+        let got = quick_row().expect("quick check row exists");
+        assert_ne!(got.0, "running");
+        assert_ne!(got.1, "it could not be made");
+        assert_eq!(end_note(), Some(got.clone()));
+        assert_eq!(record_end(), Some(got));
+        assert_eq!(saved()["status"], "pass", "{}", saved());
+
+        // When the first save works, the line stays held until `make_in_line` ends it after the note.
+        let n2 = eng.join_run(task, "true", true).unwrap();
+        let row2 = eng
+            .db(|c| {
+                db::insert(
+                    c,
+                    "INSERT INTO quick_checks (task_id, head, command, run, state, started_ts) \
+                     VALUES (?1, 'abc', 'true', ?2, 'running', 2)",
+                    params![task, n2],
+                )
+            })
+            .unwrap();
+        let task_row = eng.row("tasks", task).unwrap();
+        let project_row = eng.row("projects", project).unwrap();
+        let place = eng.heavy_place(task, "test", &|| false, &|| {}).unwrap();
+        let stop = AtomicBool::new(false);
+        let limit = check::Limits::of_an_agent(&stop, Duration::from_secs(5));
+        let ok_end = eng
+            .quick_check_call(
+                (&task_row, &project_row, Some(row2)),
+                (0, n2, place, false),
+                "true",
+                (&worktree, &worktree, "abc"),
+                limit,
+                None,
+            )
+            .unwrap();
+        assert!(!ok_end.text.is_empty());
+        assert!(
+            !matches!(eng.check_line.seen(task, n2), check_line::Seen::Ended(_)),
+            "line must stay held when the save succeeds on the first try"
+        );
+    }
+
+    #[test]
+    fn a_save_once_place_is_counted_in_health() {
+        let dir = testdir::TestDir::new("wr", "saved-check-stop");
+        let eng = engine_in(&dir, "");
+        eng.db(|c| {
+            let project = project_folder::for_a_test(c, "one", "/tmp/no-such-one")?;
+            let task = db::insert(
+                c,
+                "INSERT INTO tasks (project_id, title, prompt, state, created_ts) VALUES (?1, 't', 'p', 'idle', 1)",
+                params![project],
+            )?;
+            db::insert(
+                c,
+                "INSERT INTO checks (task_id, project_id, head, command, by, state, started_ts) \
+                 VALUES (?1, ?2, 'abc', 'true', 'workroom', 'running', 1)",
+                params![task, project],
+            )
+        })
+        .unwrap();
+        locked(&eng, "no_check_stop", "UPDATE OF state ON checks");
+        eng.forget_running_checks();
+        eng.db(|c| db::exec(c, "DROP TRIGGER no_check_stop", []))
+            .unwrap();
+        let said = eng.health()["checks"]["work:saved"][0].clone();
+        assert_eq!(
+            (&said["status"], &said["observedValue"]),
+            (&json!("warn"), &json!(1)),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn cut_turns_recovers_running_meter_rows_without_nested_tx() {
+        let dir = testdir::TestDir::new("wr", "saved-meter-recover");
+        let eng = engine_in(&dir, "");
+        eng.db(|c| {
+            let project = project_folder::for_a_test(c, "one", "/tmp/no-such-one")?;
+            let task = db::insert(
+                c,
+                "INSERT INTO tasks (project_id, title, prompt, state, created_ts) VALUES (?1, 't', 'p', 'working', 1)",
+                params![project],
+            )?;
+            let sid = db::insert(
+                c,
+                "INSERT INTO sessions (task_id, role, agent, state, created_ts) VALUES (?1, 'author', 'a', 'running', 1)",
+                params![task],
+            )?;
+            let turn = db::insert(
+                c,
+                "INSERT INTO turns (session_id, prompt, state, started_ts) VALUES (?1, 'p', 'running', 1)",
+                params![sid],
+            )?;
+            db::exec(
+                c,
+                "INSERT INTO meter (turn_id, task_id, project_id, org, state, started_ts) VALUES (?1, ?2, ?3, 'default', 'running', 1)",
+                params![turn, task, project],
+            )
+            .map(|_| ())
+        })
+        .unwrap();
+        eng.cut_turns();
+        let state = eng
+            .db(|c| db::one(c, "SELECT state FROM meter LIMIT 1", []))
+            .unwrap()
+            .unwrap()["state"]
+            .clone();
+        assert_eq!(state, "interrupted");
+        assert_eq!(eng.health()["checks"]["work:saved"][0]["status"], "pass");
+    }
+
+    #[test]
+    fn a_write_that_may_be_lost_is_not_counted_in_health() {
+        let dir = testdir::TestDir::new("wr", "saved-may-lose");
+        let eng = engine_in(&dir, "");
+        eng.save_may_lose("a note already told", |_| Err("database is locked".into()));
+        let said = eng.health()["checks"]["work:saved"][0].clone();
+        assert_eq!(
+            (&said["status"], &said["observedValue"]),
+            (&json!("pass"), &json!(0)),
+            "{said}"
+        );
+    }
+
+    /// Count ignored `self.db(` calls in `text`, including when `self.db(` stands on the next line.
+    fn count_silent_db(text: &str) -> usize {
+        // Strip `//` line comments so prose does not count.
+        let code: String = text
+            .lines()
+            .map(|l| match l.split_once("//") {
+                Some((before, _)) => format!("{before}\n"),
+                None => format!("{l}\n"),
+            })
+            .collect();
+        let needle = ["self", ".db("].concat();
+        let needle = needle.as_bytes();
+        let bytes = code.as_bytes();
+        let mut n = 0;
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i..].starts_with(b"let")
+                && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric() && bytes[i - 1] != b'_')
+            {
+                let mut j = i + 3;
+                let skip_ws = |k: &mut usize| {
+                    while *k < bytes.len() && bytes[*k].is_ascii_whitespace() {
+                        *k += 1;
+                    }
+                };
+                if j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                    skip_ws(&mut j);
+                    if bytes.get(j) == Some(&b'_')
+                        && bytes
+                            .get(j + 1)
+                            .is_none_or(|b| !b.is_ascii_alphanumeric() && *b != b'_')
+                    {
+                        j += 1;
+                        skip_ws(&mut j);
+                        if bytes.get(j) == Some(&b'=') {
+                            j += 1;
+                            skip_ws(&mut j);
+                            if bytes[j..].starts_with(needle) {
+                                n += 1;
+                                i = j + needle.len();
+                                continue;
+                            }
+                        }
+                    }
+                }
+            }
+            i += 1;
+        }
+        n
+    }
+
+    #[test]
+    fn no_new_silent_db_write_in_engine() {
+        // Sorted by path. A number may only fall; a file with none left loses its line.
+        // `session.rs` and `turn/spawn.rs` stay here because a person merges those files.
+        const LEFT: &[(&str, usize)] = &[
+            ("acp.rs", 3),
+            ("actions/agents.rs", 1),
+            ("actions/closing.rs", 1),
+            ("actions/combined.rs", 1),
+            ("actions/command_wait.rs", 5),
+            ("actions/mod.rs", 2),
+            ("actions/room.rs", 1),
+            ("asking.rs", 1),
+            ("composer/item_files.rs", 2),
+            ("cut_runs.rs", 1),
+            ("cuts.rs", 1),
+            ("finish_command.rs", 1),
+            ("finish_parts.rs", 1),
+            ("goals.rs", 1),
+            ("intake.rs", 3),
+            ("kept_for_me.rs", 1),
+            ("kept_places.rs", 2),
+            ("lapses.rs", 1),
+            ("later.rs", 1),
+            ("leads.rs", 4),
+            ("links.rs", 2),
+            ("made.rs", 3),
+            ("maker.rs", 1),
+            ("messages/always.rs", 3),
+            ("messages/crossing.rs", 1),
+            ("messages/send.rs", 1),
+            ("mod.rs", 1),
+            ("new_task.rs", 1),
+            ("news.rs", 1),
+            ("notices.rs", 2),
+            ("opening.rs", 1),
+            ("probe.rs", 2),
+            ("proposals.rs", 1),
+            ("pull_failed.rs", 1),
+            ("ready.rs", 2),
+            ("rest.rs", 8),
+            ("same_files.rs", 1),
+            ("services/table.rs", 1),
+            ("session.rs", 2),
+            ("space.rs", 1),
+            ("tidy.rs", 1),
+            ("turn/spawn.rs", 2),
+            ("turn/stream.rs", 1),
+            ("unkeep.rs", 1),
+            ("update_waits.rs", 1),
+            ("versions.rs", 1),
+            ("who_runs.rs", 1),
+            ("whose_move.rs", 1),
+            ("workflows.rs", 1),
+            ("writer.rs", 1),
+        ];
+        // Sanity check: catches multi-line too, ignores comments.
+        assert_eq!(
+            count_silent_db("let _ =\n    self.db(|c| Ok(()));\n// let _ = self.db(x)"),
+            1
+        );
+
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/engine");
+        let mut found = BTreeMap::new();
+        let mut dirs = vec![root.clone()];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let p = entry.path();
+                if p.is_dir() {
+                    dirs.push(p);
+                } else if p.extension().is_some_and(|e| e == "rs") {
+                    let n = count_silent_db(&std::fs::read_to_string(&p).unwrap());
+                    if n > 0 {
+                        let rel = p
+                            .strip_prefix(&root)
+                            .unwrap()
+                            .to_string_lossy()
+                            .replace('\\', "/");
+                        found.insert(rel, n);
+                    }
+                }
+            }
+        }
+        let allowed: BTreeMap<String, usize> =
+            LEFT.iter().map(|(f, n)| (f.to_string(), *n)).collect();
+        assert!(
+            LEFT.windows(2).all(|w| w[0].0 < w[1].0),
+            "LEFT in saved.rs must be sorted"
+        );
+        let mut bad = Vec::new();
+        for (file, &n) in &found {
+            let was = allowed.get(file).copied().unwrap_or(0);
+            if n > was {
+                bad.push(format!(
+                    "{file}: {n} silent db write(s) (allowed {was}). Use engine/saved.rs instead:\n\
+                     - Engine::save: end of something on a thread nobody waits for, holding no lock\n\
+                     - Engine::save_once: end or handoff where somebody waits or a lock is held (counted in work:saved)\n\
+                     - Engine::save_may_lose: nice-to-have mark/note that may be lost (one log line, not in work:saved)"
+                ));
+            }
+        }
+        for (file, &was) in &allowed {
+            let n = found.get(file).copied().unwrap_or(0);
+            if n < was {
+                bad.push(format!(
+                    "{file}: now {n}, listed as {was} in LEFT (lower it, or drop the line at 0)"
+                ));
+            }
+        }
+        assert!(bad.is_empty(), "\n{}", bad.join("\n"));
     }
 }

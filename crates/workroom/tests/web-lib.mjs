@@ -273,7 +273,7 @@ try {
   await load("attempts");
   const attempts = 'export * from "./attempts.mjs";';
   await load("move", { "./time": 'export * from "./time.mjs";', "./attempts": attempts });
-  const words = await load("words", { "./appState": "export const getAppState = () => null;", "./time": "export const restEnds = () => '';", "./move": 'export * from "./move.mjs";', "./attempts": attempts });
+  const words = await load("words", { "./appState": "export const getAppState = () => (globalThis.__testHome ? { home: globalThis.__testHome } : null);", "./time": "export const restEnds = () => '';", "./move": 'export * from "./move.mjs";', "./attempts": attempts });
   const wf = await load("workflowText", Object.fromEntries([...["Lines", "Model", "Edits"].map((n) => `workflow${n}`), "words"].map((n) => [`./${n}`, `export * from "./${n}.mjs";`])));
   check("a new step's id is made from its name as every id is, and starts with a letter", () => {
     for (const [name, id] of [["Prüfen", "prufen"], ["Größe prüfen & senden", "grosse-prufen-senden"], ["2. Entwurf", "entwurf"], ["Draft it", "draft-it"]]) assert.equal(wf.newId(name, []), id);
@@ -674,6 +674,32 @@ try {
     assert.equal(words.titleFrom(`${"あ".repeat(78)}😀😀`), `${"あ".repeat(78)}…`, "no half of a sign is left");
     const exact = "a".repeat(80);
     assert.equal(words.titleFrom(exact), exact);
+  });
+  check("local shortens only paths inside a session's work copy, never a look-alike outside it", () => {
+    globalThis.__testHome = "/opt/a/data";
+    try {
+      assert.equal(words.local("/opt/a/data/sessions/s1/work/shopping-list.md"), "shopping-list.md");
+      assert.equal(words.local("/opt/a/data/sessions/s12/work/notes/plan.txt"), "notes/plan.txt");
+      assert.equal(words.local("/opt/a/data/sessions/s1/work"), "");
+      assert.equal(words.local("cat /opt/a/data/sessions/s3/work/a.md > /opt/a/data/sessions/s3/work/b.md"), "cat a.md > b.md");
+      assert.equal(words.local("echo hi >/opt/a/data/sessions/s1/work/a.txt"), "echo hi >a.txt");
+      assert.equal(words.local("make 2>/opt/a/data/sessions/s1/work/err.log"), "make 2>err.log");
+      assert.equal(words.local("cat </opt/a/data/sessions/s1/work/a"), "cat <a");
+      assert.equal(words.local("[/opt/a/data/sessions/s1/work/a.md]"), "[a.md]");
+      assert.equal(words.local("first\\n/opt/a/data/sessions/s1/work/a.md"), "first\\na.md");
+      for (const kept of [
+        "/opt/a/data/sessions/s1/workshop",
+        "/opt/a/data/sessions/s1/work2/secret.txt",
+        "/opt/a/data/sessions/s1/work-other/secret.txt",
+        "/opt/a/data/sessions/s1/work_old/secret.txt",
+        "/opt/a/data/sessions/s1/work.bak/secret.txt",
+        "/opt/a/data/sessions/s1/home/x",
+        "/opt/a/data/sessions/sx/work/y",
+        "/srv/outside/secret.txt",
+      ]) assert.equal(words.local(kept), kept, kept);
+    } finally {
+      delete globalThis.__testHome;
+    }
   });
   check("an item merged or discarded by hand after its workflow flagged it, or asked, no longer waits on the person", () => {
     const flagged = JSON.stringify({ waiting: "flagged", why: "the step's agent did not start" });

@@ -163,9 +163,7 @@ impl Engine {
             })
         });
         if matches!(started, Ok(turn_line::IN_LINE | restart::HELD) | Err(_)) {
-            for m in &given {
-                let _ = self.db(|c| untaken_back(c, m["id"].as_i64().unwrap_or(0)));
-            }
+            self.save_untaken_back(&given);
             // News whose start was refused is held, whoever asked for the start: the line, the end of a turn or the news.
             if let (Err(_), Some((_, message))) = (&started, &look) {
                 self.lead_was_refused(task_id, *message, from_line);
@@ -213,6 +211,16 @@ impl Engine {
             },
             senders.join(", ")
         )
+    }
+
+    /// Put messages taken for a turn that did not start back to wait.
+    fn save_untaken_back(&self, given: &[&Value]) {
+        for m in given {
+            let id = m["id"].as_i64().unwrap_or(0);
+            self.save_once(&format!("that message {id} waits again"), |c| {
+                untaken_back(c, id).map(|_| ())
+            });
+        }
     }
 
     /// The messages that wait for an item, oldest first. One from another project waits on, given to nobody, while its two
@@ -296,20 +304,24 @@ impl Engine {
                 m["chain"].as_i64().unwrap_or(0),
                 m["hop"].as_i64().unwrap_or(0),
             );
-            let _ = self.db(|c| {
-                db::exec(
-                    c,
-                    "UPDATE messages SET state = 'delivered', delivered_turn = ?1, delivered_ts = ?2 WHERE id = ?3",
-                    params![turn_id, now(), id],
-                )?;
-                db::exec(
-                    c,
-                    "INSERT INTO message_turns (turn_id, chain, hop) VALUES (?1, ?2, ?3) \
-                     ON CONFLICT (turn_id) DO UPDATE SET chain = excluded.chain, hop = excluded.hop \
-                     WHERE excluded.hop >= message_turns.hop",
-                    params![turn_id, chain, hop],
-                )
-            });
+            self.save_once(
+                &format!("that message {id} was given to turn {turn_id}"),
+                |c| {
+                    db::exec(
+                        c,
+                        "UPDATE messages SET state = 'delivered', delivered_turn = ?1, delivered_ts = ?2 WHERE id = ?3",
+                        params![turn_id, now(), id],
+                    )?;
+                    db::exec(
+                        c,
+                        "INSERT INTO message_turns (turn_id, chain, hop) VALUES (?1, ?2, ?3) \
+                         ON CONFLICT (turn_id) DO UPDATE SET chain = excluded.chain, hop = excluded.hop \
+                         WHERE excluded.hop >= message_turns.hop",
+                        params![turn_id, chain, hop],
+                    )
+                    .map(|_| ())
+                },
+            );
         }
     }
 
@@ -378,7 +390,10 @@ impl Engine {
     /// The turn [`Engine::messages_for_turn`] gave messages to did not start: they wait again, for the next turn,
     /// and the turn's chain is gone with it. Nothing was said of them.
     pub(in crate::engine) fn messages_back(&self, turn_id: i64) {
-        let _ = self.db(|c| cut_before::messages_back_in(c, turn_id, &[]));
+        self.save_once(
+            &format!("that messages for turn {turn_id} wait again"),
+            |c| cut_before::messages_back_in(c, turn_id, &[]),
+        );
     }
 
     /// Give the messages that wait for a running Claude Code turn to it, as a person's message is given: it reads
@@ -419,12 +434,14 @@ impl Engine {
         if let Err(why) = self.send(live, &ctx, &message) {
             // The turn is ending: the messages wait for the next one.
             for m in &given {
-                let _ = self.db(|c| {
+                let id = m["id"].as_i64().unwrap_or(0);
+                self.save_once(&format!("that steered message {id} waits again"), |c| {
                     db::exec(
                         c,
                         "UPDATE messages SET state = 'waiting', delivered_ts = 0 WHERE id = ?1",
-                        params![m["id"].as_i64().unwrap_or(0)],
+                        params![id],
                     )
+                    .map(|_| ())
                 });
             }
             eprintln!("workroom: a message could not go into the running turn: {why}");

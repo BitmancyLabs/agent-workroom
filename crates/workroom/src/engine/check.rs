@@ -870,7 +870,7 @@ impl Engine {
     }
 
     /// Run the project's check once on the worktree as it is now, and keep, show and record the result.
-    fn check_once(self: &Arc<Self>, task_id: i64, by: &str) {
+    pub(super) fn check_once(self: &Arc<Self>, task_id: i64, by: &str) {
         let Ok(task) = self.row("tasks", task_id) else {
             return;
         };
@@ -939,9 +939,9 @@ impl Engine {
         let say = |shows: bool| {
             let at = at.borrow();
             let why = if shows { at.as_str() } else { "" };
-            let _ = self.db(|c| {
+            self.save_may_lose(&format!("where a check of task {task_id} is"), |c| {
                 let sql = "UPDATE checks SET output = ?1, why = ?2 WHERE id = ?3";
-                db::exec(c, sql, params![at.as_str(), why, cid])
+                db::exec(c, sql, params![at.as_str(), why, cid]).map(|_| ())
             });
             if shown.replace(shows) != shows {
                 self.emit_passing(task_id, "state", json!({"check": cid}));
@@ -1062,12 +1062,14 @@ impl Engine {
             &redact(&format!("{before}{}", end.output)),
             MAX_CHECK_OUTPUT,
         );
-        let _ = self.db(|c| {
+        let ended_ts = now();
+        self.save(&format!("the result of a check of task {task_id}"), |c| {
             db::exec(
                 c,
                 "UPDATE checks SET state = ?1, exit_code = ?2, output = ?3, why = ?4, ended_ts = ?5, duration_ms = ?6 WHERE id = ?7",
-                params![end.state, end.exit_code, output, end.why, now(), shown_ms, cid],
+                params![end.state, end.exit_code, output, end.why, ended_ts, shown_ms, cid],
             )
+            .map(|_| ())
         });
         // Kept and recorded before the closing event, so whoever acts on the event finds both. The record keeps what
         // this check itself took; the task shows the whole run's time where the check read on.
@@ -1943,7 +1945,9 @@ impl Engine {
     /// (task 0) and its check copies (`pN`), which hold build output nothing reads again. The record keeps its
     /// `check.base` entries, as it keeps every entry.
     pub(super) fn drop_base_check_leftovers(&self) {
-        let _ = self.db(|c| db::exec(c, "DELETE FROM checks WHERE task_id = 0", []));
+        self.save_may_lose("leftover base checks", |c| {
+            db::exec(c, "DELETE FROM checks WHERE task_id = 0", []).map(|_| ())
+        });
         let Ok(copies) = std::fs::read_dir(self.home.join("check-copies")) else {
             return;
         };
@@ -1971,12 +1975,13 @@ impl Engine {
                 )
             })
             .unwrap_or_default();
-        let _ = self.db(|c| {
+        self.save_once("checks cut by a stop", |c| {
             db::exec(
                 c,
                 "UPDATE checks SET state = 'error', why = ?1 WHERE state = 'running'",
                 params![CUT_BY_A_STOP],
             )
+            .map(|_| ())
         });
         cut.iter()
             .map(|r| {

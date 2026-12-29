@@ -1831,9 +1831,13 @@ it was before. What is promised of them:
   runs neither by itself, nor does a daily backup copied back by hand, which is made with those commands stopped. A turn
   the workflow had started goes on too: like every turn a restart cuts, it goes on by itself in the same conversation
   (below), and the workflow carries out what follows its end. It does so only while its item is in the step that started it:
-  the move that takes the item out drops it, with a word in the task, and gives back the person's words and other agents'
-  messages that it had taken before its agent began (`engine/turn_behind.rs`, `Engine::drop_cut`; the tests are
-  `crates/workroom/tests/flow_cut_moved.py`).
+  the move that takes the item out drops it, with a word in the task (`engine/turn_behind.rs`, `Engine::drop_cut`). What the
+  person said that it was told is kept beside it until it is over (`engine/cut_before.rs`) and goes back to the item then,
+  also where its agent had begun: the next agent is told it once, and that one before it may have read it. Other agents'
+  messages go back where its agent had not begun. Not covered are a message sent into the turn while it ran, and an answer
+  to its agent's question. A turn on the person's own message goes on after the move, behind the start of the new step, and
+  ends only with the item, or where the person stops the turn it waits behind. The tests are
+  `crates/workroom/tests/flow_cut_moved.py` and `flow_cut_told.py`.
 - **A restart does not lose work under way.** An agent's turn that a restart cuts (an update, a crash, a restart from
   the page) has its work brought back and committed, and starts again by itself as soon as Workroom is up, in the
   same conversation, for whoever started it, with the request as it first was (`workroom.recover` says

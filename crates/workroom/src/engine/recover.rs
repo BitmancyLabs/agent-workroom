@@ -220,24 +220,29 @@ impl Engine {
         }
         lock(&self.bringing).extend(cut.iter().map(|(t, _)| (*t, Bringing::default())));
         // What a cut turn asked has nobody left to hear the answer.
-        let _ = self.db(|c| {
+        self.save_once("permissions cancelled by a stop", |c| {
             db::exec(
                 c,
                 "UPDATE permissions SET state = 'cancelled', answered_ts = ?1 WHERE state = 'pending' \
                  AND turn_id IN (SELECT id FROM turns WHERE state = 'running')",
                 params![now()],
             )
+            .map(|_| ())
         });
         // Their rows of the meter keep what was counted as they ran, and say of the rest that it is not known.
-        let _ = self.db(|c| crate::budgets::meter_recover(c, now()));
+        // `meter_recover` starts its own transaction per row, so it cannot run inside `save_once`'s `write_tx`.
+        if let Err(why) = self.db(|c| crate::budgets::meter_recover(c, now())) {
+            self.unsaved.lost("meter entries cut by a stop", &why.text);
+        }
         // A session that says it runs with no turn that does.
-        let _ = self.db(|c| {
+        self.save_once("sessions left running by a stop", |c| {
             db::exec(
                 c,
                 "UPDATE sessions SET state = CASE role WHEN 'author' THEN 'idle' ELSE 'ended' END \
                  WHERE state = 'running' AND id NOT IN (SELECT session_id FROM turns WHERE state = 'running')",
                 [],
             )
+            .map(|_| ())
         });
         self.tasks_at_rest();
         cut
@@ -400,14 +405,21 @@ impl Engine {
         // that starts from here on.
         self.flow_recover(Some(task_id));
         for t in &job.turns {
-            let _ = self.db(|c| {
-                cut_before::drop_in(c, task_id)?;
-                db::exec(
-                    c,
-                    "UPDATE sessions SET state = ?1 WHERE id = ?2",
-                    params![if t.author { "idle" } else { "ended" }, t.sid],
-                )
-            });
+            self.save(
+                &format!(
+                    "that session {} of task {task_id} is done after a stop",
+                    t.sid
+                ),
+                |c| {
+                    cut_before::drop_in(c, task_id)?;
+                    db::exec(
+                        c,
+                        "UPDATE sessions SET state = ?1 WHERE id = ?2",
+                        params![if t.author { "idle" } else { "ended" }, t.sid],
+                    )
+                    .map(|_| ())
+                },
+            );
         }
         let stopped = lock(&self.bringing)
             .remove(&task_id)
@@ -490,13 +502,7 @@ impl Engine {
         }
         // One that is kept for after a pause says that it ended in the step that keeps it (`bring_back_paused`).
         if !paused {
-            let _ = self.db(|c| {
-                db::exec(
-                    c,
-                    "UPDATE turns SET state = 'interrupted', outcome = 'Workroom was stopped while this turn ran', commit_sha = ?1, ended_ts = ?2 WHERE id = ?3",
-                    params![commit, now(), turn],
-                )
-            });
+            self.save_turn_interrupted(task_id, turn, &commit);
         }
         if author && !access.keeps_nothing() {
             self.keep_writer(task_id, turn, !commit.is_empty());
@@ -549,13 +555,7 @@ impl Engine {
         } else {
             "Workroom was stopped while this turn ran".to_string()
         };
-        let _ = self.db(|c| {
-            db::exec(
-                c,
-                "UPDATE turns SET outcome = ?1 WHERE id = ?2",
-                params![outcome, turn],
-            )
-        });
+        self.save_turn_outcome(task_id, turn, &outcome);
         let written;
         let text = if side {
             "Workroom was restarted before this was answered. Nothing goes on by itself: ask again if you still want to know."
@@ -835,24 +835,61 @@ impl Engine {
             }
         };
         if let (Some(base_tip), Some(_)) = (merging, &commit) {
-            let _ = self.db(|c| {
-                db::exec(
-                    c,
-                    "UPDATE tasks SET base_sha = ?1 WHERE id = ?2",
-                    params![base_tip, task_id],
-                )
-            });
+            self.save(
+                &format!("the base commit of task {task_id} after a stop"),
+                |c| {
+                    db::exec(
+                        c,
+                        "UPDATE tasks SET base_sha = ?1 WHERE id = ?2",
+                        params![base_tip, task_id],
+                    )
+                    .map(|_| ())
+                },
+            );
         }
         if let Ok(head) = worktree::head(&worktree) {
-            let _ = self.db(|c| {
-                db::exec(
-                    c,
-                    "UPDATE tasks SET head_sha = ?1 WHERE id = ?2",
-                    params![head, task_id],
-                )
-            });
+            self.save(
+                &format!("the newest commit of task {task_id} after a stop"),
+                |c| {
+                    db::exec(
+                        c,
+                        "UPDATE tasks SET head_sha = ?1 WHERE id = ?2",
+                        params![head, task_id],
+                    )
+                    .map(|_| ())
+                },
+            );
         }
         commit
+    }
+
+    fn save_turn_interrupted(&self, task_id: i64, turn: i64, commit: &str) {
+        let ended_ts = now();
+        self.save(
+            &format!("the end of interrupted turn {turn} of task {task_id}"),
+            |c| {
+                db::exec(
+                    c,
+                    "UPDATE turns SET state = 'interrupted', outcome = 'Workroom was stopped while this turn ran', commit_sha = ?1, ended_ts = ?2 WHERE id = ?3",
+                    params![commit, ended_ts, turn],
+                )
+                .map(|_| ())
+            },
+        );
+    }
+
+    fn save_turn_outcome(&self, task_id: i64, turn: i64, outcome: &str) {
+        self.save(
+            &format!("the outcome of interrupted turn {turn} of task {task_id}"),
+            |c| {
+                db::exec(
+                    c,
+                    "UPDATE turns SET outcome = ?1 WHERE id = ?2",
+                    params![outcome, turn],
+                )
+                .map(|_| ())
+            },
+        );
     }
 }
 

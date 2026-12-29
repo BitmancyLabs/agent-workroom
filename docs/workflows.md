@@ -1269,15 +1269,17 @@ coordinator, the Start of a proposed task, or the end of a task it waited for.
   itself, or when no step has `start_agent` under `enter`, the agent runs on the item's text in the step the item is in.
 - While its project is paused, the start is refused and the item stays in its step.
 - While its agent [is paused](agents.md#pause-an-agent), nothing is refused: the item goes to its step, and the turn there
-  waits until you start the agent again. It is the agent the step runs that counts. A turn the pause stopped is dropped when
-  the item is moved, by you or by the workflow, or when its step is run again.
+  waits until you start the agent again. It is the agent the step runs that counts. A turn of the step that the pause
+  stopped is dropped when the item is moved, by you or by the workflow, or when its step is run again; a turn on a message
+  of yours [goes on](#moving-a-task-by-hand).
 - <a id="while-the-account-rests"></a>While its agent's account [rests after its usage limit](agents.md#accounts), nothing is
   refused either: the item goes to its step, shows "resting until" with the time, and the turn there starts once by itself
   15 seconds after the reset. Where [`agent.fallback`](agents.md#accounts) names several accounts and all of them rest, it
   starts on the one that is free first. That holds for whatever brought the item there: an outcome, a move, a schedule,
   another agent, or your Start. To go on sooner, set another account for the step's agent on the Agents page and run the
   step again, give the item another account where the step names no agent, or move the item. A message you write meanwhile,
-  or that waited for the reset already, goes after the step's turn, in a turn of its own. A budget that is used up still
+  or that waited for the reset already, goes after the step's turn, in a turn of its own; so does a turn on your message that
+  the limit had cut. A budget that is used up still
   refuses the start, and so does **Run the agent here** while the account rests.
 - When the item came to its step and the agent could not start there, your Start runs that step again, with its prompt.
 
@@ -1292,18 +1294,25 @@ and its hash, and the organization. The task's count of visits to the new step g
 the step's `enter` list runs. A turn that the step it left had waiting in line does not start any more, and neither does
 it after an outcome you choose; a message that waits stays, for the agent the task has then.
 
-**A step's cut turn ends when its item leaves the step**, whoever moves it and wherever to. A turn that a usage limit or a
-restart cut, and that was to start again by itself, is dropped at the move, and the task says so. What it had written is kept.
+**A step's cut turn ends when its item leaves the step**, whoever moves it and wherever to. A turn that a usage limit, a
+restart or [the pause of its agent](agents.md#pause-an-agent) cut, and that was to go on, is dropped at the move, and the
+task says so. What it had written is kept.
 
 - **Moved away and back**, the item has no cut turn left. While the account still rests, the step's new start
   [waits for the reset](#while-the-account-rests) and runs the step from its beginning. A step you run again without leaving
   it does the same: its cut turn does not go on, and the task says so. Moved to a step that starts nobody, nothing starts at
   the reset.
-- **What you wrote and what other agents sent is no turn of the step.** It goes on after the move, with the agent of the
-  step the item is in then. So does what Workroom asks for itself.
-- **Your message in a step with a `comment` list that starts the agent** does start a turn of the step. Cut before its agent
-  began, or cut by a usage limit at any time, your words and files stay with the item, and the next agent is told them once.
-  Cut later by a restart, the turn ends with the step.
+- **What you wrote and what other agents sent is no turn of the step.** Such a turn, cut by a limit, a restart or a pause,
+  goes on after the move, with the agent of the step the item is in then. Where that step starts its agent, that turn goes
+  first, and yours after it. In a final step it does not go on, and the task says that the item has ended. What Workroom
+  asks for itself goes on too.
+- **What you wrote for a turn of the step** stays with the item when that turn is dropped: your message in a step with a
+  `comment` list that starts the agent, or your words with an outcome or a move. The next agent is told them once, with their
+  files. Where an agent may have read them before its turn was cut, the next one is told that too, and to look first at
+  what is there. The line that says the turn does not go on ends with "What you wrote before goes to the agent that starts
+  next."
+- **Not covered:** a message you send into a turn while it runs ("Send now"), and your answer to an agent's question.
+  Where that turn is cut and then dropped, the next agent is not told them as new.
 - **Whatever a dropped turn was given before its agent began** is not lost: your words and files go to the next agent,
   once, in the order you said them, and another agent's message waits with the item again.
 
@@ -1368,7 +1377,8 @@ said it, to the agent that starts next; where that is by a message of yours, its
 - An item that comes into a final step or is closed drops what is kept, and nothing is said of it. Taken up again, its
   agent is not told it, also not among your earlier words in a new conversation.
 
-What you said counts as told once a turn that holds it has begun, not when that turn gets its place in the line. A turn
+What you said counts as told once a turn that holds it has begun, not when that turn gets its place in the line; where that
+turn is then cut and dropped, [it is told once more](#moving-a-task-by-hand), to the next agent. A turn
 can wait for a paused agent, for room, for a limit, for its model server or for a restart; when it is then replaced by
 another, taken out of the line, stopped, left behind by a move or an outcome, or cannot start, the words it waited with
 stay with the item, and the conversation says so where the turn left the line and none took its place. The same holds
