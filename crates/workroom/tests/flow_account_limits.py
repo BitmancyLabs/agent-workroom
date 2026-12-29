@@ -2,8 +2,8 @@
 runs the first alone. What the parts share is in flowlib.py.
 
 No limit here is waited out: each lasts an hour or more, and the clock that rests go by is moved past it."""
-import json, signal, time
-from flowlib import check, idle, new_repo, record_of, says, Workroom
+import datetime, json, pathlib, signal, time
+from flowlib import check, FAKE, FAKE_ACP, idle, new_repo, record_of, says, step_yaml, until, workflow_yaml, Workroom
 
 HOUR = 3600
 # How long after a reset what waited for it goes (AFTER_RESET_SECS in rest.rs).
@@ -180,3 +180,176 @@ def cut_on_its_chain(base, others):
         h.kill(signal.SIGTERM)
     except Exception as e:
         check(False, "the checks of a cut turn's chain could not run to their end", f"{type(e).__name__}: {str(e)[:300]}")
+
+
+def _agy_stand_in(base, name, usage_file, asked_file=None):
+    """A single stand-in `agy` file bound into the sandbox: answers plan commands and runs fake_acp.py for turns."""
+    bin_dir = base / f"{name}-bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    fake_acp = pathlib.Path(FAKE_ACP).read_text().replace('"fast"', '"gemini-3-pro"')
+    record = f"    open({str(asked_file)!r}, 'a').write('asked\\n')\n" if asked_file else ""
+    shim = (
+        "import sys\n"
+        "if sys.argv[1:] == ['--version']:\n"
+        "    print('agy 1.6.4 (stand-in)'); raise SystemExit(0)\n"
+        "if sys.argv[1:] == ['login', '--status']:\n"
+        "    raise SystemExit(0)\n"
+        "if sys.argv[1:] == ['usage', '--json']:\n"
+        + record
+        + f"    print(open({str(usage_file)!r}).read(), end=''); raise SystemExit(0)\n"
+    )
+    nl = fake_acp.index("\n")
+    prog = bin_dir / "agy"
+    prog.write_text(fake_acp[: nl + 1] + shim + fake_acp[nl + 1 :])
+    prog.chmod(0o755)
+    return prog
+
+
+# fits: crates/workroom/src/engine/rest.rs crates/workroom/src/engine/acp.rs crates/workroom/src/engine/kept_for_me.rs
+# seconds: 10
+def antigravity_limits(base, others):
+    """An Antigravity CLI turn that ends with a quota warning line after a tool call rests the account until the
+    plan's reset time, does not ask for an outcome, holds other work on the account while another account runs, and
+    goes on once in the same conversation after the reset."""
+    try:
+        reset_ts = int(time.time()) + 2 * HOUR
+        reset_iso = datetime.datetime.fromtimestamp(reset_ts, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        usage_file = base / "agy-usage.json"
+        usage_file.write_text(json.dumps({
+            "command": {"name": "usage", "data": {"groups": [
+                {"display_name": "Gemini Models", "buckets": [
+                    {"bucket_id": "g-5h", "window": "5h", "remaining_fraction": 0.005, "reset_time": reset_iso}
+                ]}
+            ]}}
+        }))
+        asked_file = base / "agy-asked"
+        asked_file.write_text("")
+        prog = _agy_stand_in(base, "agy-limit", usage_file, asked_file)
+        me = base / "person"
+        other_login = me / "other-claude"
+        other_login.mkdir(parents=True, exist_ok=True)
+        (other_login / ".credentials.json").write_text("stand-in sign-in\n")
+        agy_token = me / ".gemini" / "antigravity-cli" / "antigravity-oauth-token"
+        agy_token.parent.mkdir(parents=True, exist_ok=True)
+        agy_token.write_text("stand-in token\n")
+        cfg = base / "agy-limit-cfg" / "config.toml"
+        cfg.parent.mkdir(parents=True, exist_ok=True)
+        cfg.write_text(
+            f'[agent]\nkind = "antigravity"\nkinds = "antigravity,other"\n\n'
+            f'[accounts.other]\nkind = "claude"\nprogram = "{FAKE}"\nlogin_dir = "{other_login}"\n'
+        )
+        hooks = {
+            "HOME": str(me),
+            "WORKROOM_AGENT_KIND": "antigravity",
+            "WORKROOM_AGENT_PROGRAM": str(prog),
+            "WORKROOM_AGENT_ARGS": "acp",
+            "WORKROOM_AGENT_LOGIN_FILE": str(agy_token),
+            "WORKROOM_AGENT_EGRESS": "",
+            "WORKROOM_CONFIG": str(cfg),
+        }
+        w = Clocked(base, others, "agylimit", hooks)
+        h, project = w.h, w.project
+        h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("agy-flow", "todo",
+            step_yaml("todo", "To do", "backlog"),
+            step_yaml("work", "Work", "active", on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "passed"}),
+            step_yaml("passed", "Passed", "done"))})
+        warning = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h47m42s."
+        prompt = f"getweb https://example.com\nagylimit {warning}\nsay OUTCOME: done"
+        t = h.new_task(project, prompt, title="Cut Antigravity", workflow="agy-flow")
+        h.ok("POST", f"/api/tasks/{t}/move", {"step": "work"})
+        v = h.wait(t, lambda v: idle(v) and v["turns"])
+        rest = record_of(h, t, "account.rest")
+        notes = [e["data"]["text"] for e in v["events"] if e["kind"] == "note"]
+        results = [e["data"] for e in v["events"] if e["kind"] == "result"]
+        status = h.ok("GET", f"/api/tasks/{t}/status")
+        row = [a for a in h.ok("GET", "/api/accounts")["accounts"] if a["id"] == rest[0]["account"]]
+        check(v["turns"][-1]["state"] == "failed" and len(v["turns"]) == 1
+              and len(rest) == 1 and rest[0]["kind"] == "Gemini, 5-hour" and rest[0]["until"] == reset_ts
+              and v["task"]["step"] == "work"
+              and asked_file.read_text().count("asked") >= 1
+              and any("reached its usage limit (Gemini, 5-hour)" in n and "rests until" in n for n in notes),
+              "an Antigravity quota line asks the plan anew, rests the account until its reset, and does not ask for an outcome",
+              str((rest, v["task"]["step"], asked_file.read_text(), row[0].get("usage") if row else None, row[0].get("version") if row else None)))
+        last_reply = (status.get("last_reply") or {}).get("text") or ""
+        check("⚠" not in last_reply and not any("⚠" in (r.get("text") or "") for r in results),
+              "the warning line is not shown as the agent's last reply or as the turn's result",
+              str((last_reply, results)))
+        check(row and row[0]["resting_until"] == reset_ts and row[0]["resting_kind"] == "Gemini, 5-hour",
+              "the Antigravity account shows until when it rests and which limit", str(row[:1]))
+        t2 = h.new_task(project, "say hello", title="Waits on Antigravity")
+        st, said = h.call("POST", f"/api/tasks/{t2}/start")
+        check(st == 409 and "rests until" in said.get("error", "") and not h.task(t2)["turns"],
+              "a second task on the resting Antigravity account waits", str(said))
+        t3 = h.new_task(project, "say other ran", title="Runs on other", kind="other", start=True)
+        v3 = h.wait(t3, lambda v: idle(v) and v["turns"])
+        check(v3["turns"][-1]["state"] == "done", "a task on another account runs while Antigravity rests", str(v3["turns"]))
+        w.move_to(reset_ts + MARGIN)
+        v = h.wait(t, lambda v: len(v["turns"]) == 2 and v["task"]["step"] == "passed" and v["task"]["state"] == "done")
+        sent = h.entries("prompt.send", task=t)
+        check(v["turns"][-1]["state"] == "done" and len(v["sessions"]) == 1
+              and sent[-1]["detail"].get("after_limit") is True and sent[-1]["detail"]["resumes"],
+              "after the reset the cut Antigravity turn goes on once in the same conversation and moves the item on",
+              str(([x["state"] for x in v["turns"]], v["task"]["step"], sent[-1]["detail"])))
+        h.kill(signal.SIGTERM)
+    except Exception as e:
+        detail = getattr(e, "stderr", None) or str(e)
+        check(False, "the Antigravity usage limit checks could not run to their end", f"{type(e).__name__}: {detail[:500]}")
+
+
+# fits: crates/workroom/src/engine/rest.rs crates/workroom/src/engine/acp.rs
+# seconds: 6
+def antigravity_stop_while_asking_plan(base, others):
+    """If the person stops an Antigravity turn while its plan is being asked, the turn ends stopped by the person,
+    no account rests, and nothing goes on by itself after the reset."""
+    try:
+        reset_ts = int(time.time()) + 2 * HOUR
+        reset_iso = datetime.datetime.fromtimestamp(reset_ts, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        usage_file = base / "agy-stop-usage.json"
+        usage_file.write_text(json.dumps({
+            "command": {"name": "usage", "data": {"groups": [
+                {"display_name": "Gemini Models", "buckets": [
+                    {"bucket_id": "g-5h", "window": "5h", "remaining_fraction": 0.005, "reset_time": reset_iso}
+                ]}
+            ]}}
+        }))
+        hold = base / "plan-hold"
+        hold.write_text("")
+        prog = _agy_stand_in(base, "agy-stop", usage_file)
+        agy_token = base / "stop-person" / ".gemini" / "antigravity-cli" / "antigravity-oauth-token"
+        agy_token.parent.mkdir(parents=True, exist_ok=True)
+        agy_token.write_text("stand-in token\n")
+        hooks = {
+            "HOME": str(base / "stop-person"),
+            "WORKROOM_AGENT_KIND": "antigravity",
+            "WORKROOM_AGENT_PROGRAM": str(prog),
+            "WORKROOM_AGENT_ARGS": "acp",
+            "WORKROOM_AGENT_LOGIN_FILE": str(agy_token),
+            "WORKROOM_AGENT_EGRESS": "",
+            "WORKROOM_CONFIG": str(base / "agy-stop-cfg" / "config.toml"),
+            "WORKROOM_TEST_PLAN_HOLD": str(hold),
+        }
+        w = Clocked(base, others, "agystop", hooks)
+        h, project = w.h, w.project
+        warning = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h47m42s."
+        t = h.new_task(project, f"getweb https://example.com\nagylimit {warning}\nsay done", title="Stopped while asking plan", start=True)
+        until(lambda: hold.exists() and hold.read_text() == "waits", "Workroom to hold after asking the plan", 30)
+        h.ok("POST", f"/api/tasks/{t}/stop")
+        hold.unlink()
+        v = h.wait(t, lambda v: idle(v) and v["turns"])
+        status = h.ok("GET", f"/api/tasks/{t}/status")
+        last_reply = (status.get("last_reply") or {}).get("text") or ""
+        results = [e["data"] for e in v["events"] if e["kind"] == "result"]
+        check(v["turns"][-1]["state"] == "stopped" and not record_of(h, t, "account.rest")
+              and not [a for a in h.ok("GET", "/api/accounts")["accounts"] if a["resting_until"]]
+              and v["task"]["resumes_at"] is None,
+              "stopping while the plan is asked ends the turn stopped by the person with no rest",
+              str((v["turns"][-1]["state"], record_of(h, t, "account.rest"), v["task"]["resumes_at"])))
+        check("⚠" not in last_reply and not any("⚠" in (r.get("text") or "") for r in results),
+              "the warning line is not shown as the agent's last reply or as the turn's result after a stop",
+              str((last_reply, results)))
+        w.move_to(reset_ts + MARGIN)
+        time.sleep(0.5)
+        check(len(h.task(t)["turns"]) == 1, "nothing goes on by itself after the reset when the person stopped the turn")
+        h.kill(signal.SIGTERM)
+    except Exception as e:
+        check(False, "the stop-while-asking-plan check could not run to its end", f"{type(e).__name__}: {str(e)[:300]}")

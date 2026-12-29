@@ -317,7 +317,12 @@ A named agent (below) can name an account with `account: work`; the account must
 
 **An account that reaches its usage limit rests until the limit resets.** Claude Code says so while a turn runs
 (a `rate_limit_event` whose status is `rejected`, with the window, such as `five_hour` or `seven_day`, and when it
-resets; paid overage does not count). The turn ends, and Workroom:
+resets; paid overage does not count). Antigravity CLI ends the turn normally with a single short line starting with
+"⚠" (`end_turn`, at most 300 characters): Workroom then asks `agy usage --json` anew, and rests the whole account (also
+when only one group of models is used up) if a limit the turn's model draws on is 98% used or more and has not reset,
+using that limit's name and reset time; else if the line says "quota reached" (when the plan cannot be asked or its
+numbers are old), it rests until the "Resets in ..." time in the line. The "⚠" line is not shown as the agent's last
+reply or as the turn's result. The turn ends, and Workroom:
 - keeps the account resting until that time, says so on the item and in the record (`account.rest`), and shows it on
   the account (`resting_until` in `/api/accounts`); when the program gives no time, it rests for an hour;
 - refuses to start another turn on the account while it rests, saying until when, as a used-up budget does, so no
@@ -1008,7 +1013,9 @@ it cannot be asked, its last numbers stay for up to a day, without those of a wi
 next ask waits twice as long, up to an hour. `asking` is true while it is being asked again (or waiting out the minute
 after a turn ended). "Check again" on the page
 (`?fresh=1`) asks at once, and so does the page by itself when a program's sign-in, update or install there has ended:
-of the programs only (`?fresh=programs`), not of your model servers.
+of the programs only (`?fresh=programs`), not of your model servers. When an Antigravity CLI turn ends (`end_turn`) on
+a single line of at most 300 characters starting with "⚠", Workroom also asks `agy usage --json` at once, whatever the
+age of the last answer.
 
 A running turn of Claude Code says how much is used too (`unifiedWindows` in its `rate_limit_event`), and the open page
 shows it at once: "A task's turn said at 14:05: Weekly limit 63% used". It is of the limits the turn names, often the

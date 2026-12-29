@@ -71,7 +71,7 @@ impl KeptBack {
 
 /// Whether a turn on `model` draws on a limit that is for the model or models `of`, as its maker calls them ("Opus",
 /// "Claude Opus", "Claude/GPT"); empty is for all of them. A model that is not known may be any.
-fn draws(of: &str, model: &str) -> bool {
+pub(super) fn draws(of: &str, model: &str) -> bool {
     let model = model.to_lowercase();
     if of.is_empty() || ["", "default", "auto", "best", "opusplan"].contains(&model.as_str()) {
         return true;
@@ -91,7 +91,7 @@ fn draws(of: &str, model: &str) -> bool {
 
 /// The limits of an account's `usage` that a turn may draw on: name, model, percent used, when it resets (0 where that
 /// is not known). Of two with one name, the one that is used more.
-fn limits_of(usage: &Value) -> Vec<(&str, &str, f64, i64)> {
+pub(super) fn limits_of(usage: &Value) -> Vec<(&str, &str, f64, i64)> {
     let mut limits: Vec<(&str, &str, f64, i64)> = Vec::new();
     for q in usage["quotas"].as_array().into_iter().flatten() {
         let of = match &q["for"] {
@@ -293,19 +293,19 @@ impl Engine {
     /// last answer is too old, which can take some seconds. No lock is held.
     pub(super) fn look_at_plan(&self, account: &str, model: &str) {
         if self.plan_look_due(account, model) {
-            self.ask_plan(account);
+            self.ask_plan(account, Afresh::Due);
         }
     }
 
-    fn ask_plan(&self, account: &str) {
+    pub(super) fn ask_plan(&self, account: &str, afresh: Afresh) -> Option<Value> {
         let void = self.plans_void();
         let agents = self.agents();
         let home = agents.every.user_home.clone();
         let home = home.or_else(crate::paths::user_home);
         let rows = self.account_rows(&agents, home.as_deref());
-        let Some(row) = rows.iter().find(|r| r.id == account && r.server.is_none()) else {
-            return;
-        };
+        let row = rows
+            .iter()
+            .find(|r| r.id == account && r.server.is_none())?;
         let (version, status) = agents_page::probe(
             row.kind,
             row.program.as_deref(),
@@ -315,8 +315,9 @@ impl Engine {
             false,
         );
         let version = version.as_ref().ok().map(String::as_str);
-        let usage = usage_of(row, version, &status, Afresh::Due);
+        let usage = usage_of(row, version, &status, afresh);
         self.plan_told(account, &status, &usage, void);
+        Some(usage)
     }
 
     /// The accounts whose limits hold turns now are asked now and then, each on a thread of its own.
@@ -326,7 +327,9 @@ impl Engine {
                 let me = self.clone();
                 let _ = std::thread::Builder::new()
                     .name("plan-look".into())
-                    .spawn(move || me.ask_plan(&account));
+                    .spawn(move || {
+                        me.ask_plan(&account, Afresh::Due);
+                    });
             }
         }
     }

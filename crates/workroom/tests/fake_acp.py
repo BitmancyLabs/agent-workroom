@@ -80,6 +80,8 @@ What it does is written in the prompt, one command a line; other lines are ignor
                            again, so the agent stops on the same refusal after it was told why
   only TEXT                the whole answer is TEXT and nothing else, as Copilot CLI sends a failed request to its
                            model service ("Error: You have exceeded your monthly quota ...")
+  agylimit TEXT            the first time in a conversation: end the turn with TEXT as its own message (messageId)
+                           and an ordinary end_turn, as Antigravity CLI sends a quota warning
   spent TEXT               the same, until an agent that took the item over from another account is asked: the whole
                            prompt is then answered as if this line were not there
   wr TOOL JSON             call Workroom's own tool TOOL with the input JSON on the `workroom` server its conversation
@@ -502,6 +504,13 @@ def run_prompt(msg):
             os.remove(rest)
         elif verb == "say":
             last = rest; say(sid, rest)
+        elif verb == "agylimit":
+            if not conversation.get("agylimit"):
+                conversation["agylimit"] = True
+                save()
+                update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"\n{rest}\n"}, "messageId": f"step-{conversation['turns']}"})
+                out({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "end_turn"}})
+                return
         elif verb == "pisay":
             half = len(rest) // 2
             pi_message(sid, rest[:half], rest[half:])
