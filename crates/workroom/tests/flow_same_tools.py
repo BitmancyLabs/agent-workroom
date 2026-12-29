@@ -82,8 +82,9 @@ def web_guards(h, web, project, kind):
     v, said, asked = run("wr web_search " + json.dumps(SEARCH))
     notes = [e["data"]["text"] for e in v["events"] if e["kind"] == "note" and "search" in str(e["data"].get("text"))]
     web.used_up = False
-    check("The free searches are used up." in said and "try again in 2 hours" in said and any("The free searches are used up." in n and "Parallel" in n for n in notes)
-          and {r["host"] for r in web.asked[before:]} == {"mcp.parallel.ai"}, "a service that refuses is said to the agent and to the person, and no other is asked",
+    why = "the free searches of Parallel (mcp.parallel.ai) are used up for the moment. Try again in 2 hours"
+    check(why in said and any(why in n for n in notes) and "The free searches are used up." not in said + json.dumps(v["events"])
+          and {r["host"] for r in web.asked[before:]} == {"mcp.parallel.ai"}, "used-up free searches are said to the agent and to the person in Workroom's words, and no other service is asked",
           json.dumps([said[-500:], notes, [r["host"] for r in web.asked[before:]]]))
 
     status, why = h.call("POST", "/api/settings", {"key": "web.search", "value": "searxng"})

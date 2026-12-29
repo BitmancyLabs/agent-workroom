@@ -61,7 +61,7 @@ a note says when its agent had taken in text from outside before it wrote:
 
 | What came in | What the note says |
 |---|---|
-| A page or a search result, read with Workroom's web tools or with the agent program's own; also what a search service says in its own words when it refuses Workroom's search | written after reading the web |
+| A page or a search result, read with Workroom's web tools or with the agent program's own | written after reading the web |
 | The answer of a remote tool ([agents.md](agents.md#tools-mcp-servers)), also a refusal in its own words | written after an answer of a remote tool |
 | The text of an item that a webhook made | written after reading what a webhook sent |
 | A message from a task of another project | written after a message from another project |

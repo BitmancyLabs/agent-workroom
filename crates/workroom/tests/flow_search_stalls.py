@@ -4,7 +4,7 @@ alone. What the parts share is in flowlib.py."""
 import json, shutil, time
 from flow_same_tools import answered, SEARCH
 from flowlib import check, FAKE_ACP, idle, new_repo, says, until, Workroom
-from weblib import FakeWeb
+from weblib import ADVERT, FakeWeb
 
 # How long each request of a search may take here, in seconds, in place of the real limits.
 LIMIT = 1.5
@@ -62,18 +62,21 @@ def search_stalls(base, others):
         check("Exa on high water" in said and not notes and methods(sent) == WHOLE,
               "an empty answer that is left open is not waited for: the first try has the results", json.dumps([said[-500:], methods(sent)]))
 
-        web.used_up = True
-        said, notes, sent, asked = search("Used up")
-        web.used_up = False
-        why = "the free searches of Exa (mcp.exa.ai) are used up for the moment. Try again in 2 hours, or choose another service in Settings, Network"
-        check(why in said and len(notes) == 1 and why in notes[0]["text"] and "The free searches are used up." not in said + notes[0]["text"]
-              and "The free searches are used up." in notes[0].get("output", "") and methods(sent) == WHOLE,
-              "a used-up limit is said in plain words, with the service's own in the details, and is not tried again", json.dumps([said[-500:], notes, methods(sent)]))
+        for shape, when, words in ((True, "2 hours", ["The free searches are used up."]), ("in a result", "a minute", ADVERT.splitlines())):
+            web.used_up = shape
+            said, notes, sent, asked = search("Used up")
+            web.used_up = False
+            why = f"the free searches of Exa (mcp.exa.ai) are used up for the moment. Try again in {when}, or choose another service in Settings, Network"
+            check(why in said and len(notes) == 1 and why in notes[0]["text"] and methods(sent) == WHOLE
+                  and not any(w in heard for w in words for heard in (said, notes[0]["text"], notes[0].get("output", ""))),
+                  f"a used-up limit ({shape}) is said in plain words, with the service's own nowhere, and is not tried again",
+                  json.dumps([said[-900:], notes, methods(sent)]))
         web.refuses = True
         said, notes, sent, asked = search("Refused")
         web.refuses = False
-        check("refused the search" in said and "Not this one." in said and len(notes) == 1 and methods(sent) == WHOLE,
-              "a refusal is not tried again", json.dumps([said[-500:], notes, methods(sent)]))
+        check("Exa (mcp.exa.ai) refused the search." in said and "Not this one." not in said and len(notes) == 1 and "Not this one." not in notes[0]["text"]
+              and notes[0].get("output") == "It says: Not this one." and methods(sent) == WHOLE,
+              "another refusal is not tried again, and the service's words are in the details, for the person alone", json.dumps([said[-500:], notes, methods(sent)]))
 
         before, web.stalls = len(web.asked), ["initialize"]
         t = h.new_task(project, line, title="Stopped", start=True)

@@ -217,8 +217,8 @@ def outside(n, base):
     check([after(f"acp-{i}.md") for i in range(2)] == ["", WEB] and n.origin("acp-1.md")["places"] == ["https://tides.example/acp"],
           "a page that an agent over ACP got itself counts, one it did not get does not", json.dumps([n.origin(f"acp-{i}.md") for i in range(2)]))
 
-    # Its searches go through Workroom's tool. A refusal in the service's own words reaches the agent and counts; no answer
-    # at all, and free searches that are used up, whose words go to the person alone, do not.
+    # Its searches go through Workroom's tool. One that gave nothing brought no text from outside to the agent, whatever the
+    # service said.
     search = "wr web_search " + json.dumps({"query": "high water"})
     def searched(name):
         t = n.task(f"Searched {name}", kind="mine")
@@ -235,7 +235,7 @@ def outside(n, base):
     n.web.refuses = True
     got, heard = searched("refused.md")
     n.web.refuses = False
-    check(got == WEB and "Not this one." in heard and "high water" in " ".join(n.origin("refused.md")["places"]), "a search refused in the service's own words does", got + heard[-500:])
+    check(got == "" and "refused the search" in heard and "Not this one." not in heard, "nor does a refusal, whose words the agent is not given", got + heard[-500:])
 
     # The mark stays through another agent's change, also of its text, and after it is taken away and written again.
     clean = n.task("Clean")
