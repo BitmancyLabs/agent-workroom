@@ -1196,6 +1196,48 @@ impl Engine {
         .is_ok_and(|n| n > 0)
     }
 
+    /// A turn or message that stood ahead of waiting news left the line without starting: the news is looked at again
+    /// with nothing new having to happen, or held when the coordinator takes no messages now.
+    pub(super) fn lead_after_line(&self, task_id: i64) {
+        let Some(project) = self.lead_project(task_id) else {
+            return;
+        };
+        if !self.receives(task_id) {
+            self.lead_hold_waiting(task_id);
+            return;
+        }
+        let waits = self
+            .db(|c| {
+                db::one(
+                    c,
+                    "SELECT id FROM messages WHERE to_task = ?1 AND state = 'waiting' AND from_actor = ?2 LIMIT 1",
+                    params![task_id, NEWS],
+                )
+            })
+            .ok()
+            .flatten()
+            .is_some();
+        if waits {
+            self.lead_soon(project["id"].as_i64().unwrap_or(0));
+        }
+    }
+
+    /// Hold waiting new news of a coordinator that cannot take messages now, so `leads_tick` starts it once messaging
+    /// is turned back on.
+    pub(super) fn lead_hold_waiting(&self, task_id: i64) {
+        if self.lead_project(task_id).is_none() {
+            return;
+        }
+        self.save_once(&format!("that news for coordinator {task_id} waits"), |c| {
+            db::exec(
+                c,
+                "UPDATE messages SET from_actor = ?1 WHERE to_task = ?2 AND state = 'waiting' AND from_actor = ?3",
+                params![NEWS_WAITS, task_id, NEWS],
+            )
+            .map(|_| ())
+        });
+    }
+
     /// News reached the day's limit: it is held, and the record and the conversation say so.
     fn lead_capped(&self, project_id: i64, lead: i64, message: i64, most: i64) {
         self.mark_news(message, NEWS_WAITS);
@@ -1472,6 +1514,214 @@ mod tests {
         lock(&e.lead_refused).clear();
         e.messages_after_turn(lead);
         held();
+    }
+
+    /// A coordinator's queued message waiting in line: returns its queued row id.
+    fn queue_in_line(e: &Engine, lead: i64, text: &str) -> i64 {
+        let q = e
+            .db(|c| composer::queue_message(c, lead, text, "{}", false))
+            .unwrap();
+        e.db(|c| {
+            db::exec(
+                c,
+                "INSERT INTO turn_line (task_id, session_id, pos, since, how, account, read_only, queued, \
+                 prompt, preface, request, by, principal, extra, again, chain, hop) \
+                 VALUES (?1, 7, 1, 1, 'message', 'claude', 0, ?2, '', '', '', 'person', '', '{}', '', 0, 0)",
+                params![lead, q],
+            )
+        })
+        .unwrap();
+        q
+    }
+
+    /// News that arrived while a queued message to the coordinator waited in line goes by itself when that message is
+    /// taken back, and stays quiet while another queued message stays ahead of it or when the person took the turn out.
+    #[test]
+    fn news_behind_a_dropped_queued_message_goes_by_itself() {
+        let (_dir, e, project, lead, task) = led("lead-drop-queued", "");
+        let hash = e.consent_view().unwrap()["hash"].clone();
+        e.accept_consent(hash.as_str().unwrap()).unwrap();
+        e.db(|c| {
+            c.execute_batch(&format!(
+                "INSERT INTO sessions (id, task_id, role, agent, state, created_ts) VALUES (7, {lead}, 'author', 'claude', 'idle', 1);"
+            ))
+            .map_err(|e| e.to_string())
+        })
+        .unwrap();
+        let first = queue_in_line(&e, lead, "first");
+        let second = e
+            .db(|c| composer::queue_message(c, lead, "second", "{}", false))
+            .unwrap();
+        e.lead_news(task, "ready", "its turn ended");
+        lock(&e.lead_settling).clear();
+        e.lead_wake(project);
+        assert!(e.in_line(lead));
+        assert_eq!(
+            (&*news(&e, lead)[0].0, &*news(&e, lead)[0].1),
+            (NEWS, "waiting")
+        );
+
+        // While the second queued message still stands ahead of it, dropping the first leaves it in line.
+        e.queued_drop(lead, first).unwrap();
+        assert!(e.in_line(lead));
+        e.leads_tick();
+        assert!(!lock(&e.lead_settling).contains(&project));
+
+        // Dropping the last queued message frees the coordinator and wakes the waiting news with nothing new happening.
+        e.queued_drop(lead, second).unwrap();
+        assert!(!e.in_line(lead));
+        assert!(
+            lock(&e.lead_settling).remove(&project),
+            "waiting news wakes when the queued message ahead of it is taken back"
+        );
+
+        // Taking a turn out of the line by hand keeps the news quiet until something new, its next turn or a restart.
+        let _third = queue_in_line(&e, lead, "third");
+        assert!(e.out_of_line(lead).unwrap());
+        assert!(!e.in_line(lead));
+        assert!(
+            !lock(&e.lead_settling).contains(&project),
+            "taking the turn out of the line does not wake news by itself"
+        );
+    }
+
+    /// News that waited behind a queued message wakes by itself when that message is refused or already gone.
+    #[test]
+    fn news_behind_a_refused_queued_message_goes_by_itself() {
+        let (_dir, e, project, lead, task) = led(
+            "lead-refused-queued",
+            "[budgets.each]\nscope = \"item\"\nmeasure = \"turns\"\nlimit = 1\nperiod = \"total\"\n",
+        );
+        let hash = e.consent_view().unwrap()["hash"].clone();
+        e.accept_consent(hash.as_str().unwrap()).unwrap();
+        e.db(|c| {
+            c.execute_batch(&format!(
+                "INSERT INTO sessions (id, task_id, role, agent, state, created_ts) VALUES (7, {lead}, 'author', 'claude', 'idle', 1);
+                 INSERT INTO meter (turn_id, task_id, started_ts, state, account, kind, model, cost_usd, no_cost)
+                 VALUES (70, {lead}, 1, 'done', 'claude', 'claude', 'one', 1, '');"
+            ))
+            .map_err(|e| e.to_string())
+        })
+        .unwrap();
+        let q = queue_in_line(&e, lead, "hello");
+        e.lead_news(task, "ready", "its turn ended");
+        lock(&e.lead_settling).clear();
+        e.lead_wake(project);
+        assert!(e.in_line(lead));
+        assert_eq!(
+            (&*news(&e, lead)[0].0, &*news(&e, lead)[0].1),
+            (NEWS, "waiting")
+        );
+
+        // The budget refuses the queued message when its place in line comes: the news is looked at again.
+        e.send_from_line(lead, q, "");
+        assert!(!e.in_line(lead));
+        assert!(
+            lock(&e.lead_settling).remove(&project),
+            "waiting news wakes when the queued message ahead of it is refused"
+        );
+
+        // And when the queued message is already gone when its place in line comes.
+        let gone = queue_in_line(&e, lead, "gone");
+        e.db(|c| db::exec(c, "DELETE FROM queued WHERE id = ?1", params![gone]))
+            .unwrap();
+        e.send_from_line(lead, gone, "");
+        assert!(!e.in_line(lead));
+        assert!(
+            lock(&e.lead_settling).remove(&project),
+            "waiting news wakes when the queued message ahead of it is already gone"
+        );
+    }
+
+    /// News left as new across a restart while messaging is turned off is held so the clock wakes it once messaging
+    /// comes back.
+    #[test]
+    fn news_kept_across_restart_while_messaging_is_off_goes_when_it_returns() {
+        let (_dir, e, project, lead, task) = led("lead-off-restart", "");
+        let hash = e.consent_view().unwrap()["hash"].clone();
+        e.accept_consent(hash.as_str().unwrap()).unwrap();
+        let run = |sql: &str| {
+            e.db(|c| c.execute_batch(sql).map_err(|e| e.to_string()))
+                .unwrap()
+        };
+        run(&format!(
+            "INSERT INTO sessions (id, task_id, role, agent, state, created_ts) VALUES (7, {lead}, 'author', 'claude', 'idle', 1);
+             UPDATE tasks SET agent_messages = 'off' WHERE id = {lead};"
+        ));
+        assert!(!e.receives(lead));
+        e.lead_news(task, "ready", "its turn ended");
+        lock(&e.lead_settling).clear();
+        // As after a restart or a called-off restart (`flow_recover_waiting`): `messages_after_turn` runs.
+        e.messages_after_turn(lead);
+        let goes = || {
+            e.leads_tick();
+            lock(&e.lead_settling).remove(&project)
+        };
+        assert!(!goes(), "messaging is still off");
+        assert_eq!(
+            (&*news(&e, lead)[0].0, &*news(&e, lead)[0].1),
+            (NEWS_WAITS, "waiting")
+        );
+
+        run(&format!(
+            "UPDATE tasks SET agent_messages = '' WHERE id = {lead}"
+        ));
+        assert!(e.receives(lead));
+        assert!(goes(), "news wakes once messaging is turned back on");
+    }
+
+    /// News waiting in line as `wake` when messaging is turned off is held when its place comes, and goes once
+    /// messaging is turned back on.
+    #[test]
+    fn news_in_line_when_messaging_turns_off_goes_when_it_returns() {
+        let (_dir, e, project, lead, task) = led("lead-line-off", "keep_for_me = \"claude=20\"\n");
+        let hash = e.consent_view().unwrap()["hash"].clone();
+        e.accept_consent(hash.as_str().unwrap()).unwrap();
+        let run = |sql: &str| {
+            e.db(|c| c.execute_batch(sql).map_err(|e| e.to_string()))
+                .unwrap()
+        };
+        let plan_used = |percent: f64| {
+            let usage = json!({"quotas": [{"name": "Weekly limit", "used_percent": percent, "resets": "2099-01-08T00:00:00Z"}]});
+            e.plan_told("claude", &json!({}), &usage, e.plans_void());
+        };
+        run(&format!(
+            "INSERT INTO sessions (id, task_id, role, agent, state, created_ts) VALUES (7, {lead}, 'author', 'claude', 'idle', 1);"
+        ));
+        plan_used(85.0);
+        e.lead_news(task, "ready", "its turn ended");
+        lock(&e.lead_settling).clear();
+        e.lead_wake(project);
+        assert!(e.in_line(lead), "the person keeps the rest of the plan");
+        assert_eq!(news(&e, lead)[0].0, NEWS, "the line gives it");
+
+        run(&format!(
+            "UPDATE tasks SET agent_messages = 'off' WHERE id = {lead}"
+        ));
+        assert!(!e.receives(lead));
+        plan_used(10.0);
+        e.line_soon();
+        let by = std::time::Instant::now() + Duration::from_secs(30);
+        while e.in_line(lead) {
+            assert!(std::time::Instant::now() < by, "it stays in the line");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let goes = || {
+            e.leads_tick();
+            lock(&e.lead_settling).remove(&project)
+        };
+        assert_eq!(
+            (&*news(&e, lead)[0].0, &*news(&e, lead)[0].1),
+            (NEWS_WAITS, "waiting"),
+            "news is held when messaging is off as its place comes"
+        );
+        assert!(!goes(), "messaging is still off");
+
+        run(&format!(
+            "UPDATE tasks SET agent_messages = '' WHERE id = {lead}"
+        ));
+        assert!(e.receives(lead));
+        assert!(goes(), "news wakes once messaging is turned back on");
     }
 
     /// The news of a turn that was cut before its agent had begun waits again, and is not dropped as seen meanwhile.

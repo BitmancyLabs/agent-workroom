@@ -515,10 +515,13 @@ impl Engine {
     /// After a turn has ended on an item: a message that waits and wakes it starts its next turn, when nothing else
     /// started one.
     pub(in crate::engine) fn messages_after_turn(self: &Arc<Self>, task_id: i64) {
-        if !self.receives(task_id)
-            || !matches!(self.running_session(task_id), Ok(None))
-            || self.in_line(task_id)
-        {
+        if !matches!(self.running_session(task_id), Ok(None)) || self.in_line(task_id) {
+            return;
+        }
+        if !self.receives(task_id) {
+            // News kept as new across a restart while messaging is off must be held, or `leads_tick` never sees it
+            // once messaging comes back.
+            self.lead_hold_waiting(task_id);
             return;
         }
         let waiting = self.waiting_for(task_id);
