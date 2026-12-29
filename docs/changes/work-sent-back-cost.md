@@ -1,0 +1,1 @@
+- `GET /api/track-record?by=pattern&days=N` and `workroom look-back [--days N] [--org ORG] [--json] [--home DIR]` report what recent tasks spent on work that came back (failed check or step command/check, returned by another agent, or returned/reopened by a person), counting working seconds (without waits for answers) and costs by fixed rules without modifying the database.

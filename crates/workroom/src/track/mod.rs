@@ -24,6 +24,8 @@ use crate::agent_files::NamedAgent;
 pub mod count;
 pub mod marks;
 pub mod older;
+pub mod patterns;
+pub mod turn_times;
 
 /// The life of an agent nobody can tell apart from a later one of the same id.
 pub const LIFE_UNKNOWN: i64 = 0;

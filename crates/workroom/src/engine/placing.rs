@@ -241,6 +241,56 @@ pub(super) fn org_of_budget(agents: &settings::Agents, budget: &budgets::Budget)
     }
 }
 
+/// Where every project, task and team chat is now, read from `c` with `project_orgs` (folder -> organization) and the
+/// known organization folders looked up once.
+pub(crate) fn placed_in(
+    c: &Connection,
+    project_orgs: &BTreeMap<String, String>,
+) -> Result<Placing, String> {
+    let mut known: HashSet<String> = orgs::root()
+        .map(|root| orgs::folders(&root).into_iter().collect())
+        .unwrap_or_default();
+    known.insert(DEFAULT.to_string());
+    let (projects, tasks, rooms) = (
+        project_folder::all(c)?,
+        db::rows(c, "SELECT id, project_id, lead_of, org FROM tasks", [])?,
+        db::rows(c, "SELECT id, org FROM rooms", [])?,
+    );
+    let mut placing = Placing {
+        known,
+        projects: HashMap::new(),
+        folders: HashMap::new(),
+        tasks: HashMap::new(),
+        rooms: HashMap::new(),
+        only: HashMap::new(),
+    };
+    let id = |row: &Value, key: &str| row[key].as_i64().unwrap_or(0);
+    for p in projects.iter().filter(|p| p["kind"] != chats::CHATS) {
+        let folder = p.folder();
+        let org = project_orgs.get(folder).map_or(DEFAULT, String::as_str);
+        let at = placing.listed(org);
+        placing.folders.insert(folder.to_string(), at.clone());
+        placing.projects.insert(id(p, "id"), at);
+    }
+    for t in &tasks {
+        // A project's coordinator talks in a quick chat, which is that project's.
+        let project = match id(t, "lead_of") {
+            0 => id(t, "project_id"),
+            led => led,
+        };
+        let at = match placing.projects.get(&project) {
+            Some(org) => org.clone(),
+            None => placing.listed(t["org"].as_str().unwrap_or("")),
+        };
+        placing.tasks.insert(id(t, "id"), at);
+    }
+    for r in &rooms {
+        let at = placing.listed(r["org"].as_str().unwrap_or(""));
+        placing.rooms.insert(id(r, "id"), at);
+    }
+    Ok(placing)
+}
+
 impl Engine {
     /// The organization a project belongs to. The quick chats' own project is in the built-in one.
     pub(super) fn org_of_project(&self, project: &Value) -> String {
@@ -268,48 +318,8 @@ impl Engine {
     /// Where every project, task and team chat is now. It does not say whose the computer's things are
     /// ([`Placing::only`]), which are read from more files.
     pub(crate) fn placed(&self) -> R<Placing> {
-        let mut known: HashSet<String> = orgs::root()
-            .map(|root| orgs::folders(&root).into_iter().collect())
-            .unwrap_or_default();
-        known.insert(DEFAULT.to_string());
-        let (projects, tasks, rooms) = self.db(|c| {
-            Ok((
-                project_folder::all(c)?,
-                db::rows(c, "SELECT id, project_id, lead_of, org FROM tasks", [])?,
-                db::rows(c, "SELECT id, org FROM rooms", [])?,
-            ))
-        })?;
-        let mut placing = Placing {
-            known,
-            projects: HashMap::new(),
-            folders: HashMap::new(),
-            tasks: HashMap::new(),
-            rooms: HashMap::new(),
-            only: HashMap::new(),
-        };
-        let id = |row: &Value, key: &str| row[key].as_i64().unwrap_or(0);
-        for p in projects.iter().filter(|p| p["kind"] != chats::CHATS) {
-            let at = placing.listed(&self.org_of_project(p));
-            placing.folders.insert(p.folder().to_string(), at.clone());
-            placing.projects.insert(id(p, "id"), at);
-        }
-        for t in &tasks {
-            // A project's coordinator talks in a quick chat, which is that project's.
-            let project = match id(t, "lead_of") {
-                0 => id(t, "project_id"),
-                led => led,
-            };
-            let at = match placing.projects.get(&project) {
-                Some(org) => org.clone(),
-                None => placing.listed(t["org"].as_str().unwrap_or("")),
-            };
-            placing.tasks.insert(id(t, "id"), at);
-        }
-        for r in &rooms {
-            let at = placing.listed(r["org"].as_str().unwrap_or(""));
-            placing.rooms.insert(id(r, "id"), at);
-        }
-        Ok(placing)
+        let project_orgs = self.agents().orgs.clone();
+        self.db(|c| placed_in(c, &project_orgs))
     }
 
     /// Which turns of an organization are one workspace's: those of the tasks whose project is in it now, a project's

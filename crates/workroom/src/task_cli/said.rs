@@ -921,7 +921,7 @@ fn check_words(check: &Value, finished: bool) -> String {
 }
 
 /// `1 h 9 min 5 s`: whole, so that the lines add up for whoever counts them.
-fn lasted(secs: &Value) -> String {
+pub(crate) fn lasted(secs: &Value) -> String {
     let secs = secs.as_i64().unwrap_or(0);
     let parts = [
         (secs / 3600, "h"),
@@ -940,7 +940,7 @@ fn lasted(secs: &Value) -> String {
 }
 
 /// Dollars as the page writes them; what no program reported is said in its words, never as $0.
-fn dollars(cost: &Value) -> String {
+pub(crate) fn dollars(cost: &Value) -> String {
     match cost.as_f64() {
         None => "not known".into(),
         Some(n) if n > 0.0 && n < 0.1 => format!("${n:.4}"),

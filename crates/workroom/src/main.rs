@@ -29,6 +29,7 @@ mod https;
 mod installed;
 mod keys;
 mod keys_cli;
+mod look_back_cli;
 mod machine_checks;
 mod memory;
 mod orgs;
@@ -97,6 +98,7 @@ const COMMANDS: &[(&str, Option<&str>, Run)] = &[
     ("consent", Some("consent COMMAND"), consent::main),
     ("config", Some("config COMMAND"), config_cli::main),
     ("usage", Some("usage"), usage_cli::main),
+    ("look-back", Some("look-back"), look_back_cli::main),
     ("password", Some("password COMMAND"), password::main), // leak-gate: allow subcommand name
     ("record", Some("record COMMAND"), record_main),
     ("database", Some("database COMMAND"), database::cli::main),
@@ -265,7 +267,7 @@ mod tests {
     fn the_usage_line_names_every_command_a_person_types_in_its_order() {
         assert_eq!(
             usage_line(),
-            "usage: workroom --version | setup | start | task COMMAND | doctor | service COMMAND | consent COMMAND | config COMMAND | usage | password COMMAND | record COMMAND | database COMMAND | wall-settings [--home DIR]"
+            "usage: workroom --version | setup | start | task COMMAND | doctor | service COMMAND | consent COMMAND | config COMMAND | usage | look-back | password COMMAND | record COMMAND | database COMMAND | wall-settings [--home DIR]"
         );
         let names: Vec<&str> = COMMANDS.iter().map(|c| c.0).collect();
         for (i, name) in names.iter().enumerate() {

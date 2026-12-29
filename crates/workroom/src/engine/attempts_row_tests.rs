@@ -47,7 +47,7 @@ const READS: [(&str, Reads); 41] = [
         Each("whom a message can go to, no attempt before it is kept"),
     ),
     ("engine/messages/mod.rs", Each("whom an agent can write to")),
-    ("engine/placing.rs", Each("whose turns are a workspace's: each attempt used its own")),
+    ("engine/placing.rs", Each("whose turns are a workspace's, and where a task is placed for the look-back: each attempt used its own")),
     ("engine/probe.rs", Each("whether an account is in use")),
     ("engine/prompts.rs", Each("waiting messages that may start a turn")),
     ("engine/reach.rs", Each("what an agent may read")),
