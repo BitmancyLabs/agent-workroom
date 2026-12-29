@@ -343,8 +343,8 @@ impl Engine {
                 && self.running_turn(sid).is_ok_and(|now| now == turn_id)
         };
         let done = wanted.done(&web(), &mark, &go_on);
-        // A refusal in the service's own words is text from outside too: the agent is told them.
-        if done.as_ref().map_or_else(|f| f.words_of_its_own, |_| true) {
+        // A call that failed brings the agent no text from outside: what a service said is for the person alone.
+        if done.is_ok() {
             self.outside_came(task_id, Outside::Web, &wanted.what());
         }
         done.map_err(|failed| {
@@ -360,12 +360,17 @@ impl Engine {
                     ),
                     Wanted::Page(_) => (format!("The web page was not read: {why}."), ""),
                 };
+                let hint = if failed.refused {
+                    " If the service gave a reason in plain words, the person can read it. Other words may help."
+                } else {
+                    ""
+                };
                 let mut note = json!({"text": text, "warn": true});
                 if !failed.details.is_empty() {
                     note["output"] = json!(failed.details);
                 }
                 self.emit(task_id, sid, "note", note);
-                no(502, format!("{why}.{more}"))
+                no(502, format!("{why}.{hint}{more}"))
             })
     }
 }

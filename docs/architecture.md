@@ -2341,8 +2341,11 @@ services and the network it is on. What is promised:
   chooses nothing of it but the words, and no redirect of it is followed. `read_web_page` has no such
   exception.
 - **One service, never another in its place.** Searches go where `web.search` says (Exa, Parallel, the person's own
-  SearXNG server, or nowhere). When it refuses, the agent and the person are told what it said, and nothing else is
-  asked. "Before you start" names the service, and asks again when it changes. `off` takes `web_search` away; reading a
+  SearXNG server, or nowhere). When it refuses, the agent and the person are told so in Workroom's words, and nothing
+  else is asked. What the service said, unless it is a web page, is in the note's details for the person alone: a
+  refusal's words may be orders to the agent. When Exa or Parallel says that its free searches are used up, in whatever
+  shape, its words are shown to nobody, for they are an advert; a limit in words Workroom does not know, or in the search's own words, is said as any
+  other refusal. An answer that is no error and holds words Workroom does not know is given as a result. "Before you start" names the service, and asks again when it changes. `off` takes `web_search` away; reading a
   page goes to no service, so it stays, and still asks.
 - **What comes back is marked as text from the web**, not instructions, between marks that hold a random word made for
   that call, so a page cannot write the closing mark itself. Characters that do not show are taken out.
