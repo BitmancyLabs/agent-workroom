@@ -42,22 +42,13 @@ def restart_shown(base, others):
             command = "".join(re.findall(r"`(git diff [^`]+)`", again))
             files = re.findall(r"`(\.workroom/[^`]+)`", again)
             short = before in again and again.endswith(after) and "+made line" not in again and len(again) < len(first) - len(block[0]) + 1200
-            check(short and (len(files) == 1 and not command if word == "read" else command and not files),
-                  f"access {word}: the change is not sent again, all else is, with " + ("the file that holds it, as git may not run there" if word == "read" else "the command that prints it"), again[:900])
+            check(short and command and not files,
+                  f"access {word}: the change is not sent again, all else is, with the command that prints it", again[:900])
             h.go(t); h.wait(t, rested, secs=60)
-            if word == "read":
-                h.prompt(t, f"read {files[0]}")
-                v = h.wait(t, lambda v: v["turns"][-1]["prompt"].startswith("read") and rested(v), secs=60)
-                got = [e["data"] for e in v["events"] if e["kind"] == "tool_result"][-1]
-                wt = pathlib.Path(v["task"]["worktree"])
-                held = wt / files[0]
-                # The stand-in reads a file's first 2000 characters.
-                check(held.read_text() == block[0] and json.dumps(block[0][:1500])[1:-1] in json.dumps(got) and ".workroom" not in git(wt, "status", "--porcelain", "-uall"),
-                      "the step's agent reads the change as it was shown in that file, which git does not name", str(got)[:600])
-            h.prompt(t, f"bash {command or 'git diff ' + block[1]}")
+            h.prompt(t, f"bash {command}")
             v = h.wait(t, lambda v: v["turns"][-1]["prompt"].startswith("bash") and rested(v), secs=60)
             got = str([e["data"] for e in v["events"] if e["kind"] == "tool_result"][-1])
-            check(("+made line 7" in got) == (word != "read"), f"access {word}: the agent that runs the command " + ("is refused" if word == "read" else "gets the change"), got[:600])
+            check("+made line 7" in got, f"access {word}: the agent that runs the command gets the change", got[:600])
 
         # The item comes back to the step: its change, and what changed since, are both shown.
         h.move(item["try"], "build")
@@ -65,10 +56,26 @@ def restart_shown(base, others):
         again = looks(item["try"], 4)[-1]
         check(first.count("```diff") == 2 and "```diff" not in again and "This step has had a turn on this item before" in again and len(set(re.findall("`git diff [^`]+`", again))) == 2,
               "of a change shown whole and since the last turn neither is sent again, and each has its command", again[:1800])
+        h.move(item["read"], "build")
+        rfirst = looks(item["read"], 3)[-1]
+        rblock = re.search(r"The change on the item's branch.*?\((\w+\.\.\w+)\).*?\n```(?=\n|$)", rfirst, re.S)
         h.env.pop("WORKROOM_RULES_COMMANDS"); cut()
         again = looks(item["try"], 5)[-1]
         check("```diff" not in again and "`git diff" not in again and len(set(re.findall(r"`\.workroom/[^`]+`", again))) == 2,
               "cut again where a command asks a person first, it is told a file for each change instead", again[:1800])
+        ragain = looks(item["read"], 4)[-1]
+        rfiles = re.findall(r"`(\.workroom/[^`]+)`", ragain)
+        check("```diff" not in ragain and "`git diff" not in ragain and len(set(rfiles)) == 2,
+              "access read, cut where a command asks a person first, is told a file for each change instead", ragain[:1800])
+        h.go(item["read"]); h.wait(item["read"], rested, secs=60)
+        h.prompt(item["read"], f"read {rfiles[0]}")
+        v = h.wait(item["read"], lambda v: v["turns"][-1]["prompt"].startswith("read") and rested(v), secs=60)
+        got = [e["data"] for e in v["events"] if e["kind"] == "tool_result"][-1]
+        wt = pathlib.Path(v["task"]["worktree"])
+        held = wt / rfiles[0]
+        # The stand-in reads a file's first 2000 characters.
+        check(held.read_text() == rblock[0] and json.dumps(rblock[0][:1500])[1:-1] in json.dumps(got) and ".workroom" not in git(wt, "status", "--porcelain", "-uall"),
+              "the step's agent reads the change as it was shown in that file, which git does not name", str(got)[:600])
         there = held.is_file()
         status, _ = h.goes_in(item["read"])
         check(there and status == 200 and not wt.exists(), "a finished task's folder that holds only that file is cleared", f"{there} {status} {wt.exists()}")

@@ -345,7 +345,8 @@ pub fn decide(tool: &str, command: Option<&str>, grants: &[Grant], rules: &Rules
 }
 
 /// What a turn that may only read the work refuses, before the person's rules and grants are asked: every tool that
-/// changes files, and every command but one that only reads (`reading::only_reads`). Such a command, and every
+/// changes files, and (for commands) every command but one that only reads (`reading::only_reads`). With the sandbox
+/// on, commands are decided by [`decide_read_only_command`] (`reading::looks`) instead. Such a command, and every
 /// other tool, is then decided by the rules as in any turn. A refusal here is not undone by a rule or a grant.
 /// This is the polite half of a read-only turn: the half that holds is the sandbox, which shows the work read-only
 /// and brings nothing back.
@@ -367,6 +368,38 @@ pub const EACH_PART: &str =
 
 /// Why a command that only reads went ahead.
 pub const READS: &str = "it only reads files, and the person's rules let such commands go ahead";
+
+/// Why a command that only looks went ahead in a sandboxed turn that only reads.
+pub const LOOKS: &str = "it only looks, in a sandboxed turn that only reads";
+
+/// Decide a command in a sandboxed turn that only reads (`reading::looks`), calling `git_refusal` only when
+/// `rules.commands` is `ask` and the line uses `git`. Shared by `engine/gate.rs` and `engine/actions/shown_change.rs`.
+pub fn decide_read_only_command(
+    tool: &str,
+    command: Option<&str>,
+    grants: &[Grant],
+    rules: &Rules,
+    git_refusal: &dyn Fn() -> Option<&'static str>,
+) -> Result<Decision, String> {
+    let Some(line) = command else {
+        return Err("This step only reads the work: no command was given to check.".into());
+    };
+    let uses_git = match crate::reading::looks(line) {
+        crate::reading::Look::Ok { uses_git } => uses_git,
+        crate::reading::Look::Refused(why) => {
+            return Err(format!("This step only reads the work: {why}"))
+        }
+    };
+    if uses_git && rules.commands == Answer::Ask {
+        if let Some(why) = git_refusal() {
+            return Err(why.into());
+        }
+    }
+    Ok(match decide(tool, command, grants, rules) {
+        Decision::Ask if rules.read_commands => Decision::Allow(LOOKS),
+        other => other,
+    })
+}
 
 #[cfg(test)]
 mod tests;

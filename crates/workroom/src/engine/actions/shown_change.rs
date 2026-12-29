@@ -154,15 +154,48 @@ impl Engine {
         ) else {
             return request.to_string();
         };
+        let work = Path::new(task["worktree"].as_str().unwrap_or(""));
+        let live = lock(&self.live).get(&sid).cloned();
+        let sandboxed = !self.has_no_sandbox(task_id);
+        let grants = self.grants(task_id);
+        let git_refusal = || {
+            let (check_work, other) = match live.as_ref() {
+                Some(l) => (
+                    lock(&l.fence).work_copy().to_path_buf(),
+                    !l.shares.is_empty() || !lock(&l.parts).is_empty(),
+                ),
+                None => (
+                    work.to_path_buf(),
+                    !self.shares_shown(task_id, &agent).is_empty()
+                        || self.tasks_with_parts().contains(&task_id),
+                ),
+            };
+            self.git_look_refusal(None, Some(&check_work), other)
+        };
         let works = |base: &str, head: &str, command: &str| {
-            let (tool, command) = (command_tool(agent.protocol()), Some(command));
-            let decided = rules::decide(tool, command, &self.grants(task_id), &agent.rules);
-            !(access.read_only() && rules::read_only_refuses(tool, command).is_some())
-                && matches!(decided, rules::Decision::Allow(_))
+            let tool = command_tool(agent.protocol());
+            let allowed = if access.read_only() && sandboxed {
+                matches!(
+                    rules::decide_read_only_command(
+                        tool,
+                        Some(command),
+                        &grants,
+                        &agent.rules,
+                        &git_refusal
+                    ),
+                    Ok(rules::Decision::Allow(_))
+                )
+            } else {
+                !(access.read_only() && rules::read_only_refuses(tool, Some(command)).is_some())
+                    && matches!(
+                        rules::decide(tool, Some(command), &grants, &agent.rules),
+                        rules::Decision::Allow(_)
+                    )
+            };
+            allowed
                 && (place.as_ref())
                     .is_some_and(|(view, _)| worktree::view_has_change(view, base, head))
         };
-        let work = Path::new(task["worktree"].as_str().unwrap_or(""));
         without(request, &self.flow_kept(task_id, KIND), works, |n, c| {
             file_of(work, n, c)
         })

@@ -124,6 +124,7 @@ mod finish_pull;
 pub(crate) mod for_project;
 mod from_message;
 mod gate;
+mod git_look;
 mod git_view;
 mod given;
 mod glance;
@@ -415,7 +416,9 @@ pub(in crate::engine) fn with_network(
 /// Added to either note in a turn that may only read the work (a step with `access: read`).
 const READER_NOTE: &str = "\n\nThis turn only reads. Your working folder is read-only in it: you cannot change, add or \
 remove a file there, nothing you write anywhere is brought back, and nothing is committed. Requests to change files are \
-refused, and so is every command that does more than read. Read what you need, and say what you found in your reply.";
+refused. Commands that only look run: reading, listing and searching files, git log, diff, show, status, blame and grep, \
+awk, and pipes of these. Variables, `$( )`, loops, scripts, builds, tests and output to a file are refused. Read what \
+you need, and say what you found in your reply.";
 /// The same for an agent spoken to over the Agent Client Protocol, which asks the person through its permission
 /// requests and has no question tool of Workroom's.
 const AUTHOR_NOTE_ACP: &str = "You are running inside Workroom, in a sandbox. Your working folder is a copy of the \
@@ -1193,6 +1196,8 @@ pub struct Engine {
     recorder: Arc<Recorder>,
     hub: Mutex<Vec<SyncSender<(i64, String)>>>,
     live: Mutex<HashMap<i64, Arc<Live>>>,
+    /// Whether a turn's work copy was found to hold `HEAD` or `.git`, cached per turn id (`git_look.rs`).
+    git_repos: Mutex<HashMap<i64, bool>>,
     /// The tasks whose turn the last stop cut and whose work is still being brought back (`recover.rs`).
     bringing: Mutex<HashMap<i64, recover::Bringing>>,
     starting: starting::Gate,

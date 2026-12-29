@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-28",
+  "time": "23:55",
+  "kind": "improved",
+  "title": "Read-only steps can run git log and other look-only commands",
+  "body": "Agents that only review your work can now look up its history. They used to be refused, and lost time on it. They still cannot change your files.",
+  "open": "",
+  "moved": []
+}

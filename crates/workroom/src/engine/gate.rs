@@ -220,6 +220,10 @@ pub(super) struct Standing<'a> {
     pub mode: &'a str,
     pub plan_approved: bool,
     pub read_only: bool,
+    /// Whether a read-only turn runs in a sandbox (false when `agent.sandbox = off`).
+    pub sandboxed: bool,
+    /// Why `git` may not run unasked under rule `ask` (`git_look.rs`), called only when needed.
+    pub git_refusal: &'a dyn Fn() -> Option<&'static str>,
     /// The work copy, where a path that is not a full path starts.
     pub work: Option<&'a std::path::Path>,
 }
@@ -248,8 +252,29 @@ pub(super) fn decide(asked: &Asked, now: &Standing) -> Gate {
     }
     let command = rules::command_of(&asked.tool, &asked.input);
     if now.read_only {
-        if let Some(why) = rules::read_only_refuses(&asked.tool, command.as_deref()) {
-            return Gate::Deny(why.into());
+        if !now.sandboxed {
+            if let Some(why) = rules::read_only_refuses(&asked.tool, command.as_deref()) {
+                return Gate::Deny(why.into());
+            }
+        } else if edits {
+            return Gate::Deny(
+                rules::read_only_refuses(&asked.tool, None)
+                    .unwrap_or_default()
+                    .into(),
+            );
+        } else if rules::Kind::of(&asked.tool) == rules::Kind::Commands {
+            return match rules::decide_read_only_command(
+                &asked.tool,
+                command.as_deref(),
+                now.grants,
+                rules,
+                now.git_refusal,
+            ) {
+                Ok(Decision::Allow(why)) => Gate::Allow(why.into()),
+                Ok(Decision::Deny(why)) => Gate::Deny(why.into()),
+                Ok(Decision::Ask) => Gate::Ask,
+                Err(why) => Gate::Deny(why),
+            };
         }
     }
     match rules::decide(&asked.tool, command.as_deref(), now.grants, rules) {
@@ -300,6 +325,10 @@ impl Engine {
         // one of the task's (by the rule on other tools) for the rest of the turn; every request is refused instead.
         let grants = self.grants(task_id);
         let work = lock(&live.fence).work_copy().to_path_buf();
+        let git_refusal = || {
+            let other = !live.shares.is_empty() || !lock(&live.parts).is_empty();
+            self.git_look_refusal(Some(ctx.turn_id), Some(&work), other)
+        };
         let standing = Standing {
             rules: if asked.names.sign_in_refusal(Some(&work)).is_some() {
                 Ok(ctx.rules.clone())
@@ -312,6 +341,8 @@ impl Engine {
             mode: ctx.mode,
             plan_approved: live.plan_approved.load(Ordering::SeqCst),
             read_only: ctx.read_only,
+            sandboxed: live.open.is_none(),
+            git_refusal: &git_refusal,
             work: Some(&work),
         };
         match decide(&asked, &standing) {
@@ -370,6 +401,7 @@ impl Engine {
                     rules: ctx.rules.clone(),
                     mode: ctx.mode.to_string(),
                     read_only: ctx.read_only,
+                    turn_id: ctx.turn_id,
                 }),
             );
         }
@@ -398,6 +430,7 @@ pub(super) struct Held {
     rules: agent::rules::Rules,
     mode: String,
     read_only: bool,
+    turn_id: i64,
 }
 
 impl Engine {
@@ -441,6 +474,10 @@ impl Engine {
             }
             let grants = self.grants(of);
             let work = lock(&live.fence).work_copy().to_path_buf();
+            let git_refusal = || {
+                let other = !live.shares.is_empty() || !lock(&live.parts).is_empty();
+                self.git_look_refusal(Some(held.turn_id), Some(&work), other)
+            };
             let standing = Standing {
                 rules: self
                     .agent_in_turn(of, &live)
@@ -450,6 +487,8 @@ impl Engine {
                 mode: &held.mode,
                 plan_approved: live.plan_approved.load(Ordering::SeqCst),
                 read_only: held.read_only,
+                sandboxed: live.open.is_none(),
+                git_refusal: &git_refusal,
                 work: Some(&work),
             };
             if let Gate::Allow(why) = decide(&held.asked, &standing) {
@@ -553,6 +592,8 @@ mod tests {
             mode,
             plan_approved: false,
             read_only,
+            sandboxed: true,
+            git_refusal: &|| None,
             work: None,
         }
     }
@@ -680,6 +721,83 @@ mod tests {
                 &asked,
                 &standing("ask", false, Ok(agent::rules::Rules::default()))
             ),
+            Gate::Deny(_)
+        ));
+    }
+
+    #[test]
+    fn read_only_sandbox_rules_and_git_check() {
+        let cmd =
+            |c: &str| asked_of_claude("1", &json!({"tool_name": "Bash", "input": {"command": c}}));
+        let (git_cmd, var_cmd) = (cmd("git status --short"), cmd("git log -- $f"));
+        let ask = agent::rules::Rules::default();
+        let with = |commands, read_commands| agent::rules::Rules {
+            commands,
+            read_commands,
+            ..ask.clone()
+        };
+        let run =
+            |a: &Asked, r: agent::rules::Rules, sandboxed: bool, repo: bool, panic_repo: bool| {
+                let mut st = standing("ask", true, Ok(r));
+                st.sandboxed = sandboxed;
+                let f = || {
+                    if panic_repo {
+                        panic!("repo checked")
+                    } else {
+                        repo.then_some(git_look::NO_GIT_REPO)
+                    }
+                };
+                st.git_refusal = &f;
+                decide(a, &st)
+            };
+        assert!(matches!(
+            run(&git_cmd, ask.clone(), true, false, false),
+            Gate::Allow(_)
+        ));
+        assert!(matches!(
+            run(&git_cmd, ask.clone(), true, true, false),
+            Gate::Deny(_)
+        ));
+        assert_eq!(
+            run(
+                &git_cmd,
+                with(rules::Answer::Ask, false),
+                true,
+                false,
+                false
+            ),
+            Gate::Ask
+        );
+        assert!(matches!(
+            run(&git_cmd, with(rules::Answer::Ask, false), true, true, false),
+            Gate::Deny(_)
+        ));
+        assert!(matches!(
+            run(
+                &git_cmd,
+                with(rules::Answer::Allow, true),
+                true,
+                false,
+                true
+            ),
+            Gate::Allow(_)
+        ));
+        assert!(matches!(
+            run(
+                &var_cmd,
+                with(rules::Answer::Allow, true),
+                true,
+                false,
+                true
+            ),
+            Gate::Deny(_)
+        ));
+        assert!(matches!(
+            run(&git_cmd, with(rules::Answer::Deny, true), true, false, true),
+            Gate::Deny(_)
+        ));
+        assert!(matches!(
+            run(&git_cmd, ask, false, false, true),
             Gate::Deny(_)
         ));
     }
