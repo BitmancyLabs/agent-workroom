@@ -152,7 +152,7 @@ fn contents_of(build: &Path) -> Result<Option<ahead::Contents>, String> {
 
 /// The command of a project that makes its ready-made build, when it has one and its agents run anything that would use
 /// it: they have no `run_check` in a project with neither a check nor a quick one.
-fn command_of(project: &Value) -> Option<&str> {
+pub(super) fn command_of(project: &Value) -> Option<&str> {
     let word = |key: &str| project[key].as_str().unwrap_or("").trim();
     let c = word("ready_build");
     let used = !word("check_command").is_empty() || !word("quick_check").is_empty();
@@ -284,6 +284,7 @@ impl Engine {
             .unwrap_or(0);
         let mut kept = Kept::at(keep, Some((began + 1, 0)));
         kept.task = Some(task_id);
+        kept.tell = self.me.get().cloned();
         kept.first = first;
         if first {
             // A list that is there without a build is left from a removal that was cut off, or belongs to one that is being
@@ -1827,5 +1828,125 @@ mod tests {
         worked(&eng, 2, 2, false);
         assert!(eng.likely_to_run(1, 1, 0).unwrap());
         assert!(!eng.likely_to_run(1, 2, 0).unwrap());
+    }
+
+    #[test]
+    fn a_work_copy_with_its_own_build_folder_says_why_the_run_leaves_the_kept_build_out() {
+        let (_d, eng, repo, work, project) = given_to("own-folder");
+        let notes = || -> Vec<String> {
+            eng.db(|c| {
+                db::rows(
+                    c,
+                    "SELECT data FROM events WHERE task_id = 1 AND kind = 'note' ORDER BY id",
+                    [],
+                )
+            })
+            .unwrap()
+            .into_iter()
+            .map(|r| {
+                let v: Value = serde_json::from_str(r["data"].as_str().unwrap()).unwrap();
+                v["text"].as_str().unwrap().to_string()
+            })
+            .collect()
+        };
+        let ignores = |n: &str| worktree::ignores_in(&repo, &work, n);
+        let one_sentence = |s: &str| s.ends_with('.') && !s.contains(". ");
+        // Before any run kept a build: without a folder of its own, nothing is said.
+        let k = eng.kept_for_runs(1, &project, None);
+        assert!(!k.waits(&work, ignores) && notes().is_empty());
+        // With a build folder of its own: told once, naming the folder and the ready-made build.
+        std::fs::create_dir_all(work.join("out")).unwrap();
+        std::fs::write(work.join("out/x"), "mine").unwrap();
+        let k = eng.kept_for_runs(1, &project, None);
+        assert!(k.ready.is_some() && k.waits(&work, ignores));
+        let got = notes();
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(
+            one_sentence(&got[0])
+                && got[0].contains("`out/`")
+                && got[0].contains("ready-made build"),
+            "{}",
+            got[0]
+        );
+        // An empty ignored folder is nobody's: nothing is said.
+        std::fs::remove_file(work.join("out/x")).unwrap();
+        let k = eng.kept_for_runs(1, &project, None);
+        assert!(!k.waits(&work, ignores) && notes().len() == 1);
+        // After the task has a kept build (`a1`): without a folder of its own, nothing is said.
+        give(&eng);
+        let k = eng.kept_for_runs(1, &project, None);
+        assert!(k.ready.is_none() && !k.waits(&work, ignores) && notes().len() == 1);
+        // With a build folder of its own: told once, naming the folder and the build kept for this task.
+        std::fs::write(work.join("out/x"), "mine").unwrap();
+        let k = eng.kept_for_runs(1, &project, None);
+        assert!(k.waits(&work, ignores));
+        let got = notes();
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert!(
+            one_sentence(&got[1])
+                && got[1].contains("`out/`")
+                && got[1].contains("build kept for this task's test runs")
+                && got[1].contains("put aside")
+                && !got[1].contains("ready-made build"),
+            "{}",
+            got[1]
+        );
+        // Multiple folders are named in order.
+        std::fs::create_dir_all(eng.builds().join("a1/gen")).unwrap();
+        std::fs::create_dir_all(work.join("gen")).unwrap();
+        std::fs::write(work.join("gen/y"), "mine").unwrap();
+        let k = eng.kept_for_runs(1, &project, None);
+        assert!(k.waits(&work, ignores));
+        let got = notes();
+        assert_eq!(got.len(), 3, "{got:?}");
+        assert!(
+            one_sentence(&got[2])
+                && got[2].contains("`gen/` and `out/`")
+                && got[2].contains("those folders are gone"),
+            "{}",
+            got[2]
+        );
+        // A task whose kept build is apart (`apart: true`) does not wait and says nothing.
+        std::fs::write(
+            list_of(&eng.builds().join("a1")),
+            Files::unknown(Some((1, 0))).text(),
+        )
+        .unwrap();
+        let k = eng.kept_for_runs(1, &project, None);
+        assert!(!k.waits(&work, ignores) && notes().len() == 3);
+    }
+
+    #[test]
+    fn a_ready_made_build_that_is_not_there_yet_is_not_told_to_the_agent() {
+        let (_d, eng, repo, ..) = given_to("note-not-built");
+        let p = eng
+            .db(|c| project_folder::for_a_test(c, "p", &repo.to_string_lossy()))
+            .unwrap();
+        let task = eng
+            .db(|c| {
+                db::exec(
+                    c,
+                    &project_folder::set("check_command = 'make', ready_build = 'make'", 1),
+                    params![p],
+                )?;
+                db::insert(
+                    c,
+                    "INSERT INTO tasks (project_id, title, prompt, state, created_ts) VALUES (?1, 't', 'p', 'idle', 1)",
+                    params![p],
+                )
+            })
+            .unwrap();
+        let ctx = TurnCtx {
+            task_id: task,
+            ..TurnCtx::for_tests()
+        };
+        let told = || {
+            eng.work_note_for(&ctx, true)
+                .unwrap()
+                .contains("keeps ready")
+        };
+        assert!(told(), "with about.json and out/");
+        std::fs::remove_file(eng.builds().join(format!("s{p}/{ABOUT}"))).unwrap();
+        assert!(!told(), "without about.json");
     }
 }

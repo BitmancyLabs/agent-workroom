@@ -140,8 +140,10 @@ in any folder that was built in before: a new test may be left out until the too
 A file that your command itself writes anew, though it belongs to the project, counts as changed in every task.
 
 An agent that builds by itself in its own work copy, in the same folders, has its test runs use that build and not the
-copy. What those runs build in other folders is not kept then. Give your command a folder of its own where you
-want the copy to be used all the same, at the price of a second build on the disk.
+copy. What those runs build in other folders is not kept then. Workroom tells the agent (where its turn may change files
+in a sandbox and one is built) that runs through `run_check` or `run-check` start from the ready-made build while builds in its own shell
+take its place, and a run that uses the task's own folder says so in the conversation. Give your command a folder of its
+own where you want the copy to be used all the same, at the price of a second build on the disk.
 
 ## What Cargo built
 
