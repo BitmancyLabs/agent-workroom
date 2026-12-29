@@ -35,6 +35,8 @@ const TOLD_LINES: usize = 30;
 const TOLD_OUTPUT: usize = 3000;
 /// How much of the end of that run's output the agent gets back.
 pub(super) const RUN_CHECK_OUTPUT: usize = 12000;
+/// How long `wait_for` looks for a run one or two above the newest, in case `run_check` was sent in the same step.
+const WAIT_FOR_START: Duration = Duration::from_secs(10);
 /// What Workroom's server tells the agent of the tool, when the project has a check.
 const CHECK_TOOL_INSTRUCTIONS: &str = "run_check runs the project's check, or a command you give (such as \
 only the tests that failed), on your work copy as it is now, in the check's own sandbox, and gives you its result. \
@@ -684,7 +686,7 @@ pub(super) fn check_tool(project: &Value, most: Option<Duration>) -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "command": {"type": "string", "description": "one shell command to run there from the top of your work copy, instead of the quick check"},
+                    "command": {"type": "string", "description": format!("one shell command of at most {} bytes to run there from the top of your work copy, instead of the quick check", check::MAX_COMMAND)},
                 },
                 "additionalProperties": false,
             },
@@ -724,7 +726,7 @@ fn full_tool(most: Option<Duration>) -> Value {
         "inputSchema": {
             "type": "object",
             "properties": {
-                "command": {"type": "string", "description": "one shell command to run in the check's sandbox from the top of your work copy, such as the command for one test file, with no | tail or | grep after it; none runs the project's whole check"},
+                "command": {"type": "string", "description": format!("one shell command of at most {} bytes to run in the check's sandbox from the top of your work copy, such as the command for one test file, with no | tail or | grep after it; none runs the project's whole check", check::MAX_COMMAND)},
             },
             "additionalProperties": false,
         },
@@ -902,6 +904,34 @@ impl Engine {
             })
     }
 
+    /// The command an agent gave `run_check`, checked against [`check::MAX_COMMAND`].
+    fn given_command(command: &Value) -> R<Option<String>> {
+        match command {
+            Value::Null => Ok(None),
+            Value::String(c)
+                if !c.trim().is_empty() && c.len() <= check::MAX_COMMAND && !c.contains('\0') =>
+            {
+                Ok(Some(c.trim().to_string()))
+            }
+            Value::String(c) if c.trim().is_empty() => Ok(None),
+            Value::String(c) if !c.contains('\0') && c.len() > check::MAX_COMMAND => Err(no(
+                400,
+                format!(
+                    "command is {} bytes, and the limit is {} bytes: write a script into your working folder with the file tool, run that, and take it away when done",
+                    c.len(),
+                    check::MAX_COMMAND
+                ),
+            )),
+            _ => Err(no(
+                400,
+                format!(
+                    "command: one shell command of at most {} bytes",
+                    check::MAX_COMMAND
+                ),
+            )),
+        }
+    }
+
     /// `run_check`, called by the agent of `task_id` in its turn `turn_id`: the command on its work copy as it is when
     /// the run begins, in the check's sandbox. The run stands in the task's line (`check_line.rs`) and goes on by
     /// itself. Gives what came of it in words when it ends soon, else that it goes or waits; the word for how it
@@ -921,14 +951,7 @@ impl Engine {
         }
         let task = self.row("tasks", task_id)?;
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
-        let given = match &args["command"] {
-            Value::Null => None,
-            Value::String(c) if !c.trim().is_empty() && c.len() <= 2000 && !c.contains('\0') => {
-                Some(c.trim().to_string())
-            }
-            Value::String(c) if c.trim().is_empty() => None,
-            _ => return Err(no(400, "command: one shell command of at most 2000 bytes")),
-        };
+        let given = Self::given_command(&args["command"])?;
         let quick = match &args["quick"] {
             Value::Null => false,
             Value::Bool(q) => *q,
@@ -1173,8 +1196,11 @@ impl Engine {
         most: Duration,
         caller: &proxy::Caller,
     ) -> R<(String, &'static str)> {
+        let start = std::time::Instant::now();
+        let mut looked = false;
         loop {
-            let seen = self.check_line.wait(task_id, n, most, &|| !caller.waits());
+            let left = most.saturating_sub(start.elapsed());
+            let seen = self.check_line.wait(task_id, n, left, &|| !caller.waits());
             if seen != Seen::Unknown {
                 return Ok(self.run_words(task_id, n, seen));
             }
@@ -1186,6 +1212,25 @@ impl Engine {
             }
             let newest = self.newest_run(task_id)?;
             if n > newest {
+                let newest = if !looked && n.saturating_sub(newest) <= 2 && caller.waits() {
+                    looked = true;
+                    let look = WAIT_FOR_START.min(most.saturating_sub(start.elapsed()));
+                    if !look.is_zero()
+                        && self
+                            .check_line
+                            .wait_for_start(task_id, n, look, &|| !caller.waits())
+                            != Seen::Unknown
+                    {
+                        continue;
+                    }
+                    let newest = self.newest_run(task_id)?;
+                    if n <= newest {
+                        continue;
+                    }
+                    newest
+                } else {
+                    newest
+                };
                 let newest = match newest {
                     0 => "this task has had none".to_string(),
                     _ => format!("this task's newest is run {newest}"),
@@ -2141,6 +2186,14 @@ mod tests {
             .unwrap()
             .contains("whole check"));
         assert!(check_instructions(&both).contains("quick true"));
+        // Both places that describe `command` name the limit from the one constant.
+        let limit = format!("at most {} bytes", check::MAX_COMMAND);
+        for t in [&alone, &tool] {
+            let desc = t["inputSchema"]["properties"]["command"]["description"]
+                .as_str()
+                .unwrap();
+            assert!(desc.contains(&limit), "{desc}");
+        }
         // Without one, nothing is said of it.
         let full = json!({"check_command": "make ci"});
         assert!(!check_tool(&full, None).to_string().contains("quick check"));
@@ -2422,5 +2475,80 @@ mod tests {
                 Err(format!("there is no run {n} of yours: it ended long ago, or Workroom was started again before it ended. Ask for the check again with run_check"))
             );
         }
+    }
+
+    #[test]
+    fn a_command_past_the_limit_says_its_length_and_the_way_out() {
+        let dir = testdir::TestDir::new("wr", "cmd-limit");
+        let e = Arc::new(crate::engine::tests::engine_in(&dir, ""));
+        let task = e
+            .db(|c| {
+                let p = project_folder::for_a_test(c, "p", "/nonexistent/cmd-limit")?;
+                db::exec(c, &project_folder::set("check_command = 'true'", 1), params![p])?;
+                db::insert(
+                    c,
+                    "INSERT INTO tasks (project_id, title, prompt, state, created_ts) VALUES (?1, 't', 'p', 'idle', 1)",
+                    params![p],
+                )
+            })
+            .unwrap();
+        let over = "x".repeat(check::MAX_COMMAND + 1);
+        let err = e
+            .check_call(task, 1, &json!({"command": over}))
+            .unwrap_err();
+        assert_eq!(err.status, 400);
+        assert!(
+            err.text.contains("2001 bytes")
+                && err.text.contains("2000 bytes")
+                && err.text.contains("script"),
+            "{}",
+            err.text
+        );
+        // Exactly at the limit passes command validation (fails later for no running turn).
+        let exact = "x".repeat(check::MAX_COMMAND);
+        let err = e
+            .check_call(task, 1, &json!({"command": exact}))
+            .unwrap_err();
+        assert_eq!(err.status, 409, "{}", err.text);
+    }
+
+    #[test]
+    fn a_wait_meets_a_run_one_or_two_above_newest_and_not_higher() {
+        let dir = testdir::TestDir::new("wr", "run-just-started");
+        let e = crate::engine::tests::engine_in(&dir, "");
+        let caller = proxy::Caller::default();
+        // Three above newest is refused immediately without waiting.
+        let t0 = std::time::Instant::now();
+        let far = e
+            .wait_for_run(7, 3, Duration::from_secs(5), &caller)
+            .unwrap_err();
+        assert!(far.text.contains("this task has had none"), "{}", far.text);
+        assert!(t0.elapsed() < Duration::from_secs(1));
+        // Two waits (1 and 2 above newest) meet their runs given out right behind them.
+        std::thread::scope(|s| {
+            let w1 = s.spawn(|| e.wait_for_run(7, 1, Duration::from_secs(5), &caller));
+            let w2 = s.spawn(|| e.wait_for_run(7, 2, Duration::from_secs(5), &caller));
+            std::thread::sleep(Duration::from_millis(20));
+            assert_eq!(e.join_run(7, "one", false).ok(), Some(1));
+            e.check_line.end(
+                7,
+                1,
+                End {
+                    text: "ok".into(),
+                    state: "passed",
+                },
+            );
+            assert_eq!(e.join_run(7, "two", false).ok(), Some(2));
+            e.check_line.end(
+                7,
+                2,
+                End {
+                    text: "ok2".into(),
+                    state: "passed",
+                },
+            );
+            assert_eq!(w1.join().unwrap().unwrap().1, "passed");
+            assert_eq!(w2.join().unwrap().unwrap().1, "passed");
+        });
     }
 }

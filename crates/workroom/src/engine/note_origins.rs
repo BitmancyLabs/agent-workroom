@@ -17,7 +17,7 @@
 //!
 //! Area: Project setup.
 
-use super::memory::INDEX;
+use super::memory::{INDEX, WARN_FILES};
 use super::*;
 
 /// How many addresses of each kind are kept with a note: the latest ones.
@@ -253,6 +253,25 @@ pub(super) struct Told {
     pub others: String,
 }
 
+/// Up to [`WARN_FILES`] entries besides [`INDEX`] (the ones changed last, kept in name order) and how many were left out.
+fn latest_others<T>(
+    items: impl Iterator<Item = T>,
+    key: impl Fn(&T) -> (&str, i64),
+) -> (Vec<T>, usize) {
+    let mut all: Vec<T> = items.filter(|x| key(x).0 != INDEX).collect();
+    let more = all.len().saturating_sub(WARN_FILES);
+    if more > 0 {
+        all.sort_by(|a, b| {
+            let (na, ta) = key(a);
+            let (nb, tb) = key(b);
+            tb.cmp(&ta).then_with(|| na.cmp(nb))
+        });
+        all.truncate(WARN_FILES);
+        all.sort_by(|a, b| key(a).0.cmp(key(b).0));
+    }
+    (all, more)
+}
+
 pub(super) fn told(files: &[(String, Origin)]) -> Told {
     let rule = format!(" {ACCOUNT} {SAID_HERE}");
     let index = files
@@ -269,11 +288,16 @@ pub(super) fn told(files: &[(String, Origin)]) -> Told {
             format!(" ({})", all.join("; "))
         })
         .unwrap_or_default();
+    let (shown, more) = latest_others(files.iter(), |(name, o)| (name.as_str(), o.ts));
+    let more_note = (more > 0).then(|| format!("and {more} more: memory_list names them all"));
     const REST: &str = "memory_list says of these: ";
     let mut room = MOST_ADDED - REST.len() - 2 - rule.chars().count() - index.chars().count();
+    if let Some(n) = &more_note {
+        room = room.saturating_sub(n.len() + 2);
+    }
     // The files that need care are said first, so that they are not what there is no room for.
     let mut groups: Vec<(String, (bool, bool), Vec<&str>)> = Vec::new();
-    for (name, o) in files.iter().filter(|(name, _)| name != INDEX) {
+    for (name, o) in shown {
         let heading = o.heading();
         match groups.iter_mut().find(|(h, ..)| *h == heading) {
             Some((.., names)) => names.push(name),
@@ -294,6 +318,9 @@ pub(super) fn told(files: &[(String, Origin)]) -> Told {
     if !rest.is_empty() {
         said.push(format!("{REST}{}", rest.join(", ")));
     }
+    if let Some(note) = more_note {
+        said.push(note);
+    }
     Told {
         rule,
         index,
@@ -302,12 +329,20 @@ pub(super) fn told(files: &[(String, Origin)]) -> Told {
 }
 
 /// The same when it could not be read where they came from: that is said, and the other files are named alone.
-pub(super) fn told_unread<'a>(names: impl Iterator<Item = &'a str>) -> Told {
-    let others: Vec<&str> = names.filter(|name| *name != INDEX).collect();
+pub(super) fn told_unread<'a>(files: impl Iterator<Item = (&'a str, i64)>) -> Told {
+    let (all, more) = latest_others(files, |(name, ts)| (name, *ts));
+    let mut others = all
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect::<Vec<_>>()
+        .join(", ");
+    if more > 0 {
+        others.push_str(&format!(", and {more} more: memory_list names them all"));
+    }
     Told {
         rule: format!(" Where these notes came from could not be read just now. {ACCOUNT}"),
         index: String::new(),
-        others: others.join(", "),
+        others,
     }
 }
 
@@ -781,6 +816,72 @@ mod tests {
             t.index.starts_with(" (by the agent on task 123456, 19"),
             "{}",
             t.index
+        );
+    }
+
+    #[test]
+    fn more_than_40_other_files_names_only_the_40_changed_last() {
+        let make = |ts: i64, came: &[Outside]| {
+            Origin::of(
+                Some(Kept {
+                    ts,
+                    ..kept(By::Agent(1), came)
+                }),
+                "a",
+                ts,
+                90,
+                9000 * DAY,
+            )
+        };
+        // Exactly 40 others: nothing changes, no "more" count.
+        let exact: Vec<(String, Origin)> = (1..=40)
+            .map(|n| (format!("f{n:02}.md"), make(n * 10, &[])))
+            .collect();
+        assert!(!told(&exact).others.contains("memory_list names them all"));
+        assert!(!told_unread(exact.iter().map(|(n, o)| (n.as_str(), o.ts)))
+            .others
+            .contains("memory_list names them all"));
+
+        // 52 others: oldest 12 left out (even one with a mark), care-needing file among the 40 stays first.
+        let mut many: Vec<(String, Origin)> = (1..=52)
+            .map(|n| {
+                let came = if n == 1 || n == 20 {
+                    &[Outside::Web][..]
+                } else {
+                    &[]
+                };
+                (format!("f{n:02}.md"), make(n * 10, came))
+            })
+            .collect();
+        many.push((INDEX.into(), make(1000, &[])));
+        let t = told(&many);
+        assert!(
+            t.others.starts_with("by agents, written after"),
+            "{}",
+            t.others
+        );
+        assert!(
+            t.others.contains("f20.md")
+                && !t.others.contains("f01.md")
+                && !t.others.contains("f12.md"),
+            "{}",
+            t.others
+        );
+        assert!(
+            t.others.contains("and 12 more: memory_list names them all"),
+            "{}",
+            t.others
+        );
+        let u = told_unread(many.iter().map(|(n, o)| (n.as_str(), o.ts)));
+        assert!(
+            u.others.contains("f13.md") && !u.others.contains("f12.md"),
+            "{}",
+            u.others
+        );
+        assert!(
+            u.others.contains("and 12 more: memory_list names them all"),
+            "{}",
+            u.others
         );
     }
 }
