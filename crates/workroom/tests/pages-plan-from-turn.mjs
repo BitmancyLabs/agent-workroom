@@ -38,7 +38,8 @@ try {
   await post(`/api/tasks/${t.id}/prompt`, { text: "planused 0.42 0.634\nwaitfor go\nplanused 0.43 0.99" });
   const shows = (words) => b.until(`(document.querySelector('${SAID}')?.innerText ?? '').includes('${words}')`, `the row to say ${words}`, 20000);
   await shows("5-hour limit 42% used, Weekly limit 63% used");
-  ok(/A task’s turn said at \d/.test(await b.text(SAID)), "while the turn runs, the open page says what it said, and that a turn said it", await b.text(SAID));
+  // The clock is 360 s ahead, so near midnight restEnds adds the day before the time: "12:01 AM" or "Tue, Dec 29 12:01 AM".
+  ok(/A task’s turn said at (\d|[A-Z][a-z]{2}, [A-Z][a-z]{2} \d+ \d)/.test(await b.text(SAID)), "while the turn runs, the open page says what it said, and that a turn said it", await b.text(SAID));
   await w.go(t.id);
   await shows("5-hour limit 43% used, Weekly limit 99% used");
   const row = await b.text(ROW), reads = await b.evaluate("window.listReads");

@@ -522,6 +522,7 @@ RULES = [
     # Run by crates/workroom/tests/sign_in_rules.rs.
     ("scripts/known_services.py", "checks:known_services"),
     ("scripts/sign_in_check.py", "unit:workroom"),
+    ("tests/install/quick_start.sh", "install"),
     ("tests/install/test_*", "install"),
     ("docs/changes/*", "checks:changelog"),
     ("CHANGELOG.md", "checks:changelog checks:version"),
