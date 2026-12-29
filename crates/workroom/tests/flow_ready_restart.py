@@ -1,11 +1,11 @@
 """The flow check's `ready_restart` part, in a Workroom of its own: `flow.py WORKROOM --only ready_restart` runs it alone.
 What the parts share is in flowlib.py."""
-import json, pathlib
+import json, pathlib, time
 from flowlib import at_gate, check, GATE, git, idle, new_repo, open_gate, says, until, Workroom
 
 
 # fits: crates/workroom/src/engine/ready.rs crates/workroom/src/engine/check_fix.rs crates/workroom/src/engine/check_line.rs
-# seconds: 12
+# seconds: 20
 def ready_restart(base, others):
     """While a restart waits, a task's first run begins no copy of the ready-made build: its agent is told at once that the
     restart holds it back. Called off, the run has its copy and goes."""
@@ -52,3 +52,33 @@ def ready_restart(base, others):
     open_gate(h, f"a{long}")
     h.go(long)
     h.wait(long, idle, secs=60)
+
+    # While this project's command after Finish stands at a gate, the ready-made build of the new main version is not begun;
+    # a new task's first run starts from the build before; opening the gate lets the new build run by itself.
+    old_commit = said()["commit"]
+    af_at, af_go = base / "af-at", base / "af-go"
+    h.ok("POST", f"/api/projects/{p}/after-finish", {"command": f"touch '{af_at}'; until test -e '{af_go}'; do sleep 0.05; done; rm '{af_at}' '{af_go}'"})
+    ship = h.new_task(p, "writenow shipped.txt yes", title="Ship", mode="accept-edits", start=True)
+    h.wait(ship, idle, secs=60)
+    status, _ = h.goes_in(ship)
+    check(status == 200, "finish went in", str(status))
+    until(af_at.is_file, "the command after Finish to stand at the gate")
+    # A clock look between the merge and the command's start may already have begun building Ship's commit (allowed);
+    # wait for it to end, then commit another change while the command stands at the gate so it is strictly held back.
+    until(lambda: not (builds / f"s{p}.new").exists(), "any build begun before the command to end", secs=60)
+    (repo / "while-running.txt").write_text("yes\n")
+    git(repo, "add", "while-running.txt"); git(repo, "commit", "-q", "-m", "while running")
+    new_head = git(repo, "rev-parse", "main").strip()
+    time.sleep(3)
+    check(said()["commit"] != new_head and not (builds / f"s{p}.new").exists(),
+          "after several looks at the clock the build before is still there and no new one has begun",
+          json.dumps({"old": old_commit, "new_head": new_head, "said": said()}))
+    during = h.new_task(p, "wrs " + json.dumps([["run_check", {"command": "cat out/all; test -e x || true"}]])
+                        + "\nwrs " + json.dumps([["wait_for", {"run": 1, "seconds": 60}]]), title="During", mode="accept-edits", start=True)
+    v = h.wait(during, idle, secs=60)
+    check(any("start from a copy of the project's ready-made build" in n for n in notes(during))
+          and any("passed" in s and "built" in s for s in says(v))
+          and said()["commit"] != new_head and not (builds / f"s{p}.new").exists(),
+          "a new task's first run starts from the build before while the command runs", json.dumps([says(v), notes(during), said()]))
+    af_go.write_text("")
+    until(lambda: said().get("state") == "made" and said().get("commit") == new_head, "the new ready-made build after the command ended", secs=60)

@@ -106,7 +106,7 @@ impl Engine {
                     engine.moves_tick();
                     seen.stamp(now());
                     // The build of a project whose base branch has moved, on a thread of its own.
-                    engine.ready_tick();
+                    engine.ready_tick(|e, id| e.after_finish_holds(id, e.after_finish_runs()));
                 }));
                 seen.end(now(), ran.is_ok());
                 if ran.is_err() {
