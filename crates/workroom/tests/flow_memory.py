@@ -4,7 +4,7 @@ import json
 from flowlib import answer_all, check, idle, new_repo, says, Workroom
 
 
-# seconds: 3
+# seconds: 5
 def memory(base, others):
     """A project's memory: an agent saves a note with `memory_write`, and every later task of the project is told the
     index (MEMORY.md) and the other files' names at the start of its turns; a task of another project is told nothing
@@ -79,3 +79,17 @@ def memory(base, others):
     check("Release steps](release-steps.md)" in told_lead and any("Saved coordinating.md" in x for x in saved)
           and "coordinating.md" in [f["name"] for f in h.ok("GET", f"/api/projects/{pa}/memory")["files"]],
           "the project's coordinator is told the same memory and saves to it", json.dumps([told_lead[-500:], saved])[:1000])
+
+    # Past 40 files, a new file is saved with a reminder, `file` counts as `name`, and a later task sees at most 40 others.
+    have = len(h.ok("GET", f"/api/projects/{pa}/memory")["files"])
+    for n in range(have, 40):
+        h.ok("POST", f"/api/projects/{pa}/memory", {"name": f"extra-{n:02d}.md", "text": f"Note {n}.\n"})
+    forty_first = turn(t, "wr memory_write " + json.dumps({"name": "extra-40.md", "text": "Forty-first.\n"}))
+    read_by_file = turn(t, "wr memory_read " + json.dumps({"file": "extra-40.md"}))
+    h.ok("POST", f"/api/projects/{pa}/memory", {"name": "extra-41.md", "text": "Forty-second.\n"})
+    capped = argv_of(later)
+    check(any("Saved extra-40.md" in x and "41 files" in x and "memory_delete" in x for x in forty_first)
+          and any("Forty-first." in x for x in read_by_file)
+          and "and 1 more: memory_list names them all" in capped,
+          "a 41st note is saved with a reminder, memory_read accepts file, and a turn names at most 40 other files",
+          json.dumps([forty_first, read_by_file, capped[-600:]])[:1500])

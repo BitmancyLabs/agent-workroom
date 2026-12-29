@@ -88,7 +88,7 @@ const SILENT_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// How much of the end of a check's output is kept and shown.
 const MAX_CHECK_OUTPUT: usize = 32 * 1024;
 /// The longest command taken.
-const MAX_COMMAND: usize = 2000;
+pub(super) const MAX_COMMAND: usize = 2000;
 /// The most folders a check carries in, and the longest path of one.
 const MAX_CARRY: usize = 20;
 const MAX_CARRY_PATH: usize = 200;
@@ -227,11 +227,29 @@ const NO_NETWORK: [&str; 10] = [
     "attempting to make an http request, but --offline",
 ];
 
+/// Does `haystack` hold `needle` with no letter or digit directly before or after it?
+fn has_whole_phrase(haystack: &str, needle: &str) -> bool {
+    let is_word = char::is_alphanumeric;
+    let mut from = 0;
+    while let Some(rel) = haystack[from..].find(needle) {
+        let start = from + rel;
+        let end = start + needle.len();
+        let before = haystack[..start].chars().next_back().is_some_and(is_word);
+        let after = haystack[end..].chars().next().is_some_and(is_word);
+        if !before && !after {
+            return true;
+        }
+        let step = haystack[start..].chars().next().map_or(1, char::len_utf8);
+        from = start + step;
+    }
+    false
+}
+
 /// When a failed check's output says that it wanted the network: what that means here. A check has no network, so
 /// what it downloads must be in its sandbox already.
 pub(super) fn offline_hint(output: &str) -> Option<String> {
     let low = output.to_lowercase();
-    NO_NETWORK.iter().any(|w| low.contains(w)).then(|| {
+    NO_NETWORK.iter().any(|w| has_whole_phrase(&low, w)).then(|| {
         "; its output says it wanted the network, which a check does not have: what it downloads must be in the \
          sandbox already (folders the check carries in, or a read-only package cache in agent.extra_ro; \
          `workroom doctor` names the caches of this machine that agents are not shown)"
@@ -2544,11 +2562,21 @@ mod tests {
             "error: no matching package named `serde` found\nlocation searched: registry `crates-io`",
             "npm ERR! request to https://registry.npmjs.org/x failed, reason: getaddrinfo EAI_AGAIN",
             "fatal: unable to access 'https://example.invalid/': Could not resolve host: example.invalid",
+            "getaddrinfo ENOTFOUND registry.npmjs.org",
+            "npm ERR! code ENOTFOUND",
+            "FileNotFoundError: x\nnpm ERR! code ENOTFOUND",
         ] {
             let hint = offline_hint(said).expect(said);
             assert!(hint.contains("a check does not have"), "{hint}");
         }
-        assert!(offline_hint("test result: FAILED. 1 passed; 2 failed").is_none());
+        for local in [
+            "test result: FAILED. 1 passed; 2 failed",
+            "FileNotFoundError: [Errno 2] No such file or directory: 'target/debug/app'",
+            "ModuleNotFoundError: No module named 'x'",
+            "xgetaddrinfo failed",
+        ] {
+            assert!(offline_hint(local).is_none(), "{local}");
+        }
     }
 
     #[test]

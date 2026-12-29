@@ -546,7 +546,10 @@ impl Lines {
             stays: false,
         });
         line.next();
-        Some(line.last)
+        let n = line.last;
+        drop(lines);
+        self.moved.notify_all();
+        Some(n)
     }
 
     /// Run `n` goes on when a turn of the task ends or is stopped. [`Self::drop_run`] still ends it.
@@ -1159,14 +1162,21 @@ impl Lines {
         }
     }
 
-    /// Wait up to `most` for run `n` to end, or until `gone` says that nobody waits for the answer.
-    pub(super) fn wait(&self, task: i64, n: i64, most: Duration, gone: &dyn Fn() -> bool) -> Seen {
+    /// Wait up to `most` until `done` says the run's state is what is wanted, or until `gone` says nobody waits.
+    fn wait_until(
+        &self,
+        task: i64,
+        n: i64,
+        most: Duration,
+        gone: &dyn Fn() -> bool,
+        done: impl Fn(&Seen) -> bool,
+    ) -> Seen {
         let until = Instant::now() + most;
         let mut lines = lock(&self.lines);
         loop {
             let seen = lines.get(&task).map_or(Seen::Unknown, |l| l.seen(n));
             let left = until.saturating_duration_since(Instant::now());
-            if matches!(seen, Seen::Ended(_) | Seen::Unknown) || left.is_zero() || gone() {
+            if done(&seen) || left.is_zero() || gone() {
                 return seen;
             }
             lines = self
@@ -1175,6 +1185,24 @@ impl Lines {
                 .unwrap_or_else(|e| e.into_inner())
                 .0;
         }
+    }
+
+    /// Wait up to `most` for run `n` to appear in `task`'s line, or until `gone` says that nobody waits for the answer.
+    pub(super) fn wait_for_start(
+        &self,
+        task: i64,
+        n: i64,
+        most: Duration,
+        gone: &dyn Fn() -> bool,
+    ) -> Seen {
+        self.wait_until(task, n, most, gone, |s| *s != Seen::Unknown)
+    }
+
+    /// Wait up to `most` for run `n` to end, or until `gone` says that nobody waits for the answer.
+    pub(super) fn wait(&self, task: i64, n: i64, most: Duration, gone: &dyn Fn() -> bool) -> Seen {
+        self.wait_until(task, n, most, gone, |s| {
+            matches!(s, Seen::Ended(_) | Seen::Unknown)
+        })
     }
 }
 
@@ -2256,5 +2284,20 @@ mod tests {
             assert_eq!(waits.join().unwrap(), Seen::Ended(passed("a")));
         });
         assert!(clock.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_wait_for_start_wakes_on_join_or_caller_leaving() {
+        let lines = Lines::default();
+        let long = Duration::from_secs(60);
+        let short = Duration::from_millis(30);
+        assert_eq!(lines.wait_for_start(1, 1, short, &|| false), Seen::Unknown);
+        assert_eq!(lines.wait_for_start(1, 1, long, &|| true), Seen::Unknown);
+        std::thread::scope(|s| {
+            let waits = s.spawn(|| lines.wait_for_start(1, 1, long, &|| false));
+            std::thread::sleep(Duration::from_millis(15));
+            assert_eq!(lines.join_as(1, "make", false), Some(1));
+            assert!(matches!(waits.join().unwrap(), Seen::Going(_)));
+        });
     }
 }

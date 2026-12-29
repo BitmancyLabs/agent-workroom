@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-29",
+  "time": "00:59",
+  "kind": "improved",
+  "title": "Projects can keep more notes",
+  "body": "An agent's notes for a project are no longer turned away after forty files: a project now holds up to two hundred, and above forty the agent is reminded to keep notes on the same subject together. Each turn names the forty most recently changed notes and tells the agent how many more there are.",
+  "open": "",
+  "moved": []
+}

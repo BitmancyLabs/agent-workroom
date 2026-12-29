@@ -25,7 +25,11 @@ use super::*;
 pub const INDEX: &str = "MEMORY.md";
 /// The largest file, in bytes, and how many files a project's memory holds.
 const MAX_FILE: usize = 16 * 1024;
-const MAX_FILES: usize = 40;
+const MAX_FILES: usize = 200;
+/// Past this many files, a new file is still saved, and its answer asks to keep notes on the same subject together.
+pub(super) const WARN_FILES: usize = 40;
+/// How to keep the memory short, told past [`WARN_FILES`] and at [`MAX_FILES`].
+const ONE_FILE: &str = "notes on the same subject are better in one file (read them, write one, and take the others away with memory_delete)";
 /// How much of the index an agent is told each turn, in characters; the rest is read with `memory_read`.
 const MAX_TOLD: usize = 6000;
 /// How much of a first line stands for what a file is, in characters.
@@ -90,6 +94,22 @@ pub(super) fn file_name(raw: &str) -> Result<String, String> {
             "name: a file name such as \"{INDEX}\" or \"release-steps.md\": letters, digits, - _ and ., ending in .md, at most 80 characters, no folder"
         ))
     }
+}
+
+/// The name an agent gave a memory tool: `name`, or `file` when `name` is not given. Both given and different is refused.
+fn given_name(args: &Value) -> Result<String, String> {
+    let field = |key: &str| args.get(key).and_then(Value::as_str);
+    let raw = match (field("name"), field("file")) {
+        (Some(n), Some(f)) if n.trim() != f.trim() => {
+            return Err(format!(
+                "give only \"name\": \"name\" ({n:?}) and \"file\" ({f:?}) differ"
+            ));
+        }
+        (Some(n), _) => n,
+        (None, Some(f)) => f,
+        (None, None) => "",
+    };
+    file_name(raw)
 }
 
 /// What a file says it is: its front matter's `description`, else its first line that is not a heading mark alone.
@@ -241,7 +261,14 @@ impl Engine {
     }
 
     /// Save a file whole, as the agent or the person; written to the record first, as every change is.
-    fn memory_save(&self, project_id: i64, name: &str, text: &str, writer: Writer) -> R<()> {
+    /// Returns how many files the memory now holds when a new file was made, `None` when one was replaced.
+    fn memory_save(
+        &self,
+        project_id: i64,
+        name: &str,
+        text: &str,
+        writer: Writer,
+    ) -> R<Option<usize>> {
         let name = file_name(name).map_err(|e| no(400, e))?;
         if text.len() > MAX_FILE || text.contains('\0') {
             return Err(no(400, format!("text: at most {MAX_FILE} bytes of text")));
@@ -257,14 +284,25 @@ impl Engine {
                 format!("{name} is not a plain file in the memory's folder"),
             ));
         }
-        if there.is_none() && self.memory_list_of(project_id).len() >= MAX_FILES {
-            return Err(no(
-                429,
-                format!("the project's memory holds {MAX_FILES} files already: update one, or take one away"),
-            ));
-        }
+        let made = if there.is_none() {
+            let count = self.memory_list_of(project_id).len();
+            if count >= MAX_FILES {
+                let holds = if count == MAX_FILES {
+                    format!("{MAX_FILES}")
+                } else {
+                    format!("{count} (at most {MAX_FILES})")
+                };
+                return Err(no(
+                    429,
+                    format!("the project's memory holds {holds} files already: {ONE_FILE}"),
+                ));
+            }
+            Some(count + 1)
+        } else {
+            None
+        };
         if there.is_some() && std::fs::read_to_string(&path).ok().as_deref() == Some(text) {
-            return Ok(());
+            return Ok(None);
         }
         let sha = ledger::hex::sha256_hex(text);
         let mut detail =
@@ -298,7 +336,7 @@ impl Engine {
             keep()?;
         }
         self.emit(0, 0, "state", json!({"memory": project_id}));
-        Ok(())
+        Ok(made)
     }
 
     /// Take a file away, as the agent or the person. The index stays: it can be emptied.
@@ -450,7 +488,7 @@ impl Engine {
                 Ok(out)
             }
             "memory_read" => {
-                let name = file_name(arg("name")).map_err(|e| no(400, e))?;
+                let name = given_name(args).map_err(|e| no(400, e))?;
                 let (text, _, origin) = self.memory_file(project_id, &name)?;
                 let head = self.origin_head(project_id, &name, &origin);
                 Ok(format!("{head}\n\n{text}"))
@@ -467,12 +505,18 @@ impl Engine {
                 let actor = self.agent_actor(task_id);
                 let writer = Writer::Agent(task_id, &actor);
                 if tool == "memory_write" {
-                    let name = file_name(arg("name")).map_err(|e| no(400, e))?;
-                    self.memory_save(project_id, &name, arg("text"), writer)?;
-                    Ok(format!("Saved {name} in the project's memory; later tasks of the project see it{}.",
+                    let name = given_name(args).map_err(|e| no(400, e))?;
+                    let made = self.memory_save(project_id, &name, arg("text"), writer)?;
+                    let long = match made {
+                        Some(count) if count > WARN_FILES => {
+                            format!(" The memory now holds {count} files: {ONE_FILE}.")
+                        }
+                        _ => String::new(),
+                    };
+                    Ok(format!("Saved {name} in the project's memory; later tasks of the project see it{}.{long}",
                         if name == INDEX { " at the start of each turn" } else { " when they read it, so point to it from MEMORY.md" }))
                 } else {
-                    let name = file_name(arg("name")).map_err(|e| no(400, e))?;
+                    let name = given_name(args).map_err(|e| no(400, e))?;
                     self.memory_remove(project_id, &name, writer)?;
                     Ok(format!("Took {name} out of the project's memory."))
                 }
@@ -494,10 +538,13 @@ impl Engine {
         let (files, origins, index) = {
             let _one = lock(&self.keeping);
             let files = self.memory_list_of(project_id);
-            let origins = match self.origins_of(project_id, &files) {
-                Ok(origins) => told(&origins),
-                Err(_) => told_unread(files.iter().filter_map(|f| f["name"].as_str())),
-            };
+            let origins =
+                match self.origins_of(project_id, &files) {
+                    Ok(origins) => told(&origins),
+                    Err(_) => told_unread(files.iter().filter_map(|f| {
+                        Some((f["name"].as_str()?, f["ts"].as_i64().unwrap_or(0)))
+                    })),
+                };
             let index = self.memory_text(project_id, INDEX).unwrap_or_default();
             (files, origins, index)
         };
@@ -658,5 +705,99 @@ mod tests {
             ]
         );
         assert!(tools[2]["description"].as_str().unwrap().contains(INDEX));
+        assert!(tools[2]["description"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("{MAX_FILES} files")));
+        // The schema goes on naming only `name`.
+        for i in [1, 2, 3] {
+            let props = tools[i]["inputSchema"]["properties"].as_object().unwrap();
+            assert!(props.contains_key("name") && !props.contains_key("file"));
+        }
+    }
+
+    #[test]
+    fn memory_holds_200_warns_past_40_and_takes_file_for_name() {
+        let dir = testdir::TestDir::new("wr", "memory-limits");
+        let e = crate::engine::tests::engine_in(&dir, "");
+        let (project, task) = e
+            .db(|c| {
+                let p = project_folder::for_a_test(c, "p", "/nonexistent/memory-limits")?;
+                let t = db::insert(
+                    c,
+                    "INSERT INTO tasks (project_id, title, prompt, state, created_ts) VALUES (?1, 't', 'p', 'idle', 1)",
+                    params![p],
+                )?;
+                Ok((p, t))
+            })
+            .unwrap();
+        // `file` counts as `name`, equal `name` and `file` match, differing or `path` is refused.
+        assert_eq!(given_name(&json!({"file": "a.md"})).as_deref(), Ok("a.md"));
+        assert_eq!(
+            given_name(&json!({"name": "a.md", "file": "a.md"})).as_deref(),
+            Ok("a.md")
+        );
+        assert!(given_name(&json!({"name": "a.md", "file": "b.md"}))
+            .unwrap_err()
+            .contains("differ"));
+        assert!(given_name(&json!({"path": "a.md"})).is_err());
+        assert!(given_name(&json!({"file": "../escape.md"})).is_err());
+
+        for n in 1..WARN_FILES {
+            e.memory_save(project, &format!("n{n}.md"), "x", Writer::Person)
+                .unwrap();
+        }
+        let (name, file) = (
+            json!({"file": "n40.md", "text": "x"}),
+            json!({"name": "n41.md", "text": "x"}),
+        );
+        let fortieth = e.memory_call(task, 1, "memory_write", &name).unwrap();
+        assert!(!fortieth.contains("better in one file"), "{fortieth}");
+        let forty_first = e.memory_call(task, 1, "memory_write", &file).unwrap();
+        assert!(
+            forty_first.contains("41 files") && forty_first.contains("memory_delete"),
+            "{forty_first}"
+        );
+        // Replacing a file never adds the warning.
+        let replaced = e
+            .memory_call(
+                task,
+                1,
+                "memory_write",
+                &json!({"file": "n41.md", "text": "y"}),
+            )
+            .unwrap();
+        assert!(!replaced.contains("better in one file"), "{replaced}");
+        assert!(e
+            .memory_call(task, 1, "memory_read", &json!({"file": "n41.md"}))
+            .unwrap()
+            .contains("y"));
+        e.memory_call(task, 1, "memory_delete", &json!({"file": "n41.md"}))
+            .unwrap();
+
+        // Fill past MAX_FILES on disk to cover both 200 and > 200.
+        let folder = e.memory_dir(project);
+        for n in 41..=MAX_FILES {
+            std::fs::write(folder.join(format!("n{n}.md")), "x").unwrap();
+        }
+        let full = e
+            .memory_save(project, "over.md", "x", Writer::Person)
+            .unwrap_err();
+        assert_eq!(full.status, 429);
+        assert!(
+            full.text.contains("holds 200 files already") && full.text.contains("memory_delete"),
+            "{}",
+            full.text
+        );
+        std::fs::write(folder.join("extra.md"), "x").unwrap();
+        let over = e
+            .memory_save(project, "over2.md", "x", Writer::Person)
+            .unwrap_err();
+        assert!(over.text.contains("201 (at most 200)"), "{}", over.text);
+        // Replacing an existing file still works when over the limit.
+        assert!(e
+            .memory_save(project, "n1.md", "updated", Writer::Person)
+            .unwrap()
+            .is_none());
     }
 }
