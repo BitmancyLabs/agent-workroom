@@ -259,14 +259,20 @@ impl Engine {
             for m in &members {
                 let _ = self.discard_unasked(*m);
             }
-            let _ = self.db(|c| {
-                db::exec(
-                    c,
-                    "DELETE FROM room_members WHERE room_id = ?1",
-                    params![room],
-                )
+            self.save_once(
+                &format!("cleaning up members of failed team chat {room}"),
+                |c| {
+                    db::exec(
+                        c,
+                        "DELETE FROM room_members WHERE room_id = ?1",
+                        params![room],
+                    )
+                    .map(|_| ())
+                },
+            );
+            self.save_once(&format!("cleaning up failed team chat {room}"), |c| {
+                db::exec(c, "DELETE FROM rooms WHERE id = ?1", params![room]).map(|_| ())
             });
-            let _ = self.db(|c| db::exec(c, "DELETE FROM rooms WHERE id = ?1", params![room]));
             return Err(e);
         }
         self.room_changed(room);
@@ -566,6 +572,31 @@ impl Engine {
         self.room_view(id)
     }
 
+    /// Keep a team chat's line, where somebody waits or a lock is held.
+    fn save_room_queue(&self, id: i64, queue: &[i64], what: &str) {
+        let json = serde_json::to_string(queue).unwrap_or_default();
+        self.save_once(what, |c| {
+            db::exec(
+                c,
+                "UPDATE rooms SET queue = ?1 WHERE id = ?2",
+                params![json, id],
+            )
+            .map(|_| ())
+        });
+    }
+
+    /// Clear a team chat's current turn, where somebody waits or a lock is held.
+    fn save_room_free(&self, id: i64, what: &str) {
+        self.save_once(what, |c| {
+            db::exec(
+                c,
+                "UPDATE rooms SET current = 0, turn = 0 WHERE id = ?1",
+                params![id],
+            )
+            .map(|_| ())
+        });
+    }
+
     /// Who speaks next, if anyone: the first agent in the line whose chat is free. An agent busy with a turn of its
     /// own (the person wrote to its chat directly) is waited for; its turn's end moves the room on.
     pub(super) fn room_next(self: &Arc<Self>, id: i64) {
@@ -588,13 +619,7 @@ impl Engine {
             if !queue.is_empty() {
                 // The line is emptied first: a page that reads the room between the two sees no round that says it
                 // stopped while agents still wait in line.
-                let _ = self.db(|c| {
-                    db::exec(
-                        c,
-                        "UPDATE rooms SET queue = '[]' WHERE id = ?1",
-                        params![id],
-                    )
-                });
+                self.save_room_queue(id, &[], &format!("emptying the line of team chat {id}"));
                 let _ = self.room_line(id, "workroom", 0,
                     &format!("Stopped after {MAX_ROUND_TURNS} answers to one message. Write again to go on."), json!({"kind": "capped"}));
                 self.room_changed(id);
@@ -640,13 +665,11 @@ impl Engine {
                     json!({"kind": "settled"}),
                 );
             }
-            let _ = self.db(|c| {
-                db::exec(
-                    c,
-                    "UPDATE rooms SET queue = ?1 WHERE id = ?2",
-                    params![serde_json::to_string(&queue).unwrap_or_default(), id],
-                )
-            });
+            self.save_room_queue(
+                id,
+                &queue,
+                &format!("the line of team chat {id} after a member left"),
+            );
             drop(_one);
             self.room_changed(id);
             return self.room_next(id);
@@ -656,13 +679,11 @@ impl Engine {
         }
         queue.remove(at);
         let Some(me) = members.iter().find(|m| m["task_id"] == next) else {
-            let _ = self.db(|c| {
-                db::exec(
-                    c,
-                    "UPDATE rooms SET queue = ?1 WHERE id = ?2",
-                    params![serde_json::to_string(&queue).unwrap_or_default(), id],
-                )
-            });
+            self.save_room_queue(
+                id,
+                &queue,
+                &format!("the line of team chat {id} after dropping a missing member"),
+            );
             return;
         };
         let (told, extra) = self.room_catch_up(id, &room, me, &members);
@@ -701,11 +722,15 @@ impl Engine {
                     .flatten()
                     .and_then(|r| r["n"].as_i64())
                     .unwrap_or(0);
-                let _ = self.db(|c| {
-                    db::exec(c, "UPDATE rooms SET queue = ?1, current = ?2, turn = ?3, turns_left = turns_left - 1 WHERE id = ?4",
-                        params![serde_json::to_string(&queue).unwrap_or_default(), next, turn, id])?;
-                    db::exec(c, "UPDATE room_members SET seen = ?1 WHERE room_id = ?2 AND task_id = ?3", params![seen, id, next])
-                });
+                self.save_once(
+                    &format!("that task {next} began answering in team chat {id}"),
+                    |c| {
+                        db::exec(c, "UPDATE rooms SET queue = ?1, current = ?2, turn = ?3, turns_left = turns_left - 1 WHERE id = ?4",
+                            params![serde_json::to_string(&queue).unwrap_or_default(), next, turn, id])?;
+                        db::exec(c, "UPDATE room_members SET seen = ?1 WHERE room_id = ?2 AND task_id = ?3", params![seen, id, next])
+                            .map(|_| ())
+                    },
+                );
             }
             // Its agent was paused in this very moment: it is in the line still, and the next one answers.
             Err(_) if self.paused_on(&task, false).is_some() => {
@@ -724,13 +749,11 @@ impl Engine {
                     ),
                     json!({"kind": "failed"}),
                 );
-                let _ = self.db(|c| {
-                    db::exec(
-                        c,
-                        "UPDATE rooms SET queue = ?1 WHERE id = ?2",
-                        params![serde_json::to_string(&queue).unwrap_or_default(), id],
-                    )
-                });
+                self.save_room_queue(
+                    id,
+                    &queue,
+                    &format!("the line of team chat {id} after a member could not answer"),
+                );
                 drop(_one);
                 self.room_changed(id);
                 // The next one in the line goes on.
@@ -953,13 +976,11 @@ impl Engine {
                             }
                         }
                     }
-                    let _ = self.db(|c| {
-                        db::exec(
-                            c,
-                            "UPDATE rooms SET queue = ?1 WHERE id = ?2",
-                            params![serde_json::to_string(&queue).unwrap_or_default(), id],
-                        )
-                    });
+                    self.save_room_queue(
+                        id,
+                        &queue,
+                        &format!("the line of team chat {id} after turn {turn_id}"),
+                    );
                 }
                 // The settled line is written before the room stops counting the agent as answering, so nobody
                 // reading the room sees it at rest without the line that says so.
@@ -973,13 +994,7 @@ impl Engine {
                         json!({"kind": "settled"}),
                     );
                 }
-                let _ = self.db(|c| {
-                    db::exec(
-                        c,
-                        "UPDATE rooms SET current = 0, turn = 0 WHERE id = ?1",
-                        params![id],
-                    )
-                });
+                self.save_room_free(id, &format!("that turn {turn_id} ended in team chat {id}"));
                 self.happened("workroom", "room.turn", &format!("room/{id}"),
                     json!({"task": task_id, "turn": turn_id, "state": if lost.is_some() { json!("failed") } else { turn.as_ref().map_or(Value::Null, |t| json!(t.state)) },
                         "chars": if lost.is_some() { 0 } else { text.chars().count() }}));
@@ -1053,13 +1068,7 @@ impl Engine {
                 );
                 // What it had written is the team's.
                 self.team_files_from(id, current, None);
-                let _ = self.db(|c| {
-                    db::exec(
-                        c,
-                        "UPDATE rooms SET current = 0, turn = 0 WHERE id = ?1",
-                        params![id],
-                    )
-                });
+                self.save_room_free(id, &format!("that team chat {id} is free after a stop"));
             }
             self.room_next(id);
         }
@@ -1110,22 +1119,26 @@ impl Engine {
         queue.retain(|t| *t != agent);
         queue.insert(0, agent);
         let _ = self.room_line(id, "workroom", agent, words, json!({"kind": "asked_again"}));
-        let _ = self.db(|c| {
-            db::exec(
-                c,
-                "UPDATE room_members SET seen = COALESCE((SELECT MAX(l.id) FROM room_lines l WHERE l.room_id = ?1 AND l.ts < \
-                   (SELECT MAX(t.started_ts) FROM turns t WHERE t.id < ?3 AND t.state = 'done' AND t.id IN \
-                     (SELECT json_extract(own.extra, '$.turn') FROM room_lines own \
-                      WHERE own.room_id = ?1 AND own.task_id = ?2 AND own.who = 'agent' AND json_valid(own.extra)))), 0) \
-                 WHERE room_id = ?1 AND task_id = ?2",
-                params![id, agent, turn_id],
-            )?;
-            db::exec(
-                c,
-                "UPDATE rooms SET queue = ?1, current = 0, turn = 0, turns_left = turns_left + 1 WHERE id = ?2",
-                params![serde_json::to_string(&queue).unwrap_or_default(), id],
-            )
-        });
+        self.save_once(
+            &format!("putting task {agent} back in front of team chat {id}"),
+            |c| {
+                db::exec(
+                    c,
+                    "UPDATE room_members SET seen = COALESCE((SELECT MAX(l.id) FROM room_lines l WHERE l.room_id = ?1 AND l.ts < \
+                       (SELECT MAX(t.started_ts) FROM turns t WHERE t.id < ?3 AND t.state = 'done' AND t.id IN \
+                         (SELECT json_extract(own.extra, '$.turn') FROM room_lines own \
+                          WHERE own.room_id = ?1 AND own.task_id = ?2 AND own.who = 'agent' AND json_valid(own.extra)))), 0) \
+                     WHERE room_id = ?1 AND task_id = ?2",
+                    params![id, agent, turn_id],
+                )?;
+                db::exec(
+                    c,
+                    "UPDATE rooms SET queue = ?1, current = 0, turn = 0, turns_left = turns_left + 1 WHERE id = ?2",
+                    params![serde_json::to_string(&queue).unwrap_or_default(), id],
+                )
+                .map(|_| ())
+            },
+        );
         self.room_changed(id);
     }
 

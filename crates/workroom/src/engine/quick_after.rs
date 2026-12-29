@@ -58,6 +58,23 @@ pub(super) fn words(quick: &Value, project: &Value) -> String {
     format!("{said}{of}; {}", full_comes(project))
 }
 
+fn keep_quick_in(
+    c: &Connection,
+    row: i64,
+    end: &CheckEnd,
+    output: &str,
+    ms: i64,
+    ended_ts: i64,
+) -> Result<(), String> {
+    db::exec(
+        c,
+        "UPDATE quick_checks SET state = ?1, exit_code = ?2, output = ?3, why = ?4, ended_ts = ?5, duration_ms = ?6 \
+         WHERE id = ?7 AND state = 'running'",
+        params![end.state, end.exit_code, output, end.why, ended_ts, ms, row],
+    )
+    .map(|_| ())
+}
+
 impl Engine {
     /// The work moved on after a turn, to `head`: have the quick check look at it, unless one has looked, or a check of
     /// all the work has or does.
@@ -229,13 +246,17 @@ impl Engine {
         let Some(run) = lock(&self.quick_after).remove(&task_id) else {
             return;
         };
-        let _ = self.db(|c| {
-            db::exec(
-                c,
-                "UPDATE quick_checks SET state = 'dropped', ended_ts = ?1, why = ?3 WHERE id = ?2 AND state = 'running'",
-                params![now(), run.row, why],
-            )
-        });
+        self.save_once(
+            &format!("that a quick check of task {task_id} was dropped"),
+            |c| {
+                db::exec(
+                    c,
+                    "UPDATE quick_checks SET state = 'dropped', ended_ts = ?1, why = ?3 WHERE id = ?2 AND state = 'running'",
+                    params![now(), run.row, why],
+                )
+                .map(|_| ())
+            },
+        );
         if self.check_line.drop_run(task_id, run.n) {
             self.quick_after_not_made(task_id, run.n, "");
         }
@@ -264,15 +285,28 @@ impl Engine {
         );
     }
 
-    /// Keep how one ended, for as long as nothing took its place.
+    /// Keep how one ended, for as long as nothing took its place. Where somebody waits (Stop, or the fallback after a
+    /// run that could not be made): one try.
     pub(super) fn quick_after_kept(&self, row: i64, end: &CheckEnd, output: &str, ms: i64) {
-        let _ = self.db(|c| {
-            db::exec(
-                c,
-                "UPDATE quick_checks SET state = ?1, exit_code = ?2, output = ?3, why = ?4, ended_ts = ?5, duration_ms = ?6 \
-                 WHERE id = ?7 AND state = 'running'",
-                params![end.state, end.exit_code, output, end.why, now(), ms, row],
-            )
+        let ended_ts = now();
+        self.save_once(&format!("the result of quick check {row}"), |c| {
+            keep_quick_in(c, row, end, output, ms, ended_ts)
+        });
+    }
+
+    /// The same for the real end of Workroom's own quick check, on a thread nobody waits for (with its place on the
+    /// machine already given back): tried again until it is saved. `on_late` runs once after the first failed try.
+    pub(super) fn quick_after_save(
+        &self,
+        row: i64,
+        end: &CheckEnd,
+        output: &str,
+        ms: i64,
+        on_late: impl FnOnce(),
+    ) {
+        let ended_ts = now();
+        self.save_then(&format!("the result of quick check {row}"), on_late, |c| {
+            keep_quick_in(c, row, end, output, ms, ended_ts)
         });
     }
 
@@ -326,12 +360,13 @@ impl Engine {
 
     /// At a start: those that ran when this program last ended came to no end.
     pub(super) fn forget_running_quick_checks(&self) {
-        let _ = self.db(|c| {
+        self.save_once("quick checks cut by a stop", |c| {
             db::exec(
                 c,
                 "UPDATE quick_checks SET state = 'cut' WHERE state = 'running'",
                 [],
             )
+            .map(|_| ())
         });
     }
 
@@ -356,13 +391,17 @@ impl Engine {
     }
 
     pub(super) fn cut_quick_check_told(&self, task_id: i64) {
-        let _ = self.db(|c| {
-            db::exec(
-                c,
-                "UPDATE quick_checks SET state = 'dropped' WHERE state = 'cut' AND task_id = ?1",
-                params![task_id],
-            )
-        });
+        self.save_may_lose(
+            &format!("that a cut quick check of task {task_id} was told"),
+            |c| {
+                db::exec(
+                    c,
+                    "UPDATE quick_checks SET state = 'dropped' WHERE state = 'cut' AND task_id = ?1",
+                    params![task_id],
+                )
+                .map(|_| ())
+            },
+        );
     }
 }
 

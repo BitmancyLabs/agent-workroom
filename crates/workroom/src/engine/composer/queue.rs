@@ -289,14 +289,18 @@ impl Engine {
         if let Some(unread) = self.unread_for_turn(&task, writer::Ask::Nothing) {
             self.say_unread(task_id, &unread);
             if let Some((_, preface)) = from_line {
-                let _ = self.db(|c| {
-                    db::exec(
-                        c,
-                        "UPDATE queued SET rest = 1, extra = CASE WHEN ?2 != '' AND json_valid(extra) \
-                         THEN json_set(extra, '$.preface', ?2) ELSE extra END WHERE id = ?1",
-                        params![next["id"].as_i64(), preface],
-                    )
-                });
+                self.save_once(
+                    &format!("that a queued message of task {task_id} waits"),
+                    |c| {
+                        db::exec(
+                            c,
+                            "UPDATE queued SET rest = 1, extra = CASE WHEN ?2 != '' AND json_valid(extra) \
+                             THEN json_set(extra, '$.preface', ?2) ELSE extra END WHERE id = ?1",
+                            params![next["id"].as_i64(), preface],
+                        )
+                        .map(|_| ())
+                    },
+                );
                 self.leave_line(task_id);
                 self.line_soon();
             }
