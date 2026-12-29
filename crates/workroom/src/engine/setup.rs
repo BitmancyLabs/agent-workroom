@@ -437,15 +437,47 @@ impl Engine {
 /// follows a check, not Workroom.
 const FLOW_DECIDES: &str = "flow_decides";
 
+/// What runs once the person has finished the task, for it and once for all that they finish together.
+fn after_words(each: &str, group: &str) -> String {
+    match (each.is_empty(), group.is_empty()) {
+        (true, true) => String::new(),
+        (false, true) => format!("`{each}`"),
+        (true, false) => format!("`{group}` (once for all that is finished together)"),
+        (false, false) => {
+            format!("`{each}`, and `{group}` once for all that is finished together,")
+        }
+    }
+}
+
+/// What an agent is told of the project's ready-made build: beside a check or a quick check alone, and in a plain
+/// folder, never to a turn that keeps nothing or has no sandbox.
+fn ready_build_line(project: &Value, tools: bool, ready: bool) -> Option<String> {
+    if !ready || super::ready::command_of(project).is_none() {
+        return None;
+    }
+    let (through, again) = if tools {
+        ("Workroom's run_check tool", "the tool")
+    } else {
+        ("`run-check`", "`run-check`")
+    };
+    Some(format!(
+        "- A run through {through} starts from a build Workroom keeps ready, whereas one in your own shell starts \
+         from nothing and leaves files that take the ready one's place, so run every build and every test of what \
+         was built through {again}, even a single one. What builds nothing (a formatter, a search, a small \
+         script) stays in your own shell: through {again} it only takes a place in the line of runs."
+    ))
+}
+
 /// What an agent is told of the project's own steps around its work, from the project's row: the setup that ran before
 /// it started, the check run on its commits, and what Finish does. Without it an agent that cannot push, open a pull
 /// request or run a test that needs what its sandbox lacks stops to ask how to finish, when the person's Finish (or
 /// the check) does that part. `tools`: the agent has Workroom's own tools, so it is told of `run_check`. `newest`: it has
-/// `bring_in_newest` among them ([`Engine::newest_for`]).
+/// `bring_in_newest` among them ([`Engine::newest_for`]). `ready`: the turn may change files in a sandbox, so a
+/// ready-made build ([`super::ready::command_of`]) is of use to it.
 ///
 /// What it cannot verify it says first, in its reply's first lines: a person reads those, and learned of unrun tests
 /// from an agent's last lines once, after its findings.
-pub(super) fn work_note(project: &Value, tools: bool, newest: bool) -> Option<String> {
+pub(super) fn work_note(project: &Value, tools: bool, newest: bool, ready: bool) -> Option<String> {
     let word = |k: &str| project[k].as_str().unwrap_or("").trim().to_string();
     let (setup, check, prepare, each, group) = (
         word("task_setup"),
@@ -454,15 +486,7 @@ pub(super) fn work_note(project: &Value, tools: bool, newest: bool) -> Option<St
         word("after_finish"),
         word("after_group"),
     );
-    // What runs once the person has finished the task, for it and once for all that they finish together.
-    let after = match (each.is_empty(), group.is_empty()) {
-        (true, true) => String::new(),
-        (false, true) => format!("`{each}`"),
-        (true, false) => format!("`{group}` (once for all that is finished together)"),
-        (false, false) => {
-            format!("`{each}`, and `{group}` once for all that is finished together,")
-        }
-    };
+    let after = after_words(&each, &group);
     // A plain folder whose history Workroom keeps (`kept.rs`): its person may never have heard of a commit, a branch
     // or a pull request, so its agent is told of none, and is not sent looking for a project's tests.
     let kept = super::kept::is_kept(project);
@@ -592,6 +616,7 @@ pub(super) fn work_note(project: &Value, tools: bool, newest: bool) -> Option<St
              check, and does not say that the work is finished.{by_itself}"
         ));
     }
+    lines.extend(ready_build_line(project, tools, ready));
     if kept {
         let then = if after.is_empty() {
             String::new()
@@ -685,7 +710,12 @@ impl Engine {
             project[FLOW_DECIDES] =
                 json!(self.held_by_its_workflow(&row, &project, false).is_some());
         }
-        let mut note = work_note(&project, tools, tools && !ctx.access.keeps_nothing())?;
+        let keeps = !ctx.access.keeps_nothing();
+        let ready = keeps
+            && ctx.open.is_none()
+            && super::ready::command_of(&project).is_some()
+            && !self.built_folders(&project).is_empty();
+        let mut note = work_note(&project, tools, tools && keeps, ready)?;
         note.push_str(&held.unwrap_or_default());
         // A language version the project asks for that the sandbox has only older: said before the agent finds out
         // from a failed test.
@@ -729,7 +759,7 @@ mod tests {
 
     /// The note of a turn whose work is kept: with Workroom's tools it has `bring_in_newest` too.
     fn work_note(project: &Value, tools: bool) -> Option<String> {
-        super::work_note(project, tools, tools)
+        super::work_note(project, tools, tools, true)
     }
 
     #[test]
@@ -775,7 +805,7 @@ mod tests {
     #[test]
     fn a_turn_that_keeps_nothing_is_not_told_to_bring_in_the_newest_version() {
         for project in [json!({"base_branch": "main"}), json!({"history": "/h"})] {
-            let told = |newest| super::work_note(&project, true, newest).unwrap();
+            let told = |newest| super::work_note(&project, true, newest, true).unwrap();
             assert!(told(true).contains("bring_in_newest"));
             assert!(!told(false).contains("bring_in_newest"));
         }
@@ -973,6 +1003,58 @@ mod tests {
                 && !own.contains("sends you what")
                 && !own.contains("sends you the tests"),
             "{own}"
+        );
+    }
+
+    #[test]
+    fn a_ready_made_build_is_told_once_beside_the_check_and_quick_check() {
+        let count = |s: &str, needle: &str| s.matches(needle).count();
+        let with_check =
+            json!({"base_branch": "main", "check_command": "make test", "ready_build": "make"});
+        let told = work_note(&with_check, true).unwrap();
+        assert_eq!(count(&told, "keeps ready"), 1, "{told}");
+        assert!(
+            told.contains("Workroom's run_check tool")
+                && told.contains("even a single one")
+                && told.contains("What builds nothing")
+                && !told.contains("`run-check`"),
+            "{told}"
+        );
+        // Without Workroom's tools, `run-check` is named and never `run_check`.
+        let bare = work_note(&with_check, false).unwrap();
+        assert_eq!(count(&bare, "keeps ready"), 1, "{bare}");
+        assert!(
+            bare.contains("`run-check`") && !bare.contains("run_check"),
+            "{bare}"
+        );
+        // With a quick check alone and no check of its own, it is still told once.
+        let quick_only =
+            json!({"history": "/h", "quick_check": "sh words.sh", "ready_build": "make"});
+        let qtold = work_note(&quick_only, true).unwrap();
+        assert_eq!(count(&qtold, "keeps ready"), 1, "{qtold}");
+        assert_eq!(
+            count(&work_note(&quick_only, false).unwrap(), "keeps ready"),
+            1
+        );
+        for word in ["branch", "commit", "push", "pull request", "main"] {
+            assert!(!qtold.contains(word), "{word:?} in {qtold}");
+        }
+        // Without a ready-made build, or with neither check nor quick check, nothing is added.
+        let without = work_note(
+            &json!({"base_branch": "main", "check_command": "make test"}),
+            true,
+        )
+        .unwrap();
+        assert!(!without.contains("keeps ready"), "{without}");
+        let alone = json!({"base_branch": "main", "ready_build": "make"});
+        assert_eq!(
+            work_note(&alone, true),
+            work_note(&json!({"base_branch": "main"}), true)
+        );
+        // A turn that keeps nothing (or has no sandbox) is not told of the ready-made build.
+        assert_eq!(
+            super::work_note(&with_check, true, true, false),
+            Some(without)
         );
     }
 

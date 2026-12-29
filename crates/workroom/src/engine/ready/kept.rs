@@ -58,6 +58,8 @@ pub(in crate::engine) struct Kept {
     pub(super) touched: Option<Time>,
     /// Whose runs these are; none for the ready-made build itself.
     pub(super) task: Option<i64>,
+    /// Where [`Kept::waits`] says why the run uses the task's own copy instead of the kept or ready-made build.
+    pub(super) tell: Option<Weak<Engine>>,
     /// What was kept could not be used with the files as they are, so the run builds from nothing.
     pub(super) from_nothing: bool,
     /// When the run before this one ended, and when this one began.
@@ -98,6 +100,7 @@ impl Kept {
             }),
             touched,
             task: None,
+            tell: None,
             from_nothing: false,
             before: None,
             began: None,
@@ -120,7 +123,44 @@ impl Kept {
             return false;
         }
         let from = self.ready.as_ref().unwrap_or(&self.folder);
-        built_itself(&check::top_names(from), copy, ignored)
+        let kept = check::top_names(from);
+        if !built_itself(&kept, copy, ignored) {
+            return false;
+        }
+        if let (Some(task_id), Some(engine)) =
+            (self.task, self.tell.as_ref().and_then(Weak::upgrade))
+        {
+            engine.tell(task_id, 0, &self.waits_note(&kept));
+        }
+        true
+    }
+
+    fn waits_note(&self, kept: &[OsString]) -> String {
+        let mut names: Vec<String> = kept
+            .iter()
+            .map(|n| format!("`{}/`", n.to_string_lossy()))
+            .collect();
+        names.sort();
+        let (folders, those) = if names.len() == 1 {
+            (names[0].clone(), "that folder is")
+        } else {
+            let last = names.pop().unwrap_or_default();
+            (
+                format!("{} and {last}", names.join(", ")),
+                "those folders are",
+            )
+        };
+        if self.ready.is_some() {
+            format!(
+                "This test run uses {folders} from the task's own copy instead of the project's ready-made build; \
+                 once {those} gone, later runs start from the project's ready-made build."
+            )
+        } else {
+            format!(
+                "This test run uses {folders} from the task's own copy instead of the build kept for this task's test \
+                 runs, which is put aside meanwhile; once {those} gone, later runs start from it again."
+            )
+        }
     }
 
     /// The work is about to be copied for this run.
