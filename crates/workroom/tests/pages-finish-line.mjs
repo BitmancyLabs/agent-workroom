@@ -5,6 +5,7 @@
 // by itself with the page closed; and the one that did not go in says why, where the person looks for what needs them.
 //   node pages-finish-line.mjs WORKROOM [PICTURE-FOLDER]
 import fs from "node:fs";
+import { execFileSync } from "node:child_process";
 import { FITS, startWorkroom, waitFor } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-finish-line");
@@ -115,5 +116,31 @@ try {
   await b.gone(LINE, 15000);
   await waitFor(async () => (await get(`/api/tasks/${reply}`)).turns.length === 3, "the agent to combine them", 20000);
   ok(true, "one press has the agent combine them");
+
+  // A finish whose commit cannot be checked: missing tip lets the person take it out; unreadable folder hides that button.
+  const unread = await make("Lost folder", "e.txt", "lost");
+  const tip = "0".repeat(40);
+  await w.restart((home) => {
+    const py = "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); " +
+      "c.execute(\"INSERT INTO finish_line (task_id, project_id, pos, since, run, state, seen, tip, unread) VALUES (?, ?, 99, 1, 99, 'going', 's', ?, 0)\", (int(sys.argv[2]), int(sys.argv[3]), sys.argv[4])); " +
+      "c.commit()";
+    execFileSync("python3", ["-c", py, `${home}/workroom.db`, String(unread), String(pid), tip]);
+  });
+  await openTask(unread);
+  await lineSays("take this task out of the line");
+  ok(await has(`${LINE} [data-line=out]`) && !(await view(unread)).finish_line?.stays,
+    "when the commit is missing from a readable folder, taking it out is offered", await b.text(LINE));
+  const away = `${w.base}/repo-away`;
+  fs.renameSync(w.repo, away);
+  try {
+    await openTask(unread);
+    await lineSays("cannot be read now");
+    const line = await b.text(LINE);
+    ok(!(await has(`${LINE} [data-line=out]`)) && (await view(unread)).finish_line?.stays === true
+      && line.includes(w.repo) && !/take this task out of the line/.test(line),
+    "when the project folder cannot be read, taking it out is not offered and the path is named", line);
+  } finally {
+    fs.renameSync(away, w.repo);
+  }
   await w.done();
 } catch (e) { await w.done(e); }

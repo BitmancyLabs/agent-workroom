@@ -486,10 +486,13 @@ impl Engine {
 
     /// The person's Stop. Finished work that waits to go into the project leaves its line, whether anything runs or not.
     pub fn stop(&self, task_id: i64) -> R<Value> {
-        let waited = self.finish_stopped(task_id);
-        match self.stop_running(task_id) {
-            Err(e) if waited && e.status == 409 => Ok(json!({"ok": true})),
-            stopped => stopped,
+        let line = self.finish_stopped(task_id);
+        let stopped = self.stop_running(task_id);
+        match (stopped, line) {
+            (Ok(done), _) => Ok(done),
+            (Err(e), Ok(true)) if e.status == 409 => Ok(json!({"ok": true})),
+            (Err(e), Err(why)) if e.status == 409 => Err(why),
+            (Err(e), _) => Err(e),
         }
     }
 
@@ -1597,6 +1600,9 @@ impl Engine {
         }
         self.not_while_flowing(task_id)?;
         self.finish_not_owed(task_id)?;
+        for part in self.parts_of(task_id)? {
+            self.finish_not_owed(part["id"].as_i64().unwrap_or(0))?;
+        }
         // What no second press gets past is said before what one does.
         self.pull_may_go(task_id)?;
         // Before all that lets go of something: where it can't be, nothing is.

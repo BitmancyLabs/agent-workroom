@@ -44,7 +44,7 @@ export function FinishLine({ id, place, combines, onFinish, onDone }: { id: numb
   return (
     <PlaceInLine words={place.words} why={why}
       onFirst={place.ahead > 0 ? () => say("first", "It goes in first.") : undefined}
-      onOut={() => say("out", "Taken out of the line: its work does not go in by itself.")}>
+      onOut={place.stays ? undefined : () => say("out", "Taken out of the line: its work does not go in by itself.")}>
       {place.cut ? <Button size="sm" variant="outline" data-line="take-back" title="What is in the folder now is first copied beside each file"
         onClick={() => say("take-back", "Taken back. The line goes on.")}>Take the half-done change back</Button> : null}
       {command}

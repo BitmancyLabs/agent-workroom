@@ -88,12 +88,13 @@ export const lineOf = (t: any): TaskLine | null => t?.line ?? null;
 // A finished task's place in the line of finished work (the server's finish_line.rs), which says in what order work goes
 // into the project: it waits, goes in now, or left without going in (`kind`: why). `still`: the line stands still for
 // something only the person can put right; `cut`: what a restart left half done in their folder is theirs to judge;
+// `stays`: it waits to learn whether its work is in an unreadable project folder, so it is not taken out yet;
 // `order`: the lower goes in first; `waits_for`: a command after Finish that the line waits for, which runs or has ended
 // and not well. `online`: its work goes in through a pull request online (finish_pull.rs), and as a `state`, it is in one
 // (`url`, `number`) that somebody or GitHub merges there, or that waits for the person (`still`, and `kind`: why). `newer`: the task
 // has work that is not in that yet, so it can be finished again.
 export type FinishPlace = {
-  state: "waits" | "going" | "combines" | "left" | "online"; ahead: number; order: number; words: string; why: string; still: boolean; cut: boolean; kind: string;
+  state: "waits" | "going" | "combines" | "left" | "online"; ahead: number; order: number; words: string; why: string; still: boolean; cut: boolean; stays?: boolean; kind: string;
   waits_for: "runs" | "ended" | null; waits_run?: string | null; online?: boolean; newer?: boolean; url?: string; number?: number;
 };
 export const finishPlace = (t: any): FinishPlace | null => t?.finish_line ?? null;

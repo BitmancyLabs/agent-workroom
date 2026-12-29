@@ -428,7 +428,7 @@ fn taken_out_before_its_agent_was_asked_it_is_not_asked() {
     let held = c.p.e.starting.of(c.two);
     c.p.e.finish_combine_begins(c.two);
     std::thread::sleep(Duration::from_millis(300));
-    assert!(c.p.e.finish_stopped(c.two));
+    assert!(c.p.e.finish_stopped(c.two).unwrap());
     assert_eq!(c.row(), Value::Null);
     drop(held);
     std::thread::sleep(Duration::from_secs(4));

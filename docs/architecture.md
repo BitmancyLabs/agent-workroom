@@ -732,9 +732,11 @@ copy of your files. What it wrote comes back through one checked path, and you r
    which tests there hold too. While something stands in the way, a look only asks whether it still does.
    After a restart, and after any error of a finish, the commit in the project is the proof of what went in: it is
    looked for among the commits made since the place kept just before, so nothing goes in twice and what follows a
-   finish happens once. What follows and cannot be written to the database is tried again until it is done; the command
-   after Finish starts only then, and nobody else goes in before. The entry `task.merge` holds nothing up: while the
-   record cannot take it, it waits beside it, where it is looked for too before another is written. A finish refuses a
+   finish happens once. While the project's folder cannot be read, a task waiting to learn whether its commit is in is
+   not let go until Workroom has looked again. What follows and cannot be written to the database is tried again until
+   it is done; the command after Finish starts only then, and nobody else goes in before. The entry `task.merge` holds
+   nothing up: while the record cannot take it, it waits beside it, where it is looked for too before another is
+   written. A finish refuses a
    project with a staged change, so none ever goes into a task's commit. A file of the person's that an ignore rule
    leaves out stops the line like an edit of theirs, in a plain folder too. What a cut finish left staged is kept with
    the project (table `finish_half`), whatever becomes of its task. It is taken back when it is exactly what that
