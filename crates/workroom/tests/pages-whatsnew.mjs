@@ -48,6 +48,8 @@ const answer = (news) => b.onLoad(`(() => {
 })()`);
 
 try {
+  // The days below are worked out from the stored (UTC) dates, so they hold only on UTC.
+  await b.timezone("UTC");
   await w.open("overview");
   await b.wait("#bell", 15000);
   ok((await newsNotices()).length === 0, "a new install is told nothing as news");
@@ -286,5 +288,23 @@ try {
     }
     await stop?.();
   }
+
+  // ------------------------------------------------------------------------------ the day where the browser is
+  // Each entry says its date and time in UTC; the page turns it into the day it was where the browser is.
+  await b.viewport(1440, 900, false);
+  await b.timezone("America/Chicago");
+  const stopLocal = await answer(`{ body: ${JSON.stringify({ versions: [], entries: [
+    entry("late-night", "2026-12-29", "", "fixed", { time: "01:57" }),
+    entry("afternoon", "2026-12-29", "", "new", { time: "15:00" }),
+  ] })} }`);
+  await b.reload();
+  await b.wait("#bell", 15000);
+  await openFromMenu(false);
+  ok((await seen("[data-news-group]", "newsGroup")).join() === "next-2026-12-28,next-2026-12-29",
+    "in Chicago the entry of 01:57 UTC stands under the day before, and the later one under the day it was written", (await seen("[data-news-group]", "newsGroup")).join());
+  const heading = await b.text(`${BOX} [data-news-group="next-2026-12-28"] h3`);
+  ok(/December 28/.test(heading), "and its heading names the day it was there", heading);
+  await b.key("Escape");
+  await stopLocal();
 } catch (e) { await w.done(e); }
 await w.done();

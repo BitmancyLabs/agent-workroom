@@ -1170,9 +1170,12 @@ try {
     assert.deepEqual(cmp.rowDiff(null, [["a"]]).map((r) => r.was), ["same"]);
     assert.deepEqual([1, 26, 27, 52, 703].map(cmp.columnName), ["A", "Z", "AA", "AZ", "AAA"]);
   });
-  const news = await load("news");
+  // What's new turns each entry's date and time (UTC) into the day it was where the browser is; putAside has that day.
+  const inZone = (zone, fn) => { const had = process.env.TZ; process.env.TZ = zone; try { return fn(); } finally { if (had === undefined) delete process.env.TZ; else process.env.TZ = had; } };
+  await load("putAside", { "@/components/workbench/log": none("logAction"), "./api": none("act", "api"), "./move": none("moveOf"), "./time": none("dayWords", "restEnds"), "./toast": none("toast") });
+  const news = await load("news", { "./putAside": `export { fieldsOf } from "${pathToFileURL(join(out, "putAside.mjs")).href}";` });
   const change = (id, at, kind = "new", more = {}) => ({ id, date: at.slice(0, 10), time: at.slice(11), kind, highlight: false, version: "", ...more });
-  check("What's new: an entry merged late, with an older time than the newest version, waits for the next version and is not from before them", () => {
+  check("What's new: an entry merged late, with an older time than the newest version, waits for the next version and is not from before them", () => inZone("UTC", () => {
     const entries = [change("late", "2025-03-04 09:00"), change("b", "2025-03-05 08:00", "new", { version: "0.0.2" }), change("a", "2025-03-02 08:00", "new", { version: "0.0.1" }), change("old", "2025-03-02 07:00")];
     const versions = [["0.0.3", "2025-03-06"], ["0.0.2", "2025-03-05"], ["0.0.1", "2025-03-03"]].map(([version, date]) => ({ version, date, time: "12:00" }));
     const got = news.newsGroups(entries, versions);
@@ -1180,6 +1183,24 @@ try {
     assert.equal(got.at(-1).head, "Before versions");
     assert.match(got[0].name, /2025/, "a day of another year says which");
     assert.deepEqual(news.newsGroups(entries.slice(0, 1), []).map((g) => g.key), ["next-2025-03-04"]);
+  }));
+  check("What's new: each entry and version stands under the day it was where the browser is, not the day it was written", () => {
+    const e = (id, at, more = {}) => change(id, at, "new", more);
+    const keys = (entries, versions = []) => news.newsGroups(entries, versions).map((g) => g.key).join(" ");
+    inZone("America/Chicago", () => {
+      assert.equal(keys([e("a", "2025-03-05 01:57")]), "next-2025-03-04", "01:57 UTC on March 5 is still March 4 in Chicago");
+      assert.equal(inZone("Asia/Tokyo", () => keys([e("a", "2025-03-04 16:30")])), "next-2025-03-05", "16:30 UTC on March 4 is already March 5 in Tokyo");
+      assert.equal(keys([e("a", "2025-03-04 12:00")]), "next-2025-03-04", "noon in Chicago stays that day");
+      assert.equal(keys([e("a", "2025-03-05 01:57"), e("b", "2025-03-05 15:00")]), "next-2025-03-04 next-2025-03-05", "two entries of one UTC day stand under two days in Chicago");
+      assert.equal(inZone("UTC", () => keys([e("a", "2025-03-05 01:57"), e("b", "2025-03-05 15:00")])), "next-2025-03-05", "and under one day in UTC");
+      const [v] = news.newsGroups([e("a", "2025-03-01 10:00", { version: "0.0.1" })], [{ version: "0.0.1", date: "2025-04-01", time: "01:00" }]);
+      assert.equal(v.date, "Mar 31, 2025", "a version's date is the day it was there too");
+      assert.equal(v.head, "March 2025", "and so is the month above it");
+      const year = new Date().getFullYear();
+      const [g] = news.newsGroups([e("a", `${year}-01-01 03:00`)], []);
+      assert.equal(g.key, `next-${year - 1}-12-31`, "January 1 at 03:00 UTC is December 31 in Chicago");
+      assert.match(g.name, new RegExp(`December 31, ${year - 1}`), "the day before the year names last year's number");
+    });
   });
   check("What's new: the few that show first have two of each kind, or the first six of one", () => {
     const of = (kind, n) => Array.from({ length: n }, (_, i) => change(`${kind}${i}`, "2025-03-04 09:00", kind));
