@@ -41,24 +41,34 @@ def look_back(base, others):
     h.go(task)
     h.wait(task, lambda v: v["task"]["step"] == "finished" and rested(v) and len(v["turns"]) == 4, secs=60)
 
-    def api():
-        got = h.ok("GET", "/api/track-record?by=pattern&days=14")
-        return got if not got["counting"] else until(
-            lambda: (lambda g: None if g["counting"] else g)(h.ok("GET", "/api/track-record?by=pattern&days=14")),
-            "the counting to end",
-        )
-
-    ans = api()
     env = {**os.environ, "WORKROOM_CONFIG": str(cfg)}
-    cli_json = subprocess.run(
-        [h.program, "look-back", "--json", "--days", "14", "--home", str(h.home)],
-        env=env, capture_output=True, text=True, check=True,
-    )
+
+    def both():
+        last = {}
+
+        def ask():
+            last.clear()
+            a = h.ok("GET", "/api/track-record?by=pattern&days=14")
+            c = json.loads(subprocess.run(
+                [h.program, "look-back", "--json", "--days", "14", "--home", str(h.home)],
+                env=env, capture_output=True, text=True, check=True,
+            ).stdout)
+            last.update(api=a["counting"], cli=c["counting"])
+            return (a, c) if not (a["counting"] or c["counting"]) else None
+
+        try:
+            return until(ask, "both answers to stop counting")
+        except AssertionError:
+            if not last:
+                raise
+            still = ", ".join(k for k, v in last.items() if v)
+            raise AssertionError(f"timed out waiting for both answers to stop counting; still counting: {still}") from None
+
+    ans, cli = both()
     cli_text = subprocess.run(
         [h.program, "look-back", "--days", "14", "--home", str(h.home)],
         env=env, capture_output=True, text=True, check=True,
     )
-    cli = json.loads(cli_json.stdout)
     check(cli == ans, "API and `workroom look-back --json` agree", f"{cli}\nvs\n{ans}")
     check(ans["tasks"] == 1 and ans["turns"] == 4 and near(ans["usd"], 3.75), "all four turns are counted", str(ans))
     by = {row["pattern"]: row for row in ans["patterns"]}
@@ -79,11 +89,7 @@ def look_back(base, others):
     # After the project moves to another organization, both the request and the command tell the task by number alone.
     h.ok("POST", "/api/orgs", {"name": "Press"})
     h.ok("POST", f"/api/projects/{p}/settings", {"key": "org", "value": "press"})
-    moved_ans = h.ok("GET", "/api/track-record?by=pattern&days=14")
-    moved_cli = json.loads(subprocess.run(
-        [h.program, "look-back", "--json", "--days", "14", "--home", str(h.home)],
-        env=env, capture_output=True, text=True, check=True,
-    ).stdout)
+    moved_ans, moved_cli = both()
     check(moved_cli == moved_ans, "API and CLI still agree after the project moved", f"{moved_cli}\nvs\n{moved_ans}")
     moved_ag = {row["pattern"]: row for row in moved_ans["patterns"]}["returned_by_agent"]
     check(moved_ag["examples"] == [{"id": task, "title": "", "project_id": None, "elsewhere": True}],
