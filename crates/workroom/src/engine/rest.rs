@@ -142,6 +142,90 @@ pub fn limit_of(v: &Value) -> Option<Limit> {
     })
 }
 
+/// How used a limit of Antigravity CLI's plan must be for a `⚠` line to count as the account's usage limit.
+const QUOTA_USED_PERCENT: f64 = 98.0;
+
+/// Whether a turn of `kind` that ended with `stop` and whose last message is `text` should have its plan asked.
+pub(super) fn checks_quota_line(kind: AgentKind, stop: &str, text: &str) -> bool {
+    let line = text.trim();
+    kind == AgentKind::Antigravity
+        && stop == "end_turn"
+        && line.starts_with('⚠')
+        && !line.contains(['\n', '\r'])
+        && line.chars().count() <= 300
+}
+
+/// The Unix time of a "Resets in 2h47m42s" note (days, hours, minutes, seconds, each may be missing), counted from `at`.
+fn reset_in(text: &str, at: i64) -> Option<i64> {
+    let low = text.to_lowercase();
+    let start = low.find("resets in ")? + "resets in ".len();
+    let mut s = low[start..].trim_start();
+    let mut total: i64 = 0;
+    let mut any = false;
+    loop {
+        let digits = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
+        if digits == 0 {
+            break;
+        }
+        let n: i64 = s[..digits].parse().ok()?;
+        let rest = &s[digits..];
+        let Some(unit) = rest.chars().next() else {
+            break;
+        };
+        let after = &rest[unit.len_utf8()..];
+        if after.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            break;
+        }
+        let secs: i64 = match unit {
+            'd' => 86_400,
+            'h' => 3_600,
+            'm' => 60,
+            's' => 1,
+            _ => break,
+        };
+        total = total.saturating_add(n.saturating_mul(secs));
+        any = true;
+        s = after.trim_start();
+    }
+    any.then(|| at.saturating_add(total))
+}
+
+/// Whether Antigravity CLI's `⚠` line `text` (already checked by [`checks_quota_line`]) stopped the turn on the
+/// account's usage limit, given the plan asked afresh (`plan`) and when the message came (`at`).
+pub(super) fn antigravity_limit(
+    text: &str,
+    model: &str,
+    plan: Option<&Value>,
+    at: i64,
+) -> Option<Limit> {
+    // Only a fresh answer counts: one with `as_of` came from before a failed ask.
+    let fresh = plan.filter(|u| u.get("as_of").is_none());
+    let hit = fresh.and_then(|u| {
+        kept_for_me::limits_of(u)
+            .into_iter()
+            .filter(|(_, of, used, resets)| {
+                *used >= QUOTA_USED_PERCENT
+                    && kept_for_me::draws(of, model)
+                    && (*resets == 0 || *resets > at)
+            })
+            .max_by_key(|(_, _, used, resets)| (*resets > at, *resets, used.to_bits()))
+    });
+    if let Some((name, _, _, resets)) = hit {
+        return Some(Limit {
+            kind: name.to_string(),
+            until: (resets > 0)
+                .then_some(resets)
+                .or_else(|| reset_in(text, at)),
+        });
+    }
+    text.to_lowercase()
+        .contains("quota reached")
+        .then(|| Limit {
+            kind: String::new(),
+            until: reset_in(text, at),
+        })
+}
+
 /// A failed turn's last words that say the account's limit refused it. Only Claude Code's words are known: another
 /// kind of agent saying something like them is not taken for its account's usage limit.
 pub fn limit_in_words(kind: AgentKind, text: &str) -> bool {
@@ -956,5 +1040,145 @@ mod tests {
             assert!(!limit_in_words(kind, "You've hit your limit"), "{kind:?}");
             assert!(!limit_in_words(kind, "usage limit reached"), "{kind:?}");
         }
+    }
+
+    #[test]
+    fn antigravity_quota_lines_and_reset_times_are_read() {
+        let now = 1_800_000_000;
+        let line = "\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h47m42s.\n";
+        assert!(checks_quota_line(AgentKind::Antigravity, "end_turn", line));
+        assert_eq!(
+            antigravity_limit(line, "gemini-3-pro", None, now),
+            Some(Limit {
+                kind: String::new(),
+                until: Some(now + 2 * 3600 + 47 * 60 + 42),
+            })
+        );
+        let two = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h47m40s.";
+        assert_eq!(
+            antigravity_limit(two, "gemini-3-pro", None, now),
+            Some(Limit {
+                kind: String::new(),
+                until: Some(now + 2 * 3600 + 47 * 60 + 40),
+            })
+        );
+        let three = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1h58m1s.";
+        assert_eq!(
+            antigravity_limit(three, "gemini-3-pro", None, now),
+            Some(Limit {
+                kind: String::new(),
+                until: Some(now + 3600 + 58 * 60 + 1),
+            })
+        );
+        assert_eq!(
+            antigravity_limit(
+                "⚠ Model quota reached. Resets in 1h58m1s.",
+                "gemini-3-pro",
+                None,
+                now
+            ),
+            Some(Limit {
+                kind: String::new(),
+                until: Some(now + 3600 + 58 * 60 + 1),
+            })
+        );
+        assert_eq!(
+            antigravity_limit("⚠ third-party quota reached.", "gemini-3-pro", None, now),
+            Some(Limit {
+                kind: String::new(),
+                until: None,
+            })
+        );
+        assert_eq!(
+            antigravity_limit("⚠ Individual quota reached. Resets in 6d2h.", "", None, now),
+            Some(Limit {
+                kind: String::new(),
+                until: Some(now + 6 * 86_400 + 2 * 3600),
+            })
+        );
+        // Ordinary answers never trigger the plan check.
+        assert!(!checks_quota_line(
+            AgentKind::Antigravity,
+            "end_turn",
+            "In my review I saw the string quota reached."
+        ));
+        assert!(!checks_quota_line(
+            AgentKind::Antigravity,
+            "end_turn",
+            &format!("⚠ {}", "x".repeat(300))
+        ));
+        assert!(!checks_quota_line(
+            AgentKind::Antigravity,
+            "end_turn",
+            "⚠ first line\nsecond line"
+        ));
+        assert!(!checks_quota_line(
+            AgentKind::Antigravity,
+            "max_tokens",
+            line
+        ));
+        for kind in [
+            AgentKind::Claude,
+            AgentKind::Copilot,
+            AgentKind::Hermes,
+            AgentKind::Pi,
+            AgentKind::Acp,
+        ] {
+            assert!(!checks_quota_line(kind, "end_turn", line), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn antigravity_uses_fresh_plan_usage_before_words() {
+        let now = 1_800_000_000;
+        let reset = jiff::Timestamp::from_second(now + 5 * 3600)
+            .unwrap()
+            .to_string();
+        let plan = |used: f64| {
+            json!({"known": true, "quotas": [
+                {"name": "Gemini, 5-hour", "for": {"model": "Gemini"}, "used_percent": used, "resets": reset},
+                {"name": "Claude/GPT, weekly", "for": {"model": "Claude/GPT"}, "used_percent": 100.0, "resets": reset}
+            ]})
+        };
+        // Unknown words count when a limit the model draws on is 98% or more, and not when it has room.
+        assert_eq!(
+            antigravity_limit("⚠ Something else.", "gemini-3-pro", Some(&plan(99.5)), now),
+            Some(Limit {
+                kind: "Gemini, 5-hour".into(),
+                until: Some(now + 5 * 3600),
+            })
+        );
+        assert_eq!(
+            antigravity_limit("⚠ Something else.", "gemini-3-pro", Some(&plan(60.0)), now),
+            None
+        );
+        // Old numbers (`as_of`) are ignored for unknown words, and fall back to "quota reached".
+        let mut stale = plan(99.5);
+        stale["as_of"] = json!(now - 600);
+        assert_eq!(
+            antigravity_limit("⚠ Something else.", "gemini-3-pro", Some(&stale), now),
+            None
+        );
+        assert_eq!(
+            antigravity_limit(
+                "⚠ Individual quota reached. Resets in 10m.",
+                "gemini-3-pro",
+                Some(&stale),
+                now
+            ),
+            Some(Limit {
+                kind: String::new(),
+                until: Some(now + 600),
+            })
+        );
+        // A limit that already reset does not count.
+        let past = jiff::Timestamp::from_second(now - 10).unwrap().to_string();
+        let expired = json!({"known": true, "quotas": [
+            {"name": "Gemini, 5-hour", "for": {"model": "Gemini"}, "used_percent": 99.5, "resets": past}
+        ]});
+        assert_eq!(
+            antigravity_limit("⚠ Something else.", "gemini-3-pro", Some(&expired), now),
+            None
+        );
     }
 }

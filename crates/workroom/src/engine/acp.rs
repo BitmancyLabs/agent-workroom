@@ -58,6 +58,8 @@ pub(super) struct AcpTurn {
     /// Text of the agent's message and of its thinking, gathered from their parts until something else comes. The
     /// message's parts are kept as they came: see [`Engine::on_program_mark`].
     message: Vec<String>,
+    /// When the current message began arriving (Unix seconds), for a relative reset time in a quota line.
+    message_at: Option<i64>,
     thought: String,
     /// The agent's id of the message its last part belongs to, where it says one (`messageId`, optional).
     message_id: Option<String>,
@@ -800,16 +802,19 @@ impl Engine {
                 self.acp_open(live, ctx, end);
             }
             Some(PROMPT) => {
-                self.flush_acp(ctx, end);
-                self.show_unshown(ctx, end);
-                let result = match error {
-                    Some(e) => json!({"subtype": "error", "is_error": true, "result": said(e)}),
-                    None => {
-                        let stop = v["result"]["stopReason"].as_str().unwrap_or("end_turn");
+                let kind = self.agent_of_task(task_id).map(|a| a.kind).ok();
+                let stop = v["result"]["stopReason"].as_str().unwrap_or("end_turn");
+                let limit =
+                    self.flush_acp_prompt(live, ctx, kind, error.is_none().then_some(stop), end);
+                let result = match (error, limit) {
+                    (Some(e), _) => {
+                        json!({"subtype": "error", "is_error": true, "result": said(e)})
+                    }
+                    (None, Some(r)) => r,
+                    (None, None) => {
                         if stop != "max_tokens" {
                             lock(&self.cut_off_told).remove(&ctx.sid);
                         }
-                        let kind = self.agent_of_task(task_id).map(|a| a.kind).ok();
                         if kind
                             .is_some_and(|k| k.reply_is_error(&end.said, !end.acp.tools.is_empty()))
                         {
@@ -1214,8 +1219,73 @@ impl Engine {
         );
     }
 
+    /// Flush the turn's last message: if Antigravity CLI ended on its usage limit, show it as a note and return the
+    /// failed result. On a stop while the plan was asked, the warning line is still kept out of the agent's reply and
+    /// the turn's result, with no limit.
+    fn flush_acp_prompt(
+        &self,
+        live: &Arc<Live>,
+        ctx: &TurnCtx,
+        kind: Option<AgentKind>,
+        stop: Option<&str>,
+        end: &mut TurnEnd,
+    ) -> Option<Value> {
+        let (limit, as_note) = stop
+            .map(|stop| {
+                let pending = end.acp.message.concat();
+                self.acp_quota_limit(live, ctx, kind, stop, &pending, end)
+            })
+            .unwrap_or((None, false));
+        self.flush_acp_as(ctx, end, as_note);
+        self.show_unshown(ctx, end);
+        let limit = limit?;
+        let name = kind.map_or("The agent", |k| k.name());
+        end.limit = Some(limit);
+        end.said.clear();
+        end.error = Some(format!("{name} reached its usage limit"));
+        Some(json!({"subtype": "error", "is_error": true, "result": "usage limit reached"}))
+    }
+
+    /// Whether an Antigravity CLI turn's last message stopped it on its account's usage limit: asks the plan anew
+    /// outside any lock, and yields to a stop asked meanwhile. Returns the limit (if not stopped) and whether to
+    /// keep the line out of the agent's reply and the turn's result.
+    fn acp_quota_limit(
+        &self,
+        live: &Arc<Live>,
+        ctx: &TurnCtx,
+        kind: Option<AgentKind>,
+        stop: &str,
+        text: &str,
+        end: &TurnEnd,
+    ) -> (Option<super::rest::Limit>, bool) {
+        let Some(kind) = kind else {
+            return (None, false);
+        };
+        if !super::rest::checks_quota_line(kind, stop, text) {
+            return (None, false);
+        }
+        let at = end.acp.message_at.unwrap_or_else(crate::clock::clock);
+        let plan = self.ask_plan(&ctx.account, accounts::Afresh::Programs);
+        crate::test_hooks::wait(test_hook!("WORKROOM_TEST_PLAN_HOLD"));
+        let model = if end.model.is_empty() {
+            &ctx.model
+        } else {
+            &end.model
+        };
+        let limit = super::rest::antigravity_limit(text, model, plan.as_ref(), at);
+        let is_limit = limit.is_some();
+        if live.stop_asked.load(Ordering::SeqCst) {
+            return (None, is_limit);
+        }
+        (limit, is_limit)
+    }
+
     /// What the agent says or thinks comes in parts; it is shown whole, when something else comes.
     fn flush_acp(&self, ctx: &TurnCtx, end: &mut TurnEnd) {
+        self.flush_acp_as(ctx, end, false);
+    }
+
+    fn flush_acp_as(&self, ctx: &TurnCtx, end: &mut TurnEnd, as_note: bool) {
         let thought = std::mem::take(&mut end.acp.thought);
         if !thought.trim().is_empty() {
             end.parts.saw("thinking");
@@ -1226,16 +1296,21 @@ impl Engine {
                 json!({"text": clip(&thought, 4000)}),
             );
         }
+        end.acp.message_at = None;
         let message = std::mem::take(&mut end.acp.message).concat();
         if !message.trim().is_empty() {
-            end.parts.saw("text");
-            self.emit(
-                ctx.task_id,
-                ctx.sid,
-                "say",
-                json!({"text": clip(&message, MAX_SAY_BYTES)}),
-            );
-            end.said = message;
+            if as_note {
+                self.tell(ctx.task_id, ctx.sid, &clip(message.trim(), MAX_SAY_BYTES));
+            } else {
+                end.parts.saw("text");
+                self.emit(
+                    ctx.task_id,
+                    ctx.sid,
+                    "say",
+                    json!({"text": clip(&message, MAX_SAY_BYTES)}),
+                );
+                end.said = message;
+            }
         }
     }
 
@@ -1301,6 +1376,9 @@ impl Engine {
                 "think",
                 json!({"text": clip(&thought, 4000)}),
             );
+        }
+        if end.acp.message.is_empty() {
+            end.acp.message_at = Some(crate::clock::clock());
         }
         end.acp.message.push(text);
     }
