@@ -11,6 +11,9 @@
 # compiler) it names, with the command for this Linux, for you to run. It edits no shell file: when the folder is not
 # on PATH it prints the line to add. Run it again to update; your data and settings are not touched.
 set -eu
+# The programs put in place are run as you: nobody else may write in them or their folder, whatever the shell's own mask
+# says. Ubuntu's lets your group write.
+umask go-w
 
 REPO_URL=${WORKROOM_REPO_URL:-https://github.com/BitmancyLabs/agent-workroom}
 RELEASES=${WORKROOM_RELEASES_URL:-$REPO_URL/releases}
@@ -165,13 +168,39 @@ check_sum() { # ARCHIVE SUMS
 	say "  $name matches SHA256SUMS"
 }
 
+# Is the group of FOLDER nobody's but this user's? On Ubuntu, Debian and Fedora each user has a group of their own, which
+# may write in the folders they make. It is that only when it is their first group, has their name, no other member, and
+# is nobody else's first group; what cannot be looked up is a no, and so is an access list (the + of ls), which may let
+# anyone in. The same function is in scripts/install.sh and scripts/build_page.sh: change both.
+own_group() { # FOLDER
+	ls --version >/dev/null 2>&1 || return 1 # BusyBox's, which never shows that +
+	me=$(id -un) && users=$(getent passwd) && groups=$(getent group) && listed=$(ls -ldL "$1") || return 1
+	case $listed in ??????????+*) return 1 ;; esac
+	gid=$(printf '%s\n' "$users" | while IFS=: read -r name _ _ g _; do [ "$name" != "$me" ] || printf '%s\n' "$g"; done)
+	[ -n "$gid" ] && [ -n "$(find -H "$1" -maxdepth 0 -gid "$gid" 2>/dev/null)" ] || return 1
+	printf '%s\n' "$users" | while IFS=: read -r name _ _ g _; do
+		[ "$g" != "$gid" ] || [ "$name" = "$me" ] || exit 1
+	done || return 1
+	printf '%s\n' "$groups" | {
+		found=
+		while IFS=: read -r name _ g members; do
+			[ "$g" = "$gid" ] || continue
+			[ "$name" = "$me" ] || exit 1
+			case $members in "" | "$me") found=1 ;; *) exit 1 ;; esac
+		done
+		[ -n "$found" ]
+	}
+}
+
 # A folder only this user can change: owned by them, and not writable by others unless sticky. Programs put where
 # someone else can replace them would run as you.
 check_dir() {
 	[ -d "$DIR" ] || return 0
 	[ -O "$DIR" ] || die "$DIR belongs to someone else; install somewhere of your own with --dir"
-	if [ -n "$(find "$DIR" -maxdepth 0 \( -perm -0002 -o -perm -0020 \) ! -perm -1000 2>/dev/null)" ]; then
-		die "others can write in $DIR, so they could replace the programs; install somewhere of your own with --dir"
+	[ ! -L "$DIR" ] || die "$DIR is a link; give the folder it leads to with --dir"
+	[ -n "$(find "$DIR" -maxdepth 0 \( -perm -0002 -o -perm -0020 \) ! -perm -1000 2>/dev/null)" ] || return 0
+	if [ -n "$(find "$DIR" -maxdepth 0 -perm -0002)" ] || ! own_group "$DIR"; then
+		die "others can write in $DIR, so they could replace the programs. Close it to them, then run this again: chmod go-w \"$DIR\". Or install somewhere else of your own with --dir"
 	fi
 }
 
@@ -238,6 +267,7 @@ from_source() {
 			*) warn "  a C compiler (gcc or clang): $(package_tool) gcc" ;;
 			esac ;;
 		esac
+		[ -z "$missing" ] || warn "  and what Workroom needs to run: $(package_tool)$missing"
 		die "install those, then run this again"
 	fi
 	# Run as a file from a clone's scripts folder, build that clone; piped into sh, there is no file to go by.
@@ -326,6 +356,6 @@ if [ -n "$SERVICE" ]; then
 fi
 say ""
 say "Next:"
-say "  $cmd setup             checks this machine, shows your settings, and asks you to read \"Before you start\""
-say "  $cmd start             serves the page at http://127.0.0.1:7480/ until you press Ctrl-C"
+say "  $cmd start             serves the page at http://127.0.0.1:7480/ until you press Ctrl-C; it leads you through the rest"
+say "  $cmd setup             the same in a terminal: checks this machine, shows your settings, and asks you to read \"Before you start\""
 say "  $cmd service install   or keeps it running in the background, also after a restart"
