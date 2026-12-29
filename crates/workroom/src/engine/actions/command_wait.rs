@@ -103,16 +103,25 @@ pub(in crate::engine) fn in_order(chose: Option<String>, said: Option<Comment>) 
     }
 }
 
+/// What the next agent is told before words that a cut turn had read.
+const READ: &str = "An agent before you may have read what the person wrote here, and its turn was cut. Look at what is there \
+                    first: some of it may be done.";
+
 /// A turn that is kept as `row` is dropped: what the person said that it carried is with the item again, before all that
-/// they said since.
+/// they said since. Where its agent had begun, the next one is told that, once.
 pub(in crate::engine) fn said_goes_back(
     c: &Connection,
     id: i64,
     row: &Value,
 ) -> Result<(), String> {
-    let Some(Some(said)) = composer::Extra::stored_in(row).said else {
+    let kept = composer::Extra::stored_in(row);
+    let Some(Some(mut said)) = kept.said else {
         return Ok(());
     };
+    let told = &mut said.1.preface;
+    if turn_behind::goes_on(row) && !kept.whole && !told.contains(READ) {
+        *told = format!("{READ}\n\n{told}").trim_end().to_string();
+    }
     let since = take_said_before(c, id)?.into_iter();
     flow_keep_in(c, id, SAID, &comment_kept(&since.fold(*said, said_since)))
 }
@@ -979,7 +988,8 @@ impl Engine {
 }
 
 const STOPPED: &str = "you stopped its wait for a place for its command, which did not run";
-pub(super) const GOES_ALONG: &str = "What you wrote before goes to the agent that starts next";
+pub(in crate::engine) const GOES_ALONG: &str =
+    "What you wrote before goes to the agent that starts next";
 /// The mark of kept words of which the conversation has not said so yet ([`Engine::said_for_later`]).
 const UNSAID: &str = "unsaid";
 

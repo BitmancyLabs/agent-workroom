@@ -218,6 +218,26 @@ fn a_promised_message_is_told_in_an_item_that_waits_for_the_person() {
     assert_eq!(said(&e, 1).0, "");
 }
 
+/// The row of a turn that a restart cut is written while its task says still that it works. A look that read it then and
+/// comes to it once that is over leaves it to the next one.
+#[test]
+fn a_cut_turn_whose_task_still_says_that_it_works_is_left_to_the_next_look() {
+    let (_dir, e) = engine("waits-settled");
+    accept(&e);
+    task(&e, 1, "working", "interrupted", "");
+    kept(&e, 1, "restart", 0, 1);
+    sql(&e, "UPDATE projects SET paused_ts = 1");
+    let tries = || {
+        let row = e.db(|c| db::one(c, "SELECT tries FROM resume_after_limit", []));
+        row.unwrap().map(|r| r["tries"].as_i64())
+    };
+    e.resume_tick(now());
+    assert_eq!(tries(), Some(Some(0)));
+    sql(&e, "UPDATE tasks SET state = 'idle'");
+    e.resume_tick(now());
+    assert_eq!(tries(), Some(Some(1)), "the next look starts it");
+}
+
 /// The words kept with a cut turn say that it goes on by itself only while it does.
 #[test]
 fn a_cut_turn_says_it_goes_on_by_itself_only_while_it_does() {

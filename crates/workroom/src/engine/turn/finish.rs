@@ -488,7 +488,8 @@ impl Engine {
         whole: Option<&cut_before::Whole>,
     ) -> TurnAfter {
         let (task_id, sid) = (ctx.task_id, ctx.sid);
-        let after = self.after_limit_of(ctx, whole);
+        let mut after = self.after_limit_of(ctx, whole);
+        after.said = after.said.or(ctx.extra.said.clone());
         let (said, again) = self.rest_after(ctx, &self.agent_id(task_id), limit, whole);
         // Another account of `agent.fallback` is free: the cut turn starts again now, on it, not at the reset.
         // Its start again at the reset stays until this one has begun (`begin_turn_with`): when the other

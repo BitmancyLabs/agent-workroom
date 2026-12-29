@@ -318,6 +318,16 @@ impl Engine {
         Some(next.unwrap_or_else(|| (self.agent_id(task_id), text(&task, "model").to_string())))
     }
 
+    /// Whether a turn of the line that a pause stopped goes on with another agent than it had, as after a move.
+    pub(super) fn other_takes(&self, task_id: i64, row: &Value) -> bool {
+        let task = self.row("tasks", task_id).unwrap_or_default();
+        let extra = composer::Extra::stored_in(row);
+        let (takes, _) = self.who_next(&task, &extra, turn_behind::anew_in(row));
+        let sql = "SELECT 1 FROM meter WHERE turn_id = ?1 AND agent != ?2";
+        let had = self.db(|c| db::one(c, sql, params![row["stopped"].as_i64(), takes]));
+        row["again"] == agent_pause::PAUSE && matches!(had, Ok(Some(_)))
+    }
+
     /// The named agent that takes the item's next turn (empty for none), and where the start takes it from. `anew` as in
     /// [`Engine::runs_next`].
     fn who_next(&self, task: &Value, extra: &composer::Extra, anew: bool) -> (String, Comes) {
@@ -637,7 +647,7 @@ impl Engine {
         );
     }
 
-    /// The same, for a start again of that turn, and whether its words asked to combine.
+    /// The same, for a start again of that turn, with whether its words asked to combine and what the person said in it.
     pub(super) fn ask_of(&self, task_id: i64, turn_id: i64) -> composer::Extra {
         let kept = self.asked_in(task_id, turn_id);
         let turn = self.row("turns", turn_id).unwrap_or(Value::Null);
@@ -649,6 +659,7 @@ impl Engine {
             } else {
                 Told::Nothing
             },
+            said: composer::Extra::from_stored(&self.told_of_person(task_id, turn_id)).said,
             ..Default::default()
         }
     }

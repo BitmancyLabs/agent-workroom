@@ -234,7 +234,10 @@ impl Engine {
         // Marked before the restart is asked about: one asked for at the same moment either holds the turn back or
         // waits for it, and never misses it.
         let mut start = self.starting.start(task_id, one_at_a_time);
-        if self.starts_no_turns() {
+        // The person's own cut turn waits behind the start of a step: here only where that is held, or it stands in the line.
+        let held = self.starts_no_turns();
+        self.own_cut_behind(task_id, by, held)?;
+        if held {
             self.side_never_waits(task_id, aside::RESTARTS)?;
             return self.hold_turn(sid, &task, text, by, &extra);
         }
@@ -646,6 +649,7 @@ impl Engine {
         preface: &str,
         extra: &composer::Extra,
     ) -> R<i64> {
+        self.own_cut_behind(asked.task_id, asked.by, true)?;
         self.line_up(&turn_line::Waiting {
             sid: asked.sid,
             task_id: asked.task_id,
@@ -700,6 +704,7 @@ impl Engine {
         } else {
             Access::Writes
         };
+        self.own_cut_behind(asked.task_id, asked.by, true)?;
         self.line_up(&turn_line::Waiting {
             sid: asked.sid,
             task_id: asked.task_id,
@@ -810,6 +815,8 @@ impl Engine {
             let begun = begin_in(&tx, &row, |c| budget.take_allowed(c))?;
             if let Some(begun) = &begun {
                 metered(&tx, begun.turn_id)?;
+                // With the turn: between two writes `resume_tick` would take it for one the person went on without.
+                Self::own_behind(&tx, asked.task_id, asked.by, &chosen.agent.id)?;
                 put_together(begun, &chosen.task, &mut chosen.switch, first, extra);
                 // One kept whole by a Workroom that did not keep them apart goes on as such a one.
                 if asked.by.starts_with("workflow:") && (extra.said.is_some() || !extra.whole) {
@@ -819,13 +826,17 @@ impl Engine {
                     let all = [had, begun.before.clone(), own].into_iter().flatten();
                     extra.said = Some(all.reduce(actions::said_since).map(Box::new));
                 }
+                let ids = (asked.task_id, begun.turn_id);
+                if extra.said.as_ref().is_some_and(Option::is_some) {
+                    let said = json!({"said": extra.stored_whole()["said"]});
+                    cut_before::keep_in(&tx, ids, cut_before::TOLD, &[], said)?;
+                }
                 if goes_on_from(&chosen.session).conversation.is_empty() {
                     let mut whole = extra.stored_whole();
                     whole["preface"] = json!(with_told_before(begun, &extra.preface));
                     // Its new conversation is there, and is said of this start alone.
                     whole["fresh"] = Value::Null;
-                    let ids = (asked.task_id, begun.turn_id);
-                    cut_before::keep_in(&tx, ids, &extra.woken, whole)?;
+                    cut_before::keep_in(&tx, ids, cut_before::KEPT, &extra.woken, whole)?;
                     // That the item was moved is told with it.
                     actions::flow_keep_in(&tx, asked.task_id, runs_as::MOVED_KEY, &Value::Null)?;
                 }
