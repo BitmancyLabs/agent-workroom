@@ -5,6 +5,15 @@
 
 use super::*;
 
+/// Take away the second name of an agent's sign-in that the last run left behind (it ended mid-turn).
+fn drop_shown_logins(home: &Path) {
+    if let Ok(folders) = std::fs::read_dir(home.join("sign-in")) {
+        for folder in folders.flatten() {
+            let _ = std::fs::remove_file(folder.path().join(entry::SHOWN_LOGIN_NAME));
+        }
+    }
+}
+
 impl Engine {
     pub fn open(home: PathBuf, cfg: Config) -> Result<Arc<Engine>, String> {
         for sub in [
@@ -22,12 +31,7 @@ impl Engine {
         ] {
             crate::fsutil::private_dir(&home.join(sub))?;
         }
-        // A second name of an agent's sign-in that the last run left behind (it ended mid-turn) goes first.
-        if let Ok(folders) = std::fs::read_dir(home.join("sign-in")) {
-            for folder in folders.flatten() {
-                let _ = std::fs::remove_file(folder.path().join(entry::SHOWN_LOGIN_NAME));
-            }
-        }
+        drop_shown_logins(&home);
         write_wall(&home)?;
         let conn = crate::database::open(&home)?;
         // The projects of the database, besides the file's own: an account whose login folder is in one is not used,

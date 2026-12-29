@@ -4,6 +4,7 @@
 //! - `claude.rs`, `copilot.rs`, `antigravity.rs`: how each is asked and its answer read. No prompt is sent and no
 //!   model is called.
 //! - `kept.rs`: how often it is asked, and the last good numbers when it cannot be.
+//! - `from_turn.rs`: what a running turn's messages say of it, beside those and never in their place.
 //!
 //! The program runs as it does in the person's own terminal: outside any sandbox, in the system's temporary folder,
 //! with the account's own folder. It reads its own sign-in and asks its maker's server; like any other session of the
@@ -17,6 +18,7 @@
 mod antigravity;
 mod claude;
 mod copilot;
+pub(super) mod from_turn;
 mod kept;
 
 use super::*;
@@ -113,6 +115,7 @@ fn in_json(source: &str, told: Told, sign_in: Option<Value>) -> Value {
         }
     } else {
         usage["quotas"] = json!(told.quotas);
+        usage["given"] = json!(told.given);
         if let Some(at) = told.as_of {
             usage["as_of"] = json!(at);
         }
@@ -238,6 +241,15 @@ cat >/dev/null"#,
             login_file: None,
         };
         let yes = json!({"known": true, "signed_in": true, "method": "claude.ai", "until": null});
+        let before = crate::clock::clock();
+        let usage = |login: &Login, status: &Value, afresh| {
+            let mut told = usage(login, status, afresh);
+            // The numbers say when they are from, whichever second that was.
+            if let Some(given) = told.as_object_mut().unwrap().remove("given") {
+                assert!(given.as_i64().unwrap() >= before && told.get("quotas").is_some());
+            }
+            told
+        };
         assert_eq!(
             usage(&login(AgentKind::Claude, &work), &yes, Afresh::Nothing),
             json!({"known": true, "source": "claude auth status", "signed_in": true, "method": "claude.ai",
@@ -282,6 +294,7 @@ cat >/dev/null"#,
         let quotas = vec![json!({"name": "Chat"})];
         let old = Told {
             quotas: quotas.clone(),
+            given: Some(7),
             as_of: Some(7),
             why: Some("no network".into()),
             asking: true,
@@ -289,7 +302,7 @@ cat >/dev/null"#,
         };
         assert_eq!(
             in_json("x", old, None),
-            json!({"known": true, "source": "x", "quotas": quotas, "as_of": 7, "plan_why": "no network", "asking": true})
+            json!({"known": true, "source": "x", "quotas": quotas, "given": 7, "as_of": 7, "plan_why": "no network", "asking": true})
         );
         let none = Told {
             why: Some("no".into()),

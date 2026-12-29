@@ -56,6 +56,7 @@ try {
       window.__asked++; const said = window.__answer;
       if (said === "fail") return Promise.reject(new TypeError("no connection"));
       if (said === "hang") return new Promise((_, no) => a[1].signal.addEventListener("abort", () => { window.__ended = true; no(a[1].signal.reason); }));
+      if (said === "hold") return new Promise((yes) => { window.__let = () => yes(real(...a)); });
       return said ? Promise.resolve(new Response(JSON.stringify(said))) : real(...a); }; }`);
   await b.viewport(1440, 1000, false);
 
@@ -91,6 +92,17 @@ try {
   ok(card.match(/Agents worked\s+(\d+)s/)[1] === String(sums.agents_seconds) && card.match(/Checks ran\s+(\d+)s/)[1] === String(sums.checks_seconds), "with the server's numbers", `${card} ${JSON.stringify(sums)}`);
   ok(/^\d+s waited for a person's choice/.test(await b.text("#d-times-longest")) && (await b.evaluate("document.querySelectorAll('#d-times-longest li').length")) === 3, "and below them the three longest", await b.text("#d-times-longest"));
   ok(/Runtime counts whole turns, also while one waited for an answer; “Agents worked” does not\./.test(card), "it says how Runtime differs", card);
+
+  // ------------------------------------------------------------------------- nothing moves when it comes, or is read again
+  await reopen("hold");
+  await b.evaluate("document.querySelector('#d-dev').scrollIntoView({ block: 'center' }); 1"); await b.settle();
+  const places = () => b.evaluate(`JSON.stringify([...document.querySelectorAll(".d-body > :not(${CARD})")].map((e) => [e.id, e.getBoundingClientRect().top]))`);
+  const held = await places();
+  ok(!(await has(CARD)) && /d-wall|d-dev/.test(held), "the answer is held back, and the rest of the details stands", held);
+  await b.evaluate("window.__let(); 1"); await b.wait(CARD, 10000); await b.settle();
+  ok((await places()) === held, "nothing in the details moves when the card comes", `${held} ${await places()}`);
+  ok(await b.evaluate(`!document.querySelector("${CARD}").nextElementSibling`), "and nothing stands below it, to move when it is read again");
+  await b.evaluate("window.__answer = null; 1");
 
   // --------------------------------------------------------------------------------------------- only while it is seen
   const before = await asked();

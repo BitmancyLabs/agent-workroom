@@ -959,6 +959,7 @@ fn waited_for(wait: &Value) -> &str {
         "turn_line" => "a place in the line for a turn",
         "check_line" => "a place in the line for a check",
         "finish_line" => "its place in the line to finish",
+        "finish_left" => "someone to take it up after its Finish did not go in",
         "online" => "its pull request online",
         "restart" => "a restart of Workroom",
         "rest" => "its account's rest",

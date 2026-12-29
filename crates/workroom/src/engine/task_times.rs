@@ -34,6 +34,8 @@ enum Why {
     TurnLine,
     CheckLine,
     FinishLine,
+    /// Its Finish did not go in: whoever takes the task up again.
+    FinishLeft,
     Online,
     Restart,
     Rest,
@@ -53,6 +55,7 @@ impl Why {
             Why::TurnLine => "turn_line",
             Why::CheckLine => "check_line",
             Why::FinishLine => "finish_line",
+            Why::FinishLeft => "finish_left",
             Why::Online => "online",
             Why::Restart => "restart",
             Why::Rest => "rest",
@@ -91,8 +94,9 @@ impl Why {
             "session.settings_",
             "permission.rule_dropped",
         ];
-        // What ends the wait for a Finish besides `ends`: a message, another move, the task's end. A turn ends any. A
-        // check does not: its time is its own, and after it the task waits on, unless what it found leads it away.
+        // What ends the wait for a Finish, or after one that did not go in, besides `ends`: a message, another move, the
+        // task's end. A turn ends any. A check does not: its time is its own, and after it the task waits on, unless
+        // what it found leads it away.
         let ends_finish = [
             "prompt.",
             "task.comment",
@@ -104,7 +108,7 @@ impl Why {
         !ends.contains(&action)
             && match self {
                 Why::Start | Why::FinishLine | Why::Online => true,
-                Why::Finish => !begins(&ends_finish),
+                Why::Finish | Why::FinishLeft => !begins(&ends_finish),
                 _ => begins(&beside),
             }
     }
@@ -163,9 +167,43 @@ pub(super) fn int(v: &Value, key: &str) -> i64 {
     v[key].as_i64().unwrap_or(0)
 }
 
-/// What the task waited for from when on, as the record's `entries` say it, oldest first. `turns`: when each began, which
-/// ends any wait. `cut`: the starts of Workroom before which a turn of the task was cut.
-fn waits_said(task: i64, entries: &[Value], turns: &[i64], cut: &[i64]) -> Vec<(i64, Why)> {
+/// Workroom is back after a restart; `stop` is the place in `said` of what the task waited for then. That wait went on as
+/// one, unless the restart `cut` a turn or a check of the task, or something ended the wait before the start: the restart
+/// is the reason from the stop until then.
+fn back(said: &mut Vec<(i64, Why)>, stop: usize, cut: bool) {
+    let (at, was) = said[stop];
+    let ended = said[stop..].iter().position(|s| s.1 != was);
+    if cut {
+        said.truncate(stop);
+        said.push((at, Why::Restart));
+    } else if let Some(ended) = ended {
+        said.splice(stop..stop + ended, [(at, Why::Restart)]);
+    }
+}
+
+/// What a task waits for once its work left the line to finish: sent back (`finish.line.left`), or taken out by hand.
+/// `ready`: the step it stands in is of the kind `done`, and it is not finished.
+fn out_of_line(entry: (&str, &Value), now: Why, ready: bool) -> Why {
+    match (entry.0 == "finish.line.left", now) {
+        // The turn that is to take it up stands in the line already, or waits for its agent, account or server.
+        (true, Why::TurnLine | Why::Rest | Why::Pause | Why::Server) => now,
+        (true, _) => Why::FinishLeft,
+        // A message that took it out was written before this entry, and goes to its agent.
+        _ if ready && entry.1["why"] != finish_line::WROTE_TO_IT => Why::Finish,
+        _ => Why::Unknown,
+    }
+}
+
+/// Whether an entry says that a Finish did not go in while a turn had the task already: the agent gets what a check
+/// found at once, and the line sees it some seconds later. Nobody is waited for to take it up then.
+fn taken_up(entry: &Value, runs: &[Run]) -> bool {
+    let ts = int(entry, "ts");
+    let on = |r: &Run| r.turn && (r.from == ts || r.is_on(ts));
+    entry["action"] == "finish.line.left" && runs.iter().any(on)
+}
+
+/// The entries and the beginnings of turns in the order they came, each with its second.
+fn in_order<'a>(entries: &'a [Value], turns: &[i64]) -> Vec<(i64, u8, Option<&'a Value>)> {
     // The record counts in seconds. Of what stands in the second a turn began in, these come before it.
     // Not a wait for a reset: no turn ends it in its second, and the move that led to it stands in that too.
     let first = |e: &Value| {
@@ -180,13 +218,27 @@ fn waits_said(task: i64, entries: &[Value], turns: &[i64], cut: &[i64]) -> Vec<(
         .chain(turns.iter().map(|t| (*t, 1, None)))
         .collect();
     all.sort_by_key(|(ts, rank, _)| (*ts, *rank));
+    all
+}
+
+/// What the task waited for from when on, as the record's `entries` say it, oldest first. `turns`: when each began, which
+/// ends any wait. `cut`: the starts of Workroom before which a turn of the task was cut, and `cut_checks` a check.
+fn waits_said(
+    task: i64,
+    entries: &[Value],
+    turns: &[i64],
+    cut: &[i64],
+    cut_checks: &[i64],
+) -> Vec<(i64, Why)> {
     let (mut now, mut before, mut rest_over) = (Why::Start, None, i64::MAX);
     let mut said = vec![(i64::MIN, now)];
-    let mut closed = false;
+    // Whether it is finished already, and whether the step it stands in is of the kind `done`.
+    let (mut closed, mut ready) = (false, false);
     // Whether a turn that the workflow was to start is held back for a restart that waits.
     let mut held = false;
-    for (ts, _, entry) in all {
-        if now == Why::Rest && ts > rest_over {
+    for (ts, _, entry) in in_order(entries, turns) {
+        // Not while Workroom is off: only an entry ends a wait there.
+        if now == Why::Rest && ts > rest_over && before.is_none() {
             now = Why::Unknown;
             said.push((rest_over, now));
         }
@@ -203,26 +255,33 @@ fn waits_said(task: i64, entries: &[Value], turns: &[i64], cut: &[i64]) -> Vec<(
             "task.move" if detail["by"] == "unchanged" => true,
             _ => closed,
         };
+        if action == "task.move" {
+            ready = detail["category"] == "done";
+        }
         // Its entry has that in place of the turn's number: the times alone do not say that anything was to begin.
         let holds =
             action == "workflow.action" && detail["turn"] == restart::HELD && !now.outlasts(action);
         now = match action {
             "" => Why::Unknown,
             _ if holds => Why::Restart,
-            "workroom.start" | "workroom.restart_off" if held => {
-                before = None;
-                Why::Unknown
-            }
-            "workroom.restart_off" => now,
+            "workroom.restart_off" if !held => now,
+            // What the task waits for goes on: whether the restart was a reason is known at the start after it.
             "workroom.restart" => {
-                before.get_or_insert(now);
-                Why::Restart
+                before = Some(said.len());
+                now
             }
-            // A cut turn's own entry (`workroom.recover`) then says whether it goes on.
-            "workroom.start" => match before.take() {
-                _ if cut.contains(&ts) => Why::Restart,
-                was => was.unwrap_or(now),
-            },
+            "workroom.start" => {
+                let cut_turn = cut.contains(&ts);
+                if let Some(stop) = before.take() {
+                    back(&mut said, stop, cut_turn || cut_checks.contains(&ts));
+                }
+                match (held, cut_turn) {
+                    (true, _) => Why::Unknown,
+                    // Its own entry (`workroom.recover`) then says whether it goes on.
+                    (_, true) => Why::Restart,
+                    _ => now,
+                }
+            }
             "workroom.recover" if detail["starts_again"] == true => Why::Restart,
             "turn.line" if detail["for"] == "limit" => {
                 rest_over = int(detail, "at") + rest::WORTH_SAYING_SECS;
@@ -236,6 +295,9 @@ fn waits_said(task: i64, entries: &[Value], turns: &[i64], cut: &[i64]) -> Vec<(
             },
             "finish.line" => Why::FinishLine,
             "finish.line.combined" if detail["goes_in"] == true => Why::FinishLine,
+            "finish.line.left" | "finish.line.out" => {
+                out_of_line((action, detail), now, ready && !closed)
+            }
             "task.pull_request" => Why::Online,
             "account.rest" if detail["starts_again"] == true => {
                 rest_over = int(detail, "until") + rest::AFTER_RESET_SECS + rest::WORTH_SAYING_SECS;
@@ -527,7 +589,7 @@ impl Engine {
         let to = ended.unwrap_or_else(now).max(from);
         let of_all = ["workroom.start", "workroom.restart", "workroom.restart_off"];
         let subject = subject(task_id);
-        let (_, entries) = self.record_last(usize::MAX, &mut |e| {
+        let (_, mut entries) = self.record_last(usize::MAX, &mut |e| {
             let action = e["action"].as_str().unwrap_or("");
             (from..=to).contains(&int(e, "ts"))
                 && (e["subject"] == json!(subject)
@@ -569,10 +631,13 @@ impl Engine {
             let still = vec![(int(k, "started_ts"), int(k, "begun"))];
             runs.push(run_of(k, still, said, &downs, to));
         }
-        let cut = turns.iter().filter_map(|t| cut_by(t, &downs));
-        let cut: Vec<i64> = cut.map(|d| d.start).collect();
+        let cut = |rows: &[Value]| -> Vec<i64> {
+            let by = rows.iter().filter_map(|r| cut_by(r, &downs));
+            by.map(|d| d.start).collect()
+        };
         let began: Vec<i64> = turns.iter().map(|t| int(t, "started_ts")).collect();
-        let waits = waits_said(task_id, &entries, &began, &cut);
+        entries.retain(|e| !taken_up(e, &runs));
+        let waits = waits_said(task_id, &entries, &began, &cut(&turns), &cut(&checks));
         let (mut lines, mut sums) = told(&runs, &lay(&runs, &waits, from, to), !closed);
         let calls = self.calls_of(task_id, &of)?;
         times_tools::tell(&mut lines, &mut sums, &of, &calls, hidden);
@@ -665,7 +730,7 @@ mod tests {
             run(false, 1, 130, 200, &[(130, 150)]),
             run(true, 2, 200, 200, &[]),
         ];
-        let waits = waits_said(5, &[], &[10, 200], &[]);
+        let waits = waits_said(5, &[], &[10, 200], &[], &[]);
         use What::{Run as R, Wait as W};
         assert_eq!(
             laid(&runs, &waits, 230),
@@ -727,7 +792,7 @@ mod tests {
         );
         // A task that never started, and one that ended: nothing is open then.
         assert_eq!(
-            laid(&[], &waits_said(5, &[], &[], &[]), 9),
+            laid(&[], &waits_said(5, &[], &[], &[], &[]), 9),
             [(W(Why::Start), 0, 9)]
         );
         assert_eq!(
@@ -848,8 +913,8 @@ mod tests {
         let lines = after_a_turn(&[held.clone(), ends(30, "restart_off")], 60);
         let want = [none(10, 20), of(Why::Restart, 20, 30), none(30, 60)];
         assert_eq!(lines, want);
-        // Nothing was to begin, or it stands in the line: only the restart itself is named.
-        let only = [none(10, 40), of(Why::Restart, 40, 43), none(43, 60)];
+        // Nothing was to begin, or it stands in the line: the restart is no reason, and cuts nothing.
+        let only = [none(10, 60)];
         assert_eq!(after_a_turn(&[came.clone(), up.clone()], 60), only);
         let in_line = starts(turn_line::IN_LINE);
         assert_eq!(after_a_turn(&[in_line, came, up], 60), only);
@@ -868,7 +933,7 @@ mod tests {
     #[test]
     fn the_record_says_when_a_wait_begins_and_ends_and_nothing_is_guessed_after_it() {
         let at = |entries: &[Value], turns: &[i64], cut: &[i64], t: i64| {
-            let said = waits_said(5, entries, turns, cut);
+            let said = waits_said(5, entries, turns, cut, &[]);
             said.iter().rev().find(|s| s.0 <= t).unwrap().1
         };
         let line = [
@@ -935,7 +1000,7 @@ mod tests {
             [Why::Pause, Why::Unknown]
         );
         assert_eq!(at(&pause(6), &[5], &[], 30), Why::Unknown);
-        // A restart that cut nothing leaves the wait as it was.
+        // A restart that cut nothing is part of the wait.
         let restart = [
             entry(12, "finish.line", json!({})),
             entry(20, "workroom.restart", json!({})),
@@ -943,7 +1008,7 @@ mod tests {
         ];
         assert_eq!(
             [15, 22, 30].map(|t| at(&restart, &[5], &[], t)),
-            [Why::FinishLine, Why::Restart, Why::FinishLine]
+            [Why::FinishLine; 3]
         );
         assert_eq!(at(&restart, &[5], &[25], 30), Why::Restart);
         // The sandbox of the turn that goes on is made before it begins, a while before on a busy machine; a stop ends it.
@@ -994,11 +1059,171 @@ mod tests {
     fn after_a_turn(entries: &[Value], to: i64) -> Vec<(What, i64, i64)> {
         let mut lines = laid(
             &[run(true, 1, 0, 10, &[])],
-            &waits_said(5, entries, &[0], &[]),
+            &waits_said(5, entries, &[0], &[], &[]),
             to,
         );
         assert_eq!(lines.remove(0), (What::Run(0), 0, 10));
         lines
+    }
+
+    /// A restart of Workroom from 20 to 25, with what else the record has, in its order.
+    fn restarted(more: &[(i64, &str, Value)]) -> Vec<Value> {
+        let mut all = vec![
+            entry(20, "workroom.restart", json!({})),
+            entry(25, "workroom.start", json!({})),
+        ];
+        all.extend(more.iter().map(|(ts, a, d)| entry(*ts, a, d.clone())));
+        all.sort_by_key(|e| int(e, "ts"));
+        all
+    }
+
+    fn wait(why: Why, from: i64, to: i64) -> (What, i64, i64) {
+        (What::Wait(why), from, to)
+    }
+
+    #[test]
+    fn a_wait_that_only_restarts_interrupted_is_one_line() {
+        let twice = [
+            (12, "finish.line", json!({})),
+            // Neither ends that wait.
+            (22, "turn.end", json!({})),
+            (23, "task.update", json!({})),
+            (30, "workroom.restart", json!({})),
+            (34, "workroom.start", json!({})),
+        ];
+        let line = [wait(Why::Unknown, 10, 12), wait(Why::FinishLine, 12, 60)];
+        assert_eq!(after_a_turn(&restarted(&twice), 60), line);
+        // An end nobody asked for says nothing of when it was, and cuts nothing either.
+        let died = [
+            entry(12, "finish.line", json!({})),
+            entry(40, "workroom.start", json!({})),
+        ];
+        assert_eq!(after_a_turn(&died, 60), line);
+        // One of a reason that is not known, too: nothing known ended there.
+        let changed = restarted(&[(22, "task.update", json!({}))]);
+        assert_eq!(after_a_turn(&changed, 60), [wait(Why::Unknown, 10, 60)]);
+        // The new reason too.
+        let left = restarted(&[(12, "finish.line.left", json!({}))]);
+        let line = [wait(Why::Unknown, 10, 12), wait(Why::FinishLeft, 12, 60)];
+        assert_eq!(after_a_turn(&left, 60), line);
+    }
+
+    #[test]
+    fn a_restart_that_cut_a_turn_or_a_check_or_held_one_back_is_a_line_of_its_own() {
+        let restart = wait(Why::Restart, 20, 25);
+        let in_line = restarted(&[(12, "finish.line", json!({}))]);
+        let runs = [run(true, 1, 0, 10, &[]), run(false, 2, 15, 20, &[])];
+        // The check it cut: what follows the start keeps its reason.
+        let waits = waits_said(5, &in_line, &[0], &[], &[25]);
+        let lines = laid(&runs, &waits, 60);
+        assert_eq!(lines[4..], [restart, wait(Why::FinishLine, 25, 60)]);
+        // The turn it cut: the restart until its next one.
+        let waits = waits_said(5, &in_line, &[0, 40], &[25], &[]);
+        let turns = [run(true, 1, 0, 20, &[]), run(true, 2, 40, 60, &[])];
+        let lines = laid(&turns, &waits, 60);
+        assert_eq!(lines[1], wait(Why::Restart, 20, 40));
+        // A turn held back for it.
+        let start = json!({"action": "start_agent", "turn": restart::HELD});
+        let lines = after_a_turn(&restarted(&[(15, "workflow.action", start)]), 60);
+        assert_eq!(
+            lines[1..],
+            [wait(Why::Restart, 15, 25), wait(Why::Unknown, 25, 60)]
+        );
+    }
+
+    #[test]
+    fn waits_with_something_between_them_are_not_joined() {
+        // Another reason after the restart than before it.
+        let choice = (12, "workflow.flag", json!({}));
+        let turns = (25, "turn.line", json!({"for": "turns"}));
+        let lines = after_a_turn(&restarted(&[choice.clone(), turns]), 60);
+        assert_eq!(
+            lines[1..],
+            [wait(Why::Choice, 12, 25), wait(Why::TurnLine, 25, 60)]
+        );
+        // An entry that ends the wait before Workroom is back.
+        let ready = (12, "task.move", json!({"category": "done"}));
+        let left = (12, "finish.line.left", json!({}));
+        let in_line = (12, "finish.line", json!({}));
+        for (begins, was, ends, then) in [
+            (&choice, Why::Choice, "task.move", Why::Unknown),
+            (&choice, Why::Choice, "finish.line", Why::FinishLine),
+            (&ready, Why::Finish, "prompt.queue", Why::Unknown),
+            (&left, Why::FinishLeft, "prompt.queue", Why::Unknown),
+            (&in_line, Why::FinishLine, left.1, Why::FinishLeft),
+        ] {
+            let lines = after_a_turn(&restarted(&[begins.clone(), (22, ends, json!({}))]), 60);
+            let restart = wait(Why::Restart, 20, 22);
+            let want = [wait(was, 12, 20), restart, wait(then, 22, 60)];
+            assert_eq!(lines[1..], want, "{ends}");
+        }
+        // A check while the task waits for its Finish.
+        let ready = restarted(&[(10, "task.move", json!({"category": "done"}))]);
+        let runs = [run(true, 1, 0, 10, &[]), run(false, 2, 30, 40, &[])];
+        let lines = laid(&runs, &waits_said(5, &ready, &[0], &[], &[]), 60);
+        let want = [
+            wait(Why::Finish, 10, 30),
+            (What::Run(1), 30, 40),
+            wait(Why::Finish, 40, 60),
+        ];
+        assert_eq!(lines[1..], want);
+    }
+
+    #[test]
+    fn a_task_whose_finish_did_not_go_in_waits_for_someone_until_it_is_taken_up() {
+        let then = |ts: i64, action: &str, detail: Value| {
+            let entries = [
+                entry(10, "finish.line", json!({})),
+                entry(20, "finish.line.left", json!({})),
+                entry(30, "check.run", json!({})),
+                entry(ts, action, detail),
+            ];
+            let lines = after_a_turn(&entries, 90);
+            assert_eq!(lines[1], wait(Why::FinishLeft, 20, ts));
+            lines[2]
+        };
+        for (end, why) in [
+            ("finish.line", Why::FinishLine),
+            ("prompt.queue", Why::Unknown),
+            ("task.comment", Why::Unknown),
+            ("task.move", Why::Unknown),
+            ("task.done", Why::Unknown),
+            ("task.discard", Why::Unknown),
+            ("workflow.flag", Why::Choice),
+        ] {
+            assert_eq!(then(70, end, json!({})), wait(why, 70, 90), "{end}");
+        }
+        let left = [entry(20, "finish.line.left", json!({}))];
+        let said = waits_said(5, &left, &[0, 50], &[], &[]);
+        assert_eq!(said.last(), Some(&(50, Why::Unknown)));
+        // Its agent has it already, or stands in the line for it.
+        let runs = [run(true, 1, 15, 40, &[]), run(false, 2, 0, 90, &[])];
+        assert!(taken_up(&left[0], &runs) && !taken_up(&left[0], &runs[1..]));
+        assert!(!taken_up(&entry(40, "finish.line.left", json!({})), &runs));
+        let turn_line = entry(15, "turn.line", json!({"for": "turns"}));
+        let lines = after_a_turn(&[turn_line, left[0].clone()], 90);
+        assert_eq!(lines[1..], [wait(Why::TurnLine, 15, 90)]);
+    }
+
+    #[test]
+    fn a_task_taken_out_of_the_line_waits_for_its_finish_again() {
+        let (out, by_hand) = ("finish.line.out", "you took it out");
+        for (category, action, why, then) in [
+            ("done", out, by_hand, Why::Finish),
+            ("active", out, by_hand, Why::Unknown),
+            // The message that took it out goes to its agent.
+            ("done", out, finish_line::WROTE_TO_IT, Why::Unknown),
+            // Its agent works.
+            ("done", "finish.line.combines", "", Why::Unknown),
+        ] {
+            let entries = [
+                entry(10, "task.move", json!({"category": category})),
+                entry(20, "finish.line", json!({})),
+                entry(30, action, json!({"why": why})),
+            ];
+            let lines = after_a_turn(&entries, 90);
+            assert_eq!(lines[2], wait(then, 30, 90), "{category} {action} {why}");
+        }
     }
 
     #[test]
@@ -1062,7 +1287,7 @@ mod tests {
                 entry(60, "check.run", json!({})),
                 entry(70, then, json!({"category": "active"})),
             ];
-            let waits = waits_said(5, &entries, &[0], &[]);
+            let waits = waits_said(5, &entries, &[0], &[], &[]);
             let told_of = [
                 (What::Run(0), 0, 10),
                 wait(Why::Finish, 10, 12),
@@ -1086,7 +1311,7 @@ mod tests {
         // One that never started waits for its start, wherever it is moved.
         let moved = [entry(10, "task.move", json!({"category": "done"}))];
         assert_eq!(
-            waits_said(5, &moved, &[], &[]).last().unwrap().1,
+            waits_said(5, &moved, &[], &[], &[]).last().unwrap().1,
             Why::Start
         );
     }
@@ -1095,7 +1320,7 @@ mod tests {
     fn a_task_that_is_finished_already_waits_for_no_finish() {
         let done = |ts, by: &str| entry(ts, "task.move", json!({"category": "done", "by": by}));
         let last = |entries: &[Value], turns: &[i64]| {
-            let said = waits_said(5, entries, turns, &[]);
+            let said = waits_said(5, entries, turns, &[], &[]);
             said.last().unwrap().1
         };
         // Moved by hand after it was closed.

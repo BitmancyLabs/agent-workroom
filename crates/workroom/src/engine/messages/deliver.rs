@@ -156,35 +156,7 @@ impl Engine {
             ..Default::default()
         };
         let first = given[0]["id"].as_i64().unwrap_or(0);
-        let senders: Vec<String> = given
-            .iter()
-            .map(|m| {
-                if matches!(
-                    m["from_actor"].as_str(),
-                    Some(leads::NEWS | leads::NEWS_WAITS)
-                ) {
-                    return "Workroom, with news of the project".to_string();
-                }
-                if m["crossing"] != json!(0) {
-                    let project = self.project_it_came_from(m);
-                    return format!("an agent of another project, “{}”", in_header(&project, ""));
-                }
-                format!(
-                    "{} (item {})",
-                    m["from_name"].as_str().unwrap_or(""),
-                    m["from_task"]
-                )
-            })
-            .collect();
-        let text = format!(
-            "Started by {} from {}.",
-            if given.len() == 1 {
-                format!("message {first}")
-            } else {
-                format!("{} messages", given.len())
-            },
-            senders.join(", ")
-        );
+        let text = self.started_by(&given);
         let started = self.author_session(task_id).and_then(|s| {
             acting::with_principal(&format!("message:{first}"), || {
                 self.begin_turn_with(s["id"].as_i64().unwrap_or(0), &text, "workroom", extra)
@@ -208,6 +180,39 @@ impl Engine {
                 e.text
             )),
         }
+    }
+
+    /// What a turn that messages started is asked, in the conversation: which messages, and who sent them.
+    fn started_by(&self, given: &[&Value]) -> String {
+        let senders: Vec<String> = given
+            .iter()
+            .map(|m| {
+                if matches!(
+                    m["from_actor"].as_str(),
+                    Some(leads::NEWS | leads::NEWS_WAITS)
+                ) {
+                    return "Workroom, with news of the project".to_string();
+                }
+                if m["crossing"] != json!(0) {
+                    let project = self.project_it_came_from(m);
+                    return format!("an agent of another project, “{}”", in_header(&project, ""));
+                }
+                format!(
+                    "{} (item {})",
+                    m["from_name"].as_str().unwrap_or(""),
+                    m["from_task"]
+                )
+            })
+            .collect();
+        format!(
+            "Started by {} from {}.",
+            if given.len() == 1 {
+                format!("message {}", given[0]["id"].as_i64().unwrap_or(0))
+            } else {
+                format!("{} messages", given.len())
+            },
+            senders.join(", ")
+        )
     }
 
     /// The messages that wait for an item, oldest first. One from another project waits on, given to nobody, while its two

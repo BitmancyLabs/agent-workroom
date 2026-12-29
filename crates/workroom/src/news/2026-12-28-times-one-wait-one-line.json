@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-28",
+  "time": "22:30",
+  "kind": "improved",
+  "title": "Where a task's time went: one wait is one line",
+  "body": "A restart of Workroom no longer cuts a long wait into pieces, and a task whose Finish did not go in says that it waited for someone to take it up.",
+  "open": "",
+  "moved": [{ "was": "“Where its time went” in the middle of a task's Details", "now": "At the end of a task's Details" }]
+}

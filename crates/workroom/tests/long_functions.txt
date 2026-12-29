@@ -88,7 +88,6 @@ crates/workroom/src/engine/mcp_server.rs mcp_call 190
 crates/workroom/src/engine/memory_watch.rs look 110
 crates/workroom/src/engine/messages/crossing.rs ask_across 130
 crates/workroom/src/engine/messages/crossing_person.rs cross 170
-crates/workroom/src/engine/messages/deliver.rs wake 110
 crates/workroom/src/engine/messages/send.rs send_message 230
 crates/workroom/src/engine/moved.rs brought_over 120
 crates/workroom/src/engine/not_kept.rs drop_tokens 110

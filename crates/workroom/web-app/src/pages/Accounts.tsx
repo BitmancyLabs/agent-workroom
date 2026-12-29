@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Download, ExternalLink, KeyRound, Lock, LogIn, Pencil, Plus, RefreshCw, RotateCw, ShieldCheck, ShieldOff, Terminal, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { AgentAvatar, EmptyState, ErrorState, LoadingRows, useConfirm } from "@/components/workbench";
-import { checkAgain, useAccounts, useAgentPrograms, useAgentsOf, type NamedAgent as Named } from "@/lib/queries";
+import { live } from "@/live";
+import { checkAgain, turnSaid, useAccounts, useAgentPrograms, useAgentsOf, type NamedAgent as Named } from "@/lib/queries";
 import { contextWords, readiness, runNewWorkAs, serverAddress, wayOf, type Account, type Way } from "@/lib/accounts";
 import { cn } from "@/lib/utils";
 import { Page } from "./Page";
@@ -31,6 +32,7 @@ export default function AccountsPage() {
   const q = useAccounts({ refetchOnMount: "always" }, scope.every);
   // A program was asked what it offers, as after a change here: its row may say now that it only starts another one.
   useLiveReread([["accounts"]], (e) => e.kind === "agent_offer", { ms: 300, mode: "debounce" });
+  useEffect(() => live.listen({ event: (e) => { if (e.kind === "plan_numbers" && e.data?.agent) turnSaid(e.data.agent, e.data.from_turn); } }), []);
   const programs = useAgentPrograms();
   const agents = useNamedAgents(scope);
   const [dialog, confirm] = useConfirm();

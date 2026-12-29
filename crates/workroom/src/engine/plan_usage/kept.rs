@@ -47,6 +47,8 @@ pub(super) enum Plan {
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct Told {
     pub quotas: Vec<Value>,
+    /// When the quotas were given (Unix seconds), new or not.
+    pub given: Option<i64>,
     /// When the quotas are from (Unix seconds), when they are not new.
     pub as_of: Option<i64>,
     /// Why there are no quotas, or none newer.
@@ -100,7 +102,10 @@ impl Kept {
         if told.quotas.is_empty() {
             told.why
                 .get_or_insert_with(|| "the last numbers it gave are out of date".into());
-        } else if self.fails > 0 || now - at > SHOW_TIME_AFTER {
+            return told;
+        }
+        told.given = Some(*at);
+        if self.fails > 0 || now - at > SHOW_TIME_AFTER {
             told.as_of = Some(*at);
         }
         told
@@ -108,7 +113,7 @@ impl Kept {
 }
 
 /// Whether the quota's window ended after its numbers were given: they are of the window before.
-fn started_again(quota: &Value, at: i64, now: i64) -> bool {
+pub(super) fn started_again(quota: &Value, at: i64, now: i64) -> bool {
     let resets = match &quota["resets"] {
         Value::String(s) => s.parse::<jiff::Timestamp>().ok().map(|t| t.as_second()),
         // Seconds; a value in milliseconds is read as such.

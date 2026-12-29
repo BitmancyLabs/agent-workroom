@@ -8,7 +8,10 @@ not, and the run's page then carries a warning that names it: a fault to repair,
 No second go, so the job fails at once:
 - where more than MOST tests of a job failed: that is no chance;
 - for a test of the sandbox, of sign-in and keys, or of what an agent or a person may do (GUARDED, and what is in ALSO);
-- for a check whose own words speak of such a thing (WORDS), in whatever test it stands;
+- for a check whose own words speak of such a thing (WORDS), in whatever test it stands, except for a flow check whose
+  whole sentence stands for that part in scripts/second_go_read.txt (read and not about such a thing; whoever read the
+  check may add a line there, with the second reader looking at each new line), and Workroom's own `Out of the sandbox`
+  note with `0 left out` in a check's detail;
 - for a test whose file, or anything it is made with, the change itself alters: a new test that fails now and then is not
   let in;
 - where any of this cannot be told.
@@ -160,12 +163,36 @@ def new(path):
     return "the change alters a part that this test takes something from" if path.endswith(".py") and altered() & made_with(path) else ""
 
 
+# Workroom's note after a turn (turn/keep_work.rs, turn/keep_parts.rs), only with numbers and 0 left out.
+# The folder's name is kept so a sensitive word inside it still refuses.
+TAKEBACK = re.compile(r"\bOut of the sandbox(?:, in ([^:\r\n]+))?: \d+ files written, \d+ removed, 0 left out\.")
+
+
+@functools.cache
+def read_list(root=ROOT):
+    """The `(test, sentence)` pairs in scripts/second_go_read.txt that were read and are not about permissions."""
+    try:
+        lines = (root / "scripts/second_go_read.txt").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return frozenset()
+    return frozenset(tuple(line.split(" | ", 1)) for line in lines if line and not line.startswith("#") and " | " in line)
+
+
+def speaks_of_it(test, line, read):
+    """Whether a failed check's line may be about the sandbox, sign-in or permissions."""
+    sentence, has_detail, detail = line.partition("  [")
+    if (test, sentence) in read:
+        return False
+    return bool(WORDS.search(sentence) or (has_detail and WORDS.search(TAKEBACK.sub(lambda m: m.group(1) or "", detail))))
+
+
 def refused(test, path, said):
     """Why a flow part (`flow:NAME`) or a page test (`page:NAME`, `page.mjs`) in the file `path` gets no second go;
     empty when it gets one. `said` is what its failed checks said."""
     if test in guarded_tests():
         return "it tests the sandbox, sign-in or permissions"
-    if any(WORDS.search(line) for line in said):
+    read = read_list()
+    if any(speaks_of_it(test, line, read) for line in said):
         return "what failed may be about the sandbox, sign-in or permissions"
     return new(path)
 

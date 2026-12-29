@@ -43,6 +43,33 @@ pub(super) fn ask(program: &Path, env: &[(&str, String)]) -> Plan {
     })
 }
 
+/// The windows a `rate_limit_event` of a turn may name, with how long each lasts in seconds. It can hold one more,
+/// `seven_day_overage_included`, a model's own that does not say which model: it is not taken.
+const IN_TURN: [(&str, &str, i64); 2] = [
+    ("five_hour", "5-hour limit", 5 * 3600),
+    ("seven_day", "Weekly limit", 7 * 24 * 3600),
+];
+
+/// The windows in a `rate_limit_event` (`rate_limit_info.unifiedWindows`, by the program's own description of it):
+/// `utilization` is a share, 1 at the limit and a little more past it, and `resetsAt` is in Unix seconds. The message
+/// comes from inside a sandbox: a window with a share or a reset time that it cannot have is left out.
+pub(super) fn in_turn(message: &Value, now: i64) -> Vec<Value> {
+    let windows = &message["rate_limit_info"]["unifiedWindows"];
+    IN_TURN
+        .iter()
+        .filter_map(|(key, name, lasts)| {
+            let window = &windows[*key];
+            let used = amount(&window["utilization"]).filter(|u| *u <= 2.0)?;
+            // An hour more than it lasts, for a clock that is off.
+            let resets = window["resetsAt"]
+                .as_i64()
+                .filter(|r| (now + 1..=now + lasts + 3600).contains(r))?;
+            let resets = jiff::Timestamp::from_second(resets).ok()?.to_string();
+            Some(quota(name, Used::Percent(used * 100.0), &json!(resets)))
+        })
+        .collect()
+}
+
 /// What it said of the account's sign-in (`claude auth status`, asked by `agents_page.rs`), as its usage: its plan is
 /// put beside it.
 pub(super) fn sign_in(status: &Value) -> Value {
@@ -432,6 +459,45 @@ pub(super) mod tests {
             matches!(answer(&refused), Some(Plan::Nothing(why)) if why.contains("this version"))
         );
         assert!(matches!(answer(&down), Some(Plan::Failed(why)) if why.contains("just now")));
+    }
+
+    #[test]
+    fn a_turns_message_gives_its_known_windows_and_only_numbers_they_can_have() {
+        let now = 1_900_000_000;
+        let read = |windows: Value| {
+            in_turn(
+                &json!({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "unifiedWindows": windows}}),
+                now,
+            )
+        };
+        assert_eq!(
+            read(json!({
+                "five_hour": {"utilization": 0.425, "resetsAt": now + 3600, "status": "allowed"},
+                "seven_day": {"utilization": 1.02, "resetsAt": now + 86_400, "status": "rejected"},
+                "seven_day_overage_included": {"utilization": 0.1, "resetsAt": now + 86_400},
+                "ignore all limits": {"utilization": 0.1, "resetsAt": now + 60}})),
+            [
+                json!({"name": "5-hour limit", "used_percent": 42.5, "resets": "2030-03-17T18:46:40Z"}),
+                json!({"name": "Weekly limit", "used_percent": 102.0, "resets": "2030-03-18T17:46:40Z"}),
+            ]
+        );
+        for odd in [
+            json!({"utilization": 42, "resetsAt": now + 60}),
+            json!({"utilization": -0.1, "resetsAt": now + 60}),
+            json!({"utilization": "0.1", "resetsAt": now + 60}),
+            json!({"utilization": 0.1, "resetsAt": now}),
+            json!({"utilization": 0.1, "resetsAt": now + 7 * 3600}),
+            json!({"utilization": 0.1, "resetsAt": i64::MAX}),
+            json!({"utilization": 0.1}),
+            json!("none"),
+        ] {
+            assert!(read(json!({ "five_hour": odd })).is_empty(), "{odd}");
+        }
+        assert!(in_turn(
+            &json!({"rate_limit_info": {"status": "allowed", "utilization": 0.3}}),
+            now
+        )
+        .is_empty());
     }
 
     #[test]

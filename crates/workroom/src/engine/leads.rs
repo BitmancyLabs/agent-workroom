@@ -1148,34 +1148,14 @@ impl Engine {
         let most = project["lead_wakes"].as_i64().unwrap_or(LEAD_WAKES);
         if self.lead_wakes_used(lead) >= most {
             // Said when the news began to wait, not again for each line that joins it.
-            if held {
-                return;
+            if !held {
+                self.lead_capped(project_id, lead, id, most);
             }
-            let _ = self.db(|c| {
-                db::exec(
-                    c,
-                    "UPDATE messages SET from_actor = ?1 WHERE id = ?2 AND state = 'waiting'",
-                    params![NEWS_WAITS, id],
-                )
-            });
-            self.happened(
-                "workroom",
-                "lead.capped",
-                &subject(lead),
-                json!({"project": project_id, "message": id, "wakes": most}),
-            );
-            self.tell(lead, 0, &format!("News of the project started the coordinator {most} times in the last day, the most it may: the rest waits for its next turn, or until news may start it again."));
             return;
         }
         if held {
             // It starts the coordinator now, and that start counts.
-            let _ = self.db(|c| {
-                db::exec(
-                    c,
-                    "UPDATE messages SET from_actor = ?1 WHERE id = ?2 AND state = 'waiting'",
-                    params![NEWS, id],
-                )
-            });
+            self.mark_news(id, NEWS);
         }
         // Shown in the conversation once, not at each try.
         if !lock(&self.lead_refused).contains_key(&id) {
@@ -1203,6 +1183,31 @@ impl Engine {
         );
     }
 
+    /// Mark news that waits as news that starts the coordinator (`NEWS`) or that is held (`NEWS_WAITS`). False when it
+    /// waits no more.
+    fn mark_news(&self, message: i64, mark: &str) -> bool {
+        self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE messages SET from_actor = ?1 WHERE id = ?2 AND state = 'waiting'",
+                params![mark, message],
+            )
+        })
+        .is_ok_and(|n| n > 0)
+    }
+
+    /// News reached the day's limit: it is held, and the record and the conversation say so.
+    fn lead_capped(&self, project_id: i64, lead: i64, message: i64, most: i64) {
+        self.mark_news(message, NEWS_WAITS);
+        self.happened(
+            "workroom",
+            "lead.capped",
+            &subject(lead),
+            json!({"project": project_id, "message": message, "wakes": most}),
+        );
+        self.tell(lead, 0, &format!("News of the project started the coordinator {most} times in the last day, the most it may: the rest waits for its next turn, or until news may start it again."));
+    }
+
     /// Whether the start by the news `message` was refused: it waits, and nothing that goes on there will give it. It is
     /// held then, for the clock to try again ([`Engine::leads_tick`]), or only something new would. `from_line`: the start
     /// that was refused had its place in line, which it leaves.
@@ -1211,16 +1216,7 @@ impl Engine {
             || self.turn_to_follow(lead)
             || !matches!(self.running_session(lead), Ok(None))
             || !from_line && self.in_line(lead);
-        let held = !goes_on
-            && self
-                .db(|c| {
-                    db::exec(
-                        c,
-                        "UPDATE messages SET from_actor = ?1 WHERE id = ?2 AND state = 'waiting'",
-                        params![NEWS_WAITS, message],
-                    )
-                })
-                .is_ok_and(|n| n > 0);
+        let held = !goes_on && self.mark_news(message, NEWS_WAITS);
         // Where the look itself sees what holds it (a rest, a pause), the end of that is enough.
         let at = self.lead_could_start(lead).then(std::time::Instant::now);
         let mut refused = lock(&self.lead_refused);
