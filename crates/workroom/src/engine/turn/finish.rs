@@ -287,6 +287,9 @@ impl Engine {
         if !ctx.access.keeps_nothing() {
             self.keep_writer(task_id, ctx.turn_id, !commit.is_empty());
         }
+        if !never_started {
+            self.plan_turn_ended(ctx);
+        }
         if paused {
             return self.follows_pause(ctx, kept.is_some(), &outcome);
         }

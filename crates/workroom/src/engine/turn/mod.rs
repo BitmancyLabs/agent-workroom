@@ -391,6 +391,9 @@ impl Engine {
         // Nothing follows this turn now. Where its row says that its workflow was to, it says so still: the next start
         // tells the person (`between_cut`).
         self.turn_is_taken_up(ctx.turn_id);
+        if !waited_for {
+            self.plan_turn_ended(ctx);
+        }
         // What waited for this turn to end (`children_done`, which does not run over a turn) looks again: no turn's end
         // (`flow_turn_end`) will.
         self.children_soon(ctx.task_id);

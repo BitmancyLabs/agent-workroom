@@ -26,6 +26,12 @@ try {
   const t = await post("/api/tasks", { project_id: w.project.id, title: "Says how much", prompt: "say made" });
   await post(`/api/tasks/${t.id}/start`);
   await waitFor(async () => { const v = await get(`/api/tasks/${t.id}`); return v.task.state === "idle" && v.turns.length === 1; }, "the first turn to end");
+  // Let the first turn's refresh finish before opening Accounts, so no 3 s poll from it is running below.
+  // The first read also finishes any startup warm-up that began before the turn ended.
+  fs.writeFileSync(clock, "65");
+  await get("/api/accounts");
+  await waitFor(async () => !(await get("/api/accounts")).accounts.find((a) => a.id === "claude").usage.asking,
+    "Claude's refresh after the first turn to finish");
   await w.open("accounts");
   await b.until(`/Weekly limit\\s+40% used/.test(document.querySelector('${ROW}')?.innerText ?? '')`, "the program's own number", 20000);
   ok(!(await b.evaluate(`!!document.querySelector('${SAID}')`)), "before any turn said something, nothing is said of one");
@@ -33,12 +39,12 @@ try {
   // From here on whoever reads the list has the program asked: its answer is past its five minutes.
   await b.evaluate(`(() => { window.listReads = 0; const real = window.fetch;
     window.fetch = (path, ...rest) => { if (String(path).startsWith('/api/accounts')) window.listReads++; return real(path, ...rest); }; })()`);
-  fs.writeFileSync(clock, "360");
+  fs.writeFileSync(clock, "430");
   const before = asked();
-  await post(`/api/tasks/${t.id}/prompt`, { text: "planused 0.42 0.634\nwaitfor go\nplanused 0.43 0.99" });
+  await post(`/api/tasks/${t.id}/prompt`, { text: "planused 0.42 0.634\nwaitfor go\nplanused 0.43 0.99\nwaitfor end" });
   const shows = (words) => b.until(`(document.querySelector('${SAID}')?.innerText ?? '').includes('${words}')`, `the row to say ${words}`, 20000);
   await shows("5-hour limit 42% used, Weekly limit 63% used");
-  // The clock is 360 s ahead, so near midnight restEnds adds the day before the time: "12:01 AM" or "Tue, Dec 29 12:01 AM".
+  // The clock is 430 s ahead, so near midnight restEnds adds the day before the time: "12:01 AM" or "Tue, Dec 29 12:01 AM".
   ok(/A task’s turn said at (\d|[A-Z][a-z]{2}, [A-Z][a-z]{2} \d+ \d)/.test(await b.text(SAID)), "while the turn runs, the open page says what it said, and that a turn said it", await b.text(SAID));
   await w.go(t.id);
   await shows("5-hour limit 43% used, Weekly limit 99% used");

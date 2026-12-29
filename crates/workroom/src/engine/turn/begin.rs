@@ -973,6 +973,7 @@ impl Engine {
             resume: from.conversation,
             total_before: from.total,
             kind: agent.kind,
+            account: agent.id.clone(),
             own_server: agent.server.is_some(),
             no_price: super::budgets::no_price(agent),
             server_url: agent

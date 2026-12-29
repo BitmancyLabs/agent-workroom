@@ -30,8 +30,8 @@ type NamedAgent = Pick<Named, "id" | "name" | "kind" | "account"> & { org: strin
 export default function AccountsPage() {
   const scope = useScope();
   const q = useAccounts({ refetchOnMount: "always" }, scope.every);
-  // A program was asked what it offers, as after a change here: its row may say now that it only starts another one.
-  useLiveReread([["accounts"]], (e) => e.kind === "agent_offer", { ms: 300, mode: "debounce" });
+  // A program was asked what it offers, or a plan account's turn ended: read the list once.
+  useLiveReread([["accounts"]], (e) => e.kind === "agent_offer" || e.kind === "plan_turn_ended", { ms: 300, mode: "debounce" });
   useEffect(() => live.listen({ event: (e) => { if (e.kind === "plan_numbers" && e.data?.agent) turnSaid(e.data.agent, e.data.from_turn); } }), []);
   const programs = useAgentPrograms();
   const agents = useNamedAgents(scope);

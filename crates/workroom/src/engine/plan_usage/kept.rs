@@ -21,6 +21,8 @@ use serde_json::Value;
 
 /// How long an answer is used as it is, in seconds: each ask starts a program, which asks its maker's server.
 const AGE: i64 = 300;
+/// How soon after an ask a turn's end may ask the program again, in seconds.
+const AFTER_TURN_WAIT: i64 = 60;
 /// The longest wait after failures in a row, in seconds.
 const LONGEST_WAIT: i64 = 3600;
 /// An answer older than this is shown with its time.
@@ -69,6 +71,8 @@ struct Kept {
     tried: Option<i64>,
     /// The number of the ask that runs now, and when it began.
     asking: Option<(u64, i64)>,
+    /// The turn-end counter for this account when the last (or running) ask began.
+    asked_at_turn: u64,
     used: i64,
 }
 
@@ -124,10 +128,24 @@ pub(super) fn started_again(quota: &Value, at: i64, now: i64) -> bool {
     resets.is_some_and(|r| r > at && r <= now)
 }
 
+/// How [`Shelf::told`] decides whether to ask the program.
+#[derive(Clone, Copy)]
+pub(super) enum Look {
+    /// Reading the list: keep what is fresh, and ask again after a turn ended.
+    List,
+    /// Keeping part of a plan: ask only by the age of the last answer, never for a turn's end.
+    DueOnly,
+    /// Forced ("Check again", or a change of sign-in or program).
+    Fresh,
+}
+
 #[derive(Default)]
 struct All {
     by_key: HashMap<String, Kept>,
     asks: u64,
+    /// The last turn-end sequence number for each account (`who`), and when it ended.
+    turns: HashMap<String, (u64, i64)>,
+    turn_seq: u64,
 }
 
 #[derive(Default)]
@@ -148,25 +166,52 @@ impl Shelf {
         self.lock().by_key.get(key).is_none_or(|k| k.due(now))
     }
 
-    /// What is told under `key` at `now`. The program is asked with `ask` when it is due: in the background when
-    /// there is an answer to show meanwhile, else (or with `fresh`, whether due or not) before this gives one.
+    /// Note that a turn of the account `who` ended at `now`, without starting any program.
+    pub(super) fn turn_ended(&self, who: &str, now: i64) {
+        let mut all = self.lock();
+        all.turn_seq += 1;
+        let seq = all.turn_seq;
+        all.turns.retain(|k, (_, at)| k == who || now - *at < KEEP);
+        all.turns.insert(who.to_string(), (seq, now));
+    }
+
+    /// What is told under `key` at `now`. The program is asked with `ask` when it is due (or, for [`Look::List`],
+    /// after a turn of `who` ended and [`AFTER_TURN_WAIT`] has passed): in the background when there is an answer to
+    /// show meanwhile, else (or with [`Look::Fresh`]) before this gives one.
     pub(super) fn told(
         &'static self,
         key: &str,
+        who: &str,
         now: i64,
-        fresh: bool,
+        look: Look,
         ask: impl FnOnce() -> Plan + Send + 'static,
     ) -> Told {
+        let fresh = matches!(look, Look::Fresh);
+        let after_turn = matches!(look, Look::List);
         let mut all = self.lock();
         all.by_key
             .retain(|k, v| k == key || v.asking.is_some() || now - v.used < KEEP);
+        let turn_seq = all.turns.get(who).map_or(0, |&(seq, _)| seq);
         loop {
             let kept = all.by_key.entry(key.to_string()).or_default();
             kept.used = now;
             kept.asking = kept.asking.filter(|(_, at)| now - at < LOST_AFTER);
             let show_kept = kept.tried.is_some() && !fresh;
-            if show_kept && (kept.asking.is_some() || !kept.due(now)) {
-                return kept.told(now);
+            // After failures the longer waits stay as they are: only a due ask runs then.
+            let waiting_turn = after_turn
+                && kept.tried.is_some()
+                && kept.fails == 0
+                && turn_seq > kept.asked_at_turn;
+            let turn_due = waiting_turn
+                && kept
+                    .tried
+                    .is_none_or(|t| !(0..AFTER_TURN_WAIT).contains(&(now - t)));
+            if show_kept && (kept.asking.is_some() || (!kept.due(now) && !turn_due)) {
+                let mut told = kept.told(now);
+                if waiting_turn {
+                    told.asking = true;
+                }
+                return told;
             }
             if kept.asking.is_none() {
                 break;
@@ -190,6 +235,7 @@ impl Shelf {
         all.asks += 1;
         let number = all.asks;
         let kept = all.by_key.entry(key.to_string()).or_default();
+        let prev_turn = std::mem::replace(&mut kept.asked_at_turn, turn_seq);
         kept.asking = Some((number, now));
         if kept.tried.is_some() && !fresh {
             let told = kept.told(now);
@@ -199,6 +245,7 @@ impl Shelf {
                 .spawn(move || self.keep(&name, number, now, ask()));
             if started.is_err() {
                 kept.asking = None;
+                kept.asked_at_turn = prev_turn;
             }
             return told;
         }
@@ -232,7 +279,10 @@ impl Shelf {
     }
 
     pub(super) fn forget(&self) {
-        self.lock().by_key.clear();
+        let mut all = self.lock();
+        all.by_key.clear();
+        all.turns.clear();
+        drop(all);
         self.answered.notify_all();
     }
 }
@@ -288,29 +338,39 @@ mod tests {
         assert!(!late.timed_out());
     }
 
+    fn look(fresh: bool) -> Look {
+        if fresh {
+            Look::Fresh
+        } else {
+            Look::List
+        }
+    }
+
     #[test]
     fn numbers_are_kept_for_their_age_then_shown_while_asked_again() {
         let s = shelf();
-        let first = s.told("k", T, false, || quotas(1));
+        let first = s.told("k", "w", T, look(false), || quotas(1));
         assert_eq!((first.as_of, first.asking), (None, false));
-        let same = s.told("k", T + AGE - 1, false, || panic!("not due"));
+        let same = s.told("k", "w", T + AGE - 1, look(false), || panic!("not due"));
         assert_eq!(same, first);
-        let old = s.told("k", T + AGE, false, || quotas(2));
+        let old = s.told("k", "w", T + AGE, look(false), || quotas(2));
         assert_eq!(old.quotas, first.quotas);
         assert!(old.asking);
         settle(s);
-        let new = s.told("k", T + AGE + 1, false, || panic!("not due"));
+        let new = s.told("k", "w", T + AGE + 1, look(false), || panic!("not due"));
         assert_eq!(new.quotas[0]["used_percent"], 2);
         // Looked at again much later: the old numbers say when they are from until the new ones are here.
-        let later = s.told("k", T + 7200, false, || quotas(3));
+        let later = s.told("k", "w", T + 7200, look(false), || quotas(3));
         assert_eq!((later.as_of, later.asking), (Some(T + AGE), true));
     }
 
     #[test]
     fn a_failure_keeps_the_last_numbers_and_waits_longer_each_time() {
         let s = shelf();
-        s.told("k", T, true, || quotas(1));
-        let failed = s.told("k", T + 10, true, || Plan::Failed("no network".into()));
+        s.told("k", "w", T, look(true), || quotas(1));
+        let failed = s.told("k", "w", T + 10, look(true), || {
+            Plan::Failed("no network".into())
+        });
         assert_eq!(
             (
                 failed.quotas.len(),
@@ -322,16 +382,18 @@ mod tests {
         );
         let mut at = T + 10;
         for wait in [300, 600, 1200, 2400, 3600, 3600] {
-            s.told("k", at + wait - 1, false, || panic!("not due"));
+            s.told("k", "w", at + wait - 1, look(false), || panic!("not due"));
             at += wait;
-            s.told("k", at, false, || Plan::Failed("no network".into()));
+            s.told("k", "w", at, look(false), || {
+                Plan::Failed("no network".into())
+            });
             settle(s);
         }
         // "Check again" does not wait, and an answer ends the failures.
-        let new = s.told("k", at + 1, true, || quotas(5));
+        let new = s.told("k", "w", at + 1, look(true), || quotas(5));
         assert_eq!((new.as_of, new.why), (None, None));
-        s.told("k", at + 300, false, || panic!("not due"));
-        assert!(s.told("k", at + 301, false, || quotas(6)).asking);
+        s.told("k", "w", at + 300, look(false), || panic!("not due"));
+        assert!(s.told("k", "w", at + 301, look(false), || quotas(6)).asking);
     }
 
     #[test]
@@ -342,19 +404,21 @@ mod tests {
             json!({"name": "5-hour limit", "resets": soon}),
             json!({"name": "Weekly limit", "resets": T + 90_000}),
         ];
-        s.told("k", T, true, move || Plan::Quotas(both));
+        s.told("k", "w", T, look(true), move || Plan::Quotas(both));
         // Asked about again as soon as a window has started again, once.
         assert!(s.due("other", T) && !s.due("k", T + 99) && s.due("k", T + 100));
         let failed = || Plan::Failed("down".into());
-        assert_eq!(s.told("k", T + 99, true, failed).quotas.len(), 2);
-        let after = s.told("k", T + 100, true, failed);
+        assert_eq!(s.told("k", "w", T + 99, look(true), failed).quotas.len(), 2);
+        let after = s.told("k", "w", T + 100, look(true), failed);
         assert_eq!(after.quotas.len(), 1, "a window that started again");
         assert!(!s.due("k", T + 101) && !after.none);
-        let day = s.told("k", T + KEEP, true, failed);
+        let day = s.told("k", "w", T + KEEP, look(true), failed);
         assert!(day.quotas.is_empty() && day.as_of.is_none() && day.why.is_some());
         // An answer that there is nothing to tell takes older numbers away.
-        s.told("n", T, true, || quotas(1));
-        let none = s.told("n", T + 1, true, || Plan::Nothing("no plan".into()));
+        s.told("n", "w", T, look(true), || quotas(1));
+        let none = s.told("n", "w", T + 1, look(true), || {
+            Plan::Nothing("no plan".into())
+        });
         assert_eq!(
             (none.quotas.len(), none.why.as_deref(), none.none),
             (0, Some("no plan"), true)
@@ -369,7 +433,7 @@ mod tests {
             .map(|_| {
                 let asked = asked.clone();
                 std::thread::spawn(move || {
-                    s.told("k", T, false, move || {
+                    s.told("k", "w", T, look(false), move || {
                         asked.fetch_add(1, Ordering::SeqCst);
                         std::thread::sleep(Duration::from_millis(200));
                         quotas(1)
@@ -382,14 +446,82 @@ mod tests {
         }
         assert_eq!(asked.load(Ordering::SeqCst), 1);
         // Signed in anew while it was asked: the answer is of the sign-in before.
-        let told = s.told("k", T + 1, true, move || {
+        let told = s.told("k", "w", T + 1, look(true), move || {
             s.forget();
             quotas(9)
         });
         assert_eq!(told.quotas.len(), 1);
         assert_eq!(
-            s.told("k", T + 2, false, || quotas(2)).quotas[0]["used_percent"],
+            s.told("k", "w", T + 2, look(false), || quotas(2)).quotas[0]["used_percent"],
             2
         );
+    }
+
+    #[test]
+    fn a_turn_end_asks_again_at_most_once_a_minute_and_is_not_forgotten() {
+        let s = shelf();
+        let asked = Arc::new(AtomicUsize::new(0));
+        let ask = |n: i64| {
+            let asked = asked.clone();
+            move || {
+                asked.fetch_add(1, Ordering::SeqCst);
+                quotas(n)
+            }
+        };
+        assert_eq!(
+            s.told("k", "w", T, Look::List, ask(0)).quotas[0]["used_percent"],
+            0
+        );
+        // Another account's turn changes nothing here.
+        s.turn_ended("other", T + 10);
+        assert!(
+            !s.told("k", "w", T + 10, Look::List, || panic!("other account"))
+                .asking
+        );
+        // Within the minute: nothing is asked yet, `asking` keeps the page polling, and the end is remembered.
+        s.turn_ended("w", T + 10);
+        assert!(!s.due("k", T + 10), "keep_for_me goes by age alone");
+        let due_only = s.told("k", "w", T + 10, Look::DueOnly, || panic!("not due by age"));
+        assert!(!due_only.asking);
+        let waiting = s.told("k", "w", T + 10, Look::List, || panic!("within the minute"));
+        assert!(waiting.asking && waiting.quotas[0]["used_percent"] == 0);
+        s.turn_ended("w", T + 20);
+        let still = s.told("k", "w", T + 59, Look::List, || {
+            panic!("still within the minute")
+        });
+        assert!(still.asking);
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        // Once the minute is up, both ended turns trigger a single ask.
+        let again = s.told("k", "w", T + 60, Look::List, ask(2));
+        assert!(again.asking);
+        settle(s);
+        let updated = s.told("k", "w", T + 61, Look::List, || panic!("answered"));
+        assert!(!updated.asking && updated.quotas[0]["used_percent"] == 2);
+        assert_eq!(asked.load(Ordering::SeqCst), 2);
+        // A turn ending while an ask is already running is answered only after that ask's minute.
+        s.turn_ended("w", T + 120);
+        let slow = s.told("k", "w", T + 120, Look::List, ask(3));
+        assert!(slow.asking);
+        s.turn_ended("w", T + 121);
+        settle(s);
+        let after_first = s.told("k", "w", T + 122, Look::List, || {
+            panic!("within the minute")
+        });
+        assert!(after_first.asking && after_first.quotas[0]["used_percent"] == 3);
+        let final_ask = s.told("k", "w", T + 180, Look::List, ask(4));
+        assert!(final_ask.asking);
+        settle(s);
+        let done = s.told("k", "w", T + 181, Look::List, || panic!("answered"));
+        assert!(!done.asking && done.quotas[0]["used_percent"] == 4);
+        assert_eq!(asked.load(Ordering::SeqCst), 4);
+        // After a failure the longer backoff stays as it is, and the page stops polling.
+        s.turn_ended("w", T + 240);
+        s.told("k", "w", T + 240, Look::List, || {
+            Plan::Failed("down".into())
+        });
+        settle(s);
+        s.turn_ended("w", T + 310);
+        let backed_off = s.told("k", "w", T + 310, Look::List, || panic!("in backoff"));
+        assert!(!backed_off.asking);
     }
 }
