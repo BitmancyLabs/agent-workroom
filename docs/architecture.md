@@ -2213,7 +2213,7 @@ every session has that server, for `read_web_page` ([below](#web-search-and-web-
   and what it chose for a proposal is on the person's card before Start (`engine/lead_choices.rs`); a proposal with
   summaries starts in no other project (`engine/proposals.rs`). It has
   no tool that answers a request, merges, finishes, discards or changes a setting, and news starts it at most the
-  day's limit, never when nothing changed. `crates/workroom/tests/flow_leads.py` and
+  day's limit, never when nothing changed. `crates/workroom/tests/flow_leads.py`, `flow_leads_limit.py` and
   `flow_lead_choices.py` hold it. It can end one kind of task: `end_task` closes a task it started itself that changed
   no file (`engine/done.rs`). Before, it could end none. Workroom looks at the files itself, in the branch and in the
   work copy, and refuses when any differs; the record names the coordinator, and a message opens the task again. It

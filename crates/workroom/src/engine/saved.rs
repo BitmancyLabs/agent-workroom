@@ -778,7 +778,7 @@ mod tests {
             ("kept_places.rs", 2),
             ("lapses.rs", 1),
             ("later.rs", 1),
-            ("leads.rs", 5),
+            ("leads.rs", 4),
             ("links.rs", 2),
             ("made.rs", 3),
             ("maker.rs", 1),

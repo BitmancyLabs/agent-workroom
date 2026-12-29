@@ -135,10 +135,14 @@ impl Engine {
         if !self.receives(task_id) {
             return Err(format!("item {task_id}'s agent takes no messages now"));
         }
+        // Where its project stands as news starts a coordinator, also one that waited in line: read before the news is.
+        let look = self.lead_look(task_id);
         let waiting = self.waiting_for(task_id);
         if !waiting.iter().any(|m| self.wakes(m)) {
             return Err("nothing that wakes it waits".into());
         }
+        let news = waiting.iter().find(|m| m["from_actor"] == leads::NEWS);
+        let look = look.and_then(|l| Some((l, news?["id"].as_i64()?)));
         let given = self.take_all(&waiting);
         if given.is_empty() {
             return Err("its messages were given meanwhile".into());
@@ -152,6 +156,32 @@ impl Engine {
             ..Default::default()
         };
         let first = given[0]["id"].as_i64().unwrap_or(0);
+        let text = self.started_by(&given);
+        let started = self.author_session(task_id).and_then(|s| {
+            acting::with_principal(&format!("message:{first}"), || {
+                self.begin_turn_with(s["id"].as_i64().unwrap_or(0), &text, "workroom", extra)
+            })
+        });
+        if matches!(started, Ok(turn_line::IN_LINE | restart::HELD) | Err(_)) {
+            self.save_untaken_back(&given);
+            // News whose start was refused is held, whoever asked for the start: the line, the end of a turn or the news.
+            if let (Err(_), Some((_, message))) = (&started, &look) {
+                self.lead_was_refused(task_id, *message, from_line);
+            }
+        } else if let Some((look, message)) = look {
+            self.lead_looked(&look, message);
+        }
+        match started {
+            Ok(turn) => Ok(turn),
+            Err(e) => Err(format!(
+                "item {task_id}'s agent could not be started: {}",
+                e.text
+            )),
+        }
+    }
+
+    /// What a turn that messages started is asked, in the conversation: which messages, and who sent them.
+    fn started_by(&self, given: &[&Value]) -> String {
         let senders: Vec<String> = given
             .iter()
             .map(|m| {
@@ -172,30 +202,15 @@ impl Engine {
                 )
             })
             .collect();
-        let text = format!(
+        format!(
             "Started by {} from {}.",
             if given.len() == 1 {
-                format!("message {first}")
+                format!("message {}", given[0]["id"].as_i64().unwrap_or(0))
             } else {
                 format!("{} messages", given.len())
             },
             senders.join(", ")
-        );
-        let started = self.author_session(task_id).and_then(|s| {
-            acting::with_principal(&format!("message:{first}"), || {
-                self.begin_turn_with(s["id"].as_i64().unwrap_or(0), &text, "workroom", extra)
-            })
-        });
-        if matches!(started, Ok(turn_line::IN_LINE | restart::HELD) | Err(_)) {
-            self.save_untaken_back(&given);
-        }
-        match started {
-            Ok(turn) => Ok(turn),
-            Err(e) => Err(format!(
-                "item {task_id}'s agent could not be started: {}",
-                e.text
-            )),
-        }
+        )
     }
 
     /// Put messages taken for a turn that did not start back to wait.

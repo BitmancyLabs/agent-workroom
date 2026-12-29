@@ -44,7 +44,7 @@ export function ProjectCoordinator({ p, st }: { p: any; st: any }) {
       <CardRow name="coordinator.may" label="Work it finds" help="Whether it starts tasks itself, inside this project and its budgets, or only proposes them.">
         <Choose id="ps-lead-may" name="ps-lead-may" label="Work it finds" variant="field" value={may} onChange={setMay} options={mayOptions} />
       </CardRow>
-      <CardRow name="coordinator.wakes" label="News a day" htmlFor="ps-lead-wakes" help="How often in a day news of the project may start it (1 to 200). Past that, news waits for its next turn.">
+      <CardRow name="coordinator.wakes" label="News a day" htmlFor="ps-lead-wakes" help="How often in a day news of the project may start it (1 to 200). Past that, news waits until it may start it again, or for its next turn.">
         <input id="ps-lead-wakes" type="number" min={1} max={200} className="mono" value={wakes} onChange={(e) => setWakes(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !same) onSave(); }} />
       </CardRow>

@@ -98,9 +98,20 @@ A turn of a task it neither started nor messaged is not news. News that comes to
 message from Workroom, 20 seconds after the last of it. Before that message starts the coordinator, Workroom looks,
 with no model, whether the project has changed since the coordinator last looked (where each task stands: its state,
 step, waiting requests, last turn and a last check that did not pass; `project_status` and each start by news count as a look). When it has not, as
-when a task asked you and you answered before the news was told, the news is dropped. Past the day's limit, news
-waits for its next turn. A message from a task's agent that asks for an answer starts it as any message does. Each
-start is a turn like any other: a budget that refuses it refuses it. While the agent the coordinator runs as
+when a task asked you and you answered before the news was told, the news is dropped.
+
+The day's limit counts the starts of the last 24 hours. Past it, news is gathered in one message and waits: for the
+coordinator's next turn, or until the limit allows a start again. Workroom looks for that every few seconds and then
+starts the coordinator by itself, also after a restart, unless nothing has changed since it last looked: then the
+news waits on. While its project is paused or its account rests, it waits until that is over. News that waited so is
+not dropped. Where there is more than one message holds (8,000 bytes), its last line counts the rest, names their tasks and says
+where to look.
+
+A message from a task's agent that asks for an answer starts it as any message does. Each
+start is a turn like any other: a budget that refuses it refuses it, and so does an account that rests. The news then waits:
+Workroom starts the coordinator on it once the account's rest is over, and tries again an hour after another refusal, or
+sooner, when more news comes or Workroom restarts. Where you took its turn out of the line, news waits for more news, its
+next turn or a restart. While the agent the coordinator runs as
 [is paused](agents.md#pause-an-agent), your messages to it and the news wait, and it gets them once you start that agent
 again.
 

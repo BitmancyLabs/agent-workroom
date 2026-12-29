@@ -389,7 +389,7 @@ impl Engine {
     /// Is the agent at work on a task given messages now? Messages that wait for an item whose agent is not (its file
     /// says `send` or `off`, as when a workflow's step put such an agent on it) are kept, not given, until an agent
     /// that is messaged is on the item again, the item ends, or the person drops them.
-    fn receives(&self, task_id: i64) -> bool {
+    pub(super) fn receives(&self, task_id: i64) -> bool {
         self.messaging_for(task_id) && self.may(task_id).1
     }
 

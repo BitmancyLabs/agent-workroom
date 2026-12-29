@@ -1287,7 +1287,7 @@ fn a_note_said_in_one_task_counts_as_said_for_its_project_only() {
 }
 
 /// The project's coordinator, on, and a task the coordinator started.
-fn lead_and_its_task(eng: &Engine, one: i64) -> (i64, i64) {
+pub(crate) fn lead_and_its_task(eng: &Engine, one: i64) -> (i64, i64) {
     let lead = eng
         .db(|c| {
             db::insert(

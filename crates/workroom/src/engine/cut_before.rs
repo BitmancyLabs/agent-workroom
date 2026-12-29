@@ -50,6 +50,12 @@ pub(super) fn messages_back_in(c: &Connection, turn: i64, woken: &[i64]) -> Resu
     if back > 0 {
         let sql = "DELETE FROM message_turns WHERE turn_id = ?1";
         db::exec(c, sql, params![turn])?;
+        // News of a project that its coordinator was not told after all: it has not looked, or that news would be dropped
+        // as nothing new (`leads.rs`).
+        let sql = "UPDATE projects SET lead_seen = '' WHERE lead_task = (SELECT s.task_id FROM turns u \
+                   JOIN sessions s ON s.id = u.session_id WHERE u.id = ?1) AND EXISTS (SELECT 1 FROM messages m \
+                   WHERE m.to_task = lead_task AND m.state = 'waiting' AND m.from_actor IN (?2, ?3))";
+        db::exec(c, sql, params![turn, leads::NEWS, leads::NEWS_WAITS])?;
     }
     let sql = "UPDATE crossings SET told_turn = 0 WHERE told_turn = ?1";
     db::exec(c, sql, params![turn]).map(|_| ())

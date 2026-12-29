@@ -72,6 +72,8 @@ impl Engine {
                     engine.after_soon();
                     // Items that wait for room in their workflow: a person may have answered one, or changed a limit.
                     engine.room_soon();
+                    // News that waits because its coordinator was started as often as it may be in a day.
+                    engine.leads_tick();
                     seen.stamp(now());
                     // Merged tasks' worktrees and branches, once a day.
                     engine.tidy_tick(now());

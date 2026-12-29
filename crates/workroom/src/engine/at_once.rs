@@ -182,7 +182,8 @@ impl AtOnce {
             if m["delivered_turn"] == 0 {
                 of.told_ts = of.told_ts.max(Some(ts));
             }
-            of.wakes += i64::from(starts && ts >= day);
+            // The starts that count for the day's limit, as `lead_wakes_used` counts them.
+            of.wakes += i64::from(starts && (day..=day + 2 * 86_400).contains(&ts));
         }
         let mut asks: HashMap<i64, Vec<String>> = HashMap::new();
         for r in pending.iter().chain(&asked) {
