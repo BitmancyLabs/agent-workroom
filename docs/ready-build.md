@@ -12,7 +12,9 @@ yours. A project with nothing to build needs none, and notices nothing. It is of
 
 - It runs your command by itself, on the newest commit of the project's base branch and nothing else: not a task's
   work, nor what is not committed. It runs in the sandbox the project's check runs in, after the check's prepare step.
-- It does so when that branch has moved, or the command has. One at a time for all projects, at the lowest priority, and
+- It does so when that branch has moved, or the command has, and not while this project's command after Finish runs (for
+  30 minutes at most from when that run began, so a command that hangs cannot hold it back for good; another project's
+  command does not hold it, and a build already running goes on to its end). One at a time for all projects, at the lowest priority, and
   behind every other command that waits for room on the machine ([agents.md](agents.md#heavy-commands-wait-for-each-other)).
   After five minutes it lets no more go first and keeps its place in the line: the tasks that start meanwhile would each
   build what it is to save them. The next one goes on from the one before, so it takes as long as what changed; after a

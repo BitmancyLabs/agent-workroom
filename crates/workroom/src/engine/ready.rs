@@ -19,7 +19,8 @@
 //! and leaves in `ready/kept.rs`.
 //!
 //! **When.** When the base branch has moved (or the command has), one at a time for all projects, at the lowest priority
-//! and in the line of heavy commands behind every other (`check_line.rs`), until it has waited for some minutes. A new one takes the place of the one before
+//! and in the line of heavy commands behind every other (`check_line.rs`), until it has waited for some minutes, and not
+//! while this project's command after Finish runs (for 30 minutes at most). A new one takes the place of the one before
 //! once it is whole; one that failed or was cut off changes nothing. In `check-builds`: `sP` for project P, `sP.new`
 //! while it is made, `aN` for task N's copy. A task keeps at most one, as it did before, and it goes with the task.
 //!
@@ -60,6 +61,10 @@ const WITH_NO_END: Duration = Duration::from_secs(6 * 60 * 60);
 const MAX_COMMAND: usize = 2000;
 /// How much of the end of a failed build's output is kept to show.
 const SAID: usize = 4000;
+/// How long a running command after Finish may hold its project's ready-made build back, in seconds, counted from when
+/// that run began (`started` in its `about.json`). After that the build is made beside it, so a command that hangs or
+/// runs for hours cannot keep the build back for good.
+const AFTER_FINISH_HOLDS: i64 = 30 * 60;
 /// A build that starts from the one before leaves what nothing uses any more. Once it takes this many times what the
 /// last one made from nothing took, the next is made from nothing.
 const GROWN: f64 = 1.5;
@@ -903,13 +908,14 @@ impl Engine {
     }
 
     /// Look whether a project's base branch has moved since its ready-made build, and make the next one on a thread of
-    /// its own. One at a time, for all projects.
-    pub(super) fn ready_tick(self: &Arc<Self>) {
+    /// its own. One at a time, for all projects. `holds` asks whether a project's command after Finish keeps its build
+    /// back; it is passed in from `clock.rs` so Checks does not call up into Finish.
+    pub(super) fn ready_tick(self: &Arc<Self>, holds: fn(&Engine, i64) -> bool) {
         if self.making_ready.swap(true, Ordering::SeqCst) {
             return;
         }
         let mark = Making(Arc::clone(self));
-        let (unwanted, due) = (self.ready_unwanted(), self.ready_due());
+        let (unwanted, due) = (self.ready_unwanted(), self.ready_due(holds));
         if unwanted.is_empty() && due.is_empty() {
             return;
         }
@@ -922,13 +928,61 @@ impl Engine {
                     mark.0.drop_ready(&name);
                 }
                 for project_id in due {
-                    mark.0.make_ready(project_id);
+                    mark.0.make_ready(project_id, holds);
                 }
             });
     }
 
+    /// Does a running command after Finish of `project_id` hold its ready-made build back right now?
+    /// Only this project's runs count (task and group), for at most [`AFTER_FINISH_HOLDS`] seconds from `started`;
+    /// a future start (clock set back), a run without `about.json`, or one already ended (`status`/`result`, or
+    /// dropped by `after_finish_runs` once `told` exists) does not.
+    pub(super) fn after_finish_holds(
+        &self,
+        project_id: i64,
+        runs: impl IntoIterator<Item = PathBuf>,
+    ) -> bool {
+        let now = now();
+        runs.into_iter().any(|run| {
+            if run.join("status").is_file() || run.join("result").is_file() {
+                return false;
+            }
+            let Some(about) = std::fs::read_to_string(run.join("about.json"))
+                .ok()
+                .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            else {
+                return false;
+            };
+            if !about["started"]
+                .as_i64()
+                .is_some_and(|s| (0..AFTER_FINISH_HOLDS).contains(&(now - s)))
+            {
+                return false;
+            }
+            let name = run.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if let Some(rest) = name.strip_prefix('p') {
+                return rest.split('-').next().and_then(|n| n.parse::<i64>().ok())
+                    == Some(project_id);
+            }
+            if !name.starts_with('t') {
+                return false;
+            }
+            let tasks: Vec<i64> = serde_json::from_value(about["tasks"].clone())
+                .ok()
+                .filter(|t: &Vec<i64>| !t.is_empty())
+                .or_else(|| about["task"].as_i64().map(|t| vec![t]))
+                .unwrap_or_default();
+            tasks.into_iter().any(|tid| {
+                self.row("tasks", tid)
+                    .ok()
+                    .and_then(|t| t["project_id"].as_i64())
+                    == Some(project_id)
+            })
+        })
+    }
+
     /// The projects whose ready-made build is to be made now.
-    fn ready_due(&self) -> Vec<i64> {
+    fn ready_due(&self, holds: fn(&Engine, i64) -> bool) -> Vec<i64> {
         self.db(|c| {
             project_folder::rows(
                 c,
@@ -938,6 +992,7 @@ impl Engine {
         })
         .unwrap_or_default()
         .iter()
+        .filter(|p| p["id"].as_i64().is_some_and(|id| !holds(self, id)))
         .filter(|p| self.ready_wanted(p).is_some())
         .filter_map(|p| p["id"].as_i64())
         .collect()
@@ -1084,10 +1139,22 @@ impl Engine {
     }
 
     /// Make a project's ready-made build, once the machine has room and nothing else waits for it.
-    fn make_ready(&self, project_id: i64) {
+    fn make_ready(&self, project_id: i64, holds: fn(&Engine, i64) -> bool) {
+        self.make_ready_with(project_id, holds, |p, commit, from, place| {
+            self.make_ready_now(p, commit, from, place)
+        });
+    }
+
+    fn make_ready_with(
+        &self,
+        project_id: i64,
+        holds: fn(&Engine, i64) -> bool,
+        build: impl FnOnce(&Value, &str, Option<Value>, check_line::Place) -> Value,
+    ) {
         // A restart that waits does not wait for this: it is made after it.
-        let gone = || self.starts_no_turns();
-        if gone() {
+        let restarting = || self.starts_no_turns();
+        let held = || restarting() || holds(self, project_id);
+        if held() {
             return;
         }
         // What it goes on from is copied before it has a place on the machine, which a copy never holds.
@@ -1095,10 +1162,13 @@ impl Engine {
             .row("projects", project_id)
             .ok()
             .and_then(|p| self.copy_of_the_one_before(&p));
-        let place = self.last_heavy_place("The project's ready-made build", &gone);
+        let place = self.last_heavy_place("The project's ready-made build", &held);
         let Some(place) = place else {
             return self.drop_begun(project_id);
         };
+        if held() {
+            return self.drop_begun(project_id);
+        }
         // As it is now: the wait may have been long, and the branch moved on.
         let Ok(project) = self.row("projects", project_id) else {
             return self.drop_begun(project_id);
@@ -1107,9 +1177,10 @@ impl Engine {
             return self.drop_begun(project_id);
         };
         let started = Instant::now();
-        let mut said = self.make_ready_now(&project, &commit, from, place);
-        // Cut off by a restart: not tried, so it is made after it.
-        if gone() && said["state"] != "made" {
+        let mut said = build(&project, &commit, from, place);
+        // Cut off by a restart: not tried, so it is made after it. Only the restart check, never the command after
+        // Finish: a build that failed by itself while the command ran counts as tried.
+        if restarting() && said["state"] != "made" {
             return;
         }
         let before: Value =
@@ -1948,5 +2019,269 @@ mod tests {
         assert!(told(), "with about.json and out/");
         std::fs::remove_file(eng.builds().join(format!("s{p}/{ABOUT}"))).unwrap();
         assert!(!told(), "without about.json");
+    }
+
+    fn holds_af(e: &Engine, p: i64) -> bool {
+        e.after_finish_holds(p, e.after_finish_runs())
+    }
+    fn af_run(e: &Engine, name: &str, about: Option<Value>, extra: &[(&str, &str)]) -> PathBuf {
+        let dir = e.home.join("after-finish").join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        if let Some(a) = about {
+            std::fs::write(dir.join("about.json"), a.to_string()).unwrap();
+        }
+        for (f, b) in extra {
+            std::fs::write(dir.join(f), b).unwrap();
+        }
+        dir
+    }
+    fn git_main(repo: &Path) -> String {
+        for a in [
+            vec!["add", "-A"],
+            vec!["commit", "-q", "-m", "c"],
+            vec!["branch", "-M", "main"],
+        ] {
+            assert!(std::process::Command::new("git")
+                .arg("-C")
+                .arg(repo)
+                .args(a)
+                .status()
+                .unwrap()
+                .success());
+        }
+        worktree::head(repo).unwrap()
+    }
+    fn ready_proj(e: &Engine, name: &str, repo: &Path) -> i64 {
+        let p = e
+            .db(|c| project_folder::for_a_test(c, name, &repo.to_string_lossy()))
+            .unwrap();
+        e.db(|c| {
+            db::exec(
+                c,
+                &project_folder::set("check_command = 'true', ready_build = 'make'", 1),
+                params![p],
+            )
+        })
+        .unwrap();
+        p
+    }
+
+    #[test]
+    fn a_running_command_after_finish_holds_its_own_projects_build() {
+        let (dir, eng, repo, ..) = given_to("af-holds");
+        let p = ready_proj(&eng, "p", &repo);
+        git_main(&repo);
+        worked(&eng, 1, 1, false);
+        assert_eq!(eng.ready_due(holds_af), [p]);
+        // No about.json (could not start): does not hold.
+        af_run(&eng, "t1-1", None, &[("result", "not started")]);
+        assert_eq!(eng.ready_due(holds_af), [p]);
+        // Own task run with after_finish_waits off still holds, and survives a restart.
+        eng.db(|c| {
+            db::exec(
+                c,
+                &project_folder::set("after_finish_waits = ?1", 2),
+                params![rows::NOT_WAITED_FOR, p],
+            )
+        })
+        .unwrap();
+        let own = af_run(
+            &eng,
+            "t1-2",
+            Some(json!({"task": 1, "tasks": [1], "group": false, "started": now()})),
+            &[],
+        );
+        assert!(eng.ready_due(holds_af).is_empty());
+        drop(eng);
+        let eng = crate::engine::tests::engine_in(&dir, "");
+        assert!(eng.ready_due(holds_af).is_empty(), "held after restart");
+        // Ended badly (status written before told): releases immediately.
+        std::fs::write(own.join("status"), "1").unwrap();
+        assert_eq!(eng.ready_due(holds_af), [p]);
+        // Group run for several tasks holds until `told`.
+        let grp = af_run(
+            &eng,
+            &format!("p{p}-3"),
+            Some(json!({"task": 1, "tasks": [1], "group": true, "started": now()})),
+            &[],
+        );
+        assert!(eng.ready_due(holds_af).is_empty());
+        std::fs::write(grp.join("told"), "").unwrap();
+        assert_eq!(eng.ready_due(holds_af), [p]);
+    }
+
+    #[test]
+    fn another_projects_command_holds_nothing() {
+        let (dir, eng, repo_a, ..) = given_to("af-other");
+        git_main(&repo_a);
+        let repo_b = dir.join("repo-b");
+        std::fs::create_dir_all(&repo_b).unwrap();
+        for a in [
+            vec!["init", "-q"],
+            vec!["config", "user.email", "a@example.com"],
+            vec!["config", "user.name", "a"],
+        ] {
+            assert!(std::process::Command::new("git")
+                .arg("-C")
+                .arg(&repo_b)
+                .args(a)
+                .status()
+                .unwrap()
+                .success());
+        }
+        std::fs::write(repo_b.join("b.txt"), "b\n").unwrap();
+        git_main(&repo_b);
+        let (a, b) = (
+            ready_proj(&eng, "a", &repo_a),
+            ready_proj(&eng, "b", &repo_b),
+        );
+        worked(&eng, 1, 1, false);
+        af_run(
+            &eng,
+            "t1-1",
+            Some(json!({"task": 1, "tasks": [1], "started": now()})),
+            &[],
+        );
+        af_run(
+            &eng,
+            &format!("p{a}-2"),
+            Some(json!({"group": true, "started": now()})),
+            &[],
+        );
+        assert_eq!(eng.ready_due(holds_af), [b]);
+    }
+
+    #[test]
+    fn a_command_that_hangs_holds_it_for_half_an_hour() {
+        let (_d, eng, repo, ..) = given_to("af-hang");
+        let p = ready_proj(&eng, "p", &repo);
+        git_main(&repo);
+        let put = |started: i64| {
+            let _ = std::fs::remove_dir_all(eng.home.join("after-finish").join(format!("p{p}-1")));
+            af_run(
+                &eng,
+                &format!("p{p}-1"),
+                Some(json!({"group": true, "started": started})),
+                &[],
+            );
+        };
+        put(now() - (AFTER_FINISH_HOLDS - 60));
+        assert!(eng.ready_due(holds_af).is_empty(), "just before 30 min");
+        put(now() - (AFTER_FINISH_HOLDS + 60));
+        assert_eq!(eng.ready_due(holds_af), [p], "just after 30 min");
+        put(now() + 60);
+        assert_eq!(eng.ready_due(holds_af), [p], "future start");
+    }
+
+    #[test]
+    fn a_build_that_waits_for_its_place_gives_way_to_the_command() {
+        let (dir, eng, repo, ..) = given_to("af-waits");
+        drop(eng);
+        let eng = crate::engine::tests::engine_in(&dir, "[machine]\ncommands = \"1\"\n");
+        let p = ready_proj(&eng, "p", &repo);
+        let tip = git_main(&repo);
+        let (src, dst) = (eng.builds().join("s1"), eng.ready_dir(p));
+        if src != dst {
+            std::fs::rename(&src, &dst).unwrap();
+        }
+        let prev = json!({
+            "commit": tip,
+            "made_by": made_by(&eng.row("projects", p).unwrap()),
+            "bytes": 4,
+            "first_bytes": 4,
+            "noted": false,
+        });
+        std::fs::write(dst.join(ABOUT), prev.to_string()).unwrap();
+        std::fs::write(repo.join("b.txt"), "two\n").unwrap();
+        git_main(&repo);
+        let built = AtomicBool::new(false);
+        let build = |_: &Value, _: &str, _: Option<Value>, _: check_line::Place| {
+            built.store(true, Ordering::SeqCst);
+            json!({"state": "made"})
+        };
+        // Held at start: copy_of_the_one_before is not begun.
+        let af = af_run(
+            &eng,
+            &format!("p{p}-1"),
+            Some(json!({"group": true, "started": now()})),
+            &[],
+        );
+        eng.make_ready_with(p, holds_af, build);
+        assert!(!built.load(Ordering::SeqCst) && !eng.next_ready(p).exists());
+        std::fs::remove_dir_all(&af).unwrap();
+        // Waiting in last_heavy_place: hold a real heavy place so make_ready_with blocks in the machine line.
+        let one = || check_line::Has {
+            most: 1,
+            need: 0,
+            free: Some(100),
+            floor: None,
+        };
+        let busy = eng
+            .check_line
+            .place_of(99, (p, "busy"), "busy", &one, &|| false, &|| {})
+            .unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::scope(|s| {
+            let t = s.spawn(|| {
+                tx.send(()).unwrap();
+                eng.make_ready_with(p, holds_af, build);
+            });
+            rx.recv().unwrap();
+            let end = Instant::now() + Duration::from_secs(60);
+            while eng.check_line.waiting(&one).is_empty() {
+                if t.is_finished() {
+                    t.join().unwrap();
+                    panic!("the thread ended before waiting in the heavy line");
+                }
+                assert!(Instant::now() < end, "must wait first");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert!(eng.next_ready(p).exists(), "copy_of_the_one_before ran");
+            af_run(
+                &eng,
+                &format!("p{p}-2"),
+                Some(json!({"group": true, "started": now()})),
+                &[],
+            );
+            t.join().unwrap();
+        });
+        drop(busy);
+        assert!(!built.load(Ordering::SeqCst) && !eng.next_ready(p).exists());
+        assert!(eng.row("projects", p).unwrap()["ready_said"]
+            .as_str()
+            .unwrap_or("")
+            .is_empty());
+    }
+
+    #[test]
+    fn one_that_failed_while_the_command_ran_counts_as_tried() {
+        let (_d, eng, repo, ..) = given_to("af-tried");
+        let p = ready_proj(&eng, "p", &repo);
+        let tip = git_main(&repo);
+        let project = eng.row("projects", p).unwrap();
+        eng.make_ready_with(p, holds_af, |_, _, _, _| {
+            af_run(
+                &eng,
+                &format!("p{p}-1"),
+                Some(json!({"group": true, "started": now()})),
+                &[],
+            );
+            json!({"state": "failed", "why": "exit 3", "output": ""})
+        });
+        let said: Value = serde_json::from_str(
+            eng.row("projects", p).unwrap()["ready_said"]
+                .as_str()
+                .unwrap_or("{}"),
+        )
+        .unwrap();
+        assert_eq!(
+            (&said["state"], &said["commit"], &said["made_by"]),
+            (&json!("failed"), &json!(tip), &json!(made_by(&project)))
+        );
+        std::fs::remove_dir_all(eng.home.join("after-finish")).unwrap();
+        assert!(
+            eng.ready_due(holds_af).is_empty(),
+            "not retried after command ends"
+        );
     }
 }
