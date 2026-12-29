@@ -93,7 +93,6 @@ impl Engine {
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
         self.may_end(&task, follows, acted_on.has(&task), actor)?;
         self.holds_no_work(&task)?;
-        self.finish_not_owed(task_id)?;
         // What is kept of its being sent back: it has nothing to go in with.
         self.finish_closed(task_id);
         // Nobody waits for what a run of its agent's says any more, and it holds a place on the machine.
@@ -162,6 +161,7 @@ impl Engine {
                 "the project's check runs on this task: wait for it to end",
             ));
         }
+        self.finish_not_owed(id)?;
         if self.in_finish_line(id) {
             return Err(no(
                 409,

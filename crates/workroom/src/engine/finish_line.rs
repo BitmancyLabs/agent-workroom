@@ -219,15 +219,42 @@ pub(super) fn folder_away(project: &Value) -> Option<String> {
 
 /// Why it is not known whether the work of a task that waits is in the project already.
 fn not_known(project: &Value) -> String {
-    match folder_away(project) {
+    not_known_for(project, folder_away(project).as_deref())
+}
+
+fn not_known_for(project: &Value, away: Option<&str>) -> String {
+    match away {
         Some(what) => format!(
-            "{what}, so it is not known whether this task's work is in already. Workroom looks again by itself"
+            "{what}, so it is not known whether this task's work is in already. It was at {}. Workroom looks again by \
+             itself once the folder is back there (a link to where it is now works too). If it is gone for good, \
+             archive the project",
+            project.folder()
         ),
         None => "it cannot be read whether this task's work is in the project already. Look there, and take this task \
                  out of the line. If its work is not there, finish it again"
             .into(),
     }
 }
+
+/// Why a task that waits to learn whether its work is in an unreadable project folder is not let go yet.
+fn unread_away_why(project: &Value, what: &str) -> String {
+    format!(
+        "Workroom cannot tell yet whether this task's work is already in the project, because {what}. It was at {}. \
+         It looks again by itself once the folder is back there (a link to where it is now works too). Once it knows, \
+         the task is finished, or it waits in line again and you can do this then. If the folder is gone for good, \
+         archive the project",
+        project.folder()
+    )
+}
+
+const UNREAD_LOOKING_STILL: &str =
+    "The line stands still: Workroom is looking now whether this task's work is already in the project";
+const UNREAD_LOOKING_WHY: &str =
+    "Workroom can read the project's folder now and is looking whether this task's work is already in it. \
+     Try again in a moment";
+const UNREAD_PROJECT_WHY: &str =
+    "Workroom cannot tell yet whether this task's work is already in the project, because the project could not be \
+     read. Try again in a moment";
 
 /// Where the check of a task in the line stands, for the work the person read.
 #[derive(Debug, PartialEq, Eq)]
@@ -1007,6 +1034,11 @@ impl Engine {
                 return;
             }
         }
+        // A row that waits to learn whether its work is in already: ask that before anything stops the line (a pause,
+        // a command it waits for, another task ahead), as for one that is `going`. Nothing new goes in here.
+        if !self.finish_look_unread(project_id) {
+            return;
+        }
         // Before anybody else: one that is combined by now goes in ahead of all that came later.
         if let Ok(project) = self.row("projects", project_id) {
             self.finish_combined(&project);
@@ -1025,11 +1057,7 @@ impl Engine {
             };
             // Whether it is in already could not be read: that is asked again before anything else.
             if int(&row, "unread") != 0 {
-                if finish_commits(&row, &project).is_err() {
-                    self.finish_stands_still(&row, &not_known(&project));
-                } else if self.finish_move(int(&row, "task_id"), "waits", "going") {
-                    pressed_by(&row, || self.finish_recover(&row));
-                }
+                self.finish_look_unread(project_id);
                 break;
             }
             if let Some(what) = folder_away(&project) {
@@ -1642,24 +1670,32 @@ impl Engine {
     // ------------------------------------------------------------------ what the person does
 
     /// The task leaves the line by the person's own hand, or what is kept of its being sent back goes. `why` is said
-    /// in its conversation when it waited. Whether it waited: one that goes in now stays.
+    /// in its conversation when it waited. Whether it waited: one that goes in now, or waits to learn whether its work
+    /// is in an unreadable project folder, stays.
     fn finish_let_go(&self, task_id: i64, why: &str) -> bool {
-        self.finish_kept_out(task_id, "");
         let Some(row) = self.finish_row(task_id) else {
+            self.finish_kept_out(task_id, "");
             return false;
         };
+        let unread = text(&row, "state") == "waits" && int(&row, "unread") != 0;
+        let allow_unread = unread && self.finish_unread_hold(&row).is_none();
+        if unread && !allow_unread {
+            return false;
+        }
         let gone = self
             .db(|c| {
                 db::exec(
                     c,
-                    "DELETE FROM finish_line WHERE task_id = ?1 AND state IN ('waits', 'left', 'combines')",
-                    params![task_id],
+                    "DELETE FROM finish_line WHERE task_id = ?1 \
+                     AND (state IN ('left', 'combines') OR (state = 'waits' AND (unread = 0 OR (?2 AND since = ?3))))",
+                    params![task_id, allow_unread, int(&row, "since")],
                 )
             })
             .is_ok_and(|n| n > 0);
         if !gone {
             return false;
         }
+        self.finish_kept_out(task_id, "");
         lock(&self.finish_line.combining).remove(&task_id);
         let waited = text(&row, "state") != "left";
         if waited {
@@ -1715,10 +1751,19 @@ impl Engine {
         }
     }
 
-    /// The person's Stop. Whether the task waited in the line.
-    pub(super) fn finish_stopped(&self, task_id: i64) -> bool {
-        (self.in_finish_line(task_id) || self.finish_combining(task_id))
-            && self.finish_let_go(task_id, "you stopped it")
+    /// The person's Stop. Whether the task waited in the line. Refused when it waits to learn whether its work is in a
+    /// project whose folder cannot be read.
+    pub(super) fn finish_stopped(&self, task_id: i64) -> R<bool> {
+        if !self.in_finish_line(task_id) && !self.finish_combining(task_id) {
+            return Ok(false);
+        }
+        if self.finish_let_go(task_id, "you stopped it") {
+            return Ok(true);
+        }
+        if let Some(why) = self.finish_unread_refusal(task_id) {
+            return Err(conflict(why));
+        }
+        Ok(false)
     }
 
     pub(super) fn finish_waits_or_not(&self, task_id: i64) -> R<Value> {
@@ -1762,7 +1807,10 @@ impl Engine {
             self.finish_waits_or_not(task_id)?;
         }
         if !self.finish_let_go(task_id, "you took it out") {
-            return Err(conflict("this task's work is going in now"));
+            let why = self
+                .finish_unread_refusal(task_id)
+                .unwrap_or_else(|| "this task's work is going in now".into());
+            return Err(conflict(why));
         }
         self.task_view(task_id)
     }
@@ -2021,18 +2069,95 @@ impl Engine {
         });
     }
 
-    /// A task whose work is in the project, with something of its finish still to be done, is no task to write to or to
-    /// discard: its work cannot be taken back out by either.
-    pub(super) fn finish_not_owed(&self, task_id: i64) -> R<()> {
-        match self.finish_row(task_id) {
-            Some(r) if text(&r, "state") == "going" && !text(&r, "still").is_empty() => {
-                Err(conflict(format!(
-                    "this task's work is in the project already, and Workroom is still bringing its finish to an end: {}",
-                    text(&r, "still")
-                )))
+    /// Look again at any row waiting to learn whether its work is in the project, before anything that stops the line
+    /// (a pause, a command it waits for, another task ahead). Returns false when the walk must stop here.
+    fn finish_look_unread(&self, project_id: i64) -> bool {
+        let Ok(project) = self.row("projects", project_id) else {
+            return true;
+        };
+        for row in self.finish_rows(project_id) {
+            if text(&row, "state") != "waits" || int(&row, "unread") == 0 {
+                continue;
             }
-            _ => Ok(()),
+            if finish_commits(&row, &project).is_err() {
+                self.finish_stands_still(&row, &not_known(&project));
+                continue;
+            }
+            if !self.finish_move(int(&row, "task_id"), "waits", "going")
+                || !pressed_by(&row, || self.finish_recover(&row))
+            {
+                return false;
+            }
         }
+        true
+    }
+
+    /// Why a row at `waits` with `unread != 0` cannot be let go yet, as `(line_why, refusal_why)`.
+    /// Checks `folder_away` before `finish_commits` (and again if `finish_commits` fails), so a folder that returns
+    /// or vanishes between the two is never mistaken for a missing `tip`. A project row that cannot be read refuses too.
+    fn finish_unread_hold(&self, row: &Value) -> Option<(String, String)> {
+        if text(row, "state") != "waits" || int(row, "unread") == 0 {
+            return None;
+        }
+        let Ok(project) = self.row("projects", int(row, "project_id")) else {
+            return Some((
+                format!("The line stands still: {UNREAD_PROJECT_WHY}"),
+                UNREAD_PROJECT_WHY.into(),
+            ));
+        };
+        let away = |what: &str| {
+            (
+                format!(
+                    "The line stands still: {}",
+                    not_known_for(&project, Some(what))
+                ),
+                unread_away_why(&project, what),
+            )
+        };
+        if let Some(what) = folder_away(&project) {
+            return Some(away(&what));
+        }
+        if finish_commits(row, &project).is_ok() {
+            return Some((UNREAD_LOOKING_STILL.into(), UNREAD_LOOKING_WHY.into()));
+        }
+        folder_away(&project).map(|what| away(&what))
+    }
+
+    /// Why a task cannot be let go of just now because its commit has not been read yet.
+    fn finish_unread_refusal(&self, task_id: i64) -> Option<String> {
+        let row = self.finish_row(task_id)?;
+        let (_, refusal) = self.finish_unread_hold(&row)?;
+        if refusal == UNREAD_LOOKING_WHY {
+            self.finish_soon();
+        }
+        Some(refusal)
+    }
+
+    /// If `row` waits to learn whether its work is in the project, why the line stands still for it.
+    fn finish_away_why(&self, row: &Value) -> Option<String> {
+        self.finish_unread_hold(row).map(|(still, _)| still)
+    }
+
+    /// A task whose work is in the project with something of its finish still to be done, or whose work may be in a
+    /// project whose folder cannot be read now (or has not been looked at yet), is no task to write to, close, discard
+    /// or run after Finish on.
+    pub(super) fn finish_not_owed(&self, task_id: i64) -> R<()> {
+        let Some(r) = self.finish_row(task_id) else {
+            return Ok(());
+        };
+        if text(&r, "state") == "going" && !text(&r, "still").is_empty() {
+            return Err(conflict(format!(
+                "this task's work is in the project already, and Workroom is still bringing its finish to an end: {}",
+                text(&r, "still")
+            )));
+        }
+        if let Some((_, refusal)) = self.finish_unread_hold(&r) {
+            if refusal == UNREAD_LOOKING_WHY {
+                self.finish_soon();
+            }
+            return Err(conflict(refusal));
+        }
+        Ok(())
     }
 
     /// One that was going in waits at its place again.
@@ -2268,6 +2393,7 @@ impl Engine {
             for (n, r) in lines.iter().enumerate() {
                 let own = text(r, "still");
                 let waits = text(r, "state") == "waits";
+                let away = waits.then(|| self.finish_away_why(r)).flatten();
                 // The one that goes in is the first, also where it passed one that waits for its check.
                 let order = if text(r, "state") == "going" {
                     0
@@ -2313,16 +2439,17 @@ impl Engine {
                         };
                         let its = ahead;
                         ahead += usize::from(held.is_none());
-                        let why = match (&stands, &half) {
+                        let why = match (&away, &stands, &half) {
+                            (Some(why), _, _) => why.clone(),
                             _ if !own.is_empty() => own.to_string(),
-                            (Some(why), _) => why.clone(),
-                            (None, Some(half)) => {
+                            (_, Some(why), _) => why.clone(),
+                            (_, None, Some(half)) => {
                                 let why = self.finish_half_words(half, r, &project);
                                 format!("The line stands still: {why}")
                             }
-                            (None, None) if still => "The line stands still".into(),
-                            (None, None) if online(r) => online_why(r),
-                            (None, None) => "It goes in by itself".into(),
+                            (_, None, None) if still => "The line stands still".into(),
+                            (_, None, None) if online(r) => online_why(r),
+                            (_, None, None) => "It goes in by itself".into(),
                         };
                         let words = if online(r) && held.is_none() && ahead == 1 {
                             "Being sent online".to_string()
@@ -2335,7 +2462,7 @@ impl Engine {
                 view.insert(
                     int(r, "task_id"),
                     json!({"state": r["state"], "ahead": its, "words": words, "why": why, "since": r["since"],
-                        "order": order, "online": online(r), "still": waits && !own.is_empty(), "cut": waits && half.is_some(), "kind": r["kind"],
+                        "order": order, "online": online(r), "still": waits && (!own.is_empty() || away.is_some()), "cut": waits && half.is_some(), "stays": away.is_some(), "kind": r["kind"],
                         // What the person may do about the command the line waits for: go on without it, and run one
                         // that did not end well again.
                         "waits_for": out.as_ref().filter(|_| waits).map(|o| if o.ended.is_some() { "ended" } else { "runs" }),

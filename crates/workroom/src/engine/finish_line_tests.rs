@@ -1919,3 +1919,294 @@ fn a_look_that_could_not_read_a_copy_is_forgotten_once_the_task_waits_for_someth
         p.now()
     );
 }
+
+#[test]
+fn out_of_the_line_while_it_is_not_known_whether_it_is_in() {
+    for how in [
+        "out",
+        "stop",
+        "write",
+        "discard",
+        "close",
+        "after_finish",
+        "nothing",
+    ] {
+        let mut p = place(&format!("fl-not-known-{how}"), false);
+        let t = p.task("a.txt", "2\n");
+        if how == "after_finish" {
+            p.set(&project_folder::set("after_finish = 'true'", 1), p.project);
+        }
+        if how == "close" {
+            p.set("UPDATE tasks SET head_sha = base_sha WHERE id = ?1", t);
+        }
+        stop_at(&mut p, t, "committed");
+        let away = p.dir.join("away");
+        std::fs::rename(p.folder(), &away).unwrap();
+        p.e = open(&p.dir);
+        p.walk();
+        let row = p.e.finish_row(t).unwrap();
+        assert_eq!(
+            (&row["state"], &row["unread"]),
+            (&json!("waits"), &json!(1))
+        );
+        let view = p.view(t);
+        assert_eq!(view["stays"], json!(true), "{how}: {view}");
+        let why = text(&view, "why");
+        assert!(
+            why.contains(&p.folder().to_string_lossy().to_string())
+                && why.contains("link")
+                && why.contains("archive")
+                && !why.contains("take this task out of the line"),
+            "{how}: {view}"
+        );
+        let did = match how {
+            "out" => p.e.finish_out(t).map(|_| ()),
+            "stop" => p.e.stop(t).map(|_| ()),
+            "write" => {
+                p.e.prompt_or_queue(t, &json!({"text": "go on"}))
+                    .map(|_| ())
+            }
+            "discard" => {
+                // Both presses must be refused: a second press would otherwise set the worktree aside.
+                let first = p.e.discard(t).unwrap_err();
+                assert_eq!(first.status, 409, "discard 1: {}", first.text);
+                p.e.discard(t).map(|_| ())
+            }
+            "close" => p.e.mark_done(t, "person", json!({})).map(|_| ()),
+            "after_finish" => p.e.after_finish_again(t, &json!({})).map(|_| ()),
+            _ => Ok(()),
+        };
+        if how == "nothing" {
+            assert!(did.is_ok(), "{how}: {did:?}");
+        } else {
+            let err = did.unwrap_err();
+            assert_eq!(err.status, 409, "{how}: {}", err.text);
+            assert!(
+                err.text.contains("cannot tell yet")
+                    && err.text.contains(&p.folder().to_string_lossy().to_string())
+                    && err.text.contains("link")
+                    && err.text.contains("archive"),
+                "{how}: {}",
+                err.text
+            );
+        }
+        assert_eq!(text(&p.e.finish_row(t).unwrap(), "state"), "waits", "{how}");
+        if how == "out" {
+            // A symlink at the original path lets Workroom find the commit and finish the task.
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(&away, p.folder()).unwrap();
+            #[cfg(not(unix))]
+            std::fs::rename(&away, p.folder()).unwrap();
+        } else {
+            std::fs::rename(&away, p.folder()).unwrap();
+        }
+        p.e.finish_soon();
+        p.wait(&format!("{how}: finished"), || p.state(t) == "merged");
+        assert_eq!(
+            (p.went_in(t), p.read("a.txt").as_str()),
+            (1, "2\n"),
+            "{how}"
+        );
+        if how == "out" {
+            let _ = std::fs::remove_file(p.folder());
+            std::fs::rename(&away, p.folder()).unwrap();
+        }
+    }
+    // Form 2: the project's folder is readable while the row's `tip` is missing from it.
+    let mut p = place("fl-not-known-tip", false);
+    let t = p.task("a.txt", "2\n");
+    stop_at(&mut p, t, "committed");
+    p.e.db(|c| {
+        db::exec(
+            c,
+            "UPDATE finish_line SET tip = ?1 WHERE task_id = ?2",
+            params!["0".repeat(40), t],
+        )
+    })
+    .unwrap();
+    p.e = open(&p.dir);
+    p.walk();
+    let view = p.view(t);
+    assert_eq!(view["stays"], json!(false), "{view}");
+    assert!(
+        text(&view, "why").contains("take this task out of the line"),
+        "{view}"
+    );
+    p.e.finish_out(t).unwrap();
+    assert_eq!(p.went_in(t), 1);
+    p.finish(t).unwrap();
+    assert_eq!((p.state(t), p.went_in(t)), ("merged".into(), 2));
+}
+
+#[test]
+fn a_part_whose_folder_is_away_refuses_discard_while_archiving_still_works() {
+    let p = place("fl-not-known-part", false);
+    let t = p.task("a.txt", "2\n");
+    let gone = p.dir.join("gone-project");
+    let (other, part) = p
+        .e
+        .db(|c| {
+            let other = project_folder::add(
+                c,
+                &project_folder::New {
+                    name: "other",
+                    folder: &gone.to_string_lossy(),
+                    base_branch: "main",
+                    history: "",
+                    kind: "",
+                },
+            )?;
+            let part = db::insert(
+                c,
+                "INSERT INTO tasks (project_id, title, prompt, state, created_ts, part_of) \
+                 VALUES (?1, 'p', '', 'idle', 1, ?2)",
+                params![other, t],
+            )?;
+            db::exec(
+                c,
+                "INSERT INTO finish_line (task_id, project_id, pos, since, run, state, seen, tip, unread, parts) \
+                 VALUES (?1, ?2, 1, 1, 1, 'waits', 's', 't', 1, 1)",
+                params![part, other],
+            )?;
+            Ok((other, part))
+        })
+        .unwrap();
+    let err = p.e.discard(t).unwrap_err();
+    assert!(
+        err.text.contains("cannot tell yet")
+            && err.text.contains(&gone.to_string_lossy().to_string()),
+        "{}",
+        err.text
+    );
+    assert_eq!(text(&p.e.finish_row(part).unwrap(), "state"), "waits");
+    // Archiving the project is still allowed when a folder is gone for good.
+    assert!(p.e.archive_project(other, &json!({})).is_ok());
+}
+
+#[test]
+fn finish_let_go_keeps_an_unread_away_row_and_drops_a_normal_one() {
+    let p = place("fl-let-go-unread", false);
+    let normal = p.task("a.txt", "2\n");
+    p.check(normal, "running");
+    p.finish(normal).unwrap();
+    assert!(p.e.finish_let_go(normal, "you took it out"));
+    assert!(p.e.finish_row(normal).is_none());
+
+    let mut p = place("fl-let-go-away", false);
+    let t = p.task("a.txt", "2\n");
+    stop_at(&mut p, t, "committed");
+    let away = p.dir.join("away");
+    std::fs::rename(p.folder(), &away).unwrap();
+    p.e = open(&p.dir);
+    p.walk();
+    assert!(!p.e.finish_let_go(t, "you took it out"));
+    assert_eq!(text(&p.e.finish_row(t).unwrap(), "state"), "waits");
+    let err = p.e.finish_stopped(t).unwrap_err();
+    assert!(err.text.contains("cannot tell yet"), "{}", err.text);
+    std::fs::rename(&away, p.folder()).unwrap();
+    p.e.finish_soon();
+    p.wait("it is in", || p.state(t) == "merged");
+    assert_eq!(p.went_in(t), 1);
+}
+
+#[test]
+fn an_unread_row_is_not_let_go_after_the_folder_returns_before_the_next_look() {
+    let mut p = place("fl-unread-returned", false);
+    let t = p.task("a.txt", "2\n");
+    stop_at(&mut p, t, "committed");
+    let away = p.dir.join("away");
+    std::fs::rename(p.folder(), &away).unwrap();
+    p.e = open(&p.dir);
+    p.walk();
+    p.held(|| {
+        std::fs::rename(&away, p.folder()).unwrap();
+        let view = p.view(t);
+        assert_eq!(view["stays"], json!(true), "{view}");
+        assert!(text(&view, "why").contains("looking now"), "{view}");
+        for (how, res) in [
+            ("out", p.e.finish_out(t).map(|_| ())),
+            ("stop", p.e.stop(t).map(|_| ())),
+            (
+                "write",
+                p.e.prompt_or_queue(t, &json!({"text": "go on"}))
+                    .map(|_| ()),
+            ),
+        ] {
+            let err = res.unwrap_err();
+            assert_eq!(err.status, 409, "{how}: {}", err.text);
+            assert!(err.text.contains("is looking"), "{how}: {}", err.text);
+        }
+        let row = p.e.finish_row(t).unwrap();
+        assert_eq!(
+            (&row["state"], &row["unread"]),
+            (&json!("waits"), &json!(1))
+        );
+    });
+    p.e.finish_soon();
+    p.wait("it is in", || p.state(t) == "merged");
+    assert_eq!((p.went_in(t), p.read("a.txt").as_str()), (1, "2\n"));
+}
+
+#[test]
+fn an_unread_row_is_looked_at_again_even_while_the_project_is_paused() {
+    let mut p = place("fl-unread-paused", false);
+    let t = p.task("a.txt", "2\n");
+    let other = p.task("b.txt", "2\n");
+    stop_at(&mut p, t, "committed");
+    let away = p.dir.join("away");
+    std::fs::rename(p.folder(), &away).unwrap();
+    p.e = open(&p.dir);
+    p.walk();
+    p.e.pause_project(p.project, &json!({})).unwrap();
+    p.held(|| {
+        std::fs::rename(&away, p.folder()).unwrap();
+        // A second task waiting in the line stays out while paused.
+        p.e.db(|c| {
+            db::exec(
+                c,
+                "INSERT INTO finish_line (task_id, project_id, pos, since, run, state, seen, parts) \
+                 VALUES (?1, ?2, 99, 1, 1, 'waits', 's', 0)",
+                params![other, p.project],
+            )
+        })
+        .unwrap();
+        for res in [
+            p.e.finish_out(t).map(|_| ()),
+            p.e.prompt_or_queue(t, &json!({"text": "go on"}))
+                .map(|_| ()),
+        ] {
+            let err = res.unwrap_err();
+            assert_eq!(err.status, 409, "{}", err.text);
+            assert!(err.text.contains("is looking"), "{}", err.text);
+        }
+    });
+    // The unread row is settled even while paused; the other task waits for resume.
+    p.e.finish_soon();
+    p.wait("it is in", || p.state(t) == "merged");
+    assert_eq!((p.went_in(t), p.went_in(other)), (1, 0));
+    assert_eq!(text(&p.e.finish_row(other).unwrap(), "state"), "waits");
+}
+
+#[test]
+fn a_task_let_go_first_passes_one_whose_saved_commit_is_missing() {
+    let mut p = place("fl-missing-tip-first", false);
+    let a = p.task("a.txt", "2\n");
+    let b = p.task("b.txt", "2\n");
+    stop_at(&mut p, a, "committed");
+    p.e.db(|c| {
+        db::exec(
+            c,
+            "UPDATE finish_line SET tip = ?1 WHERE task_id = ?2",
+            params!["0".repeat(40), a],
+        )
+    })
+    .unwrap();
+    p.e = open(&p.dir);
+    p.walk();
+    assert_eq!(p.finish(b).unwrap()["in_line"], true);
+    p.e.finish_first(b).unwrap();
+    p.walk();
+    assert_eq!((p.state(b).as_str(), p.went_in(b)), ("merged", 1));
+    assert_eq!(text(&p.e.finish_row(a).unwrap(), "state"), "waits");
+    p.e.finish_out(a).unwrap();
+}
