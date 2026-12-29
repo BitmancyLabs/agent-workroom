@@ -39,7 +39,8 @@ export function local(text: unknown): string {
   const home = getAppState()?.home;
   if (typeof text !== "string") return (text as string) ?? "";
   if (!home) return text;
-  return text.replaceAll(new RegExp(`${home.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/sessions/s\\d+/work/?`, "g"), "");
+  const top = `${home.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/sessions/s\\d+/work`;
+  return text.replaceAll(new RegExp(`${top}(?:/|(?=[\\s'"\`;|&()>]|$))`, "g"), "");
 }
 // Who speaks for an agent: the name the server gives (`speaker`: the named agent, else its account's label or its
 // program's name), never a word of the page's own. `reviewer` is the role of a session in which an earlier version ran

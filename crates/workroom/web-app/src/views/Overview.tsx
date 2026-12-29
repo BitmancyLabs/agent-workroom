@@ -26,7 +26,7 @@ import { ago, clockTime } from "../lib/time";
 import { plainWhy } from "../lib/plain";
 import { actionWords, happenedAt, useRecordActions, whoWords } from "../lib/recordWords";
 import { useSettingWords } from "../lib/settingWords";
-import { ALWAYS_LATER, askedIn, askExactly, AskNew, askTitle, askWhere, AskWhy, AskWrites, COMMAND_TOOLS, placeOf, PLAN_TOOL, planOf, useAnswer, webAsk } from "../task/Asks";
+import { ALWAYS_LATER, askedIn, askExactly, AskNew, askTitle, askWhere, AskWhy, AskWrites, COMMAND_TOOLS, isFileAsk, placeOf, PLAN_TOOL, planOf, useAnswer, webAsk } from "../task/Asks";
 import { sentWords, ServiceAsk } from "../task/ServiceAsk";
 import { CardButton, CardGrid, Exactly, Fold, MD_IN_CARD, WaitCard, widest } from "../task/WaitCard";
 import { Markdown } from "../lib/Markdown";
@@ -110,7 +110,7 @@ function askWhat(p: any): [Icon, string, ReactNode] {
     return [ListChecks, "Wants to start on its plan", plan ? <Fold><div className="what plan-what"><Markdown answered className={MD_IN_CARD} text={plan} /></div></Fold> : <What>No plan text was sent with this request.</What>];
   }
   const kind = p.tool === "Read" ? "Asks to read a file" : capital(askTitle(p)[0].replace(/^wants/, "asks"));
-  const icon = COMMAND_TOOLS.includes(p.tool) ? Terminal : i.file_path ? (p.tool === "Read" ? FileText : FilePen) : webAsk(p) || sentWords(p) ? Globe : Wrench;
+  const icon = COMMAND_TOOLS.includes(p.tool) ? Terminal : isFileAsk(p) ? (p.tool === "Read" ? FileText : FilePen) : webAsk(p) || sentWords(p) ? Globe : Wrench;
   return [icon, kind, <><Exactly text={askExactly(p)} /><ServiceAsk s={p.service} /></>];
 }
 // A failed turn is tried again by sending its prompt once more: the agent resumes its conversation and the work so far.
