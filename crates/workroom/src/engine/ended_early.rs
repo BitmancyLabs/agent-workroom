@@ -56,7 +56,7 @@ impl Engine {
         };
         // One that Workroom asked for itself is no turn of the step's.
         if self.asked_in(task_id, self.newest_turn(sid))["stays"] == json!(true) {
-            if self.drop_behind(task_id, |t| t["how"] == "turn" && !turn_behind::is_ask(t)) {
+            if self.drop_behind(task_id, |t| turn_behind::is_of_step(t, &Value::Null)) {
                 self.beside_never_began(task_id);
             }
             return;
@@ -73,7 +73,7 @@ impl Engine {
 
     fn leaves_line_early(&self, task_id: i64, said: &str) {
         // Of two that wait, what Workroom asks for itself stays, and the step's own behind it goes.
-        let behind = self.drop_behind(task_id, |t| t["how"] == "turn" && !turn_behind::is_ask(t));
+        let behind = self.drop_behind(task_id, |t| turn_behind::is_of_step(t, &Value::Null));
         let stays = self.in_line_for_a_message(task_id) || behind && self.asks_now(task_id);
         if !behind && stays || !stays && !self.leave_line(task_id) && !behind {
             return;

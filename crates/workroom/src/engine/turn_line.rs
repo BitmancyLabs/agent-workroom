@@ -45,6 +45,9 @@ pub(super) const IN_LINE: i64 = -1;
 /// How long the first in line waits for memory before its task says what holds it, in seconds.
 const STILL: u64 = 10 * 60;
 pub(super) const GB: u64 = 1 << 30;
+/// Whether a turn that no step made was cut and is to start again. Not one that a restart held back before it began
+/// (`turn_behind::cut_began`).
+const OWN_CUT: &str = "SELECT 1 FROM resume_after_limit WHERE task_id = ?1 AND by NOT LIKE 'workflow:%' AND (held = 0 OR chain != 0)";
 
 /// A turn that takes room: on an account, and on the machine too unless it builds nothing (it only reads, or talks).
 #[derive(Clone, Debug, PartialEq)]
@@ -468,7 +471,7 @@ impl Engine {
         // Never: it leaves the line, or the turn of the step the item is in now takes its place (`turn_behind.rs`).
         let left = self
             .row("tasks", e.task_id)
-            .is_ok_and(|t| turn_behind::is_left(&e.row, &Self::step_of_turn(&t)));
+            .is_ok_and(|t| turn_behind::is_left(&e.row, &Self::step_of_turn(&t), &Value::Null));
         // Before what passes by itself: only the person starts the agent again.
         let pause = (!left).then(|| self.entry_paused(e)).flatten();
         self.pause_found(e.task_id, pause.clone());
@@ -482,8 +485,9 @@ impl Engine {
             let (name, when) = (self.account_name(&account), rest::when(at));
             let why = format!("the account {name} rests until {when} after its usage limit");
             // What the person started or wrote stays in the line for them, where they can take it out. Not a turn that was
-            // cut and waited for the reset before it came here.
-            let cut = e.text("again") == "limit" || e.row["stopped"] != json!(0);
+            // cut and waited for the reset before it came here, nor one of the step's that a pause stopped.
+            let cut = e.text("again") == "limit"
+                || e.row["stopped"] != json!(0) && !turn_behind::is_own_cut(&e.row);
             if !cut && !Self::is_workflows_start(e) {
                 return Some(why.into());
             }
@@ -506,8 +510,10 @@ impl Engine {
         if self.is_making(e.task_id) {
             return Some("Workroom is writing the files a command writes again".into());
         }
-        // What a workflow does with a message comes first; a turn the workflow itself started is part of that.
-        if e.text("how") != "turn" && self.not_while_flowing(e.task_id).is_err() {
+        // What a workflow does with a message comes first; a turn the workflow itself started is part of that. The person's
+        // own that was cut goes behind the start of a step that the workflow is about to make.
+        let own = e.text("how") != "turn" || turn_behind::is_own_cut(&e.row);
+        if own && self.not_while_flowing(e.task_id).is_err() {
             return Some("its workflow is acting on it".into());
         }
         // Another agent's message starts nothing while the item waits for the person, or for room in its workflow.
@@ -845,7 +851,7 @@ impl Engine {
             let goes_behind = before.as_ref().map(|e| &e.row).filter(|row| {
                 asks && had == "turn"
                     && !turn_behind::is_ask(row)
-                    && !turn_behind::is_left(row, &step)
+                    && !turn_behind::is_left(row, &step, &Value::Null)
             });
             let (again, cut) = match (&w.extra.after_limit, &w.extra.after_restart) {
                 (Some(a), _) => ("limit", a.clone()),
@@ -982,36 +988,52 @@ impl Engine {
     /// that the item has left.
     pub(super) fn cut_into_line(&self, task_id: i64) -> R<()> {
         let account = self.agent_id(task_id);
-        let cut = self.db(|c| {
-            db::one(
-                c,
-                "SELECT t.cut_why FROM resume_after_limit r LEFT JOIN turns t ON t.id = r.cut_turn WHERE r.task_id = ?1",
-                params![task_id],
-            )
-        })?;
-        let Some(why) = cut else {
-            return Ok(());
-        };
         if self.drop_cut(task_id, true) {
             return Ok(());
         }
+        self.db(|c| {
+            let tx = db::write_tx(c)?;
+            Self::cut_in_line(&tx, task_id, &account)?;
+            tx.commit().map_err(|e| format!("database: {e}"))
+        })
+    }
+
+    fn cut_in_line(c: &Connection, task_id: i64, account: &str) -> Result<(), String> {
         // As it is told when it starts again without a pause (`resume_tick`).
         let prompt = |row: &Value| {
             let text = |k: &str| row[k].as_str().unwrap_or("");
             let prompt = text("prompt").to_string();
             let whole = composer::Extra::stored_in(row).whole;
             if text("why") == "restart" && row["held"] != json!(1) && !whole {
-                let why = why["cut_why"].as_str().unwrap_or("");
-                restart::told_cut_on_purpose(why, text("request"), prompt)
+                restart::told_cut_on_purpose(text("cut_why"), text("request"), prompt)
             } else {
                 prompt
             }
         };
-        self.db(|c| {
-            let tx = db::write_tx(c)?;
-            turn_behind::cut_into_line_in(&tx, task_id, &account, prompt)?;
-            tx.commit().map_err(|e| format!("database: {e}"))
-        })
+        turn_behind::cut_into_line_in(c, task_id, account, prompt).map(|_| ())
+    }
+
+    /// The start of a step's agent stands, in the step that writes its turn or before it waits: the person's own turn that
+    /// was cut and is to start again waits behind it. Not where that start is refused: it goes on as it was to then.
+    pub(super) fn own_behind(c: &Connection, task: i64, by: &str, on: &str) -> Result<(), String> {
+        if by.starts_with("workflow:") && db::one(c, OWN_CUT, params![task])?.is_some() {
+            turn_behind::write_behind_in(c, task, |c| Self::cut_in_line(c, task, on))?;
+        }
+        Ok(())
+    }
+
+    /// The same before that start waits or is held, or where it may be refused still (`stands`): one that has the task's
+    /// place in the line already makes way in any case.
+    pub(super) fn own_cut_behind(&self, task_id: i64, by: &str, stands: bool) -> R<()> {
+        if stands && by.starts_with("workflow:") {
+            let own = self.db(|c| db::one(c, OWN_CUT, params![task_id]))?;
+            own.map_or(Ok(()), |_| self.cut_into_line(task_id))?;
+        }
+        let first = self.line_entry(task_id);
+        if by.starts_with("workflow:") && first.is_some_and(|e| turn_behind::is_own_cut(&e.row)) {
+            self.makes_way(task_id)?;
+        }
+        Ok(())
     }
 
     /// The turn before it is over for good, or has left the line with no turn: the task's next one that waits behind has
@@ -1217,6 +1239,11 @@ impl Engine {
 
     fn start_from_line(self: &Arc<Self>, e: &Entry) {
         let task_id = e.task_id;
+        // Nobody started the paused agent again where another takes its turn, which says so.
+        let given = self.other_takes(task_id, &e.row) && self.stopped_given(task_id).is_ok();
+        let given = given.then(|| self.line_entry(task_id)).flatten();
+        let e = given.as_ref().unwrap_or(e);
+        let own = turn_behind::is_own_cut(&e.row);
         if e.row["anew"] == json!(1) {
             // On another account now, whose room it waits for from here on: the next look along the line starts it.
             if let Some(account) = self.agent_anew(task_id, e.row["stopped"] != json!(0)) {
@@ -1252,7 +1279,7 @@ impl Engine {
                     anew: e.row["anew"] == json!(1),
                     from_line: true,
                     over_ask: e.behind,
-                    step: e.text("step").to_string(),
+                    step: if own { "" } else { e.text("step") }.to_string(),
                     ..composer::Extra::stored_in(&e.row)
                 };
                 let sid = e.row["session_id"].as_i64().unwrap_or(0);
@@ -1388,7 +1415,7 @@ impl Engine {
         let left = {
             let _no_start = self.starting.of(task_id);
             // All that waits for the task goes, behind the first too.
-            let behind = self.drop_behind(task_id, |_| true);
+            let behind = self.drop_stopped(task_id, |_| true);
             let left = self.leave_line(task_id) || behind;
             if left {
                 // Kept in the task, and sent when the person says so or after the task's next turn.

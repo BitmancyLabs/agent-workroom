@@ -5,7 +5,8 @@
 //! is paused (`agent_pause.rs`), three things can stand one after the other for one task, and no more of each than one:
 //!
 //! - **a turn that was under way**: the pause stopped it (`turn_line.stopped`), or a usage limit or a restart had cut it
-//!   (`turn_line.again`). It goes on before anything new begins;
+//!   (`turn_line.again`). It goes on before anything new begins, but for one that no step made, such as the person's own:
+//!   the start of a step goes before that (`Engine::own_behind`);
 //! - **what Workroom asks for itself** (`writer.rs`), which goes before both, as another agent may take it;
 //! - **the start of a step's agent**. A newer one of these takes the place of an older one that never began, as in the line.
 //!   Where it waits behind the request to combine two versions and could start now, it does so in that one's place, and
@@ -15,8 +16,9 @@
 //!
 //! A turn in the line belongs to the step its item was in when it was made, and to that visit of it (`turn_line.step`).
 //! Once the item has left it, or runs it again, the turn never starts (`Engine::line_held`) and goes nowhere else, and of
-//! one that was under way the task says so. A message, and what Workroom asks for itself, are of no step. The same holds for
-//! a turn that a limit or a restart cut and that is to start again (`resume_after_limit`), by its step alone:
+//! one that was under way the task says so. What the person said in it goes back to the item (`cut_before::TOLD`). A message,
+//! a turn that was under way and that no step made, and what Workroom asks for itself, are of no step; the first two end
+//! with the item. The same holds for a turn that a limit or a restart cut and that is to start again (`resume_after_limit`), by its step alone:
 //! [`Engine::drop_cut`].
 
 use super::*;
@@ -34,10 +36,25 @@ pub(super) fn goes_on(row: &Value) -> bool {
     int(row, "stopped") != 0 || !row["again"].as_str().unwrap_or("").is_empty()
 }
 
-/// Whether it is a turn of another visit of a step than `now` ([`Engine::step_of_turn`]).
-pub(super) fn is_left(row: &Value, now: &str) -> bool {
+fn by_step(row: &Value) -> bool {
+    row["by"].as_str().unwrap_or("").starts_with("workflow:")
+}
+
+/// Whether it is a turn that was under way and that no step made: the person's own, or one for another agent's message.
+pub(super) fn is_own_cut(row: &Value) -> bool {
+    row["how"] == "turn" && goes_on(row) && !by_step(row) && !is_ask(row)
+}
+
+/// Whether it is a turn that ends with its step, where the item goes into the step `to`: the person's own that was cut does
+/// so where that one ends the item.
+pub(super) fn is_of_step(row: &Value, to: &Value) -> bool {
+    row["how"] == "turn" && !is_ask(row) && (to["final"] == json!(true) || !is_own_cut(row))
+}
+
+/// Whether it is such a turn of another visit of a step than `now` ([`Engine::step_of_turn`]).
+pub(super) fn is_left(row: &Value, now: &str, to: &Value) -> bool {
     let step = row["step"].as_str().unwrap_or("");
-    row["how"] == "turn" && !is_ask(row) && !step.is_empty() && step != now
+    is_of_step(row, to) && !step.is_empty() && step != now
 }
 
 /// Whether it is something Workroom asks for itself.
@@ -99,8 +116,10 @@ pub(super) fn drop_in(
 }
 
 /// Put a turn, as a row of the line, behind what the task waits with. A step's start that never began takes the place of
-/// an older one.
+/// an older one. What is of no step and nothing Workroom asks for, as the person's own, has less than nothing in `stopped`:
+/// it comes up last.
 pub(super) fn put_behind_in(c: &Connection, task_id: i64, row: &Value) -> Result<(), String> {
+    let own = !by_step(row) && !is_ask(row);
     if is_steps_start(row) {
         drop_in(c, task_id, is_steps_start)?;
     }
@@ -109,7 +128,7 @@ pub(super) fn put_behind_in(c: &Connection, task_id: i64, row: &Value) -> Result
         "INSERT INTO turn_behind (task_id, stopped, step, turn) VALUES (?1, ?2, ?3, ?4)",
         params![
             task_id,
-            int(row, "stopped"),
+            if own { -1 } else { int(row, "stopped") },
             row["step"].as_str().unwrap_or(""),
             row.to_string()
         ],
@@ -181,17 +200,21 @@ pub(super) fn write_behind_in(
 }
 
 /// The visit of a step that a turn which is to start again by itself, a row of `resume_after_limit`, was of
-/// ([`Engine::with_the_steps_behind`] keeps it there). Empty for a turn that no step started: the person's, one for another
-/// agent's message, what Workroom asks for itself. So it is for one kept whole that would take words of the person along,
-/// as an older Workroom did not keep them apart (`Extra::said`).
+/// ([`Engine::with_the_steps_behind`] keeps it there), or the one the item was in as another turn that was under way was cut:
+/// the person's, or one for another agent's message. Empty for one of these that never began. So it is for one kept whole
+/// that would take words of the person along, as an older Workroom did not keep them apart (`Extra::said`).
 pub(super) fn step_of_cut(row: &Value) -> String {
     let kept: Value = serde_json::from_str(row["extra"].as_str().unwrap_or("")).unwrap_or_default();
-    let by = row["by"].as_str().unwrap_or("");
     let old = kept["whole"] == json!(true) && kept.get("said").is_none();
-    if old || !by.starts_with("workflow:") {
+    if by_step(row) && old || !by_step(row) && !cut_began(row) {
         return String::new();
     }
     kept["step"].as_str().unwrap_or("").to_string()
+}
+
+/// One that a restart held back never began.
+fn cut_began(row: &Value) -> bool {
+    int(row, "held") == 0 || int(row, "chain") != 0
 }
 
 /// A turn that a limit or a restart cut, and that was to start again by itself, waits in the line from here on, as the
@@ -205,7 +228,7 @@ pub(super) fn cut_into_line_in(
 ) -> Result<bool, String> {
     let row = db::one(
         c,
-        "SELECT r.*, COALESCE(t.read_only, 0) AS read_only, COALESCE(t.tries, 0) AS tried FROM resume_after_limit r \
+        "SELECT r.*, COALESCE(t.read_only, 0) AS read_only, COALESCE(t.tries, 0) AS tried, t.cut_why FROM resume_after_limit r \
          LEFT JOIN turns t ON t.id = r.cut_turn AND t.session_id = r.session_id WHERE r.task_id = ?1",
         params![task_id],
     )?;
@@ -253,7 +276,7 @@ pub(super) fn come_up_in(c: &Connection, task_id: i64) -> Result<bool, String> {
         "SELECT id, stopped, turn FROM turn_behind WHERE task_id = ?1 \
          AND NOT EXISTS (SELECT 1 FROM turn_line WHERE task_id = ?1) \
          AND NOT EXISTS (SELECT 1 FROM resume_after_limit WHERE task_id = ?1) \
-         ORDER BY stopped = 0, json_extract(turn, '$.again') = '', id LIMIT 1",
+         ORDER BY stopped < 0, stopped = 0, json_extract(turn, '$.again') = '', id LIMIT 1",
         params![task_id],
     )?;
     let Some(next) = next else {
@@ -291,7 +314,7 @@ impl Engine {
             db::rows(
                 c,
                 "SELECT turn FROM turn_behind WHERE task_id = ?1 \
-                 ORDER BY stopped = 0, json_extract(turn, '$.again') = '', id",
+                 ORDER BY stopped < 0, stopped = 0, json_extract(turn, '$.again') = '', id",
                 params![task_id],
             )
         })
@@ -306,7 +329,7 @@ impl Engine {
     pub(super) fn step_waits_behind(&self, task_id: i64) -> bool {
         self.turns_behind(task_id)
             .iter()
-            .any(|t| t["how"] == "turn" && !is_ask(t))
+            .any(|t| is_of_step(t, &Value::Null))
     }
 
     /// Something Workroom asks for itself is about to start: a turn that is to go on, and one that its agent's pause holds,
@@ -319,7 +342,7 @@ impl Engine {
             let task = self.row("tasks", task_id).ok()?;
             self.paused_next(&task, &composer::Extra::stored_in(&row), anew_in(&row))
         };
-        if int(&row, "stopped") == 0 && held().is_none() {
+        if !goes_on(&row) && held().is_none() {
             return Ok(());
         }
         self.db(|c| {
@@ -339,7 +362,7 @@ impl Engine {
             return;
         };
         let (now, step) = (Self::step_of_turn(&task), self.step_now(&task));
-        let left = |t: &Value| is_left(t, &now);
+        let left = |t: &Value| is_left(t, &now, &step);
         let first = self.first_in_line(task_id).filter(left);
         let starts =
             step["on"]["enter"][0] == "start_agent" && lock(&self.flowing).contains(&task_id);
@@ -351,18 +374,19 @@ impl Engine {
             }
         }
         self.drop_behind(task_id, left);
-        self.say_left(task_id, &lost);
+        self.say_left(task_id, &lost, &step);
         self.drop_cut(task_id, false);
     }
 
     /// The cut turn of a step does not start again once the item has left that step (`resume_after_limit`), and the item
-    /// says so. `visit`: nor once the step was run again, for a turn that goes into the line. Else that one goes on where
-    /// the new start was refused, as a turn that begins takes its place anyway. Says whether there was one.
+    /// says so. `visit`: nor once the step was run again, for a turn that goes into the line, and for one that is to be told
+    /// what the person said in it. Else that one goes on where the new start was refused, as a turn that begins takes its
+    /// place anyway. Says whether there was one.
     pub(super) fn drop_cut(&self, task_id: i64, visit: bool) -> bool {
         let Ok(task) = self.row("tasks", task_id) else {
             return false;
         };
-        let now = Self::step_of_turn(&task);
+        let (now, to) = (Self::step_of_turn(&task), self.step_now(&task));
         let id = |step: &str| step.rsplit_once('/').map_or("", |s| s.0).to_string();
         let gone = self.db(|c| {
             let tx = db::write_tx(c)?;
@@ -372,12 +396,12 @@ impl Engine {
             let (ask, behind) = writer::ask_and_behind(&row);
             let mut its = if ask { behind } else { row };
             let step = step_of_cut(&its);
-            if step.is_empty() || step == now || !visit && id(&step) == id(&now) {
+            its["again"] = json!(if cut_began(&its) { "limit" } else { "" });
+            its["how"] = json!("turn");
+            its["step"] = json!(step);
+            if !is_left(&its, &now, &to) || !visit && id(&step) == id(&now) {
                 return Ok(None);
             }
-            // One that a restart held back never began.
-            let began = int(&its, "held") == 0 || int(&its, "chain") != 0;
-            its["again"] = json!(if began { "limit" } else { "" });
             let sql = if ask {
                 "UPDATE resume_after_limit SET extra = json_remove(extra, '$.behind') WHERE task_id = ?1"
             } else {
@@ -389,19 +413,13 @@ impl Engine {
             db::exec(&tx, sql, params![task_id])?;
             actions::said_goes_back(&tx, task_id, &its)?;
             tx.commit().map_err(|e| format!("database: {e}"))?;
-            Ok(Some((its, id(&step) == id(&now))))
+            Ok(Some(its))
         });
-        let Ok(Some((gone, again))) = gone else {
+        let Ok(Some(gone)) = gone else {
             return false;
         };
         self.does_not_go_on(task_id);
-        if again && goes_on(&gone) {
-            let words = "The turn that was cut does not go on: its step runs again from its beginning. What it had written is kept.";
-            self.tell(task_id, 0, words);
-            self.line_changed();
-        } else {
-            self.say_left(task_id, &[gone]);
-        }
+        self.say_left(task_id, &[gone], &to);
         true
     }
 
@@ -427,10 +445,11 @@ impl Engine {
         }
     }
 
-    /// The person moves the item by hand: no turn of the step it leaves goes on, neither one that was under way nor one
-    /// that waits behind another. Says whether the first in line was under way, whose place is the caller's to see to.
-    pub(super) fn behind_stays_behind(&self, task_id: i64) -> bool {
-        let of_step = |t: &Value| t["how"] == "turn" && !is_ask(t);
+    /// The person moves the item by hand into the step `to`: no turn of the step it leaves goes on, neither one that was
+    /// under way nor one that waits behind another. Says whether the first in line was under way, whose place is the
+    /// caller's to see to.
+    pub(super) fn behind_stays_behind(&self, task_id: i64, to: &Value) -> bool {
+        let of_step = |t: &Value| is_of_step(t, to);
         let first = self
             .first_in_line(task_id)
             .filter(|t| of_step(t) && goes_on(t));
@@ -438,7 +457,7 @@ impl Engine {
         lost.retain(of_step);
         lost.extend(first.clone());
         self.drop_behind(task_id, of_step);
-        self.say_left(task_id, &lost);
+        self.say_left(task_id, &lost, to);
         first.is_some()
     }
 
@@ -452,7 +471,7 @@ impl Engine {
                 self.paused_next(&task, &extra, anew_in(t)).is_some()
             })
         };
-        if self.drop_behind(task_id, |t| !(asked && held(t)))
+        if self.drop_stopped(task_id, |t| !(asked && held(t)))
             && asked
             && self.flow_starts(task_id)
             && !self.step_waits_behind(task_id)
@@ -462,6 +481,16 @@ impl Engine {
                 "you stopped the turn that its agent's turn waited behind",
             );
         }
+    }
+
+    /// The same as [`Engine::drop_behind`], where the person stopped the turn before them or took it out of the line: of a cut
+    /// turn on a message of theirs, which they did not see waiting, the task says that it goes too.
+    pub(super) fn drop_stopped(&self, task_id: i64, which: impl Fn(&Value) -> bool) -> bool {
+        let own = |t: &Value| which(t) && is_own_cut(t) && t["by"] == "person";
+        if self.turns_behind(task_id).iter().any(own) {
+            self.tell(task_id, 0, "The turn on your earlier message, which was cut and waited behind this one, does not go on either. Send that message again if you still want it.");
+        }
+        self.drop_behind(task_id, which)
     }
 
     fn first_in_line(&self, task_id: i64) -> Option<Value> {
@@ -476,8 +505,9 @@ impl Engine {
         .flatten()
     }
 
-    /// Of these turns, which go nowhere any more, the task says what became of one that was under way.
-    pub(super) fn say_left(&self, task_id: i64, lost: &[Value]) {
+    /// Of these turns, which go nowhere any more now that the item is in the step `to`, the task says what became of one that
+    /// was under way, and of the person's words that it gives back.
+    fn say_left(&self, task_id: i64, lost: &[Value], to: &Value) {
         if lost.is_empty() {
             return;
         }
@@ -486,12 +516,25 @@ impl Engine {
         } else {
             "cut"
         };
+        let went = |which: &dyn Fn(&Value) -> bool| lost.iter().any(|t| goes_on(t) && which(t));
+        let visit = format!("{}/", to["id"].as_str().unwrap_or(""));
+        let why = if went(&is_own_cut) {
+            "the item has ended"
+        } else if went(&|t| t["step"].as_str().unwrap_or("").starts_with(&visit)) {
+            "its step runs again from its beginning"
+        } else {
+            "the item has left the step it was of"
+        };
+        let said = went(&|t| composer::Extra::stored_in(t).said.flatten().is_some());
+        let said = said && to["final"] != json!(true);
+        let words = said.then(|| format!(" {}.", actions::GOES_ALONG));
+        let words = words.unwrap_or_default();
         if lost.iter().any(goes_on) {
             self.tell(
                 task_id,
                 0,
                 &format!(
-                    "The turn that was {how} does not go on: the item has left the step it was of. What it had written is kept."
+                    "The turn that was {how} does not go on: {why}. What it had written is kept.{words}"
                 ),
             );
         }
@@ -532,6 +575,28 @@ mod tests {
         db::one(c, "SELECT * FROM turn_line WHERE task_id = 1", [])
             .unwrap()
             .unwrap_or(Value::Null)
+    }
+
+    /// The person's own turn that was cut is of no step until the item ends, and goes on after what a step waits with.
+    #[test]
+    fn the_persons_cut_turn_comes_up_after_the_steps_and_ends_with_the_item() {
+        let c = base();
+        let mut own = turn("the person's", 7, "limit");
+        own["by"] = json!("person");
+        put_behind_in(&c, 1, &own).unwrap();
+        put_behind_in(&c, 1, &turn("the step's", 0, "")).unwrap();
+        put_behind_in(&c, 1, &turn("the step's, cut", 8, "pause")).unwrap();
+        for next in ["the step's, cut", "the step's", "the person's"] {
+            assert!(come_up_in(&c, 1).unwrap());
+            assert_eq!(first(&c)["prompt"], next);
+            db::exec(&c, "DELETE FROM turn_line", []).unwrap();
+        }
+        let ends = json!({"final": true});
+        assert!(!is_left(&own, "end/1", &Value::Null) && is_left(&own, "end/1", &ends));
+        assert!(is_left(&turn("a", 0, ""), "next/1", &Value::Null));
+        // One that never began goes with no step, as before.
+        let held = json!({"by": "person", "held": 1, "chain": 0, "extra": "{\"step\":\"work/1\"}"});
+        assert_eq!(step_of_cut(&held), "");
     }
 
     #[test]

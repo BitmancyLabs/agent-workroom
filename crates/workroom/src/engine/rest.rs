@@ -402,6 +402,13 @@ impl Engine {
         });
     }
 
+    /// Whether a cut turn `by` the person, or of another that is no step, is to go behind the start of a step that the workflow
+    /// is about to make.
+    fn step_starts_first(&self, task_id: i64, by: &Value) -> bool {
+        let steps = by.as_str().unwrap_or("").starts_with("workflow:");
+        !steps && lock(&self.flowing).contains(&task_id)
+    }
+
     /// The task's cut turn is not to start again any more: its outcome stops saying that it goes on by itself. Nothing
     /// changes when another turn has begun since, when the last one's outcome does not say so, or while a start is kept
     /// still: a turn of the step waits behind what Workroom asks for in between (`writer.rs`).
@@ -609,6 +616,9 @@ impl Engine {
     /// While "Before you start" is not accepted nothing is tried and nothing given up: an update may ask for it in the
     /// night, and all of it goes on at the first look after the person accepted.
     ///
+    /// A task that says that it works is left to the next look: a row is written while its cut turn is settled, which may be
+    /// over by the time the row is looked at, and it would seem to be of a task that has gone on.
+    ///
     /// Returns the turns that wait for a later reset now, each with its task, its session and when it starts: whoever
     /// calls has the conversation say so (`say_rests`).
     pub(super) fn resume_tick(self: &Arc<Self>, now: i64) -> Vec<(i64, i64, i64)> {
@@ -635,7 +645,7 @@ impl Engine {
                    r.held, r.extra, r.person_id, r.cut_turn, r.since AS began, t.state AS task_state,
                    (SELECT COUNT(*) FROM turns u JOIN sessions s ON s.id = u.session_id
                      WHERE s.task_id = r.task_id AND u.started_ts >= r.since AND u.id > r.cut_turn) AS since
-                 FROM resume_after_limit r JOIN tasks t ON t.id = r.task_id WHERE r.at <= ?1
+                 FROM resume_after_limit r JOIN tasks t ON t.id = r.task_id WHERE r.at <= ?1 AND t.state != 'working'
                  ORDER BY r.held, r.since, r.rowid",
                 params![now],
             )
@@ -661,7 +671,7 @@ impl Engine {
                 });
             };
             // What Workroom asked for meanwhile runs, or waits for room: the cut turn goes after it.
-            if self.asks_now(task_id) {
+            if self.asks_now(task_id) || self.step_starts_first(task_id, &r["by"]) {
                 return;
             }
             let state = r["task_state"].as_str().unwrap_or("");

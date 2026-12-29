@@ -1312,7 +1312,7 @@ impl Engine {
     /// message: one of the person's that waited behind the turn has its place now, or else one of another agent's that
     /// starts the item's agent, and goes to the agent the item has then. The caller holds `starting`.
     pub(super) fn turn_stays_behind(&self, task_id: i64, to: &Value) -> R<()> {
-        let under_way = self.behind_stays_behind(task_id);
+        let under_way = self.behind_stays_behind(task_id, to);
         if to["on"]["enter"][0] == "start_agent" && !under_way {
             return Ok(());
         }
@@ -1322,13 +1322,13 @@ impl Engine {
     /// The turn of its agent that the item waits in line for does not start any more, and the item is in the step `to`: what
     /// waits with that turn has its place.
     pub(super) fn turn_gives_place(&self, task_id: i64, to: &Value) -> R<()> {
-        let sql = "SELECT how, extra, step, (SELECT id FROM queued WHERE task_id = ?1 AND held = 0 \
+        let sql = "SELECT how, extra, step, by, again, stopped, (SELECT id FROM queued WHERE task_id = ?1 AND held = 0 \
                    ORDER BY now DESC, pos, id LIMIT 1) AS message FROM turn_line WHERE task_id = ?1 AND how = 'turn'";
         let Some(row) = self.db(|c| db::one(c, sql, params![task_id]))? else {
             return Ok(());
         };
         let text = |key: &str| row[key].as_str().unwrap_or("");
-        if turn_behind::is_ask(&row) {
+        if !turn_behind::is_of_step(&row, to) {
             return Ok(());
         }
         let on_enter = to["on"]["enter"].as_array();
