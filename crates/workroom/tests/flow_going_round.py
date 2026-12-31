@@ -69,6 +69,21 @@ def going_round(base, others):
         check(len(rows) == 1 and rows[0]["why"] == f"{ENDED}: {named}", f"{name}: and so does the record", rows)
         check(not record_of(h, t, "session.stop"), f"{name}: it is not taken for one that a person stopped", record_of(h, t, "session.stop"))
 
+    # A circle of two calls, A, B, A, B, is stopped as one call after itself is, and both are named.
+    circle = "asked for the same 2 things in turn {} times and got the same answers each time"
+    for name, more, verb in ways[:2]:
+        t = start(f"Circle, {name}", *[f"{verb} 1 echo one", f"{verb} 1 echo two"] * 75, "waitfor go", "say went on", **more)
+        v = h.wait(t, ended, secs=90)
+        claude = name == "Claude Code"
+        named = "Bash: echo one, then Bash: echo two" if claude else "echo one, then echo two"
+        why = f"The agent {circle.format(100)}, so Workroom stopped it: {named}"
+        check(states(v) == ["failed"] and v["turns"][0]["outcome"] == why and "went on" not in says(v) and sum(why in n for n in notes(v)) == 1,
+              f"{name}: a circle of two calls is ended at 100 calls, and the reason names both", (states(v), v["turns"][0]["outcome"], notes(v)))
+        words = [n for n in notes(v) if circle.format(20) in n]
+        rows = [(r["times"], r["what"], r["helper"]) for r in record_of(h, t, "agent.goes_round")]
+        check(len(words) == len(rows) == int(claude) and all(n.endswith(named) for n in words) and all(r == (20, named, False) for r in rows),
+              f"{name}: " + ("it was told once, at 20 calls" if claude else "it was told nothing at 20"), (notes(v), rows))
+
     # Another answer and another call, each after 99 equal ones for the agents that hear no word, begin the count anew.
     # An answer is another one too when it differs only in the middle of what is far longer than the page shows.
     long = "head -c 20000 /dev/zero | tr '\\0' x; echo x >> n.log; wc -l < n.log; head -c 20000 /dev/zero | tr '\\0' x"

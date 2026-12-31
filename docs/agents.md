@@ -2604,13 +2604,15 @@ it: the program, what it started, and its whole systemd scope where it has one.
 
 An agent that goes round, asking for the very same thing again and again, is stopped, whatever program it is. What
 counts is the same tool with the same input giving the same answer, one after another in one turn, each answered within
-3 seconds. Another call, another answer, a slower call (it waits for something) or a message that goes into the turn
-begins the count anew, and a helper agent's calls are counted for that helper alone. After 20, Workroom tells the agent
-in the turn what it keeps asking for, and to go another way or say what it is missing; only Claude Code takes words
-during a turn, so the others are told nothing. After 100, Workroom ends the turn: it failed, and the conversation says
-why and names the call. What it wrote is kept, and nothing starts it again by itself, not a restart and not a failed
-check of what it left: a message of yours does. Both are in the record (`agent.goes_round`, `turn.ended_by_workroom`).
-Calls that go in a circle (A, B, A, B) are not noticed, nor is an answer with a time or a new name in it each time.
+3 seconds. A circle of up to 4 calls counts too (A, B, A, B), when each call gets the same answer every time.
+Another call than the next one of the circle, another answer, a slower call (it waits for something) or a message that
+goes into the turn begins the count anew, and a helper agent's calls are counted for that helper alone. After 20 calls
+(calls, not rounds), Workroom tells the agent in the turn what it keeps asking for, and to go another way or say what it
+is missing; only Claude Code takes words during a turn, so the others are told nothing. After 100, Workroom ends the
+turn: it failed, and the conversation says why and names the call, or all calls of the circle in their order. What it
+wrote is kept, and nothing starts it again by itself, not a restart and not a failed check of what it left: a message of
+yours does. Both are in the record (`agent.goes_round`, `turn.ended_by_workroom`). A circle of 5 calls or more is not
+noticed, nor is an answer with a time or a new name in it each time.
 
 ### Keeping agents ready between turns
 
