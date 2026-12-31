@@ -703,8 +703,9 @@ try {
   });
   check("an item merged or discarded by hand after its workflow flagged it, or asked, no longer waits on the person", () => {
     const flagged = JSON.stringify({ waiting: "flagged", why: "the step's agent did not start" });
-    assert.equal(words.stageOf({ state: "idle", flow: flagged }), "yours", "open and flagged, it waits on the person");
-    assert.equal(words.stageOf({ state: "new", flow: JSON.stringify({ waiting: "asked" }) }), "yours", "asked before its first turn too");
+    const move = { who: "you", why: "decide", words: "" };
+    assert.equal(words.stageOf({ state: "idle", flow: flagged, move }), "yours", "open and flagged, it waits on the person");
+    assert.equal(words.stageOf({ state: "new", flow: JSON.stringify({ waiting: "asked" }), move }), "yours", "asked before its first turn too");
     assert.equal(words.stageOf({ state: "merged", flow: flagged }), "finished");
     assert.equal(words.stageOf({ state: "discarded", flow: JSON.stringify({ waiting: "asked" }) }), "other");
   });
@@ -718,6 +719,47 @@ try {
     assert.equal(words.atRestWords(at("", "waits_for_items")), "waits for the tasks it made");
     assert.equal(words.atRestWords(at("", "ready")), "at rest");
     assert.equal(words.stageOf(at("", "working")), "busy");
+  });
+  check("each word the server can say of where a task stands has its stage on the page, and no other word has one", () => {
+    const read = (file) => readFileSync(join(app, "../src/engine", file), "utf8");
+    const part = (text, from, to) => { assert.ok(text.includes(from), `${from} is not there any more`); return text.split(from)[1].split(to)[0]; };
+    const all = (text, ...forms) => forms.flatMap((form) => [...text.matchAll(form)].map((m) => m[1]));
+    const word = /"(\w+)"/g, whose = read("whose_move.rs"), maker = read("maker.rs");
+    const said = [
+      all(part(read("standing.rs"), "fn word_for(", "fn choice_waits("), /Ok\("(\w+)"\)/g, /=> "(\w+)",/g, /\{ "(\w+)" \}/g),
+      // The two places that put another word in its stead, and the lists of those that wait for somebody.
+      [...part(whose, "fn whose_move(", "fn rest_since(").matchAll(/let word = match[\s\S]*?\};/g)].flatMap((m) => all(m[0], /=> "(\w+)"/g)),
+      all(part(whose, "const STOPS: &[&str] = &[", "];"), word), all(part(whose, "const TURN: &[&str] = &[", "];").replace(/\/\/.*/g, ""), word),
+      all(whose, /nobody\("(\w+)"\)/g),
+      all(part(maker, "fn word_of_files(", "\n    }\n"), word), all(maker, /const ANSWER: &str = "(\w+)"/g),
+      all(part(read("attempts_row.rs"), "fn say_choice(", "\n}\n"), /said\["why"\] = json!\("(\w+)"\)/g),
+    ];
+    said.forEach((some, i) => assert.ok(some.length, `no word was found in place ${i + 1}`));
+    const server = new Set(said.flat()), page = Object.keys(words.STAGE_OF);
+    for (const known of ["finishing", "finished", "in_line", "choice", "line_stands", "ready", "answer", "choose"]) assert.ok(server.has(known), `${known} is not read from the source`);
+    assert.deepEqual([...server].filter((w) => !page.includes(w)), [], "the server says a word the page has no stage for: give the word its stage in the table (STAGE_OF in lib/words.ts)");
+    assert.deepEqual(page.filter((w) => !server.has(w)), [], "the table (STAGE_OF in lib/words.ts) has a word the server never says: take it out, or give the word its stage in the table under its new name");
+  });
+  check("a word the page does not know is never guessed at, whatever else the task's row says", () => {
+    for (const why of ["", "a_new_word"]) for (const more of [{}, { last_turn: { state: "failed" } }, { waits: { for: "restart" } }, { state: "working" }]) assert.equal(words.stageOf({ state: "idle", move: { who: "you", why, words: "" }, ...more }), "other", `${why} ${JSON.stringify(more)}`);
+  });
+  check("where the page and the server name different things of one task, the page shows what it did", () => {
+    const pull = { state: "online", kind: "" }, flagged = { waiting: "flagged" }, failed = { state: "failed" }, limit = { for: "limit" };
+    for (const [stage, why, more, who = ""] of [
+      ["held", "working", { state: "new", flow: { waiting: "held" } }], ["new", "working", { state: "new" }], ["new", "waits_for_items", { state: "new" }],
+      ["line", "sent_back", { line: { for: "step" }, finish_line: { state: "left", kind: "check" } }, "you"], ["line", "line_to_finish", { line: { for: "turns" }, finish_line: { state: "waits" } }],
+      // Its turn is being started: in the line still for the server, and with no `line` any more.
+      ["new", "in_line", { state: "new", line: null }], ["rest", "in_line", { line: null }], ["failed", "in_line", { last_turn: failed }], ["chat", "in_line", { chat: true }],
+      ["finish", "in_line", { ended_in: { category: "done" } }], ["ended", "in_line", { ended_in: { category: "done", changed: false } }], ["rest", "in_line", { flow: flagged }], ["yours", "in_line", { state: "new", flow: flagged }],
+      ["finishing", "in_line", { finish_line: { state: "combines" } }], ["online", "in_line", { finish_line: pull }], ["checking", "in_line", { flow: { running: { action: "run_check" } } }],
+      ["online", "resting", { waits: limit, finish_line: pull }], ["online", "working", { finish_line: pull }], ["finishing", "resting", { waits: limit, finish_line: { state: "combines" } }],
+      ["rest", "line_to_finish", { finish_line: { state: "waits", still: true, stays: true } }], ["yours", "online_back", { finish_line: { ...pull, kind: "check", still: true } }, "maker"],
+      ["rest", "resting", { waits: limit, flow: flagged }], ["yours", "working", { flow: flagged }], ["resting", "working", { waits: limit }],
+      ["checking", "online_back", { flow: { running: { action: "run_check" } }, finish_line: { ...pull, kind: "closed", still: true } }, "you"],
+      ...["working", "waits_for_items"].map((why) => ["failed", why, { last_turn: failed }]), ["failed", "asks", { last_turn: failed }, "you"], ["failed", "online_back", { last_turn: failed, finish_line: { ...pull, kind: "closed", still: true } }, "you"],
+      ["yours", "working", { finish_line: { state: "left", kind: "check" } }], ["finish", "working", { ended_in: { category: "done" } }], ["finish", "answer", { ended_in: { category: "done", changed: true } }, "you"],
+      ["chat", "asks", { chat: true }, "you"], ["yours", "before_you_start", { waits: { for: "consent" }, move: { who: "you", why: "before_you_start", choice: "Two versions" } }],
+    ]) assert.equal(words.stageOf({ state: "idle", pending: 0, move: { who, why, words: "" }, ...more }), stage, `${why} ${JSON.stringify(more)}`);
   });
   check("a choice between two versions waits where the server says so, however the last turn ended", () => {
     const choice = "Two versions wait for your choice: a.txt", move = { who: "you", why: "choice", words: "", choice };
@@ -742,19 +784,20 @@ try {
     assert.equal(words.STATE_WORDS.discarded[0], "discarded");
   });
   check("a turn that waits says its own reason, and only the account's limit is called one", () => {
-    const said = (state, waits, more = {}) => { const t = { state, waits, ...more }; return [words.stageOf(t), words.restWords(t), words.restWhy(t)]; };
+    const move = (waits) => ({ who: waits?.for === "consent" ? "you" : "", why: { restart: "restarting", consent: "before_you_start", refused: "starts_later", limit: "resting" }[waits?.for] ?? "not_started", words: "" });
+    const said = (state, waits, more = {}) => { const t = { state, waits, move: move(waits), ...more }; return [words.stageOf(t), words.restWords(t), words.restWhy(t)]; };
     const why = "Workroom was restarted for an update. This task goes on by itself.";
     const restart = { for: "restart", words: "goes on after the restart", why, at: null };
     // A turn a restart cut has a time to start at, as one a limit cut has: that is no limit.
     assert.deepEqual(said("idle", restart, { resumes_at: 5, last_turn: { state: "interrupted" } }), ["resting", "goes on after the restart", why]);
     assert.deepEqual(said("new", restart), ["resting", "goes on after the restart", why], "one never started too");
-    assert.deepEqual([["new", restart], ["new", null], ["idle", restart]].map(([state, waits]) => words.notStarted({ state, waits })), [true, true, false]);
+    assert.deepEqual([["new", restart], ["new", null], ["idle", restart]].map(([state, waits]) => words.notStarted({ state, waits, move: move(waits) })), [true, true, false]);
     assert.equal(words.turnCut({ state: "idle", waits: restart, last_turn: { state: "interrupted" } }), null);
     for (const what of ["consent", "refused"]) assert.deepEqual(said("idle", { for: what, words: "w", why: "y", at: 5 }), ["resting", "w", "y"]);
     const [, short, long] = said("idle", { for: "limit", words: "w", why: "y", at: 5 });
     assert.ok(/^resting until/.test(short) && /usage limit/.test(long), `${short} ${long}`);
     assert.deepEqual(said("new", null), ["new", "", ""], "a task that waits for nothing has no words, and breaks nothing");
-    assert.equal(words.stageOf({ state: "idle", waits: null, last_turn: { state: "failed" } }), "failed");
+    assert.equal(words.stageOf({ state: "idle", waits: null, last_turn: { state: "failed" }, move: { who: "you", why: "failed", words: "" } }), "failed");
     assert.deepEqual(["held", "consent", "restart", "turns", "memory"].map((f) => words.notForRoom({ for: f })), [true, true, true, false, false]);
   });
   check("a turn that stays cut says why it needs the person", () => {
