@@ -1,10 +1,12 @@
 //! An agent that asks for the very same thing over and over: the one rule, for every kind of agent.
 //!
 //! What counts is the same tool with the same input giving the same answer, one after another in one turn, each answered
-//! within [`QUICK`]. Another call, another answer, a call that takes its time (it waits, as one that sleeps and looks
-//! again) or a message that goes into the turn begins the count anew. A helper agent's calls are counted for that helper
-//! alone. After [`TELL_AT`] of them the agent is told, once, where its program takes words during a turn (Claude Code);
-//! after [`END_AT`] Workroom ends the turn ([`Engine::end_by_workroom`], which any other rule can use as well).
+//! within [`QUICK`]; or a circle of up to [`WIDEST`] calls walked again and again, each call with the answer it had the
+//! round before (the one call after itself is the circle of one). Another call than the circle's next, another answer, a
+//! call that takes its time (it waits, as one that sleeps and looks again) or a message that goes into the turn begins
+//! the count anew. A helper agent's calls are counted for that helper alone. After [`TELL_AT`] calls, not rounds, the
+//! agent is told, once, where its program takes words during a turn (Claude Code); after [`END_AT`] Workroom ends the
+//! turn ([`Engine::end_by_workroom`], which any other rule can use as well).
 //!
 //! The count is the turn's own ([`TurnEnd::rounds`]). Of inputs and answers only fingerprints are compared, taken of the
 //! whole and not of what the page shows, so two long answers that differ far down are two answers.
@@ -15,7 +17,9 @@ use super::*;
 use sha2::{Digest, Sha256};
 use std::time::Instant;
 
-/// After so many equal calls in a row the agent is told.
+/// Of how many calls a circle may be. A wider one is not noticed.
+const WIDEST: usize = 4;
+/// After so many calls of one circle in a row the agent is told.
 const TELL_AT: u32 = 20;
 /// After so many the turn is ended.
 const END_AT: u32 = 100;
@@ -113,11 +117,73 @@ impl Call {
     }
 }
 
-/// The equal calls in a row of the turn's agent, or of one helper.
-struct Row {
-    asked: Print,
+/// One answered call of a [`Row`].
+struct Past {
+    asked: Asked,
     answer: Print,
-    times: u32,
+}
+
+/// The last calls of the turn's agent, or of one helper.
+#[derive(Default)]
+struct Row {
+    /// At most [`WIDEST`], the newest last. No two of them ask for the same and have different answers.
+    last: Vec<Past>,
+    /// For a circle of one call, of two and so on: how many calls in a row were the same as the one a round before.
+    again: [u32; WIDEST],
+}
+
+impl Row {
+    /// One more call: how many in a row, up to this one, walk one circle, and of how many calls that circle is.
+    fn and(&mut self, call: Past) -> (u32, usize) {
+        let same = |p: &Past| p.asked.print == call.asked.print;
+        if self.last.iter().any(|p| same(p) && p.answer != call.answer) {
+            *self = Row::default();
+        }
+        let (mut times, mut size) = (1, 1);
+        for (n, again) in self.again.iter_mut().enumerate() {
+            let round_before = self.last.iter().rev().nth(n);
+            *again = if round_before.is_some_and(same) {
+                *again + 1
+            } else {
+                0
+            };
+            // The first round counts too. A circle walked twice is no circle of its own: of equal counts the first,
+            // which is of the fewest calls, stands.
+            let walked = *again + n as u32 + 1;
+            if *again > 0 && walked > times {
+                (times, size) = (walked, n + 1);
+            }
+        }
+        if self.last.len() == WIDEST {
+            self.last.remove(0);
+        }
+        self.last.push(call);
+        (times, size)
+    }
+
+    /// The circle of `size` calls that was walked for `times` calls, from the call it began with: how many different
+    /// things it asks for, and all its calls by name.
+    fn circle(&self, times: u32, size: usize) -> (usize, String) {
+        let mut calls: Vec<&Asked> = self.last.iter().map(|p| &p.asked).collect();
+        calls.drain(..calls.len() - size);
+        calls.rotate_right(times as usize % size);
+        let things: HashSet<Print> = calls.iter().map(|a| a.print).collect();
+        let names: Vec<&str> = calls.iter().map(|a| a.what.as_str()).collect();
+        (things.len(), names.join(", then "))
+    }
+}
+
+/// "the same thing 20 times in a row", or of a circle "the same 2 things in turn 20 times".
+fn the_same(things: usize, times: u32) -> String {
+    match things {
+        1 => format!("the same thing {times} times in a row"),
+        _ => format!("the same {things} things in turn {times} times"),
+    }
+}
+
+/// "answer", or of a circle "answers".
+fn answers(things: usize) -> &'static str {
+    ["answers", "answer"][usize::from(things == 1)]
 }
 
 /// What the rule says after an answer.
@@ -126,6 +192,8 @@ pub(super) enum Step {
     Nothing,
     /// Tell the agent: what it asked for, and whether a helper of it did.
     Tell(String, bool),
+    /// The same of a circle: how many different things it asks for, all its calls, and whether a helper walks it.
+    TellCircle(usize, String, bool),
     /// End the turn, for this reason.
     End(String),
 }
@@ -229,24 +297,26 @@ impl Rounds {
             self.rows.remove(who);
             return Step::Nothing;
         };
-        let row = self.rows.entry(who.to_string()).or_insert(Row {
-            asked: asked.print,
-            answer,
-            times: 0,
-        });
-        if (row.asked, row.answer) != (asked.print, answer) {
-            (row.asked, row.answer, row.times) = (asked.print, answer, 0);
+        let row = self.rows.entry(who.to_string()).or_default();
+        let (times, size) = row.and(Past { asked, answer });
+        if times != TELL_AT && times != END_AT {
+            return Step::Nothing;
         }
-        row.times += 1;
         let helper = !who.is_empty();
-        match row.times {
-            TELL_AT => Step::Tell(asked.what, helper),
-            END_AT => Step::End(format!(
-                "{} asked for the same thing {END_AT} times in a row and got the same answer each time, so Workroom stopped it: {}",
-                if helper { "A helper of the agent" } else { "The agent" },
-                asked.what
+        let (things, what) = row.circle(times, size);
+        match (times, things) {
+            (TELL_AT, 1) => Step::Tell(what, helper),
+            (TELL_AT, _) => Step::TellCircle(things, what, helper),
+            _ => Step::End(format!(
+                "{} asked for {} and got the same {} each time, so Workroom stopped it: {what}",
+                if helper {
+                    "A helper of the agent"
+                } else {
+                    "The agent"
+                },
+                the_same(things, END_AT),
+                answers(things)
             )),
-            _ => Step::Nothing,
         }
     }
 }
@@ -262,7 +332,10 @@ impl Engine {
     ) {
         match step {
             Step::Nothing => {}
-            Step::Tell(what, helper) => self.tell_it_goes_round(live, ctx, &what, helper),
+            Step::Tell(what, helper) => self.tell_it_goes_round(live, ctx, 1, &what, helper),
+            Step::TellCircle(things, what, helper) => {
+                self.tell_it_goes_round(live, ctx, things, &what, helper)
+            }
             Step::End(why) => {
                 if end.error.is_none() && self.end_by_workroom(live, ctx.turn_id, &why, "") {
                     end.error = Some(why);
@@ -273,17 +346,26 @@ impl Engine {
 
     /// Tell the agent in the turn, the way a person's message goes into one. It is no message that begins the count
     /// anew. A program that takes no words during a turn is told nothing.
-    fn tell_it_goes_round(&self, live: &Live, ctx: &TurnCtx, what: &str, helper: bool) {
+    fn tell_it_goes_round(
+        &self,
+        live: &Live,
+        ctx: &TurnCtx,
+        things: usize,
+        what: &str,
+        helper: bool,
+    ) {
         if lock(&live.steerable).is_none() {
             return;
         }
+        let (same, answers) = (the_same(things, TELL_AT), answers(things));
+        let was = if things == 1 { "was" } else { "were" };
         let who = if helper {
             "A helper agent of yours"
         } else {
             "You"
         };
         let text = format!(
-            "[Workroom] {who} asked for the same thing {TELL_AT} times in a row, and the answer was the same each time: \
+            "[Workroom] {who} asked for {same}, and the {answers} {was} the same each time: \
              {what}\nAsking again will not change it. Go on another way, or say what you are missing."
         );
         let message = json!({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": text}]},
@@ -294,7 +376,7 @@ impl Engine {
         }
         let who = if helper { "a helper of it" } else { "it" };
         self.tell(ctx.task_id, ctx.sid, &format!(
-            "Workroom told the agent that {who} asked for the same thing {TELL_AT} times in a row and got the same answer each time: {what}"
+            "Workroom told the agent that {who} asked for {same} and got the same {answers} each time: {what}"
         ));
         self.note(
             ctx.task_id,
@@ -460,6 +542,132 @@ mod tests {
         assert!(
             matches!(&said[2].1, Step::End(why) if why.starts_with("A helper of the agent asked"))
         );
+    }
+
+    /// Bash asked for `cat FILE`, and quickly answered with `answer`.
+    fn bash(t: &mut Turn, who: &str, file: &str, answer: &str) -> Step {
+        let input = json!({"command": format!("cat {file}")});
+        t.claude(who, "Bash", input, json!(answer), 10)
+    }
+
+    /// The `n`th call of a walk round `circle`, answered with its own name.
+    fn walk(t: &mut Turn, circle: &[&str], n: usize) -> Step {
+        let command = circle[(n - 1) % circle.len()];
+        bash(t, "", command, command)
+    }
+
+    #[test]
+    fn a_circle_of_up_to_4_calls_is_told_once_at_20_and_ended_at_100() {
+        // The last is of 3 calls that ask for 2 things.
+        for (circle, things) in [
+            (&["a", "b"][..], 2),
+            (&["a", "b", "c"], 3),
+            (&["a", "b", "c", "d"], 4),
+            (&["a", "a", "b"], 2),
+        ] {
+            let mut t = Turn::new();
+            let named: Vec<String> = circle.iter().map(|c| format!("Bash: cat {c}")).collect();
+            let named = named.join(", then ");
+            let why = format!("The agent asked for the same {things} things in turn 100 times and got the same answers each time, so Workroom stopped it: {named}");
+            assert_eq!(
+                t.many(150, |t, n| walk(t, circle, n)),
+                [
+                    (20, Step::TellCircle(things, named, false)),
+                    (100, Step::End(why))
+                ]
+            );
+        }
+        let mut t = Turn::new();
+        let five = ["a", "b", "c", "d", "e"];
+        assert!(t.many(300, |t, n| walk(t, &five, n)).is_empty());
+    }
+
+    #[test]
+    fn what_is_not_the_circles_next_call_begins_it_anew() {
+        let others: [fn(&mut Turn); 5] = [
+            |t| {
+                bash(t, "", "c", "c");
+            },
+            // The circle's own, out of its turn.
+            |t| {
+                bash(t, "", "b", "b");
+            },
+            |t| {
+                bash(t, "", "a", "other");
+            },
+            |t| {
+                t.claude("", "Bash", json!({"command": "cat a"}), json!("a"), 3000);
+            },
+            |t| t.messages += 1,
+        ];
+        for (n, other) in others.into_iter().enumerate() {
+            let mut t = Turn::new();
+            // 18 calls, 9 rounds: the next would be `a`.
+            assert!(t.many(18, |t, n| walk(t, &["a", "b"], n)).is_empty());
+            other(&mut t);
+            // After its own `b` the new circle begins with that one.
+            let first = if n == 1 { 19 } else { 20 };
+            let said = t.many(25, |t, n| walk(t, &["a", "b"], n));
+            assert_eq!(at(&said), [first], "{n}");
+        }
+    }
+
+    #[test]
+    fn work_that_only_looks_like_a_circle_is_none() {
+        let never = |what: &str, one: fn(&mut Turn, usize) -> Step| {
+            assert!(Turn::new().many(300, one).is_empty(), "{what}");
+        };
+        never("four files, then four others", |t, n| {
+            let file = n.to_string();
+            bash(t, "", &file, &file)
+        });
+        never("one comes back, the others never do", |t, n| {
+            let command = if n % 2 == 1 { 0 } else { n }.to_string();
+            bash(t, "", &command, "same")
+        });
+        never("a check whose answer has a time in it", |t, n| {
+            let answer = if n % 2 == 1 { 0 } else { n }.to_string();
+            bash(t, "", ["check", "write"][n % 2], &answer)
+        });
+        // Each answer comes back, but only every second time.
+        never("a check that fails and passes in turn", |t, n| {
+            let answer = ["fails", "written", "passes", "written"][n % 4];
+            bash(t, "", ["check", "write"][n % 2], answer)
+        });
+        never("a look, then a sleep", |t, n| {
+            let (command, ms) = [("sleep 5", 5000), ("look", 10)][n % 2];
+            t.claude("", "Bash", json!({"command": command}), json!(""), ms)
+        });
+    }
+
+    #[test]
+    fn a_helpers_circle_is_its_own() {
+        // The agent and its helper by turns, each walking a, b.
+        let both = |t: &mut Turn, n: usize| {
+            let command = ["a", "b"][(n - 1) / 2 % 2];
+            bash(t, ["", "helper"][n % 2], command, command)
+        };
+        let said = Turn::new().many(200, both);
+        assert_eq!(at(&said), [39, 40, 199, 200]);
+        let named = "Bash: cat a, then Bash: cat b".to_string();
+        assert_eq!(said[0].1, Step::TellCircle(2, named, true));
+    }
+
+    #[test]
+    fn long_calls_of_a_circle_are_each_cut() {
+        let long = ["a", "b", "c", "d"].map(|c| format!("{c} {}", "x".repeat(5000)));
+        let circle = long.each_ref().map(String::as_str);
+        let said = Turn::new().many(20, |t, n| walk(t, &circle, n));
+        let Some((20, Step::TellCircle(4, named, false))) = said.first() else {
+            panic!("{said:?}");
+        };
+        let names: Vec<&str> = named.split(", then ").collect();
+        assert_eq!(names.len(), 4);
+        for (name, first) in names.iter().zip(["a", "b", "c", "d"]) {
+            assert!(name.starts_with(&format!("Bash: cat {first} x")), "{name}");
+            // The cut says how much it left out.
+            assert!(name.len() <= NAMED + 40, "{name}");
+        }
     }
 
     #[test]
