@@ -101,6 +101,13 @@ runners checks the narrow AppArmor fix printed by `workroom doctor --json` and r
 the installed archive. A failing scheduled run comments on (or opens) the one open issue labelled `nightly-failed`,
 titled "The nightly run fails"; a passing one closes it.
 
+`make given-up` says when a package we use was withdrawn or given up by its maker: `cargo deny` looks up the Rust
+packages (`deny.toml`), and `scripts/given_up.py` asks the npm registry about each release in the page's lock file. It
+needs the network and is not part of `make ci`, because a package given up today must not stop everybody's work. What
+has to stay for now gets an exception with a reason: in `scripts/given_up_allowed.json` with a last day, refused when it
+is past or more than 90 days ahead; in `deny.toml` whoever reads the change keeps to the 90 days, and the exception for
+a withdrawn Rust release has no last day, so it is taken out by hand.
+
 No release is built on a personal machine, and no publishing key is stored on one. A published version is never
 changed: a bad one is marked as such and followed by a new one.
 

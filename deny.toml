@@ -1,0 +1,9 @@
+# What cargo-deny asks of the Rust packages (`make given-up`): the advisories alone. Licences: scripts/check_licences.py.
+[advisories]
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+# An exception: { id = "RUSTSEC-0000-0000", reason = "why it can wait", expiry = "YYYY-MM-DD" }, at most 90 days ahead.
+# For a withdrawn release: { crate = "name@1.2.3", reason = "why it can wait" }. It has no end: take it out by hand.
+# cargo-deny does not hold anybody to the 90 days: whoever reads the change does.
+ignore = []

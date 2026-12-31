@@ -4,7 +4,7 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := ci
 PYTHON ?= python3
 
-.PHONY: setup ci hooks public design test-checks test-web web web-deps page-built readme-shots rust test-phone test-fence test-flow test-page test-install licences pr run install uninstall dist
+.PHONY: setup ci hooks public design test-checks test-web web web-deps page-built readme-shots rust test-phone test-fence test-flow test-page test-install licences given-up pr run install uninstall dist
 
 # Turn the git hooks on for this clone. A contributor needs nothing else. A maintainer passes the list of private
 # names and the leak gate:  make setup PRIVATE_NAMES_FILE=/path/to/list LEAK_GATE=/path/to/gate
@@ -189,6 +189,19 @@ dist: page-built
 # Every dependency has a licence this project can ship with.
 licences:
 	$(PYTHON) scripts/check_licences.py
+
+# Is a package we use withdrawn, or given up by its maker? Not part of `make ci`: it needs the network, and what somebody
+# gives up today must not stop everybody's work. The second half runs also when the first has failed.
+# cargo-deny reads withdrawals only from cargo's own copy of the registry's index, which cargo does not renew while
+# Cargo.lock is complete: an empty cargo home for the run has all of it fetched anew. What it could not look up is only
+# a warning to it (index-failure), and no pass here.
+given-up:
+	@ended=0; home="$$(mktemp -d)"; trap 'rm -rf "$$home"' EXIT; \
+	if cargo-deny --version >/dev/null 2>&1; then \
+	  CARGO_HOME="$$home" cargo-deny check -D index-failure advisories || ended=1; \
+	else echo "given-up: the Rust packages were NOT checked, there is no cargo-deny on the PATH. Run once:" >&2; \
+	     echo "  cargo install --locked cargo-deny@0.22.3" >&2; ended=1; fi; \
+	$(PYTHON) scripts/given_up.py || ended=1; exit $$ended
 
 # Open a draft pull request for the current branch from a file (first line: title; rest: body). The text is checked
 # first, because the edit history of a pull request stays public.   make pr TEXT=/tmp/pr.md
