@@ -153,9 +153,6 @@ latest_version() {
 	esac
 }
 
-TMP=$(mktemp -d)
-trap 'rm -rf "$TMP"' EXIT INT TERM
-
 # Check an archive against a SHA256SUMS file, by the archive's own name.
 check_sum() { # ARCHIVE SUMS
 	command -v sha256sum >/dev/null 2>&1 || die "sha256sum is missing, so the archive cannot be checked: $(package_tool) coreutils"
@@ -307,6 +304,11 @@ from_source() {
 	fi
 	put "$src/target/release"
 }
+
+# Check the folder before anything is fetched, downloaded, built or made, and again in `put` in case it changed.
+check_dir
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT INT TERM
 
 case $MODE in
 archive)
