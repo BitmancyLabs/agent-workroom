@@ -339,6 +339,7 @@ RULES = [
     (APP + "components/app/settings-search.tsx", "page:settings-search"),
     (APP + "components/app/list-control.tsx", "page:network"),
     (APP + "components/app/consent.tsx", "page:setup"),
+    (APP + "components/app/how-it-works.tsx", "page:setup"),
     (APP + "components/app/workspace-choice.tsx", "page:one-workspace"),
     (APP + "components/app/budgets-of.tsx", "page:budget-places page:usage page:workspaces"),
     (APP + "lib/budgets.ts", "page:budget-places"),

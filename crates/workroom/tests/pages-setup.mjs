@@ -1,4 +1,4 @@
-// seconds: 17
+// seconds: 24
 // Setup's account step: it lists what agents can run as and says whether each can run a turn now, adds a model server
 // with Accounts' own form and makes new work run as it, gives new work back to the program's own login, offers an
 // account that was not offered when it is picked, and fits a phone. Setup's side panel shows the settings file as it
@@ -6,7 +6,9 @@
 // what was said a moment ago. With new work on a model server, the network step, "Before you start" and Settings name
 // its server as the one place it reaches. The first task's model menu offers the server's one model, with no price.
 // "Start the task" starts the task, and its side panel names the server. A note that comes in under a
-// pointer at rest goes after its time. Settings names the program's row as the default login's, and says what new work runs as there.
+// pointer at rest goes after its time. The settings file is folded until it is opened, and no step uses a word of the
+// program's insides while it is. "I agree" with the box not ticked is said under the box; a message's bar shows nothing
+// of the page behind setup. Settings names the program's row as the default login's, and says what new work runs as there.
 //   node pages-setup.mjs WORKROOM [PICTURE-FOLDER]
 import http from "node:http";
 import fs from "node:fs";
@@ -23,14 +25,32 @@ const [server, other] = servers.map((s) => `http://127.0.0.1:${s.address().port}
 const close = () => { for (const s of servers) s.close(); };
 const row = (id) => `#su-accounts li[data-account='${id}']`;
 const runsAs = (id) => `!!document.querySelector("#su-accounts li[data-account='${id}'][data-new-work=yes]")`;
+// What a person can read in setup now, with the fields' hints and without what "Before you start" itself says.
+const readable = () => b.evaluate(`(() => { const su = document.querySelector("#setup"), own = ["#su-consent", "#su-consent-intro"].map((s) => su.querySelector(s).innerText).filter(Boolean);
+  return own.reduce((t, x) => t.replace(x, ""), su.innerText) + [...su.querySelectorAll("[placeholder]")].filter((e) => e.checkVisibility()).map((e) => "\\n" + e.placeholder).join(""); })()`);
+const plain = async (step) => { const t = await readable(); ok(t.includes(`Step ${step} of 8`) && !/proxy|hash|allow-?list|\.toml/i.test(t), `step ${step} uses no word of the program's insides`, t); };
+// What shows of the page behind setup, looked for all over the window: neither setup nor the message's bar.
+const behind = () => b.evaluate(`(() => { const seen = new Set(); for (let y = 2; y < innerHeight; y += 8) for (let x = 2; x < innerWidth; x += 24) {
+  const e = document.elementFromPoint(x, y); if (!e?.closest("#setup, #toast")) seen.add(e ? e.tagName + "." + e.className : "nothing"); } return [...seen].join(" | "); })()`);
+const isOpen = () => b.evaluate("document.querySelector('#su-file').checkVisibility()");
 const file = () => fs.readFileSync(`${w.base}/settings.toml`, "utf8");
 try {
   // The steps again, from Settings: the account step is the third, after the machine's checks.
   await w.open("overview");
   await b.click("#settings-open"); await b.click("#setup-open"); await b.wait("#setup:not([hidden])", 5000);
   ok(/Step 1 of 8/.test(await b.text("#su-stepno")) && /Your accounts/.test(await b.text("#su-steps")), "setup has eight steps, one of them the accounts", await b.text("#su-steps"));
-  await b.click("#su-next"); await b.wait(".su-check", 30000);
+  const first = await b.text("#setup [data-step=welcome]");
+  ok(!/Everything stays/.test(first) && /what an agent reads goes to the model you choose/.test(first), "the first screen says that what an agent reads goes to its model", first);
+  ok(await b.evaluate("document.querySelector('#setup .tiles').innerHTML === document.querySelector('#empty .tiles').innerHTML"), "the Overview with no project says the same three things");
+  ok(!await isOpen(), "the settings file is folded at first");
+  await plain(1);
+  await b.click("#su-next"); await b.wait("#su-checks-sum", 30000);
+  await plain(2);
   await b.click("#su-next"); await b.wait(row("claude"), 20000);
+  await plain(3);
+  await b.click("#su-file-fold summary"); await b.wait("#su-file-fold[open]", 5000);
+  const opened = await readable();
+  ok(await isOpen() && /\.toml/.test(opened) && /\$ workroom setup/.test(opened), "opened, it shows the file and the terminal's way", opened);
   ok(/Step 3 of 8/.test(await b.text("#su-stepno")) && /What your agents run as/.test(await b.text("#setup [data-step=accounts]")), "the third step asks what agents run as");
 
   // Agents here get no sign-in of Claude Code's own login (agent.login_file is none): it is what new work runs as, and
@@ -108,6 +128,9 @@ try {
   // The next step is the rules, as before.
   await b.click("#su-next"); await b.wait("#su-rules .su-rule", 5000);
   ok(/Step 4 of 8/.test(await b.text("#su-stepno")), "after the accounts come the rules");
+  ok(await isOpen() && /agent\.default = "spare"/.test(await b.text("#su-file")), "the settings file, once opened, stays open on the next step", await b.text("#su-file"));
+  await b.click("#su-file-fold summary"); await b.until("!document.querySelector('#su-file').checkVisibility()", "the settings file to fold", 5000);
+  await plain(4);
 
   // The network step says what each account reaches, what new work runs as first: the spare server, and only it.
   const otherPlace = new URL(other).host;
@@ -117,6 +140,14 @@ try {
   const reach = await b.text("#su-reach");
   ok(!/Agents reach now/.test(reach) && /Claude Code, in a task you choose it for, reaches nothing\./.test(reach) && /An account on a model server reaches only that server/.test(reach),
     "the network step says new work reaches its own server only, and the program's own login its list", reach);
+  await plain(5);
+  ok(/You have not changed the list above yet/.test(reach) && !/\bfile\b/.test(reach), "a list not changed yet is said to be so, with no word of the file that is folded away", reach);
+  // A place the program refuses is said in the bar at the foot, with nothing of the page behind setup beside it.
+  await b.viewport(1280, 860, false);
+  await b.type("#su-egress", "not a place"); await b.click("#su-egress-add");
+  await b.until("!document.querySelector('#toast').hidden", "the refusal", 10000); await b.settle();
+  ok(await b.evaluate("document.querySelector('#toast').classList.contains('bad')") && (await behind()) === "", "a refusal's bar shows nothing of the page behind setup", await behind());
+  await b.click("#toast-close");
 
   // "Before you start" says the same: new work runs on the server, connecting to it and nowhere else, the account
   // named as the person named it.
@@ -143,9 +174,26 @@ try {
   await b.evaluate("document.querySelector('#su-consent .cs-picture').scrollIntoView()");
   await w.shot("setup-consent-picture-phone.png");
   await b.viewport();
-  await b.click("#su-agree"); await b.click("#su-next");
+  await plain(6);
+  // "I agree" with the box not ticked: said right under the box, in no bar, until the box is ticked.
+  for (const [wide, high, phone] of [[1280, 860, false], [390, 844, true]]) {
+    await b.viewport(wide, high, phone);
+    await b.evaluate("document.querySelector('#su-next').scrollIntoView({ block: 'end' })");
+    ok(await b.text("#su-agree-first") === "", `at ${wide}x${high}, nothing is said before the button is pressed`);
+    await b.click("#su-next"); await b.until("/Tick the box/.test(document.querySelector('#su-agree-first').innerText)", "the sentence under the box", 5000); await b.settle();
+    const [gap, inView, role, bar] = await b.evaluate(`(() => { const s = document.querySelector("#su-agree-first"), r = s.getBoundingClientRect(), box = document.querySelector("label.su-agree").getBoundingClientRect();
+      return [r.top - box.bottom, box.top >= 0 && r.bottom <= innerHeight, s.getAttribute("role"), !document.querySelector("#toast").hidden]; })()`);
+    ok(gap >= 0 && gap < 10 && inView && role === "alert", `at ${wide}x${high}, the sentence stands right under the box, in view, and is read out`, JSON.stringify([gap, inView, role]));
+    ok(!bar && (await behind()) === "", `at ${wide}x${high}, no bar and nothing of the page behind setup shows`, `${bar} ${await behind()}`);
+    await b.click("#su-agree"); await b.until("document.querySelector('#su-agree-first').innerText === ''", "the sentence to go once the box is ticked", 5000);
+    if (!phone) await b.click("#su-agree");
+  }
+  await b.viewport();
+  await b.click("#su-next");
   await b.wait("#setup [data-step=project]:not([hidden])", 10000);
+  await plain(7);
   await b.click("#su-next"); await b.wait("#su-prompt", 5000);
+  await plain(8);
 
   // The first task's model menu offers the server's one model, with no price and no Claude model.
   await b.click("#su-model button");
@@ -199,7 +247,12 @@ try {
   await b.click("#settings-nav [data-section=network]");
   const reachRows = await b.text("#settings-reach");
   ok(new RegExp(`New work runs as Spare server, which reaches ${esc(otherPlace)}\\.`).test(reachRows), "Settings' network section says what each account reaches, new work first", reachRows);
-  await b.click("#settings-close");
+  // The file opened and setup left: the next time it is folded again.
+  await b.click("#setup-open"); await b.wait("#setup:not([hidden])", 5000);
+  await b.click("#su-file-fold summary"); await b.wait("#su-file-fold[open]", 5000);
+  await b.click("#setup-skip"); await b.click("#settings-open"); await b.click("#setup-open"); await b.wait("#setup:not([hidden])", 5000);
+  ok(!await isOpen(), "setup opened again has the settings file folded");
+  await b.click("#setup-skip");
 } catch (e) { close(); await w.done(e); }
 close();
 await w.done();

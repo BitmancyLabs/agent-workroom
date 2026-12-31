@@ -39,6 +39,7 @@ import { toast } from "../lib/toast";
 import { useOpenTask } from "../lib/openTask";
 import { openProjectDialog } from "./AddProject";
 import { useConfirm } from "@/components/workbench/confirm";
+import { HowItWorks } from "@/components/app/how-it-works";
 import { NothingYet } from "@/components/app/nothing-yet";
 import { NothingThere, ShowAllLine, WorkspaceChoice } from "@/components/app/workspace-choice";
 import { EmptyState } from "@/components/workbench/empty-state";
@@ -427,11 +428,7 @@ export function Overview({ el }: { el: HTMLElement }) {
       <div id="empty" className="panel welcome" hidden={!st || hasProjects}>
         <h2 className="text-balance">Your agents work, you decide</h2>
         <p className="dim">Add a project, make a task in it, and start the agent. Each task works on a copy of the project of its own, so nothing in your folder changes until you keep the work. The agent runs in a sandbox: it sees only that copy, and reaches the network only where the Sandbox page says.</p>
-        <div className="tiles">
-          <div className="tile"><b>Agents work behind a wall</b><span className="dim">Each task runs in a sandbox on a copy of your project. Its only network is a proxy you control.</span></div>
-          <div className="tile"><b>You decide</b><span className="dim">Permission asks, questions and finishing come to you. Your rules say what passes without asking.</span></div>
-          <div className="tile"><b>Every step is recorded</b><span className="dim">A hash-chained record you can check at any time.</span></div>
-        </div>
+        <HowItWorks />
         <div className="row"><button id="empty-add" className="primary" type="button" onClick={() => openProjectDialog()}>Add your first project</button><button id="empty-chat" type="button" onClick={() => newTask(CHAT)}>Or just ask an agent: quick chat</button><button id="empty-setup" type="button" onClick={() => openSetup()}>Go through setup</button></div>
       </div>
       <div id="no-project-here" className="mb-4 max-w-[860px]" hidden={!hasProjects || !here || projects > 0}>

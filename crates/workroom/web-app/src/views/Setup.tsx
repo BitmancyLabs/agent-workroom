@@ -12,6 +12,7 @@ import { newest } from "../lib/newest";
 import { useHere } from "../lib/here";
 import { useOrg } from "../lib/org";
 import { closeSetup, stepTo, useStep } from "../lib/openSetup";
+import { byId, useOpen } from "../lib/overlay";
 import { FolderGit2, ShieldCheck } from "lucide-react";
 import { Choose, type Option } from "../lib/Choose";
 import { go } from "../lib/route";
@@ -25,9 +26,10 @@ import { editsOptions, editsRuleOf, modeOf, projectOptions, taskBody } from "./N
 import { defaultOf } from "./settings/controls";
 import { reachLines } from "./settings/Reach";
 import { AccountsStep } from "./SetupAccounts";
+import { HowItWorks } from "../components/app/how-it-works";
 import { ListControl, withPort } from "../components/app/list-control";
 
-const STEPS: [string, string][] = [["welcome", "Welcome"], ["checks", "Check this machine"], ["accounts", "Your accounts"], ["rules", "Your rules"], ["network", "Network allow-list"], ["consent", "Before you start"], ["project", "First project"], ["task", "First task"]];
+const STEPS: [string, string][] = [["welcome", "Welcome"], ["checks", "Check this machine"], ["accounts", "Your accounts"], ["rules", "Your rules"], ["network", "Places agents may reach"], ["consent", "Before you start"], ["project", "First project"], ["task", "First task"]];
 // First tasks that suit any folder (writing, papers, a household's files as much as code), so setup assumes no kind of
 // project: each reads first, and the one that changes something adds one new file the person reads.
 const IDEAS: [string, string, string][] = [
@@ -144,12 +146,12 @@ function Network({ v, setV }: StepProps) {
   return (
     <div id="su-network" className="box stack">
       {/* The list control Settings uses, so a place added here is written as it is there (a port is :443 unless one is given). */}
-      <ListControl label="the network allow-list" items={list} hint="a site, for example registry.npmjs.org (port 443 unless you add :PORT)" normalize={withPort}
+      <ListControl label="the places agents may reach" items={list} hint="a site, for example registry.npmjs.org (port 443 unless you add :PORT)" normalize={withPort}
         empty="Nothing: agents reach no network at all, not even the model's own service." inputId="su-egress" addId="su-egress-add" save={(next) => void save(next)} />
       <div id="su-reach" className="dim small">{reach.length ? <>{reach.map((l) => <div key={l.word} data-word={l.word}>{l.text}</div>)}
         <div>The list above is for an account with no server of its own. An account on a model server reaches only that server, and one with an API key only the key's place.</div></>
         : `Agents reach now: ${now.length ? now.join(", ") : "nothing"}.`}
-        {r.file_value === null ? <div>The list above is the default; adding to it writes it to the file.</div> : null}</div>
+        {r.file_value === null ? <div>You have not changed the list above yet.</div> : null}</div>
       {r.by === "environment" ? <div className="small warn-text">{`${r.variable} is set where Workroom runs, and it wins over the file.`}</div> : null}
       {v.said && r.by !== "environment" ? <div className="banner info">Saved. Agents use it from their next turn. "Before you start", the next step, shows it.</div> : null}
     </div>
@@ -227,6 +229,30 @@ function TaskStep({ form, setForm }: { form: TaskForm; setForm: (f: TaskForm) =>
   );
 }
 
+// The settings file as it is now, with this step's settings marked, for who uses the terminal. It is folded until the
+// person opens it, and stays open from step to step until setup ends.
+function SettingsFile({ v, step }: { v: Settings; step: string }) {
+  const [open, setOpen] = useState(false);
+  const inSetup = useOpen(byId("setup"));
+  useEffect(() => { if (!inSetup) setOpen(false); }, [inSetup]);
+  const mark = ({ accounts: "agent.default", network: "agent.egress", rules: "rules." } as Record<string, string>)[step];
+  const marked = (k: string) => !!mark && (mark.endsWith(".") ? k.startsWith(mark) : k === mark);
+  const fileRows = (v?.settings ?? []).filter((r: any) => r.file_value !== null);
+  return (
+    <details id="su-file-fold" className={`su-file ${open ? "box" : ""}`} open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>For the terminal: the settings file</summary>
+      <div className="row"><b id="su-file-name" className="mono small">{v ? (v.file ? pathBreaks(v.file) : "no settings file") : ""}</b><span className="grow"></span><span className="dim small">live</span></div>
+      <pre id="su-file" className="mono small">
+        {fileRows.length ? fileRows.map((r: any) => <div key={r.key} className={marked(r.key) ? "mark" : undefined}>{`${r.key} = ${r.file_text ?? JSON.stringify(r.file_value)}`}</div>)
+          : <div className="dim"># nothing set yet: every setting has its default</div>}
+        {mark && !fileRows.some((r: any) => marked(r.key)) ? <div className="mark dim">{`# ${mark.replace(/\.$/, ".*")}: not in the file, the defaults`}</div> : null}
+      </pre>
+      <p className="dim small">Settings saved here go to this file, the same one <code>workroom setup</code> and <code>workroom config</code> write.</p>
+      <div className="su-terminal"><div><b>Prefer the terminal?</b><div className="dim small">The same steps, the same settings file.</div></div><code>$ workroom setup</code></div>
+    </details>
+  );
+}
+
 export function Setup() {
   const { i, n } = useStep();
   const st = useAppState();
@@ -238,12 +264,15 @@ export function Setup() {
   // The answer to a change made in a step: newer than any read under way.
   const setV = (now: Settings) => { reads.passed(); showV(now); };
   const [agree, setAgree] = useState(false);
+  // "I agree, continue" was pressed with the box not ticked: said under the box until it is, or the step is left.
+  const [missed, setMissed] = useState(false);
   const [form, setForm] = useState<TaskForm>({ prompt: "", project: "", kind: "", model: "", mode: "" });
   const [projectN, setProjectN] = useState(0);
   const [key] = STEPS[i];
   // Each step reads the settings file afresh (and "Before you start", and the project picker's list).
   useEffect(() => {
     if (!n) return;
+    setMissed(false);
     readV();
     if (key === "consent") loadConsent(false).catch((e) => toast(e.message, true));
     if (key === "project") setProjectN((x) => x + 1);
@@ -251,7 +280,7 @@ export function Setup() {
 
   const next = async () => {
     if (key === "consent" && consent && !consent.accepted) {
-      if (!agree) { toast("Tick the box to say you have read it, or skip setup for now.", true); return; }
+      if (!agree) { setMissed(true); return; }
       if (!(await acceptConsent())) return;
     }
     if (key === "task") {
@@ -276,9 +305,6 @@ export function Setup() {
   };
   const nextWords = i === 0 ? "Start setup" : key === "consent" ? (consent && !consent.accepted ? "I agree, continue" : "Continue")
     : key === "task" ? (projects.length && form.prompt.trim() ? "Start the task" : "Open the Overview") : "Continue";
-  const mark = ({ accounts: "agent.default", network: "agent.egress", rules: "rules." } as Record<string, string>)[key];
-  const marked = (k: string) => !!mark && (mark.endsWith(".") ? k.startsWith(mark) : k === mark);
-  const fileRows = (v?.settings ?? []).filter((r: any) => r.file_value !== null);
   const props = v ? { v, setV } : null;
   return (
     <>
@@ -291,13 +317,8 @@ export function Setup() {
         <div className="su-main">
           <section data-step="welcome" hidden={key !== "welcome"}>
             <h1 className="text-balance">Your agents work, you decide</h1>
-            <p className="dim">Setup takes a few minutes. Everything stays on this machine.</p>
-            <div className="tiles">
-              <div className="tile"><b>Agents work behind a wall</b><span className="dim">Each task runs in a sandbox on a copy of your project. Its only network is a proxy you control.</span></div>
-              <div className="tile"><b>You decide</b><span className="dim">Requests, questions and finishing come to you. Your rules say what passes without asking.</span></div>
-              <div className="tile"><b>Every step is recorded</b><span className="dim">A hash-chained record you can check at any time.</span></div>
-            </div>
-            <div className="box su-terminal"><div><b>Prefer the terminal?</b><div className="dim small">The same steps, the same settings file.</div></div><code>$ workroom setup</code></div>
+            <p className="dim">Setup takes a few minutes. Your projects, settings and the record stay on this computer; what an agent reads goes to the model you choose for it.</p>
+            <HowItWorks />
           </section>
           <section data-step="checks" hidden={key !== "checks"}>
             <h1 className="text-balance">Check this machine</h1>
@@ -314,7 +335,12 @@ export function Setup() {
             <p id="su-consent-intro" className="dim">{consent?.text?.intro ?? ""}</p>
             <div id="su-consent-later" className="banner info" hidden={!consent?.covered}>You changed settings in these steps, and agents can do no more now than when you accepted this: what you accepted still holds.</div>
             <div id="su-consent">{key === "consent" && consent ? <>{consent.accepted ? <div className="banner ok">You have accepted this. It is in the record.</div> : null}<ConsentBody t={consent.text} /></> : null}</div>
-            <label className="su-agree" hidden={!!consent?.accepted}><input id="su-agree" type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} /> I understand what agents can reach and do on this machine.</label>
+            <div hidden={!!consent?.accepted}>
+              <label className="su-agree"><input id="su-agree" type="checkbox" checked={agree} aria-invalid={missed} aria-describedby="su-agree-first"
+                onChange={(e) => { setAgree(e.target.checked); setMissed(false); }} /> I understand what agents can reach and do on this machine.</label>
+              {/* Always there, empty: a screen reader reads out words that come into a live region, seldom one that comes with them. */}
+              <div id="su-agree-first" className="bad-text" role="alert">{missed ? "Tick the box to say you have read it, or skip setup for now." : ""}</div>
+            </div>
           </section>
           <section data-step="rules" hidden={key !== "rules"}>
             <h1 className="text-balance">Your rules</h1>
@@ -322,8 +348,8 @@ export function Setup() {
             {key === "rules" && props ? <Rules {...props} /> : null}
           </section>
           <section data-step="network" hidden={key !== "network"}>
-            <h1 className="text-balance">Network allow-list</h1>
-            <p className="dim">The only places an agent may reach, through a proxy run for each session. Anything else is refused.</p>
+            <h1 className="text-balance">Places agents may reach</h1>
+            <p className="dim">The only places on the internet or your own network that an agent gets to. Anything else is refused.</p>
             {key === "network" && props ? <Network {...props} /> : null}
           </section>
           <section data-step="project" hidden={key !== "project"}>
@@ -343,15 +369,7 @@ export function Setup() {
             <button id="setup-skip" className="link" type="button" onClick={() => { closeSetup(); const c = getConsent(); if (c && !c.accepted) showConsent(); }}>Skip setup and use the page</button>
           </div>
         </div>
-        <aside className="box su-file">
-          <div className="row"><b id="su-file-name" className="mono small">{v ? (v.file ? pathBreaks(v.file) : "no settings file") : ""}</b><span className="grow"></span><span className="dim small">live</span></div>
-          <pre id="su-file" className="mono small">
-            {fileRows.length ? fileRows.map((r: any) => <div key={r.key} className={marked(r.key) ? "mark" : undefined}>{`${r.key} = ${r.file_text ?? JSON.stringify(r.file_value)}`}</div>)
-              : <div className="dim"># nothing set yet: every setting has its default</div>}
-            {mark && !fileRows.some((r: any) => marked(r.key)) ? <div className="mark dim">{`# ${mark.replace(/\.$/, ".*")}: not in the file, the defaults`}</div> : null}
-          </pre>
-          <p className="dim small">Settings saved here go to this file, the same one <code>workroom setup</code> and <code>workroom config</code> write.</p>
-        </aside>
+        <SettingsFile v={v} step={key} />
       </div>
     </>
   );

@@ -1,0 +1,11 @@
+{
+  "date": "2026-12-31",
+  "time": "23:11",
+  "kind": "improved",
+  "title": "Setup speaks plainly, with the settings file folded away",
+  "body": "Setup's steps have the room to themselves and say in plain words what agents can do and where what they read goes. To see the settings file, open \"For the terminal: the settings file\" under any step.",
+  "open": "",
+  "moved": [
+    { "was": "Setup, Network allow-list", "now": "Setup, Places agents may reach" }
+  ]
+}

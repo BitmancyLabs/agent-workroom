@@ -814,32 +814,42 @@ kbd:not(:where(.kit, .kit :not(.legacy, .legacy *), [data-slot])) { font-family:
 .su-top .brand { display:flex; align-items:center; gap:9px; font-weight:700; } .su-top .logo svg { width:20px; height:20px; color:var(--wb-bright); }
 .su-progress { height:2px; background:var(--wb-hairline); } #su-bar { height:2px; background:var(--wb-accent); width:0; }
 @media (prefers-reduced-motion: no-preference) { #su-bar { transition:width var(--wb-dur-slow) var(--wb-ease); } }
-.su-body { display:grid; grid-template-columns:200px minmax(0, 620px) 300px; gap:30px; padding:28px 30px 60px; justify-content:center; align-items:start; }
-.su-steps { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:14px; font-size:13px; color:var(--wb-dim); }
+.su-body { display:grid; grid-template-columns:220px minmax(0, 930px); gap:30px; padding:28px 30px 60px; justify-content:center; align-items:start; }
+.su-steps { grid-row:1 / span 2; list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:14px; font-size:13px; color:var(--wb-dim); }
 .su-steps li { display:flex; align-items:center; gap:10px; } .su-steps li.on { color:var(--wb-ink); font-weight:600; } .su-steps li.done { color:var(--wb-muted); }
 .su-steps .n { width:22px; height:22px; border-radius:50%; border:1px solid var(--wb-panelborder); display:flex; align-items:center; justify-content:center; font-size:11px; flex:none; }
 .su-steps li.on .n { background:var(--wb-accent); border-color:var(--wb-accent); color:var(--primary-foreground); } .su-steps li.done .n { background:var(--ok-soft); border-color:var(--ok-line); color:var(--ok); }
 .su-main { display:flex; flex-direction:column; gap:14px; min-width:0; }
 .su-main section { display:flex; flex-direction:column; gap:12px; }
 .su-main h1 { font-size:24px; } .su-main p { margin:0; }
-.su-terminal { display:flex; justify-content:space-between; align-items:center; gap:12px; }
-.su-terminal code { border:1px solid var(--wb-panelborder); border-radius:7px; padding:6px 10px; background:var(--panel2); }
+.su-terminal { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px; margin-top:12px; }
+.su-terminal code { white-space:nowrap; border:1px solid var(--wb-panelborder); border-radius:7px; padding:6px 10px; background:var(--panel2); }
 .su-check { display:flex; gap:12px; align-items:flex-start; padding:10px 0; border-top:1px solid var(--wb-hairline); }
 .su-check:first-child { border-top:0; }
 .su-check .sign { width:22px; height:22px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:12px; flex:none; background:var(--hover2); }
 .su-check .sign.ok { background:var(--ok-soft); color:var(--ok); } .su-check .sign.warn { background:var(--warn-soft); color:var(--warn); } .su-check .sign.bad { background:var(--bad-soft); color:var(--bad); }
 .su-agree { display:flex; gap:10px; align-items:center; }
+#su-agree-first { padding-left:30px; font-size:13px; }
 .su-ideas { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
 .su-idea { display:flex; flex-direction:column; gap:3px; text-align:left; cursor:pointer; }
 .su-idea:hover { border-color:var(--wb-panelborder); }
 .su-nav { margin-top:6px; }
-.su-file { position:sticky; top:20px; }
+/* The settings file: folded, a quiet line under the step, which has the whole width beside the list of steps; opened, a
+   panel of its own to the right. */
+.su-file { grid-column:2; margin-top:-16px; }
+.su-file summary { cursor:pointer; padding:10px 0; font-size:12.5px; color:var(--wb-muted); }
+.su-file[open] { grid-column:3; grid-row:1; position:sticky; top:20px; margin-top:0; }
+.su-file[open] summary { padding:0 0 10px; }
+.su-body:has(> .su-file[open]) { grid-template-columns:220px minmax(0, 600px) 300px; }
 .su-file pre { margin:10px 0; line-height:1.6; }
 .su-file .row { flex-wrap:nowrap; align-items:flex-start; }
 .su-file .row b { flex:1; min-width:0; overflow-wrap:break-word; }
 .su-file .mark { background:var(--wb-tint); color:var(--wb-highlight); border-radius:3px; }
-@media (max-width: 1100px) { .su-body { grid-template-columns:180px minmax(0, 1fr); } .su-file { grid-column:2; position:static; } }
-@media (max-width: 700px) { .su-body { grid-template-columns:minmax(0, 1fr); padding:16px; } .su-steps { display:none; } .su-file { grid-column:1; } .su-ideas { grid-template-columns:1fr; } }
+@media (max-width: 1100px) { .su-body, .su-body:has(> .su-file[open]) { grid-template-columns:180px minmax(0, 1fr); } .su-file[open] { grid-column:2; grid-row:auto; position:static; } }
+@media (max-width: 700px) { .su-body, .su-body:has(> .su-file[open]) { grid-template-columns:minmax(0, 1fr); padding:16px; } .su-steps { display:none; } .su-file, .su-file[open] { grid-column:1; } .su-ideas, .su-main .tiles { grid-template-columns:1fr; } }
+/* A message's bar stands beside the side column, and setup ends above it: with the column out of the way the bar takes
+   the whole width, and nothing of the page behind setup shows next to it. */
+body:has(> .setup-screen:not([hidden])) #app [data-slot=sidebar] { display:none !important; }
 .su-rule { display:flex; gap:14px; align-items:center; padding:10px 0; border-top:1px solid var(--wb-hairline); }
 .su-rule:first-child { border-top:0; }
 .su-rule select { min-width:150px; }
