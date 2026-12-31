@@ -3001,6 +3001,10 @@ Each program's maker sets what it may be used for. As read on 2026-12-13:
   each turn and ended with it. That run found that 1.0.4's launcher on `PATH` hands on to a second one, which
   Workroom now follows.
   A stand-in install (`make test-flow`) checks how it is found, started and shown.
+- `tests/install/newest_agents.py WORKROOM` tries the programs found on `PATH`, without a sign-in: Claude Code, Pi and
+  Hermes Agent do a whole turn with one command on a stand-in model server, and Copilot CLI and Antigravity CLI start,
+  answer `initialize` and are shown as not signed in. It does not show that a real model answers, that a sign-in works,
+  or anything Copilot CLI and Antigravity CLI do after signing in.
 - Not yet: a full turn of a real model with Copilot CLI, and a command of a real agent's own that looks for the
   sign-in inside the sandbox.
 
