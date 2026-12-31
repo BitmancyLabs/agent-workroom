@@ -9,8 +9,8 @@ on:
     # commit that changes .github/. It is tested in full: that run is what the agent learns from.
     branches: [main, "workroom-check/**"]
   # A pull request runs the quick part: the text and secret checks, and lint with the unit tests (about three minutes,
-  # one job). The long checks (flow, page, phone, old git) wait for the merge queue, which runs them on exactly what
-  # lands. A pull request was once tested in full on every push, and then again in the queue whenever main had moved:
+  # one job). The long checks (flow, page, phone, old git, Quick start) wait for the merge queue, which runs them on
+  # exactly what lands. A pull request was once tested in full on every push, and then again in the queue whenever main had moved:
   # three full runs and more for one change, which kept every job of every contributor waiting for a free runner.
   pull_request:
     types: [opened, edited, synchronize, reopened]
@@ -94,7 +94,7 @@ jobs:
   #
   # This job runs every time: it is what a pull request learns from before the queue. On main after the queue, where the
   # same files were tested a moment ago, it runs only to fill Rust's cache, when there is none yet for this toolchain and
-  # these crates; else its steps are left out and it ends in seconds. The four long jobs below run where a change is tested in full: in the merge queue, on a
+  # these crates; else its steps are left out and it ends in seconds. The five long jobs below run where a change is tested in full: in the merge queue, on a
   # Workroom task's check branch, when someone asks ("Run workflow"), and on pull requests only where the variable
   # CI_PULL_REQUESTS says `full`. Each of them and `checks` carry the same condition, word for word (a test of the
   # checks keeps it so). Not on main after the queue: that tree was tested there.
@@ -331,11 +331,47 @@ jobs:
           git --version | grep -q '^git version 2\.34\.' || { echo "::error::expected Ubuntu 22.04's git 2.34: $(git --version)"; exit 1; }
           cargo test -p worktree --locked
 
+  quick-start:
+    # README.md's Quick start as a newcomer runs it, in a bare Ubuntu 24.04 container, where the change touches what it
+    # is made of; any other change ends here in seconds. nightly.yml runs the published one every night.
+    name: the README's Quick start
+    if: ${{ github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/workroom-check/') || (github.event_name == 'pull_request' && vars.CI_PULL_REQUESTS == 'full') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Is this run still wanted?
+        run: scripts/ci_still_wanted.sh
+      - name: Does the change touch the Quick start?
+        # Only a clear "no difference" from the base leaves the rest out: a base that cannot be fetched or compared does not.
+        id: look
+        env:
+          BASE: ${{ github.event.merge_group.base_sha || 'refs/heads/main' }}
+          GIT_TERMINAL_PROMPT: 0
+        run: |
+          if timeout 60 git fetch -q --depth 1 origin "$BASE" && git diff --quiet FETCH_HEAD HEAD -- \
+              README.md scripts/install.sh scripts/build_page.sh rust-toolchain.toml \
+              tests/install/quick_start.sh .github/workflows/ci.yml; then
+            echo "Nothing the Quick start is made of differs from the base ($BASE)."
+            echo "same=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Let programs in the container make user namespaces
+        if: steps.look.outputs.same != 'true'
+        # A new Ubuntu 24.04 restricts them, and `workroom doctor` prints the AppArmor profile that lets the sandbox start.
+        # A container cannot load a profile, so this one step of a new Ubuntu is not tried here: nightly.yml's job
+        # `service` tries it.
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Run the Quick start of this change
+        if: steps.look.outputs.same != 'true'
+        run: bash tests/install/quick_start.sh
+
   checks:
     # The check the branch rules require. It passes only when each job the run owes passed: lint always, and the long
     # jobs wherever the run tests in full (the condition they carry). Only where it does not, a long job may have
     # been left out; in the merge queue none may.
-    needs: [names, lint, flow, page, phone, old-git]
+    needs: [names, lint, flow, page, phone, old-git, quick-start]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -347,14 +383,14 @@ jobs:
           FULL: ${{ github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/workroom-check/') || (github.event_name == 'pull_request' && vars.CI_PULL_REQUESTS == 'full') }}
           NAMES: ${{ needs.names.result }}
           LINT: ${{ needs.lint.result }}
-          LONG: ${{ needs.flow.result }} ${{ needs.page.result }} ${{ needs.phone.result }} ${{ needs.old-git.result }}
+          LONG: ${{ needs.flow.result }} ${{ needs.page.result }} ${{ needs.phone.result }} ${{ needs.old-git.result }} ${{ needs.quick-start.result }}
         run: |
-          echo "in full: ${FULL}; private names: ${NAMES}; lint: ${LINT}; flow, page, phone, old-git: $LONG"
+          echo "in full: ${FULL}; private names: ${NAMES}; lint: ${LINT}; flow, page, phone, old-git, quick-start: $LONG"
           # "private names" is left out only on a workroom-check/ push, which gets no secret.
           case "$NAMES/$GITHUB_REF" in success/*|skipped/refs/heads/workroom-check/*) ;; *) echo "::error::the private-name check did not pass ($NAMES)"; exit 1;; esac
           if [ "$LINT" != success ]; then echo "::error::lint, unit tests, licences did not pass ($LINT)"; exit 1; fi
           set -- $LONG
-          if [ $# -ne 4 ]; then echo "::error::a long job gave no result ($LONG)"; exit 1; fi
+          if [ $# -ne 5 ]; then echo "::error::a long job gave no result ($LONG)"; exit 1; fi
           for r in "$@"; do
             if [ "$r" = success ] || { [ "$FULL" = false ] && [ "$r" = skipped ]; }; then continue; fi
             echo "::error::a part of make ci did not pass ($r)"; exit 1

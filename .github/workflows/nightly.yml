@@ -1,5 +1,6 @@
 # Every night: build the release archive on Ubuntu 22.04 (as release.yml does), install it in a clean Ubuntu 24.04
 # container, check the narrow AppArmor fix from `workroom doctor --json`, and judge the systemd user service from it.
+# Beside that, run the README's published Quick start: Ubuntu's packages, rustup and Node.js change without a change here.
 # Never runs in the merge queue and no rule waits for it.
 name: Nightly
 
@@ -8,7 +9,7 @@ on:
     - cron: "23 7 * * *"
   workflow_dispatch:
   pull_request:
-    paths: [".github/workflows/nightly.yml", "tests/install/archive_install.sh", "tests/install/narrow_apparmor_fix.py", "tests/install/service_live.py", "scripts/install.sh"]
+    paths: [".github/workflows/nightly.yml", "tests/install/archive_install.sh", "tests/install/narrow_apparmor_fix.py", "tests/install/service_live.py", "tests/install/quick_start.sh", "scripts/install.sh"]
 
 permissions:
   contents: read
@@ -111,8 +112,22 @@ jobs:
           WORKROOM_SERVICE_TEST: required
         run: python3 tests/install/service_live.py "$HOME/.local/bin/workroom"
 
+  quick-start:
+    # What main publishes, not this checkout: only the script itself is from here.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: { persist-credentials: false }
+      - name: Let programs in the container make user namespaces
+        # A container cannot load an AppArmor profile, so the one step of a new Ubuntu that lets the sandbox start is not
+        # tried here: the job `service` tries it.
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Run the published Quick start
+        run: bash tests/install/quick_start.sh --published
+
   tell:
-    needs: [build, clean, service]
+    needs: [build, clean, service, quick-start]
     if: ${{ always() && github.event_name == 'schedule' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -123,7 +138,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RESULTS: ${{ needs.build.result }} ${{ needs.clean.result }} ${{ needs.service.result }}
+          RESULTS: ${{ needs.build.result }} ${{ needs.clean.result }} ${{ needs.service.result }} ${{ needs.quick-start.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail

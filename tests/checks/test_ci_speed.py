@@ -140,7 +140,7 @@ class FullRunTest(unittest.TestCase):
     FULL = ("github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' || "
             "startsWith(github.ref, 'refs/heads/workroom-check/') || "
             "(github.event_name == 'pull_request' && vars.CI_PULL_REQUESTS == 'full')")
-    LONG = ["flow", "page", "phone", "old-git"]
+    LONG = ["flow", "page", "phone", "old-git", "quick-start"]
 
     def setUp(self):
         self.text = (ROOT / ".github/workflows/ci.yml").read_text()
@@ -194,10 +194,12 @@ class FullRunTest(unittest.TestCase):
 
     def test_the_required_check_waits_for_every_job(self):
         checks = self.jobs["checks"]
-        self.assertIn("\n    needs: [names, lint, flow, page, phone, old-git]\n", checks)
+        self.assertIn("\n    needs: [names, lint, flow, page, phone, old-git, quick-start]\n", checks)
         self.assertIn("\n    if: always()\n", checks)
+        for name in self.LONG:
+            self.assertRegex(checks, r"\n          LONG: .*\$\{\{ needs\." + name + r"\.result \}\}", name)
 
-    def verdict(self, full, lint="success", long="success success success success", names="success", ref="refs/heads/x"):
+    def verdict(self, full, lint="success", long="success success success success success", names="success", ref="refs/heads/x"):
         script = re.search(r"^        run: \|\n((?:          .*\n|\n)+)", self.jobs["checks"] + "\n", re.M).group(1)
         script = "".join(line[10:] if line.strip() else "\n" for line in script.splitlines(True))
         env = {"PATH": "/usr/bin:/bin", "FULL": full, "LINT": lint, "LONG": long, "NAMES": names, "GITHUB_REF": ref}
@@ -205,14 +207,14 @@ class FullRunTest(unittest.TestCase):
         return subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True, text=True).returncode
 
     def test_in_the_merge_queue_no_job_may_be_left_out(self):
-        left_out = "skipped skipped skipped skipped"
+        left_out = "skipped skipped skipped skipped skipped"
         self.assertEqual(self.verdict("true"), 0)
         for what, change in {
             "the long jobs left out": {"long": left_out},
-            "one long job left out": {"long": "success success skipped success"},
-            "a long job failed": {"long": "success failure success success"},
-            "a long job stopped": {"long": "success success success cancelled"},
-            "a long job without a result": {"long": "success success success"},
+            "one long job left out": {"long": "success success skipped success success"},
+            "a long job failed": {"long": "success failure success success success"},
+            "a long job stopped": {"long": "success success success success cancelled"},
+            "a long job without a result": {"long": "success success success success"},
             "lint failed": {"lint": "failure"},
             "lint left out": {"lint": "skipped"},
             "the private names left out": {"names": "skipped"},
@@ -224,18 +226,18 @@ class FullRunTest(unittest.TestCase):
             self.assertEqual(self.verdict("", long=left_out), 1)
 
     def test_a_pull_request_passes_on_the_quick_part_alone(self):
-        left_out = "skipped skipped skipped skipped"
+        left_out = "skipped skipped skipped skipped skipped"
         self.assertEqual(self.verdict("false", long=left_out), 0)
         self.assertEqual(self.verdict("false", long=left_out, lint="failure"), 1)
         self.assertEqual(self.verdict("false", long=left_out, lint="skipped"), 1)
         self.assertEqual(self.verdict("false", long=left_out, names="failure"), 1)
-        self.assertEqual(self.verdict("false", long="skipped failure skipped skipped"), 1)
+        self.assertEqual(self.verdict("false", long="skipped failure skipped skipped skipped"), 1)
 
     def test_a_check_branch_passes_without_the_private_names_only(self):
         check = "refs/heads/workroom-check/t12"
         self.assertEqual(self.verdict("true", names="skipped", ref=check), 0)
         self.assertEqual(self.verdict("true", names="failure", ref=check), 1)
-        self.assertEqual(self.verdict("true", names="skipped", ref=check, long="skipped skipped skipped skipped"), 1)
+        self.assertEqual(self.verdict("true", names="skipped", ref=check, long="skipped skipped skipped skipped skipped"), 1)
 
     def test_no_run_vouches_for_another(self):
         """The queue once left out a tree its pull request's run had passed, told by an artifact of that run. A pull
@@ -298,10 +300,90 @@ class RunNobodyWaitsForTest(unittest.TestCase):
 
     def test_the_jobs_that_take_minutes_ask_first(self):
         text = (ROOT / ".github/workflows/ci.yml").read_text()
-        for job in ("lint", "flow", "page", "phone", "old-git"):
+        for job in ("lint", "flow", "page", "phone", "old-git", "quick-start"):
             steps = re.search(rf"^  {job}:\n(.*?)(?=^  \S)", text, re.M | re.S)[1].split("\n      - ")[1:]
             after = next(i for i, s in enumerate(steps) if s.startswith("uses: actions/checkout@")) + 1
             self.assertIn("run: scripts/ci_still_wanted.sh", steps[after], job)
+
+
+class QuickStartRunsWhereItIsTouchedTest(unittest.TestCase):
+    """The job `quick-start` ends early only when it is clear that nothing the Quick start is made of has changed."""
+
+    FILES = ["README.md", "scripts/install.sh", "scripts/build_page.sh", "rust-toolchain.toml",
+             "tests/install/quick_start.sh", ".github/workflows/ci.yml"]
+
+    def setUp(self):
+        job = SecretJobsRunNoChangeCodeTest.jobs((ROOT / ".github/workflows/ci.yml").read_text())["quick-start"]
+        self.steps = SecretJobsRunNoChangeCodeTest.steps(job)
+        self.look = next(s for s in self.steps if "\n        id: look\n" in s)
+        script = re.search(r"^        run: \|\n((?:          .*\n?)+)", self.look, re.M).group(1)
+        self.script = "".join(line[10:] for line in script.splitlines(True))
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = pathlib.Path(folder.name)
+        self.git("init", "-q", "-b", "main", "there")
+        for name in [*self.FILES, "docs/other.md"]:
+            self.write(name, "as it was\n")
+        self.base = self.commit()
+        self.git("checkout", "-q", "-b", "change", at="there")
+
+    def git(self, *args, at="."):
+        r = subprocess.run(["git", "-c", "commit.gpgsign=false", "-c", "user.name=T", "-c", "user.email=t@example.com", *args],
+                           cwd=self.folder / at, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.strip()
+
+    def write(self, name, text):
+        path = self.folder / "there" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def commit(self):
+        self.git("add", "-A", at="there")
+        self.git("commit", "-q", "-m", "x", at="there")
+        return self.git("rev-parse", "HEAD", at="there")
+
+    def ends_early(self, base):
+        """The step as GitHub runs it, in a checkout one commit deep: whether it leaves the rest of the job out."""
+        for old in ("here", "output"):
+            subprocess.run(["rm", "-rf", self.folder / old], check=True)
+        self.git("clone", "-q", "--depth", "1", "--branch", "change", f"file://{self.folder}/there", "here")
+        output = self.folder / "output"
+        output.touch()
+        env = {"PATH": os.environ["PATH"], "BASE": base, "GIT_TERMINAL_PROMPT": "0", "GITHUB_OUTPUT": str(output)}
+        r = subprocess.run(["bash", "-e", "-c", self.script], cwd=self.folder / "here", env=env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(output.read_text(), ("", "same=true\n"))
+        return output.read_text() != ""
+
+    def test_a_change_to_none_of_the_files_ends_early(self):
+        self.write("docs/other.md", "changed\n")
+        self.commit()
+        self.assertTrue(self.ends_early("refs/heads/main"))
+        self.assertTrue(self.ends_early(self.base), "the merge queue names its base by the commit")
+
+    def test_a_change_to_any_of_the_files_runs(self):
+        for name in self.FILES:
+            with self.subTest(name):
+                self.git("reset", "-q", "--hard", self.base, at="there")
+                self.write(name, "changed\n")
+                self.commit()
+                self.assertFalse(self.ends_early("refs/heads/main"))
+                self.assertFalse(self.ends_early(self.base))
+
+    def test_a_base_that_is_not_there_runs(self):
+        for base in ("d" * 40, "refs/heads/gone"):
+            self.assertFalse(self.ends_early(base), base)
+
+    def test_what_the_job_does_with_the_answer(self):
+        self.assertIn("\n          BASE: ${{ github.event.merge_group.base_sha || 'refs/heads/main' }}\n", self.look)
+        at = self.steps.index(self.look)
+        self.assertEqual(at, 2, "after the checkout and scripts/ci_still_wanted.sh")
+        self.assertNotIn("\n        if:", "".join(self.steps[:at + 1]))
+        for step in self.steps[at + 1:]:
+            self.assertIn("\n        if: steps.look.outputs.same != 'true'\n", step)
+        self.assertIn("run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0", self.steps[-2])
+        self.assertIn("run: bash tests/install/quick_start.sh", self.steps[-1])
 
 
 class CachesAreWrittenFromMainTest(unittest.TestCase):

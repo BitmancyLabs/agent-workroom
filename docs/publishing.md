@@ -98,8 +98,10 @@ that changes the workflow or one of the files it tries). It never runs in the me
 rule waits for it. It builds the archive and `SHA256SUMS` on Ubuntu 22.04 for x86-64 and ARM64, installs each in a
 clean Ubuntu 24.04 container with no compiler or Node.js (`tests/install/archive_install.sh`), and on Ubuntu 24.04
 runners checks the narrow AppArmor fix printed by `workroom doctor --json` and runs `tests/install/service_live.py` on
-the installed archive. A failing scheduled run comments on (or opens) the one open issue labelled `nightly-failed`,
-titled "The nightly run fails"; a passing one closes it.
+the installed archive. It also runs the README's Quick start as `main` publishes it, in a bare Ubuntu 24.04 container
+(`tests/install/quick_start.sh --published`); before the merge, the job `quick-start` in `ci.yml` runs the changed one
+when a change touches the README, the installer or another file that job names. A failing scheduled run comments on (or
+opens) the one open issue labelled `nightly-failed`, titled "The nightly run fails"; a passing one closes it.
 
 No release is built on a personal machine, and no publishing key is stored on one. A published version is never
 changed: a bad one is marked as such and followed by a new one.

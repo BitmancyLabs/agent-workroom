@@ -1,0 +1,32 @@
+name: Something is wrong
+description: Workroom runs, and does something it should not.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. Take out names, addresses and folder names you do not want others to read.
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened, and what did you expect?
+      description: The steps that lead to it, from where you were. A picture helps.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Which version?
+      description: "`workroom --version` prints it. If you built it from the source, the commit too."
+    validations:
+      required: true
+  - type: input
+    id: agent
+    attributes:
+      label: Which agent program or model, if it was about an agent?
+      placeholder: Claude Code 2.1, or Model only on Ollama
+  - type: textarea
+    id: doctor
+    attributes:
+      label: What does `workroom doctor` say?
+      render: text
