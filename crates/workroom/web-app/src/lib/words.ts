@@ -2,8 +2,8 @@
 // figures in figures.ts.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { getAppState } from "./appState";
-import { anyWorks, canChoose, couldNotStart, isOpenAttempt, isTrial } from "./attempts";
-import { hasAnswer, isAside, isMakers, moveOf } from "./move";
+import { anyWorks, couldNotStart, isOpenAttempt, isTrial } from "./attempts";
+import { isAside, isMakers, moveOf } from "./move";
 import { restEnds } from "./time";
 
 export const capital = (x: unknown) => String(x ?? "").replace(/^./, (c) => c.toUpperCase());
@@ -195,41 +195,75 @@ export const finishTitle = (base: string, online = false, several = false) => on
   ? "Sends the task's work online as a pull request. Your project folder stays as it is until it is merged there; you are asked first."
   : several ? "Puts the work into each project it changes. Nothing goes in unless all of it fits; you are asked first."
   : `Adds the task's work to ${base} in your project folder. In git words: merges the task's branch into ${base}; you are asked first.`;
+/** The page's stage for each word the server says of where a task stands (`move.why`): `word_for` in engine/standing.rs,
+ *  `whose_move.rs`, `word_of_files` in maker.rs and `say_choice` in attempts_row.rs. A new word there needs its stage here:
+ *  tests/web-lib.mjs reads both. The closed ones come from the task's own state (`stageOf`). */
+export const STAGE_OF: Record<string, string> = {
+  // A request that is open is said first (`stageOf`): what is left to this word is a folder the agent asked to read.
+  asks: "yours",
+  held: "held", decide: "yours", choice: "yours", choose: "yours", line_stands: "yours",
+  working: "busy", not_started: "new",
+  before_you_start: "resting", resting: "resting", restarting: "resting", starts_later: "resting", agent_paused: "resting",
+  in_line: "line", waits_for_room: "line", waits_for_tasks: "line", waits_for_items: "rest",
+  line_to_finish: "finishing", online: "online", online_back: "yours", sent_back: "yours",
+  failed: "failed", stopped: "yours", interrupted: "yours", check_failed: "yours", check_unsure: "yours", quick_check_found: "yours",
+  ready: "yours", answer: "answer", answered: "chat", ended: "ended",
+  // `finishing`: merged, and the project's command after Finish runs.
+  finishing: "finished", finished: "finished", done: "closed", discarded: "other",
+};
+const NEXT_TURN_WAITS = ["before_you_start", "resting", "restarting", "starts_later", "agent_paused", "in_line"];
+const inFinish = (t: any) => (finishPlace(t)!.still ? theirs(t) : finishPlace(t)!.state === "online" ? "online" : "finishing");
+/** Where a task stands, for the page: the server's word through `STAGE_OF`. A line of its own has only what the word does
+ *  not say ("More"), and where the page and the server name different things of the same task today ("Differs"): those
+ *  keep what the page shows until it is decided which of the two is right. */
 export function stageOf(t: any) {
-  // The person has put aside what it waits for, whatever that is (lib/putAside.ts).
+  // More: the word stays what the task waits for, while the person has put that aside (lib/putAside.ts).
   if (isAside(t)) return "aside";
+  // More: `asks` is also said of a folder the agent wants to read, which is no request to answer in the task.
   if (t.pending > 0) return "asks";
-  // All attempts at one piece of work have ended, whatever each came to, or the start of one was refused.
-  if (canChoose(t) && moveOf(t).who === "you" || couldNotStart(t)) return "yours";
-  if (isHeld(t)) return "held";
-  if (choiceWaits(t)) return theirs(t);
-  if (lineOf(t)) return "line";
-  // Finished, and waiting for its turn to go in. Where the line stands still for the person, it is theirs.
-  if (finishWaits(t) && t.state !== "working") return finishPlace(t)!.still ? theirs(t) : finishPlace(t)!.state === "online" ? "online" : "finishing";
-  // An item the workflow could not take on (its step's agent did not start) or that asks the person waits on them,
-  // even before its first turn; not once it is merged or discarded, whose flow may still say it waited (the server's
-  // own status asks the same: open and waiting).
-  if (t.state !== "working" && !isClosed(t) && ["flagged", "asked"].includes(flowOf(t).waiting ?? "")) return theirs(t);
-  if (isResting(t)) return "resting";
-  if (waitsForCheck(t)) return "checking";
-  if (waitsForCommand(t)) return "command";
-  if (t.state === "new") return "new";
+  // More: the server says no word of a closed task. Its work may still be on its way in.
+  if (isClosed(t)) return finishWaits(t) ? inFinish(t) : STAGE_OF[t.state === "merged" ? "finished" : t.state];
+  // More: such a choice also waits beside another word that stops work (`before_you_start`).
+  const why = choiceWaits(t) ? "choice" : moveOf(t).why;
+  const says = (...words: string[]) => words.includes(why);
+  const stage = STAGE_OF[why];
+  if (!stage) return "other";
+  if (says("choice", "choose")) return theirs(t);
+  // Differs: the server says `working` while something is at a held task, such as letting it in.
+  if (says("working") && isHeld(t)) return "held";
+  // More: a turn that waits in line for room may have the word of what else holds it. Differs: the server names the line
+  // of finished work, or that the task was sent back, first; and it still says `in_line` while the turn is being started,
+  // when the task has no `line` any more: until the turn runs, the page shows what it would without that turn.
+  if (lineOf(t) && !says("held")) return "line";
   if (t.state === "working") return "running";
-  // Whose move it is, and why, the server says (lib/move.ts): somebody else's comes before what the turn left.
+  // Differs: finished work that waits to go in is said before what holds or does the next turn, and as at rest where the
+  // project's folder can't be read. Online it is the person's, also where the server leaves it to its maker.
+  if (says(...NEXT_TURN_WAITS, "working", "line_to_finish", "online_back") && finishWaits(t)) return inFinish(t);
+  // Differs: so is a workflow that waits for the person.
+  if (says(...NEXT_TURN_WAITS, "working", "online_back") && ["flagged", "asked"].includes(flowOf(t).waiting ?? "")) return theirs(t);
+  // Differs: and a next turn that waits, before what is still at the task.
+  if (says("working") && isResting(t)) return "resting";
+  // More: `working` is also a workflow that waits for the check, or for its command's place. Differs: the others are not.
+  if (says("working", "online_back", "in_line") && waitsForCheck(t)) return "checking";
+  if (says("working", "online_back", "in_line") && waitsForCommand(t)) return "command";
+  // More: a start that was refused is the person's. Differs: before its first turn a task is new, whatever is at it.
+  if (t.state === "new" && says("not_started", "working", "waits_for_items", "in_line")) return couldNotStart(t) ? "yours" : "new";
+  // More: whose move it is. Somebody else's comes before what the turn left.
   if (isMakers(t)) return "maker";
-  if (turnFailed(t)) return "failed";
-  if (finishBack(t)) return theirs(t);
-  // A quick chat that answered waits on nothing: it is read when the person comes back to it.
-  if (t.chat && t.state === "idle") return "chat";
-  if (finishLeft(t)) return "finish";
-  // Done in its workflow with nothing on its branch: nothing waits on the person.
-  if (doneNothingLeft(t)) return "ended";
-  // Its turn has ended and its check or its workflow is still at it.
-  if (t.state === "idle" && moveOf(t).why === "working") return "busy";
-  if (t.state === "idle") return atRest(t) ? "rest" : hasAnswer(t) ? "answer" : "yours";
-  if (t.state === "merged") return "finished";
-  if (t.state === "done") return "closed";
-  return "other";
+  // The words that leave more to say of a task whose turn has ended.
+  if (["busy", "rest", "ended", "yours", "answer", "line"].includes(stage) && !says("decide", "line_stands")) {
+    // Differs: what the last turn or Finish left is said before what goes on since, before a folder asked for, and before
+    // what became of its pull request.
+    if (turnFailed(t)) return "failed";
+    if (finishBack(t)) return theirs(t);
+    // More: a quick chat waits on nothing, also when its turn was cut: it is read when the person comes back to it.
+    if (t.chat) return "chat";
+    // More: done in its own workflow, where Finish is left. Without a change nothing waits on the person.
+    if (finishLeft(t)) return "finish";
+    if (doneNothingLeft(t)) return "ended";
+  }
+  // More: the word stays when it is nobody's move, such as of a task the person has archived.
+  return ["yours", "answer", "line"].includes(stage) && atRest(t) ? "rest" : stage;
 }
 // Whether a task stands with those not started: also one whose first turn starts by itself later, and says why beside it.
 export const notStarted = (t: any) => stageOf(t) === "new" || (t.state === "new" && stageOf(t) === "resting");
