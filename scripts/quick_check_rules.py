@@ -527,6 +527,9 @@ RULES = [
     ("scripts/vendored.sha256", "checks:vendored"),
     # Run by crates/workroom/tests/sign_in_rules.rs.
     ("scripts/known_services.py", "checks:known_services"),
+    ("scripts/given_up*", "checks:given_up"),
+    # Read by cargo-deny alone, which needs the network: `make given-up`.
+    ("deny.toml", "none"),
     ("scripts/sign_in_check.py", "unit:workroom"),
     ("tests/install/quick_start.sh", "install"),
     ("tests/install/test_*", "install"),
