@@ -297,10 +297,12 @@ fn anchored_now(conn: &rusqlite::Connection) -> Result<Option<Anchored>, String>
     Ok(Some((upto, intent)))
 }
 
-/// What the settings folder holds beside its settings file: the default organization's `org.md`, the other
-/// organizations, named agents, workflows and prompts. When the settings folder is the data folder itself, or the
-/// settings file cannot be read (so what it points to is not known), only these and the settings file are copied.
-const SETTINGS_ENTRIES: &[&str] = &["org.md", "orgs", "agents", "workflows", "prompts"];
+/// What the settings folder holds beside its settings file: what is the default organization's, and the folder of the
+/// others. When the settings folder is the data folder itself, or the settings file cannot be read (so what it points to
+/// is not known), only these and the settings file are copied.
+fn beside_the_file() -> impl Iterator<Item = &'static str> {
+    crate::orgs::PARTS.into_iter().chain(["orgs"])
+}
 
 /// Copy the settings folder of the settings file `file` into `to`, without the data folder `home` (a real path). Both
 /// are compared by their real paths, so a settings folder named another way (a relative `WORKROOM_CONFIG`, a link,
@@ -348,7 +350,7 @@ fn copy_settings(
         let mut bytes = 0;
         // The secrets beside the file are gone through as well, so that they are named as they are elsewhere.
         let entries = std::iter::once(real_file.clone())
-            .chain(SETTINGS_ENTRIES.iter().map(|n| dir.join(n)))
+            .chain(beside_the_file().map(|n| dir.join(n)))
             .chain(secrets::beside(&real_file));
         for path in entries {
             if let Some(name) = path.file_name() {
@@ -360,7 +362,7 @@ fn copy_settings(
             add_named(
                 &mut c.left_out,
                 "settings: the settings file could not be read, so only it and the organizations, named agents, \
-                 workflows and prompts beside it were copied",
+                 workflows, prompts, goals and workspaces beside it were copied",
             );
         }
         bytes
@@ -858,6 +860,36 @@ mod tests {
         let made = make(&home, Some(&file), 7, crate::cron::utc(2026, 12, 17, 9, 5)).unwrap();
         let got = files_in(&home.join(FOLDER).join(&made.name).join("settings"));
         assert_eq!(got, ["config.toml", "prompts/build.md"]);
+    }
+
+    /// What the built-in organization has beside the settings file is the same whatever state that file is in.
+    #[test]
+    fn all_that_is_read_beside_a_settings_file_that_cannot_be_read_is_backed_up() {
+        let t = testdir::TestDir::new("wr-backup", "goals");
+        let home = data_folder(t.path());
+        let settings = t.path().join("settings");
+        let mut beside: Vec<String> = crate::orgs::PARTS
+            .iter()
+            .map(|part| match *part {
+                "org.md" => part.to_string(),
+                "workspaces" => format!("{part}/marketing/workspace.md"),
+                _ => format!("{part}/front-end.md"),
+            })
+            .collect();
+        beside.push("orgs/studio/goals/first.md".into());
+        for f in &beside {
+            fs::create_dir_all(settings.join(f).parent().unwrap()).unwrap();
+            fs::write(settings.join(f), "the person's words\n").unwrap();
+        }
+        // A word mistyped by hand, and not seen yet.
+        let file = settings.join("config.toml");
+        fs::write(&file, "prot = 7500\n").unwrap();
+        let made = make(&home, Some(&file), 7, crate::cron::utc(2026, 12, 17, 9, 5)).unwrap();
+        let got = files_in(&home.join(FOLDER).join(&made.name).join("settings"));
+        beside.push("config.toml".into());
+        beside.sort();
+        assert_eq!(got, beside, "left out: {:?}", made.left_out);
+        assert!(got.contains(&"goals/front-end.md".to_string()));
     }
 
     /// Fill a settings folder with what must never be in a backup beside what must, and give the backup's copy of it

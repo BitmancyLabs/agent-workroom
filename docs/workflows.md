@@ -1159,8 +1159,11 @@ workspace's alone.
 
 **A time that passed is not caught up.** Workroom looks at the clock every few seconds while it runs. A time that
 passed while it was not running is let pass, and so is one that is more than five minutes old when it next looks
-(the machine was asleep): however long it was away, nothing is made for the times in between. A schedule that
-Workroom sees for the first time, or whose line you changed, owes nothing from before.
+(the machine was asleep): however long it was away, nothing is made for the times in between. Of the times that are
+not that old, the newest makes its item, once. A schedule that Workroom sees for the first time, or whose line you
+changed, owes nothing from before. When the machine's clock is put back, the next time is worked out from the clock as
+it is then. A time that made its item makes no second one as long as the clock was put back by no more than fifteen
+minutes in all since; after more, the item was made by a wrong clock, and the right time makes one too.
 
 **Clock changes.** In a named zone, a time that a clock change skips (02:30 on the night the clocks go forward)
 happens at the first moment after it; a time that comes twice happens the first time only. A zone the machine
@@ -1361,9 +1364,11 @@ Refused:
 - a step the task's workflow (in the task's version) does not have;
 - a step with `manual: false`, which is every step of `simple`;
 - while an agent's turn is running in the task, or its workflow is acting on it: stop it first;
-- out of a final step when the task itself is merged, closed or discarded. Such a task is reopened as before, by a
-  follow-up, which brings its worktree back. A task in a `done` step that changed no file is closed there. One that
-  only stands in a `done` or `stopped` column with its work not merged can be moved back out;
+- a task that is itself merged, closed or discarded, whatever step it stands in: nothing would start, and no agent
+  would be told your note. Message it first, which opens it again and brings its worktree back; one that was discarded
+  before its agent began is not opened again. Without a note it still goes into a final step, to tidy its card away. A
+  task in a `done` step that changed no file is closed there. One that only stands in a `done` or `stopped` column
+  with its work not merged can be moved back out;
 - a quick chat.
 
 A follow-up to a merged, closed or discarded task reopens it, and on a workflow of your own it also takes the task out of the

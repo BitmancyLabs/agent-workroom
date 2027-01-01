@@ -2,6 +2,7 @@ use super::*;
 
 mod accounts;
 mod agents;
+mod beside;
 mod entries;
 mod named;
 mod sandbox_off;

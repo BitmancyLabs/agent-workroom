@@ -300,9 +300,9 @@ pub fn make(conn: &Connection, home: &Path, version: i64, now: i64) -> Result<Co
     made
 }
 
-/// Which of the copies, newest first, stay. Two of those made before a change: the newest, and with it the newest that
-/// holds an older version of the database, which is the way back to an earlier Workroom; where there is none, the
-/// newest but one. And the two databases put aside last.
+/// Which of the copies, newest first, stay. Two of those made before a change: the newest, and with it the way back to an
+/// earlier Workroom, the newest of an older version (not of the highest one: who went back two versions and worked on has
+/// their work in the lower); where there is none, the newest but one. And the two databases put aside last.
 fn staying(all: &[Copy]) -> Vec<&Copy> {
     let made: Vec<&Copy> = all.iter().filter(|c| !c.aside).collect();
     let mut stay: Vec<&Copy> = made.first().copied().into_iter().collect();
@@ -317,9 +317,12 @@ fn staying(all: &[Copy]) -> Vec<&Copy> {
     stay
 }
 
-/// The copies that go now.
-pub(super) fn going(home: &Path) -> Vec<String> {
-    let all = list(home);
+/// The copies that go now. The one `made` just now counts as the newest whatever the times in the others' names say: it is
+/// the way back that the person is told of. A time later than now is from a clock that was ahead, and counts as the oldest.
+pub(super) fn going(home: &Path, made: Option<&str>) -> Vec<String> {
+    let mut all = list(home);
+    let now = crate::clock::now();
+    all.sort_by_key(|c| (Some(c.name.as_str()) != made, c.ts > now));
     let stay = staying(&all);
     all.iter()
         .filter(|c| !stay.contains(c))
@@ -327,16 +330,16 @@ pub(super) fn going(home: &Path) -> Vec<String> {
         .collect()
 }
 
-pub fn keep_newest(home: &Path) {
-    for name in going(home) {
+pub fn keep_newest(home: &Path, made: &str) {
+    for name in going(home, Some(made)) {
         forget(home, &name);
     }
 }
 
 /// Starts that stop in the middle of the change, one after another, each leave a copy: they do not pile up either.
-pub(super) fn keep_few(home: &Path) {
+pub(super) fn keep_few(home: &Path, made: &str) {
     if list(home).iter().filter(|c| !c.aside).count() > KEPT + 1 {
-        keep_newest(home);
+        keep_newest(home, made);
     }
 }
 
@@ -382,6 +385,43 @@ mod tests {
         ] {
             assert_eq!(read_name(bad), None, "{bad}");
         }
+    }
+
+    /// Of copies made before one just now, each by its time from now and its version, those that go.
+    fn gone(name: &str, older: &[(i64, i64)]) -> Vec<(i64, i64)> {
+        let t = testdir::TestDir::new("wr-database", name);
+        let (home, now) = (t.path(), crate::clock::now());
+        fs::create_dir_all(folder(home)).unwrap();
+        let names = older.iter().map(|(at, v)| name_of(now + at, *v, false));
+        let all: Vec<String> = names.chain([name_of(now, 12, false)]).collect();
+        for n in &all {
+            fs::write(folder(home).join(n), "x").unwrap();
+        }
+        let goes = going(home, all.last().map(String::as_str));
+        let of = |n: &String| older[all.iter().position(|a| a == n).unwrap()];
+        goes.iter().map(of).collect()
+    }
+
+    #[test]
+    fn a_copy_from_when_the_clock_was_ahead_does_not_drive_out_the_last_updates() {
+        const DAY: i64 = 86_400;
+        let (ahead, yesterday) = (365 * DAY, -DAY);
+        let older = [(ahead, 10), (yesterday, 11)];
+        assert_eq!(gone("ahead-older", &older), [(ahead, 10)]);
+        // Of the same version, the time decides, and one that is yet to come is none.
+        let same = [(ahead, 11), (yesterday, 11)];
+        assert_eq!(gone("ahead-same", &same), [(ahead, 11)]);
+        let none_older = [(ahead, 12), (yesterday, 12)];
+        assert_eq!(gone("ahead-none", &none_older), [(ahead, 12)]);
+    }
+
+    /// The clock is right. The person went back two versions (from 12 to 10) half a year ago, worked on, and updated
+    /// from 10 to 12 yesterday; now comes the next update. The 11 is of the time they went back from.
+    #[test]
+    fn after_going_back_two_versions_the_copy_of_yesterday_stays() {
+        const DAY: i64 = 86_400;
+        let older = [(-200 * DAY, 11), (-DAY, 10)];
+        assert_eq!(gone("went-back", &older), [(-200 * DAY, 11)]);
     }
 
     #[test]

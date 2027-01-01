@@ -171,6 +171,15 @@ fn named(row: &Value) -> String {
     format!("pull request #{}", int(row, "number"))
 }
 
+/// What is said of the one in the repository before, when the task's work goes to another one now.
+fn stays_there(row: &Value) -> String {
+    format!(
+        " Its earlier {} in {} is not followed any more: close it there if nobody is to merge it.",
+        named(row),
+        text(row, "repo")
+    )
+}
+
 /// The refusal to let go one that was merged there.
 fn on_its_way(row: &Value) -> Refusal {
     let why = "was merged online, so its work is on its way into the project here";
@@ -623,7 +632,8 @@ impl Engine {
         )
     }
 
-    /// What a Finish of the task does online, for its confirm: null where it goes into the project here.
+    /// What a Finish of the task does online, for its confirm: null where it goes into the project here. By what is known
+    /// here: GitHub is not asked, as this is read with every look at the task.
     pub(super) fn finish_online_ask(&self, task: &Value, project: &Value) -> Value {
         // One that cannot be read is refused by the Finish itself.
         if let Ok(Some(why)) = self.parts_not_online(int(task, "id"), project) {
@@ -637,7 +647,7 @@ impl Engine {
         };
         let open = self
             .pull_row(int(task, "id"))
-            .filter(|r| text(r, "state") == "open");
+            .filter(|r| text(r, "state") == "open" && text(r, "repo") == there.repo.words());
         let (rules, held) = match self.who_merges(int(task, "id"), project) {
             Merges::GitHub => (true, None),
             Merges::Somebody(files) if files.is_empty() => (false, None),
@@ -661,18 +671,57 @@ impl Engine {
         self.not_an_attempt(task_id, "finished")?;
         let task = self.row("tasks", task_id)?;
         let project = self.row("projects", int(&task, "project_id"))?;
+        let renamed = self.pull_renamed(task_id, &project)?;
         let ask = self.finish_online_ask(&task, &project);
         let (goes, shown) = (text(&ask, "goes"), body["online"].as_str().unwrap_or(""));
         if !ask.is_null() && goes.is_empty() {
             return Err(not_sent(text(&ask, "why")));
         }
-        if goes == shown {
-            return self.finish_still_known(task_id, &project, body);
-        }
+        // They were told that it opens one.
+        let another = match renamed {
+            Some(row) => conflict(format!(
+                "Not finished: {} is open in {}, the new name of its repository, and this work goes into it. Look again, \
+                 then finish.",
+                named(&row),
+                text(&row, "repo")
+            )),
+            None if goes == shown => return self.finish_still_known(task_id, &project, body),
+            None => another_way(goes),
+        };
         Err(Refusal {
             api: Some(json!({"finish_online": ask})),
-            ..another_way(goes)
+            ..another
         })
+    }
+
+    /// The task's open pull request, where its repository has another name now and that was not known yet: GitHub is asked,
+    /// and the name is kept.
+    fn pull_renamed(&self, task_id: i64, project: &Value) -> R<Option<Value>> {
+        let row = self
+            .pull_row(task_id)
+            .filter(|r| text(r, "state") == "open");
+        let (Some(row), Ok(there)) = (row, there_of(project)) else {
+            return Ok(None);
+        };
+        if text(&row, "repo") == there.repo.words() {
+            return Ok(None);
+        }
+        self.pull_there(&there, row).map_err(|e| {
+            not_sent(format!(
+                "GitHub could not be asked about its pull request ({}). Try it again later",
+                said_no(&e)
+            ))
+        })
+    }
+
+    /// The same for all of these, before they are looked at: what the person is told of a Finish says it from then on.
+    pub(super) fn pulls_renamed(&self, rows: &mut [Value], project: &Value) {
+        for r in rows.iter_mut() {
+            // GitHub away: the look that follows says so, and the next one asks again.
+            if let Ok(Some(row)) = self.pull_renamed(int(r, "task_id"), project) {
+                *r = row;
+            }
+        }
     }
 
     /// The commit was sent already, and nothing came since.
@@ -784,6 +833,7 @@ impl Engine {
                     "url",
                     "rules",
                     "rules_why",
+                    "repo",
                 ]
                 .map(|k| text(&b, k));
                 self.db(|c| {
@@ -791,9 +841,9 @@ impl Engine {
                         c,
                         "UPDATE pull_requests SET state = ?1, seen = ?2, sent = ?3, earlier = ?4, branch = ?5, base = ?6, way = ?7, \
                          why = ?8, ended_by = ?9, merged_as = ?10, url = ?11, number = ?12, rules = ?14, rules_why = ?15, \
-                         person_merges = ?16 WHERE task_id = ?13",
+                         person_merges = ?16, repo = ?17 WHERE task_id = ?13",
                         params![all[0], all[1], all[2], all[3], all[4], all[5], all[6], all[7], all[8], all[9], all[10],
-                            int(&b, "number"), task_id, all[11], all[12], b["person_merges"].as_str()],
+                            int(&b, "number"), task_id, all[11], all[12], b["person_merges"].as_str(), all[13]],
                     )
                 })?;
             }
@@ -812,6 +862,35 @@ impl Engine {
             )
             .map(|_| ())
         });
+    }
+
+    /// The task's pull request (its `row`) in the repository its work goes to now, or none. Under another name than it was
+    /// opened in, that is the same repository, renamed or moved, or another one (a fork, a copy), whose number 7 is
+    /// somebody else's: GitHub is asked for it by its branch and its number, and the new name is kept; or by its commit,
+    /// where a stop came before its number was kept.
+    fn pull_there(&self, there: &There, row: Value) -> Result<Option<Value>, String> {
+        if text(&row, "repo") == there.repo.words() {
+            return Ok(Some(row));
+        }
+        let all = self.pull_find(&there.dir, &there.repo, text(&row, "branch"))?;
+        let its = all.into_iter().find(|p| match int(&row, "number") {
+            0 => p.head == text(&row, "sent"),
+            number => p.number == number,
+        });
+        Ok(its.map(|p| {
+            let mut row = row;
+            let (name, was) = (there.repo.words(), text(&row, "repo").to_string());
+            let id = int(&row, "task_id");
+            self.save_may_lose(
+                &format!("the new name of the repository of task {id}'s pull request"),
+                |c| {
+                    let sql = "UPDATE pull_requests SET repo = ?1, url = ?2 WHERE task_id = ?3 AND number = ?4 AND repo = ?5 AND number > 0";
+                    db::exec(c, sql, params![name, p.url, id, p.number, was]).map(|_| ())
+                },
+            );
+            (row["repo"], row["url"]) = (json!(name), json!(p.url));
+            row
+        }))
     }
 
     fn pull_send(
@@ -841,9 +920,13 @@ impl Engine {
             )));
         }
         // The one it is in already, as it stands now: it may have been merged or closed since the last look.
-        let mut row = self
-            .pull_row(task_id)
-            .filter(|r| !over(r) && text(r, "repo") == there.repo.words());
+        let known = self.pull_row(task_id).filter(|r| !over(r));
+        let mut row = known
+            .clone()
+            .map_or(Ok(None), |r| self.pull_there(there, r))
+            .map_err(asked)?;
+        // Where the work goes to another repository now, that one stays open, and this task is not what closes it.
+        let stays = known.filter(|r| row.is_none() && int(r, "number") > 0);
         if let Some(r) = row.clone().filter(|r| int(r, "number") > 0) {
             let all = self
                 .pull_find(dir, &there.repo, text(&r, "branch"))
@@ -999,12 +1082,13 @@ impl Engine {
         let text = if number == 0 {
             format!(
                 "Sent online as pull request #{} on {}: {}. {}{who}. The project here stays as it is until it is merged there; then \
-                 this task is finished by itself.",
+                 this task is finished by itself.{}",
                 pull.number,
                 there.repo.words(),
                 pull.url,
                 // Opened just before a stop, or by somebody there.
-                if was_there { "It was open there already and keeps its title and text: change them there. " } else { "" }
+                if was_there { "It was open there already and keeps its title and text: change them there. " } else { "" },
+                stays.as_ref().map_or_else(String::new, stays_there)
             )
         } else {
             format!(
@@ -1142,19 +1226,24 @@ impl Engine {
         let Ok(there) = there_of(project) else {
             return Ok(false);
         };
+        let not_read = |row: &Value, e: &str| {
+            no(
+                409,
+                format!(
+                    "Not updated: what is in {} online could not be fetched ({}). Try it again later.",
+                    named(row),
+                    said_no(e)
+                ),
+            )
+        };
+        let it = self.pull_there(&there, row.clone());
+        let Some(row) = it.map_err(|e| not_read(&row, &e))? else {
+            return Ok(false);
+        };
         let beside = worktree::beside_upstream(&there.up, text(&row, "branch"));
         let at = worktree::fetch_upstream(&there.dir, &beside, FETCH)
             .and_then(|()| worktree::online_tip(&there.dir, &beside))
-            .map_err(|e| {
-                no(
-                    409,
-                    format!(
-                        "Not updated: what is in {} online could not be fetched ({}). Try it again later.",
-                        named(&row),
-                        said_no(&e)
-                    ),
-                )
-            })?;
+            .map_err(|e| not_read(&row, &e))?;
         let wt = Path::new(text(task, "worktree"));
         let head = worktree::head(wt).map_err(|e| no(500, e))?;
         let ours = |of: &str| worktree::has_commit(wt, of, &at);

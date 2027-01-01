@@ -777,6 +777,67 @@ fn turns_a_person_allowed_hold_for_the_period_and_the_item_they_were_given_for()
     assert_eq!(states, [(1, "allowed"), (2, "ok")]);
 }
 
+/// The same budget, made to count something else and back: on the page or in the settings file by hand is one to it.
+#[test]
+fn turns_allowed_past_a_budget_hold_for_what_it_counted_then() {
+    let conn = meter();
+    let as_it_is = |scope: &str, measure: &str, limit: &str, period: &str| {
+        Budget::parse("b", &text(scope, measure, limit, period)).unwrap()
+    };
+    let left = |b: &Budget| allowed_left(&conn, b, 0, 0).unwrap();
+    let first = as_it_is("account:claude", "turns", "1", "total");
+    allow(&conn, &first, 0, 0, 5, 1).unwrap();
+    assert_eq!(left(&first), 5);
+    assert_eq!(
+        left(&as_it_is("account:claude", "turns", "9", "total")),
+        5,
+        "another limit of the same"
+    );
+    for other in [
+        as_it_is("org:default", "turns", "1", "total"),
+        as_it_is("account:claude", "tokens", "1", "total"),
+        as_it_is("account:claude", "turns", "1", "month"),
+    ] {
+        assert_eq!(left(&other), 0, "{other:?}");
+        assert_eq!(allowed_next(&conn, &other, 0, 0).unwrap(), None);
+        // What is allowed past this one is its own, and the first has its five when it is back.
+        allow(&conn, &other, 0, 0, 2, 1).unwrap();
+        assert_eq!((left(&other), left(&first)), (2, 5));
+    }
+    assert_eq!(allowed_next(&conn, &first, 0, 0).unwrap(), Some(1));
+}
+
+#[test]
+fn what_an_earlier_version_allowed_and_told_is_of_the_budget_as_it_is_at_its_next_turn() {
+    let conn = meter();
+    conn.execute_batch(
+        "INSERT INTO budget_allowed (budget, period_start, item, turns, used, ts) VALUES ('b', 0, 0, 3, 1, 1);
+         INSERT INTO budget_marks VALUES ('b', 0, 'warn', '', 1), ('b', 0, 'warn', '7', 1), ('b', 0, 'unmeasured', '/x', 1);",
+    )
+    .unwrap();
+    let was = Budget::parse("b", &text("account:claude", "turns", "2", "total")).unwrap();
+    let now = Budget::parse("b", &text("org:default", "turns", "2", "total")).unwrap();
+    assert_eq!(allowed_left(&conn, &was, 0, 0).unwrap(), 2);
+    for b in [&was, &was, &now] {
+        keep_for(&conn, b).unwrap();
+    }
+    assert_eq!(allowed_left(&conn, &was, 0, 0).unwrap(), 2);
+    assert_eq!(allowed_left(&conn, &now, 0, 0).unwrap(), 0);
+    let told = db::rows(
+        &conn,
+        "SELECT key FROM budget_marks WHERE kind = 'warn' ORDER BY key",
+        [],
+    )
+    .unwrap();
+    let told: Vec<_> = told.iter().filter_map(|r| r["key"].as_str()).collect();
+    assert_eq!(told, [warned_key(&was, ""), warned_key(&was, "7")]);
+    // A copy of the database put back has no allowance and keeps the marks: the next one has the number of the first.
+    conn.execute_batch("DELETE FROM budget_allowed").unwrap();
+    allow(&conn, &now, 0, 0, 4, 1).unwrap();
+    assert_eq!(allowed_left(&conn, &now, 0, 0).unwrap(), 4);
+    assert_eq!(allowed_left(&conn, &was, 0, 0).unwrap(), 0);
+}
+
 #[test]
 fn a_turn_that_reported_no_cost_is_unknown_and_never_zero() {
     let conn = meter();

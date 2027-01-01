@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "03:23",
+  "kind": "fixed",
+  "title": "Long output says how much is missing",
+  "body": "Where only the end of a check's output is shown, the number of bytes left out is now the whole of it. Before it could be far too low, so the output looked nearly complete. Letters such as ä or 中 also stay whole there.",
+  "open": "",
+  "moved": []
+}

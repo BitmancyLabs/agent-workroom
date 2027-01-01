@@ -152,14 +152,7 @@ impl BudgetPass {
             } else {
                 0
             };
-            let row = db::one(
-                c,
-                "SELECT id FROM budget_allowed WHERE budget = ?1 AND period_start = ?2 AND item = ?3 AND used < turns \
-                 ORDER BY id LIMIT 1",
-                params![b.id, s.start, item],
-            )?
-            .and_then(|r| r["id"].as_i64());
-            if let Some(id) = row {
+            if let Some(id) = budgets::allowed_next(c, b, s.start, item)? {
                 db::exec(
                     c,
                     "UPDATE budget_allowed SET used = used + 1 WHERE id = ?1",
@@ -477,7 +470,7 @@ impl Engine {
         format!("{what}: {}.", parts.join(", and "))
     }
 
-    /// Once in a budget's period (and, for an `item` budget, once for the item): true the first time.
+    /// Once in a budget's period for this key (the item, the limit, the account it is said of): true the first time.
     fn budget_mark(&self, b: &Budget, start: i64, kind: &str, key: &str) -> bool {
         self.db(|c| {
             db::exec(
@@ -528,7 +521,10 @@ impl Engine {
         for b in all.iter().filter(|b| budgets::counts(&b.scope, &turn)) {
             let item = (b.scope == budgets::Scope::Item).then_some(task_id);
             let s = self
-                .db(|c| budgets::status(c, b, item, now, &places))
+                .db(|c| {
+                    budgets::keep_for(c, b)?;
+                    budgets::status(c, b, item, now, &places)
+                })
                 .map_err(|e| {
                     // A budget that cannot be worked out stops the turn: it is not passed over as if there were none.
                     no(
@@ -642,7 +638,8 @@ impl Engine {
             );
         }
         for (b, s) in &pass.warned {
-            if self.budget_mark(b, s.start, "warn", &key(b)) {
+            let once = budgets::warned_key(b, &key(b));
+            if self.budget_mark(b, s.start, "warn", &once) {
                 let (which, whole) = named(b);
                 self.note(task_id, "workroom", "budget.warn", pass.detail(b, s));
                 // What one attempt has used gives away who does it, so while that is hidden no amount is told.
@@ -664,7 +661,7 @@ impl Engine {
                     )
                 };
                 self.notice(notices::Notice {
-                    key: format!("budget-{}-{}-{}", b.id, s.start, key(b)),
+                    key: format!("budget-{}-{}-{once}", b.id, s.start),
                     kind: "budget",
                     task_id,
                     room_id: 0,
@@ -721,9 +718,7 @@ impl Engine {
                 }
                 db::one(
                     c,
-                    "SELECT a.budget, a.period_start, a.item, (SELECT COALESCE(SUM(turns - used), 0) FROM budget_allowed o \
-                     WHERE o.budget = a.budget AND o.period_start = a.period_start AND o.item = a.item) AS left \
-                     FROM budget_allowed a WHERE a.id = ?1",
+                    "SELECT budget, period_start, item FROM budget_allowed WHERE id = ?1",
                     params![id],
                 )
             });
@@ -739,13 +734,18 @@ impl Engine {
                 }
             };
             let budget = row["budget"].as_str().unwrap_or("").to_string();
-            let left = row["left"].as_i64().unwrap_or(0);
             let its = self
                 .agents()
                 .budgets
                 .iter()
                 .find(|b| b.id == budget)
                 .cloned();
+            let number = |key: &str| row[key].as_i64().unwrap_or(0);
+            let (start, item) = (number("period_start"), number("item"));
+            let left = its.as_ref().map_or(0, |b| {
+                self.db(|c| budgets::allowed_left(c, b, start, item))
+                    .unwrap_or(0)
+            });
             let which = its.map_or_else(
                 || format!("the budget {budget}"),
                 |b| self.budget_called(&b).0,
@@ -1130,12 +1130,14 @@ impl Engine {
         if budgets::Scope::parse(&was.scope).as_ref() != Ok(&budget.scope) {
             self.is_there_to_count(&budget.scope)?;
         }
+        let was = Budget::parse(id, &was).ok();
+        if let Some(was) = &was {
+            self.db(|c| budgets::keep_for(c, was))?;
+        }
         let mut after = before.clone();
         after.put_budget(id, Some(&text));
         let mut detail = budget.json();
-        detail["was"] = Budget::parse(id, &was)
-            .map(|w| w.json())
-            .unwrap_or(Value::Null);
+        detail["was"] = was.map_or(Value::Null, |w| w.json());
         let file = self.save_budgets(&before, &after, "settings.budget.change", detail)?;
         Ok(json!({
             "ok": true, "budget": budget.json(),
@@ -1215,13 +1217,7 @@ impl Engine {
                     format!("not allowed: it could not be written to the record ({e})"),
                 )
             })?;
-        self.db(|c| {
-            db::exec(
-                c,
-                "INSERT INTO budget_allowed (budget, period_start, item, turns, ts) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![b.id, s.start, item, turns, now()],
-            )
-        })?;
+        self.db(|c| budgets::allow(c, b, s.start, item, turns, now()))?;
         let left = s.allowed_left + turns;
         Ok(json!({
             "ok": true, "budget": b.id, "allowed_turns_left": left, "period_end": s.end,

@@ -11,7 +11,7 @@ pub fn builtin() -> Workflow {
 
 /// The folder of an organization's workflows.
 pub fn folder_of(root: &Path, org: &str) -> PathBuf {
-    orgs::folder_of(root, org).join("workflows")
+    orgs::part_of(root, org, "workflows")
 }
 
 pub fn file_of(root: &Path, org: &str, id: &str) -> PathBuf {
