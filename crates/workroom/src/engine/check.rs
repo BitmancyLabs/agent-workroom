@@ -39,6 +39,7 @@ pub(super) const STOPPED: &str = "a person stopped it";
 /// (`stop_rest_on`), and why it was. It says nothing of the work: for whoever asks later, no check has run.
 pub(super) const NOT_NEEDED: &str = "stopped";
 const WHY_NOT_NEEDED: &str = "the step's agent had already said where the item goes";
+const WHY_GIVEN_UP: &str = "the task was discarded";
 /// Of one project in a check of several that was stopped before: nobody looked at its work, so the whole has not passed.
 const NOT_BEGUN: &str = "the check was stopped before this began";
 
@@ -59,6 +60,7 @@ pub(super) fn ended(state: &str) -> &'static str {
 pub(super) struct Stop {
     asked: Arc<AtomicBool>,
     by_person: Arc<AtomicBool>,
+    given_up: Arc<AtomicBool>,
 }
 
 impl Stop {
@@ -71,14 +73,22 @@ impl Stop {
         self.asked.store(true, Ordering::SeqCst);
     }
 
-    fn asked(&self) -> bool {
+    /// Workroom discarded the task by itself.
+    fn with_its_task(&self) {
+        self.given_up.store(true, Ordering::SeqCst);
+        self.not_needed();
+    }
+
+    pub(super) fn asked(&self) -> bool {
         self.asked.load(Ordering::SeqCst)
     }
 
     /// How a check that was stopped has ended: its state and why.
-    fn end(&self) -> (&'static str, &'static str) {
+    pub(super) fn end(&self) -> (&'static str, &'static str) {
         if self.by_person.load(Ordering::SeqCst) {
             ("error", STOPPED)
+        } else if self.given_up.load(Ordering::SeqCst) {
+            (NOT_NEEDED, WHY_GIVEN_UP)
         } else {
             (NOT_NEEDED, WHY_NOT_NEEDED)
         }
@@ -1908,9 +1918,14 @@ impl Engine {
     }
 
     /// The task was discarded: nobody waits for its check any more, which would hold its place on this machine to its end.
-    pub(super) fn end_check_of_discarded(&self, task_id: i64) {
+    /// `pressed`: a person discarded it.
+    pub(super) fn end_check_of_discarded(&self, task_id: i64, pressed: bool) {
         if let Some(stop) = lock(&self.check_stops).get(&task_id) {
-            stop.by_a_person();
+            if pressed {
+                stop.by_a_person();
+            } else {
+                stop.with_its_task();
+            }
         }
     }
 
