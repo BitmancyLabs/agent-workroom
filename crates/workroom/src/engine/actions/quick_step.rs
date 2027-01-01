@@ -9,6 +9,8 @@
 //!   writes to `checks`. So Finish needs the check of all the work whatever this one said and wherever it leads.
 //! - **One work gets one run.** The one that Workroom begins by itself after a turn (`quick_after.rs`) is the one a step
 //!   waits for, and one that has ended on this very work is used. Both begin under one lock (`Engine::quick_begins`).
+//!   Only where that one found something or gave no clear result, and the workflow has followed it already, is one more
+//!   made ([`Engine::which_answer`]).
 
 use super::project_check::Look;
 use super::task_facts::is_quick;

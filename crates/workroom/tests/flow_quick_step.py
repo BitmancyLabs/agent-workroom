@@ -106,6 +106,21 @@ def quick_step(base, others):
         end(f)
         check(way(f) == ["build", "look", "ready"] and said(f) == ["nothing-found"], "the wait survives a restart of Workroom", json.dumps([way(f), said(f), quick(f)]))
 
+        # It finds something by chance, and the builder rightly changes nothing: it is made once more, through a restart.
+        chance = project("repo-qs-chance", "touch at-gate; until test -e go; do sleep 0.05; done; if grep -q away go; then rm at-gate go; echo the service was away; exit 1; fi; rm at-gate go")
+        n = start(chance, "By chance")
+        at = at_gate(h)
+        (at / "word").write_text("away"); (at / "word").rename(at / "go")
+        h.wait(n, lambda v: said(n) == ["found"] and waits(v) and v["quick_check"]["state"] == "running"); at_gate(h)
+        h.kill(signal.SIGTERM); h.start()
+        open_gates_until(h, lambda: len(said(n)) == 2, "the quick check to be made once more and followed")
+        v = end(n)
+        shown = [e["data"].get("text", "") for e in v["events"]]
+        check(way(n) == ["build", "look", "build", "look", "ready"] and said(n) == ["found", "nothing-found"] and not h.acted(n, "run_quick_check")[-1]["detail"]["ran_before"],
+              "work that has not changed is not sent back a second time by the old result", json.dumps([way(n), said(n), quick(n)]))
+        check(any(x == "The work is the same as when the quick check found something, so it runs once more." for x in shown) and any(x.endswith("found nothing in what it looked at; on the same work it had found something before") for x in shown),
+              "the conversation says that it runs once more, and names both results", json.dumps(shown)[-1500:])
+
         # The work changes while it waits: what the quick check says of the older work moves nothing.
         g = start(slow, "Changed", prompt="writenow page.txt wrong")
         h.wait(g, waits); at_gate(h)

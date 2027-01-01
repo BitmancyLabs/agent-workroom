@@ -113,6 +113,8 @@ def check_step(base, others):
         until(lambda: len(way(b)) > 5, "the second round to begin")
         end(b)
         check(way(b)[5:] == ["build", "test", "build", "test", "decide"], "the person's decision gives fresh tries", str(way(b)))
+        check(len(ran(b)) == 2 and "On this same work, the project's check has now failed twice." in prompts(h.task(b))[-1],
+              "the same work is checked twice at most, and the builder is told that it failed twice", json.dumps([ran(b), prompts(h.task(b))[-1]]))
 
         # It could not run: the person is told why, or the step's own way for it is taken, which counts as no try there.
         broken = project("repo-cs-broken", "no-such-program-at-all")
