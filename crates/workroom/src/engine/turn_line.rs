@@ -298,6 +298,19 @@ fn turns_words(n: u64) -> String {
     format!("{n} turn{}", if n == 1 { "" } else { "s" })
 }
 
+/// The end of what the conversation says of a turn that waits: when it goes on, and what the person can do sooner.
+fn goes_on_when(held_by: Option<&str>, step_has_one: bool) -> &'static str {
+    match held_by {
+        // Its reason says when.
+        Some("kept") => ".",
+        Some("limit") if step_has_one => ". It starts by itself then. To go on sooner, set another account for this step's agent on the Agents page and run this step again, or move the item to another step.",
+        Some("limit") => ". It starts by itself then. To go on sooner, give the item another account, or move it to another step.",
+        Some("paused") => ". It goes on once you start that agent again.",
+        Some("server") => ". It starts by itself once the server answers.",
+        _ => ". It starts by itself when there is room.",
+    }
+}
+
 impl Engine {
     /// What stands for an account in the limits: its model server, when it runs on one of the person's own, so that
     /// two accounts on one server share its room; else the account.
@@ -970,15 +983,7 @@ impl Engine {
                     "{}: {}{}",
                     said["words"].as_str().unwrap_or("Waiting for room"),
                     said["why"].as_str().unwrap_or(""),
-                    match said["for"].as_str() {
-                        // Its reason says when.
-                        Some("kept") => ".",
-                        Some("limit") if step_has_one => ". It starts by itself then. To go on sooner, set another account for this step's agent on the Agents page and run this step again, or move the item to another step.",
-                        Some("limit") => ". It starts by itself then. To go on sooner, give the item another account, or move it to another step.",
-                        Some("paused") => ". It goes on once you start that agent again.",
-                        Some("server") => ". It starts by itself once the server answers.",
-                        _ => ". It starts by itself when there is room.",
-                    }
+                    goes_on_when(said["for"].as_str(), step_has_one),
                 ),
             );
         } else if message || w.extra.for_person {
