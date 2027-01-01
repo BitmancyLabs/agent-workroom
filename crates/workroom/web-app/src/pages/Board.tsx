@@ -7,7 +7,6 @@ import { AgentAvatar } from "@/components/workbench/agent-avatar";
 import { EmptyState } from "@/components/workbench/empty-state";
 import { ErrorState } from "@/components/workbench/load-state";
 import { Picker } from "@/components/workbench/picker";
-import { StateBadge } from "@/components/workbench/state-badge";
 import { NothingThere, WorkspaceChoice } from "@/components/app/workspace-choice";
 import { cn } from "@/lib/utils";
 import { act, api } from "../lib/api";
@@ -24,9 +23,7 @@ import { toast } from "../lib/toast";
 import { openProjectDialog } from "../views/AddProject";
 import { addedHere, noProjectYet } from "../views/Projects";
 import { newTask } from "../lib/newTask";
-import { MakerBadge } from "../task/MoveLine";
-import { CardPanel, stateOf } from "./CardPanel";
-import { FinishBadge } from "../task/finish";
+import { CardBadge, CardPanel, stateOf } from "./CardPanel";
 import { Page } from "./Page";
 
 type Card = {
@@ -389,11 +386,7 @@ function CardView({ card, app, now, lanes, dragging, open, onDown, onOpen, onMov
       {app?.finish_line && <p data-finish-line className="mt-1.5 line-clamp-3 text-xs text-muted-foreground">{app.finish_line.words}</p>}
       <div className="mt-2.5 flex items-center gap-2">
         {agent && <AgentAvatar name={agent} className="size-6 text-[10px]" />}
-        {s === "discarded"
-          ? <span className="text-xs text-muted-foreground">Discarded</span>
-          : s === "maker" ? <MakerBadge />
-          : s === "finish" ? <FinishBadge />
-          : s && <StateBadge state={s} className="px-2 py-0.5" />}
+        <CardBadge state={s} task={app} />
         {app?.messages_held ? <a href={`#task-${card.id}`} data-no-drag data-held-messages={app.messages_held} title="Messages between agents held for you: open the item's Messages"
           className="wb-num rounded-full bg-wb-s-amber-bg px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap text-wb-s-amber focus-visible:outline-2 focus-visible:outline-ring">{app.messages_held === 1 ? "message held" : `${app.messages_held} messages held`}</a> : null}
         {s === "running" && since && <span className="wb-num font-mono text-xs text-primary tabular-nums" title="How long it has been running">{elapsed(Math.max(0, Math.floor(now / 1000 - since)))}</span>}

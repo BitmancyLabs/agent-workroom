@@ -75,6 +75,6 @@ export function TaskLines({ id, v, asRead, st, diff, offers, actions, projectNam
       <CheckPill c={check} finished={task.state === "merged"} waits={checkWaits({ command_waits: heavy })} title={`${check.command} on ${short(check.head).slice(0, 7)}`} />{check.state === "running" ? "" : ` · ${seconds(check.duration_ms)}`}{check.why ? `: ${plainWhy(check.why).head}` : ""}</>}</div>
     {/* Which of the project's two checks the work has had, in words and with no pill: it is not the check. */}
     {!chat && v.quick_check ? <div id="t-quick" className="dim small">{capital(v.quick_check.words)}</div> : null}
-    {chat ? null : <FlowBar id={id} task={task} flow={v.workflow} finish={offers.toFinish && show.merge ? { words: offers.words.merge, run: () => void actions.merge() } : undefined} />}
+    {chat ? null : <FlowBar id={id} task={task} flow={v.workflow} asks={v.permissions.length > 0} finish={offers.toFinish && show.merge ? { words: offers.words.merge, run: () => void actions.merge() } : undefined} />}
   </>);
 }
