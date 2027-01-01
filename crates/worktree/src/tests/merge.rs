@@ -459,3 +459,117 @@ fn a_merge_that_cannot_be_taken_back_is_not_said_to_be() {
     assert!(why.contains("could not be taken back"), "{why}");
     assert!(!why.contains("nothing changed"), "{why}");
 }
+
+/// How the person's own merges go in this repository, in its `.git/config`.
+#[test]
+fn a_repositorys_own_settings_for_merges_do_not_stop_a_finish() {
+    for (i, (key, value)) in [
+        ("merge.ff", "false"),
+        ("merge.ff", "only"),
+        ("branch.main.mergeOptions", "--no-ff"),
+        ("branch.main.mergeOptions", "--ff-only"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (temp, dir, wt) = repo(&format!("own-merge-settings-{i}"));
+        git(&dir, &["config", key, value]).unwrap();
+        worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+        std::fs::write(wt.join("b.txt"), "two\n").unwrap();
+        let work = commit_all(&wt, "turn", "agent").unwrap().unwrap();
+        std::fs::write(dir.join("c.txt"), "main moved\n").unwrap();
+        let tip = commit_all(&dir, "main", "person").unwrap().unwrap();
+        let sides = Sides {
+            repo: &dir,
+            was: "",
+            base: "main",
+            tip: &tip,
+            work: &work,
+            made: &[],
+        };
+        let online = for_online(&sides, None, &temp.join("send"), "Online").map(drop);
+        let here = merge(&dir, "main", "", &work, "Merge task T1")
+            .map(drop)
+            .map_err(|e| e.words("the work", "main"));
+        assert_eq!((here, online), (Ok(()), Ok(())), "{key}={value}");
+    }
+}
+
+/// An edit of the person's that is in no commit stays in their folder, whatever becomes of a Finish.
+#[test]
+fn a_repository_that_stashes_by_itself_keeps_the_persons_edit_in_the_folder() {
+    let (_temp, dir, wt) = repo("own-autostash");
+    std::fs::write(dir.join("notes.txt"), "committed\n").unwrap();
+    commit_all(&dir, "notes", "person").unwrap().unwrap();
+    git(&dir, &["config", "merge.autoStash", "true"]).unwrap();
+    worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+    std::fs::write(wt.join("a.txt"), "theirs\n").unwrap();
+    let work = commit_all(&wt, "turn", "agent").unwrap().unwrap();
+    std::fs::write(dir.join("a.txt"), "ours\n").unwrap();
+    commit_all(&dir, "ours", "person").unwrap().unwrap();
+    std::fs::write(dir.join("notes.txt"), "not committed\n").unwrap();
+    let why = merge(&dir, "main", "", &work, "Merge task T1")
+        .unwrap_err()
+        .words("the work", "main");
+    let notes = std::fs::read_to_string(dir.join("notes.txt")).unwrap();
+    let stash = git(&dir, &["stash", "list"]).unwrap();
+    assert_eq!(
+        (notes.as_str(), stash.as_str()),
+        ("not committed\n", ""),
+        "{why}"
+    );
+}
+
+/// Other settings of a repository that change what a merge does, or whether it goes through.
+#[test]
+fn a_merge_of_workrooms_own_goes_by_none_of_the_repositorys_settings() {
+    let (_temp, dir, wt) = repo("own-other-settings");
+    for (key, value) in [
+        ("merge.verifySignatures", "true"),
+        ("merge.log", "true"),
+        ("branch.main.mergeOptions", "--no-commit -s ours"),
+        ("branch.task/t1.mergeOptions", "--squash"),
+    ] {
+        git(&dir, &["config", key, value]).unwrap();
+    }
+    worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+    std::fs::write(wt.join("b.txt"), "two\n").unwrap();
+    commit_all(&wt, "a turn", "agent").unwrap().unwrap();
+    std::fs::write(dir.join("c.txt"), "main moved\n").unwrap();
+    commit_all(&dir, "main", "person").unwrap().unwrap();
+    let updated = merge_base_in(&wt, "", "main", "Bring main in").unwrap();
+    assert!(matches!(updated, Updated::Merged(_)), "{updated:?}");
+    let work = head(&wt).unwrap();
+    let merged = merge_in(&dir, "main", &work, "Merge it", "again").unwrap();
+    let said = git(&dir, &["log", "-1", "--format=%B", &merged]).unwrap();
+    assert_eq!(said.trim(), "Merge it");
+    assert_eq!(std::fs::read_to_string(dir.join("b.txt")).unwrap(), "two\n");
+}
+
+/// Git can keep how the person settled a clash, and settle the next such one by itself. An update names what clashes all
+/// the same: nobody has looked at it here.
+#[test]
+fn a_clash_that_git_remembers_the_answer_to_is_still_asked_about() {
+    let (_temp, dir, wt) = repo("own-rerere");
+    git(&dir, &["config", "rerere.enabled", "true"]).unwrap();
+    git(&dir, &["config", "rerere.autoUpdate", "true"]).unwrap();
+    let own = |at: &Path, args: &[&str]| {
+        let id = ["-c", "user.name=t", "-c", "user.email=t@localhost"];
+        let mut c = Command::new(GIT);
+        c.arg("-C").arg(at).args(id).args(args);
+        assert!(c.output().is_ok());
+    };
+    worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+    std::fs::write(wt.join("a.txt"), "the task's\n").unwrap();
+    commit_all(&wt, "turn", "agent").unwrap().unwrap();
+    std::fs::write(dir.join("a.txt"), "main's\n").unwrap();
+    commit_all(&dir, "main", "person").unwrap().unwrap();
+    own(&wt, &["merge", "main"]);
+    std::fs::write(wt.join("a.txt"), "both\n").unwrap();
+    own(&wt, &["add", "a.txt"]);
+    own(&wt, &["commit", "-q", "-m", "settled"]);
+    own(&wt, &["reset", "-q", "--hard", "HEAD~1"]);
+    let updated = merge_base_in(&wt, "", "main", "Bring main in");
+    assert_eq!(updated, Ok(Updated::Conflicts(vec!["a.txt".into()])));
+    assert!(has_marks(&wt.join("a.txt")));
+}

@@ -2362,3 +2362,13 @@ fn an_update_keeps_what_only_the_tasks_copy_has() {
     let now = std::fs::read_to_string(&env).unwrap();
     assert_eq!(now, "the only copy\n", "{done:?} {}", p.now());
 }
+
+/// The person's own merges in this repository always make a merge commit, and say so in its `.git/config`.
+#[test]
+fn a_project_with_no_fast_forward_in_its_own_settings_can_be_finished() {
+    let p = place("fl-no-ff", false);
+    git(&p, &["config", "merge.ff", "false"]);
+    let t = p.task("a.txt", "two\n");
+    let done = p.finish(t).map(drop).map_err(|e| e.text);
+    assert_eq!((done, p.state(t).as_str()), (Ok(()), "merged"));
+}
