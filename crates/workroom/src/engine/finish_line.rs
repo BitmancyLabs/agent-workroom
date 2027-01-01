@@ -53,6 +53,8 @@ const COPY: &str = "as it was at the restart";
 const GOES_ON: &str = "the line goes on by itself";
 /// Why a task left the line when its person sent it a message (`task_times.rs` reads it in the record).
 pub(super) const WROTE_TO_IT: &str = "you wrote to it";
+/// The kind of reason of one that left as its Finish was refused, by Workroom or by the push of its work.
+const REFUSED: &str = "refused";
 /// How long a task that did not go in for a fault of Workroom's own (its database) is left before the next try, and how
 /// long the newest version online, asked for once for a task in line, is not asked for again.
 const FAULT_WAITS: Duration = Duration::from_secs(60);
@@ -725,7 +727,7 @@ impl Engine {
             "unsure" if new => Check::Failed("its check is not known to have passed".into()),
             "error" if new => Check::Failed(format!(
                 "its check could not run: {}",
-                clip(text(&last, "why"), 200)
+                clip(&push_refused::without_details(text(&last, "why")), 200)
             )),
             // It ran on this commit, and the person knew what it said when they pressed Finish. Not one that was ended
             // before it said anything, nor one with another command than the project's now.
@@ -1189,7 +1191,7 @@ impl Engine {
             // An attempt that an earlier Workroom put here leaves: the person chooses first, and nobody waits behind it.
             if let Err(why) = self.not_an_attempt(task_id, "finished") {
                 if why.status < 500 {
-                    self.finish_leaves(&row, &reason(&why.text), "refused");
+                    self.finish_leaves(&row, &reason(&why.text), REFUSED);
                 }
                 continue;
             }
@@ -1532,7 +1534,7 @@ impl Engine {
         }
         // What a person took back does not come again by waiting.
         if let Err(why) = self.parts_still_allowed(task_id, int(project, "id")) {
-            self.finish_leaves(row, &reason(&why.text), "refused");
+            self.finish_leaves(row, &reason(&why.text), REFUSED);
             return true;
         }
         // Something of the task's own came between: it waits, and is looked at again with the next look.
@@ -1544,7 +1546,9 @@ impl Engine {
         if !online(row) && !self.finish_way_is_free(row, project) {
             return false;
         }
-        self.finish_leaves(row, &reason(&why.text), "refused");
+        let printed = ask("printed");
+        let printed = printed.as_str().unwrap_or("");
+        self.finish_leaves_with(row, &reason(&why.text), REFUSED, printed);
         true
     }
 
@@ -1605,7 +1609,21 @@ impl Engine {
 
     /// The task is sent back: it is the person's again, with the reason.
     pub(super) fn finish_leaves(&self, row: &Value, why: &str, kind: &str) {
+        self.finish_leaves_with(row, why, kind, "");
+    }
+
+    /// The same, with what a failed push `printed`. That may hold the very name a push check found: it goes into the
+    /// conversation and the task's status ([`Engine::finish_place`]), and into nothing else that is told or recorded here.
+    fn finish_leaves_with(&self, row: &Value, why: &str, kind: &str, printed: &str) {
         let task_id = int(row, "task_id");
+        let short = push_refused::without_details(why);
+        // Only the note that has the words points to them.
+        let noted = if printed.is_empty() { &short } else { why };
+        let mut note = json!({"text": format!("Left the line: {noted}. Nothing of it went in."), "warn": true});
+        if !printed.is_empty() {
+            note["output"] = json!(printed);
+        }
+        let why = short.as_str();
         // Which commit that is: its agent may have the failure already, and have mended it by now.
         // Of combined work that no check failed on, the one the task is at.
         let (of, key) = match (text(row, "state"), why) {
@@ -1617,8 +1635,8 @@ impl Engine {
             let both = db::write_tx(c)?;
             let left = db::exec(
                 &both,
-                "UPDATE finish_line SET state = 'left', why = ?1, kind = ?2 WHERE task_id = ?3 AND state IN ('waits', 'going', 'combines')",
-                params![why, kind, task_id],
+                "UPDATE finish_line SET state = 'left', why = ?1, kind = ?2, printed = ?4 WHERE task_id = ?3 AND state IN ('waits', 'going', 'combines')",
+                params![why, kind, task_id, printed],
             )?;
             if left > 0 && kind == "check" {
                 kept_out(&both, task_id, why, text(&of, key))?;
@@ -1635,12 +1653,7 @@ impl Engine {
             "finish.line.left",
             json!({"why": why, "head": row["seen"]}),
         );
-        self.emit(
-            task_id,
-            0,
-            "note",
-            json!({"text": format!("Left the line: {why}. Nothing of it went in."), "warn": true}),
-        );
+        self.emit(task_id, 0, "note", note);
         let title = self.row("tasks", task_id).unwrap_or(Value::Null);
         let mut key = format!("finish-left-{task_id}-{}", int(row, "since"));
         // It names the choice that waits, and is the one entry of it.
@@ -2360,6 +2373,16 @@ impl Engine {
     }
 
     // ------------------------------------------------------------------ how it reads
+
+    /// A task's place as its status has it, for whoever asks for that one task: of a refused push, with what that
+    /// `printed`. The view of all tasks leaves it out, as the page has it in the conversation.
+    pub(super) fn finish_place(&self, task_id: i64) -> Value {
+        let mut place = self.finish_view().remove(&task_id).unwrap_or_default();
+        if place["state"] == "left" && place["kind"] == REFUSED {
+            place["printed"] = self.finish_row(task_id).unwrap_or_default()["printed"].take();
+        }
+        place
+    }
 
     /// Every task of the line with what is shown of it: its place (`state`: `waits`, `going` or `left`), how many are
     /// `ahead` of it, both in words, its number in the `order` they go in, whether the line stands `still` on it for

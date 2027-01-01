@@ -269,6 +269,9 @@ def check_ci(base, others):
                             "is not on its allowed list. Its words are under Details"
           and end["output"].count("[identity]") == 30,
           "a push the person's own push check refuses is one short plain line, with all its words below", json.dumps(end)[:600])
+    asked = h.ok("GET", f"/api/tasks/{t5}/status")["check"]
+    check(asked["output"].count("[identity]") == 30 and asked["why"] == end["why"].replace(". Its words are under Details", ""),
+          "and the command line, which has no Details, gets those words themselves", json.dumps(asked)[:600])
     hook.unlink()
 
     # Workroom ended while a check was in CI (an update), which left the check's branch on the remote. The next check of
