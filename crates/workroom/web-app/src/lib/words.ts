@@ -199,8 +199,8 @@ export const goesOn = (t: any) => anyWorks(t) || ["running", "checking", "comman
 const endedDone = (t: any) => t?.state === "idle" && !t.chat && t.ended_in?.category === "done";
 export const finishLeft = (t: any) => endedDone(t) && t.ended_in.changed !== false;
 export const doneNothingLeft = (t: any) => endedDone(t) && t.ended_in.changed === false;
-export const finishWords = (t: any, base?: string) =>
-  `Done in its workflow${t?.ended_in?.name ? ` (${t.ended_in.name})` : ""}: finish it to merge its work into ${base || "the base branch"}.`;
+export const finishWords = (t: any, base?: string, plain = false) =>
+  `Done in its workflow${t?.ended_in?.name ? ` (${t.ended_in.name})` : ""}${plain ? ". Press Keep the work to put it in your folder." : `: finish it to merge its work into ${base || "the base branch"}.`}`;
 // Finish, in the words of a person who does not use git: the task's work is added to the base in the project folder.
 // The git words (a merge of the task's branch) are in its title, for whoever wants them.
 // Where the project says that finished work goes in through a pull request (`online`), it is sent there instead; and so is
@@ -297,6 +297,9 @@ export const checkWhen = (p: any): CheckWhen => (p?.check_when === "asked" ? "as
 export const afterTurns = (quick: unknown) => (quick ? "the quick check after each turn" : "and with no quick check nothing after a turn");
 /** The button that finishes a project's work, by its name: the one of a folder whose history Workroom keeps, or Finish. */
 export const finishButton = (p: any) => (p?.history ? "Keep the work" : "Finish");
+export const lastPress = (project: any, task?: any, several = false) =>
+  (project?.history && !several ? "Keep the work" : finishLabel(project?.base_branch ?? "", goesOnline(project, task), several));
+export const KEEP_TITLE = "Puts the agent's work into your folder. Files you changed meanwhile stay as you left them; you are asked first.";
 /** What a task is, for somebody who has none yet: the empty lists, New task and the setup say it in these words. */
 export const A_TASK = "A task is a piece of work that you give an agent in one of your projects. The agent works on a copy: nothing of it goes into your folder until you finish or keep the work.";
 // The words an "always allow" was given for, from an answer's detail: none when it was for everything the tool does,

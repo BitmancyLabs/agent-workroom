@@ -214,18 +214,19 @@ export function useFinish(): [ReactNode, (id: number, base: string, head?: strin
 }
 
 // The pill of a task's state, saying "done: finish to merge" for an item whose workflow ended with its work unmerged.
-export function TaskStatePill({ task, id, base }: { task: any; id?: string; base?: string }) {
+export function TaskStatePill({ task, id, base, plain }: { task: any; id?: string; base?: string; plain?: boolean }) {
   const stage = stageOf(task);
+  const where = task.ended_in?.name || "a final step";
   if (stage === "finish") {
-    return <span id={id} className="pill ok" data-finish-left title={`Its workflow ended in ${task.ended_in?.name || "a final step"}; Finish merges its work into ${base || "the base branch"}`}>done: finish to merge</span>;
+    return <span id={id} className="pill ok" data-finish-left title={plain ? `Its workflow ended in ${where}; Keep the work puts it in your folder` : `Its workflow ended in ${where}; Finish merges its work into ${base || "the base branch"}`}>{plain ? "done: keep its work" : "done: finish to merge"}</span>;
   }
   if (stage === "ended") {
-    return <span id={id} className="pill" title={`Its workflow ended in ${task.ended_in?.name || "a final step"}; its branch has no change to merge`}>done in its workflow</span>;
+    return <span id={id} className="pill" title={plain ? `Its workflow ended in ${where}; it changed no file` : `Its workflow ended in ${where}; its branch has no change to merge`}>done in its workflow</span>;
   }
   return <StatePill id={id} task={task} />;
 }
 
 // The same on the board's cards and panel, beside the kit's state badges.
-export function FinishBadge({ className }: { className?: string }) {
-  return <Pill tone="green" icon={GitMerge} className={className} data-finish-left>Finish to merge</Pill>;
+export function FinishBadge({ className, plain }: { className?: string; plain?: boolean }) {
+  return <Pill tone="green" icon={GitMerge} className={className} data-finish-left>{plain ? "Keep the work" : "Finish to merge"}</Pill>;
 }

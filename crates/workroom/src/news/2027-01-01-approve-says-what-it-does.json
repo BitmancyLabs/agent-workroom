@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "22:18",
+  "kind": "improved",
+  "title": "Choices say what happens next",
+  "body": "When a step asks you to choose a word, the button shows it as plain words and the window says where the item goes next, with an optional note for the record or for the next agent. For items in a plain folder whose history Workroom keeps, the lines around the Keep the work button now match it.",
+  "open": "",
+  "moved": []
+}

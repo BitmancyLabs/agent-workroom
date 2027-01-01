@@ -16,7 +16,7 @@ const useOpens = () => {
   return (t: Task) => ({ role: "link", tabIndex: 0, onClick: () => go(placeOfRow(t)), onKeyDown: (e: { key: string }) => { if (e.key === "Enter") go(placeOfRow(t)); } });
 };
 import { attemptOf, atWork, canChoose, couldNotStart, hiddenIn, isHidden, isOpenAttempt, placeOfAttempt, placeOfRow, rowsFor, SHOWN_LATER, taskIn, titleIn, tryWords } from "../lib/attempts";
-import { A_TASK, capital, checkWaits, choiceWaits, choiceWords, COMMAND_TOOLS, cutWords, failWords, finishBack, finishCombined, finishLabel, finishPlace, finishWaits, finishWords, flowOf, goesOn, goesOnline, isClosed, lineOf, local, notStarted, restWhy, restWords, STATE_WORDS, type TaskState, stageOf, turnCut, turnFailed } from "../lib/words";
+import { A_TASK, capital, checkWaits, choiceWaits, choiceWords, COMMAND_TOOLS, cutWords, failWords, finishBack, finishCombined, finishPlace, finishWaits, finishWords, flowOf, goesOn, isClosed, lastPress, lineOf, local, notStarted, restWhy, restWords, STATE_WORDS, type TaskState, stageOf, turnCut, turnFailed } from "../lib/words";
 import { moveOf, othersOf, yoursOf } from "../lib/move";
 import { MoveLine } from "../task/MoveLine";
 import { LaterMenu, PutAside } from "../task/Later";
@@ -200,12 +200,13 @@ type Open = (label: string, main?: boolean, tab?: "changes") => ReactNode;
 // first as everywhere.
 function FinishCard({ t, st, at, open }: { t: Task; st: any; at: At; open: Open }) {
   const [dialog, finish] = useFinish();
-  const base = baseOf(st, t.project_id), online = goesOnline(st?.projects?.find((p: any) => p.id === t.project_id), t);
+  const project = st?.projects?.find((p: any) => p.id === t.project_id);
+  const base = project?.base_branch ?? "", plain = !!project?.history && !t.several;
   return (
     <WaitCard {...at} data-finish-left="" tone="green" icon={CircleCheck} kind="Ready to finish"
-      actions={<><CardButton main className="need-finish" onClick={() => void finish(t.id, base)}>{finishLabel(base, online, t.several)}</CardButton>{open("Review", false, "changes")}</>}>
+      actions={<><CardButton main className="need-finish" onClick={() => void finish(t.id, base)}>{lastPress(project, t, t.several)}</CardButton>{open("Review", false, "changes")}</>}>
       {dialog}
-      <What>{finishWords(t, base)}</What>
+      <What>{finishWords(t, base, plain)}</What>
       <MoveLine task={t} />
     </WaitCard>
   );
@@ -584,7 +585,7 @@ export function TasksView() {
             <tr className="t-part"><th colSpan={6} scope="rowgroup" className="text-left text-sm font-semibold">{`${title} · ${part.length}`}</th></tr>
             {part.map((t) => (
             <tr key={t.id} className="click" data-task={t.id} {...opens(t)}>
-              <td className="t-title">{t.title}</td><td className="t-project">{projectNameOf(st, t.project_id)}</td><td className="t-state">{stageOf(t) === "maker" && !turnFailed(t) ? null : <TaskStatePill task={t} base={baseOf(st, t.project_id)} />}<MoveLine task={t} /></td>
+              <td className="t-title">{t.title}</td><td className="t-project">{projectNameOf(st, t.project_id)}</td><td className="t-state">{stageOf(t) === "maker" && !turnFailed(t) ? null : <TaskStatePill task={t} base={baseOf(st, t.project_id)} plain={!!st?.projects?.find((p: any) => p.id === t.project_id)?.history && !t.several} />}<MoveLine task={t} /></td>
               <td className="t-model" data-label="model">{isHidden(t) ? SHOWN_LATER : [t.kind ? taskAgentName(st, t) : "", t.model || "default"].filter(Boolean).join(" · ")}</td><td className="t-check">{t.quick_check ? <QuickPill q={t.quick_check} /> : <CheckPill c={t.check} finished={t.state === "merged"} waits={checkWaits(t)} />}</td><td className="dim t-since">{ago(t.state_ts)}</td>
             </tr>
           ))}</tbody>)}

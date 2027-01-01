@@ -128,7 +128,7 @@ export default function BoardPage() {
             {b?.problem && <p role="status" className="rounded-xl bg-wb-s-amber/10 px-4 py-3 text-sm">{b.problem}. The board shows the items still on it.</p>}
             {board.isLoading ? <BoardSkeleton />
               : board.isError ? <div className="rounded-2xl border bg-card"><ErrorState name="board" title="The board didn’t load" body={(board.error as Error).message} onRetry={() => void board.refetch()} /></div>
-              : b && <Lanes board={b} queryKey={["board", project.id, wf]} tasks={st.tasks ?? []} projectId={project.id} onShow={(w) => setWf(w === b.default ? "" : w)}
+              : b && <Lanes board={b} queryKey={["board", project.id, wf]} tasks={st.tasks ?? []} projects={st.projects ?? []} projectId={project.id} onShow={(w) => setWf(w === b.default ? "" : w)}
                 opened={opened} openCard={openCard} />}
           </>
         )}
@@ -152,8 +152,10 @@ function BoardSkeleton() {
 
 type Drag = { id: number; from: string; title: string; x: number; y: number; dx: number; dy: number; w: number; over: string | null };
 
-function Lanes({ board, queryKey, tasks, projectId, onShow, opened, openCard }: {
-  board: Board; queryKey: unknown[]; tasks: any[]; projectId: number; onShow: (wf: string) => void; // eslint-disable-line @typescript-eslint/no-explicit-any
+const plainCard = (projects: { id: number; history?: unknown }[], app: any) => !!projects.find((p) => p.id === app?.project_id)?.history && !app?.several; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+function Lanes({ board, queryKey, tasks, projects, projectId, onShow, opened, openCard }: {
+  board: Board; queryKey: unknown[]; tasks: any[]; projects: { id: number; history?: unknown }[]; projectId: number; onShow: (wf: string) => void; // eslint-disable-line @typescript-eslint/no-explicit-any
   opened: number | null; openCard: (id: number | null) => void;
 }) {
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -316,7 +318,7 @@ function Lanes({ board, queryKey, tasks, projectId, onShow, opened, openCard }: 
                   })()}
                   <ol className="flex min-h-16 flex-1 flex-col gap-2">
                     {lane.tasks.map((card) => (
-                      <CardView key={card.id} card={card} app={byId.get(card.id)} now={now} lanes={board.steps} dragging={drag?.id === card.id} open={opened === card.id}
+                      <CardView key={card.id} card={card} app={byId.get(card.id)} plain={plainCard(projects, byId.get(card.id))} now={now} lanes={board.steps} dragging={drag?.id === card.id} open={opened === card.id}
                         onDown={(e) => down(e, card, lane.id)} onOpen={() => { if (!dragged.current) openCard(card.id); }} onMove={(to) => void move(card, to)} />
                     ))}
                     {lane.tasks.length === 0 && <li className="grid flex-1 place-items-center rounded-xl border border-dashed px-3 py-6 text-center text-xs text-muted-foreground">Drop a card here</li>}
@@ -341,8 +343,8 @@ function Lanes({ board, queryKey, tasks, projectId, onShow, opened, openCard }: 
   );
 }
 
-function CardView({ card, app, now, lanes, dragging, open, onDown, onOpen, onMove }: {
-  card: Card; app: any; now: number; lanes: Column[]; dragging: boolean; open: boolean; // eslint-disable-line @typescript-eslint/no-explicit-any
+function CardView({ card, app, plain, now, lanes, dragging, open, onDown, onOpen, onMove }: {
+  card: Card; app: any; plain?: boolean; now: number; lanes: Column[]; dragging: boolean; open: boolean; // eslint-disable-line @typescript-eslint/no-explicit-any
   onDown: (e: ReactPointerEvent<HTMLElement>) => void; onOpen: () => void; onMove: (to: string) => void;
 }) {
   const s = stateOf(card, app);
@@ -386,7 +388,7 @@ function CardView({ card, app, now, lanes, dragging, open, onDown, onOpen, onMov
       {app?.finish_line && <p data-finish-line className="mt-1.5 line-clamp-3 text-xs text-muted-foreground">{app.finish_line.words}</p>}
       <div className="mt-2.5 flex items-center gap-2">
         {agent && <AgentAvatar name={agent} className="size-6 text-[10px]" />}
-        <CardBadge state={s} task={app} />
+        <CardBadge state={s} task={app} plain={plain} />
         {app?.messages_held ? <a href={`#task-${card.id}`} data-no-drag data-held-messages={app.messages_held} title="Messages between agents held for you: open the item's Messages"
           className="wb-num rounded-full bg-wb-s-amber-bg px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap text-wb-s-amber focus-visible:outline-2 focus-visible:outline-ring">{app.messages_held === 1 ? "message held" : `${app.messages_held} messages held`}</a> : null}
         {s === "running" && since && <span className="wb-num font-mono text-xs text-primary tabular-nums" title="How long it has been running">{elapsed(Math.max(0, Math.floor(now / 1000 - since)))}</span>}

@@ -4,7 +4,7 @@
 // fits: crates/workroom/web-app/src/task/Review.tsx
 //   node pages-folders.mjs WORKROOM [PICTURE-FOLDER]
 import { docx, xlsx } from "./documents.mjs";
-import { git, startWorkroom, waitFor } from "./kitpage.mjs";
+import { FITS, git, startWorkroom, waitFor } from "./kitpage.mjs";
 import fs from "node:fs";
 
 const w = await startWorkroom("pages-folders");
@@ -207,5 +207,71 @@ try {
   const inside = await b.evaluate(`(() => { const h = document.querySelector('.rv-diff-head').getBoundingClientRect().right;
     return [...document.querySelectorAll('.rv-diff-head *')].every((c) => c.getBoundingClientRect().right <= h + 1); })()`);
   ok(inside, "at a phone's width nothing of the shown file's head runs past its right edge", String(inside));
+
+  // Choosing a step's word and keeping the work in a plain folder: no git words, and the dialog says what happens next.
+  await b.viewport();
+  await post("/api/orgs/default/agents", { name: "Field writer", kind: "claude", instructions: "Write it." });
+  await post("/api/orgs/default/workflows", { text: [
+    "schema: 1", "id: checked", "name: Checked", "start: todo", "", "steps:",
+    "  - id: todo", "    name: To do", "    category: backlog",
+    "  - id: build", "    name: Building", "    category: active", "    agent: field-writer", "    on:", "      enter: [start_agent]", "      turn_end: [use_outcome]", "    outcomes:", "      done: wait",
+    "  - id: wait", "    name: Waiting for me", "    category: waiting", "    on:", "      enter: [wait_for_person]", "    outcomes:", "      approve: approved", "      needs-work: build",
+    "  - id: approved", "    name: Approved", "    category: done", "",
+  ].join("\n") });
+  const noGit = (s) => !/\b(merge|branch|main)\b/i.test(s) && !/\bFinish\b/.test(s);
+  const id4 = (await post("/api/tasks", { project_id: pid, title: "Field note", prompt: "writenow field.txt done\nsay OUTCOME: done", workflow: "checked" })).id;
+  await post(`/api/tasks/${id4}/move`, { step: "build" });
+  await waitFor(async () => { const v = await get(`/api/tasks/${id4}`); return v.task.step === "wait" && v.task.state === "idle" && !v.workflow.busy; }, "the item to wait for the person");
+  await b.goto(`${w.url}#task-${id4}`);
+  await b.wait("#t-flow [data-outcome='needs-work']", 20000);
+  const nw = await b.text("#t-flow [data-outcome='needs-work']");
+  ok(/needs work/.test(nw) && !/needs-work/.test(nw), "the needs-work button shows words, with data-outcome kept", nw);
+  await b.click("#t-flow [data-outcome='needs-work']");
+  await b.wait("[data-slot=dialog-content]", 10000);
+  await b.until("/where Field writer works on it next/.test(document.querySelector('[data-slot=dialog-content]')?.textContent ?? '')", "the agent's name in the window", 10000);
+  const nwDlg = await b.text("[data-slot=dialog-content]");
+  ok(/where Field writer works on it next/.test(nwDlg) && /What should Field writer do\?/.test(nwDlg) && !/field-writer/.test(nwDlg)
+    && /\(optional\)/.test(nwDlg) && !/as if the step/.test(nwDlg),
+    "needs-work's window names the step's agent, says what happens next and takes an optional note", nwDlg);
+  await b.evaluate(`[...document.querySelectorAll('[data-slot=dialog-content] button')].find((e) => e.textContent.trim() === 'Cancel').click()`);
+  await b.gone("[data-slot=dialog-content]", 10000);
+  await b.click("#t-flow [data-outcome='approve']");
+  await b.wait("[data-slot=dialog-content]", 10000);
+  const apDlg = await b.text("[data-slot=dialog-content]");
+  ok(/The workflow ends in Approved\./.test(apDlg) && /A note for the record \(optional\)/.test(apDlg),
+    "approve's window says the workflow ends and asks for a note for the record", apDlg);
+  await b.click("#t-flow-choose");
+  await b.wait("[data-slot=alert-dialog-content]", 10000);
+  await w.answer("Not yet");
+  await b.until("!!document.querySelector('#t-state[data-finish-left]') && /Keep the work/.test(document.querySelector('#t-flow-why')?.textContent ?? '')", "the item's page to show Keep the work", 15000);
+  const plainWords = [await b.text("#t-state"), await b.text("#t-note"), await b.text("#t-flow-why")].join(" | ");
+  ok(/Keep the work|keep its work/.test(plainWords) && noGit(plainWords),
+    "the item's state, note and workflow line say Keep the work with no merge, branch, main or Finish", plainWords);
+  await b.goto(`${w.url}#board?project=${pid}&workflow=checked&card=${id4}`);
+  await b.wait(`#card-panel[data-card-panel="${id4}"] #cp-finish`, 20000);
+  await b.until(`/Keep the work/.test(document.querySelector('#card-panel header')?.textContent ?? '')`, "the panel header to say Keep the work", 15000);
+  const cpHead = await b.text("#card-panel header"), cpFin = await b.text("#cp-finish");
+  ok(/Keep the work/.test(cpHead) && noGit(cpHead) && /Keep the work/.test(cpFin) && noGit(cpFin),
+    "the board panel's header and button say Keep the work with no merge, branch, main or Finish", `${cpHead} | ${cpFin}`);
+  await b.until(`/Keep the work/.test(document.querySelector('[data-card="${id4}"]')?.textContent ?? '')`, "the board card to say Keep the work", 15000);
+  const cardText = await b.text(`[data-card="${id4}"]`);
+  ok(/Keep the work/.test(cardText) && noGit(cardText), "the board card says Keep the work with no merge, branch, main or Finish", cardText);
+  await b.key("Escape");
+  await w.open("needs");
+  const need = `#needs-list [data-task="${id4}"]`;
+  await b.wait(`${need}[data-finish-left]`, 15000);
+  const needText = await b.text(need);
+  ok(/Keep the work/.test(needText) && noGit(needText), "the card in Needs you says Keep the work with no merge, branch, main or Finish", needText);
+  const id5 = (await post("/api/tasks", { project_id: pid, title: "Second field note", prompt: "writenow field2.txt done\nsay OUTCOME: done", workflow: "checked" })).id;
+  await post(`/api/tasks/${id5}/move`, { step: "build" });
+  await waitFor(async () => { const v = await get(`/api/tasks/${id5}`); return v.task.step === "wait" && v.task.state === "idle" && !v.workflow.busy; }, "the second item to wait for the person");
+  await b.viewport(390, 844, true);
+  await b.goto(`${w.url}#task-${id5}`);
+  await b.wait("#t-flow [data-outcome='approve']", 20000);
+  await b.click("#t-flow [data-outcome='approve']");
+  await b.wait("[data-slot=dialog-content]", 10000);
+  ok(await b.evaluate(FITS), "at 390x844 approve's window fits inside the window");
+  await b.key("Escape");
+  await b.viewport();
 } catch (e) { await w.done(e); }
 await w.done();

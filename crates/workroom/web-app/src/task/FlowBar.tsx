@@ -13,7 +13,8 @@ import { Picker } from "@/components/workbench/picker";
 import { cn } from "@/lib/utils";
 import { Said } from "@/components/app/said";
 import { act, api, takenOut } from "../lib/api";
-import { checkWaits, commandWaits, isClosed, isResting, quickWaits, restWords, type CommandWaits } from "../lib/words";
+import { useAgentsOf } from "../lib/queries";
+import { checkWaits, commandWaits, isClosed, isResting, KEEP_TITLE, quickWaits, restWords, type CommandWaits } from "../lib/words";
 import { awaited, CATEGORY_DOT, commandAwaited, workflowPlace } from "../lib/workflows";
 import { finishNext, useFinish } from "./finish";
 
@@ -50,46 +51,57 @@ function runningWords(flow: any, room: boolean, asks: boolean): string {
 const placeWords = (w: CommandWaits | null) => (!w ? "a command waits for what comes first (a paused project, “Before you start”, or work that still ends or is being brought back)"
   : / about to restart/.test(w.words) ? "a command waits until Workroom has restarted" : `a command waits for room on this machine (${w.ahead ? `${w.ahead} ahead of it` : "it is next"})`);
 
-// The words a step offers the person, as buttons: choosing one asks for an optional reason (the next agent is told
+// The words a step offers the person, as buttons: choosing one asks for an optional note (the next agent is told
 // it), then sends `POST /api/tasks/N/outcome`. The item's page and a board card's panel both offer them so.
-export function Choices({ id, ids, offered, name, strong, busy, onChosen, className }: {
-  id: number; ids: string; offered: { word: string; to: string }[]; name: (step: string) => string; strong?: boolean; busy?: boolean;
-  onChosen?: (to: string) => void; className?: string;
+const spoken = (word: string) => word.replace(/[-_]+/g, " ");
+export function Choices({ id, ids, org, offered, name, steps, strong, busy, onChosen, className }: {
+  id: number; ids: string; org: string; offered: { word: string; to: string }[]; name: (step: string) => string;
+  steps: { id: string; final?: boolean | null; starts?: boolean | null; agent?: string | null }[];
+  strong?: boolean; busy?: boolean; onChosen?: (to: string) => void; className?: string;
 }) {
   const [choosing, setChoosing] = useState<{ word: string; to: string } | null>(null);
+  const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
   const [sending, setSending] = useState(false);
+  const agents = useAgentsOf([org], { enabled: offered.length > 0 });
+  const next = steps.find((s) => s.id === choosing?.to);
+  const named = next?.agent ? agents.find((a) => a.id === next.agent)?.name : undefined;
+  const agent = named || "its agent";
   const choose = async () => {
-    if (!choosing) return;
+    if (!open || !choosing) return;
     setSending(true);
     const r = await act(() => api("POST", `/api/tasks/${id}/outcome`, { word: choosing.word, message: reason.trim() || undefined }), `${choosing.word}: on to ${name(choosing.to)}.`)
       .finally(() => setSending(false));
-    if (r) { setChoosing(null); setReason(""); onChosen?.(choosing.to); } else setReason(takenOut());
+    if (r) { setOpen(false); setReason(""); onChosen?.(choosing.to); } else setReason(takenOut());
   };
   return (
     <>
       {offered.map((o) => (
-        <Button key={o.word} data-outcome={o.word} size="sm" variant={strong ? "default" : "outline"} className={cn("wb-press h-8 rounded-full font-mono text-xs", className)}
-          disabled={busy || sending} onClick={() => { setReason(""); setChoosing(o); }}
+        <Button key={o.word} data-outcome={o.word} size="sm" variant={strong ? "default" : "outline"} className={cn("wb-press h-8 rounded-full text-xs", className)}
+          disabled={busy || sending} onClick={() => { setReason(""); setChoosing(o); setOpen(true); }}
           title={`Choose ${o.word}: the item goes on to ${name(o.to)}`}>
-          {o.word}<ArrowRight className="size-3.5" aria-hidden /><span className="font-sans">{name(o.to)}</span>
+          {spoken(o.word)}<ArrowRight className="size-3.5" aria-hidden /><span>{name(o.to)}</span>
         </Button>
       ))}
-      <Dialog open={choosing !== null} onOpenChange={(o: boolean) => { if (!o) setChoosing(null); }}>
+      <Dialog open={open} onOpenChange={(o: boolean) => { if (!o) setOpen(false); }}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Choose <span className="font-mono">{choosing?.word}</span>?</DialogTitle>
-            <DialogDescription>The item goes on to {choosing ? name(choosing.to) : ""}, as if the step had reported it.</DialogDescription>
+            <DialogTitle>Choose {choosing ? spoken(choosing.word) : ""}?</DialogTitle>
+            <DialogDescription>{next?.final
+              ? `The workflow ends in ${choosing ? name(choosing.to) : ""}.`
+              : next?.starts
+                ? `It goes on to ${choosing ? name(choosing.to) : ""}, where ${agent} works on it next.`
+                : `It goes on to ${choosing ? name(choosing.to) : ""}.`}</DialogDescription>
           </DialogHeader>
           <form className="grid gap-4" onSubmit={(e) => { e.preventDefault(); void choose(); }}>
             <div className="grid gap-1.5">
-              <Label htmlFor={`${ids}-reason`}>Why (optional)</Label>
+              <Label htmlFor={`${ids}-reason`}>{next?.final ? "A note for the record (optional)" : next?.starts ? `What should ${agent} do? (optional)` : "Why (optional)"}</Label>
               <Textarea id={`${ids}-reason`} rows={3} value={reason} autoFocus onChange={(e) => setReason(e.target.value)}
-                placeholder="The next agent is told this." />
+                placeholder={next?.final ? undefined : next?.starts ? `${named || "Its agent"} is told this.` : "The next agent is told this."} />
             </div>
             <DialogFooter className="gap-2">
-              <Button type="button" variant="outline" onClick={() => setChoosing(null)}>Cancel</Button>
-              <Button id={`${ids}-choose`} type="submit" disabled={sending}>Choose {choosing?.word}</Button>
+              <Button type="button" variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
+              <Button id={`${ids}-choose`} type="submit" disabled={sending}>Choose {choosing ? spoken(choosing.word) : ""}</Button>
             </DialogFooter>
           </form>
         </DialogContent>
@@ -98,7 +110,7 @@ export function Choices({ id, ids, offered, name, strong, busy, onChosen, classN
   );
 }
 
-export function FlowBar({ id, task, flow, asks, finish }: { id: number; task: any; flow: any; asks: boolean; finish?: { words: string; run: () => void } }) {
+export function FlowBar({ id, task, flow, asks, finish }: { id: number; task: any; flow: any; asks: boolean; finish?: { words: string; run: () => void; plain?: boolean } }) {
   const [busyHere, setBusyHere] = useState(false);
   const [finishDialog, askFinish] = useFinish();
   if (!flow || flow.builtin) return null;
@@ -153,7 +165,9 @@ export function FlowBar({ id, task, flow, asks, finish }: { id: number; task: an
   else if (flow.needs_person) status = { tone: "bad", text: flow.why || "The workflow could not go on by itself." };
   else if (asked) status = { tone: "warn", text: flow.why || "The step waits for you: choose an outcome or move it." };
   // A final step ends the workflow, not the work: what is left is the person's Finish, which no step does.
-  else if (finish) status = { tone: "warn", text: `The workflow ended in ${flow.step?.name || flow.step?.id}. What is left is yours: Finish merges the work, if you want it.` };
+  else if (finish) status = { tone: "warn", text: finish.plain
+    ? `The workflow ended in ${flow.step?.name || flow.step?.id}. Its work is not in your folder yet: press Keep the work to put it there.`
+    : `The workflow ended in ${flow.step?.name || flow.step?.id}. What is left is yours: Finish merges the work, if you want it.` };
 
   return (
     <section id="t-flow" className="kit mt-2 flex flex-col gap-2 rounded-xl border bg-card p-3" aria-label="Where this item is in its workflow">
@@ -189,11 +203,11 @@ export function FlowBar({ id, task, flow, asks, finish }: { id: number; task: an
             <Button id="t-flow-release" size="sm" className="wb-press h-8 rounded-full" disabled={busyHere} onClick={() => void release()}><Play />Let it in</Button>
           )}
           {finish && (
-            <Button id="t-flow-finish" size="sm" className="wb-press h-8 rounded-full" title="Merge the task's branch into the base branch: you are asked first" onClick={finish.run}>
+            <Button id="t-flow-finish" size="sm" className="wb-press h-8 rounded-full" title={finish.plain ? KEEP_TITLE : "Merge the task's branch into the base branch: you are asked first"} onClick={finish.run}>
               <GitMerge />{finish.words}
             </Button>
           )}
-          {!flow.held && <Choices id={id} ids="t-flow" offered={offered} name={name} strong={!!asked} busy={busyHere}
+          {!flow.held && <Choices id={id} ids="t-flow" org={org} offered={offered} name={name} steps={steps} strong={!!asked} busy={busyHere}
             onChosen={(to) => { if (endsDone(to)) void finishNext(id, askFinish); }} />}
           {!flow.held && !asked && !first && canRunAgain && (
             <Button id="t-flow-again" size="sm" variant={flow.needs_person ? "default" : "outline"} className="wb-press h-8 rounded-full" disabled={busyHere}

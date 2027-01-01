@@ -8,7 +8,7 @@ import type { Tab } from "../lib/openTask";
 import { ownWordsOf, ownWordsUsed } from "../lib/ownWords";
 import { mayBeCut, type Waiting } from "../lib/restart";
 import { restEnds } from "../lib/time";
-import { choiceWaits, choiceWords, CLOSE_WORDS, combiner, combinesOf, commandWaits, CUT_FINISH, cutWords, failWords, finishClash, finishLabel, finishLeft, finishPlace, finishTitle, finishWaits, finishWords, goesFirst, goesOnline, isClosed, isResting, lineOf, restWhy, turnCut, turnFailed, type Combines, type CommandWaits, type FinishPlace, type TaskLine, type TaskState, type Waits } from "../lib/words";
+import { choiceWaits, choiceWords, CLOSE_WORDS, combiner, combinesOf, commandWaits, CUT_FINISH, cutWords, failWords, finishClash, finishLeft, finishPlace, finishTitle, finishWaits, finishWords, goesFirst, goesOnline, isClosed, isResting, KEEP_TITLE, lastPress, lineOf, restWhy, turnCut, turnFailed, type Combines, type CommandWaits, type FinishPlace, type TaskLine, type TaskState, type Waits } from "../lib/words";
 import { commandAwaited } from "../lib/workflows";
 
 /** A task as the server gives it, as far as these rules read it. */
@@ -50,7 +50,6 @@ export type Offers = ReturnType<typeof standing> & {
 export const hasCheck = (v: Pick<TaskRead, "check"> & { task: { also?: unknown[] | null }; project: { check_command?: string | null } }) => !!v.project.check_command || !!(v.task.also?.length && v.check);
 
 // What a button does, said where it stands in the details and where it stands in the head.
-const KEEP_TITLE = "Puts the agent's work into your folder. Files you changed meanwhile stay as you left them; you are asked first.";
 const RETRY_TITLE = "Send the failed turn's prompt again: the agent resumes its conversation";
 const CARRY_TITLE = "Start a task on one of your projects with what was said in this chat";
 const KEEP_ONE_TITLE = "This attempt goes on as a task like any other, and the others are discarded; you are asked first";
@@ -125,7 +124,7 @@ function wordsOf({ v: { task, project } }: Known, { running, several, kept }: St
   const updating = several ? "Bring in what is new" : kept ? "Bring in my newest files" : `Update from ${project.base_branch}`;
   return {
     updating,
-    merge: kept && !several ? "Keep the work" : finishLabel(project.base_branch, goesOnline(project, task), several),
+    merge: lastPress(project, task, several),
     update: !running ? updating
       : task.update_after ? `${updating} waits for this turn` : `${updating} after this turn`,
     carry: "Make it a task",
@@ -176,10 +175,10 @@ function nextOf({ id, v, st, changed, detailsShown, tab }: Known, now: Standing,
 }
 
 /** The line under the title, and the one of a restart. */
-function underTitle({ id, v: { task, project }, st }: Known, { toChoose, cut, running, chat, line, place }: Standing, toFinish: boolean) {
+function underTitle({ id, v: { task, project }, st }: Known, { toChoose, cut, running, chat, line, place, kept, several }: Standing, toFinish: boolean) {
   const left = !goesFirst(task);
   const note = toChoose ? choiceWords(task) : isResting(task) ? restWhy(task)
-    : turnFailed(task) && left ? failWords(task.last_turn) : cut && left ? cutWords(task) : toFinish && left && !hasAnswer(task) ? finishWords({ ...task, chat, line, finish_line: place }, project.base_branch) : task.note && !["finished", "merged"].includes(task.note) ? task.note : "";
+    : turnFailed(task) && left ? failWords(task.last_turn) : cut && left ? cutWords(task) : toFinish && left && !hasAnswer(task) ? finishWords({ ...task, chat, line, finish_line: place }, project.base_branch, kept && !several) : task.note && !["finished", "merged"].includes(task.note) ? task.note : "";
   // A restart that waits may cut it; else, for a turn that goes on with one a restart cut, how often that was.
   const restart = mayBeCut(st?.restart?.waiting, id, restEnds)
     || (running && task.last_turn?.state === "interrupted" && task.last_turn.outcome ? `${task.last_turn.outcome}.` : "");
