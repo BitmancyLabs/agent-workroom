@@ -1138,7 +1138,8 @@ passed while it was not running is let pass, and so is one that is more than fiv
 (the machine was asleep): however long it was away, nothing is made for the times in between. Of the times that are
 not that old, the newest makes its item, once. A schedule that Workroom sees for the first time, or whose line you
 changed, owes nothing from before. When the machine's clock is put back, the next time is worked out from the clock as
-it is then; a time that was done stays done when the clock went back to no more than five minutes before it.
+it is then. A time that made its item makes no second one as long as the clock was put back by no more than fifteen
+minutes in all since; after more, the item was made by a wrong clock, and the right time makes one too.
 
 **Clock changes.** In a named zone, a time that a clock change skips (02:30 on the night the clocks go forward)
 happens at the first moment after it; a time that comes twice happens the first time only. A zone the machine

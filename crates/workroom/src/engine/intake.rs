@@ -43,6 +43,10 @@ use crate::workflows::{self, Schedule};
 /// How late a firing may be and still happen. Later than this it is let pass.
 pub(crate) const GRACE: i64 = 5 * 60;
 
+/// How much a clock may be put back in all, since a schedule's time fired, for that time to stay done. After more it was
+/// a wrong clock that the time fired by, and the right time is still to come.
+const PUT_BACK: i64 = 15 * 60;
+
 /// What coming into a step does to an item: `starts` when its `enter` list does work (an agent, a command, a move,
 /// new items), `asks` when it only waits for the person, `nothing` when it has none.
 fn then_of(step: Option<&workflows::Step>) -> &'static str {
@@ -85,6 +89,8 @@ struct Timer {
     /// What the clock said at the last look, and the time that fired last: it fires no more.
     seen: i64,
     done: Option<i64>,
+    /// How much was taken back from the clock since then, all corrections together.
+    back: i64,
 }
 
 impl Timer {
@@ -92,7 +98,8 @@ impl Timer {
     /// again when only a little was taken back; after more, the clock was wrong when it fired. One that was only let
     /// pass is still to come.
     fn clock_went_back(&mut self, now: i64, next_after: impl Fn(i64) -> Option<i64>) {
-        self.done = self.done.filter(|done| done - now <= GRACE);
+        self.back += self.seen - now;
+        self.done = self.done.filter(|_| self.back <= PUT_BACK);
         self.next = next_after(self.done.map_or(now, |done| done.max(now)));
         self.missed = self.missed.filter(|missed| *missed <= now);
     }
@@ -121,6 +128,7 @@ fn look(
             missed: None,
             seen: now,
             done: None,
+            back: 0,
         });
         return Due::No;
     };
@@ -142,7 +150,7 @@ fn look(
     if now - newest > GRACE {
         Due::Missed(at)
     } else {
-        t.done = Some(newest);
+        (t.done, t.back) = (Some(newest), 0);
         Due::Fire(newest)
     }
 }
@@ -1038,6 +1046,32 @@ mod tests {
         for after in [-20, -25, 2, -1, 4] {
             assert_eq!(look(&mut timer, "a", nine(9) + after, next), Due::No);
             assert_eq!(timer.as_ref().unwrap().next, Some(nine(10)));
+        }
+    }
+
+    /// What counts is how much the clock was put back in all, and not how far it is before the time that fired.
+    #[test]
+    fn corrections_one_after_another_fire_nothing_twice_until_they_are_a_wrong_clock_put_right() {
+        let line = Cron::parse("0 9 * * *").unwrap();
+        let next = |t: i64| line.next_after(t, &jiff::tz::TimeZone::UTC);
+        let nine = cron::utc(2026, 3, 9, 9, 0);
+        let fired = || {
+            let mut timer = None;
+            assert_eq!(look(&mut timer, "a", nine - 60, next), Due::No);
+            assert_eq!(look(&mut timer, "a", nine + 2, next), Due::Fire(nine));
+            timer
+        };
+        let mut timer = fired();
+        for after in [-200, -400, 2, -400, 3] {
+            assert_eq!(look(&mut timer, "a", nine + after, next), Due::No, "twice");
+        }
+        // Half an hour at once, or in steps: it fired by a wrong clock.
+        for steps in [&[-1800][..], &[-600, -1200, -1800]] {
+            let mut timer = fired();
+            for after in steps {
+                assert_eq!(look(&mut timer, "a", nine + after, next), Due::No);
+            }
+            assert_eq!(look(&mut timer, "a", nine + 1, next), Due::Fire(nine));
         }
     }
 
