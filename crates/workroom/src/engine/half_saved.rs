@@ -137,7 +137,7 @@ mod tests {
             let ran = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", NAME, "--nocapture"])
                 .env(INNER, "1")
-                .env("WORKROOM_CONFIG", dir.join("settings.toml"))
+                .env("WORKROOM_CONFIG", dir.join("conf/settings.toml"))
                 .env("HOME", dir.join("me"))
                 .output()
                 .unwrap();
@@ -150,7 +150,8 @@ mod tests {
             return;
         }
         let file = crate::settings::file_path().unwrap();
-        let dir = file.parent().unwrap().to_path_buf();
+        let (conf, dir) = (file.parent().unwrap(), file.ancestors().nth(2).unwrap());
+        std::fs::create_dir(conf).unwrap();
         let put = |text: &str| std::fs::write(&file, text).unwrap();
         put(FULL);
         // Changed after a start read it and before the engine is open, as while the database is made ready: read then.
@@ -160,13 +161,13 @@ mod tests {
         let config = Config {
             fence_bin: "/bin/true".into(),
             program_bin: "/bin/true".into(),
-            agents: crate::settings::Agents::of(&settings, Some(&me), &dir).unwrap(),
+            agents: crate::settings::Agents::of(&settings, Some(&me), dir).unwrap(),
             settings_seen: seen,
             flags: Vec::new(),
             settings_at_start: Vec::new(),
             page_port: None,
         };
-        let e = Engine::open(dir.clone(), config).unwrap();
+        let e = Engine::open(dir.to_path_buf(), config).unwrap();
         assert_eq!(e.agents().budgets[0].limit, 33.0);
         put(FULL);
         assert_eq!(allow(&e), 2);
@@ -191,10 +192,10 @@ mod tests {
         put(FULL);
         holds("back");
         let aside = dir.join("aside");
-        std::fs::rename(&file, &aside).unwrap();
+        std::fs::rename(conf, &aside).unwrap();
         holds("away");
         later(&e);
-        std::fs::rename(&aside, &file).unwrap();
+        std::fs::rename(&aside, conf).unwrap();
         holds("the same again");
         std::fs::remove_file(&file).unwrap();
         holds("moved away again");
