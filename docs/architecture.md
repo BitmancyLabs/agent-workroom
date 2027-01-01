@@ -1506,7 +1506,7 @@ disk, renamed. Then the change is made, whole or not at all, with a row in `data
 `database.change` once the record is open. (The index of what was said is no such change: it is made later, from what is there, see "Finding what was said" below.) With no room for the copy, or a copy or a change that fails, nothing is
 changed; a database of a higher version than the program knows is not opened, and nothing is written to it by a command
 either. The copy of 480 MB took about a second on a fast disk, and an ordinary start makes none. Two copies are kept, one of
-them of the highest older version where there is one. They hold conversations as the database does: only the account that runs
+them of an older version where there is one. They hold conversations as the database does: only the account that runs
 Workroom can read the folder, no sandbox is shown it, and no daily backup takes it along. While the copy is made, or where the start cannot go
 on, the address answers all the same (`api/starting.rs`): a page that says what is going on and opens Workroom by
 itself after, `GET /api/health` with 503 and the same words, and 503 to everything else. What went wrong is said only to who may use

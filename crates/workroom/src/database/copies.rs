@@ -301,16 +301,15 @@ pub fn make(conn: &Connection, home: &Path, version: i64, now: i64) -> Result<Co
 }
 
 /// Which of the copies, newest first, stay. Two of those made before a change: the newest, and with it the way back to an
-/// earlier Workroom, of the highest version below the newest's (the newest of those); where there is none, the newest but
-/// one. And the two databases put aside last.
+/// earlier Workroom, the newest of an older version (not of the highest one: who went back two versions and worked on has
+/// their work in the lower); where there is none, the newest but one. And the two databases put aside last.
 fn staying(all: &[Copy]) -> Vec<&Copy> {
     let made: Vec<&Copy> = all.iter().filter(|c| !c.aside).collect();
     let mut stay: Vec<&Copy> = made.first().copied().into_iter().collect();
     if let Some(newest) = made.first() {
         stay.extend(
             made.iter()
-                .filter(|c| c.version < newest.version)
-                .min_by_key(|c| std::cmp::Reverse(c.version))
+                .find(|c| c.version < newest.version)
                 .or(made.get(1)),
         );
     }
@@ -414,6 +413,15 @@ mod tests {
         assert_eq!(gone("ahead-same", &same), [(ahead, 11)]);
         let none_older = [(ahead, 12), (yesterday, 12)];
         assert_eq!(gone("ahead-none", &none_older), [(ahead, 12)]);
+    }
+
+    /// The clock is right. The person went back two versions (from 12 to 10) half a year ago, worked on, and updated
+    /// from 10 to 12 yesterday; now comes the next update. The 11 is of the time they went back from.
+    #[test]
+    fn after_going_back_two_versions_the_copy_of_yesterday_stays() {
+        const DAY: i64 = 86_400;
+        let older = [(-200 * DAY, 11), (-DAY, 10)];
+        assert_eq!(gone("went-back", &older), [(-200 * DAY, 11)]);
     }
 
     #[test]
