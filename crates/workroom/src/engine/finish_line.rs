@@ -49,7 +49,7 @@ use std::time::Instant;
 /// The file names a reason or a question lists.
 const NAMED: usize = 3;
 /// What a copy of the person's edit is called when they have a cut finish taken back over it.
-const COPY: &str = "as it was at the restart";
+pub(super) const COPY: &str = "as it was at the restart";
 /// How a merge the person's own work is in the way of ends its advice.
 const GOES_ON: &str = "the line goes on by itself";
 /// Why a task left the line when its person sent it a message (`task_times.rs` reads it in the record).
@@ -1928,23 +1928,6 @@ impl Engine {
                     let _ = me.kept_comes_free(project);
                 }
             });
-    }
-
-    /// Take back what an undo or a finish of Workroom's own left half done in a plain folder, where that can be: before
-    /// each save, as nothing else can be done with the folder until then. An error: an undo is in it still. It costs two
-    /// short calls of git where there is nothing.
-    pub(super) fn kept_comes_free(&self, project: &Value) -> Result<(), String> {
-        let folder = Path::new(project.folder());
-        worktree::take_back_undo(folder, COPY)?;
-        if worktree::merge_head(folder).is_some() {
-            // Who is at the line has looked at it already, or is just putting it there.
-            if let Some(moving) = self.finish_begin(int(project, "id")) {
-                self.finish_half_left(project);
-                drop(moving);
-                self.finish_soon();
-            }
-        }
-        Ok(())
     }
 
     /// Whether the work of a task that began to go in is in the project, whatever its finish ended with. Where it is,
