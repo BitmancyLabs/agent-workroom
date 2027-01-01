@@ -1,0 +1,1 @@
+- Review & finish opens the first changed file by itself when a task changed only Word documents, Excel workbooks or pictures: it is there to read without a press in the file list. A name of a changed file at the top also opens that file in Review.
