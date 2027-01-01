@@ -13,7 +13,8 @@ use std::path::PathBuf;
 /// What stands in `dir`, in no commit and not staged, in a place that the files of `writes` (two commits as `git diff`
 /// takes them) would take, and git would write over: an ignored file or link of that name, one where a folder has to
 /// be, or a folder with such files in it where a file has to be. A new file that no rule leaves out is not named: git
-/// refuses to write over that one itself. Nor is a file with the very bytes that would be written. Sorted.
+/// refuses to write over that one itself. A file with the very bytes that would be written is named too: it would be the
+/// merge's then, and go with it when that is taken back or undone. Sorted.
 pub(crate) fn never_saved(dir: &Path, writes: &str) -> Result<Vec<String>, String> {
     let incoming = raw_names(
         dir,
@@ -36,11 +37,9 @@ pub(crate) fn never_saved(dir: &Path, writes: &str) -> Result<Vec<String>, Strin
         raw_names(dir, &["ls-files", "--others", "--exclude-standard", "-z"])?
             .into_iter()
             .collect();
-    let to = writes.rsplit("..").next().unwrap_or(writes);
     Ok(there
         .iter()
         .filter(|p| !seen_by_git.contains(p.as_os_str()) && holds_untracked(dir, p, &tracked))
-        .filter(|p| !is_as_in(dir, p, to))
         .map(|p| p.to_string_lossy().into_owned())
         .collect())
 }
@@ -57,11 +56,22 @@ fn is_as_in(dir: &Path, path: &Path, commit: &str) -> bool {
         })
 }
 
-/// Before other work comes into a task's copy at `worktree` (`writes`, as [`never_saved`] takes it): an error in words
-/// where it would write over a file there that no commit holds. Nothing is changed.
-pub(crate) fn keeps_the_copys(worktree: &Path, writes: &str) -> Result<(), String> {
-    let files = never_saved(worktree, writes)?;
-    let (is, it, one) = match files.as_slice() {
+/// Before a merge of `what` into a task's copy at `worktree`: an error in words where it would write over a file there
+/// that no commit holds. Nothing is changed.
+pub(crate) fn merge_keeps_the_copys(worktree: &Path, what: &str) -> Result<(), String> {
+    copys_words(worktree, &never_saved(worktree, &format!("HEAD...{what}"))?)
+}
+
+/// The same before the copy moves to the commit `to` in one step, which nothing takes back: a file that is there as `to`
+/// has it stays as it is.
+pub(crate) fn move_keeps_the_copys(worktree: &Path, to: &str) -> Result<(), String> {
+    let mut files = never_saved(worktree, &format!("HEAD..{to}"))?;
+    files.retain(|f| !is_as_in(worktree, Path::new(f), to));
+    copys_words(worktree, &files)
+}
+
+fn copys_words(worktree: &Path, files: &[String]) -> Result<(), String> {
+    let (is, it, one) = match files {
         [] => return Ok(()),
         [_] => ("is", "it", "a file"),
         _ => ("are", "them", "files"),
@@ -69,7 +79,7 @@ pub(crate) fn keeps_the_copys(worktree: &Path, writes: &str) -> Result<(), Strin
     Err(format!(
         "{} in the task's own copy {is} in no commit, because an ignore rule leaves {it} out, and {one} of the same name \
          from the project would replace {it} for good. Move or rename {it} first, in {}, then try again",
-        some_paths(&files),
+        some_paths(files),
         worktree.display()
     ))
 }

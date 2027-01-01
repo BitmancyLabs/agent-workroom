@@ -335,7 +335,7 @@ pub fn forward(worktree: &Path, from: &str, to: &str) -> Result<(), String> {
     if from == to {
         return Ok(());
     }
-    keeps_the_copys(worktree, &format!("{from}..{to}"))?;
+    move_keeps_the_copys(worktree, to)?;
     git(worktree, &["reset", "--keep", "--quiet", to]).map(|_| ())
 }
 
