@@ -67,7 +67,7 @@ impl Engine {
         let branch = worktree::branch_at(&at).filter(|_| worktree::is_worktree(&at));
         // The row it would have had. Nothing shows a change of it, so its last commit need not be kept.
         let copy = json!({"id": id, "part_of": task["part_of"], "project_id": task["project_id"], "worktree": place,
-            "branch": branch, "head_sha": "none"});
+            "branch": branch, "head_sha": "none", "before_start": true});
         self.make_way(&copy)?;
         if let Some(head) = on_no_branch(&at, repo, base) {
             let why = format!("it was there before this start, and its last commit {head} is on no branch of its own and not in {base}");
@@ -367,5 +367,24 @@ mod tests {
             let why = "a file in it is not committed";
             assert_eq!(told(&p, task).contains(why), own, "{}", told(&p, task));
         }
+    }
+
+    #[test]
+    fn a_folder_from_before_the_start_is_no_work_of_a_later_discard() {
+        let p = place("cut-start-then-discard", false);
+        let task = new_task(&p);
+        let left = cut(&p, task, task);
+        std::fs::write(left.join("mine.txt"), "mine\n").unwrap();
+        let sid = p.e.worktree_and_session(task, "person").unwrap();
+        std::fs::write(left.join("a.txt"), "work\n").unwrap();
+        worktree::commit_all(&left, "work", "test").unwrap();
+        let turn = "INSERT INTO turns (session_id, prompt, state, started_ts, ended_ts) VALUES (?1, 'p', 'done', 1, 2)";
+        p.e.db(|c| db::exec(c, turn, params![sid])).unwrap();
+        p.e.set_task(task, TaskState::Idle, "test");
+        p.e.discard(task).unwrap();
+        let note = told(&p, task);
+        assert!(note.contains("Its worktree is removed"), "{note}");
+        let said = p.e.reopen(task, "go on").unwrap().unwrap();
+        assert!(said.contains("with the work it had then"), "{said}");
     }
 }
