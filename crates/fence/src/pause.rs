@@ -577,9 +577,13 @@ mod tests {
             looks += 1;
             finds.get(looks - 1).cloned().unwrap_or_default()
         });
-        let now = Processes::now();
-        assert!(!now.lives(first) && !now.lives(second));
         assert_eq!(looks, 6, "done after two looks in a row that find none");
+        // The looks here are made up, so none waited until the two were gone.
+        let since = Instant::now();
+        while [first, second].iter().any(|id| Processes::now().lives(*id)) {
+            assert!(since.elapsed() < Duration::from_secs(5), "it still runs");
+            std::thread::sleep(LOOK_EVERY);
+        }
     }
 
     #[test]
