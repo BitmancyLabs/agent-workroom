@@ -25,14 +25,14 @@ def leads(base, others):
         return " ".join(turn(t, f"wr {name} " + json.dumps(args or {})))
 
     def news():
-        return [m for m in h.ok("GET", f"/api/tasks/{lead}/messages")["messages"] if m["from_actor"] in ("lead:news", "lead:note")]
+        return [m for m in h.ok("GET", f"/api/tasks/{lead}/messages")["messages"] if m["from_actor"] in ("lead:news", "lead:note", "lead:kept")]
 
     def calm():
         """Wait until the coordinator has been at rest, with no news under way, for longer than news waits for more."""
         quiet = [0]
         def still():
             v = h.task(lead)
-            rests = idle(v) and not v["permissions"] and not any(m["state"] == "waiting" for m in news())
+            rests = idle(v) and not v["permissions"] and not any(m["state"] == "waiting" and m["from_actor"] != "lead:kept" for m in news())
             quiet[0] = quiet[0] + 1 if rests else 0
             return quiet[0] > 15
         until(still, "the coordinator to be at rest", secs=90, every=0.1)
@@ -108,16 +108,17 @@ def leads(base, others):
           and "Elsewhere" not in peers, "it messages the agents of its project's tasks, and no other project's",
           json.dumps([sent, peers])[:900])
 
-    # News of a task it never touched is not news, unless the task ends.
+    # News of a task it never touched is not news, unless the task ends; and that is kept for its next turn.
     calm()
     count = len(news())
     turn(mine, "say again")
     h.call("POST", f"/api/tasks/{mine}/discard")
-    until(lambda: len(news()) > count and news()[-1]["state"] != "waiting", "news of the discarded task")
+    until(lambda: len(news()) > count, "news of the discarded task")
     calm()
-    last = news()[-1]["text"]
-    check(len(news()) == count + 1 and "My own task" in last and "discarded" in last and "ready for you" not in last,
-          "a turn of a task it did not touch is not news; that task ending is", json.dumps(news()[count:])[:900])
+    last = news()[-1]
+    check(len(news()) == count + 1 and "My own task" in last["text"] and "discarded" in last["text"] and "ready for you" not in last["text"]
+          and last["state"] == "waiting",
+          "a turn of a task it did not touch is not news; that task ending is, and is kept", json.dumps(news()[count:])[:900])
 
     # No change since it last looked: the news is dropped, and no model runs. A task it started asks the person;
     # the coordinator has looked; the person answers before the news is told, so the project is as it saw it.

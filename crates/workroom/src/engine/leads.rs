@@ -21,9 +21,12 @@
 //! or in a direction they always allow (`messages/always.rs`).
 //! The tasks it starts run as every task of the project does, with its rules, workflow and budgets.
 //!
-//! **When it runs.** When the person writes to it, and when news of the project starts it, never on a timer. News is
-//! a task it started or messaged ending a turn, failing, waiting for the person, or left with a failed check that its
-//! agent was not sent (`check_fix.rs`; a check that passes is not news), and any task of the project ending. News that comes together is told together: it waits [`settle`] for more, in one message from Workroom.
+//! **When it runs.** When the person writes to it, and when news of the project starts it, never on a timer. News that
+//! starts it ([`Engine::lead_starts_for`]) is of a task it started, or the answer of one it messaged: a turn that ended,
+//! failed or waits for the person, a failed check that its agent was not sent (`check_fix.rs`; a check that passes is not
+//! news), the task ending; or it is that a task nobody looks after needs the person (`lead_stands.rs`). All other news is
+//! kept ([`NEWS_KEPT`]) and goes along with its next start, whoever starts it. News of a task a script or a named driver
+//! has taken up is such. News that comes together is told together: it waits [`settle`] for more, in one message from Workroom.
 //! Before that message starts the coordinator, a check that runs no model looks whether the project has changed since
 //! the coordinator last looked (a digest of where each task stands): when it has not, the news is dropped
 //! (`lead.skip`). News starts it at most `lead_wakes` times in a day, the last 24 hours (24 by default); past that it
@@ -31,7 +34,8 @@
 //! that waited so is never dropped. The coordinator has looked once it was given the news, not before. Each start is a turn like any other, refused by a budget that refuses it.
 //!
 //! In the record: `lead.set` by the person (on, off, its agent, what it may do, how often it may be started, a new
-//! conversation); `lead.wake`, `lead.skip` and `lead.capped` by Workroom; the tasks it makes as `task.create` by the
+//! conversation); `lead.wake` once news has started it, `lead.wait` where that start waits or was refused, `lead.skip` and
+//! `lead.capped` by Workroom; the tasks it makes as `task.create` by the
 //! coordinator's agent, with its turn as the principal, and those it ends as `task.done`, starts again as `lead.restart`
 //! or sends back as `lead.send_back` the same way.
 
@@ -64,6 +68,14 @@ const REFUSED_WAITS: Duration = Duration::from_secs(3600);
 /// The `from_actor` of news that starts the coordinator, and of news that is held: past the day's limit, or refused.
 pub(super) const NEWS: &str = "lead:news";
 pub(super) const NEWS_WAITS: &str = "lead:note";
+/// The same of news that starts nobody: it goes along with the coordinator's next turn. Only once a task in it needs the
+/// person, and nobody else looks after that task, does it start the coordinator ([`Engine::leads_tick`]).
+pub(super) const NEWS_KEPT: &str = "lead:kept";
+
+/// Whether a message is news of a project for its coordinator.
+pub(super) fn is_news(message: &Value) -> bool {
+    [NEWS, NEWS_WAITS, NEWS_KEPT].contains(&message["from_actor"].as_str().unwrap_or(""))
+}
 
 /// The `from_actor` of the coordinator's words that start a task of its own again, and of those that send one back.
 pub(super) const RESTARTS: &str = "lead:again";
@@ -97,6 +109,37 @@ pub(super) trait PutsBack {
 
 /// How the last line of a news message begins that counts what did not fit.
 const NOT_TOLD: &str = "- And ";
+/// How many tasks a news message says the present standing of.
+const MAX_STANDS: usize = 12;
+
+/// Where tasks stand, as the page says it: known to a file above this one (`lead_stands.rs`).
+pub(super) trait Standings {
+    /// Where the task stands now, in words for the coordinator `lead`: whose it is, its check, its Finish, whether it is
+    /// online, and that it was sent back since `since`.
+    fn stands_now(&self, task: &Value, lead: i64, since: i64) -> String;
+    /// Whether one of these tasks needs the person, and nobody else looks after it.
+    fn one_needs_the_person(&self, tasks: &[i64]) -> bool;
+}
+
+/// The tasks a news message tells of or counts, each once.
+fn tasks_in(text: &str) -> Vec<i64> {
+    let mut tasks: Vec<i64> = Vec::new();
+    for line in text.lines() {
+        let told = line
+            .strip_prefix("- Task ")
+            .and_then(|l| l.split(' ').next());
+        let counted = line
+            .strip_prefix(NOT_TOLD)
+            .and_then(|l| l.split_once("(tasks: ")?.1.split_once(')'))
+            .map_or("", |(list, _)| list);
+        for id in told.into_iter().chain(counted.split(", ")) {
+            if let Some(id) = id.parse().ok().filter(|id| !tasks.contains(id)) {
+                tasks.push(id);
+            }
+        }
+    }
+    tasks
+}
 
 /// Where a project stood when its coordinator last looked, and where it stands now (digests).
 pub(super) struct Look {
@@ -187,12 +230,12 @@ pub(super) fn lead_tools(may_make: bool) -> Vec<Value> {
     vec![
         json!({
             "name": "project_status",
-            "description": "Where the project you coordinate stands: each open task (number, title, state, step, its check, what it waits for, who made it, the files it changes, its agent's last words, cut short) and the tasks that ended in the last three days, with the proposals that wait for the person; then the named agents, workflows and goals start_task takes, by id. Never a task's whole conversation: task_summary gives one task's summary.",
+            "description": "Where the project you coordinate stands: each open task (number, title, where it stands as the person's page says it, step, whose it is, its check, who pressed Finish and where that stands, here and online, that it was sent back since you last heard of it, the files it changes, its agent's last words, cut short) and the tasks that ended in the last three days, with the proposals that wait for the person; then the named agents, workflows and goals start_task takes, by id. Never a task's whole conversation: task_summary gives one task's summary.",
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
         }),
         json!({
             "name": "task_summary",
-            "description": format!("One task's summary: what was asked, its agent's last reply and the files it changed, {} KB at a time; a longer one says where to read on. To give a summary to a new task you need not read or repeat it: start_task's summaries hands it on whole.", MAX_SUMMARY / 1000),
+            "description": format!("One task's summary: where it stands now, what was asked, its agent's last reply and the files it changed, {} KB at a time; a longer one says where to read on. To give a summary to a new task you need not read or repeat it: start_task's summaries hands it on whole.", MAX_SUMMARY / 1000),
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -283,10 +326,14 @@ named agents, workflows and goals there are; task_summary gives one task's summa
 on one of those workflows, with other tasks' summaries handed on, when you say so; end_task closes a task you \
 started once you have read its answer and it changed no file (do so: else it waits for the person); {again}; list_peers and send_message reach the agents of the project's \
 tasks (needs_reply starts an idle one), and they can message you. Workroom starts you with news of the project \
-(marked as Workroom's) when a task you started or messaged ends a turn, fails, waits for the person or has a failed \
-check its agent was not sent, and when any task of the project ends: at most {wakes} times a day, and never when \
-nothing changed since you last looked. A check that passes is not news: project_status says how it stands. Read \
-summaries, not whole conversations. Nothing you say approves anything: you cannot answer a permission request or a \
+(marked as Workroom's) when a task you started ends, ends a turn, fails, waits for the person or has a failed check its \
+agent was not sent, when a task you messaged has done so with your message, and when a task nobody looks after needs \
+the person: at most {wakes} times a day, and never when nothing changed since you last looked. Other news is kept, and \
+you are given it with your next turn. A check that passes is not news: project_status says how it stands. The news, \
+project_status and task_summary say where a task stands now and whose it is. Tell the person to finish a task only when \
+it is theirs or yours and nobody has pressed Finish: never one whose Finish is under way, that is online, or that a \
+script or somebody else drives with the task command, who finishes it themselves. Where it says that something is not \
+known, say so too. Read summaries, not whole conversations. Nothing you say approves anything: you cannot answer a permission request or a \
 question of a task, take a step that waits for the person, start a task the person stopped, merge, finish or discard a \
 task, close one that changed a file, or change a workflow, a rule or a setting; say in your reply \
 what needs the person. Keep replies short: the person reads this conversation. When news needs nothing from you, \
@@ -301,29 +348,8 @@ say so in one line and stop."
     text
 }
 
-/// A short line on where a task stands, in words for the coordinator.
-fn state_words(t: &Value, ended: bool) -> String {
-    let state = t["state"].as_str().unwrap_or("");
-    let mut out = match state {
-        "new" => "not started".to_string(),
-        "working" => "its agent is working".to_string(),
-        "idle" if ended => "ended in a final step of its workflow".to_string(),
-        "idle" => "its agent's turn has ended".to_string(),
-        "merged" => "finished (merged)".to_string(),
-        "done" => {
-            "closed: it changed nothing in the files, so there was nothing to bring in".to_string()
-        }
-        "discarded" => "discarded".to_string(),
-        other => other.to_string(),
-    };
-    if let Some(step) = t["step"].as_str().filter(|s| !s.is_empty()) {
-        out.push_str(&format!(", step {step:?}"));
-    }
-    out
-}
-
 /// How a task's latest check stands, in words for the coordinator (`Engine::last_check`); empty when it had none.
-fn check_words(check: &Value) -> String {
+pub(super) fn check_words(check: &Value) -> String {
     let mut out = match check["state"].as_str() {
         Some("running") => return "its check is running".into(),
         Some(state) => format!("its check {}", check::ended(state)),
@@ -565,8 +591,8 @@ impl Engine {
                 let _ = self.db(|c| {
                     db::exec(
                         c,
-                        "UPDATE projects SET lead_seen = ?1 WHERE id = ?2",
-                        params![seen, project_id],
+                        "UPDATE projects SET lead_seen = ?1, lead_read_ts = ?3 WHERE id = ?2",
+                        params![seen, project_id, now()],
                     )
                 });
                 Ok(text)
@@ -582,9 +608,14 @@ impl Engine {
                         .and_then(|n| usize::try_from(n).ok())
                         .ok_or_else(|| no(400, "from: the byte to read on from"))?,
                 };
-                self.lead_reads(project_id, id)?;
+                let task = self.lead_reads(project_id, id)?;
                 let s = self.task_summary(id)?;
-                lead_choices::part(&s.text, from, MAX_SUMMARY)
+                let part = lead_choices::part(&s.text, from, MAX_SUMMARY)?;
+                if from > 0 {
+                    return Ok(part);
+                }
+                let stands = self.stands_now(&task, task_id, self.lead_heard(task_id, id, &[]));
+                Ok(format!("Where it stands now: {stands}.\n\n{part}"))
             }
             "end_task" => self.lead_end(project_id, task_id, turn_id, args),
             "restart_task" | "send_back_task" => {
@@ -880,7 +911,6 @@ impl Engine {
                 )
             })
             .collect();
-        let source = format!("lead:{lead}");
         let (mut open, mut ended) = (Vec::new(), Vec::new());
         let in_line = self.waits_view(&waits::HoldsAll::default());
         let changes = self.who_changes_what(project_id);
@@ -892,7 +922,7 @@ impl Engine {
             let mut line = format!(
                 "- {id} \u{201c}{}\u{201d}: {}",
                 t["title"].as_str().unwrap_or(""),
-                state_words(t, done)
+                self.stands_now(t, lead, self.lead_heard(lead, id, &[]))
             );
             if let Some(l) = in_line.get(&id).filter(|l| l["for"] == "after") {
                 line.push_str(&format!("; {}", l["words"].as_str().unwrap_or("")));
@@ -911,28 +941,6 @@ impl Engine {
                     l["why"].as_str().unwrap_or("")
                 ));
             }
-            if !done {
-                if let Some(why) = self.waits_for_person(id) {
-                    line.push_str(&format!("; {why}"));
-                }
-            }
-            if !TaskState::is_closed(t) {
-                let check = check_words(&self.last_check(id));
-                if !check.is_empty() {
-                    line.push_str(&format!("; {check}"));
-                }
-                // Only the quick check looked at the work: said as that, never as its check.
-                if let Some(quick) = self.quick_standing(id)["words"].as_str() {
-                    line.push_str(&format!("; {quick}"));
-                }
-            }
-            line.push_str(if t["source"].as_str() == Some(source.as_str()) {
-                "; made by you"
-            } else if t["parent_id"].as_i64().unwrap_or(0) != 0 {
-                "; made by its workflow"
-            } else {
-                ""
-            });
             line.push_str(&Self::changes_words(changes.get(&id)));
             if let Some(s) = last_said.get(&id).filter(|s| !s.is_empty()) {
                 line.push_str(&format!(
@@ -1027,6 +1035,66 @@ impl Engine {
         })
     }
 
+    /// When the coordinator last heard of the task: from news that names it, but for the messages `now` that are being
+    /// told, or as it read where all tasks stand. 0: never.
+    fn lead_heard(&self, lead: i64, task_id: i64, now: &[i64]) -> i64 {
+        let told = self.db(|c| {
+            db::rows(
+                c,
+                "SELECT id, delivered_ts AS ts FROM messages WHERE to_task = ?1 AND state = 'delivered' \
+                 AND from_actor IN (?2, ?3, ?4) AND text LIKE '%- Task ' || ?5 || ' \u{201c}%' \
+                 UNION ALL SELECT 0, lead_read_ts FROM projects WHERE lead_task = ?1",
+                params![lead, NEWS, NEWS_WAITS, NEWS_KEPT, task_id],
+            )
+        });
+        told.unwrap_or_default()
+            .iter()
+            .filter(|m| !now.contains(&m["id"].as_i64().unwrap_or(0)))
+            .filter_map(|m| m["ts"].as_i64())
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// News as its coordinator is told it: what happened, then where each of its tasks stands at this moment, which may
+    /// have changed while the news waited. `now`: the messages told together.
+    pub(super) fn news_told(&self, message: &Value, now: &[i64]) -> String {
+        let text = message["text"].as_str().unwrap_or("");
+        let lead = message["to_task"].as_i64().unwrap_or(0);
+        let tasks = tasks_in(text);
+        let stand: Vec<String> = tasks
+            .iter()
+            .take(MAX_STANDS)
+            .filter_map(|id| {
+                let task = self.row("tasks", *id).ok()?;
+                let said = self.stands_now(&task, lead, self.lead_heard(lead, *id, now));
+                Some(format!("- Task {id}: {said}"))
+            })
+            .collect();
+        if stand.is_empty() {
+            return text.to_string();
+        }
+        let more = match tasks.len().saturating_sub(MAX_STANDS) {
+            0 => String::new(),
+            n => format!("\n- project_status says it of {n} more."),
+        };
+        format!(
+            "{text}\n\nWhere these tasks stand now:\n{}{more}",
+            stand.join("\n")
+        )
+    }
+
+    /// News started the coordinator: it has seen where its project stands, and the record says that it was given the news.
+    pub(super) fn lead_woke(&self, lead: i64, look: &Look, message: &Value) {
+        let id = message["id"].as_i64().unwrap_or(0);
+        self.lead_looked(look, id);
+        self.happened(
+            "workroom",
+            "lead.wake",
+            &subject(lead),
+            json!({"project": look.project_id, "message": id, "sha256": ledger::hex::sha256_hex(message["text"].as_str().unwrap_or(""))}),
+        );
+    }
+
     /// The coordinator was given the news `message`: the look is what it has seen, unless it has looked itself since
     /// (`project_status`). News that was not given, or waits again, was no look: the next one would drop it.
     pub(super) fn lead_looked(&self, look: &Look, message: i64) {
@@ -1063,14 +1131,17 @@ impl Engine {
 
     /// News that is held is told once the day's limit and the coordinator allow it, with nothing new having to happen:
     /// looked at with the clock, so also after a restart and for news that an older Workroom left so. News whose start was
-    /// refused is tried again only after [`REFUSED_WAITS`].
+    /// refused is tried again only after [`REFUSED_WAITS`]. News that is kept is told only where a task in it needs the
+    /// person by now.
     pub(super) fn leads_tick(&self) {
         let held = self.db(|c| {
             db::rows(
                 c,
-                "SELECT p.id, lead_wakes, lead_seen, MAX(m.id) AS message FROM projects p JOIN messages m \
-                 ON m.to_task = p.lead_task WHERE lead_on = 1 AND m.state = 'waiting' AND m.from_actor = ?1 GROUP BY p.id",
-                params![NEWS_WAITS],
+                "SELECT p.id, lead_wakes, lead_seen, \
+                 COALESCE(MAX(CASE WHEN m.from_actor = ?1 THEN m.id END), MAX(m.id)) AS message, MIN(m.from_actor = ?2) AS kept, \
+                 group_concat(m.text, char(10)) AS text FROM projects p JOIN messages m \
+                 ON m.to_task = p.lead_task WHERE lead_on = 1 AND m.state = 'waiting' AND m.from_actor IN (?1, ?2) GROUP BY p.id",
+                params![NEWS_WAITS, NEWS_KEPT],
             )
         });
         let refused = |message: &Value| {
@@ -1086,11 +1157,19 @@ impl Engine {
                     && !refused(&project["message"])
                     && self.lead_is_free(lead)
                     && project["lead_seen"].as_str() != Some(&self.lead_digest(project_id))
+                    && (project["kept"] != json!(1) || self.kept_news_calls(&project))
             });
             if goes {
                 self.lead_soon(project_id);
             }
         }
+    }
+
+    /// Whether the news in `text` that is kept starts the coordinator after all: a task in it needs the person, and nobody
+    /// else looks after that.
+    fn kept_news_calls(&self, news: &Value) -> bool {
+        let tasks = tasks_in(news["text"].as_str().unwrap_or(""));
+        self.one_needs_the_person(&tasks)
     }
 
     /// Where the project's tasks stand, as a digest: each open task's state, step, waiting asks, last turn and last
@@ -1158,9 +1237,59 @@ impl Engine {
         })
     }
 
+    /// Whether somebody looks after the task, so that what waits on it is theirs to see: a script or a named driver of
+    /// the task command; a person who made it or wrote to it; of a task another one's workflow made, whoever looks after
+    /// that one. Nobody does of what a schedule or a webhook made, nor of what was given to the person.
+    pub(super) fn has_a_driver(&self, task: &Value) -> bool {
+        let mut task = task.clone();
+        // A workflow's tasks make tasks a few deep at most.
+        for _ in 0..8 {
+            match maker_of(&task) {
+                Maker::Command(_) => return true,
+                Maker::Coordinator(_) => return false,
+                Maker::Person => {
+                    let source = task["source"].as_str().unwrap_or("");
+                    let by_itself = task["driver"] == ""
+                        && (source.starts_with("schedule:") || source.starts_with("hook:"));
+                    return !by_itself && task["handed"].as_str().unwrap_or("").is_empty();
+                }
+                Maker::Task(parent) => match self.row("tasks", parent) {
+                    Ok(made_it) => task = made_it,
+                    Err(_) => return false,
+                },
+            }
+        }
+        false
+    }
+
+    /// Whether news of the task starts the coordinator at once: it started the task and no script or named driver has
+    /// taken that up, or this is the answer to its message. That both change a file another task changes holds nothing up.
+    fn lead_starts_for(&self, task: &Value, lead: i64, kind: &str) -> bool {
+        if kind == "same_files" {
+            return false;
+        }
+        let own = task["source"].as_str() == Some(format!("lead:{lead}").as_str());
+        if own && !matches!(maker_of(task), Maker::Command(_)) {
+            return true;
+        }
+        // The task's last turn was given a message of the coordinator's.
+        kind != "ended"
+            && self
+                .db(|c| {
+                    db::one(
+                        c,
+                        "SELECT 1 FROM messages WHERE from_task = ?1 AND to_task = ?2 AND delivered_turn > 0 AND delivered_turn = \
+                         (SELECT MAX(t.id) FROM turns t JOIN sessions s ON s.id = t.session_id WHERE s.task_id = ?2)",
+                        params![lead, task["id"].as_i64().unwrap_or(0)],
+                    )
+                })
+                .is_ok_and(|m| m.is_some())
+    }
+
     /// News of a task, for its project's coordinator: `kind` is what happened (`ended`, or a notice's kind: `asks`,
-    /// `ready`, `failed`, `interrupted`, `made`; or `check`, from `after_failed_check`, and `same_files`) and `what` the words for it. A task the coordinator neither started
-    /// nor messaged is news only when it ends or was made by a schedule or a hook.
+    /// `ready`, `failed`, `interrupted`, `made`; or `check`, from `after_failed_check`, and `same_files`) and `what` the words for it.
+    /// It starts the coordinator ([`Engine::lead_starts_for`]) or is kept for its next turn. Of a task the coordinator neither
+    /// started nor messaged and that somebody looks after, a turn's end or a request is no news: it is theirs.
     pub(super) fn lead_news(&self, task_id: i64, kind: &str, what: &str) {
         let Ok(task) = self.row("tasks", task_id) else {
             return;
@@ -1172,9 +1301,16 @@ impl Engine {
         let Some(lead) = self.project_lead(project_id) else {
             return;
         };
-        if !self.lead_touched(&task, lead) && !matches!(kind, "ended" | "made") {
+        let theirs = matches!(kind, "ready" | "asks") && self.has_a_driver(&task);
+        if !self.lead_touched(&task, lead) && (theirs || kind == "same_files") {
             return;
         }
+        let starts = self.lead_starts_for(&task, lead, kind);
+        // News that starts it joins what is held, which starts it too; what is kept stays apart, as it may wait longer.
+        let (mark, or) = match starts {
+            true => (NEWS, NEWS_WAITS),
+            false => (NEWS_KEPT, NEWS_KEPT),
+        };
         // A notice's words start with the task's title, which the line names already.
         let title = task["title"].as_str().unwrap_or("");
         let what = what.trim();
@@ -1190,7 +1326,7 @@ impl Engine {
                 c,
                 "SELECT id, text FROM messages WHERE to_task = ?1 AND state = 'waiting' AND from_actor IN (?2, ?3) \
                  ORDER BY id DESC LIMIT 1",
-                params![lead, NEWS, NEWS_WAITS],
+                params![lead, mark, or],
             )?;
             match waiting {
                 Some(m) => {
@@ -1203,14 +1339,15 @@ impl Engine {
                     Ok(m["id"].as_i64().unwrap_or(0))
                 }
                 None => {
-                    let row = json!({"from_task": lead, "from_turn": 0, "from_actor": NEWS, "from_name": "Workroom",
+                    let row = json!({"from_task": lead, "from_turn": 0, "from_actor": mark, "from_name": "Workroom",
                         "to_task": lead, "text": format!("What happened in the project since you last heard:\n{line}"),
                         "needs_reply": 0, "reply_to": 0, "chain": 0, "hop": 0, "state": "waiting", "why": ""});
                     messages::write_message(c, &row).map(|(id, _)| id)
                 }
             }
         });
-        if added.is_ok() {
+        // The clock looks whether what is kept needs the person: only once all that follows a turn is known.
+        if added.is_ok() && starts {
             self.lead_soon(project_id);
         }
     }
@@ -1254,8 +1391,8 @@ impl Engine {
                 db::one(
                     c,
                     "SELECT id, text, from_actor FROM messages WHERE to_task = ?1 AND state = 'waiting' \
-                     AND from_actor IN (?2, ?3) ORDER BY id DESC LIMIT 1",
-                    params![lead, NEWS, NEWS_WAITS],
+                     AND from_actor IN (?2, ?3, ?4) ORDER BY from_actor = ?4, id DESC LIMIT 1",
+                    params![lead, NEWS, NEWS_WAITS, NEWS_KEPT],
                 )
             })
             .ok()
@@ -1264,8 +1401,12 @@ impl Engine {
             return;
         };
         let id = news["id"].as_i64().unwrap_or(0);
-        let held = news["from_actor"] == NEWS_WAITS;
+        let held = news["from_actor"] != NEWS;
         if held && (look.before == look.now || !self.lead_is_free(lead)) {
+            return;
+        }
+        // What needed the person was settled while the news waited for more.
+        if news["from_actor"] == NEWS_KEPT && !self.kept_news_calls(&news) {
             return;
         }
         if look.before == look.now {
@@ -1302,7 +1443,8 @@ impl Engine {
             self.mark_news(id, NEWS);
         }
         // Shown in the conversation once, not at each try.
-        if !lock(&self.lead_refused).contains_key(&id) {
+        let first = !lock(&self.lead_refused).contains_key(&id);
+        if first {
             self.emit(
                 lead,
                 0,
@@ -1316,15 +1458,20 @@ impl Engine {
         if !said.is_empty() {
             eprintln!("workroom: news for the coordinator of project {project_id}: {said}");
         }
-        if self.lead_was_refused(lead, id, false) {
-            return;
+        self.lead_was_refused(lead, id, false);
+        // That it was given is in the record where it was ([`Engine::lead_woke`], or `message.deliver` for a turn that ran).
+        let waits = self
+            .row("messages", id)
+            .is_ok_and(|m| m["state"] == "waiting");
+        if waits && first {
+            let why = said.split("; your message").next().unwrap_or("");
+            self.happened(
+                "workroom",
+                "lead.wait",
+                &subject(lead),
+                json!({"project": project_id, "message": id, "why": clip(why, 400)}),
+            );
         }
-        self.happened(
-            "workroom",
-            "lead.wake",
-            &subject(lead),
-            json!({"project": project_id, "message": id, "sha256": ledger::hex::sha256_hex(news["text"].as_str().unwrap_or(""))}),
-        );
     }
 
     /// Mark news that waits as news that starts the coordinator (`NEWS`) or that is held (`NEWS_WAITS`). False when it
@@ -1568,6 +1715,13 @@ mod tests {
             lock(&e.lead_settling).remove(&project)
         };
         assert!(!goes(), "not at the next look");
+        // Nor because news that is kept came after it.
+        made(&e, task, "source = ''");
+        e.lead_news(task, "failed", "its turn failed");
+        assert_eq!(news(&e, lead)[1].0, NEWS_KEPT);
+        assert!(!goes(), "the news that was refused is what would start it");
+        e.db(|c| db::exec(c, "DELETE FROM messages WHERE from_actor = ?1", [NEWS_KEPT]))
+            .unwrap();
         for at in lock(&e.lead_refused).values_mut() {
             *at = at.map(|at| at - REFUSED_WAITS);
         }
@@ -1871,8 +2025,15 @@ mod tests {
     /// The news of a turn that was cut before its agent had begun waits again, and is not dropped as seen meanwhile.
     #[test]
     fn news_that_a_cut_turn_gives_back_was_no_look() {
-        let (_dir, e, project, lead, task) = led("lead-cut", "");
-        e.lead_news(task, "ready", "its turn ended");
+        gives_back("lead-cut", "source = source", NEWS);
+        gives_back("lead-cut-kept", "source = ''", NEWS_KEPT);
+    }
+
+    fn gives_back(name: &str, whose: &str, mark: &str) {
+        let (_dir, e, project, lead, task) = led(name, "");
+        made(&e, task, whose);
+        e.lead_news(task, "failed", "its turn failed");
+        assert_eq!(news(&e, lead)[0].0, mark);
         let digest = e.lead_digest(project);
         e.db(|c| {
             let sql = format!(
@@ -1983,23 +2144,133 @@ mod tests {
         );
     }
 
+    /// Makes the task another's: how it was made and who drives it, as its row says it.
+    fn made(e: &Engine, task: i64, set: &str) {
+        e.db(|c| {
+            db::exec(
+                c,
+                &format!("UPDATE tasks SET {set} WHERE id = ?1"),
+                params![task],
+            )
+        })
+        .unwrap();
+    }
+
     #[test]
-    fn a_task_is_said_in_a_few_words() {
-        assert_eq!(
-            state_words(&json!({"state": "new", "step": ""}), false),
-            "not started"
+    fn news_of_what_others_drive_starts_nobody_and_goes_along_once() {
+        let (_dir, e, project, lead, task) = led("lead-others", "");
+        for (who, set) in [
+            ("the person", "source = ''"),
+            ("a script", "source = '', driver = 'script'"),
+            ("a script that took it up", "driver = 'name:nightly'"),
+        ] {
+            e.db(|c| db::exec(c, "DELETE FROM messages", [])).unwrap();
+            made(&e, task, &format!("source = 'lead:{lead}', driver = ''"));
+            made(&e, task, set);
+            e.lead_news(task, "failed", "its turn failed");
+            e.lead_news(task, "ended", "ended: discarded");
+            assert!(!lock(&e.lead_settling).contains(&project), "{who}");
+            e.leads_tick();
+            assert!(!lock(&e.lead_settling).contains(&project), "{who}");
+            let kept = news(&e, lead);
+            assert_eq!(kept.len(), 1, "{who}: {kept:?}");
+            assert_eq!((&*kept[0].0, &*kept[0].1), (NEWS_KEPT, "waiting"), "{who}");
+            // News of the coordinator's own task does not take it in, and both go with the same start.
+            made(&e, task, &format!("source = 'lead:{lead}', driver = ''"));
+            e.lead_news(task, "ready", "its turn ended");
+            assert!(lock(&e.lead_settling).remove(&project), "{who}");
+            let marks: Vec<String> = news(&e, lead).into_iter().map(|n| n.0).collect();
+            assert_eq!(marks, [NEWS_KEPT, NEWS], "{who}");
+        }
+    }
+
+    #[test]
+    fn a_task_nobody_looks_after_starts_it_only_while_it_needs_the_person() {
+        let (_dir, e, project, lead, task) = led("lead-nobody", "");
+        let hash = e.consent_view().unwrap()["hash"].clone();
+        e.accept_consent(hash.as_str().unwrap()).unwrap();
+        let run = |sql: &str| {
+            e.db(|c| c.execute_batch(sql).map_err(|e| e.to_string()))
+                .unwrap()
+        };
+        run(&format!(
+            "INSERT INTO sessions (id, task_id, role, agent, state, created_ts) VALUES (7, {lead}, 'author', 'claude', 'idle', 1),
+             (8, {task}, 'author', 'claude', 'idle', 1);
+             INSERT INTO turns (id, session_id, prompt, state, started_ts) VALUES (70, 7, 'p', 'done', 1), (80, 8, 'p', 'done', 1);"
+        ));
+        let calls = || {
+            e.leads_tick();
+            lock(&e.lead_settling).remove(&project)
+        };
+        made(&e, task, "source = 'schedule:o/w/daily'");
+        e.lead_news(task, "ready", "its turn ended");
+        assert!(!calls(), "a turn that ended needs nobody at once");
+        run("UPDATE turns SET state = 'failed' WHERE id = 80");
+        assert!(calls(), "a failed turn that nobody looks at");
+        run("UPDATE turns SET state = 'done' WHERE id = 80");
+        let ask = format!("INSERT INTO permissions (task_id, session_id, turn_id, request_id, tool, input, state, asked_ts) VALUES ({task}, 8, 80, 'r', 'Bash', '{{}}', 'pending', 1)");
+        run(&ask);
+        assert!(calls(), "a request that waits");
+        // Answered while the news waited for more: it stays kept.
+        run("UPDATE permissions SET state = 'allowed'");
+        e.lead_wake(project);
+        let kept = news(&e, lead);
+        assert_eq!((&*kept[0].0, &*kept[0].1), (NEWS_KEPT, "waiting"));
+        run("UPDATE permissions SET state = 'pending'");
+        for driver in ["script", "person"] {
+            made(&e, task, &format!("driver = '{driver}'"));
+            assert!(!calls(), "{driver} looks after it");
+        }
+        made(&e, task, "handed = '{\"name\":\"nightly\",\"why\":\"\"}'");
+        assert!(calls(), "it was given to the person");
+    }
+
+    #[test]
+    fn the_answer_of_a_task_it_messaged_starts_it_and_a_later_turn_does_not() {
+        let (_dir, e, project, lead, task) = led("lead-answer", "");
+        made(&e, task, "source = ''");
+        let sql = format!(
+            "INSERT INTO sessions (id, task_id, role, agent, state, created_ts) VALUES (8, {task}, 'author', 'claude', 'idle', 1);
+             INSERT INTO turns (id, session_id, prompt, state, started_ts) VALUES (80, 8, 'p', 'done', 1);
+             INSERT INTO messages (from_task, from_turn, from_actor, from_name, to_task, text, state, created_ts, delivered_turn, delivered_ts)
+             VALUES ({lead}, 1, 'agent', 'lead', {task}, 'do it', 'delivered', 1, 80, 1);"
         );
-        assert_eq!(
-            state_words(&json!({"state": "idle", "step": "review"}), false),
-            "its agent's turn has ended, step \"review\""
+        e.db(|c| c.execute_batch(&sql).map_err(|e| e.to_string()))
+            .unwrap();
+        e.lead_news(task, "ready", "its turn ended");
+        assert!(lock(&e.lead_settling).remove(&project), "the answer");
+        e.db(|c| {
+            db::exec(
+                c,
+                "INSERT INTO turns (id, session_id, prompt, state, started_ts) VALUES (81, 8, 'p', 'done', 2)",
+                [],
+            )
+        })
+        .unwrap();
+        e.lead_news(task, "ready", "its turn ended");
+        assert!(
+            !lock(&e.lead_settling).contains(&project),
+            "a later turn is somebody else's"
         );
-        assert_eq!(
-            state_words(&json!({"state": "idle", "step": "done"}), true),
-            "ended in a final step of its workflow, step \"done\""
-        );
-        assert_eq!(
-            state_words(&json!({"state": "merged"}), true),
-            "finished (merged)"
-        );
+    }
+
+    #[test]
+    fn a_start_that_was_refused_is_in_the_record_as_that() {
+        let (_dir, e, project, _lead, task) = led("lead-refused-record", "");
+        e.lead_news(task, "ready", "its turn ended");
+        e.lead_wake(project);
+        e.lead_wake(project);
+        let said = |action: &str| {
+            let found = e.record_entries(None, Some(action), usize::MAX).unwrap();
+            found["entries"].as_array().unwrap().len()
+        };
+        assert_eq!((said("lead.wake"), said("lead.wait")), (0, 1));
+    }
+
+    #[test]
+    fn the_tasks_of_a_news_message_are_read_out_of_it() {
+        let text = "What happened:\n- Task 12 \u{201c}a - Task 3 b\u{201d}: failed\n- Task 12 \u{201c}a\u{201d}: ended\n\
+                    - And 4 more not told here (tasks: 12, 40): project_status says";
+        assert_eq!(tasks_in(text), [12, 40]);
     }
 }
