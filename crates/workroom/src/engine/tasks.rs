@@ -1140,6 +1140,7 @@ impl Engine {
                 preface.push_str("\n\n");
                 preface.push_str(&Self::told_of_versions(&wt, &open, false));
             }
+            self.db(|c| words_kept::drop_reopened(c, task_id))?;
             (
                 format!(
                     "Reopened. The branch starts again from {base} at {}{}; what the agent does now is a new change.",

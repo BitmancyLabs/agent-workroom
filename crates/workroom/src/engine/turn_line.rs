@@ -850,10 +850,11 @@ impl Engine {
         // What the person said is kept with the item, not with a step's turn that may never begin.
         let apart = w.extra.apart.as_deref();
         let own = apart.map_or((w.prompt, w.preface), |a| (a.prompt.as_str(), ""));
-        let stored = apart
-            .map_or(w.extra, |a| &a.extra)
-            .stored_whole()
-            .to_string();
+        let mut stored = apart.map_or(w.extra, |a| &a.extra).stored_whole();
+        if message && apart.is_none() {
+            stored["preface"] = json!(self.kept_with_message(w.task_id, own.1)?);
+        }
+        let stored = stored.to_string();
         let queued = match w.extra.queued {
             Some(q) => q,
             None if message => {
@@ -2315,6 +2316,45 @@ mod tests {
         assert_eq!(e.queued(a.0).unwrap().len(), 1);
     }
 
+    /// A message that reopened a finished task, whose agent is to be told how its branch stands now: taken out of the line
+    /// and sent later, the agent is told that still.
+    #[test]
+    fn a_message_taken_out_of_the_line_keeps_what_its_agent_is_told_first() {
+        let (_dir, e) = engine("turn-line-out-told", "[machine]\nturns = \"1\"\n");
+        let (task_id, sid) = task(&e);
+        let extra = composer::Extra {
+            message: true,
+            ..Default::default()
+        };
+        // As `take_message` starts it after `reopen`, with no room: `wait_in_line` gives the words apart.
+        e.line_up(&Waiting {
+            sid,
+            task_id,
+            prompt: "one more thing",
+            by: "person",
+            preface: "Your earlier work in this task was merged into main.",
+            extra: &extra,
+            account: "claude",
+            access: Access::Writes,
+        })
+        .unwrap();
+        assert!(e.out_of_line(task_id).unwrap());
+        let row = e
+            .db(|c| {
+                db::one(
+                    c,
+                    "SELECT * FROM queued WHERE task_id = ?1",
+                    params![task_id],
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            composer::Extra::whole_in(&row).preface,
+            "Your earlier work in this task was merged into main."
+        );
+    }
+
     #[test]
     fn a_place_kept_for_a_message_that_does_not_go_by_itself_is_given_back() {
         let (_dir, e) = engine("turn-line-kept-message", "[machine]\nturns = \"1\"\n");
@@ -2333,6 +2373,106 @@ mod tests {
         assert_eq!(order(&e), [b.0], "nothing of it goes by itself");
         assert_eq!(e.queued(a.0).unwrap()[0]["text"], "the first");
         assert_eq!(e.line_as_shown()[&b.0]["for"], "", "the next one starts");
+    }
+
+    /// Two messages wait with the task's place in the line, and the person puts the second in front: it goes first.
+    #[test]
+    fn a_message_moved_to_the_front_goes_first_when_the_place_in_the_line_comes() {
+        let (_dir, e) = engine("turn-line-moved-message", "[machine]\nturns = \"1\"\n");
+        let a = task(&e);
+        for text in ["first do this", "then that"] {
+            let extra = composer::Extra {
+                message: true,
+                ..Default::default()
+            };
+            line_up(&e, a, text, "person", extra);
+        }
+        let second = e.queued(a.0).unwrap()[1]["id"].as_i64().unwrap();
+        e.queued_move(a.0, second, &json!({"to": 0})).unwrap();
+        assert_eq!(
+            e.queued(a.0).unwrap()[0]["text"],
+            "then that",
+            "as it is shown"
+        );
+        let its = e.line_entry(a.0).unwrap().row["queued"].as_i64().unwrap();
+        let goes = e.next_message(a.0, its, false).unwrap().unwrap();
+        assert_eq!(goes["text"], "then that", "as it goes");
+        // Back behind the other, and a move of one that leaves the first where it is.
+        e.queued_move(a.0, second, &json!({"to": 1})).unwrap();
+        let first = e.queued(a.0).unwrap()[0]["id"].as_i64().unwrap();
+        let its = || e.line_entry(a.0).unwrap().row["queued"].as_i64().unwrap();
+        assert_eq!(its(), first);
+        line_up(
+            &e,
+            a,
+            "and this",
+            "person",
+            composer::Extra {
+                message: true,
+                ..Default::default()
+            },
+        );
+        e.queued_move(a.0, second, &json!({"to": 2})).unwrap();
+        assert_eq!(its(), first);
+    }
+
+    /// A task in the line with three messages: one that a failed turn holds back, then M, which has the place, and N.
+    fn one_held_back(name: &str) -> (testdir::TestDir, Arc<Engine>, (i64, i64), [i64; 3]) {
+        let (dir, e) = engine(name, "[machine]\nturns = \"1\"\n");
+        let a = task(&e);
+        e.db(|c| {
+            db::insert(
+                c,
+                "INSERT INTO turns (session_id, prompt, state, started_ts, ended_ts) VALUES (?1, 'p', 'failed', 1, ?2)",
+                params![a.1, now() - 1],
+            )
+        })
+        .unwrap();
+        let k = e
+            .db(|c| composer::queue_message(c, a.0, "held back", "", false))
+            .unwrap();
+        e.db(|c| db::exec(c, "UPDATE queued SET created_ts = created_ts - 5", []))
+            .unwrap();
+        for text in ["M", "N"] {
+            let extra = composer::Extra {
+                message: true,
+                ..Default::default()
+            };
+            line_up(&e, a, text, "person", extra);
+        }
+        let q = e.queued(a.0).unwrap();
+        let id = |i: usize| q[i]["id"].as_i64().unwrap();
+        assert_eq!(id(0), k);
+        let ids = [k, id(1), id(2)];
+        (dir, e, a, ids)
+    }
+
+    /// The message that goes when the place comes.
+    fn goes(e: &Engine, a: (i64, i64)) -> String {
+        let its = e.line_entry(a.0).unwrap().row["queued"].as_i64().unwrap();
+        let goes = e.next_message(a.0, its, false).unwrap().unwrap();
+        goes["text"].as_str().unwrap().to_string()
+    }
+
+    #[test]
+    fn a_message_moved_up_behind_one_that_is_held_back_goes_first() {
+        let (_d, e, a, [_, _, n]) = one_held_back("turn-line-moved-up");
+        assert_eq!(goes(&e, a), "M");
+        e.queued_move(a.0, n, &json!({"to": 1})).unwrap();
+        assert_eq!(goes(&e, a), "N", "the page shows N before M");
+    }
+
+    #[test]
+    fn a_message_moved_down_sends_none_that_is_held_back() {
+        let (_d, e, a, [_, m, _]) = one_held_back("turn-line-moved-down");
+        assert_eq!(goes(&e, a), "M");
+        e.queued_move(a.0, m, &json!({"to": 2})).unwrap();
+        assert_eq!(goes(&e, a), "N", "the held back one must not go");
+        // Nor one that the person took out of the line, moved to the front.
+        let taken_out = "UPDATE queued SET held = 1 WHERE id = ?1";
+        e.db(|c| db::exec(c, taken_out, params![m])).unwrap();
+        e.queued_move(a.0, m, &json!({"to": 0})).unwrap();
+        assert_eq!(goes(&e, a), "N");
     }
 
     /// One held back by a turn that failed does not take the place of one that was taken back.

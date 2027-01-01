@@ -402,13 +402,31 @@ impl Engine {
         };
         extra.after_turn = body["after_turn"] == json!(true);
         // A finished or discarded task takes more work: the message reopens it, and the agent is told how.
-        if let Some(preface) = self.reopen(task_id, &text)? {
-            extra.preface = preface;
+        let reopened = self.reopen(task_id, &text)?;
+        if let Some(preface) = &reopened {
+            extra.preface = preface.clone();
             // That says what to do about files with two versions too.
             if self.combining(task_id) {
                 extra.told_combine = Told::Asked;
             }
         }
+        let sent = self.goes_or_waits(task_id, text, extra, ask, &referred);
+        if let (Err(_), Some(preface)) = (&sent, &reopened) {
+            // The task is open all the same, and no later message opens it: the next one tells this.
+            self.told_first_stays(task_id, preface);
+        }
+        sent
+    }
+
+    /// Give a message to an agent, or to what the task's step does with one, or keep it where neither can be now.
+    fn goes_or_waits(
+        self: &Arc<Self>,
+        task_id: i64,
+        text: String,
+        mut extra: Extra,
+        ask: super::writer::Ask,
+        referred: &[(i64, String)],
+    ) -> R<Value> {
         let task = self.row("tasks", task_id)?;
         // While the item's account rests after its usage limit, and no account of `agent.fallback` can take the
         // item, a message waits for the reset, as it waits for a running turn, and goes by itself then (`rest.rs`).
@@ -452,12 +470,12 @@ impl Engine {
             // whatever the item's last turn came to, as the person was told.
             let rest =
                 !running && (behind || (resting || restarts || making || unread) && !in_line);
-            return self.message_waits(task_id, &text, &extra, rest, &referred);
+            return self.message_waits(task_id, &text, &extra, rest, referred);
         }
         // Where the step the task is in says what a person's message sets off (`on: comment`), that is what
         // happens with it, and only that.
         if self.flow_comment(task_id, &text, &extra)? {
-            self.note_referred(task_id, "person", &referred);
+            self.note_referred(task_id, "person", referred);
             return self.task_view(task_id);
         }
         self.not_while_flowing(task_id)?;
@@ -472,7 +490,7 @@ impl Engine {
             s["id"].as_i64().unwrap_or(0),
             &text,
             extra,
-            &referred,
+            referred,
         )
     }
 
@@ -488,9 +506,13 @@ impl Engine {
     ) -> R<Value> {
         // One that waits after all is kept without the words of a choice, which that other turn may tell.
         let mut with = extra.clone();
-        let told = self.choice_with_message(task_id, &mut with);
+        let first = self.with_told_first(task_id, text, &mut with)?;
+        let told = self.choice_with_message(task_id, text, &mut with);
         match self.begin_turn_with(sid, text, "person", with) {
-            Ok(turn) => self.choice_went(task_id, turn, told),
+            Ok(turn) => {
+                self.first_was_told(task_id, turn, &first);
+                self.choice_went(task_id, turn, told);
+            }
             Err(e) if e.status == 409 && self.running_session(task_id)?.is_some() => {
                 return self.message_waits(task_id, text, &extra, false, referred);
             }
@@ -541,6 +563,9 @@ impl Engine {
         Ok(view)
     }
 }
+
+#[cfg(test)]
+pub(super) use tests::engine_with_a_task;
 
 #[cfg(test)]
 mod tests {
@@ -677,7 +702,7 @@ mod tests {
     }
 
     /// Task 1 at rest in a project whose folder is not there, so that a start is tried and refused.
-    pub(super) fn engine_with_a_task(dir: &testdir::TestDir) -> Arc<Engine> {
+    pub(in crate::engine) fn engine_with_a_task(dir: &testdir::TestDir) -> Arc<Engine> {
         let e = crate::engine::tests::engine_in(dir, "");
         let facts = crate::consent::Facts::of_agents(&e.agents(), &e.home);
         e.accept_consent(&crate::consent::hash(&facts)).unwrap();

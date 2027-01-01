@@ -517,6 +517,13 @@ impl Engine {
         {
             return Ok("The person wrote the title and the text themselves, so they stay as they are. If your work makes them wrong, say in your last message what should change.".into());
         }
+        // Read as "", a text under another name would take the place of the one that was drafted before.
+        if !args["text"].is_string() {
+            return Err(no(
+                400,
+                "text: say the request's whole text; nothing was changed",
+            ));
+        }
         let of = |key: &str| args[key].as_str().unwrap_or("");
         let words = names_marked(of("title"))
             .and_then(|title| may_say(&title, &names_marked(of("text"))?))
