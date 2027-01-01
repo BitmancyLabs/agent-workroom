@@ -742,6 +742,10 @@ pub const ACTIONS: &[Action] = &[
         "org.accounts",
         "picked the accounts the new organization {org} may use: {accounts}",
     ),
+    a(
+        "org.accounts_not_its",
+        "kept accounts for a removed organization from the new one of the same id, {org}: {accounts}",
+    ),
     a("org.change", "changed the organization {org}"),
     a("org.remove", "removed the organization {org}"),
     a("workspace.add", "added the workspace {name}"),

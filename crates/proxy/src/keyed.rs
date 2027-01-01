@@ -1,6 +1,7 @@
 //! The third way out: a place with a key, reached over TLS by this proxy, each request's head rewritten.
 
 use super::*;
+use crate::server::percent_decoded;
 
 /// Gives the value of the key's header, read when a connection opens, or why there is none. What it says on
 /// failure is not shown to the fenced program, which is told only that there is no usable key: it may name files
@@ -88,8 +89,8 @@ pub(super) enum Body {
     Chunked,
 }
 
-/// Headers of the fenced program's that never pass to a place with a key, besides the key's own header: each
-/// could carry a credential, or would take the connection out of this proxy's reading.
+/// Headers of the fenced program's that never pass to a place with a key or to a server with a password, besides the
+/// key's own header: each could carry a credential, or would take the connection out of this proxy's reading.
 pub(super) const NEVER_PASSED: [&str; 5] = [
     "host",
     "authorization",
@@ -97,6 +98,46 @@ pub(super) const NEVER_PASSED: [&str; 5] = [
     "proxy-authorization",
     "upgrade",
 ];
+
+/// More of them that pass to no place with a key. A model server of the person's own still gets them.
+const NEVER_TO_A_KEYS_PLACE: [&str; 5] = [
+    "api-key",
+    "x-goog-api-key",
+    "cookie",
+    "connection",
+    "proxy-connection",
+];
+
+/// What a query gives a key in, where a place takes one there.
+const KEYS_OF_QUERY: [&str; 2] = ["key", "access_token"];
+
+/// A request line without a key in its query.
+fn without_keys(first: &str) -> String {
+    let Some((before, rest)) = first.split_once('?') else {
+        return first.to_string();
+    };
+    let (query, version) = rest.rsplit_once(' ').unwrap_or((rest, ""));
+    let is_key = |pair: &&str| {
+        let name = percent_decoded(pair.split('=').next().unwrap_or_default());
+        KEYS_OF_QUERY.iter().any(|k| name.eq_ignore_ascii_case(k))
+    };
+    if !query.split('&').any(|pair| is_key(&pair)) {
+        return first.to_string();
+    }
+    let kept: Vec<&str> = query.split('&').filter(|pair| !is_key(pair)).collect();
+    let mark = if kept.is_empty() { "" } else { "?" };
+    format!("{before}{mark}{} {version}", kept.join("&"))
+}
+
+/// Whether the program asks that the connection ends with the answer.
+fn asks_to_close(lines: &[(String, &[u8])]) -> bool {
+    lines.iter().any(|(name, line)| {
+        name == "connection"
+            && String::from_utf8_lossy(&line[name.len() + 1..])
+                .split(',')
+                .any(|word| word.trim().eq_ignore_ascii_case("close"))
+    })
+}
 
 /// Can this be written as a header's value? Printable ASCII and spaces only: nothing that ends a line.
 pub(super) fn header_value_ok(value: &str) -> bool {
@@ -215,8 +256,9 @@ pub(super) fn parse_head(head: &[u8]) -> Result<Head<'_>, String> {
 /// The head of a request as it goes to a place with a key, and where the request's body ends ([`parse_head`]).
 ///
 /// The request line stays. `Host` names the place; the key's header is set to `value`; the headers of
-/// [`NEVER_PASSED`] and any header of the key's own name that the program sent are left out. Everything else passes
-/// as it was.
+/// [`NEVER_PASSED`] and [`NEVER_TO_A_KEYS_PLACE`], any header of the key's own name that the program sent and a key in
+/// the query are left out. Whether the connection ends with the answer is the program's to say, and no more of it.
+/// Everything else passes as it was.
 fn rewrite_head(head: &[u8], keyed: &Keyed, value: &str) -> Result<(Vec<u8>, Body), String> {
     let read = parse_head(head)?;
     let default_port = if keyed.tls.is_some() { 443 } else { 80 };
@@ -229,16 +271,24 @@ fn rewrite_head(head: &[u8], keyed: &Keyed, value: &str) -> Result<(Vec<u8>, Bod
     out.extend_from_slice(
         format!(
             "{}\r\nHost: {host}\r\n{}: {value}\r\n",
-            read.first, keyed.header
+            without_keys(read.first),
+            keyed.header
         )
         .as_bytes(),
     );
     for (name, line) in &read.lines {
-        if NEVER_PASSED.contains(&name.as_str()) || *name == keyed.header {
+        let name = name.as_str();
+        if NEVER_PASSED.contains(&name)
+            || NEVER_TO_A_KEYS_PLACE.contains(&name)
+            || name == keyed.header
+        {
             continue;
         }
         out.extend_from_slice(line);
         out.extend_from_slice(b"\r\n");
+    }
+    if asks_to_close(&read.lines) {
+        out.extend_from_slice(b"Connection: close\r\n");
     }
     out.extend_from_slice(b"\r\n");
     Ok((out, read.body))
@@ -316,6 +366,29 @@ impl Far {
             writing: Mutex::new(()),
             tcp,
         })))
+    }
+
+    /// The same as [`Far::write_all`], given up once `wanted` says no while the place takes nothing. A plain server of
+    /// the person's own may take its time: it is waited for as long as somebody waits for its answer.
+    pub(super) fn write_while(
+        &self,
+        mut data: &[u8],
+        wanted: impl Fn() -> bool,
+    ) -> std::io::Result<()> {
+        use std::io::ErrorKind::{Interrupted, TimedOut, WouldBlock, WriteZero};
+        let Far::Plain(tcp) = self else {
+            return self.write_all(data);
+        };
+        tcp.set_write_timeout(Some(Duration::from_secs(1)))?;
+        while !data.is_empty() {
+            match (&**tcp).write(data) {
+                Ok(0) => return Err(WriteZero.into()),
+                Ok(n) => data = &data[n..],
+                Err(e) if matches!(e.kind(), WouldBlock | TimedOut | Interrupted) && wanted() => {}
+                Err(e) => return Err(e),
+            }
+        }
+        tcp.set_write_timeout(None)
     }
 
     pub(super) fn write_all(&self, mut data: &[u8]) -> std::io::Result<()> {

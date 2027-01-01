@@ -16,10 +16,10 @@ export function WhyThis({ taskId }: { taskId: number }) {
   const q = useQuery({ queryKey: ["task-levels", taskId], queryFn: () => api("GET", `/api/tasks/${taskId}/levels`) as Promise<TaskLevels>, enabled: open });
   const v = q.data;
   const org = v?.task.org_name || v?.org.name || "";
-  const row = (key: string, label: string, value: string | null, from: string, title?: string, workspace = v?.workspace?.name) => (
+  const row = (key: string, label: string, value: string | null, from: string, title?: string, holder?: string) => (
     <div key={key} className="d-why-row flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 py-1" data-why={key} data-from={from}>
       <span className="text-sm">{label}</span>
-      <span className="min-w-0 text-sm" title={title}><b className="break-words">{value ?? "not set"}</b>{from && from !== "none" ? <span className="text-xs text-muted-foreground">{` · ${fromWords(from, { org, workspace })}`}</span> : null}</span>
+      <span className="min-w-0 text-sm" title={title}><b className="break-words">{value ?? "not set"}</b>{from && from !== "none" ? <span className="text-xs text-muted-foreground">{` · ${fromWords(from, { org: holder ?? org, workspace: holder ?? v?.workspace?.name })}`}</span> : null}</span>
     </div>
   );
   const rules = (v?.rows ?? []).filter((r: LevelRow) => r.key.startsWith("rules.") || r.key.endsWith(".reach") || r.key === "agent.sandbox");
@@ -32,7 +32,7 @@ export function WhyThis({ taskId }: { taskId: number }) {
           {row("model", "Model", v.task.model.in_use, v.task.model.from)}
           {row("effort", "Thinking", v.task.effort.in_use, v.task.effort.from)}
           {row("mode", "Mode", v.task.mode.in_use, v.task.mode.from)}
-          {rules.map((r) => row(r.key, r.label, valueWords(r, r.in_use), r.from, r.not_as_set ?? (r.from === "workspace" ? heldWords(v, r) : r.held ? `${org} holds this back` : undefined), r.held_by?.name))}
+          {rules.map((r) => row(r.key, r.label, valueWords(r, r.in_use), r.from, r.not_as_set ?? (r.from === "workspace" ? heldWords(v, r) : r.held ? `${r.held_by?.name ?? org} holds this back` : undefined), r.held_by?.name))}
           {row("network", "Internet", v.task.no_sandbox ? "open: there is no sandbox" : v.task.network === null ? "not known" : v.task.network.length ? v.task.network.map((x) => x.replace(/:443$/, "")).join(", ") : "none",
             v.rows.find((r) => r.key === (v.task.no_sandbox ? "agent.sandbox" : "agent.egress"))?.from ?? "none")}
           {v.task.workspace_notes_of ? <p data-why="workspace-notes" className="small dim break-words pt-1">{`Its agent is told the notes of the workspace ${v.task.workspace_notes_of}, as they were when the task was made.`}</p> : null}
