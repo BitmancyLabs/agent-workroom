@@ -743,8 +743,10 @@ copy of your files. What it wrote comes back through one checked path, and you r
    leaves out stops the line like an edit of theirs, in a plain folder too. What a cut finish left staged is kept with
    the project (table `finish_half`), whatever becomes of its task. It is taken back when it is exactly what that
    finish staged (`worktree::half_done`); when that cannot be told from an edit of the person's, nothing is touched,
-   and the line stands still and asks, on whichever task is next. A merge that met a clash is taken back at
-   once (`worktree::take_back`), and where git cannot do that it is said. In a plain folder, whose history is
+   and the line stands still and asks, on whichever task is next. Where the person then says to take it back, each such
+   file is kept as a copy beside itself, or beside the file that its folder becomes again, and what git does not track
+   there is moved to such a place (`worktree::take_back_beside`). A merge that met a clash is taken back at
+   once (`worktree::take_back`), and where git cannot do that, or would delete a file that is in no commit, it is said. In a plain folder, whose history is
    Workroom's own, the next Finish, the next start and the next save find what is left of it (`finish_half_found`), and of
    an undo that was cut (`worktree::take_back_undo`); while the folder's disk is away nothing is put back into its empty
    place. In a repository it is left to the person, as it cannot be told for sure from a merge they began. `crates/workroom/tests/flow_finish_line.py` walks it.

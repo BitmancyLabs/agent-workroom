@@ -2372,6 +2372,36 @@ fn a_project_with_no_fast_forward_in_its_own_settings_can_be_finished() {
     assert_eq!((done, p.state(t).as_str()), (Ok(()), "merged"));
 }
 
+/// "Take it back" where the person worked on in the folder that one file takes the place of again: what they wrote goes
+/// beside that file, also what git does not track, and an ignored file, which git would delete.
+#[test]
+fn an_edit_in_a_folder_that_is_a_file_again_goes_beside_it() {
+    for what in ["app", "notes.txt", "deep/left.log"] {
+        let p = place(&format!("fl-beside-{}", &what[..3]), true);
+        std::fs::write(p.folder().join(".gitignore"), "*.log\n").unwrap();
+        let (_, other) = half_merged(&p);
+        let at = p.folder().join("config").join(what);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(&at, "the person's since\n").unwrap();
+        let _ = p.finish(other);
+        p.until_free();
+        assert_eq!(
+            std::fs::read_to_string(&at).unwrap(),
+            "the person's since\n"
+        );
+        p.e.finish_take_back(other).map_err(|e| e.text).unwrap();
+        assert_eq!(p.read("config"), "all in one file\n", "{what}");
+        let leaf = Path::new(what).file_name().unwrap().to_str().unwrap();
+        let (stem, dot, end) = match leaf.split_once('.') {
+            Some((stem, end)) => (stem, ".", end),
+            None => (leaf, "", ""),
+        };
+        let copy = format!("{stem} (as it was at the restart){dot}{end}");
+        assert_eq!(p.read(&copy), "the person's since\n", "{what}");
+        p.wait("it is in", || p.state(other) == "merged");
+    }
+}
+
 /// The same with a keep whose undo was cut, and with a finish that was: nothing is put back into the empty place, and with
 /// the disk there again the next thing done with the folder takes it back first.
 #[test]

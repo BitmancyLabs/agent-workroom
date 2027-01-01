@@ -165,6 +165,17 @@ pub(crate) fn take_back_but(repo: &Path, mine: &[String]) -> Result<(), String> 
     if is_kept(repo) {
         is_in_place(repo)?;
     }
+    let untracked = in_the_way_back(repo)?;
+    if !untracked.is_empty() {
+        let named: Vec<String> = untracked
+            .iter()
+            .map(|f| f.to_string_lossy().into_owned())
+            .collect();
+        return Err(format!(
+            "{} would be lost, as no commit has it and the project's own files go there",
+            some_paths(&named)
+        ));
+    }
     // A file with another time and the same content is no edit.
     let _ = run(repo, &["update-index", "-q", "--refresh"]);
     for file in unmerged(repo)? {
@@ -175,7 +186,7 @@ pub(crate) fn take_back_but(repo: &Path, mine: &[String]) -> Result<(), String> 
                 git(repo, &put)?;
             }
             // Git does not take a folder away to put a file back. What clashes in it only the merge wrote.
-            None if below_a_file(repo, &file) => put(repo, &file, None)?,
+            None if file_above(repo, &file).is_some() => put(repo, &file, None)?,
             _ => {}
         }
     }
@@ -187,13 +198,22 @@ pub(crate) fn take_back_but(repo: &Path, mine: &[String]) -> Result<(), String> 
     git(repo, &how).map(|_| ())
 }
 
-/// Whether the last commit has a file where `file` needs a folder.
-fn below_a_file(repo: &Path, file: &str) -> bool {
-    let above = Path::new(file).ancestors().skip(1);
+/// The file that the last commit has where `file` needs a folder.
+fn file_above(repo: &Path, file: &str) -> Option<String> {
+    let mut above = Path::new(file).ancestors().skip(1).filter_map(Path::to_str);
     above
-        .filter_map(Path::to_str)
-        .filter_map(|a| version_at(repo, "HEAD", a))
-        .any(|v| v.is_plain() || v.mode() == "120000")
+        .find(|a| version_at(repo, "HEAD", a).is_some_and(|v| v.is_plain() || v.mode() == "120000"))
+        .map(str::to_string)
+}
+
+/// Where the copy of `file` goes: beside it, or beside the file that the folder it is in becomes again.
+fn copy_of(repo: &Path, file: &str, label: &str) -> String {
+    let leaf = Path::new(file).file_name().unwrap_or_default();
+    let by = match file_above(repo, file) {
+        Some(above) => Path::new(&above).with_file_name(leaf),
+        None => Path::new(file).to_path_buf(),
+    };
+    beside(repo, &by.to_string_lossy(), label)
 }
 
 /// Take back what an undo of a keep ([`undo_keep`]) left in the kept `folder` when it was cut before its commit. The
@@ -215,7 +235,8 @@ pub fn take_back_undo(folder: &Path, label: &str) -> Result<Vec<String>, String>
 }
 
 /// [`take_back`] where the person said to, though it may hold an edit of theirs: each of `files` is first copied beside
-/// itself, with `label` in the copy's name, so nothing they wrote is lost. Gives the copies.
+/// itself, with `label` in the copy's name, so nothing they wrote is lost. What git does not track and is in the way goes
+/// there itself. Gives the copies.
 pub fn take_back_beside(repo: &Path, files: &[String], label: &str) -> Result<Vec<String>, String> {
     if is_kept(repo) {
         is_in_place(repo)?;
@@ -227,7 +248,7 @@ pub fn take_back_beside(repo: &Path, files: &[String], label: &str) -> Result<Ve
         if !std::fs::symlink_metadata(&at).is_ok_and(|m| m.is_file()) {
             continue;
         }
-        let copy = beside(repo, f, label);
+        let copy = copy_of(repo, f, label);
         std::fs::copy(&at, repo.join(&copy))
             .map_err(|e| format!("{f} could not be copied to {copy}: {e}"))?;
         copies.push(copy);
@@ -235,6 +256,13 @@ pub fn take_back_beside(repo: &Path, files: &[String], label: &str) -> Result<Ve
         if !clashing.contains(f) && !git(repo, &["ls-files", "-z", "--", f])?.is_empty() {
             git(repo, &["checkout-index", "-f", "-u", "--", f])?;
         }
+    }
+    for f in in_the_way_back(repo)? {
+        let name = f.to_string_lossy();
+        let copy = copy_of(repo, name.trim_end_matches('/'), label);
+        std::fs::rename(repo.join(&f), repo.join(&copy))
+            .map_err(|e| format!("{name} could not be moved to {copy}: {e}"))?;
+        copies.push(copy);
     }
     take_back(repo)?;
     Ok(copies)

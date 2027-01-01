@@ -1844,11 +1844,15 @@ impl Engine {
         };
         let repo = Path::new(project.folder());
         let not_back = |e: String| no(409, format!("It could not be taken back: {e}"));
-        let found = self.finish_compare(&half, &project);
-        if found == worktree::HalfDone::Ours {
-            worktree::take_back(repo).map_err(not_back)?;
-        }
-        if let worktree::HalfDone::Unsure(mut files) = found {
+        let found = match self.finish_compare(&half, &project) {
+            worktree::HalfDone::Nothing => None,
+            worktree::HalfDone::Ours => Some(Vec::new()),
+            worktree::HalfDone::Unsure(files) if files.is_empty() => {
+                Some(worktree::staged(repo).map_err(not_back)?)
+            }
+            worktree::HalfDone::Unsure(files) => Some(files),
+        };
+        if let Some(files) = found {
             // A merge that is not that finish's is the person's own, whatever they pressed: into a repository none of
             // Workroom's stays in progress.
             let its = kept::is_kept(&project).then(|| text(&half, "seen"));
@@ -1856,9 +1860,6 @@ impl Engine {
                 return Err(conflict(
                     "a merge of your own is in progress in the project folder: finish or abort it there",
                 ));
-            }
-            if files.is_empty() {
-                files = worktree::staged(repo).map_err(not_back)?;
             }
             let copies = worktree::take_back_beside(repo, &files, COPY).map_err(not_back)?;
             // After it, as only then it is known what the copies are called.

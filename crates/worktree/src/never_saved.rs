@@ -16,31 +16,51 @@ use std::path::PathBuf;
 /// refuses to write over that one itself. A file with the very bytes that would be written is named too: it would be the
 /// merge's then, and go with it when that is taken back or undone. Sorted.
 pub(crate) fn never_saved(dir: &Path, writes: &str) -> Result<Vec<String>, String> {
-    let incoming = raw_names(
-        dir,
-        &[
-            "diff",
-            "--name-only",
-            "--no-renames",
-            "--no-ext-diff",
-            "--diff-filter=d",
-            "-z",
-            writes,
-        ],
-    )?;
+    let seen_by_git: HashSet<OsString> =
+        raw_names(dir, &["ls-files", "--others", "--exclude-standard", "-z"])?
+            .into_iter()
+            .collect();
+    let mut there = untracked_where(dir, &[writes])?;
+    there.retain(|p| !seen_by_git.contains(p.as_os_str()));
+    Ok(there
+        .iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect())
+}
+
+/// What no commit holds and git does not track, each file by itself, where the last commit's files come back when what is
+/// staged is taken back. Git does not do that over a new file, and deletes an ignored one without a word.
+pub(crate) fn in_the_way_back(dir: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut files = Vec::new();
+    for at in untracked_where(dir, &["-R", "--cached", "HEAD"])? {
+        let mut list = command(dir, &["ls-files", "--others", "-z", "--"]);
+        list.arg(&at);
+        files.extend(names_of(list, "ls-files")?.into_iter().map(PathBuf::from));
+    }
+    Ok(files)
+}
+
+/// What stands in the places that the files of a `git diff` of `writes` would take and git does not track, or a folder
+/// with such a thing in it. Sorted.
+fn untracked_where(dir: &Path, writes: &[&str]) -> Result<Vec<PathBuf>, String> {
+    let mut diff = vec![
+        "diff",
+        "--name-only",
+        "--no-renames",
+        "--no-ext-diff",
+        "--diff-filter=d",
+        "-z",
+    ];
+    diff.extend(writes);
+    let incoming = raw_names(dir, &diff)?;
     let there: BTreeSet<PathBuf> = incoming.iter().filter_map(|f| stands_at(dir, f)).collect();
     if there.is_empty() {
         return Ok(Vec::new());
     }
     let tracked: HashSet<OsString> = raw_names(dir, &["ls-files", "-z"])?.into_iter().collect();
-    let seen_by_git: HashSet<OsString> =
-        raw_names(dir, &["ls-files", "--others", "--exclude-standard", "-z"])?
-            .into_iter()
-            .collect();
     Ok(there
-        .iter()
-        .filter(|p| !seen_by_git.contains(p.as_os_str()) && holds_untracked(dir, p, &tracked))
-        .map(|p| p.to_string_lossy().into_owned())
+        .into_iter()
+        .filter(|p| holds_untracked(dir, p, &tracked))
         .collect())
 }
 
@@ -103,13 +123,16 @@ pub(crate) fn never_saved_words(dir: &Path, files: &[String], again: &str) -> St
 
 /// Run git and give the names it lists, as they are on the disk.
 fn raw_names(dir: &Path, args: &[&str]) -> Result<Vec<OsString>, String> {
-    let out = command(dir, args)
+    names_of(command(dir, args), verb(args))
+}
+
+fn names_of(mut list: std::process::Command, verb: &str) -> Result<Vec<OsString>, String> {
+    let out = list
         .output()
         .map_err(|e| format!("git could not be started: {e}"))?;
     if !out.status.success() {
         return Err(format!(
-            "git {} failed: {}",
-            verb(args),
+            "git {verb} failed: {}",
             String::from_utf8_lossy(&out.stderr).trim()
         ));
     }
