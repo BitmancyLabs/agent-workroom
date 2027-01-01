@@ -137,6 +137,9 @@ step, an event numbered outside its lock).
 - A flow part or page test whose own file a change adds or alters runs up to ten times on its pull request, many at once,
   and fails it when it fails even once (`make test-fresh`, `scripts/fresh_tests.py`). Find what it waits for too short or
   reads too early before you change it. The first walk is not tried so, and tests for which there is no time are named on the run's page.
+- When a page test fails its job in CI, the pictures of the page it left, with a text file beside each, are at the bottom
+  of the run's page on GitHub for 7 days, under `page-pictures-N` or `fresh-pictures` (`phone-pictures` has text files
+  alone). To get them on your own machine, set `WORKROOM_TEST_PICTURES` to a folder when you run the test.
 - Take a check off the list in the pull request that fixes it.
 
 Flaky checks with no cause found yet:

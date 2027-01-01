@@ -266,10 +266,24 @@ class FullRunTest(unittest.TestCase):
     def test_no_run_vouches_for_another(self):
         """The queue once left out a tree its pull request's run had passed, told by an artifact of that run. A pull
         request's run no longer tests in full, so nothing it keeps may count for the queue."""
-        self.assertNotIn("upload-artifact", self.text)
+        self.assertEqual(self.text.count("upload-artifact@"), 2, "only the pictures of a failed page test are kept")
         self.assertNotIn("download-artifact", self.text)
         self.assertNotIn("tested", self.jobs)
         self.assertFalse((ROOT / "scripts/ci_tested_tree.py").exists())
+
+    def test_the_pictures_of_a_failed_page_test_are_handed_over(self):
+        """The folder the tests write to is the one that is kept, only when the job failed, and with no secret or token."""
+        nightly = (ROOT / ".github/workflows/nightly.yml").read_text()
+        pinned = re.search(r"actions/upload-artifact@\S+", nightly).group()
+        for job, name in (("page", "page-pictures-${{ matrix.share }}"), ("phone", "phone-pictures")):
+            with self.subTest(job):
+                run, keep = SecretJobsRunNoChangeCodeTest.steps(self.jobs[job])[-2:]
+                self.assertIn(f"run: make test-{job}", run)
+                folder = re.search(r"WORKROOM_TEST_PICTURES: (.+)", run).group(1)
+                self.assertTrue(folder.startswith("${{ runner.temp }}/"), folder)
+                for line in ("if: failure()", f"uses: {pinned}", f"name: {name}", f"path: {folder}", "if-no-files-found: ignore", "retention-days: 7"):
+                    self.assertRegex(keep, rf"(?m)^ +{re.escape(line)}(  #.*)?$")
+                self.assertNotRegex(run + keep, r"secrets\.|github\.token|GITHUB_TOKEN")
 
     def test_main_is_reached_only_through_the_merge_queue(self):
         """What makes the quick pull request run safe: the rules file asks for the queue and for `checks` in it."""

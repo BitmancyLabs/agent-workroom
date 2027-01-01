@@ -219,7 +219,18 @@ jobs:
           PAGE_SHARD: ${{ matrix.share }}/4
           PAGE_JOBS: 2
           SECOND_GO: page
+          WORKROOM_TEST_PICTURES: ${{ runner.temp }}/page-pictures
         run: make test-page
+      # What the page showed when a check failed (docs/finding-bugs.md, 9). Anyone signed in to GitHub can download it: the
+      # tests themselves make everything in it, with a stand-in agent, and this step is given no secret or token.
+      - name: Keep the pictures of a failed page test
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: page-pictures-${{ matrix.share }}
+          path: ${{ runner.temp }}/page-pictures
+          if-no-files-found: ignore
+          retention-days: 7
 
   fresh:
     # A test that fails now and then shows it here, on the change that brings it, where nobody waits behind it. So not in
@@ -288,7 +299,18 @@ jobs:
           shared-key: ci
           save-if: false
       - name: make test-phone
+        env:
+          WORKROOM_TEST_PICTURES: ${{ runner.temp }}/page-pictures
         run: make test-phone
+      # As in the job `page`. phone.mjs opens its browsers with Playwright, so it leaves the text files alone, no pictures.
+      - name: Keep what a failed phone test left
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: phone-pictures
+          path: ${{ runner.temp }}/page-pictures
+          if-no-files-found: ignore
+          retention-days: 7
 
   webkit-cache:
     # Fills the cache the phone job reads: Playwright's WebKit and the system packages it installs. Only on a push to
