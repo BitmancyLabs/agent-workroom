@@ -77,15 +77,23 @@ class TestRoot(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(where.stat().st_mode) & 0o077, 0, "others can read the copy")
 
     def test_what_is_missing_is_said_and_nothing_runs(self):
-        left = set(pathlib.Path("/var/tmp").glob("workroom-as-user.*"))
+        # The script's own `mktemp` tells of a copy: in /var/tmp another run on this machine may make one meanwhile.
+        bin, made = self.built / "bin", self.built / "made"
+        bin.mkdir()
+        (bin / "mktemp").write_text(f'#!/bin/sh\necho "$@" >> {made}\nexit 1\n')
+        (bin / "mktemp").chmod(0o755)
+        path = {"PATH": f"{bin}:{os.environ['PATH']}"}
         for why, env, words in (("no such user", {"AS_USER": "no-such-user-here"}, "no ordinary user"),
                                 ("root named", {"AS_USER": "root"}, "is root too"),
                                 ("not built", {"CARGO_TARGET_DIR": "/no/such/build"}, "is not built yet")):
             with self.subTest(why):
-                got = run("sh", "-c", "echo ran", **{"CARGO_TARGET_DIR": str(self.built), **env})
+                got = run("sh", "-c", "echo ran", **{"CARGO_TARGET_DIR": str(self.built), **env, **path})
                 self.assertEqual((got.returncode, got.stdout), (2, ""), got.stderr)
                 self.assertIn(words, got.stderr)
-        self.assertEqual(set(pathlib.Path("/var/tmp").glob("workroom-as-user.*")), left, "a copy was made all the same")
+        self.assertFalse(made.exists(), "a copy was made all the same")
+        # The stand-in is what the script asks: with nothing missing it is called.
+        self.assertNotEqual(run("sh", "-c", "echo ran", CARGO_TARGET_DIR=str(self.built), **path).stdout, "ran\n")
+        self.assertIn("workroom-as-user.", made.read_text())
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 What the parts share is in flowlib.py."""
 import json, os, pathlib, time
 from flow_ready_ahead import threads
-from flowlib import answer_all, at_gate, check, GATE, git, idle, new_repo, open_gate, says, until, Workroom
+from flowlib import answer_all, at_gate, check, GATE, git, idle, new_repo, open_gate, said_of_ready, says, until, Workroom
 
 # As in flow_ready_ahead.py: `out/big*` make the build 15 MB large, so it is copied in several pieces of 4 MB.
 MAKE = """all: out/a out/b out/big1 out/big2 out/big3
@@ -51,7 +51,7 @@ def ready_mended(base, others):
         return says(h.wait(t, lambda v: idle(v) and len(v["turns"]) == turns, secs=60))[-1]
 
     def of_ready(t):
-        return [e["data"]["text"] for e in h.task(t)["events"] if e["kind"] == "note" and "ready-made build" in e["data"].get("text", "")]
+        return said_of_ready(h, t)
 
     h.ok("POST", f"/api/projects/{p}/check-command", {"command": "", "quick": "true", "ready": "make; test ! -e /opt/outside/stop"})
     made("the first build")
@@ -110,7 +110,7 @@ def ready_mended(base, others):
     ahead = slow.read_text()
     h.go(bare)
     told = says(answer_all(h, bare))[-1]
-    check("built a" in told and "built big1" in told and [ahead, slow.read_text(), rest.read_text()] == ["", "", ""] and of_ready(bare) == [],
+    check("built a" in told and "built big1" in told and [ahead, slow.read_text(), rest.read_text()] == ["", "", ""] and said_of_ready(h, bare, waiting=True) == [],
           "a run with no sandbox gets no copy, ahead or when it begins", json.dumps([told, ahead, slow.read_text(), rest.read_text(), of_ready(bare)]))
     slow.unlink(); rest.unlink()
 

@@ -73,6 +73,8 @@ struct Try {
     /// It is the project's own check: asked for with no command, or with the same one. It gets the mark that Workroom's
     /// own run of it gets.
     own: bool,
+    /// The agent's own command, and no project's: whether it may run with no sandbox ([`Engine::may_run`]).
+    of_agent: Option<bool>,
     needs: Vec<&'static str>,
     project: Value,
     /// The project's quick check (`quick_check.rs`): the task and the project it is run for.
@@ -83,6 +85,14 @@ struct Try {
     /// run is in a sandbox whatever the settings say by now.
     tries: bool,
 }
+
+/// What an agent is told of a command of its own whose turn came when its work no longer ran in a sandbox, where it was
+/// asked for: nobody allowed it to run with none.
+const NOT_ASKED_YET: &str =
+    "Since you asked for it, this project's work runs with no sandbox, where the person's rules \
+on commands hold for it. Ask for it again.";
+/// And where the person's rules came to refuse every command of an agent's.
+const REFUSED_SINCE: &str = "The person's rules do not let an agent run commands any more.";
 
 /// Ends a run in the line even when making it panicked: the runs behind it would wait for good otherwise.
 struct Leaves<'a>(&'a Engine, i64, i64);
@@ -923,6 +933,19 @@ impl Engine {
             })
     }
 
+    /// Whether an agent asked `run_check` for the project's quick check, which takes no command beside it.
+    fn given_quick(quick: &Value, command: bool) -> R<bool> {
+        match quick {
+            Value::Null | Value::Bool(false) => Ok(false),
+            Value::Bool(true) if command => Err(no(
+                400,
+                "quick runs the project's own quick check: give no command with it",
+            )),
+            Value::Bool(true) => Ok(true),
+            _ => Err(no(400, "quick: true or false")),
+        }
+    }
+
     /// The command an agent gave `run_check`, checked against [`check::MAX_COMMAND`].
     fn given_command(command: &Value) -> R<Option<String>> {
         match command {
@@ -958,10 +981,10 @@ impl Engine {
     /// line, and is made in `quick_check.rs`.
     pub(super) fn check_call(
         self: &Arc<Self>,
-        task_id: i64,
-        turn_id: i64,
+        called: &allowed::Called,
         args: &Value,
     ) -> R<(String, &'static str, i64)> {
+        let (task_id, turn_id) = (called.task_id, called.turn_id);
         if !self.check_tool_for(task_id) {
             return Err(no(
                 404,
@@ -971,17 +994,7 @@ impl Engine {
         let task = self.row("tasks", task_id)?;
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
         let given = Self::given_command(&args["command"])?;
-        let quick = match &args["quick"] {
-            Value::Null => false,
-            Value::Bool(q) => *q,
-            _ => return Err(no(400, "quick: true or false")),
-        };
-        if quick && given.is_some() {
-            return Err(no(
-                400,
-                "quick runs the project's own quick check: give no command with it",
-            ));
-        }
+        let quick = Self::given_quick(&args["quick"], given.is_some())?;
         let whole = given.is_none();
         // Asked for by name, or the only check the project has.
         let quick = match quick_check::command_of(&project) {
@@ -1014,6 +1027,14 @@ impl Engine {
             .and_then(|s| s["id"].as_i64())
             .and_then(|sid| lock(&self.live).get(&sid).cloned())
             .ok_or_else(|| no(409, "run_check runs in a turn of yours"))?;
+        let tries = self.access_of(turn_id).tries();
+        let own = whole || project["check_command"].as_str().map(str::trim) == Some(&command);
+        // A project's own commands are the person's word already; any other is the agent's.
+        let of_agent = if own || quick_check::command_of(&project) == Some(&command) {
+            None
+        } else {
+            Some(self.may_run(called, &live, &command, tries)?)
+        };
         let work = lock(&live.fence).work_copy().to_path_buf();
         let n = self.join_run(task_id, &command, is_quick)?;
         self.check_line.asked_in(task_id, n, turn_id);
@@ -1045,19 +1066,74 @@ impl Engine {
             work,
             repo: PathBuf::from(task["worktree"].as_str().unwrap_or("")),
             prepare,
-            own: whole || project["check_command"].as_str().map(str::trim) == Some(&command),
+            own,
+            of_agent,
             command,
             whole,
             needs: check_needs(&project),
             quick: is_quick.then(|| (task, project.clone())),
             after: None,
-            tries: self.access_of(turn_id).tries(),
+            tries,
             project,
         };
         let engine = Arc::clone(self);
         std::thread::spawn(move || engine.make_in_line(&run));
         let (text, state) = self.run_words(task_id, n, self.check_line.held(task_id, n));
         Ok((text, state, n))
+    }
+
+    /// A command of the agent's own, asked for with `run_check`, by the person's rules on commands. In the sandbox only a
+    /// rule that refuses them all counts, as the run works on a copy and nobody is asked about it. With no sandbox it is
+    /// asked about as the agent's other commands are. Gives whether it may run with none, and an error where it is refused.
+    fn may_run(
+        &self,
+        called: &allowed::Called,
+        live: &Arc<Live>,
+        command: &str,
+        tries: bool,
+    ) -> R<bool> {
+        let open = !tries && self.with_no_sandbox(called.task_id, "workroom").is_some();
+        let agent = self.agent_in_turn(called.task_id, live)?;
+        if !open && agent.rules.get(rules::Kind::Commands) != rules::Answer::Deny {
+            return Ok(false);
+        }
+        let input = json!({ "command": command });
+        let wish = allowed::Wish {
+            tool: rules::command_tool(agent.protocol()).into(),
+            what: clip(command, 500),
+            names: gate::Looked::Text(input.clone()),
+            input,
+            description: "With run_check, to check its work".into(),
+            edit: false,
+            undone: "Nothing was run",
+        };
+        self.allowed(called, wish).map(|_| open)
+    }
+
+    /// Why a command of the agent's own is not run now that its turn has come, where the person's settings changed since
+    /// it was asked for ([`Engine::may_run`]). The conversation says it, as it may have said that the run waits.
+    fn may_not_begin(&self, run: &Try, open: bool) -> Option<End> {
+        let may_open = run.of_agent?;
+        let why = match self.agent_of_task(run.task_id) {
+            // Its rules can't be read, for example because this kind of agent was turned off.
+            Err(e) => e.text,
+            Ok(agent) if agent.rules.get(rules::Kind::Commands) == rules::Answer::Deny => {
+                REFUSED_SINCE.into()
+            }
+            Ok(_) if open && !may_open => NOT_ASKED_YET.into(),
+            Ok(_) => return None,
+        };
+        self.emit(
+            run.task_id,
+            0,
+            "note",
+            json!({"text": format!("The agent's check `{}` was not run. {why}", run.command), "check_try": "error",
+                "run": run.n, "command": run.command, "why": why, "error": true}),
+        );
+        Some(End {
+            text: format!("The check was not run. {why}"),
+            state: "error",
+        })
     }
 
     /// The project's quick check, run by Workroom itself after a turn as run `n` of the task's line, on the work as it
@@ -1075,6 +1151,7 @@ impl Engine {
             repo: worktree,
             prepare: String::new(),
             own: false,
+            of_agent: None,
             command: quick_check::command_of(&project).unwrap_or("").to_string(),
             whole: true,
             needs: check_needs(&project),
@@ -1455,6 +1532,12 @@ impl Engine {
         let (task_id, turn_id, n) = (*task_id, *turn_id, *n);
         let head = worktree::head(repo).unwrap_or_default();
         let stop = self.check_line.stop_of(task_id, n);
+        let open = self
+            .with_no_sandbox(task_id, "workroom")
+            .filter(|_| !run.tries);
+        if let Some(why) = self.may_not_begin(run, open.is_some()) {
+            return why;
+        }
         if let Some((task, project)) = &run.quick {
             let Some(place) = place else {
                 return End {
@@ -1489,9 +1572,6 @@ impl Engine {
         // So it is after a run that kept nothing.
         let mut kept = (!run.tries && (run.light.is_none() || self.keeps_a_build(task_id)))
             .then(|| self.kept_for_runs(task_id, &run.project, no_copy));
-        let open = self
-            .with_no_sandbox(task_id, "workroom")
-            .filter(|_| !run.tries);
         let mut end = self.check_in_sandbox(
             (
                 &format!("a{task_id}"),
@@ -2546,9 +2626,16 @@ mod tests {
                 )
             })
             .unwrap();
+        let caller = proxy::Caller::default();
+        let called = allowed::Called {
+            sid: 1,
+            task_id: task,
+            turn_id: 1,
+            caller: &caller,
+        };
         let over = "x".repeat(check::MAX_COMMAND + 1);
         let err = e
-            .check_call(task, 1, &json!({"command": over}))
+            .check_call(&called, &json!({"command": over}))
             .unwrap_err();
         assert_eq!(err.status, 400);
         assert!(
@@ -2561,7 +2648,7 @@ mod tests {
         // Exactly at the limit passes command validation (fails later for no running turn).
         let exact = "x".repeat(check::MAX_COMMAND);
         let err = e
-            .check_call(task, 1, &json!({"command": exact}))
+            .check_call(&called, &json!({"command": exact}))
             .unwrap_err();
         assert_eq!(err.status, 409, "{}", err.text);
     }

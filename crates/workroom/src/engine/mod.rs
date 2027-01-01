@@ -162,6 +162,7 @@ mod messages;
 mod model_server;
 mod moved;
 mod named_files;
+mod new_copy;
 mod new_task;
 mod news;
 mod no_sandbox;
@@ -173,6 +174,7 @@ mod offers;
 mod office;
 mod office_files;
 mod office_read;
+mod on_its_way;
 mod opening;
 mod org_examples;
 mod org_files;
@@ -212,6 +214,8 @@ mod quick_after;
 mod quick_check;
 mod reach;
 mod reading;
+#[cfg(test)]
+mod reading_cost_tests;
 mod ready;
 mod record_look;
 mod recover;
@@ -236,12 +240,14 @@ mod session;
 mod session_reading;
 mod settings_page;
 mod setup;
+mod shared_answer;
 mod shares;
 mod shell;
 mod space;
 mod standing;
 mod starting;
 mod starts_after;
+mod stirred;
 mod stopping;
 mod suggestions;
 mod taken_up;
@@ -533,6 +539,8 @@ fn task_state(c: &Connection, task_id: i64, state: TaskState, note: &str) -> Res
             params![task_id],
         )?;
         words_kept::drop_said(c, task_id)?;
+        let new_copy = "DELETE FROM workflow_kept WHERE task_id = ?1 AND kind = ?2";
+        db::exec(c, new_copy, params![task_id, words_kept::NEW_COPY])?;
         // The files attached to its messages were kept for its turns (`composer/item_files.rs`).
         db::exec(
             c,
@@ -1211,6 +1219,10 @@ pub struct Engine {
     connecting: services::Connecting,
     /// The places turns take on their account and on the machine while they start (`turn_line.rs`).
     room: Mutex<turn_line::Room>,
+    /// What the line shows, made once for all who ask at the same time (`Engine::line_as_shown`).
+    line_shown: shared_answer::Shared<HashMap<i64, Value>>,
+    /// Tells who waits for a task that something happened to it (`standing.rs`).
+    stirred: stirred::Stirred,
     /// The model servers of the person's own that were found off (`own_servers.rs`).
     servers_off: own_servers::ServersOff,
     /// When the accounts were asked how much of their plan is used, for the turns that wait for it (`kept_for_me.rs`).
@@ -1362,7 +1374,10 @@ pub(crate) struct Seen(Vec<Option<[i64; 7]>>);
 impl Seen {
     /// The settings file, taken before it is read: a change from then on is one that was not read.
     pub(crate) fn of_settings() -> Seen {
-        Seen::of(&crate::settings::file_path().into_iter().collect::<Vec<_>>())
+        let file = crate::settings::file_path();
+        // Where it is a link (a folder of dotfiles), also the file it leads to, which a change changes.
+        let to = file.as_ref().and_then(|p| p.canonicalize().ok());
+        Seen::of(&file.into_iter().chain(to).collect::<Vec<_>>())
     }
 
     /// The same without the status-change time, for SQLite's files: a reader that opens the database changes that
@@ -1578,26 +1593,34 @@ impl Engine {
         // already), so an event that one thread numbered first and another overtook on the way would be lost to every
         // page that is open, until it reads the task again.
         let mut hub = lock(&self.hub);
-        let id = self
-            .db(|c| {
-                crate::said_index::write(&self.said_index, c, words.as_deref(), |c| {
-                    c.execute(
+        let on_its_way = on_its_way::KINDS.contains(&kind);
+        let write = |c: &Connection| {
+            crate::said_index::write(&self.said_index, c, words.as_deref(), |c| {
+                c.execute(
                         "INSERT INTO events (ts, task_id, session_id, kind, data) VALUES (?1, ?2, ?3, ?4, ?5)",
                         params![ts, task_id, session_id, kind, text],
                     )?;
-                    Ok(c.last_insert_rowid())
-                })
+                Ok(c.last_insert_rowid())
             })
-            .unwrap_or_else(|e| {
-                let what = format!("a line of the conversation of task {task_id}");
-                self.unsaved.lost(&what, &e.text);
-                0
-            });
+        };
+        let wrote = match on_its_way {
+            true => self.db_on_its_way(write),
+            false => self.db(write),
+        };
+        let id = wrote.unwrap_or_else(|e| {
+            let what = format!("a line of the conversation of task {task_id}");
+            self.unsaved.lost(&what, &e.text);
+            0
+        });
         let line = json!({"id": id, "ts": ts, "task_id": task_id, "session_id": session_id, "kind": kind, "data": data})
             .to_string();
         // A page that has fallen this far behind is let go: it connects again and is sent what it missed.
         hub.retain(|tx| tx.try_send((id, line.clone())).is_ok());
         drop(hub);
+        // What an agent says and does on its way changes nothing of where its task stands.
+        if !on_its_way {
+            self.stirred.stir(task_id);
+        }
         // An ask answered or cancelled, an item that moved on: what the bell told of it is settled, and read.
         if task_id != 0 && matches!(kind, "state" | "answer") {
             self.read_settled_notices(task_id);
@@ -1738,13 +1761,20 @@ impl Engine {
             None => kept_lines::kept(dir, &body),
         };
         let body = clip(&body, 1 << 20);
-        let _ = self.db(|c| {
+        let wrote = self.db_on_its_way(|c| {
             db::exec(
                 c,
                 "INSERT INTO frames (ts, session_id, turn_id, dir, body) VALUES (?1, ?2, ?3, ?4, ?5)",
                 params![now(), ctx.sid, ctx.turn_id, dir, body],
             )
         });
+        if let Err(e) = wrote {
+            let task = ctx.task_id;
+            eprintln!(
+                "workroom: a raw line of task {task} could not be saved (may be lost): {}",
+                e.text
+            );
+        }
     }
 }
 

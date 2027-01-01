@@ -499,10 +499,20 @@ fn a_stream(
     (put, browser)
 }
 
+/// One read; asked again where a stop of this process (a computer that slept) cut it short.
+fn read_once(browser: &mut TcpStream, buf: &mut [u8]) -> std::io::Result<usize> {
+    loop {
+        match browser.read(buf) {
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            other => return other,
+        }
+    }
+}
+
 /// The next event the browser gets, or "" when the stream has ended.
 fn next_event(browser: &mut TcpStream) -> String {
     let mut buf = [0u8; 256];
-    let n = browser.read(&mut buf).expect("the stream says nothing");
+    let n = read_once(browser, &mut buf).expect("the stream says nothing");
     String::from_utf8_lossy(&buf[..n]).into_owned()
 }
 
@@ -994,8 +1004,8 @@ fn a_body_too_large_for_a_hook_that_comes_slowly_is_let_go() {
 
 #[test]
 fn the_setup_link_chooses_the_first_password_once() {
-    let dir = std::env::temp_dir().join(format!("workroom-setup-{}", std::process::id()));
-    let cfg = dir.join("config.toml");
+    let dir = testdir::TestDir::new("workroom", "api-setup-link");
+    let cfg = dir.join("not-there-yet/config.toml");
     let gate = Gate::new(Some(cfg.clone()));
     let t0 = 1_000_000;
     let ok = || Ok(());
@@ -1054,7 +1064,6 @@ fn the_setup_link_chooses_the_first_password_once() {
             .0,
         409
     );
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// One request as `handle` takes it from `peer`: the whole answer, head and body.
@@ -1793,7 +1802,7 @@ fn the_live_updates_wait_while_it_cannot_be_told_and_end_for_a_removed_person() 
     browser
         .set_read_timeout(Some(Duration::from_millis(1500)))
         .unwrap();
-    let nothing = browser.read(&mut [0u8; 256]).unwrap_err().kind();
+    let nothing = read_once(&mut browser, &mut [0u8; 256]).unwrap_err().kind();
     assert!(matches!(
         nothing,
         std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut

@@ -1,7 +1,7 @@
 """The flow check's `live_stream` part, in a Workroom of its own: `flow.py WORKROOM --only live_stream` runs it alone.
 What the parts share is in flowlib.py."""
 import threading, urllib.request
-from flowlib import check, idle, new_repo, Workroom
+from flowlib import check, idle, new_repo, until, Workroom
 
 
 def live_stream(base, others):
@@ -36,6 +36,8 @@ def live_stream(base, others):
         # One more event, after all of theirs, so the reader has read everything before it stops.
         last = h.new_task(project, "say done", title="Last", start=True)
         h.wait(last, lambda v: idle(v) and v["turns"])
+        newest = max(e["id"] for e in h.task(last)["events"])
+        until(lambda: got and got[-1] >= newest, "the reader to have read every event so far", 120)
         done.set()
         wanted = [e["id"] for t in tasks for e in h.task(t)["events"]]
         missed = sorted(set(wanted) - set(got))

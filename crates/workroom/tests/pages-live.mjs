@@ -51,10 +51,11 @@ try {
   await sleep(1000); // what the stop had read again is over
   await b.evaluate(`(() => {
     const f = window.fetch; let first = true;
-    window.__reads = 0; window.__held = ""; window.__given = false;
+    window.__held = ""; window.__given = false;
     window.fetch = async (u, o) => {
       if (String(u).split("?")[0] !== "/api/state") return f(u, o);
-      window.__reads++;
+      // Once the older answer is given, no newer one covers it until the test has looked.
+      if (window.__given) await new Promise((go) => { window.__after = go; });
       if (!first) return f(u, o);
       first = false;
       const r = await f(u, o), text = await r.text();
@@ -67,13 +68,15 @@ try {
   await post("/api/tasks", { project_id: pid, title: "Made first", prompt: "say hello" });
   await b.until("!!window.__give", "the first answer to be held back", 10000);
   await post("/api/tasks", { project_id: pid, title: "Made second", prompt: "say hello" });
+  // Events wait for the answer under way; what the person does is read at once.
+  await b.click(`#projects .tarchive[data-task='${t}']`);
   await b.until(lists("Made second"), "the second answer to be shown", 10000);
-  const reads = await b.evaluate("window.__reads");
   ok(await b.evaluate("window.__held.includes('Made first') && !window.__held.includes('Made second')"), "an older answer is held back while a newer one is shown");
   await b.evaluate("window.__give()");
   await b.until("window.__given", "the older answer to be given", 5000);
   await sleep(500);
-  ok(await b.evaluate(lists("Made second")) && await b.evaluate("window.__reads") === reads, "answered last, the older one does not take the new task out of the list again");
+  ok(await b.evaluate(lists("Made second")), "answered last, the older one does not take the new task out of the list again");
+  await b.evaluate("window.__given = false; window.__after?.()");
 
   // A turn cut by a Stop after it wrote a file: the item is not "ready for you". Its head, its note and the Overview's
   // Needs you card say it was stopped and that a follow-up goes on, not the last thing it did; Finish is still there,

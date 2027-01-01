@@ -1,7 +1,7 @@
 """The flow check's `finish_line` part, in a Workroom of its own: `flow.py WORKROOM --only finish_line` runs it alone.
 What the parts share is in flowlib.py."""
 import http.client, json, pathlib, subprocess, time, urllib.error
-from flowlib import check, git, idle, new_repo, until, Workroom, WORKROOM
+from flowlib import at_gate, check, GATE, git, idle, new_repo, open_gate, open_gates_until, until, Workroom, WORKROOM
 
 GIT_WORDS = ("git", "commit", "branch", "merge", "queue", "conflict", "base", "worktree")
 
@@ -47,13 +47,19 @@ def finish_line(base, others):
 
         def stand_behind(project, first, *rest):
             """The project is paused with `first`, whose check just passed, at the head of its line, and `rest` behind."""
-            h.ok("POST", f"/api/projects/{project}/check-command", {"command": "sleep 2", "fix_rounds": 0})
+            h.ok("POST", f"/api/projects/{project}/check-command", {"command": GATE, "fix_rounds": 0})
             h.ok("POST", f"/api/tasks/{first}/check")
-            until(lambda: (h.task(first)["check"] or {}).get("state") == "running", "the check to run")
+            check_of = lambda v: v["check"] and v["check"]["state"] == "running" and f"c{v['check']['id']}"
+            gate = check_of(h.wait(first, check_of))  # its own: another task's check may stand at its gate too
+            at_gate(h, gate)  # it runs until the gate is opened, however long the Finish and the pause take
             status, waits = h.finish(first)
             h.ok("POST", f"/api/projects/{project}/pause", {})
+            open_gate(h, gate)
             h.wait(first, lambda v: v["check"]["state"] == "passed")
-            return status, waits, [h.finish(t) for t in rest]
+            answers = [h.finish(t) for t in rest]
+            # The checks that follow when the project goes on have nobody at a gate.
+            h.ok("POST", f"/api/projects/{project}/check-command", {"command": "true", "fix_rounds": 0})
+            return status, waits, answers
 
         repo = new_repo(base / "repo-fl")
         p = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
@@ -118,14 +124,16 @@ def finish_line(base, others):
 
         # A message while it waits, and a check that fails.
         e, f = works(p, Late=("e.txt", "late"), Wrong=("f.txt", "wrong"))
-        h.ok("POST", f"/api/projects/{p}/check-command", {"command": "sleep 3; exit 1", "fix_rounds": 0})
+        h.ok("POST", f"/api/projects/{p}/check-command", {"command": f"{GATE}; exit 1", "fix_rounds": 0})
         for t in (e, f):
             h.ok("POST", f"/api/tasks/{t}/check")
             until(lambda: (h.task(t)["check"] or {}).get("state") == "running", "the check to run")
         check(run("finish", e)[0] == 0 and run("finish", f)[0] == 0 and line(e) and line(f), "a finish waits for a check that runs on the command line too")
         h.ok("POST", f"/api/tasks/{e}/prompt", {"text": "say more"})
         check(line(e) is None, "a message takes a task out of the line")
-        code, said = run("wait", f, "--timeout", "60")
+        waiting = begin("wait", f, "--timeout", "60")
+        open_gates_until(h, lambda: waiting.poll() is not None, "the wait to end with the check")
+        code, said = ended(waiting)
         check(code == 1 and line(f)["words"] == "Left the line: its check did not pass" and not (repo / "f.txt").exists() and run("finish", f)[0] == 1,
               "one whose check fails leaves with the reason, and is not finished on the command line without a word", f"{code} {said} {line(f)}")
 

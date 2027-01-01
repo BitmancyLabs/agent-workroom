@@ -1303,7 +1303,7 @@ impl Engine {
         }
         let build = new.join(BUILD);
         // The files of the commit and nothing else: never a task's worktree, nor what is not committed in the project.
-        let copy = match self.check_copy(&format!("b{id}"), &repo, commit, false) {
+        let copy = match self.check_copy(&format!("b{id}"), &repo, commit, check::Holds::Nothing) {
             Ok(copy) => copy,
             Err(e) => {
                 check::remove_tree(&new);

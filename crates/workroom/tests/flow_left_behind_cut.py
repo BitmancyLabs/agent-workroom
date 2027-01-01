@@ -42,10 +42,12 @@ def left_behind_cut(base, others):
         """Workroom stopped, and started again so that the person stops the task before its agent goes on."""
         h.kill(signal.SIGTERM)
         meanwhile()
-        h.env["WORKROOM_TEST_SLOW_BRING_BACK"] = f"{t}:3000"
+        hold = base / "lc-hold"; hold.write_text("")
+        h.env["WORKROOM_TEST_SLOW_BRING_BACK"] = f"{t}:{hold}"
         h.start(back=False)
         h.ok("POST", f"/api/tasks/{t}/stop")
         del h.env["WORKROOM_TEST_SLOW_BRING_BACK"]
+        hold.unlink()
         return h.wait(t, idle)
 
     def goes_on(what, close, reason):

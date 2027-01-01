@@ -1,6 +1,6 @@
 //! What work that came back cost: counted by fixed rules, with no model, from `meter`, `work_marks`, `permissions`,
 //! `checks` and the `workflow` events beside a return. Both `GET /api/track-record?by=pattern` and `workroom look-back`
-//! call [`answer`].
+//! call [`answer`]. Of the same turns it says what their agents waited for ([`super::waits`]).
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use super::count::{self, Mark, Turn};
 use super::turn_times::{self, Down};
-use super::{err, marks};
+use super::{err, marks, waits};
 
 pub const DEFAULT_DAYS: i64 = 14;
 const MOST_EXAMPLES: usize = 3;
@@ -53,6 +53,11 @@ struct Facts {
 }
 
 impl Facts {
+    /// The times a turn waited for a person's answer.
+    fn still(&self, turn: i64) -> &[(i64, i64)] {
+        self.still.get(&turn).map_or(&[][..], Vec::as_slice)
+    }
+
     fn load(c: &Connection, since: i64, work: &count::Work) -> Result<Facts, String> {
         let only = |col: &str| {
             if since > 0 {
@@ -209,6 +214,24 @@ impl Totals {
     }
 }
 
+/// From when to when a turn went.
+fn bounds(
+    c: &Connection,
+    task_id: i64,
+    turn: &Turn,
+    downs: &[Down],
+    now: i64,
+) -> Result<(i64, i64), String> {
+    turn_times::turn_bounds(
+        turn.started,
+        turn.ended,
+        turn.state == "running",
+        now,
+        downs,
+        |start| turn_times::last_event_before(c, task_id, start),
+    )
+}
+
 fn turn_seconds(
     c: &Connection,
     task_id: i64,
@@ -217,19 +240,8 @@ fn turn_seconds(
     downs: &[Down],
     now: i64,
 ) -> Result<i64, String> {
-    let (from, to) = turn_times::turn_bounds(
-        turn.started,
-        turn.ended,
-        turn.state == "running",
-        now,
-        downs,
-        |start| turn_times::last_event_before(c, task_id, start),
-    )?;
-    Ok(turn_times::working_seconds(
-        from,
-        to,
-        facts.still.get(&turn.id).map_or(&[][..], Vec::as_slice),
-    ))
+    let (from, to) = bounds(c, task_id, turn, downs, now)?;
+    Ok(turn_times::working_seconds(from, to, facts.still(turn.id)))
 }
 
 /// Count what work that came back cost for one organization. `org_of` returns each task's current organization so a
@@ -251,6 +263,7 @@ pub fn answer(
         .into_iter()
         .map(|p| (p, Totals::default()))
         .collect();
+    let mut waits = waits::Waits::default();
 
     for task in work.0.iter().filter(|t| t.role.is_task()) {
         let turns: Vec<&Turn> = task.turns.iter().filter(|t| t.org == org).collect();
@@ -267,6 +280,13 @@ pub fn answer(
             );
         }
         count_task(c, task, &turns, &facts, downs, now, &mut by_pattern)?;
+        // All its turns, also those of another organization: a call belongs to the one it lies in.
+        let all = task.turns.iter().map(|t| {
+            let (from, to) = bounds(c, task.id, t, downs, now)?;
+            Ok((t, from, to))
+        });
+        let all: Vec<_> = all.collect::<Result<_, String>>()?;
+        waits.add_task(c, task, &all, org, |turn| facts.still(turn))?;
     }
 
     let mut patterns: Vec<(Pattern, Totals)> = by_pattern.into_iter().collect();
@@ -280,6 +300,7 @@ pub fn answer(
         "turns": all.turns, "seconds": all.seconds, "usd": all.usd,
         "turns_without_cost": all.unsaid, "tasks_without_all_costs": without_all_costs,
         "running_turns": all.running, "patterns": patterns,
+        "waits": waits.told(all.seconds, org, &org_of),
     }))
 }
 
@@ -374,6 +395,26 @@ fn count_task(
     Ok(())
 }
 
+/// The costliest of some tasks (id: title, project, seconds); one that went to another organization by its number alone.
+pub(super) fn examples(
+    by_task: BTreeMap<i64, (String, i64, i64)>,
+    org: &str,
+    org_of: &impl Fn(i64) -> Option<String>,
+) -> Vec<Value> {
+    let mut ex: Vec<_> = by_task.into_iter().collect();
+    ex.sort_by_key(|(id, (_, _, s))| (std::cmp::Reverse(*s), *id));
+    ex.into_iter()
+        .take(MOST_EXAMPLES)
+        .map(|(id, (title, pid, _))| {
+            if org_of(id).as_deref() == Some(org) {
+                json!({"id": id, "title": title, "project_id": pid})
+            } else {
+                json!({"id": id, "title": "", "project_id": Value::Null, "elsewhere": true})
+            }
+        })
+        .collect()
+}
+
 fn pattern_json(
     pattern: Pattern,
     t: Totals,
@@ -383,23 +424,7 @@ fn pattern_json(
     org_of: &impl Fn(i64) -> Option<String>,
 ) -> Value {
     let task_count = t.by_task.len();
-    let mut ex: Vec<_> = t
-        .by_task
-        .into_iter()
-        .map(|(id, (title, p, s))| (id, title, p, s))
-        .collect();
-    ex.sort_by_key(|(id, _, _, s)| (std::cmp::Reverse(*s), *id));
-    let examples: Vec<Value> = ex
-        .into_iter()
-        .take(MOST_EXAMPLES)
-        .map(|(id, title, pid, _)| {
-            if org_of(id).as_deref() == Some(org) {
-                json!({"id": id, "title": title, "project_id": pid})
-            } else {
-                json!({"id": id, "title": "", "project_id": Value::Null, "elsewhere": true})
-            }
-        })
-        .collect();
+    let examples = examples(t.by_task, org, org_of);
     let share_seconds = (all.seconds > 0).then(|| t.seconds as f64 / all.seconds as f64);
     let share_usd = match (t.usd, all.usd) {
         (Some(u), Some(total)) if total > 0.0 => Some(u / total),
@@ -414,18 +439,21 @@ fn pattern_json(
 }
 
 #[cfg(test)]
+pub(super) use tests::Db;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::db;
 
-    struct Db {
-        c: Connection,
+    pub(crate) struct Db {
+        pub c: Connection,
         turn: i64,
-        ev: i64,
+        pub ev: i64,
     }
 
     impl Db {
-        fn new() -> Db {
+        pub fn new() -> Db {
             let c = Connection::open_in_memory().unwrap();
             c.execute_batch(db::SCHEMA).unwrap();
             db::migrate(&c).unwrap();
@@ -436,14 +464,14 @@ mod tests {
             ).unwrap();
             Db { c, turn: 0, ev: 0 }
         }
-        fn task(&self, id: i64, title: &str) {
+        pub fn task(&self, id: i64, title: &str) {
             self.c.execute(
                 "INSERT INTO tasks (id, project_id, title, prompt, state, workflow, step, created_ts) VALUES (?1, 1, ?2, '', 'running', 'ship', 'build', 1)",
                 params![id, title],
             ).unwrap();
             self.c.execute("INSERT INTO sessions (id, task_id, role, agent, state, created_ts) VALUES (?1, ?1, 'maker', 'claude', 'idle', 1)", params![id]).unwrap();
         }
-        fn turn(
+        pub fn turn(
             &mut self,
             task: i64,
             step: &str,
@@ -453,18 +481,25 @@ mod tests {
             whole: i64,
         ) -> i64 {
             self.turn += 1;
-            self.ev += 1;
-            let (id, ev) = (self.turn, self.ev);
+            let id = self.turn;
             self.c.execute(
                 "INSERT INTO meter (turn_id, started_ts, ended_ts, state, task_id, project_id, org, account, kind, workflow, step, cost_usd, agent, whole) \
                  VALUES (?1, ?2, ?3, ?4, ?5, 1, 'default', 'a', 'claude', 'ship', ?6, ?7, 'b', ?8)",
                 params![id, s, e, state, task, step, cost, whole],
             ).unwrap();
             self.c.execute(
-                "INSERT INTO events (id, ts, task_id, session_id, kind, data) VALUES (?1, ?2, ?3, ?3, 'prompt', ?4)",
-                params![ev, s, task, json!({"turn": id}).to_string()],
+                "INSERT INTO turns (id, session_id, prompt, state, started_ts, ended_ts) VALUES (?1, ?2, '', ?3, ?4, ?5)",
+                params![id, task, state, s, e],
             ).unwrap();
+            self.event(task, task, s, "prompt", &json!({"turn": id}));
             id
+        }
+        pub fn event(&mut self, task: i64, session: i64, ts: i64, kind: &str, data: &Value) {
+            self.ev += 1;
+            self.c.execute(
+                "INSERT INTO events (id, ts, task_id, session_id, kind, data) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![self.ev, ts, task, session, kind, data.to_string()],
+            ).unwrap();
         }
         fn mark(&mut self, task: i64, turn: i64, ts: i64, kind: &str, by: &str, step: &str) -> i64 {
             self.ev += 1;
@@ -544,6 +579,8 @@ mod tests {
         d.mark(4, t4, 110, marks::REOPENED, marks::BY_PERSON, "");
         d.task(5, "Trial");
         d.turn(5, "build", "done", (100, 150), Some(9.0), 1);
+        let call = json!({"id": 1, "name": "Bash", "input": {"command": "make"}});
+        d.event(5, 5, 110, "tool", &call);
         d.c.execute_batch(
             "INSERT INTO tries (id, project_id, title, state, created_ts) VALUES (1, 1, 't', 'open', 1);
              INSERT INTO trials (try_id, suggestion, org, agent, agent_name, kind, action, note, was, text, from_task) VALUES (1, 1, 'default', 'b', 'B', 'note', 'add', 'n', '', 't', 1);
@@ -558,6 +595,9 @@ mod tests {
         assert_eq!(ans["tasks"], 4);
         assert_eq!(ans["tasks_without_all_costs"], 1);
         assert_eq!(ans["running_turns"], 1);
+        // Of the tasks that count, every turn is known, and no tool ran.
+        let none = json!({"seconds": 0, "share_seconds": 0.0, "turns_not_known": 0, "kinds": []});
+        assert_eq!(ans["waits"], none);
         assert_eq!(ans["patterns"][0]["pattern"], "returned_by_agent"); // 50s > 40s > 5s
         let ag = pat(&ans, "returned_by_agent");
         assert_eq!(

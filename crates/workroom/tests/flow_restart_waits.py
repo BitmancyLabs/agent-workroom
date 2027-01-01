@@ -58,8 +58,9 @@ def restart_waits(base, others):
         rested_one = h.new_task(p, "say ready", title="Rests", start=True)
         h.wait(rested_one, idle)
         # A turn that fails keeps back what was written while it ran, until the person has looked.
-        failed = h.new_task(p, "sleepfirst 2\nfail", title="Failed", start=True)
+        failed = h.new_task(p, "waitfor go\nfail", title="Failed", start=True)
         h.prompt(failed, "say held back")
+        h.go(failed)
         h.wait(failed, lambda v: idle(v) and states(v) == ["failed"])
         check(len(h.task(failed)["queued"]) == 1, "a message written while a turn ran that failed waits", str(h.task(failed)["queued"]))
         slow = h.new_task(p, "say at work\nwaitfor go\nheard\nsay the slow turn ended", title="Slow", start=True)

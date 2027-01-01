@@ -280,9 +280,14 @@ copy of your files. What it wrote comes back through one checked path, and you r
    own with no network and no sign-in, and shows you the result (or only when you ask, or when you finish the task, if the project says so). The
    check gets the commit's files, not the worktree: nothing the agent or a tool left there and did not commit, and
    none of the agent's build output. Only the build output of the task's earlier checks is kept beside them, so a
-   build need not start from nothing each time; a task's first check starts from the build output of the check copy
-   of the project's task you merged last (kept at that merge, given as second names of its files, never written
-   through: whatever made it is code you merged, which the new task starts from). Build output that has grown past
+   build need not start from nothing each time; where the check runs at Finish it is that of checks of the same commit
+   alone. A task's first check starts from the build output of the check copy of a merged task, the last one whose check
+   copy was made for the very commit that went in and for no other (`check::Holds`, `keep_as_seed`; kept at that merge,
+   given as second names of its files, never written through). So whatever made it is code that went into the
+   project: not what an earlier commit of a task built and a later one took back, nor what a check built with
+   folders carried in from a worktree. When a keep is undone, that copy goes, and no task's copy from before it is passed on
+   or gone on from at Finish (`built_counts_no_more`); a task that has the undone work in its own commits builds it again.
+   Where there is none, it starts from nothing. Build output that has grown past
    what a sandbox is handed (`machine.copy_size`; when nothing is set, the project's own size and 4 GiB) is removed, with the project's, and the check runs once more on
    the commit alone, saying so in its first line. What the check carries in from a worktree is never passed on. A prepare step that fails, or a program that is not there, means the check could
    not run: that is not a failure.
@@ -392,7 +397,8 @@ copy of your files. What it wrote comes back through one checked path, and you r
    is how the project's work is verified, and not to ask you to run tests or checks.
    The agent can run the check, or one command of its own (only the tests that failed, say), itself with Workroom's
    `run_check` tool: on its work copy as it is then, committed or not, in the check's sandbox with what you let the
-   check use, for as long as the check itself may run, and no longer than 10 minutes with nothing written (it is stuck
+   check use (a command of its own is refused where your rules let agents run no commands, and is asked about like its
+   other commands where its work has no sandbox: `Engine::may_run`), for as long as the check itself may run, and no longer than 10 minutes with nothing written (it is stuck
    then; time it is paused in for want of memory does not count: `check::Limits`). Its work copy is not changed, and the
    folders a run builds that the project ignores (`target/`) are kept for its next run, at the same place
    (`check::built_out`), so a build with nothing new is quick. A folder of its work copy that the project ignores and that
@@ -475,7 +481,7 @@ copy of your files. What it wrote comes back through one checked path, and you r
    first turn, or its tests would try what was built before a change (`flow_ready_build.py`, the tests in
    `engine/ready/settle.rs`). In a task with no ready-made build the runs that go on from each other are given their files by the
    same list, so a file put back with its old time, or written while the run before went, is new to the next.
-   A project can have its check run in its own CI on GitHub instead (`engine/check_ci.rs`, `check_ci`), when you turn
+   A project can have its check run in its own CI on GitHub instead (`engine/check_ci.rs` and `engine/check_ci/`, `check_ci`), when you turn
    it on: Workroom makes a commit of the task commit's files by your git identity, pushes it as you, with your git
    hooks, to `workroom-check/tN` on the project's GitHub remote (made new each time, deleted once read), waits
    for that commit's checks and check suites (`gh api` on the repository the push went to, as long as a check may take, `machine.command_minutes`, and
@@ -687,15 +693,31 @@ copy of your files. What it wrote comes back through one checked path, and you r
    projects (`engine/copy_unread.rs`, asked in `begin_turn_steps`, `engine/turn/begin.rs`, which every run of an agent
    passes). After a first no it asks once more a moment later. If git still can't, no turn starts, and the conversation
    says once for each reason what can't be read, where it is and what helps, with git's words, at most 500 characters,
-   under Details. A turn that only reads starts as ever. A message waits in the task's line of messages, over a restart
+   under Details. The start of a workflow's step is asked about whatever that step lets its agent do. A message to an
+   agent that only reads starts a turn as ever, until the conversation has said that the folder can't be read. Any other
+   message waits in the task's line of messages, over a restart
    too, and each look asks again before it lets one go. A turn that a restart cut is kept, with no try counted, and goes
    on first; a workflow's item needs the person meanwhile, with that sentence as the reason, and so does one whose step
-   could not start its agent. Update, a check by hand and Finish are refused with the same sentence. Where
-   something is refused, as a step's start is too, it ends with what to do before trying again, as nothing of that goes
-   on by itself. A Discard that a pull request holds back in any case (`pull_may_go`) says that first. Discard sets the
-   broken folder aside, and nothing that waits starts after it until the person writes: that message takes the task up
-   again in a new folder with its last saved work, and what waited goes too. A folder is missed only where one should
+   could not start its agent. Start, Update, a check by hand and Finish are refused with the same sentence. A copy that
+   was made once and is gone is never made anew from the project's newest files (`worktree_and_session`): the task would
+   go on without its earlier work. A folder is missed only where one should
    be: a finished or discarded task has none on purpose. Where git itself can't be started, that is what is said.
+   Where the project is well and only the task's folder is not, the sentence names the button beside it, "Go on in a new
+   copy" (`engine/new_copy.rs`; the request is `{"new_copy": true}` to the task's `prompt`, and no agent's tool sends it).
+   Each copy of the task that can't be read or is gone, and no other, is set aside whole in `unreadable-copies/` and made
+   again on its branch from the last saved work. The conversation says where the folder from before is: what was not saved
+   is only in there, and the first turn in the new copy is told so. The task is not closed on the way. A step whose first
+   actions were refused for the folder runs again, a first turn that never began starts, and a cut turn and messages go
+   with the next look of the clock, a few seconds later. With none of these nothing starts. Two versions that lay half
+   combined in the old folder are not in the new copy: no agent is asked to combine them any more, and the conversation
+   says to press Update again. It is refused, with nothing
+   moved, while a turn, a check, an action of the workflow or a Finish of the task is at work, where a branch is gone or
+   is checked out in another folder, and where the project is paused or can't be read. Where git can't make a copy after
+   the old folder was moved, or Workroom is stopped in between, the next press goes on from there. A step refused in
+   another list than the one it begins with waits for the person to run it again.
+   A Discard that a pull request holds back in any case (`pull_may_go`) says that first. Discard sets the
+   broken folder aside too, and nothing that waits starts after it until the person writes: that message takes the task up
+   again in a new folder with its last saved work, and what waited goes too.
    For a project whose remote takes work by pull request, Review & finish also offers Push branch and Open draft PR
    (`engine/publish.rs`): `git push REMOTE COMMIT:refs/heads/BRANCH`, and for the second `gh pr create --draft` after
    it. The commit is one for the whole work, in the person's name (`worktree::one_commit`), with each agent named by its
@@ -810,7 +832,7 @@ copy of your files. What it wrote comes back through one checked path, and you r
    rule (`failure_goes_back` in `engine/actions/project_check.rs`): to the workflow's step for `failed`, or to the task's agent,
    within the same rounds and by the same setting. That waits until all that was started there for the commit has ended,
    two hours after it was sent at most. The agent is given the failed jobs' own lines, as of a check in the project's CI
-   (`ci_look`, `engine/check_ci.rs`), and no name, title, comment or review from there; GitHub is told not to merge
+   (`ci_look`, `engine/check_ci/look.rs`), and no name, title, comment or review from there; GitHub is told not to merge
    by itself meanwhile. It is done once for each commit; for GitHub's merge queue, below, once for each time the work was
    sent there, as the same commit may join it again and is tested with a newer version then.
    In a project that has its CI run what failed once more (`check_ci_again` is `once`, with the check in its CI, as said
@@ -1546,7 +1568,27 @@ The engine's work shares one database connection, one user at a time, so while o
 another program, everybody else waits behind it. What an open page shows (`GET /api/state` and `GET /api/tasks/N`) is
 therefore read on a second connection that cannot write (`page_reads.rs`): in the database's write-ahead mode a reader
 waits for no writer. Each call of it reads as of one moment. With the database held for 30 seconds these answers took up
-to 30 seconds before and 0.05 now. Changes, and the page's other answers, still wait.
+to 30 seconds before and 0.05 now. Changes, and the page's other answers, still wait. For live events a page asks for
+each of the two once at a time (a read with no answer for 30 seconds is waited for no longer), and after a slow answer
+rests about as long as it took, at most 5 seconds (`web-app/src/lib/soon.ts`); what the person does is read at once.
+
+A wait for a task (`GET /api/tasks/N/status?wait=S`) is read on that second connection too. It looks when something happened to its task
+(`engine/stirred.rs`), and every two seconds besides, for what nobody tells of. What is shown of the line for room
+(`Engine::line_as_shown`) takes some thirty questions to the database for each turn that waits. It is made once for all who
+ask at the same time (`engine/shared_answer.rs`): each gets an answer begun after they asked. It is made without the lock
+that turns start under, so that reading holds up no start; what decides who starts still looks under that lock.
+`engine/reading_cost_tests.rs` holds how much these answers read.
+
+**What waits for the disk** (`engine/on_its_way.rs`). What decides something is committed with `synchronous = FULL`: it is on
+the disk before anything goes on. The upkeep of the database does not wait (the index for finding words, the clearing of
+repeated lines), nor do two things that six agents write some seventy of a second: the lines an agent writes on its way (what it says and thinks, its tool calls and what they gave), and the raw
+lines to and from its program (`frames`). They are in the database at once, and on the disk with the next change that
+waits or within a few megabytes. So if Workroom ends, however hard, nothing is lost. If the computer loses its power, the
+last of these lines may be gone: usually a few seconds of them, more where one command has run for long and nothing else
+was saved meanwhile. The database stays whole. States, questions, answers,
+settings, turns and what they used wait for the disk as before, and so does the record, a file of its own. After a start
+of the computer the numbers of a conversation's lines go on a million further up, so that an open page never takes a new
+line for a lost one that it had seen.
 
 **Finding what was said** (`engine/find_said.rs`) is one search, for the person's Ctrl K (`GET /api/find?q=WORDS`) and
 for the agents' `search_sessions` ([messages.md](messages.md#reading-other-sessions)). The two differ only in what
@@ -2032,7 +2074,8 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
 - **A settings file caught while it is being saved is not taken.** Many editors empty the file and then write it, so a
   blank or missing one is taken only when it is still so two seconds after it was first found, and one that changes while it
   is read is read again (`engine/half_saved.rs`). Until then the settings from before hold, nothing is taken back, and a save on the page
-  is refused. Workroom writes the file in one step, and one with nothing set holds a comment.
+  is refused. Workroom writes the file in one step, and one with nothing set holds a comment. A start that finds an empty
+  file looks again for two seconds before anything runs. Where the file is a link, a change of what it leads to counts.
 - **An "always allow" holds for what a tool was.** A change or removal of a tool, on the page or in the file (seen
   when Workroom next reads it), takes out every "always allow" for its tools, and the ACP agents' answers by kind of
   the tasks that have it and of their projects; a request asked before the change is allowed once at most. Each

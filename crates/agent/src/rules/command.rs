@@ -8,6 +8,15 @@ pub fn runs_command(tool: &str) -> bool {
     tool == "Bash" || tool == "acp:execute"
 }
 
+/// The tool an agent asks to run a command with. An "always allow" is for one tool, by its name here.
+pub fn command_tool(protocol: crate::kinds::Protocol) -> &'static str {
+    use crate::kinds::Protocol as P;
+    match protocol {
+        P::ClaudeStream => "Bash",
+        P::Acp => "acp:execute",
+    }
+}
+
 /// The command a request runs, when its tool runs one, as a shell line: Claude Code's `Bash` gives it as `command`,
 /// and an ACP agent's `execute` call as `command`, a string or a list of words. A list is one program and its words,
 /// run as they are: it becomes the line that runs exactly those words, each quoted where the shell would read more
@@ -585,7 +594,7 @@ pub(super) fn lone_program(prefix: &str) -> Option<(usize, &str)> {
     (words.len() == start + 1).then(|| (words.len(), words[start]))
 }
 
-fn past_starters(words: &[&str]) -> Option<usize> {
+pub fn past_starters(words: &[&str]) -> Option<usize> {
     let mut i = 0;
     loop {
         while words.get(i).is_some_and(|w| sets_variable(w)) {

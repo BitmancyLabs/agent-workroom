@@ -70,10 +70,12 @@ def commands_trial_hangs(base):
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
     doctor, setup = begin("doctor", "doctor"), begin("setup", "setup", "--accept", CONSENT)
-    until = time.time() + 9
-    while len(hanging()) < 2 and time.time() < until:
+    # Each trial is seen while it hangs: on a busy machine one may be over before the other has begun.
+    seen = set()
+    while len(seen) < 2 and (doctor.poll() is None or setup.poll() is None):
+        seen |= set(hanging())
         time.sleep(0.05)
-    hung = len(hanging())
+    hung = len(seen)
     unknown = "Workroom could not find out whether Claude Code can run commands on this computer"
     out = doctor.communicate(timeout=60)[0]
     check(doctor.returncode == 0 and f"warn  commands       {unknown}" in out and "longer than 10 seconds" in out

@@ -464,7 +464,7 @@ def lists_apart(h, pa, pb):
 
     # The live stream.
     accept(h)
-    heard, done = {"default": [], "press": [], None: []}, threading.Event()
+    heard, end = {"default": [], "press": [], None: []}, []
 
     def listen(org):
         with urllib.request.urlopen(h.url + f"/api/events?after={here['last_event']}" + (f"&org={org}" if org else ""), timeout=60) as r:
@@ -472,7 +472,8 @@ def lists_apart(h, pa, pb):
                 line = raw.decode().strip()
                 if line.startswith("data: "):
                     heard[org].append(json.loads(line[6:]))
-                if done.is_set():
+                # Only an event after `end` says that all before it was read: a slow reader is not stopped early.
+                if end and heard[org] and (heard[org][-1].get("id") or 0) > end[0]:
                     return
 
     readers = [threading.Thread(target=listen, args=(org,), daemon=True) for org in heard]
@@ -481,11 +482,10 @@ def lists_apart(h, pa, pb):
         t = h.new_task(project, f"say {letter[org]} said", start=True, title=f"{letter[org]} speaks")
         h.wait(t, lambda v: idle(v) and v["turns"])
     # Events after all of theirs, so each reader has read everything before it stops.
-    end = h.ok("GET", "/api/state")["last_event"]
-    done.set()
+    end.append(h.ok("GET", "/api/state")["last_event"])
     h.wait(h.new_task(pa, "say x", start=True, title="The end"), lambda v: idle(v) and v["turns"])
     for r in readers: r.join(20)
-    numbers = {org: [e["id"] for e in events if 0 < (e.get("id") or 0) <= end] for org, events in heard.items()}
+    numbers = {org: [e["id"] for e in events if 0 < (e.get("id") or 0) <= end[0]] for org, events in heard.items()}
     check(numbers["default"] == numbers["press"] == numbers[None] and len(numbers[None]) > 6, "every organization's page gets every number, so it can tell that it missed none",
           str({k: len(v) for k, v in numbers.items()}))
     for org, other in (("default", "press"), ("press", "default")):

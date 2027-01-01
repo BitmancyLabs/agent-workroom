@@ -49,7 +49,7 @@ What each program reports (read from their documentation on 2026-12-15; Claude C
 | Copilot CLI (1.0.129) | The `usage` of its answer to a prompt, which is a total since the program was started: the turn's share is what was added. A turn that was cut has no such answer; Workroom then reads what the program wrote of each answer in its own notes of the session (`session-state/ID/events.jsonl`) | As above |
 | Hermes Agent | The `usage` of its answer to a prompt, a total since the program was started, as with Copilot. A turn that was cut has none | As above |
 | Pi, with or without a launcher | What the model server said of each answer, passed on by Workroom's [extension](agents.md#pi) as the answer ends: the agent's own, those that shorten a long conversation, and those of helper agents where the extension that runs them hands their use to Pi (some only show it: those are missing). Where the server says nothing of its use, unknown | As above |
-| Workroom's own program for a model alone ("Model only") | What the model server says of each request, tokens read from its cache apart | As above: none is sent |
+| Workroom's own program for a model alone ("Model only") | What the model server says of each request, tokens read from its cache apart. Where its total (`total_tokens`) is more than the tokens in and out together, as with a provider that leaves the thinking out of the tokens out, the difference counts as tokens out | As above: none is sent |
 | Another ACP agent | The `usage` of its answer to a prompt, when it sends one, taken as this turn's. The Agent Client Protocol leaves it optional | As above |
 | Any program, in a turn cut before the program had said anything it used | Unknown | Unknown |
 

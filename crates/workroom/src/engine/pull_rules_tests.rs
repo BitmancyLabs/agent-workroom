@@ -488,10 +488,10 @@ fn lost_answer(o: &Online, of: &str) {
     let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_gh_pulls.py");
     let d = o.p.dir.display();
     let words = format!(
-        "#!/bin/sh\npython3 '{fake}' '{d}' gh \"$@\"\nr=$?\ncase \"$*\" in *'{of}'*) touch '{d}/took'; \
-         while [ ! -e '{d}/go' ]; do sleep 0.05; done; echo 'timed out' >&2; exit 1;; esac\nexit $r\n"
+        "python3 '{fake}' '{d}' gh \"$@\"\nr=$?\ncase \"$*\" in *'{of}'*) touch '{d}/took'; \
+         while [ ! -e '{d}/go' ]; do sleep 0.05; done; echo 'timed out' >&2; exit 1;; esac\nexit $r"
     );
-    std::fs::write(o.p.dir.join("gh"), words).unwrap();
+    crate::test_script::script(&o.p.dir.join("gh"), &words);
 }
 
 fn go(o: &Online) {
@@ -608,12 +608,8 @@ fn written_to_while_more_of_it_fails_to_go_the_earlier_part_is_held_too() {
     let hook = o.up().join("hooks/pre-receive");
     std::fs::create_dir_all(o.up().join("hooks")).unwrap();
     let d = o.p.dir.display();
-    let waits = format!(
-        "#!/bin/sh\ntouch '{d}/took'; while [ ! -e '{d}/go' ]; do sleep 0.05; done; exit 1\n"
-    );
-    std::fs::write(&hook, waits).unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let waits = format!("touch '{d}/took'; while [ ! -e '{d}/go' ]; do sleep 0.05; done; exit 1");
+    crate::test_script::script(&hook, &waits);
     o.p.works(t, "b.txt", "three\n");
     o.p.finish(t).unwrap();
     o.p.wait("it is pushed", || o.p.dir.join("took").exists());

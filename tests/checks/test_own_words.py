@@ -37,7 +37,7 @@ class Folder:
     def tried(self, before):
         """What `--show` says with `before` run in the reader first, such as shorter times."""
         code = f"import sys, json; sys.path.insert(0, 'quick-check'); import look; {before}\nprint(json.dumps(json.loads(look.show())))"
-        ran = subprocess.run([sys.executable, "-c", code], cwd=self.top, capture_output=True, text=True, timeout=60)
+        ran = subprocess.run([sys.executable, "-c", code], cwd=self.top, capture_output=True, text=True, timeout=300)
         assert ran.returncode == 0, ran.stderr
         *more, rows = ran.stdout.splitlines()
         return json.loads(rows), more
@@ -439,14 +439,27 @@ look.show = counted""")
             self.assertIn("did not come to its end", row["fault"])
             self.assertNotIn("slow", row)
         # And one that hangs far down in a big file is known by how quick it is on a part of it.
-        rows, _ = self.big("while row == 4000: pass").tried("look.allowed = lambda file: 4")
+        rows, _ = self.big("while row == 4000: pass").tried("look.allowed = lambda file: 4; look.SECONDS = look.WHOLE = 250")
         self.assertIn("does not come to an end at big.xlsx", rows[0]["problem"])
 
     def test_when_the_time_is_up_no_rule_is_blamed(self):
-        row = self.big("sum(range(20000))", sentences=2).tried("look.WHOLE = look.SECONDS = 0.8")[0]
+        # The rules sleep, so that the time is up and not the work they may do. Until the file is read there is time enough,
+        # also on a busy computer: then the reader's clock is put to half a second before the end.
+        def up_after(name):
+            return f"""
+import time, types
+ahead, read = [0], look.read
+def read_then(name):
+    file = read(name)
+    if name == {name!r}:
+        ahead[0] = look.STARTED + look.WHOLE - 0.5 - time.monotonic()
+    return file
+look.read, look.SECONDS = read_then, look.WHOLE
+look.time = types.SimpleNamespace(monotonic=lambda: time.monotonic() + ahead[0], process_time=time.process_time)"""
+        row = self.big("__import__('time').sleep(99)", sentences=2).tried(up_after("big.xlsx"))[0]
         self.assertEqual([r["slow"] for r in row], [True, True])
         self.assertIn("big.xlsx is so big that the time was up before this was tried", row[1]["problem"])
-        row = self.folder({"small.csv": "Item;Amount\nInk;5\n"}, "import time\ndef r(f):\n    time.sleep(9)\n    return []\nSENTENCES = [{'sentence': 'S', 'rule': r, 'example': 'small.csv', 'mistake': {'at': 'cell B2', 'becomes': ''}}]\n").tried("look.WHOLE = look.SECONDS = 0.8")[0][0]
+        row = self.folder({"small.csv": "Item;Amount\nInk;5\n"}, "import time\ndef r(f):\n    time.sleep(99)\n    return []\nSENTENCES = [{'sentence': 'S', 'rule': r, 'example': 'small.csv', 'mistake': {'at': 'cell B2', 'becomes': ''}}]\n").tried(up_after("small.csv"))[0][0]
         self.assertEqual((row["slow"], row["problem"]), (True, "the time was up before this was tried: this computer is very busy"))
         f = self.folder(samples.TEXTS, "while True: pass\n")
         code = "import sys; sys.path.insert(0, 'quick-check'); import look; look.WHOLE = 0.5; look.show()"

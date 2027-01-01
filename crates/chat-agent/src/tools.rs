@@ -12,6 +12,8 @@
 //! - What a tool gives back to the model is cut at [`MOST_BACK`] characters, a command's run at
 //!   [`COMMAND_SECONDS`], so one call cannot fill the model's room or hold the turn for ever.
 
+use crate::api::EXTRA;
+use crate::chat::EXTRA_FROM;
 use serde_json::{json, Value};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -76,12 +78,20 @@ pub(super) struct Call {
     pub id: String,
     pub name: String,
     pub args: String,
+    /// The server's own part of the call ([`EXTRA`]), as it came.
+    pub extra: Option<Value>,
 }
 
 impl Call {
-    /// The call as the conversation keeps it (`tool_calls` of the assistant's message).
-    pub(super) fn to_json(&self) -> Value {
-        json!({"id": self.id, "type": "function", "function": {"name": self.name, "arguments": self.args}})
+    /// The call as the conversation keeps it (`tool_calls` of the assistant's message), asked for by the API at
+    /// `chat_path`.
+    pub(super) fn to_json(&self, chat_path: Option<&str>) -> Value {
+        let mut call = json!({"id": self.id, "type": "function", "function": {"name": self.name, "arguments": self.args}});
+        if let Some(extra) = &self.extra {
+            call[EXTRA] = extra.clone();
+            call[EXTRA_FROM] = json!(chat_path);
+        }
+        call
     }
 }
 
@@ -491,6 +501,7 @@ mod tests {
             id: "c1".into(),
             name: name.into(),
             args: args.to_string(),
+            extra: None,
         }
     }
 
@@ -647,7 +658,8 @@ mod tests {
             &Call {
                 id: "x".into(),
                 name: "read_file".into(),
-                args: "not json".into()
+                args: "not json".into(),
+                extra: None,
             },
             &d
         )

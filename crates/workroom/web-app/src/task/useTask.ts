@@ -6,7 +6,7 @@ import type { View } from "../chat/Composer";
 import { live, type LiveEvent } from "../live";
 import { namesTask, readTask } from "../lib/queries";
 import { queryClient } from "../lib/query";
-import { later, reread } from "../lib/soon";
+import { laterReread } from "../lib/soon";
 import { awaited } from "../lib/workflows";
 import { STREAM_KINDS, type Ev } from "./conversation";
 
@@ -33,7 +33,7 @@ export function useTask(id: number) {
   // What the quick check that runs has printed so far. Not kept by the server either: its end holds the output.
   const [quickSaid, setQuickSaid] = useState("");
   useEffect(() => {
-    const again = later(reread([["task", id]]), { ms: 100, mode: "debounce" });
+    const again = laterReread([["task", id]], { ms: 100, mode: "debounce" });
     const soon = again.soon;
     const off = live.listen({
       event: (e: LiveEvent) => {

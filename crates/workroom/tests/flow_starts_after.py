@@ -1,7 +1,7 @@
 """The flow check's `starts_after` part, in a Workroom of its own: `flow.py WORKROOM --only starts_after` runs it alone.
 What the parts share is in flowlib.py."""
 import json, pathlib, subprocess, time
-from flowlib import answer_all, check, idle, new_repo, rested, says, step_yaml, until, workflow_yaml, Workroom, WORKROOM
+from flowlib import answer_all, at_gate, check, GATE, idle, new_repo, open_gate, rested, says, step_yaml, until, workflow_yaml, Workroom, WORKROOM
 
 
 # seconds: 40
@@ -168,12 +168,14 @@ def starts_after(base, others):
     check(len(h.task(n2)["turns"]) == 1, "the person runs its step then")
 
     # What it waited for is finished while its workflow runs a command for it: it starts once that has ended.
-    h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("prepares", "ready", step_yaml("ready", "Ready", "backlog", on={"enter": [{"run_command": {"run": ["sleep", "4"]}}]}), step_yaml("over", "Over", "done"))})
+    h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("prepares", "ready", step_yaml("ready", "Ready", "backlog", on={"enter": [{"run_command": {"run": ["sh", "-c", GATE]}}]}), step_yaml("over", "Over", "done"))})
     b1 = h.new_task(p, "say b1", title="Short", workflow="ends")
     b2 = h.new_task(p, "say busy-then", title="Busy", workflow="prepares")
     h.ok("POST", f"/api/tasks/{b2}/links", {"task": b1, "as": "after"})
+    at_gate(h, f"t{b2}", "commands")
     h.move(b1, "closed")
     held = line(b2)
+    open_gate(h, f"t{b2}", "commands")
     v = h.wait(b2, begun_and_idle)
     check(held and "busy with it now" in held["why"] and "busy-then" in says(v) and len(v["turns"]) == 1 and not notes(b2, "the start failed"),
           "one whose workflow has it at that moment starts when it is through", json.dumps([held, v["task"]["note"]]))

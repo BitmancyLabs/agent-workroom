@@ -167,7 +167,8 @@ impl<'a> Offer<'a> {
 
 /// The conversation's messages for a request; what is left out of it is said.
 fn messages_that_fit(setup: &Setup, chat: &Chat, taken: u64, session: &Session) -> Vec<Value> {
-    let (messages, left_out) = fitting(&chat.messages, setup.context, taken);
+    let all = chat.messages_for(setup.chat_path.as_deref());
+    let (messages, left_out) = fitting(&all, setup.context, taken);
     if left_out > 0 {
         let (s, was) = if left_out == 1 {
             ("", "was")
@@ -241,7 +242,8 @@ impl Answer {
                 id,
                 name,
                 args,
-            } => self.calls.add(index, id, name, &args),
+                extra,
+            } => self.calls.add(index, id, name, &args, extra),
             Part::Done(_) => {}
         }
     }
@@ -249,23 +251,55 @@ impl Answer {
 
 /// The tool calls of an answer by the number the server gives each, which may be any: their pieces come one by one.
 #[derive(Default)]
-struct Calls(BTreeMap<usize, tools::Call>);
+struct Calls {
+    /// Wider than a server's numbers, so that there is always one after them.
+    by_number: BTreeMap<u128, tools::Call>,
+    /// The number of the call begun last.
+    newest: u128,
+}
 
 impl Calls {
-    fn add(&mut self, index: usize, id: Option<String>, name: Option<String>, args: &str) {
-        let call = self.0.entry(index).or_default();
-        if let Some(id) = id.filter(|i| !i.is_empty()) {
+    fn add(
+        &mut self,
+        index: Option<u64>,
+        id: Option<String>,
+        name: Option<String>,
+        args: &str,
+        extra: Option<Value>,
+    ) {
+        let id = id.filter(|i| !i.is_empty());
+        let number = self.number_of(index, id.as_deref());
+        if !self.by_number.contains_key(&number) {
+            self.newest = number;
+        }
+        let call = self.by_number.entry(number).or_default();
+        if let Some(id) = id {
             call.id = id;
         }
         if let Some(name) = name.filter(|n| !n.is_empty()) {
             call.name = name;
         }
         call.args.push_str(args);
+        call.extra = extra.or(call.extra.take());
+    }
+
+    /// The call a piece belongs to. Without a number of the server's: the one begun under its id, a new one after the
+    /// others for a new id, and the one begun last for a piece with neither.
+    fn number_of(&self, index: Option<u64>, id: Option<&str>) -> u128 {
+        match (index, id) {
+            (Some(index), _) => index.into(),
+            (None, None) => self.newest,
+            (None, Some(id)) => {
+                let begun = self.by_number.iter().find(|(_, c)| c.id == id);
+                let after = || self.by_number.keys().last().map_or(0, |n| n + 1);
+                begun.map_or_else(after, |(n, _)| *n)
+            }
+        }
     }
 
     /// The calls in the order of their numbers. One that never got a name asks for nothing.
     fn named(self) -> Vec<tools::Call> {
-        self.0
+        self.by_number
             .into_values()
             .filter(|c| !c.name.is_empty())
             .collect()
@@ -279,21 +313,84 @@ mod tests {
     #[test]
     fn every_call_of_an_answer_keeps_its_own_pieces_however_many_there_are() {
         let mut calls = Calls::default();
-        let numbers = (0..100).chain([usize::MAX]);
+        let numbers = (0..100).chain([u64::MAX]);
         for i in numbers.clone() {
-            calls.add(i, Some(format!("id{i}")), Some("read_file".into()), "{\"pa");
+            let id = Some(format!("id{i}"));
+            calls.add(Some(i), id, Some("read_file".into()), "{\"pa", None);
         }
-        calls.add(100, Some("nameless".into()), None, "{}");
+        calls.add(Some(100), Some("nameless".into()), None, "{}", None);
         for i in numbers.clone() {
-            calls.add(i, None, Some(String::new()), &format!("th\": \"{i}\"}}"));
+            let rest = format!("th\": \"{i}\"}}");
+            calls.add(Some(i), None, Some(String::new()), &rest, None);
         }
         let expected: Vec<tools::Call> = numbers
             .map(|i| tools::Call {
                 id: format!("id{i}"),
                 name: "read_file".into(),
                 args: format!("{{\"path\": \"{i}\"}}"),
+                extra: None,
             })
             .collect();
         assert_eq!(calls.named(), expected);
+    }
+
+    /// The calls of an answer whose pieces are these, each a number, an id and a part of the arguments: what each
+    /// call's id and arguments came to.
+    fn of_pieces(pieces: &[(Option<u64>, &str, &str)]) -> Vec<(String, String)> {
+        let mut calls = Calls::default();
+        for (index, id, args) in pieces {
+            calls.add(*index, Some(id.to_string()), Some("t".into()), args, None);
+        }
+        calls.named().into_iter().map(|c| (c.id, c.args)).collect()
+    }
+
+    #[test]
+    fn a_piece_without_a_number_goes_to_the_call_of_its_id_or_the_one_begun_last() {
+        let two = [("a", "a1a2"), ("b", "b1b2")].map(|(i, a)| (i.to_string(), a.to_string()));
+        // By id, in any order; a new id begins a new call, and a piece with neither goes to the one begun last.
+        let by_id = [
+            (None, "a", "a1"),
+            (None, "b", "b1"),
+            (None, "a", "a2"),
+            (None, "b", "b2"),
+        ];
+        assert_eq!(of_pieces(&by_id), two);
+        let begun_last = [
+            (None, "a", "a1"),
+            (None, "", "a2"),
+            (None, "b", "b1"),
+            (None, "", "b2"),
+        ];
+        assert_eq!(of_pieces(&begun_last), two);
+        // After a call with any number, the largest there is too.
+        let after = [
+            (Some(u64::MAX), "a", "a1a2"),
+            (None, "b", "b1"),
+            (None, "", "b2"),
+        ];
+        assert_eq!(of_pieces(&after), two);
+        // A number counts before the id: a server that gives each piece an id of its own is read as before.
+        let numbered = [
+            (Some(0), "x", "a1"),
+            (Some(1), "b", "b1"),
+            (Some(0), "a", "a2"),
+            (Some(1), "b", "b2"),
+        ];
+        assert_eq!(of_pieces(&numbered), two);
+    }
+
+    #[test]
+    fn the_servers_own_part_of_a_call_may_come_with_any_piece_of_it() {
+        let extra = json!({"any": {"word": [1, null]}});
+        for at in 0..3 {
+            let mut calls = Calls::default();
+            for piece in 0..3 {
+                let sent = (piece == at).then(|| extra.clone());
+                calls.add(None, Some("a".into()), Some("t".into()), "x", sent);
+            }
+            calls.add(None, Some("b".into()), Some("t".into()), "y", None);
+            let extras: Vec<_> = calls.named().into_iter().map(|c| c.extra).collect();
+            assert_eq!(extras, [Some(extra.clone()), None]);
+        }
     }
 }

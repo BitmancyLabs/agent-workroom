@@ -649,7 +649,7 @@ impl Engine {
     ) -> Result<check::CheckEnd, String> {
         let limits = check::Limits::from(TRIAL_TIME).within(ceiling);
         let key = format!("w{task_id}");
-        let copy = self.check_copy(&key, wt, head, false)?;
+        let copy = self.check_copy(&key, wt, head, check::Holds::Nothing)?;
         let given = self.given_for_trial(task_id, base).map_err(|e| e.text);
         let open = self.with_no_sandbox(task_id, "workroom");
         let end = given.map(|given| {
