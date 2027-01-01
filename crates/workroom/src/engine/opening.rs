@@ -101,6 +101,7 @@ impl Engine {
             consent_word: Mutex::new(None),
             checking: Mutex::new(HashMap::new()),
             check_stops: Mutex::default(),
+            copies_made: Mutex::default(),
             quick_after: Mutex::default(),
             quick_begins: Mutex::default(),
             own_words_trials: Mutex::new(Vec::new()),
@@ -185,6 +186,8 @@ impl Engine {
         engine.drop_cut_copies();
         engine.finish_after_restart(&left.finishes);
         engine.drop_cut_making();
+        // After that one: it compares in the same place.
+        engine.finish_halves_at_start();
         engine.start_track();
         // A project may have moved to another organization while Workroom was stopped.
         engine.directions_at_start();

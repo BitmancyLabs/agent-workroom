@@ -96,6 +96,8 @@ impl Engine {
                     // The index of what was said: built, or brought up to date, on a thread of its own.
                     engine.said_index_tick(now());
                     seen.stamp(now());
+                    // Items whose Finish ended without their work, and whose workflow had something to do meanwhile.
+                    engine.after_finish_look();
                     // Items that stayed in a step with a time limit longer than it allows.
                     engine.stall_tick(clock());
                     seen.stamp(now());

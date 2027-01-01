@@ -115,6 +115,8 @@ RULES = [
     (ENGINE + "check_line.rs", "flow:slow_calls flow:check_fix flow:quick_check flow:heavy_commands page:turn-line"),
     (ENGINE + "wait_for.rs", "flow:slow_calls flow:messages flow:same_tools"),
     (ENGINE + "made.rs", "flow:made_files flow:combine flow:heavy_commands"),
+    (ENGINE + "branch_gone*", "unit:workroom flow:discard_keeps flow:discard_again flow:unreadable_copy flow:together_work"),
+    (ENGINE + "cut_start.rs", "unit:workroom flow:starts flow:tidy flow:unreadable_copy"),
     (ENGINE + "new_copy.rs", "flow:unreadable_copy flow:discard_again"),
     (ENGINE + "versions.rs", "flow:documents flow:combine flow:combined_once"),
     (ENGINE + "shell.rs", "flow:check_fix flow:after_finish"),
@@ -123,6 +125,7 @@ RULES = [
     (ENGINE + "push_refused.rs", "page:plain-words"),
     (ENGINE + "tidy.rs", "flow:harder flow:disk_room"),
     (ENGINE + "kept.rs", "page:folders"),
+    (ENGINE + "kept_save.rs", "unit:workroom flow:finish_line flow:kept"),
     (ENGINE + "unkeep.rs", "flow:kept flow:own_words flow:start_from_undone page:folders"),
     (ENGINE + "adding.rs", "flow:walk flow:kept page:folders"),
     # Agent programs, accounts and models.

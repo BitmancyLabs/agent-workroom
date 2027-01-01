@@ -182,11 +182,17 @@ pub fn worktree_remove(repo: &Path, worktree: &Path) -> Result<(), String> {
 /// Forget the worktrees of `repo` whose folder lies in `under` and is gone (removed by hand, or half removed: its
 /// `.git` file is gone), so their branches are free again. Only those: `git worktree prune` would forget every
 /// worktree of the repository whose folder cannot be found, a person's own on a disk that is not plugged in
-/// included. A locked worktree is kept, as git keeps it. Says how many were forgotten.
+/// included. A locked worktree is kept, as git keeps it, but for one that git was ended in making. Says how many were
+/// forgotten.
 pub fn prune_under(repo: &Path, under: &Path) -> usize {
     alone(repo, || {
         forget_missing(repo, |folder| folder.starts_with(under) && folder != under)
     })
+}
+
+/// Forget the worktree that was at `folder`, where that is gone, so that one can be made there.
+pub fn forget_gone(repo: &Path, folder: &Path) {
+    alone(repo, || forget_missing(repo, |at| at == folder));
 }
 
 /// Forget the worktrees whose folder (as git has it) `which` says, when their `.git` file is not there: what
@@ -201,7 +207,7 @@ fn forget_missing(repo: &Path, which: impl Fn(&Path) -> bool) -> usize {
     let mut gone = 0;
     for entry in entries.flatten() {
         let admin = entry.path();
-        if std::fs::symlink_metadata(admin.join("locked")).is_ok() {
+        if std::fs::symlink_metadata(admin.join("locked")).is_ok() && !half_made(&admin) {
             continue;
         }
         // "gitdir" holds the path of the worktree's `.git` file.
@@ -220,6 +226,29 @@ fn forget_missing(repo: &Path, which: impl Fn(&Path) -> bool) -> usize {
         }
     }
     gone
+}
+
+/// Whether git was ended while it made the worktree with this entry: it locks one meanwhile, and leaves that lock, which
+/// is nobody's wish.
+fn half_made(entry: &Path) -> bool {
+    std::fs::read_to_string(entry.join("locked")).is_ok_and(|why| why.trim() == "initializing")
+}
+
+/// git was ended while it wrote the files of this worktree: take those that are not there as they are in its commit, so
+/// that only what somebody put there or changed counts as work. Without this each file counts, as git writes its list of
+/// them last. Nothing for any other worktree.
+pub fn take_as_made(dir: &Path) -> Result<(), String> {
+    let entry = PathBuf::from(one_line(dir, &["rev-parse", "--absolute-git-dir"])?);
+    if !half_made(&entry) {
+        return Ok(());
+    }
+    // Whoever wrote that list was ended too.
+    let _ = std::fs::remove_file(entry.join("index.lock"));
+    git(dir, &["read-tree", "HEAD"])?;
+    let missing = command(dir, &["ls-files", "-z", "--deleted"]).output();
+    let missing = missing.map_err(|e| format!("git could not be started: {e}"))?;
+    let skip = ["update-index", "-z", "--skip-worktree", "--stdin"];
+    git_with_input(dir, &skip, missing.stdout).map(|_| ())
 }
 
 /// Take a task's worktree out of the repository at once, leaving its files to be deleted later: the folder is

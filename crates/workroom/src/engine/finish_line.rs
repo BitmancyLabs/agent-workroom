@@ -40,7 +40,8 @@
 //!
 //! **What a cut finish left staged** in the project belongs to the project (`finish_half`), whatever becomes of the
 //! task: nobody goes in over it. It is taken back where it is exactly what that finish staged (`worktree::half_done`);
-//! where it is not, nothing is taken back, and the line stands still and asks, on whoever is next.
+//! where it is not, nothing is taken back, and the line stands still and asks, on whoever is next. In a plain folder so is
+//! what a finish left that met a clash and could not be taken back (`finish_half_found`), as versions before this left some.
 
 use super::*;
 use std::time::Instant;
@@ -48,7 +49,7 @@ use std::time::Instant;
 /// The file names a reason or a question lists.
 const NAMED: usize = 3;
 /// What a copy of the person's edit is called when they have a cut finish taken back over it.
-const COPY: &str = "as it was at the restart";
+pub(super) const COPY: &str = "as it was at the restart";
 /// How a merge the person's own work is in the way of ends its advice.
 const GOES_ON: &str = "the line goes on by itself";
 /// Why a task left the line when its person sent it a message (`task_times.rs` reads it in the record).
@@ -80,6 +81,8 @@ pub(super) struct Line {
     compared: Mutex<HashMap<i64, (String, Vec<String>)>>,
     /// The tasks whose agent this Workroom asked to combine them (`finish_combine.rs`). True: it is being asked.
     pub(super) combining: Mutex<HashMap<i64, bool>>,
+    /// The tasks whose workflow has something to do once their Finish has ended without their work (`actions/finished.rs`).
+    pub(super) held_up: Mutex<HashSet<i64>>,
     /// Where a test ends the finish half way.
     #[cfg(test)]
     pub(super) cut: Mutex<&'static str>,
@@ -1070,6 +1073,14 @@ impl Engine {
             // past the project's folder.
             let mut beside = Vec::new();
             if !online(&row) {
+                // Not with a finish's own, which is next: that would ask for the line, and this is at it.
+                if let Err(why) = worktree::take_back_undo(Path::new(project.folder()), COPY) {
+                    self.finish_stands_still(
+                        &row,
+                        &format!("An Undo that was cut off could not be taken back: {why}"),
+                    );
+                    break;
+                }
                 if let Some(half) = self.finish_half_left(&project) {
                     self.finish_stands_still(&row, &self.finish_half_words(&half, &row, &project));
                     break;
@@ -1849,11 +1860,15 @@ impl Engine {
         };
         let repo = Path::new(project.folder());
         let not_back = |e: String| no(409, format!("It could not be taken back: {e}"));
-        let found = self.finish_compare(&half, &project);
-        if found == worktree::HalfDone::Ours {
-            worktree::take_back(repo).map_err(not_back)?;
-        }
-        if let worktree::HalfDone::Unsure(mut files) = found {
+        let found = match self.finish_compare(&half, &project) {
+            worktree::HalfDone::Nothing => None,
+            worktree::HalfDone::Ours => Some(Vec::new()),
+            worktree::HalfDone::Unsure(files) if files.is_empty() => {
+                Some(worktree::staged(repo).map_err(not_back)?)
+            }
+            worktree::HalfDone::Unsure(files) => Some(files),
+        };
+        if let Some(files) = found {
             // A merge that is not that finish's is the person's own, whatever they pressed: into a repository none of
             // Workroom's stays in progress.
             let its = kept::is_kept(&project).then(|| text(&half, "seen"));
@@ -1861,9 +1876,6 @@ impl Engine {
                 return Err(conflict(
                     "a merge of your own is in progress in the project folder: finish or abort it there",
                 ));
-            }
-            if files.is_empty() {
-                files = worktree::staged(repo).map_err(not_back)?;
             }
             let copies = worktree::take_back_beside(repo, &files, COPY).map_err(not_back)?;
             // After it, as only then it is known what the copies are called.
@@ -1905,6 +1917,25 @@ impl Engine {
             pressed_by(row, || self.finish_recover(row));
             self.run_over(int(row, "project_id"));
         }
+    }
+
+    /// A plain folder that was left half merged comes free at a start, also with nobody in its line. Beside the start: a
+    /// folder may be slow to read.
+    pub(super) fn finish_halves_at_start(&self) {
+        let sql = format!("SELECT * FROM {} p", project_folder::ROWS);
+        // Nothing is lost where they cannot be read: the next save in each folder tries it again.
+        let projects = self.db(|c| db::rows(c, &sql, [])).unwrap_or_default();
+        let Some(me) = self.me.get().and_then(std::sync::Weak::upgrade) else {
+            return;
+        };
+        let _ = std::thread::Builder::new()
+            .name("finish-halves".into())
+            .spawn(move || {
+                for project in projects.iter().filter(|p| kept::is_kept(p)) {
+                    // Its disk may be away: the next save tries it again, and says so.
+                    let _ = me.kept_comes_free(project);
+                }
+            });
     }
 
     /// Whether the work of a task that began to go in is in the project, whatever its finish ended with. Where it is,
@@ -2275,24 +2306,33 @@ impl Engine {
     /// writes the whole project out once more, only when the folder does not look as it did the last time.
     pub(super) fn finish_half_left(&self, project: &Value) -> Option<Value> {
         let project_id = int(project, "id");
-        let mut half = self.finish_half(project_id)?;
+        let known = self.finish_half(project_id);
+        let mut half = known.or_else(|| self.finish_half_found(project))?;
         let repo = Path::new(project.folder());
         let look = worktree::look_of(repo).ok();
         let known = lock(&self.finish_line.compared)
             .get(&project_id)
             .filter(|(at, _)| Some(at) == look.as_ref())
             .map(|(_, files)| files.clone());
-        let files = known.unwrap_or_else(|| match self.finish_compare(&half, project) {
-            worktree::HalfDone::Nothing => Vec::new(),
-            worktree::HalfDone::Ours if worktree::take_back(repo).is_ok() => Vec::new(),
-            worktree::HalfDone::Unsure(files) if !files.is_empty() => files,
-            _ => vec!["the project folder".to_string()],
+        let whole = || vec!["the project folder".to_string()];
+        // No file: it is the finish's own. Git may not be able to take it back at once, as while another git holds the
+        // index, so that is tried again at each look.
+        let files = known.or_else(|| match self.finish_compare(&half, project) {
+            worktree::HalfDone::Nothing => None,
+            worktree::HalfDone::Ours => Some(Vec::new()),
+            worktree::HalfDone::Unsure(files) if files.is_empty() => Some(whole()),
+            worktree::HalfDone::Unsure(files) => Some(files),
         });
-        if files.is_empty() {
+        let files = files.filter(|f| !f.is_empty() || worktree::take_back(repo).is_err());
+        let Some(files) = files else {
             let _ = self.finish_half_gone(project_id);
             return None;
-        }
-        let named = json!(files).to_string();
+        };
+        let named = match files.is_empty() {
+            true => json!(whole()),
+            false => json!(files),
+        };
+        let named = named.to_string();
         if text(&half, "files") != named {
             self.save_may_lose(
                 &format!("the files left half finished in project {project_id}"),
@@ -2311,6 +2351,34 @@ impl Engine {
             lock(&self.finish_line.compared).insert(project_id, (look, files));
         }
         Some(half)
+    }
+
+    /// What stands half merged in a plain folder though no finish was cut: one met a clash and could not be taken back. The
+    /// history is Workroom's own, so the merge is too. In a repository it may be one the person began, which nothing tells
+    /// for sure from Workroom's: there only what was written down of a finish is ever taken back.
+    fn finish_half_found(&self, project: &Value) -> Option<Value> {
+        if !kept::is_kept(project) {
+            return None;
+        }
+        let (repo, project_id) = (Path::new(project.folder()), int(project, "id"));
+        let seen = worktree::merge_head(repo)?;
+        let tip = worktree::head(repo).ok()?;
+        // Of a part of another project's task too.
+        let sql = "SELECT * FROM tasks WHERE project_id = ?1 AND branch != '' ORDER BY id DESC";
+        let tasks = self.db(|c| db::rows(c, sql, params![project_id])).ok()?;
+        let task = tasks.into_iter().find(|t| {
+            let branch = format!("refs/heads/{}", text(t, "branch"));
+            worktree::is_ancestor(repo, &seen, &branch).unwrap_or(false)
+        })?;
+        self.db(|c| {
+            db::exec(
+                c,
+                "INSERT OR REPLACE INTO finish_half (project_id, task_id, seen, was, tip) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![project_id, int(&task, "id"), seen, text(&task, "base_sha"), tip],
+            )
+        })
+        .ok()?;
+        self.finish_half(project_id)
     }
 
     fn finish_compare(&self, half: &Value, project: &Value) -> worktree::HalfDone {
@@ -2334,6 +2402,12 @@ impl Engine {
 
     /// Why the line stands still over it, as the task of `row` says it: the change may be another task's.
     pub(super) fn finish_half_words(&self, half: &Value, row: &Value, project: &Value) -> String {
+        if let (true, Err(away)) = (
+            kept::is_kept(project),
+            worktree::is_in_place(Path::new(project.folder())),
+        ) {
+            return away;
+        }
         let whose = if half["task_id"] == row["task_id"] {
             "this task's work".to_string()
         } else {
@@ -2349,7 +2423,7 @@ impl Engine {
             ". Commit it or put it back there, and the line goes on by itself"
         };
         format!(
-            "Workroom was stopped while it put {whose} in, and cannot tell its own half-done change from an edit of \
+            "Workroom did not get to the end while it put {whose} in, and cannot tell its own half-done change from an edit of \
              yours in {}. Nothing was taken back{to_do}",
             some_files(&files)
         )

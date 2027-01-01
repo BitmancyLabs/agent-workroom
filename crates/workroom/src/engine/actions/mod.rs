@@ -42,6 +42,7 @@
 
 use super::acting::{acting_for, with_principal};
 use super::check::{tail, Fenced, FencedEnd};
+use super::pull_stands::IN_STEP_SINCE;
 pub(super) use super::task_facts::starts_on_enter;
 use super::task_facts::step_of;
 use super::workflows::visits_of;
@@ -65,6 +66,7 @@ mod combined;
 mod command;
 mod command_wait;
 pub(super) use command_wait::{in_order, keep_said, said_goes_back, take_said_before, GOES_ALONG};
+mod finished;
 mod limits;
 mod outcomes;
 pub(super) use super::words_kept::is_choice_told;
@@ -1584,7 +1586,7 @@ impl Engine {
             let both = db::write_tx(c)?;
             db::exec(
                 &both,
-                "UPDATE tasks SET step_ts = CAST(strftime('%s', 'now') AS INTEGER), step = ?1, visits = ?2, flow = ?3 WHERE id = ?4",
+                &format!("UPDATE tasks SET step_ts = {IN_STEP_SINCE}, step = ?1, visits = ?2, flow = ?3 WHERE id = ?4"),
                 params![to, visits.to_string(), flow.text(), at.task_id],
             )?;
             // One or the other: a start finds the item moved, or still to be moved.

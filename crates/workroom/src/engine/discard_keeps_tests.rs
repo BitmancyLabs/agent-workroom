@@ -186,3 +186,33 @@ fn telling_of_a_folder_forgets_no_worktree_of_the_persons_own() {
     p.e.tell_untold_aside();
     assert!(git(&["worktree", "list"]).contains("not-plugged-in"));
 }
+
+#[test]
+fn a_check_ends_with_its_task_and_says_who_ended_it() {
+    for pressed in [true, false] {
+        let p = place(
+            if pressed {
+                "discard-check"
+            } else {
+                "discard-check-own"
+            },
+            false,
+        );
+        let t = p.task("a.txt", "two\n");
+        let stop = check::Stop::default();
+        lock(&p.e.check_stops).insert(t, stop.clone());
+        let done = if pressed {
+            p.e.discard(t)
+        } else {
+            p.e.discard_unasked(t)
+        };
+        done.unwrap();
+        let says = if pressed {
+            ("error", check::STOPPED)
+        } else {
+            (check::NOT_NEEDED, "the task was discarded")
+        };
+        assert!(stop.asked());
+        assert_eq!(stop.end(), says);
+    }
+}

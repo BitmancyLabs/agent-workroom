@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "03:14",
+  "kind": "fixed",
+  "title": "Finish works in a repository with its own merge settings",
+  "body": "Git settings such as merge.ff stopped every Finish in a project, and merge.autoStash could move your uncommitted edits out of the folder. They now count for your own merges only.",
+  "open": "",
+  "moved": []
+}

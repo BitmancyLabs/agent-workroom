@@ -307,3 +307,347 @@ fn a_finish_onto_a_base_that_was_moved_looks_at_the_tasks_own_change() {
     assert_eq!(read(&dir, "x.txt"), MINE);
     assert_eq!(read(&dir, "work.txt"), "the agent's\n");
 }
+
+/// Both gave one file another name, and both changed a second one: the person is asked about that one, and their folder
+/// is as it was until they have chosen.
+#[test]
+fn a_folder_is_as_it_was_while_a_choice_waits_where_both_also_renamed_a_file() {
+    let t = temp("renamed-and-changed");
+    let dir = t.join("Marketing");
+    put(&dir, "plan.md", "plan\n");
+    put(&dir, "notes.md", "one\n");
+    start_history(&dir, &t.join("history/marketing.git"), "first").unwrap();
+    let wt = t.join("t1");
+    worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+    std::fs::rename(wt.join("plan.md"), wt.join("plan-final.md")).unwrap();
+    put(&wt, "notes.md", "the agent's\n");
+    let work = commit_all(&wt, "task", "agent").unwrap().unwrap();
+    std::fs::rename(dir.join("plan.md"), dir.join("plan-2026.md")).unwrap();
+    put(&dir, "notes.md", MINE);
+    save_folder(&dir, "yours").unwrap();
+    let keep = |choices| keep_work(&dir, "main", &work, "keep", &choices);
+    let Err(KeepRefused::BothChanged(files)) = keep(BTreeMap::new()) else {
+        panic!("both changed notes.md");
+    };
+    let named: Vec<&str> = files.iter().map(|c| c.file.as_str()).collect();
+    assert_eq!(named, ["notes.md"]);
+    let now = (read(&dir, "notes.md"), dir.join("plan-final.md").exists());
+    assert_eq!(now, (MINE.to_string(), false), "nothing changed in it");
+    assert_eq!(merge_head(&dir), None);
+    keep([("notes.md".to_string(), Choice::Mine)].into()).unwrap();
+    assert_eq!(read(&dir, "notes.md"), MINE);
+    forget_history(&dir);
+}
+
+/// An undo that cannot be committed, and one that was cut before its commit: the next save finds nothing in its way.
+#[test]
+fn an_undo_that_did_not_go_through_leaves_nothing_in_progress() {
+    let t = temp("undo-not-through");
+    let dir = t.join("Marketing");
+    put(&dir, "plan.md", "plan\n");
+    put(&dir, "notes.md", "one\n");
+    start_history(&dir, &t.join("history/marketing.git"), "first").unwrap();
+    let wt = t.join("t1");
+    worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+    put(&wt, "plan.md", "the agent's\n");
+    let work = commit_all(&wt, "task", "agent").unwrap().unwrap();
+    let kept = keep_work(&dir, "main", &work, "keep", &BTreeMap::new()).unwrap();
+    git(&dir, &["config", "commit.cleanup", "no such way"]).unwrap();
+    let why = undo_keep(&dir, &kept, "undo").unwrap_err();
+    assert!(why.contains("could not be undone"), "{why}");
+    assert_eq!(
+        (in_progress(&dir), read(&dir, "plan.md")),
+        (None, "the agent's\n".into())
+    );
+    git(&dir, &["config", "--unset", "commit.cleanup"]).unwrap();
+    // Cut: what git had done by then. The person writes on meanwhile, also in the file it had put back.
+    git(&dir, &["revert", "--no-commit", "-m", "1", &kept]).unwrap();
+    put(&dir, "plan.md", MINE);
+    put(&dir, "notes.md", "two\n");
+    let copies = take_back_undo(&dir, "mine").unwrap();
+    assert_eq!(copies, ["plan (mine).md"]);
+    assert_eq!(read(&dir, "plan (mine).md"), MINE);
+    assert_eq!(read(&dir, "plan.md"), "the agent's\n");
+    assert_eq!(read(&dir, "notes.md"), "two\n");
+    save_folder(&dir, "yours").unwrap().unwrap();
+    undo_keep(&dir, &kept, "undo").unwrap();
+    assert_eq!(read(&dir, "plan.md"), "plan\n");
+    forget_history(&dir);
+}
+
+/// Every other way in which newer work comes into a task's copy: a start pressed again, a task taken up again, work that
+/// is online, and a commit made of the two with the files a command writes.
+#[test]
+fn nothing_that_comes_into_a_tasks_copy_writes_over_an_ignored_file_there() {
+    type Way = fn(&Path, &str, &str) -> Result<(), String>;
+    let ways: [(&str, bool, Way); 5] = [
+        ("start", false, |wt, was, _| {
+            start_over_at_base(wt, was, "main").map(drop)
+        }),
+        ("reopen", false, |wt, _, _| {
+            restart_from_base(wt, "main", "again").map(drop)
+        }),
+        ("reopen-own", true, |wt, _, _| {
+            restart_from_base(wt, "main", "again").map(drop)
+        }),
+        ("online", true, |wt, _, tip| {
+            merge_online_in(wt, tip, "join").map(drop)
+        }),
+        ("made", false, |wt, was, tip| forward(wt, was, tip)),
+    ];
+    for (name, works, way) in ways {
+        let (_t, dir, wt) = repo(&format!("ignored-into-{name}"));
+        put(&dir, ".gitignore", ".env*\n");
+        commit_all(&dir, "rules", "test").unwrap().unwrap();
+        let was = worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+        if works {
+            put(&wt, "b.txt", "work\n");
+            commit_all(&wt, "turn", "agent").unwrap().unwrap();
+        }
+        let before = head(&wt).unwrap();
+        put(&dir, ".gitignore", "");
+        for n in 0..12 {
+            put(&wt, &format!(".env{n}"), MINE);
+            put(&dir, &format!(".env{n}"), "an example\n");
+        }
+        // One that is the same in both is lost to nobody, unless what comes in is a merge: that may be taken back.
+        put(&wt, ".env-same", "an example\n");
+        put(&dir, ".env-same", "an example\n");
+        let tip = commit_all(&dir, "env", "test").unwrap().unwrap();
+        let why = way(&wt, &was, &tip).unwrap_err();
+        let more = if works { 5 } else { 4 };
+        let named = format!("and {more} more in the task's own copy are in no commit");
+        assert!(why.contains(&named), "{name}: {why}");
+        assert_eq!(read(&wt, ".env3"), MINE, "{name}");
+        assert_eq!(
+            (head(&wt).unwrap(), in_progress(&wt)),
+            (before, None),
+            "{name}"
+        );
+        for n in 0..12 {
+            std::fs::remove_file(wt.join(format!(".env{n}"))).unwrap();
+        }
+        if works {
+            std::fs::remove_file(wt.join(".env-same")).unwrap();
+        }
+        way(&wt, &was, &tip).unwrap();
+        assert_eq!(read(&wt, ".env3"), "an example\n", "{name}");
+    }
+}
+
+/// A `.env` in the task's own copy, which a rule leaves out of every commit, and the project starts a file of that name.
+#[test]
+fn an_update_does_not_write_over_an_ignored_file_in_the_tasks_copy() {
+    for works in [true, false] {
+        let (_t, dir, wt) = repo(&format!("ignored-update-{works}"));
+        put(&dir, ".gitignore", ".env\n");
+        commit_all(&dir, "rules", "test").unwrap().unwrap();
+        let was = worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+        if works {
+            put(&wt, "b.txt", "work\n");
+            commit_all(&wt, "turn", "agent").unwrap().unwrap();
+        }
+        put(&wt, ".env", MINE);
+        assert_eq!(ignored_work(&wt, &[]).unwrap(), [".env"]);
+        put(&dir, ".gitignore", "");
+        put(&dir, ".env", "an example\n");
+        commit_all(&dir, "env", "test").unwrap().unwrap();
+        let why = merge_base_in(&wt, &was, "main", "update");
+        assert_eq!(read(&wt, ".env"), MINE, "{why:?}");
+        assert!(why.unwrap_err().starts_with(".env"));
+        std::fs::remove_file(wt.join(".env")).unwrap();
+        merge_base_in(&wt, &was, "main", "update").unwrap();
+        assert_eq!(read(&wt, ".env"), "an example\n");
+    }
+}
+
+/// Git would write the same bytes over the file, call it its own, and take it away with the rest of the merge.
+#[test]
+fn an_ignored_file_that_the_task_has_too_is_there_after_a_finish_that_clashed() {
+    let (_t, dir, wt) = repo("same-bytes");
+    put(&dir, ".gitignore", ".env\n");
+    commit_all(&dir, "rules", "test").unwrap().unwrap();
+    put(&dir, ".env", MINE);
+    worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+    put(&wt, ".gitignore", "");
+    put(&wt, ".env", MINE);
+    put(&wt, "a.txt", "the agent's\n");
+    let work = commit_all(&wt, "task", "agent").unwrap().unwrap();
+    put(&dir, "a.txt", "the person's\n");
+    commit_all(&dir, "mine", "test").unwrap().unwrap();
+    let why = merge(&dir, "main", "", &work, "Finish")
+        .unwrap_err()
+        .words("the task", "main");
+    assert_eq!(read(&dir, ".env"), MINE, "{why}");
+}
+
+#[test]
+fn an_ignored_file_that_the_task_has_too_is_there_while_a_keep_waits_for_a_choice() {
+    let t = temp("same-bytes-plain");
+    let dir = t.join("Marketing");
+    put(&dir, ".gitignore", "private/\n");
+    put(&dir, "plan.md", "plan\n");
+    put(&dir, "private/list.txt", MINE);
+    start_history(&dir, &t.join("history/marketing.git"), "first").unwrap();
+    let wt = t.join("t1");
+    worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+    put(&wt, ".gitignore", "");
+    put(&wt, "private/list.txt", MINE);
+    put(&wt, "plan.md", "the agent's\n");
+    let work = commit_all(&wt, "task", "agent").unwrap().unwrap();
+    put(&dir, "plan.md", "the person's\n");
+    save_folder(&dir, "yours").unwrap();
+    let kept = keep_work(&dir, "main", &work, "keep", &BTreeMap::new());
+    assert!(matches!(kept, Err(KeepRefused::Other(w)) if w.starts_with("private/list.txt")));
+    assert_eq!(read(&dir, "private/list.txt"), MINE);
+    forget_history(&dir);
+}
+
+#[test]
+fn an_ignored_file_that_the_task_has_too_is_there_after_a_keep_is_undone() {
+    let t = temp("same-bytes-undo");
+    let dir = t.join("Marketing");
+    put(&dir, ".gitignore", "private/\nmine/\n");
+    put(&dir, "private/list.txt", MINE);
+    start_history(&dir, &t.join("history/marketing.git"), "first").unwrap();
+    let wt = t.join("t1");
+    worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+    put(&wt, ".gitignore", "");
+    put(&wt, "private/list.txt", MINE);
+    let work = commit_all(&wt, "task", "agent").unwrap().unwrap();
+    let keep = || keep_work(&dir, "main", &work, "keep", &BTreeMap::new());
+    assert!(matches!(keep(), Err(KeepRefused::Other(_))));
+    // Moved away first, as the words say, it is no part of what an undo takes out.
+    std::fs::rename(dir.join("private"), dir.join("mine")).unwrap();
+    let kept = keep().unwrap();
+    undo_keep(&dir, &kept, "undo").unwrap();
+    assert_eq!(read(&dir, "mine/list.txt"), MINE);
+    forget_history(&dir);
+}
+
+#[test]
+fn an_ignored_file_that_the_project_has_too_is_in_the_copy_after_an_update_is_left() {
+    let (_t, dir, wt) = repo("same-bytes-update");
+    put(&dir, ".gitignore", ".env\n");
+    commit_all(&dir, "rules", "test").unwrap().unwrap();
+    let was = worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+    put(&wt, "a.txt", "the agent's\n");
+    commit_all(&wt, "turn", "agent").unwrap().unwrap();
+    put(&wt, ".env", MINE);
+    put(&dir, ".gitignore", "");
+    put(&dir, ".env", MINE);
+    put(&dir, "a.txt", "the person's\n");
+    commit_all(&dir, "env", "test").unwrap().unwrap();
+    let why = merge_base_in(&wt, &was, "main", "update").unwrap_err();
+    assert!(why.starts_with(".env in the task's own copy"), "{why}");
+    assert_eq!(read(&wt, ".env"), MINE);
+}
+
+#[test]
+fn a_cut_undo_is_not_taken_back_into_the_place_of_a_disk_that_is_away() {
+    let t = temp("undo-away");
+    let dir = t.join("Share");
+    put(&dir, "plan.md", "plan\n");
+    put(&dir, "notes.md", "one\n");
+    start_history(&dir, &t.join("history/share.git"), "first").unwrap();
+    let wt = t.join("t1");
+    worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+    put(&wt, "plan.md", "the agent's\n");
+    let work = commit_all(&wt, "task", "agent").unwrap().unwrap();
+    let kept = keep_work(&dir, "main", &work, "keep", &BTreeMap::new()).unwrap();
+    git(&dir, &["revert", "--no-commit", "-m", "1", &kept]).unwrap();
+    let disk = t.join("disk");
+    std::fs::rename(&dir, &disk).unwrap();
+    std::fs::create_dir(&dir).unwrap();
+    let took = take_back_undo(&dir, "mine");
+    let there: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    let saved = save_folder(&dir, "next start");
+    let has = git(&dir, &["ls-tree", "--name-only", "HEAD"]).unwrap();
+    forget_history(&dir);
+    assert!(
+        there.is_empty(),
+        "took {took:?}; written {there:?}; the save then: {saved:?}; the history holds {has:?}"
+    );
+}
+
+#[test]
+fn a_clash_is_taken_back_where_the_task_removed_a_linked_repository() {
+    let (_t, dir, wt) = repo("sub");
+    let sub = dir.join("lib");
+    put(&sub, "in.txt", "theirs\n");
+    git(&sub, &["init", "-q", "-b", "main"]).unwrap();
+    commit_all(&sub, "sub", "test").unwrap().unwrap();
+    git(&dir, &["add", "lib"]).unwrap();
+    git(
+        &dir,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "-m",
+            "link",
+        ],
+    )
+    .unwrap();
+    worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+    git(&wt, &["rm", "-q", "--cached", "lib"]).unwrap();
+    let _ = std::fs::remove_dir(wt.join("lib"));
+    put(&wt, "a.txt", "the agent's\n");
+    let work = commit_all(&wt, "task", "agent").unwrap().unwrap();
+    put(&dir, "a.txt", "the person's\n");
+    commit_all(&dir, "mine", "test").unwrap().unwrap();
+    assert_eq!(git(&dir, &["status", "--porcelain"]).unwrap(), "");
+    let why = merge(&dir, "main", "", &work, "Finish")
+        .unwrap_err()
+        .words("the task", "main");
+    assert_eq!(git(&dir, &["status", "--porcelain"]).unwrap(), "", "{why}");
+}
+
+#[test]
+fn a_take_back_that_cannot_go_on_leaves_no_copy_each_time() {
+    let t = temp("copies");
+    let dir = t.join("Share");
+    put(&dir, "plan.md", "plan\n");
+    start_history(&dir, &t.join("history/share.git"), "first").unwrap();
+    let wt = t.join("t1");
+    worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+    put(&wt, "plan.md", "the agent's\n");
+    let work = commit_all(&wt, "task", "agent").unwrap().unwrap();
+    let kept = keep_work(&dir, "main", &work, "keep", &BTreeMap::new()).unwrap();
+    git(&dir, &["revert", "--no-commit", "-m", "1", &kept]).unwrap();
+    put(&dir, "plan.md", MINE);
+    // The git that was killed at the commit leaves it.
+    put(&t.join("history/share.git"), "index.lock", "");
+    let took: Vec<_> = (0..4).map(|_| take_back_undo(&dir, "mine")).collect();
+    let there: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    forget_history(&dir);
+    assert!(there.len() <= 2, "{took:?} {there:?}");
+}
+
+/// The same where the copy was made and git then fails: the edit is in its own place again.
+#[test]
+fn a_take_back_that_fails_after_the_copy_puts_the_edit_back() {
+    let (_t, dir, _) = repo("copies-back");
+    put(&dir, "a.txt", "staged\n");
+    put(&dir, "b.txt", "staged\n");
+    git(&dir, &["add", "-A"]).unwrap();
+    put(&dir, "a.txt", MINE);
+    // Not named to it, so git refuses to go over this one.
+    put(&dir, "b.txt", "another edit\n");
+    for _ in 0..2 {
+        take_back_beside(&dir, &["a.txt".to_string()], "mine").unwrap_err();
+        assert_eq!(read(&dir, "a.txt"), MINE);
+        assert!(!dir.join("a (mine).txt").exists());
+    }
+    take_back_beside(&dir, &["a.txt".to_string(), "b.txt".to_string()], "mine").unwrap();
+    assert_eq!(read(&dir, "a (mine).txt"), MINE);
+}
