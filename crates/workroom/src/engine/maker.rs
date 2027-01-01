@@ -333,19 +333,22 @@ impl Engine {
         }
     }
 
-    pub(super) fn keep_driver(&self, task_id: i64, driver: &str, handed: &str) {
+    /// Whether it is saved. One try: a later one could put an older driver over a newer.
+    pub(super) fn keep_driver(&self, task_id: i64, driver: &str, handed: &str) -> bool {
         let at = if driver.is_empty() || driver == "person" {
             0
         } else {
             now()
         };
-        let _ = self.db(|c| {
+        let saved = self.db(|c| {
             db::exec(
                 c,
                 "UPDATE tasks SET driver = ?1, driver_ts = ?2, handed = ?3 WHERE id = ?4",
                 params![driver, at, handed, task_id],
             )
         });
+        let what = format!("who drives task {task_id}");
+        saved.map_err(|e| self.unsaved.lost(&what, &e.text)).is_ok()
     }
 
     /// What went on after a turn is over (its check, its workflow): the pages read whose move it is again. Said of no
