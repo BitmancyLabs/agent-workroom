@@ -10,12 +10,22 @@ use super::project_check::Look;
 use super::*;
 
 impl Engine {
-    /// The person finished the item, and its work waits to go into the project or goes in now, or waits online for
-    /// somebody to merge it. Not what a check that failed there sends back.
+    /// The person finished the item, and its work waits to go into the project or goes in now, or waits online, for
+    /// GitHub, for somebody else or for the person. Not what a check that failed there sends back.
     pub(super) fn is_finishing(&self, task_id: i64) -> bool {
         self.in_finish_line(task_id)
             || self.finish_combining(task_id)
-            || (self.pull_waits(task_id) && self.online_failure(task_id).is_none())
+            || self
+                .pull_row(task_id)
+                .is_some_and(|r| pull_stands::holds(&r))
+    }
+
+    /// The same, and the person has nothing to do for it.
+    pub(super) fn finishes_without_them(&self, task_id: i64) -> bool {
+        self.is_finishing(task_id)
+            && (self.in_finish_line(task_id)
+                || self.finish_combining(task_id)
+                || self.pull_waits(task_id))
     }
 
     /// The same, asked before the item's workflow acts on something that has come due: it is looked at again then.

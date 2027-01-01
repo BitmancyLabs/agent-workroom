@@ -218,3 +218,44 @@ fn waits_for_its_check(p: &Place, t: i64) {
         .unwrap();
     assert!(p.e.waits_for_check(t));
 }
+
+/// The task's work at its last commit is online, as a pull request.
+fn sent(p: &Place, t: i64) {
+    let head = worktree::head(&p.dir.join(format!("home/worktrees/t{t}"))).unwrap();
+    p.e.db(|c| {
+        db::exec(
+            c,
+            "INSERT INTO pull_requests (task_id, project_id, state, repo, base, branch, number, seen, sent, way, since) \
+             VALUES (?1, ?2, 'open', 'o/r', 'main', 'b', 7, ?3, ?3, '', 1)",
+            params![t, p.project, head],
+        )?;
+        db::exec(c, "UPDATE tasks SET head_sha = ?2 WHERE id = ?1", params![t, head])
+    })
+    .unwrap();
+}
+
+#[test]
+fn an_open_pull_request_holds_the_item_whoever_it_waits_for() {
+    // A person is to merge it there; GitHub could not be asked for a day; a check failed there, and the person has that.
+    let stays = [
+        "way = 'person', person_merges = 'ci.yml'",
+        "unread = 5, why = 'no network'",
+        "way = 'check', failed = json_object('of', sent, 'output', 'x', 'given', json('false'))",
+    ];
+    // Its agent has what failed there, and newer work than what is online is looked at as any other.
+    let moves = [
+        "way = 'check', failed = json_object('of', sent, 'output', 'x', 'given', json('true'))",
+        "seen = 'older'",
+    ];
+    for (n, set) in stays.iter().chain(&moves).enumerate() {
+        let p = place(&format!("finished-open-{n}"), false);
+        let t = p.task("a.txt", "two\n");
+        on(&p, t, steps(), "approval", json!({}));
+        sent(&p, t);
+        p.e.db(|c| db::exec(c, &format!("UPDATE pull_requests SET {set}"), []))
+            .unwrap();
+        p.e.stall_tick(now() + 5);
+        let at = if n < stays.len() { "approval" } else { "again" };
+        assert_eq!(step(&p, t), at, "{set}");
+    }
+}

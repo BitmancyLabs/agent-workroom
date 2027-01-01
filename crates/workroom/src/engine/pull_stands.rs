@@ -87,6 +87,19 @@ pub(super) fn stands(row: &Value) -> Stands {
     }
 }
 
+/// Whether the task's work is on its way in through it, whoever it waits for there, so that its workflow leaves the task
+/// where it is. Not one with a check that failed there and goes back to the task's agent, or is with it.
+pub(super) fn holds(row: &Value) -> bool {
+    match text(row, "state") {
+        "open" => {
+            let failed = pull_failed::kept(row);
+            !moved_on(row) && !(failed["output"].is_string() && failed["given"] != false)
+        }
+        "merged" => !over(row),
+        _ => false,
+    }
+}
+
 /// The rows of `pull_requests`, each with the commit its task is `at`. `of` says which.
 pub(super) fn rows_sql(of: &str) -> String {
     format!("SELECT p.*, t.head_sha AS at FROM pull_requests p JOIN tasks t ON t.id = p.task_id WHERE {of}")

@@ -115,7 +115,7 @@ impl Engine {
         let finishing = ["waits", "going", "combines"]
             .iter()
             .any(|s| rows.finish(id)["state"] == *s)
-            || rows.online(id) == pull_stands::Stands::Waits;
+            || pull_stands::holds(rows.pull(id));
         if !Self::on_own_workflow(task) || rows.is_busy(id) || rows.is_paused(task) || finishing {
             return None;
         }

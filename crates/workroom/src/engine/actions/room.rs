@@ -303,7 +303,7 @@ impl Engine {
             || lock(&self.checking).contains_key(&id)
             || self.quick_after_runs(id)
             || Flow::of(task).0["running"].is_object()
-            || self.is_finishing(id)
+            || self.finishes_without_them(id)
             || resumes()
     }
 
