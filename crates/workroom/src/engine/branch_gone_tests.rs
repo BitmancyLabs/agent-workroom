@@ -196,3 +196,39 @@ fn a_part_whose_branch_was_deleted_is_named() {
         (&json!(tip), &json!("new"))
     );
 }
+
+/// The person merged the branch by hand and deleted it.
+#[test]
+fn work_that_the_base_branch_has_is_not_said_to_be_gone() {
+    for later in [false, true] {
+        let p = place(
+            if later {
+                "branch-merged-more"
+            } else {
+                "branch-merged"
+            },
+            false,
+        );
+        let id = worked(&p);
+        let branch = branch_of(&p, id);
+        git_in(&p, &["merge", "-q", "--ff-only", &branch]);
+        if later {
+            // Not committed, and so not merged: the Discard saves it on the branch.
+            std::fs::write(copy_of(&p, id).join("a.txt"), "more\n").unwrap();
+        }
+        p.e.discard(id).unwrap();
+        git_in(&p, &["branch", "-D", &branch]);
+        let told = p.e.reopen(id, "go on").unwrap().unwrap();
+        let text = std::fs::read_to_string(copy_of(&p, id).join("a.txt")).unwrap();
+        assert_eq!(text, "the work\n");
+        for said in [&told, &note(&p, id)] {
+            assert_eq!(
+                said.contains("main has all that was saved on it"),
+                !later,
+                "{said}"
+            );
+            assert_eq!(said.contains("had changed is not"), later, "{said}");
+        }
+        starts_anew(&p, id, &told);
+    }
+}

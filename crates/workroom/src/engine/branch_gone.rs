@@ -1,6 +1,6 @@
 //! Discard keeps a task's branch and says how to delete it. Where somebody did and the task is written to again, its
-//! branch is made anew from the project's base branch: what the task had changed is not in it. The person and the agent
-//! are told so, for each project, and the change is counted from there.
+//! branch is made anew from the project's base branch: what the task had changed is not in it, unless the base branch has
+//! it by then. The person and the agent are told which, for each project, and the change is counted from there.
 //!
 //! Area: Turns.
 
@@ -12,6 +12,8 @@ pub(super) struct BranchGone {
     base: String,
     /// The commit of the base branch that it begins at now.
     pub(super) tip: String,
+    /// That has the last commit of the task: somebody merged the branch before it was deleted.
+    held: bool,
 }
 
 impl BranchGone {
@@ -51,6 +53,7 @@ impl Engine {
         let gone = gone.map(|tip| BranchGone {
             branch: branch.to_string(),
             base: base.to_string(),
+            held: holds(repo, &tip, text("head_sha")),
             tip,
         });
         Ok((made, gone))
@@ -69,6 +72,20 @@ impl Engine {
         let beside = self.lies_beside(task_id)?;
         let aside = self.lies_aside(task_id);
         let (mut person, mut agent) = match gone {
+            Some(gone) if gone.held => (
+                format!(
+                    "Reopened. The branch {branch} was deleted after the task was discarded, and {} has all that was saved on \
+                     it: the task starts again from {}",
+                    gone.base,
+                    gone.at()
+                ),
+                format!(
+                    "This task was discarded and is now taken up again. Its branch was deleted meanwhile, and {} has all that \
+                     was saved on it: your working folder starts again from {}, which may have newer work of others too",
+                    gone.base,
+                    gone.at()
+                ),
+            ),
             Some(gone) => (
                 format!(
                     "Reopened. The branch {branch} was deleted after the task was discarded, so what the task had changed is \
@@ -108,10 +125,14 @@ impl Engine {
         person.push_str(&p);
         agent.push_str(&a);
         for (name, gone) in parts {
-            let (branch, at) = (&gone.branch, gone.at());
+            let what = match gone.held {
+                true => format!("{} has all that was saved on it", gone.base),
+                false => "what the task had changed there is gone from its copy".to_string(),
+            };
             let more = format!(
-                " In the project {name} the branch {branch} was deleted meanwhile: what the task had changed there is gone \
-                 from its copy, which starts again from {at}."
+                " In the project {name} the branch {} was deleted meanwhile: {what}. The copy starts again from {}.",
+                gone.branch,
+                gone.at()
             );
             person.push_str(&more);
             agent.push_str(&more);
@@ -122,6 +143,27 @@ impl Engine {
             agent,
             base_sha: gone.map_or(old, |gone| &gone.tip).to_string(),
         })
+    }
+
+    /// The task is discarded: write down the last commit of each of its copies, with what was just saved there. Once a
+    /// branch was deleted, nothing else says what it held.
+    pub(super) fn keep_heads(&self, task: &Value) -> R<()> {
+        for copy in self
+            .parts_of(task["id"].as_i64().unwrap_or(0))?
+            .iter()
+            .chain([task])
+        {
+            let wt = Path::new(copy["worktree"].as_str().unwrap_or(""));
+            if !worktree::is_worktree(wt) {
+                continue;
+            }
+            let Ok(head) = worktree::head(wt) else {
+                continue;
+            };
+            let sql = "UPDATE tasks SET head_sha = ?1 WHERE id = ?2";
+            self.db(|c| db::exec(c, sql, params![head, copy["id"].as_i64()]))?;
+        }
+        Ok(())
     }
 
     /// A discarded task is taken up again: so are its parts, each back on its branch with the work it had. Those of a
@@ -169,14 +211,17 @@ impl Engine {
 }
 
 /// A copy that is there though its task is closed: did an attempt before this one, which got no further, begin its branch
-/// anew? Then it holds nothing but what the base branch has, and not the last commit that is known of the task.
+/// anew? Then it holds nothing but what the base branch has, and is at another commit than the last of the task.
 fn begun_anew(repo: &Path, wt: &Path, base: &str, last: &str) -> bool {
     let Ok(head) = worktree::head(wt) else {
         return false;
     };
-    !last.is_empty()
-        && worktree::is_ancestor(repo, &head, base).unwrap_or(false)
-        && !worktree::is_ancestor(repo, last, &head).unwrap_or(false)
+    !last.is_empty() && head != last && holds(repo, base, &head)
+}
+
+/// Whether `commit` is in what `tip` holds. Not where that can't be told, as git may have deleted it.
+fn holds(repo: &Path, tip: &str, commit: &str) -> bool {
+    !commit.is_empty() && worktree::is_ancestor(repo, commit, tip).unwrap_or(false)
 }
 
 #[cfg(test)]

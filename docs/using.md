@@ -24,7 +24,7 @@ whether all is well.
    other, or both side by side. After the merge the task's worktree is removed and its branch deleted, since the
    base branch holds the work (a worktree with anything in it that is not committed stays; build output such as
    `__pycache__` does not count); a message to the task makes them again. A discarded task's branch stays;
-   if you delete it, its work is gone, and a message to the task says so and starts it again from the base branch.
+   if you delete it, work that is not in the base branch is gone, and a message to the task says so and starts it again from the base branch.
    For a project whose remote takes work by pull request, Push branch and Open draft PR hand the branch on there
    instead: each shows its exact command (`git push`, `gh pr create --draft`) before it runs with your own sign-in,
    and the record keeps what ran. The work goes out as one commit in your name, so what the agent wrote and took out

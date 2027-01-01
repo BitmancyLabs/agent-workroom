@@ -1594,6 +1594,7 @@ impl Engine {
         // Before all that lets go of something: where it can't be, nothing is.
         let beside = self.save_copies(&task, pressed)?;
         self.pull_let_go(task_id)?;
+        self.keep_heads(&task)?;
         // One set aside by a Discard that did not get further (Workroom was stopped) is not said to be removed.
         let there = Path::new(task["worktree"].as_str().unwrap_or("")).is_dir();
         let before = self.lies_aside(task_id).filter(|_| !there);
