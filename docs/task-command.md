@@ -52,6 +52,7 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
 | `update TASK` | Brings newer work of the base branch into the task |
 | `keep TASK WORD` or `keep TASK FILE=WORD...` | Chooses which version of a file to keep, where an update of the task waits for that: `mine` (the project's version, whoever made it), `agent` (the task's) or `both`. One word is for every file that waits |
 | `check TASK` | Runs the project's check on the task's last commit, as "Run the check" on the page does. Use it when a check failed for a reason outside the work, such as a service that was down: only what the check then finds counts. It does not wait for the end; `wait` does. `--stop` stops the check that runs |
+| `stop TASK` | Stops what runs or waits to run for the task, as Stop on the page does, and says what that was: a turn, a command of its workflow, a place in a line, or a wait for a check. Finished work that waits in the line leaves it; where it cannot be read whether that work is in the project already, it says so: look there before you finish it again. A turn is only asked to stop: `wait` shows its end. With nothing to stop it ends with 1. It stops no check: `check TASK --stop` does |
 | `finish TASK` | Merges it, as Finish on the page does. Closes one that changed no file |
 | `done TASK` | Closes a task that changed no file: there is nothing to bring in. Its answer stays readable, and `send` opens it again |
 | `hand-over TASK` | Gives the task to the person: the next move is theirs. `--why TEXT` says why, on the page too |
@@ -259,7 +260,8 @@ For one task also:
 | `versions` | With `show` and `wait`, only while `choice_waits`: the files that wait (`versions`: `file`, `says`, `theirs` and `ours` with `who` and `removed`, `second`, `went`, `came`), and whether its agent can combine them or bring the change over (`agent`) |
 | `kept` | After `keep`: what Workroom said of it, line by line: `text`, and `file` where the line is about one |
 | `moved` | After `choose` and `move`: the `step` it was put into, and `agent_started`: `false` when its step ended and started none, `null` while the step still runs and none has started yet |
-| `not_read` | Only after a command that did what it was asked and could not read the task afterwards, or a `start` that got no more answer once the task was made: why, in words. Of the other keys there are then only `id` and what the action itself answered (`moved`, `kept`, `merge_commit`, `agent_started`) |
+| `stopped` | After `stop`: a list of what was stopped: `turn`, `turn_keeps_nothing` (its agent only reads or tries things), `starting`, `command`, `command_wait` (it waited for its place), `made_files`, `turn_line`, `check_wait`, `quick_check_wait`, `cut_turn` (cut when Workroom stopped), `finish_line`, `finish_unread` (work being combined with newer work left the line), `finish_not_known` (finished work left the line, and may be in the project already). `null` from an older Workroom |
+| `not_read` | Only after a command that did what it was asked and could not read the task afterwards, or a `start` that got no more answer once the task was made: why, in words. Of the other keys there are then only `id` and what the action itself answered (`moved`, `kept`, `stopped`, `merge_commit`, `agent_started`) |
 | `agent_started` | Only after a `start` that got no more answer once the task was made: `null`, as whether its agent started is not known |
 | `last_reply` | The agent's last words: `ts`, `text`. `null` before it said any |
 | `last_turn` | Its last turn that ended: `state`, `outcome` (of one that Workroom's end cut: how often, and whether it goes on by itself), `ended_ts` |
@@ -318,7 +320,7 @@ curl http://127.0.0.1:7480/api/tasks/12/start -H 'content-type: application/json
 
 ## What it does not do
 
-- **Discard, stop, archive:** on the page.
+- **Discard, archive:** on the page.
 - **Let in work from outside, pick a folder an agent asks for, dismiss an idea:** `show`
   says that it waits, and the page answers it. "Always allow" is on the page too.
 - **Show the diff:** `git diff` with the task's `branch`, or the page. For a plain folder, `finish` takes every
