@@ -9,9 +9,10 @@ on:
     # commit that changes .github/. It is tested in full: that run is what the agent learns from.
     branches: [main, "workroom-check/**"]
   # A pull request runs the quick part: the text and secret checks, and lint with the unit tests (about three minutes,
-  # one job), and the job `fresh`: the flow parts and page tests the change adds or alters, several times each. The long checks (flow, page, phone, old git, Quick start) wait for the merge queue, which runs them on
-  # exactly what lands. A pull request was once tested in full on every push, and then again in the queue whenever main had moved:
-  # three full runs and more for one change, which kept every job of every contributor waiting for a free runner.
+  # one job), and the job `fresh`: the flow parts and page tests the change adds or alters, several times each. The long
+  # checks (flow, page, phone, old git, Quick start) wait for the merge queue, which runs them on exactly what lands.
+  # A pull request was once tested in full on every push, and then again in the queue whenever main had moved: three full
+  # runs and more for one change, which kept every job of every contributor waiting for a free runner.
   pull_request:
     types: [opened, edited, synchronize, reopened]
   # The merge queue tests each pull request together with the ones queued ahead of it, on a branch GitHub makes
@@ -261,7 +262,18 @@ jobs:
           save-if: false
       - name: make test-fresh
         if: steps.look.outputs.none != 'true'
+        env:
+          WORKROOM_TEST_PICTURES: ${{ runner.temp }}/page-pictures
         run: make test-fresh
+      # As in the job `page`. Of several runs of one test that failed alike, the last one's are kept.
+      - name: Keep the pictures of a failed page test
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: fresh-pictures
+          path: ${{ runner.temp }}/page-pictures
+          if-no-files-found: ignore
+          retention-days: 7
 
   phone:
     name: phone

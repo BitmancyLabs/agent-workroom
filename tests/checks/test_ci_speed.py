@@ -259,14 +259,14 @@ class FullRunTest(unittest.TestCase):
         self.assertEqual(at, 2, "after the checkout and scripts/ci_still_wanted.sh")
         self.assertIn("names=$(python3 scripts/fresh_tests.py --list)", steps[at])
         self.assertNotIn("\n        if:", "".join(steps[:at + 1]))
-        for step in steps[at + 1:]:
+        for step in steps[at + 1:-1]:
             self.assertIn("\n        if: steps.look.outputs.none != 'true'\n", step)
-        self.assertIn("run: make test-fresh", steps[-1])
+        self.assertIn("run: make test-fresh", steps[-2])
 
     def test_no_run_vouches_for_another(self):
         """The queue once left out a tree its pull request's run had passed, told by an artifact of that run. A pull
         request's run no longer tests in full, so nothing it keeps may count for the queue."""
-        self.assertEqual(self.text.count("upload-artifact@"), 2, "only the pictures of a failed page test are kept")
+        self.assertEqual(self.text.count("upload-artifact@"), 3, "only the pictures of a failed page test are kept")
         self.assertNotIn("download-artifact", self.text)
         self.assertNotIn("tested", self.jobs)
         self.assertFalse((ROOT / "scripts/ci_tested_tree.py").exists())
@@ -275,7 +275,7 @@ class FullRunTest(unittest.TestCase):
         """The folder the tests write to is the one that is kept, only when the job failed, and with no secret or token."""
         nightly = (ROOT / ".github/workflows/nightly.yml").read_text()
         pinned = re.search(r"actions/upload-artifact@\S+", nightly).group()
-        for job, name in (("page", "page-pictures-${{ matrix.share }}"), ("phone", "phone-pictures")):
+        for job, name in (("page", "page-pictures-${{ matrix.share }}"), ("phone", "phone-pictures"), ("fresh", "fresh-pictures")):
             with self.subTest(job):
                 run, keep = SecretJobsRunNoChangeCodeTest.steps(self.jobs[job])[-2:]
                 self.assertIn(f"run: make test-{job}", run)
