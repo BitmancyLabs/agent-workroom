@@ -73,7 +73,7 @@ export function Links({ taskId, st }: { taskId: number; st: any }) {
   };
   return (
     <>
-      <h4 className="sec">{`Links${links.length ? ` · ${links.length}` : ""}`}</h4>
+      <h3 className="sec">{`Links${links.length ? ` · ${links.length}` : ""}`}</h3>
       <div id="d-links" className="flex flex-col gap-1 text-[13px]">
         {links.length ? links.map((l) => (
           <div key={l.id} className="flex min-w-0 items-center gap-2" data-link={l.id} data-as={l.as}>

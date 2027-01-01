@@ -144,7 +144,7 @@ export function OrgWorkspaces({ org, list, nameOf, onChanged, asked }: { org: Of
     <div className="org-workspaces flex flex-col gap-1.5">
       {sorted.length ? (
         <>
-          <h4 className="text-sm font-semibold">Workspaces</h4>
+          <h3 className="text-sm font-semibold">Workspaces</h3>
           <ul className="flex flex-col gap-1.5" aria-label={`Workspaces of ${org.name}`}>
             {sorted.map((w) => (
               <li key={w.id} data-workspace={w.id} className="flex min-w-0 items-start gap-2 rounded-xl bg-muted/50 py-1.5 pl-3 pr-1.5 text-sm">

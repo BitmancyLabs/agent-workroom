@@ -105,7 +105,7 @@ const lineClass = (l: DocLine, more = "") => [l.was === "same" ? "" : l.was, mor
 const placed = (l: DocLine) => ({ "data-p": l.n ?? "", "data-gone": l.n ? undefined : "" });
 function DocumentLine({ l }: { l: DocLine }) {
   const level = /^h(\d)$/.exec(l.form)?.[1];
-  if (level) return <p {...placed(l)} role="heading" aria-level={Number(level) + 4} className={lineClass(l, `doc-h doc-h${Math.min(Number(level), 3)}`)}>{marked(l)}</p>;
+  if (level) return <p {...placed(l)} role="heading" aria-level={Number(level) + 3} className={lineClass(l, `doc-h doc-h${Math.min(Number(level), 3)}`)}>{marked(l)}</p>;
   const item = /^li(\d)(?: (\d+))?$/.exec(l.form);
   if (item) return <p {...placed(l)} className={lineClass(l, `doc-li doc-li${Math.min(Number(item[1]), 4)}`)}><span className="doc-mark" aria-hidden="true">{item[2] ? `${item[2]}.` : "•"}</span>{marked(l)}</p>;
   return <p {...placed(l)} className={lineClass(l)}>{marked(l)}</p>;
@@ -150,7 +150,7 @@ function SheetsView({ now, was, marks }: { now: Sheet[]; was: Sheet[] | null; ma
         const changed = rows.filter((r) => r.was !== "same").length;
         return (
           <section key={s.name} className="preview-table" data-sheet={s.name}>
-            <h5>{s.name} {s.hidden ? <span className="dim small">hidden in Excel </span> : null}<span className="dim small">{was && !before ? "a new sheet" : was ? (changed ? `${changed} row${changed === 1 ? "" : "s"} changed` : "no change") : ""}</span></h5>
+            <h3>{s.name} {s.hidden ? <span className="dim small">hidden in Excel </span> : null}<span className="dim small">{was && !before ? "a new sheet" : was ? (changed ? `${changed} row${changed === 1 ? "" : "s"} changed` : "no change") : ""}</span></h3>
             {rows.length ? <table {...gridOf(s.rows.length ? marks : undefined, s.name)}>
               <thead><Letters cols={cols} /></thead>
               <tbody>{rows.map((r, i) => (

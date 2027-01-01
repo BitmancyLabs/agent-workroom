@@ -121,7 +121,7 @@ try {
     await b.viewport(width, 900, false); await b.goto(`${w.url}#tasks`); await b.wait("#project-table table", 20000); await b.settle();
     const hint = await b.evaluate(`(() => { const e = document.querySelector("#jump"), c = document.createElement("canvas").getContext("2d"); c.font = getComputedStyle(e).font; return [c.measureText(e.placeholder).width, e.clientWidth]; })()`);
     ok(hint[0] <= hint[1], `${width} wide: the search box's hint fits in it`, String(hint));
-    const gap = await b.evaluate("document.querySelector('#project-table').parentElement.querySelector('h3.sec').getBoundingClientRect().top - document.querySelector('#task-table').getBoundingClientRect().bottom");
+    const gap = await b.evaluate("document.querySelector('#project-table').parentElement.querySelector('.sec').getBoundingClientRect().top - document.querySelector('#task-table').getBoundingClientRect().bottom");
     ok(gap >= 16, `${width} wide: the heading Projects stands apart from the table above it`, String(gap));
   }
   await b.click("#settings-open"); await b.wait("#settings-levels-note summary", 10000); await b.settle();

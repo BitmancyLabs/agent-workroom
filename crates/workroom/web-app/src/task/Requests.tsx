@@ -46,7 +46,7 @@ export function Requests({ task, st }: { task: any; st: any }) {
   const ended = isClosed(task);
   return (
     <>
-      <h4 className="sec">{`Requests${list.length ? ` · ${list.length}` : ""}`}</h4>
+      <h3 className="sec">{`Requests${list.length ? ` · ${list.length}` : ""}`}</h3>
       <div id="d-requests" className="flex flex-col gap-1 text-[13px]">
         {list.map((r) => {
           const mine = r.from_task === task.id;
