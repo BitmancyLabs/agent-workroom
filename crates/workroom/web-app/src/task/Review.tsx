@@ -26,10 +26,13 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
   // Its lines can be marked and replied to; and the lines of a mark to show, until they were (`onWent`).
   replies?: boolean; toLines?: Mark | null; onWent: () => void;
 }) {
-  // The one file read, by its path; null for all of them.
+  // The file the person reads. null: none chosen yet. "": they chose All files. Else a file's id.
   const [picked, setFile] = useState<string | null>(null);
-  // The one file of a quick chat is open from the start: it has files to read, and nothing to compare or finish.
-  const file = picked ?? (v.chat && files.length === 1 ? files[0].id : null);
+  // With none chosen yet, the first file is open by itself when every file is one that has no lines to read (a Word
+  // document, a workbook, a picture) but is drawn on its own: the diff of zipped files says nothing. So is the one file
+  // of a quick chat, which has nothing to compare or finish.
+  const drawn = files.length > 0 && files.every((f) => f.binary && previewOf(f.path));
+  const file = picked === null ? (drawn || (v.chat && files.length === 1) ? files[0].id : null) : picked || null;
   // What the person reads is what Finish takes.
   useEffect(() => { if (diff) setLooked(diff.head || null); }, [diff, setLooked]);
   // It stays the one read when a turn ends, unless the change does not have it any more: there are no files at all while the
@@ -51,7 +54,7 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
     <section id="pane-changes" className="review-screen">
       <div className="rv-top">
         <Summary v={v} ready={!!diff} />
-        <Edited files={files} size={size} ready={!!diff} />
+        <Edited files={files} size={size} ready={!!diff} setFile={setFile} />
       </div>
       <FinishBar id={id} v={v} diff={diff} diffError={diffError} size={size} looked={looked} cut={cut} offered={{ show, words, actions }} />
       <div className="rv-grid">
@@ -84,12 +87,16 @@ function Summary({ v, ready }: { v: any; ready: boolean }) {
 }
 
 /** The size of the change, and the names of its first two files. */
-function Edited({ files, size, ready }: { files: DiffFile[]; size: Size; ready: boolean }) {
+function Edited({ files, size, ready, setFile }: { files: DiffFile[]; size: Size; ready: boolean; setFile: (path: string | null) => void }) {
+  // A name is a way to open that file in Review.
   const line = (f: DiffFile) => (f.binary ? shownPath(f) : `${shownPath(f)} +${f.add}${f.del ? ` −${f.del}` : ""}`);
+  const open = (f: DiffFile) => <button type="button" className="link" data-short={f.id} onClick={() => setFile(f.id)}>{line(f)}</button>;
   return (
     <div className="box rv-edited">
-      <div><b id="rv-count">{ready ? `Edited ${filesWord(size.files)}` : ""}</b> <span id="rv-lines" className="mono small">{ready ? <Lines add={size.add} del={size.del} spaced /> : null}</span></div>
-      <div id="rv-short" className="mono small">{files.slice(0, 2).map((f) => <div key={f.id}>{line(f)}</div>)}{files.length > 2 ? <div className="dim">{`+${files.length - 2} more`}</div> : null}</div>
+      <div><b id="rv-count">{ready ? `Edited ${filesWord(size.files)}` : ""}</b> <span id="rv-lines" className="mono small">{ready && files.some((f) => !f.binary) ? <Lines add={size.add} del={size.del} spaced /> : null}</span></div>
+      <div id="rv-short" className="mono small">{files.slice(0, 2).map((f) => <div key={f.id}>{open(f)}</div>)}{files.length > 2 ? (
+        <div className="dim"><button type="button" className="link" onClick={() => document.getElementById("rv-files")?.scrollIntoView({ block: "center" })}>{`+${files.length - 2} more`}</button></div>
+      ) : null}</div>
     </div>
   );
 }
@@ -103,7 +110,7 @@ function FileList({ own, files, count, file, setFile }: { own: string; files: Di
     <div className="box rv-files">
       <h4 className="sec">Changes · <span id="rv-n">{String(count)}</span></h4>
       <div id="rv-files">
-        <button className={`rf ${file ? "" : "on"}`} type="button" onClick={() => setFile(null)}><span className="p">All files</span></button>
+        <button className={`rf ${file ? "" : "on"}`} type="button" onClick={() => setFile("")}><span className="p">All files</span></button>
         {files.map((f, i) => (
           <Fragment key={f.id}>
             {/* Of a task that changes several projects: whose files come now. */}

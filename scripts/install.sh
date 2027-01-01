@@ -25,6 +25,9 @@ ARCHIVE=
 SUMS=
 DRY=
 UNINSTALL=
+PURGE=
+SKIPPED=
+BUILT=
 SERVICE=
 
 say() { printf '%s\n' "$*"; }
@@ -48,7 +51,9 @@ usage: install.sh [options]
   --sha256sums FILE   the SHA256SUMS file to check --archive against
   --service           afterwards, run Workroom as a systemd user service (workroom service install)
   --dry-run           say what would be done, and do nothing
-  --uninstall         take the two programs out of the folder (and the service, if there is one); keeps your data
+  --uninstall         take the two programs out of the folder (and the service, if there is one); keeps your data,
+                      and says what else stays and how to remove it
+  --purge-cache       with --uninstall: remove what it was built with too (the source and Node.js in ~/.cache/workroom)
   -h, --help          this text
 
 Environment: WORKROOM_INSTALL_DIR, WORKROOM_VERSION, WORKROOM_RELEASES_URL (a mirror of the releases page).
@@ -67,6 +72,7 @@ while [ $# -gt 0 ]; do
 	--service) SERVICE=1 ;;
 	--dry-run) DRY=1 ;;
 	--uninstall) UNINSTALL=1 ;;
+	--purge-cache) PURGE=1 ;;
 	-h | --help) usage; exit 0 ;;
 	*) usage >&2; die "unknown option: $1" ;;
 	esac
@@ -92,18 +98,122 @@ package_tool() {
 	say "install with your package manager:"
 }
 
-# --uninstall: the programs, and the service if this user has one. The data folder and the settings stay.
+# Workroom's folder in the place an XDG variable names, or else in HOME. One that is no whole path counts as not set, as
+# the XDG rules say; with no such HOME either, there is none. The same function is in scripts/install.sh and
+# scripts/build_page.sh: change both.
+our_folder() { # XDG_VALUE PLACE_IN_HOME
+	case $1 in /*) printf '%s\n' "${1%/}/workroom"; return ;; esac
+	case ${HOME:-} in /*) printf '%s\n' "${HOME%/}/$2/workroom" ;; esac
+}
+CACHE=$(our_folder "${XDG_CACHE_HOME:-}" .cache)
+
+# How much these folders hold together, as " (2.1G)"; nothing when that cannot be read.
+size() {
+	total=$(du -shcH "$@" 2>/dev/null) || return 0
+	printf ' (%s)' "$(printf '%s\n' "$total" | tail -n 1 | cut -f1)"
+}
+# A path as one word for a shell, whatever is in it.
+quoted() { printf "'%s'" "$(printf '%s\n' "$1" | sed "s/'/'\\\\''/g")"; }
+# The command that removes these folders: for a link, the folder it leads to as well, since rm takes only the link; with
+# sudo where one is another user's, or lies in a folder this user cannot change.
+removal() {
+	with="rm -rf" words=
+	for f; do
+		real=$(readlink -f "$f")
+		[ ! -L "$f" ] || words="$words $(quoted "$real")"
+		words="$words $(quoted "$f")"
+		if [ ! -O "$real" ] || [ ! -w "$(dirname "$real")" ]; then with="sudo rm -rf"; fi
+	done
+	printf '%s%s' "$with" "$words"
+}
+
+# Call COMMAND with those of the folders that are there; 1 when none is.
+with_there() { # COMMAND FOLDER...
+	command=$1
+	shift
+	for f; do
+		shift
+		[ ! -d "$f" ] || set -- "$@" "$f"
+	done
+	[ $# -gt 0 ] && "$command" "$@"
+}
+# The same with what this script and build_page.sh put in CACHE by themselves: the source, and each Node.js with what a
+# cut download of one left.
+with_built() { # COMMAND
+	[ -n "$CACHE" ] && with_there "$1" "$CACHE/source" "$CACHE"/node-v*-linux-* "$CACHE"/.node.??????
+}
+# Call COMMAND with those of the build's folders that are no link, if there are any. What a link leads to may be a clone
+# of the person's with work in it: it is named, and the command printed for it removes the link only.
+but_links() { # COMMAND FOLDER...
+	command=$1
+	shift
+	for f; do
+		shift
+		if [ ! -L "$f" ]; then set -- "$@" "$f"; continue; fi
+		drop=rm
+		[ -w "$(dirname "$f")" ] || drop="sudo rm"
+		say "$f is a link to $(readlink -f "$f"). That folder may hold work of yours, so it is left alone."
+		say "To remove only the link: $drop $(quoted "$f")"
+	done
+	[ $# -eq 0 ] || "$command" "$@"
+}
+tell_kept() { # WHAT FOLDER...
+	say "$1 kept:"
+	shift
+	for f; do
+		leads=
+		[ ! -L "$f" ] || leads=", a link to $(readlink -f "$f")"
+		say "  $f$leads$(size "$f")"
+	done
+	say "To remove that too:"
+	say "  $(removal "$@")"
+}
+tell_data() { tell_kept "Your data and settings are" "$@"; }
+tell_cache() { but_links tell_own_cache "$@"; }
+tell_own_cache() { tell_kept "What Workroom was built with is" "$@"; }
+tell_built() { but_links tell_own_built "$@"; }
+tell_own_built() { say "The build's own folders are kept$(size "$@") and make the next update faster. To remove them: $(removal "$@")"; }
+# Remove them, but nothing behind a link and nothing of another user: that is named, and SKIPPED is set.
+purge() {
+	for f; do
+		held=$(size "$f") why=
+		[ ! -L "${CACHE%/*}" ] || why="${CACHE%/*} is a link"
+		for g in "$CACHE" "$f"; do
+			if [ -L "$g" ]; then why="$g is a link"
+			elif [ ! -O "$g" ]; then why="$g belongs to someone else"; fi
+		done
+		if [ -n "$why" ]; then
+			warn "$f is left as it is: $why. --uninstall without --purge-cache says more, with the command to use"
+			SKIPPED=1
+		elif ! run rm -rf "$f"; then
+			warn "$f could not be removed, or not all of it"
+			SKIPPED=1
+		elif [ -z "$DRY" ]; then say "removed $f$held"; fi
+	done
+}
+
+# --uninstall: the programs, and the service if this user has one. The data folder and the settings stay, and what it was
+# built with too, unless --purge-cache asks for that.
 if [ -n "$UNINSTALL" ]; then
-	if [ -x "$DIR/workroom" ] && [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/workroom.service" ]; then
+	data=$(our_folder "${XDG_DATA_HOME:-}" .local/share)
+	settings=$(our_folder "${XDG_CONFIG_HOME:-}" .config)
+	if [ -x "$DIR/workroom" ] && [ -f "${settings%/workroom}/systemd/user/workroom.service" ]; then
 		run "$DIR/workroom" service uninstall || warn "the service could not be taken out; see: $DIR/workroom service status"
 	fi
 	for p in workroom workroom-fence; do
-		if [ -e "$DIR/$p" ]; then run rm -f "$DIR/$p"; say "removed $DIR/$p"; fi
+		if [ -e "$DIR/$p" ]; then run rm -f "$DIR/$p"; [ -n "$DRY" ] || say "removed $DIR/$p"; fi
 	done
-	say "Your data and settings are kept. To remove them too:"
-	say "  rm -rf ${XDG_DATA_HOME:-~/.local/share}/workroom ${XDG_CONFIG_HOME:-~/.config}/workroom"
+	with_there tell_data "$data" "$settings" ||
+		say "No data or settings are in their usual places (${data:-HOME is no whole path}${settings:+, $settings})."
+	if [ -z "$PURGE" ]; then with_built tell_cache || true
+	elif with_built purge; then
+		[ -n "$DRY$SKIPPED" ] || rmdir "$CACHE" 2>/dev/null || true # it stays when something else is in it
+	else say "Nothing that Workroom was built with is in its usual place (${CACHE:-HOME is no whole path})."; fi
+	[ -z "$DRY" ] || say "Nothing was changed (--dry-run)."
+	[ -z "$PURGE" ] || [ -z "$SKIPPED" ] || exit 1
 	exit 0
 fi
+[ -z "$PURGE" ] || die "--purge-cache goes with --uninstall"
 
 # This machine: Linux on x86-64 or ARM64, the two the releases are built for.
 [ "$(uname -s)" = Linux ] || die "Workroom runs on Linux only: its sandbox is built on Linux namespaces"
@@ -274,7 +384,8 @@ from_source() {
 		src=$here
 		say "Building Workroom from this clone: $src"
 	else
-		src=${XDG_CACHE_HOME:-$HOME/.cache}/workroom/source
+		[ -n "$CACHE" ] || die "no folder to keep the source in: HOME is not set, or is no whole path"
+		src=$CACHE/source
 		command -v git >/dev/null 2>&1 || die "git is needed to fetch the source: $(package_tool) git"
 		if [ -d "$src/.git" ]; then
 			say "Updating the source in $src to $REF"
@@ -303,6 +414,7 @@ from_source() {
 		(cd "$src" && cargo build --locked --release --workspace)
 	fi
 	put "$src/target/release"
+	BUILT=$src
 }
 
 # Check the folder before anything is fetched, downloaded, built or made, and again in `put` in case it changed.
@@ -336,6 +448,12 @@ fi
 
 say ""
 say "Installed: $("$DIR/workroom" --version) in $DIR"
+case $BUILT in
+"") ;;
+"$CACHE/source") with_built tell_built || true ;;
+*) # a clone of the person's: what was compiled in it, the page's packages, and a Node.js that was downloaded
+	with_there tell_built "$BUILT/target" "$BUILT/crates/workroom/web-app/node_modules" ${CACHE:+"$CACHE"/node-v*-linux-*} || true ;;
+esac
 if [ -n "$missing" ]; then
 	say ""
 	say "Workroom also needs:$missing. As root, run:"

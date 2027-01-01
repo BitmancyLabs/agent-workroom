@@ -100,6 +100,7 @@ row_struct! {
         side_of: i64,
         part_of: i64,
         archived_ts: i64,
+        archived_working: i64,
         step_ts: i64,
         agent_file: String,
         person_id: String,

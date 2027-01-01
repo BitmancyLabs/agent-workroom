@@ -167,8 +167,8 @@ class TestBuildPage(unittest.TestCase):
 
     def test_the_install_script_holds_the_same_rule_for_the_persons_own_group(self):
         # Two copies on purpose: install.sh is piped into sh, and has nothing beside it.
-        rules = [re.findall(r"(?ms)^own_group\(\) \{.*?^\}$", p.read_text()) for p in (SCRIPT, ROOT / "scripts/install.sh")]
-        self.assertEqual(len(rules[0]), 1)
+        rules = [re.findall(r"(?ms)^(?:own_group|our_folder)\(\) \{.*?^\}$", p.read_text()) for p in (SCRIPT, ROOT / "scripts/install.sh")]
+        self.assertEqual(len(rules[0]), 2)
         self.assertEqual(rules[0], rules[1])
 
     def test_only_an_https_address_and_a_whole_cache_path_are_taken(self):
@@ -180,6 +180,9 @@ class TestBuildPage(unittest.TestCase):
         r, _ = self.run_script(XDG_CACHE_HOME="cache-here")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue((self.repo / ".cache/workroom").is_dir())
+        (self.web / "ui.js").unlink()
+        r, _ = self.run_script(XDG_CACHE_HOME="", HOME="home-here")
+        self.assertIn("no folder to keep Node.js in", r.stderr)
 
     def test_git_does_not_keep_the_built_files(self):
         built = [f"crates/workroom/web/{f}" for f in ("ui.js", "ui-pages.js", "ui-graph.js", "ui.css", "ui-licences.txt", "ui-source.txt")]

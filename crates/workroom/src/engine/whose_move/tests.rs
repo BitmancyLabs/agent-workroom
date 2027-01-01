@@ -229,6 +229,59 @@ fn an_answer_is_read_below_the_things_that_stop_work() {
     }
 }
 
+/// Whose move an archived task is, and its unread notices, where it comes to rest at `rest` and its archive was at 100.
+fn rested(e: &Engine, id: i64, rest: i64) -> (String, i64) {
+    for text in [
+        "UPDATE tasks SET state = 'idle', archived_ts = 100 WHERE id = ?1".to_string(),
+        format!("INSERT INTO events (ts, task_id, session_id, kind, data) VALUES ({rest}, ?1, 0, 'state', '{{}}')"),
+        format!("INSERT OR REPLACE INTO notices (key, kind, task_id, title, ts) VALUES ('turn-' || ?1, 'ready', ?1, 't', {rest})"),
+    ] {
+        sql(e, &text, id);
+    }
+    e.read_settled_notices(id);
+    let unread = "SELECT COUNT(*) AS n FROM notices WHERE task_id = ?1 AND read_ts = 0";
+    let unread = e.db(|c| db::one(c, unread, params![id])).unwrap().unwrap();
+    (who(e, id), unread["n"].as_i64().unwrap())
+}
+
+#[test]
+fn within_the_second_of_the_archive_only_what_worked_then_ended_after_it() {
+    let (_dir, e) = engine("moves-archive-second", "");
+    let p = project(&e);
+    let (away, shows) = ((String::new(), 0), ("you".to_string(), 1));
+    let works = at_rest(&e, p, "state = 'working'");
+    e.archive(works, &json!({})).unwrap();
+    assert_eq!(rested(&e, works, 100), shows);
+    // At rest when it was archived: also where its rest writes another row after that.
+    let rests = at_rest(&e, p, "");
+    e.archive(rests, &json!({})).unwrap();
+    for _ in 0..2 {
+        assert_eq!(rested(&e, rests, 100), away);
+    }
+    assert_eq!(rested(&e, rests, 101), shows);
+    // Brought back and archived again at rest: what it did at the first archive counts no more.
+    for archived in [false, true] {
+        e.archive(works, &json!({"archived": archived})).unwrap();
+    }
+    assert_eq!(rested(&e, works, 100), away);
+    // Archived before Workroom kept whether it worked then.
+    let before = at_rest(&e, p, "state = 'working', archived_ts = 100");
+    assert_eq!(rested(&e, before, 100), away);
+    assert_eq!(rested(&e, before, 101), shows);
+}
+
+#[test]
+fn a_task_stopped_as_its_project_is_archived_stays_away() {
+    let (_dir, e) = engine("moves-archive-project", "");
+    let p = project(&e);
+    // Its stop has not ended yet when the tasks are archived.
+    let id = at_rest(&e, p, "state = 'working'");
+    let said = e.archive_project(p, &json!({})).unwrap();
+    assert_eq!(said["tasks"], json!([id]));
+    assert_eq!(e.row("tasks", id).unwrap()["state"], "working");
+    assert_eq!(rested(&e, id, 100), (String::new(), 0));
+}
+
 #[test]
 fn a_task_becomes_the_persons_when_its_maker_is_quiet_and_says_since_when() {
     let (_dir, e) = engine("moves-quiet", "");
