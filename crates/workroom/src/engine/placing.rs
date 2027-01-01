@@ -427,16 +427,8 @@ impl Engine {
     /// their "always allow" answers are taken out, those of their tasks too, and a folder shared between one of them
     /// and what is now in another organization is no longer shared. It takes the database's and the record's lock, no
     /// other ([`Engine::agents`]).
-    pub(crate) fn projects_moved(&self, folders: &[String]) {
-        for folder in folders {
-            if let Err(e) = self.leave_behind(folder) {
-                eprintln!(
-                    "workroom: the project {folder} is in another organization now, but what was always allowed in it \
-                     could not be taken back: {}",
-                    e.text
-                );
-            }
-        }
+    pub(crate) fn projects_moved(&self, folders: &[String]) -> R<()> {
+        folders.iter().try_for_each(|f| self.leave_behind(f))
     }
 
     fn leave_behind(&self, folder: &str) -> R<()> {
@@ -444,10 +436,13 @@ impl Engine {
             return Ok(());
         };
         let id = project["id"].as_i64().unwrap_or(0);
+        let shares = self.shares_across(id, folder)?;
+        let ties = self.ties_across(id)?;
+        // All or nothing: what fails is done again, and the record then says all that went.
         // The project's coordinator talks in a quick chat, which goes where the project goes.
         let (grants, ended) = self.db(|c| {
             let tasks = "DELETE FROM rules WHERE task_id IN (SELECT id FROM tasks WHERE project_id = ?1 OR lead_of = ?1)";
-            let all = c.unchecked_transaction().map_err(|e| e.to_string())?;
+            let all = db::write_tx(c)?;
             let of_tasks = db::exec(c, tasks, params![id])?;
             let own = db::exec(c, "DELETE FROM project_rules WHERE project_id = ?1", params![id])?;
             // Messages between it and another project ask again, in both directions, also once it is back.
@@ -457,34 +452,31 @@ impl Engine {
                  WHERE (from_project = ?1 OR to_project = ?1) AND ended_ts = 0 RETURNING id",
                 params![id, now()],
             )?;
+            for share in &shares {
+                let gone = "UPDATE shares SET state = 'removed', decided_ts = ?1 WHERE id = ?2 AND state = 'allowed'";
+                db::exec(c, gone, params![now(), share])?;
+            }
+            for (from, to) in &ties {
+                let tie = "DELETE FROM project_links WHERE project_id = ?1 AND also_id = ?2";
+                db::exec(c, tie, params![from, to])?;
+            }
             all.commit().map_err(|e| e.to_string())?;
             Ok((of_tasks + own, ended))
         })?;
-        let shares = self.shares_across(id, folder)?;
-        for share in &shares {
-            self.db(|c| {
-                db::exec(
-                    c,
-                    "UPDATE shares SET state = 'removed', decided_ts = ?1 WHERE id = ?2 AND state = 'allowed'",
-                    params![now(), share],
-                )
-            })?;
-        }
         let still_shown = self.still_shown(folder);
-        let together = self.together_no_more(id)?;
         let ended: Vec<&Value> = ended.iter().map(|d| &d["id"]).collect();
         if grants > 0
             || !ended.is_empty()
             || !shares.is_empty()
             || !still_shown.is_empty()
-            || together > 0
+            || !ties.is_empty()
         {
             self.happened(
                 "workroom",
                 "project.left_behind",
                 &format!("project/{id}"),
                 json!({"project": id, "org": self.org_of_project(&project), "grants_dropped": grants, "shares": shares,
-                    "still_shown": still_shown, "together_dropped": together, "directions_ended": ended,
+                    "still_shown": still_shown, "together_dropped": ties.len(), "directions_ended": ended,
                     "why": "the project is in another organization now"}),
             );
         }

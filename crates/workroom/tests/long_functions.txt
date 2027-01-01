@@ -38,7 +38,6 @@ crates/workroom/src/engine/accounts.rs remove_account 120
 crates/workroom/src/engine/acp.rs on_acp_response 340
 crates/workroom/src/engine/acp.rs on_acp_update 150
 crates/workroom/src/engine/actions/agents.rs flow_turn_end 150
-crates/workroom/src/engine/actions/agents.rs start_step_agent 360
 crates/workroom/src/engine/actions/children.rs act_create_items 160
 crates/workroom/src/engine/actions/command.rs command_runs 170
 crates/workroom/src/engine/actions/mod.rs flow_act 170
@@ -119,7 +118,6 @@ crates/workroom/src/engine/rooms.rs room_turn_over 120
 crates/workroom/src/engine/runs_as.rs set_runs_as 170
 crates/workroom/src/engine/services/key.rs set_tool_key 110
 crates/workroom/src/engine/session.rs answer_as 270
-crates/workroom/src/engine/session.rs live_for 1010
 crates/workroom/src/engine/setup.rs work_note 220
 crates/workroom/src/engine/standing.rs word_for 180
 crates/workroom/src/engine/suggestions.rs suggest 110

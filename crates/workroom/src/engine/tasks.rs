@@ -45,6 +45,7 @@ impl Engine {
             let var = |name: &str| std::env::var(name).ok();
             let gaps = crate::runtimes::gaps(
                 &real,
+                &real,
                 &agent.tools,
                 std::path::Path::new(crate::runtimes::SYSTEM_BIN),
                 &home,

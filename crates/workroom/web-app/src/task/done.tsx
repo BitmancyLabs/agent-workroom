@@ -4,4 +4,3 @@ import { act, api } from "../lib/api";
 
 export const CLOSED = "Closed. Its answer stays here, and a message opens it again.";
 export const closeTask = (id: number) => act(() => api("POST", `/api/tasks/${id}/done`), CLOSED);
-export const CLOSE_TITLE = "It changed no file, so there is nothing to bring into your project. Its answer stays readable, and a message opens it again.";

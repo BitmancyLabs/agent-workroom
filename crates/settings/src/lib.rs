@@ -127,6 +127,9 @@ mod entries;
 mod named;
 mod projects;
 
+/// What a saved file holds where nothing is set. A blank one is what an editor leaves for a moment while it saves.
+const NOTHING_SET: &str = "# Nothing is set here: Workroom uses its defaults.\n";
+
 /// What new work runs as when nobody chooses ([`Agents::default_word`]): the agent every project runs, or one that
 /// `agent.kinds` offers. It widens nothing (each one it may name is offered already, and "Before you start" lists
 /// them), so it does not ask again; it only says which of them a task gets when its form, webhook or schedule names
@@ -463,6 +466,24 @@ impl Settings {
         Settings::load_from(file_path())
     }
 
+    /// As [`Settings::load`], for a command that may write the file: one found empty may be one that another program is
+    /// just saving, so it is looked at again for two seconds. One that is not there is a computer's first.
+    pub fn load_to_change() -> Result<Settings, String> {
+        Settings::load_to_change_from(file_path())
+    }
+
+    fn load_to_change_from(path: Option<PathBuf>) -> Result<Settings, String> {
+        let begun = std::time::Instant::now();
+        loop {
+            let read = Settings::load_from(path.clone())?;
+            let there = read.path.as_ref().is_some_and(|p| p.exists());
+            if !(there && read.is_blank()) || begun.elapsed().as_secs() >= 2 {
+                return Ok(read);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+
     pub fn load_from(path: Option<PathBuf>) -> Result<Settings, String> {
         path.iter().for_each(|p| basics::paths::in_a_unit_test(p));
         let text = match &path {
@@ -479,6 +500,11 @@ impl Settings {
             .map_err(|e| format!("{} is not TOML: {e}", shown.display()))?;
         check_doc(&doc, &shown)?;
         Ok(Settings { path, doc })
+    }
+
+    /// Whether the file is not there or has nothing in it, not even a comment: as it is for a moment while an editor saves.
+    pub fn is_blank(&self) -> bool {
+        self.doc.to_string().trim().is_empty()
     }
 
     /// A value from the file alone.
@@ -776,7 +802,7 @@ impl Settings {
         }
     }
 
-    /// Write the file in one step: a new file beside it, then a rename.
+    /// Write the file in one step: a new file beside it, then a rename. One with nothing set says so, and is not blank.
     pub fn save(&self) -> Result<PathBuf, String> {
         let path = self
             .path
@@ -788,12 +814,16 @@ impl Settings {
             std::fs::create_dir_all(dir)
                 .map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
         }
-        basics::fsutil::write_atomic(
-            &path,
-            self.doc.to_string().as_bytes(),
-            basics::fsutil::WriteOpts::PLAIN,
-        )
-        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+        let text = match self.is_blank() {
+            true => NOTHING_SET.to_string(),
+            // Something is set again: it says so no more.
+            false if self.doc.iter().next().is_some() => {
+                self.doc.to_string().replace(NOTHING_SET, "")
+            }
+            false => self.doc.to_string(),
+        };
+        basics::fsutil::write_atomic(&path, text.as_bytes(), basics::fsutil::WriteOpts::PLAIN)
+            .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
         Ok(path)
     }
 }

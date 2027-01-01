@@ -21,6 +21,7 @@ use crate::db::{self, Trouble};
 pub mod cli;
 pub mod copies;
 mod put_back;
+pub use put_back::GIVEN_FOR;
 
 /// How often a database is copied again because another program wrote to it meanwhile, before that is told. A command
 /// writes once or twice (`put-back` its step in the record, just after it let go of the database); another Workroom on the

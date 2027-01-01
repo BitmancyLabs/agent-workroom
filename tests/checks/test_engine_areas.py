@@ -59,10 +59,10 @@ account_users Engine::stop_running
 accounts Engine::change_setting_from
 accounts Engine::save_settings
 accounts Engine::settings_view
-actions/agents Engine::begin_turn_with
 actions/mod Engine::begin_turn_with
 actions/mod Engine::send_queued
 actions/project_check Engine::bringing_back
+actions/start_agent Engine::begin_turn_with
 actions/status Engine::bringing_back
 actions/status Engine::send_queued
 agents_page orgs::usable

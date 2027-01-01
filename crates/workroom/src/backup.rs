@@ -545,6 +545,7 @@ mod tests {
         for (f, text) in [
             ("keys/a.key", "secret"),
             ("hooks/h.secret", "secret"),
+            ("answers.key", "secret"),
             ("backups/20200101-000000/workroom.db", "old"),
         ] {
             fs::create_dir_all(home.join(f).parent().unwrap()).unwrap();
