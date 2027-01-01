@@ -6,7 +6,7 @@
 // A pure function of the events: the same events always give the same conversation, however they arrived.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { ownToolWords, withoutMarks } from "../lib/ownTools";
-import { allowedWords, capital, local, lower1, plural, quoted, seconds, short } from "../lib/words";
+import { allowedWords, capital, commandIn, local, lower1, plural, quoted, seconds, short } from "../lib/words";
 import { cost } from "../lib/figures";
 import type { Mark } from "../lib/marks";
 import { plainWhy } from "../lib/plain";
@@ -110,11 +110,13 @@ export function stepWords(name: string | undefined, input: any, kind?: string | 
   if (own) return own;
   if (kind?.startsWith("acp:")) {
     // An agent that titles a call with the tool's bare name (Pi's adapter: "read", "edit"), or a command with the
-    // command itself, is shown as Workroom shows those: the file, or the program that ran.
+    // command itself, is shown as Workroom shows those: the file, or what the command is for, else the program that ran.
+    // A request on its own names only its kind.
     const bare = /^[a-z_]+$/.test(name ?? "");
     const file = local(i.path ?? i.file_path ?? "");
-    if (kind === "acp:execute" && typeof i.command === "string" && (bare || name === i.command)) {
-      const [done, doing] = commandWords(i.command);
+    const command = commandIn(kind, i);
+    if (command.line && !Array.isArray(i.command) && (bare || name === kind || name === command.line)) {
+      const [done, doing] = commandWords(command.line, command.why);
       return { done, doing, cat: "run" };
     }
     if (bare && file && (kind === "acp:read" || kind === "acp:edit")) {
@@ -133,7 +135,7 @@ export function stepWords(name: string | undefined, input: any, kind?: string | 
     case "Grep": { const where = i.path && local(i.path) ? ` in ${local(i.path)}` : ""; return { done: `Searched for ${quoted(i.pattern)}${where}`, doing: `searching for ${quoted(i.pattern)}`, cat: "search" }; }
     case "Glob": return { done: `Looked for files named ${i.pattern ?? ""}`, doing: "looking for files", cat: "search" };
     case "LS": return { done: `Listed ${path}`, doing: `listing ${path}`, cat: "read", same: path };
-    case "Bash": { const [done, doing] = commandWords(i.command, i.description); return { done, doing, cat: "run" }; }
+    case "Bash": { const { line, why } = commandIn(name, i), [done, doing] = commandWords(line, why); return { done, doing, cat: "run" }; }
     case "BashOutput": return { done: "Checked on a running command", doing: "checking on a command", cat: "run" };
     case "KillShell": case "KillBash": return { done: "Stopped a running command", doing: "stopping a command", cat: "run" };
     case "WebFetch": return { done: `Read ${i.url ?? "a web page"}`, doing: "reading a web page", cat: "web" };
@@ -148,7 +150,8 @@ export function stepWords(name: string | undefined, input: any, kind?: string | 
 // What a step shows when it is opened: the command it ran, or its to-do list.
 function stepDetail(name: string | undefined, input: any, kind?: string | null) {
   const i = input ?? {};
-  if (name === "Bash" || kind === "acp:execute") return i.command ? `$ ${local(Array.isArray(i.command) ? i.command.join(" ") : i.command)}` : "";
+  const { line } = commandIn(kind || name, i);
+  if (line) return `$ ${local(line)}`;
   if (name === "TodoWrite") return (i.todos ?? []).map((t: any) => `${t.status === "completed" ? "✓" : t.status === "in_progress" ? "›" : "○"} ${t.content ?? ""}`).join("\n");
   if (name === "Grep" && (i.glob || i.type)) return `only ${i.glob ?? i.type}`;
   // The plan comes with the request to start on it (Claude Code adds the plan file's text), not with the call.
