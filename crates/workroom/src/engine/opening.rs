@@ -100,6 +100,7 @@ impl Engine {
             verified: Mutex::new(None),
             record_checked: Mutex::new(None),
             consent_word: Mutex::new(None),
+            consent_refused: AtomicBool::new(false),
             checking: Mutex::new(HashMap::new()),
             check_stops: Mutex::default(),
             quick_after: Mutex::default(),
