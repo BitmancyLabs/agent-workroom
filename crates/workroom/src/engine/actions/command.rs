@@ -113,7 +113,7 @@ impl Engine {
         // Ended with Workroom, when both were told to stop: it is cut, and the next start sees to it.
         told::hold_if_told();
         drop(place);
-        lock(&self.commands).remove(&task_id);
+        let ran = self.command_leaves(task_id, stop, ran);
         self.flow_put(task_id, |f| f["running"] = Value::Null);
         let ms = clock.elapsed().as_millis() as i64;
         let output = tail(&redact(&ran.output), MAX_COMMAND_OUTPUT);
@@ -347,13 +347,36 @@ impl Engine {
         end
     }
 
+    /// Tell the command that runs, or is about to, to stop. False where there is none. Said while the list is held:
+    /// whoever takes a command out of it and then looks whether it was to stop finds every Stop that was answered so.
+    pub(super) fn command_told_to_stop(&self, task_id: i64) -> bool {
+        let commands = lock(&self.commands);
+        let stop = commands.get(&task_id);
+        stop.inspect(|stop| stop.store(true, Ordering::SeqCst))
+            .is_some()
+    }
+
+    /// The command is over and takes no Stop any more. One that came after its program had ended, while what it built was
+    /// brought back, was answered like any other: the command counts as stopped, and nothing follows its word.
+    pub(super) fn command_leaves(
+        &self,
+        task_id: i64,
+        stop: &AtomicBool,
+        mut ran: Fenced,
+    ) -> Fenced {
+        lock(&self.commands).remove(&task_id);
+        if stop.load(Ordering::SeqCst) {
+            ran.end = FencedEnd::Stopped;
+        }
+        ran
+    }
+
     /// Stop the command a task's workflow runs now, or its wait for a place. Returns which it was (a key of
     /// [`stopped`]), when there was one.
     pub(in crate::engine) fn stop_command(&self, task_id: i64) -> R<Option<&'static str>> {
-        let Some(stop) = lock(&self.commands).get(&task_id).cloned() else {
+        if !self.command_told_to_stop(task_id) {
             return self.stop_command_wait(task_id);
-        };
-        stop.store(true, Ordering::SeqCst);
+        }
         // Stopped by a person, it is not run again, also where Workroom ends before it has.
         self.flow_put(task_id, |f| {
             if f["running"]["action"] == "run_command" {
