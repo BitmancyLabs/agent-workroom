@@ -25,7 +25,8 @@ import { saidLine, useWorkflow, WORKFLOW_KEYS, workflowPlace, type Said, type Wo
 import { DEFAULT_ID, FOLLOWS, freeWord, newId, renamable, runsCheck, STARTS, type Edge, type Model, type Op, type Step } from "../../lib/workflowText";
 import { Page } from "../Page";
 import type { Positions } from "./layout";
-import { StepPanel, WorkflowPanel } from "./StepPanel";
+import { StepPanel } from "./StepPanel";
+import { WorkflowPanel } from "./WorkflowPanel";
 import { useDraft } from "./useDraft";
 import { usePositions } from "./usePositions";
 
