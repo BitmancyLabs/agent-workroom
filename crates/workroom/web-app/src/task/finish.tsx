@@ -10,7 +10,7 @@ import { Pill } from "@/components/app/pill";
 import { act, api, type ApiError } from "../lib/api";
 import { toast } from "../lib/toast";
 import { isAside } from "../lib/move";
-import { capital, choiceWaits, combiner, doneNothingLeft, finishBack, finishLeft, finishPlace, finishWaits, lineOf, plural, short } from "../lib/words";
+import { capital, combiner, finishPlace, plural, short, stageOf } from "../lib/words";
 import { CLOSED } from "./done";
 import { CLOSE_TITLE, hasCheck } from "./offers";
 import { sentWords, useOnlineAsk, type Words } from "./onlineAsk";
@@ -201,11 +201,11 @@ export function useFinish(): [ReactNode, (id: number, base: string, head?: strin
 
 // The pill of a task's state, saying "done: finish to merge" for an item whose workflow ended with its work unmerged.
 export function TaskStatePill({ task, id, base }: { task: any; id?: string; base?: string }) {
-  if (isAside(task) || choiceWaits(task) || lineOf(task) || finishWaits(task) || finishBack(task)) return <StatePill id={id} task={task} />;
-  if (!task.pending && finishLeft(task)) {
+  const stage = stageOf(task);
+  if (stage === "finish") {
     return <span id={id} className="pill ok" data-finish-left title={`Its workflow ended in ${task.ended_in?.name || "a final step"}; Finish merges its work into ${base || "the base branch"}`}>done: finish to merge</span>;
   }
-  if (!task.pending && doneNothingLeft(task)) {
+  if (stage === "ended") {
     return <span id={id} className="pill" title={`Its workflow ended in ${task.ended_in?.name || "a final step"}; its branch has no change to merge`}>done in its workflow</span>;
   }
   return <StatePill id={id} task={task} />;

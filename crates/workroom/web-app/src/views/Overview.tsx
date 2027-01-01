@@ -402,11 +402,12 @@ export function Overview({ el }: { el: HTMLElement }) {
   const col: Record<string, Task[]> = {
     // One that waits in line for room, or whose first turn waits for something else, has not started its turn either,
     // and its card says so.
-    new: tasks.filter((t) => notStarted(t) || stageOf(t) === "line"),
+    new: tasks.filter((t) => notStarted(t) || stageOf(t) === "line" || (stageOf(t) === "rest" && !!t.line)),
     // One card for all attempts at the same work, also where two of them ask.
     needs: rowsFor(own, needs),
-    // Finished, with its work on its way into the project by itself: it is under way too, and its card says so.
-    running: tasks.filter((t) => ["running", "finishing", "online"].includes(stageOf(t))),
+    // Finished, with its work on its way into the project by itself: it is under way too, and its card says so. So it is
+    // while its next turn or its check is said instead.
+    running: tasks.filter((t) => !notStarted(t) && (["running", "busy", "finishing", "online"].includes(stageOf(t)) || (finishWaits(t) && ["resting", "checking", "command"].includes(stageOf(t))))),
     finished: tasks.filter((t) => isClosed(t) && (t.state_ts ?? 0) >= today),
   };
   const name = (id: number) => projectNameOf(st, id);
