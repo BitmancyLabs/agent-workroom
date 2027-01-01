@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "00:55",
+  "kind": "improved",
+  "title": "Antigravity CLI's requests read in plain words",
+  "body": "When Antigravity CLI asks to run a command or write a file, the card shows the command, what the agent says it is for, or the file's text, no longer program text. A notebook cell that Claude Code changes reads that way too.",
+  "open": "",
+  "moved": []
+}

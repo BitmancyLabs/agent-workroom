@@ -339,6 +339,62 @@ fn what_came_after_a_first_part_was_merged_stays_a_change_of_its_own() {
     );
 }
 
+/// The check may name the very thing it found, so its words go no further than this computer's conversation and command.
+#[test]
+fn what_the_push_check_printed_is_under_details_and_in_no_bell_or_record() {
+    let o = Online::on("fp-push-check");
+    let hook = o.folder().join(".git/hooks/pre-push");
+    let says = "#!/bin/sh\necho 'notes.txt:3: Maple Street' >&2\necho 'pre-push: refused; a private name' >&2\nexit 1\n";
+    std::fs::write(&hook, says).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let t = o.p.task("a.txt", "two\n");
+    let sql = "SELECT data FROM events WHERE task_id = ?1 AND kind = 'note' AND data LIKE '%Left the line%'";
+    let notes = || o.p.e.db(|c| db::rows(c, sql, params![t])).unwrap();
+    // Refused twice, it is said twice: once for each Finish.
+    for n in 1..=2 {
+        let place = o.finish(t);
+        o.p.wait("it is said", || notes().len() == n);
+        let note: Value = serde_json::from_str(text(&notes()[n - 1], "data")).unwrap();
+        assert!(
+            text(&note, "output").contains("notes.txt:3: Maple Street"),
+            "{note}"
+        );
+        assert!(
+            text(&note, "text").contains("would be sent. Its words are under Details. Nothing"),
+            "{note}"
+        );
+        // Where there are no Details, none are promised, and nothing of the check's own is told.
+        assert!(!place.to_string().contains("Details"), "{place}");
+        assert!(!place.to_string().contains("Maple"), "{place}");
+        let status = o.p.e.task_status(t, 0).unwrap();
+        let printed = text(&status["finish_line"], "printed");
+        assert!(printed.contains("Maple Street"), "{status}");
+    }
+    let sql = "SELECT title, body FROM notices WHERE task_id = ?1";
+    let bell = json!(o.p.e.db(|c| db::rows(c, sql, params![t])).unwrap()).to_string();
+    let kept = o.p.e.record_entries(Some(t), None, 99).unwrap().to_string();
+    for told in [bell, kept] {
+        assert!(told.contains("a private name is in what"), "{told}");
+        assert!(
+            !told.contains("Maple") && !told.contains("Details"),
+            "{told}"
+        );
+    }
+    // Of a push that failed with no check in it, git's words are there too, and no check is named.
+    std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+    o.finish(t);
+    o.p.wait("it is said", || notes().len() == 3);
+    let note: Value = serde_json::from_str(text(&notes()[2], "data")).unwrap();
+    assert!(
+        text(&note, "output").contains("failed to push some refs")
+            && !text(&note, "text").contains("push check"),
+        "{note}"
+    );
+    std::fs::remove_file(&hook).unwrap();
+    assert_eq!(o.finish(t)["state"], "online", "{}", o.said(t));
+}
+
 #[test]
 fn a_stop_at_any_step_opens_no_second_pull_request_and_finishes_once() {
     for at in ["online-kept", "online-pushed", "online-opened"] {

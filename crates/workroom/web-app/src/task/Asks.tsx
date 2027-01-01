@@ -5,13 +5,12 @@ import { writtenBy } from "../lib/commandWrites";
 import { Markdown } from "../lib/Markdown";
 import { useEffect, useRef, useState } from "react";
 import { act, api, takenOut } from "../lib/api";
-import { agentName, capital, finishWaits, local, ordinal } from "../lib/words";
+import { agentName, capital, COMMAND_TOOLS, commandIn, finishWaits, local, ordinal } from "../lib/words";
 import { ago, useNow } from "../lib/time";
 import { saidPlain, sentWords, ServiceAsk } from "./ServiceAsk";
 import { Exactly, Fold } from "./WaitCard";
 
 const EDIT_TOOLS = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
-export const COMMAND_TOOLS = ["Bash", "acp:execute"];
 const CHANGE_TOOLS = [...EDIT_TOOLS, "acp:edit", "acp:delete", "acp:move"];
 
 // One answer a request: a second tap while the first is on its way sends nothing. False when it was not sent.
@@ -110,43 +109,47 @@ export function askWhere(p: any, place: Place): string {
 // What a command is for, in the agent's own words where it gave some. The card says whose words they are, and they stay
 // one run of text after that: with their line breaks they could pass for the line under them, which is Workroom's own.
 export function AskWhy({ p }: { p: any }) {
-  const said = COMMAND_TOOLS.includes(p.tool) ? String(p.input?.description ?? "").replace(/\s+/g, " ").trim() : "";
+  const said = commandIn(p.tool, p.input).why.replace(/\s+/g, " ").trim();
   return said ? <Fold><div className="ask-why"><span className="ask-says">The agent says: </span>{capital(said)}</div></Fold> : null;
 }
 // What exactly would run, be written or be sent: a card folds it, with Show all. What the request holds beside what is
 // drawn in a way of its own stands under it by its name, so nothing it asks for is left out: `replace_all: true`, a
-// command that goes on in the background or runs in another folder. Left out are only a command's time limit, and those
-// two where they say no.
+// command that goes on in the background or runs in another folder. Left out are only a command's time limit or how long
+// it waits, and those two where they say no.
 const USUAL = ["replace_all", "run_in_background"];
 const besides = (i: any, shown: string[]) => Object.entries(i).filter(([k, v]) => !shown.includes(k) && !(v === false && USUAL.includes(k)))
   .map(([k, v]) => `${k}: ${saidPlain(v)}`);
-// Known file-request shapes, from this repository only: Claude Code (`file_path`, fake_claude.py), Model only (`path`,
+// Known file-request shapes: Claude Code (`file_path`, and `notebook_path` from its own type file), Model only (`path`,
 // crates/chat-agent/src/tools.rs) and Antigravity CLI (`Path`, engine/gate.rs / fake_acp.py). Non-Claude shapes apply
-// only to file-change tools, never to commands, web asks, or added tools.
-type FileShape = { path: string; content?: string; old: string; next: string; edits?: string; allowMissingNext?: boolean };
+// only to file-change tools, never to commands, web asks, or added tools; one with `only` is that tool's alone.
+type FileShape = { path: string; only?: string; content?: string; old: string; next: string; edits?: string; allowMissingNext?: boolean };
+const AGY_EDIT: FileShape = { path: "Path", old: "Target", next: "Replacement", edits: "Edits" };
 const FILE_SHAPES: FileShape[] = [
   { path: "file_path", content: "content", old: "old_string", next: "new_string", edits: "edits", allowMissingNext: true },
+  { path: "notebook_path", only: "NotebookEdit", content: "new_source", old: "", next: "" },
   { path: "path", content: "content", old: "old_text", next: "new_text" },
-  { path: "Path", old: "Target", next: "Replacement", edits: "Edits" },
+  { ...AGY_EDIT, only: "acp:edit", content: "Content" },
+  AGY_EDIT,
 ];
 const fileShapeOf = (p: any): FileShape | undefined => {
   const i = p.input ?? {};
-  return FILE_SHAPES.find((s) => (s.path === "file_path" || CHANGE_TOOLS.includes(p.tool)) && typeof i[s.path] === "string");
+  return FILE_SHAPES.find((s) => (s.only ? s.only === p.tool : s.path === "file_path" || CHANGE_TOOLS.includes(p.tool)) && typeof i[s.path] === "string");
 };
 const isPair = (e: any, s: FileShape) => typeof e?.[s.old] === "string" && (typeof e[s.next] === "string" || (!!s.allowMissingNext && e[s.next] === undefined));
 const pairLines = (e: any, s: FileShape) => [...diffLines("-", e[s.old]), ...diffLines("+", e[s.next] ?? "")];
 export const isFileAsk = (p: any) => !COMMAND_TOOLS.includes(p.tool) && !webAsk(p)?.text && !sentWords(p) && !!fileShapeOf(p);
 export function askExactly(p: any): string {
   const i = p.input ?? {};
-  if (COMMAND_TOOLS.includes(p.tool) && i.command) {
-    return [`$ ${local(commandOf(p))}`, ...besides(i, ["command", "description", "timeout"])].join("\n");
-  }
+  const command = commandIn(p.tool, i);
+  if (command.line) return [`$ ${local(command.line)}`, ...besides(i, command.shown)].join("\n");
   const told = webAsk(p)?.text ?? sentWords(p);
   const s = told ? undefined : fileShapeOf(p);
   if (told || !s) return told || JSON.stringify(i, null, 2);
   const raw = i[s.path], shownPath = local(raw);
   const lines = [shownPath || (raw ? "." : "")], shown = [s.path];
-  if (s.content && typeof i[s.content] === "string") { lines.push("", i[s.content]); shown.push(s.content); }
+  // A notebook's cell that is taken out gets no new text: what the request says of it stands by name.
+  const goes = s.only === "NotebookEdit" && i.edit_mode === "delete";
+  if (s.content && !goes && typeof i[s.content] === "string") { lines.push("", i[s.content]); shown.push(s.content); }
   // Every line of the old text and of the new one is marked, as a diff marks them, not only each one's first.
   if (isPair(i, s)) { lines.push("", ...pairLines(i, s)); shown.push(s.old, s.next); }
   if (s.edits && Array.isArray(i[s.edits]) && i[s.edits].length > 0 && i[s.edits].every((e: any) => isPair(e, s))) {
@@ -159,7 +162,6 @@ export function askExactly(p: any): string {
 
 // A command that writes files asks every time; one the agent's file tool makes shows as a diff and follows the rule
 // for edits.
-export const commandOf = (p: any) => { const c = p.input?.command; return Array.isArray(c) ? c.join(" ") : String(c ?? ""); };
 const USE_EDIT = "Not as a shell command: make this change with your file edit tool (Edit or Write), and change files that way from now on. File edits show as a diff and follow the person's rule for edits, while shell commands follow their rule for commands.";
 // The lines a card adds when the same turn keeps asking: that this is a new request (with its number), and what a
 // file-writing command changes, with an answer that tells the agent to edit with its file tool instead.
@@ -168,7 +170,7 @@ export function AskNew({ p }: { p: any }) {
   return n > 0 ? <div className="ask-new">New request, the {ordinal(n + 1)} in this turn. Your answer to the last one went through.</div> : null;
 }
 export function AskWrites({ p, busy, ans }: { p: any; busy: boolean; ans: (body: Record<string, unknown>) => void }) {
-  const wrote = COMMAND_TOOLS.includes(p.tool) ? writtenBy(commandOf(p)) : null;
+  const wrote = writtenBy(commandIn(p.tool, p.input).line);
   if (!wrote) return null;
   const named = wrote.files.slice(0, 4), others = wrote.more || wrote.files.length > named.length;
   return <div className="ask-writes">{named.length ? `This command writes ${named.join(", ")}${others ? " and other files" : ""}. ` : "This command writes files. "}
@@ -244,13 +246,22 @@ function AlwaysRow({ p, hidden, tries, projectName, speaker, busy, ans }: { p: a
       </div>
     </div>;
   }
+  const command = commandIn(p.tool, p.input);
+  // The server would refuse any words for a command it does not read: none are asked for.
+  if (!command.byWords) {
+    return <div className="always-row" hidden={hidden}>
+      {later}
+      <div className="dim small perm-about">Workroom cannot yet allow a command asked for in this way by the words it starts with. You can allow every command, whatever it is:</div>
+      <div className="row"><button className="perm-always-all" type="button" disabled={busy} onClick={() => send("task", [])}>Every command, in this task</button></div>
+    </div>;
+  }
   const none = words.some((w) => !w);
   const asks: string[] = p.still_asks ?? [];
   const about = asks.length && p.prefixes?.length ? `This line keeps asking, because of ${asks.map((c) => `“${c}”`).join(" and ")}. You can still allow the rest of it.`
     : left ? "This line keeps asking, for what you left out."
     : rows.length > 1 ? "This line runs several commands that need your yes. It goes ahead by itself once commands that start with these words are allowed:"
     : !p.prefix ? "No words cover this line alone. You can still allow the commands that start with some words:"
-    : /[;&|]/.test(p.input?.command ?? "") ? "A line of several commands goes ahead when each of them is allowed by its words or only reads." : "";
+    : /[;&|]/.test(command.line) ? "A line of several commands goes ahead when each of them is allowed by its words or only reads." : "";
   return <div className="always-row" hidden={hidden}>
     {later}
     {about ? <div className="dim small perm-about">{about}</div> : null}

@@ -248,19 +248,18 @@ impl Engine {
             self.check_line.shut(true);
             first
         };
-        let work = self.still_at_work();
+        let (work, read) = self.still_at_work();
         let waited = work.iter().filter(|w| w["waited"] == true).count();
         let via = match &how {
             How::InPlace => "page",
             How::Service(_) => "service",
         };
-        if let Err(e) = self.rec(
-            "person",
-            "workroom.restart_asked",
-            "workroom",
-            json!({"via": via, "now": ask.now, "wait_minutes": secs / minutes_waited(60).max(1) as i64,
-                "update": program_replaced(), "at_work": work.len(), "waits_for": waited, "joins": !first}),
-        ) {
+        let mut detail = json!({"via": via, "now": ask.now, "wait_minutes": secs / minutes_waited(60).max(1) as i64,
+            "update": program_replaced(), "at_work": work.len(), "waits_for": waited, "joins": !first});
+        if read.is_err() {
+            detail["turns_unread"] = json!(true);
+        }
+        if let Err(e) = self.rec("person", "workroom.restart_asked", "workroom", detail) {
             if first {
                 self.restart_dropped("");
             }
@@ -328,7 +327,8 @@ impl Engine {
     /// waited for (`waited`). `usual` is the time that was set for it. `until` is later than that while a command
     /// runs that a restart cut before and it waits longer for (`cut_before` of its item), and falls back when that
     /// command has ended: the restart is then made as soon as what follows that end is done, half a minute later
-    /// at the most, whatever else runs.
+    /// at the most, whatever else runs. `turns_unread`: the turns that run could not be read, so `at_work` is only what
+    /// is known without them.
     pub fn restart_view(&self) -> Value {
         let (waiting, failed) = {
             let r = lock(&self.restarting);
@@ -336,14 +336,18 @@ impl Engine {
         };
         let waiting = waiting.map(|w| {
             let until = self.restart_latest(&w);
-            let mut at_work = self.still_at_work();
+            let (mut at_work, read) = self.still_at_work();
             // That a command was cut before is said only where this restart waits longer for it: not under a cap
             // or a time that leave no longer wait.
             for item in &mut at_work {
                 item["cut_before"] = json!(item["cut_before"] == true && until > w.until);
             }
-            json!({"since": w.since, "until": until, "usual": w.until, "for": "commands",
-                "update": program_replaced(), "port": w.port, "at_work": at_work})
+            let mut view = json!({"since": w.since, "until": until, "usual": w.until, "for": "commands",
+                "update": program_replaced(), "port": w.port, "at_work": at_work});
+            if read.is_err() {
+                view["turns_unread"] = json!(true);
+            }
+            view
         });
         json!({"run": this_run(), "waiting": waiting, "failed": failed})
     }
@@ -383,8 +387,9 @@ impl Engine {
     /// long and runs now (`runs`, in the page's words), and whether a restart waits for it (`waited`): it does for such
     /// a command and for Workroom's own work between two things, not for a turn, nor for a command that only waits
     /// in line. `cut_before`: that command is of a kind a restart cut for the task before ([`Engine::restart_view`]
-    /// says it only where this restart then waits longer for it than its time).
-    pub(super) fn still_at_work(&self) -> Vec<Value> {
+    /// says it only where this restart then waits longer for it than its time). Beside them, whether the turns that run
+    /// could be read: where not, the items are those that are known from memory, and there may be more.
+    pub(super) fn still_at_work(&self) -> (Vec<Value>, R<()>) {
         // Before the turns that are written: one that is written between the two looks is then seen by the second.
         let starting = self.starting.under_way();
         let turns = self
@@ -396,8 +401,11 @@ impl Engine {
                      FROM turns t JOIN sessions s ON s.id = t.session_id WHERE t.state = 'running' GROUP BY s.task_id",
                     [],
                 )
-            })
-            .unwrap_or_default();
+            });
+        let (turns, read) = match turns {
+            Ok(turns) => (turns, Ok(())),
+            Err(e) => (vec![], Err(e)),
+        };
         let n = |r: &Value, k: &str| r[k].as_i64().unwrap_or(0);
         let mut found: std::collections::BTreeMap<i64, AtWork> = turns
             .iter()
@@ -445,10 +453,12 @@ impl Engine {
         }
         for (ids, what) in [(flowing, "workflow"), (following, "turn")] {
             for id in ids {
-                // With no turn that runs, it is Workroom's own work between two things, which is short.
+                // With no turn that runs, it is Workroom's own work between two things, which is short. With the
+                // turns unread, `following` may as well be a turn that runs, which is not waited for.
+                let own = what != "turn" || read.is_ok();
                 found
                     .entry(id)
-                    .or_insert_with(|| AtWork::of(what, !in_line.contains(&id)));
+                    .or_insert_with(|| AtWork::of(what, own && !in_line.contains(&id)));
             }
         }
         for id in runs.keys() {
@@ -458,7 +468,7 @@ impl Engine {
                 .waited = true;
         }
         // Not a side question: it is no task, and does not go on after the restart that cuts it (`aside.rs`).
-        found
+        let items = found
             .into_iter()
             .filter(|(id, _)| !self.is_side(*id))
             .map(|(id, w)| {
@@ -472,7 +482,8 @@ impl Engine {
                     "again": self.runs_again_after_restart(id), "waited": w.waited,
                     "cut_before": own.is_some_and(|o| o.known)})
             })
-            .collect()
+            .collect();
+        (items, read)
     }
 
     /// Whether the task's project runs its check in its CI, and not on this machine.
@@ -492,7 +503,7 @@ impl Engine {
         let waits = |w: &Waiting| {
             !self.starting.under_way().is_empty()
                 || now() < self.restart_latest(w)
-                    && self.still_at_work().iter().any(|x| x["waited"] == true)
+                    && self.still_at_work().0.iter().any(|x| x["waited"] == true)
         };
         let waiting = |e: &Engine| lock(&e.restarting).waiting.clone();
         match waiting(self) {
@@ -523,10 +534,20 @@ impl Engine {
             return Err(no(409, "no restart of Workroom is waiting"));
         };
         let update = program_replaced();
-        let cut = self
-            .db(|c| db::rows(c, "SELECT id FROM turns WHERE state = 'running'", []))
-            .unwrap_or_default();
-        let cut: Vec<i64> = cut.iter().filter_map(|r| r["id"].as_i64()).collect();
+        // All of it is read before anything is written or cut: a restart that can't know what it cuts is not made.
+        let unread = |e: Refusal| {
+            no(
+                500,
+                format!("Not restarted: what runs could not be read ({})", e.text),
+            )
+        };
+        let back = self.brought_back_now();
+        let ran = self.running_turns().map_err(unread)?;
+        // After the turns: one that had ended by then has said already whether its work came out.
+        let pending = self
+            .db(|c| db::rows(c, "SELECT id, work_pending FROM sessions", []))
+            .map_err(unread)?;
+        let cut: Vec<i64> = ran.iter().filter_map(|r| r["id"].as_i64()).collect();
         let (runs, _) = self.check_line.tasks();
         let cut_commands = self.check_line.cut_now(now());
         let mut commands: Vec<i64> = runs
@@ -552,7 +573,8 @@ impl Engine {
             )
         })?;
         let why = cut_words(update, w.at_once());
-        let running = self.cut_on_purpose(&why);
+        let of = |rows: &[Value], sid| rows.iter().any(|r| r["session_id"].as_i64() == Some(sid));
+        let running = self.cut_these(&why, ran.clone(), &back);
         for r in &running {
             // `warn`: a line of its own in the conversation, never folded into those of the sandbox's setup.
             self.emit(
@@ -563,21 +585,17 @@ impl Engine {
             );
         }
         let sessions: Vec<i64> = lock(&self.live).keys().copied().collect();
-        let pending = self
-            .db(|c| db::rows(c, "SELECT id, work_pending FROM sessions", []))
-            .unwrap_or_default();
         for sid in sessions {
             // A turn that runs is cut by the new start, which brings back what it wrote and starts it again: ended
             // here, its end would be taken for the agent's own.
-            if running
-                .iter()
-                .any(|r| r["session_id"].as_i64() == Some(sid))
-            {
+            if of(&running, sid) {
                 continue;
             }
-            let kept = pending
-                .iter()
-                .any(|s| s["id"].as_i64() == Some(sid) && s["work_pending"] != "");
+            // Kept too where the turn ended since the read above: that does not say whether its work came out.
+            let kept = of(&ran, sid)
+                || pending
+                    .iter()
+                    .any(|s| s["id"].as_i64() == Some(sid) && s["work_pending"] != "");
             self.drop_live(sid, !kept);
         }
         // The line for heavy commands ends with this process: its order is written down for the start that follows.
@@ -696,6 +714,87 @@ pub(super) fn told_cut_on_purpose(why: &str, request: &str, prompt: String) -> S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A turn that runs, in an engine where a restart was asked for.
+    fn a_turn_runs(dir: &Path) -> Arc<Engine> {
+        let e = crate::engine::tests::engine_in(dir, "");
+        sql(
+            &e,
+            "INSERT INTO tasks (id, project_id, title, prompt, state, created_ts) VALUES (7, 1, 't', 'p', 'working', 1);
+             INSERT INTO sessions (id, task_id, role, agent, state, created_ts) VALUES (7, 7, 'author', 'claude', 'running', 1);
+             INSERT INTO turns (id, session_id, prompt, state, started_ts) VALUES (7, 7, 'p', 'running', 1);",
+        );
+        e
+    }
+
+    fn sql(e: &Engine, sql: &str) {
+        e.db(|c| c.execute_batch(sql).map_err(|e| e.to_string()))
+            .unwrap();
+    }
+
+    /// Each time another of its reads fails: nothing is cut and nothing of it is in the record, and Workroom goes on.
+    #[test]
+    fn a_restart_that_cannot_read_what_runs_is_not_made() {
+        let dir = testdir::TestDir::new("wr", "restart-unread");
+        let e = a_turn_runs(&dir);
+        let _follows = e.following(7); // As its thread holds it, for as long as it runs.
+        for name in ["turns", "sessions", "work_pending"] {
+            let rename = |from: &str, to: &str| match name {
+                "work_pending" => format!("ALTER TABLE sessions RENAME {from} TO {to}"),
+                _ => format!("ALTER TABLE {from} RENAME TO {to}"),
+            };
+            sql(&e, &rename(name, "away"));
+            assert!(e.restart_ask(Ask::default(), How::InPlace, 0).unwrap());
+            let Due::Go(_, guard) = e.restart_due() else {
+                panic!("a turn alone is not waited for, read or not: {name}")
+            };
+            let refused = e.cut_for_restart();
+            sql(&e, &rename("away", name));
+            drop(guard);
+            let why = refused.expect_err(name).text;
+            assert!(why.starts_with("Not restarted: "), "{why}");
+            let made = e.record_entries(None, Some("workroom.restart"), 9).unwrap();
+            assert!(!made.to_string().contains("running_turns"), "{made}");
+            let turn = e.row("turns", 7).unwrap();
+            assert_eq!(
+                (&turn["state"], &turn["cut_why"]),
+                (&json!("running"), &json!(""))
+            );
+            e.restart_failed(&why);
+            assert_eq!(e.restart_view()["failed"], json!(why));
+            assert!(!e.check_line.is_shut() && !e.restart_closes());
+            assert!(e
+                .heavy_place(8, "The project's check", &|| false, &|| {})
+                .is_some());
+        }
+        // One that has ended since it was read is not cut.
+        let ran = e.running_turns().unwrap();
+        sql(&e, "UPDATE turns SET state = 'done'");
+        assert_eq!((ran.len(), e.cut_these("why", ran, &[]).len()), (1, 0));
+    }
+
+    #[test]
+    fn with_the_turns_unread_no_number_of_them_is_named() {
+        let dir = testdir::TestDir::new("wr", "restart-turns-unread");
+        let e = a_turn_runs(&dir);
+        let _follows = e.following(7);
+        let runs = e.heavy_place(8, "The project's check", &|| false, &|| {});
+        assert!(runs.is_some());
+        sql(&e, "ALTER TABLE turns RENAME TO away");
+        assert!(e.restart_ask(Ask::default(), How::InPlace, 0).unwrap());
+        let unread = e.restart_view()["waiting"].clone();
+        assert!(matches!(e.restart_due(), Due::Wait));
+        sql(&e, "ALTER TABLE away RENAME TO turns");
+        let waited = |w: &Value, n: usize| w["at_work"][n]["waited"] == true;
+        // The task of the turn is known from memory, and is not said to be waited for; that of the check is.
+        assert_eq!((waited(&unread, 0), waited(&unread, 1)), (false, true));
+        assert_eq!(unread["turns_unread"], true);
+        let asked = e.record_entries(None, Some("workroom.restart_asked"), 9);
+        let said = &asked.unwrap()["entries"][0]["detail"];
+        assert_eq!(said["turns_unread"], true);
+        assert_eq!(said["waits_for"], 1);
+        assert_eq!(e.restart_view()["waiting"]["turns_unread"], Value::Null);
+    }
 
     #[test]
     fn the_wait_is_one_time_and_the_least_of_what_is_said() {

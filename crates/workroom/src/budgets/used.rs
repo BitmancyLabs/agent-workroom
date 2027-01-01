@@ -4,11 +4,12 @@ use super::*;
 
 // ---------------------------------------------------------------------------------------------- how much is used
 
-/// Turns a budget counts that reported nothing of its measure.
+/// Turns and searches a budget counts that reported nothing of its measure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unknown {
     pub account: String,
     pub turns: i64,
+    pub searches: i64,
     pub why: String,
 }
 
@@ -19,7 +20,7 @@ pub struct Status {
     pub end: Option<i64>,
     /// The sum of what was reported. Turns that reported nothing are in `unknown`, not here as 0.
     pub spent: f64,
-    /// The turns counted, whatever they reported; a turn that is still running is one of them.
+    /// The turns counted, whatever they reported; a turn that is still running is one of them, and a search is none.
     pub turns: i64,
     pub unknown: Vec<Unknown>,
     /// Turns the person let through past the limit in this period that are not used yet.
@@ -77,11 +78,12 @@ pub fn status(
         Measure::Tokens => {
             "SUM(input_tokens + output_tokens + cache_read_tokens + cache_write_tokens)"
         }
-        Measure::Turns => "COUNT(*)",
+        // A search is no turn.
+        Measure::Turns => "COUNT(*) FILTER (WHERE search = 0)",
     };
     let sum = db::one(
         conn,
-        &format!("SELECT {value} AS spent, COUNT(*) AS turns FROM meter WHERE {cond}"),
+        &format!("SELECT {value} AS spent, COUNT(*) FILTER (WHERE search = 0) AS turns FROM {USED} WHERE {cond}"),
         params_from_iter(values.iter()),
     )?
     .unwrap_or_else(|| json!({}));
@@ -91,14 +93,15 @@ pub fn status(
         for row in db::rows(
             conn,
             &format!(
-                "SELECT account, {why} AS why, COUNT(*) AS turns FROM meter WHERE {cond} AND state != 'running' \
-                 AND {why} != '' GROUP BY account, {why} ORDER BY account, {why}"
+                "SELECT account, {why} AS why, SUM(search = 0) AS turns, SUM(search) AS searches \
+                 FROM {USED} WHERE {cond} AND state != 'running' AND {why} != '' GROUP BY account, {why} ORDER BY account, {why}"
             ),
             params_from_iter(values.iter()),
         )? {
             unknown.push(Unknown {
                 account: row["account"].as_str().unwrap_or("").to_string(),
                 turns: row["turns"].as_i64().unwrap_or(0),
+                searches: row["searches"].as_i64().unwrap_or(0),
                 why: row["why"].as_str().unwrap_or("").to_string(),
             });
         }
@@ -121,7 +124,7 @@ fn items(conn: &Connection, b: &Budget, now: i64, places: &Places) -> Result<Vec
     let (start, end) = bounds(b.period, &tz, now)?;
     let ids = db::rows(
         conn,
-        "SELECT DISTINCT task_id FROM meter WHERE started_ts >= ?1 AND started_ts < ?2 ORDER BY task_id DESC LIMIT 500",
+        &format!("SELECT DISTINCT task_id FROM {USED} WHERE started_ts >= ?1 AND started_ts < ?2 ORDER BY task_id DESC LIMIT 500"),
         params![start, end.unwrap_or(i64::MAX)],
     )?;
     let mut out = Vec::new();
@@ -166,7 +169,7 @@ fn status_json(b: &Budget, s: &Status, tz: &TimeZone) -> Value {
         "period_start_shown": if b.period == Period::Total { Value::Null } else { json!(shown(s.start, tz)) },
         "period_end_shown": s.end.map(|e| shown(e, tz)),
         "allowed_turns_left": s.allowed_left,
-        "unmeasured": s.unknown.iter().map(|u| json!({"account": u.account, "turns": u.turns, "why": u.why})).collect::<Vec<_>>(),
+        "unmeasured": s.unknown.iter().map(|u| json!({"account": u.account, "turns": u.turns, "searches": u.searches, "why": u.why})).collect::<Vec<_>>(),
     })
 }
 
