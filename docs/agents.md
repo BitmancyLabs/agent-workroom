@@ -308,9 +308,9 @@ agents are not shown (a Rust toolchain of rustup, cargo's packages, a Node.js on
 Playwright's browsers, a browser that is a snap and cannot start in the sandbox), each judged by these rules first,
 with the exact `workroom config set` line that shows them read-only; adding a project names the ones for its kind. An account whose sign-in file is not there runs
 with no sign-in, and the program says so; it is never given the default login in its stead. Workroom moves a task
-from one account to another in one case only, the one you set up: an account of `agent.fallback` that reached its
-usage limit (below), or, only from one model server of your own to another, one whose
-[server is off](#when-your-model-server-is-off). It never does for a budget or any other reason, and spreads no work across accounts otherwise. A task made for an account that is no longer in the settings, or no longer named in
+from one account to another only along the list you set up, `agent.fallback`: when its account reached its usage limit
+(below); when [its server is off](#when-your-model-server-is-off), from one model server of your own to another; and, if you turn that on, when
+a turn you did not ask for would use [the part of a plan you keep](#keep-part-of-a-plan-for-yourself). It never does for a budget or any other reason, and spreads no work across accounts otherwise. A task made for an account that is no longer in the settings, or no longer named in
 `agent.kinds`, does not start, and its check does not run. An account takes its kind's network list, and the
 project's tool folders, other folders and rules.
 
@@ -687,8 +687,15 @@ until when it waits.
   that gives no reset time holds for a day at most. After the reset the program is asked once more, and where that fails
   nothing is held. A changed number counts at once. A sign-in made on the Accounts page, another login folder and a
   sign-out end what the account held. A sign-in you make in a terminal is seen when the program next answers.
-- **`agent.fallback` changes nothing here**: held turns wait for their own account, also where you listed others. An item
-  that was moved because its account rests is held by the part you keep of the new one.
+- **Held turns wait for their own account**, also where you listed others in `agent.fallback`. An item that was moved
+  because its account rests is held by the part you keep of the new one.
+- **Or they go on with your next account** (`agent.kept_goes_on = "on"`; off by default): the next of `agent.fallback` that
+  can take the turn and is not past its own kept part, in a new conversation, or the one the agent wrote the work in there. So
+  does a coordinator's own turn. The item, its agent and the record (`task.runs_as`) say why, and it stays there. With no such
+  account it waits. One you pay by use costs money. Work on a model server of your own never leaves it for this. What you write
+  meanwhile, and "Start it now anyway", use the item's own account. An account is passed over, until the turn starts, leaves
+  the line or Workroom restarts, when its own budget is used up, it is not offered any more, its program or key is missing, or
+  it rests. Any other refusal (a project's budget, no sandbox) stops the step for you, and what you wrote stays with the item.
 
 ### Heavy commands wait for each other
 

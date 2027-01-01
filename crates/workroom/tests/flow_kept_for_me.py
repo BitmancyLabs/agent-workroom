@@ -12,10 +12,11 @@ running = lambda v: v["task"]["state"] == "working"
 class Kept:
     """A Workroom whose default login, and a second one `b`, use as much of their plans as a part says, and a project. The
     workflow `two` does its first step for the person, who moves the task there, and its second by itself; that one's
-    agent runs on Sonnet in the workflow `sonnet`."""
-    def __init__(self, base, others, name, keep="claude=20", week=85, more=None, env=None):
+    agent runs on Sonnet in the workflow `sonnet`. `also` are accounts beside them, with the percent used of each one's week,
+    and `agent` more lines of the settings' [agent]."""
+    def __init__(self, base, others, name, keep="claude=20", week=85, more=None, env=None, also=None, agent=""):
         self.me = base / f"{name}-home"
-        self.logins = {"claude": self.me / ".claude", "b": self.me / "logins" / "b"}
+        self.logins = {"claude": self.me / ".claude", "b": self.me / "logins" / "b", **{a: self.me / "logins" / a for a in also or {}}}
         for login in self.logins.values():
             login.mkdir(parents=True)
             (login / ".credentials.json").write_text("made-up sign-in\n")
@@ -27,8 +28,9 @@ class Kept:
         (root / "agents" / "poet.md").write_text("---\nname: Poet\nkind: claude\nmodel: sonnet\n---\nbuild-rule\n")
         (root / "prompts" / "one.md").write_text("say first-ran\noutcome done\n")
         (root / "prompts" / "two.md").write_text("say second-ran\noutcome done\n")
-        self.cfg.write_text('[agent]\nkinds = "claude,b"\n' + (f'keep_for_me = "{keep}"\n' if keep else "")
-                            + '[intake]\nschedules = "on"\n[accounts.b]\nkind = "claude"\nlabel = "Second plan"\nlogin_dir = "~/logins/b"\n')
+        self.cfg.write_text('[agent]\nkinds = "' + ",".join(self.logins) + '"\n' + agent + (f'keep_for_me = "{keep}"\n' if keep else "")
+                            + '[intake]\nschedules = "on"\n[accounts.b]\nkind = "claude"\nlabel = "Second plan"\nlogin_dir = "~/logins/b"\n'
+                            + "".join(f'[accounts.{a}]\nkind = "claude"\nlabel = "Plan {a}"\nlogin_dir = "~/logins/{a}"\n' for a in also or {} if a != "b"))
         self.ahead = 0
         self.clock.write_text("0")
         self.reset = int(time.time()) + 30 * HOUR  # when the weekly limit resets
@@ -37,6 +39,8 @@ class Kept:
         h.env.pop("WORKROOM_AGENT_LOGIN_FILE")
         self.used(week, more=more)
         self.used(login="b", fails=True)
+        for login, percent in (also or {}).items():
+            self.used(percent, login=login)
         h.start(); others.append(h)
         self.repo = new_repo(base / f"repo-{name}")
         self.p = h.ok("POST", "/api/projects", {"path": str(self.repo)})["id"]

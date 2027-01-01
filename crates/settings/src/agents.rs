@@ -560,6 +560,8 @@ pub struct Agents {
     pub turns_at_once: Vec<(String, u64)>,
     /// `agent.keep_for_me`: the last percent of an account's plan that the person keeps (`engine::kept_for_me`).
     pub keep_for_me: Vec<(String, u64)>,
+    /// `agent.kept_goes_on`: what that holds goes on with the next account of `fallback`.
+    pub kept_goes_on: bool,
     pub machine_turns: u64,
     pub machine_free_memory: u64,
     /// The limits heavy commands wait for each other by (`engine::check_line`): `machine.commands`, 0 for no limit, and
@@ -674,6 +676,7 @@ impl Agents {
             fallback: settings.fallback(),
             turns_at_once: settings.turns_at_once(),
             keep_for_me: settings.keep_for_me(),
+            kept_goes_on: settings.word(KEPT_GOES_ON) == Some("on"),
             machine_turns: settings.machine_turns(),
             machine_free_memory: settings.machine_free_memory(),
             machine_commands: settings.machine_commands(),

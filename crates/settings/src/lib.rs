@@ -167,6 +167,8 @@ pub const MACHINE_FREE_MEMORY: &str = "machine.free_memory";
 /// The last percent of each limit of an account's plan that the person keeps for themselves ([`Settings::keep_for_me`],
 /// `engine::kept_for_me`): past it, turns they did not ask for wait in line. None by default.
 pub const KEEP_FOR_ME: &str = "agent.keep_for_me";
+/// Whether such a turn goes on with the next account of [`FALLBACK`] instead (`on`), or waits (`off`, the default).
+pub const KEPT_GOES_ON: &str = "agent.kept_goes_on";
 
 /// How many heavy commands may go at once on this machine, and how much of its memory must be free for one to start
 /// beside another (`engine::check_line`). 0, the default of the first: no limit. The second is worked out from the

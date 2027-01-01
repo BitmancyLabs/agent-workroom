@@ -609,6 +609,22 @@ impl Engine {
         Ok(pass)
     }
 
+    /// Of a turn that budgets stop: whether none but this account's own do, so that it may start on another.
+    pub(super) fn its_budgets_alone_stop(&self, task: &Value, agent: &AgentEntry) -> R<bool> {
+        let (agents, task) = (self.agents(), self.counted_on(task));
+        let mut turn = self.budget_turn_placed(&task, agent, &agents)?;
+        turn.account.clear();
+        let counted = |b: &&Budget| budgets::counts(&b.scope, &turn);
+        for b in agents.budgets.iter().filter(counted) {
+            let item = (b.scope == budgets::Scope::Item).then_some(turn.task_id);
+            let s = self.db(|c| budgets::status(c, b, item, now(), &places_of(&agents)))?;
+            if s.over(b) && s.allowed_left <= 0 {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// What [`Engine::budget_gate`] decided, said once the turn it let through is there: `budget.pass` for each
     /// allowed turn it used ([`BudgetPass::take_allowed`], in the step that makes the turn), and the budgets' warnings.
     pub(super) fn budget_passed(&self, pass: &BudgetPass) {

@@ -100,20 +100,23 @@ impl Engine {
         if put.switched || at.step["conversation"] == crate::workflows::CONVERSATION_NEW {
             self.fresh_conversation(task_id, sid)?;
         }
-        let comes_back = put.switched && self.comes_back(task_id, sid).map_err(|r| r.text)?;
+        // Or the kept part of a plan moves it: its start settles the conversation (`turn/moving.rs`).
+        let goes_on = self.step_goes_on(task_id, &at.actor);
+        let back = put.switched && !goes_on;
+        let comes_back = back && self.comes_back(task_id, sid).map_err(|r| r.text)?;
         if comes_back {
             parts.push(WROTE_IT.to_string());
         }
         // The same agent, whose conversation is too old to go on in: a new one too, once the turn begins (`Extra::fresh`).
         let old = self.ended_long_ago(task_id, sid, access);
-        let long_ago = !put.switched && old.map_err(|r| r.text)?;
+        let long_ago = !put.switched && !goes_on && old.map_err(|r| r.text)?;
         if long_ago && self.flow_kept(task_id, writer::WROTE)["agent"] == get("named_agent") {
             parts.push(WROTE_IT_EARLIER.to_string());
         }
         // It had the item before and its conversation is empty, whatever the reason: another agent's turn lay between, or the
         // turn that began it was cut before its first word. Or the turn's start empties it, by a move to another account,
         // which tells the item itself.
-        let moves = !put.switched && self.fallback_to(task_id).is_some();
+        let moves = goes_on || !put.switched && self.fallback_to(task_id).is_some();
         let session = self.row("sessions", sid).map_err(|r| r.text)?;
         let empty = session["agent_session"].as_str().unwrap_or("").is_empty();
         let back_anew = (empty || moves)

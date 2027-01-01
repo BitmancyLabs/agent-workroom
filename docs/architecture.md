@@ -1715,8 +1715,8 @@ is given the tool's variable for the place (`CARGO_HOME`, `RUSTUP_HOME`, `npm_co
 project on the page ([shares.md](shares.md), often in answer to an agent's `ask_for_folder`) is such a bind too, at
 `/opt/ref/NAME`, under the same rules, kept by its real path and left out of a turn when it no longer passes; it is an
 answer of the person's on the record, not a setting, and does not change "Before you start". And Workroom moves work between accounts only
-where the person listed accounts to go on with when one reaches its usage limit (`agent.fallback`, off by default),
-and spreads no work otherwise. A login folder is checked by its name and by where links lead (inside the home folder,
+where the person listed accounts to go on with when one reaches its usage limit (`agent.fallback`, off by default) or, by
+a choice of its own (`agent.kept_goes_on`, off by default), is past the part they keep, and spreads no work otherwise. A login folder is checked by its name and by where links lead (inside the home folder,
 outside the data folder and every project), not by looking into it; the same holds the other way round, so a folder
 that holds or lies in a login folder is not added as a project or started with git, and an account written by hand
 into a project Workroom knows leaves the settings file unused. The same holds for every sign-in file: an account's,
@@ -2685,8 +2685,7 @@ sign-in, is sent one question and no prompt, and may renew that sign-in as any s
 Code runs with no hooks, plugins, MCP servers or tools. Of an account with an API key nothing is asked: no request
 says what is left of a key without spending from it, and the key is sent only with a task's own requests. Each is
 asked when the list is asked for, as the Agents page asks. The answers are kept in memory, a plan's last good
-numbers for up to a day when it cannot be asked again. Workroom reads no sign-in file or token for it, and does not move
-a task to another account because one is used up.
+numbers for up to a day when it cannot be asked again. Workroom reads no sign-in file or token for it.
 
 A running turn's messages say how much is used as well. They come from inside the task's sandbox, so what they say never
 takes the place of what the program said outside it: it is only shown beside that, named as a turn's. It holds no turn
@@ -2699,7 +2698,8 @@ its reset or a new sign-in; and a program is asked again before a turn that may 
 five minutes old. Held turns wait in the line that is there for room (`engine/turn_line.rs`). Whether the person asked for
 a turn is decided where it starts, and kept with a turn that waits, so neither a restart nor a wait makes a schedule's or
 another agent's turn theirs. It is a courtesy between the person's own turns and not a limit of what an agent can spend:
-a turn that runs is never cut for it.
+a turn that runs is never cut for it. Where the person chose it, a held turn goes on with the next account they
+listed. What the task was is kept until that turn is written, so a stop in between undoes the move (`engine/turn/moving.rs`).
 
 The form that adds a model server asks two things more, each only when the person presses its button, from this
 machine and outside any sandbox, with the key given there or the placeholder: which servers answer at the usual ports of
