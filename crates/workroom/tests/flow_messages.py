@@ -187,8 +187,8 @@ def message_answers(base, others):
           "a wait ends when the other agent ends its turn without answering", str(got)[:400])
     v = turn(asker, f'wr send_message {{"to": {answerer}, "text": "say a note", "wait_seconds": 5}}')
     check(any("wait_seconds goes with needs_reply" in x for x in says(v)), "a note has nothing to wait for", str(says(v)[-1:]))
-    v = turn(asker, f'wr send_message {{"to": {answerer}, "text": "say long", "needs_reply": true, "wait_seconds": 301}}')
-    check(any("wait_seconds is a whole number from 0 to 300" in x for x in says(v)), "a wait is at most five minutes", str(says(v)[-1:]))
+    v = turn(asker, f'wr send_message {{"to": {answerer}, "text": "say long", "needs_reply": true, "wait_seconds": 241}}')
+    check(any("wait_seconds is a whole number from 0 to 240" in x for x in says(v)), "a wait is at most four minutes", str(says(v)[-1:]))
     h.wait(answerer, idle)
 
     # A recipient that waits for the person: list_peers says so, and a wait comes back at once.

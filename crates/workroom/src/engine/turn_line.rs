@@ -1358,6 +1358,7 @@ impl Engine {
         if !left {
             return;
         }
+        self.consent_look_again(&why.text);
         self.line_start_failed(task_id, e, why);
         self.line_soon();
         if e.text("how") != "wake" {
@@ -2685,5 +2686,18 @@ mod tests {
         let (go, _) = e.line_next();
         assert!(go.len() == 1 && go[0].behind && go[0].text("prompt") == "step");
         assert_eq!(go[0].row["anew"], 1);
+    }
+
+    /// A look between the two passes the task by, as it stands in the line still: its messages are for the next look.
+    #[test]
+    fn a_place_left_for_before_you_start_has_the_clock_look_once_more() {
+        let (_dir, e) = engine("line-left-unaccepted", "");
+        let t = task(&e);
+        line_up(&e, t, "p", "workroom", composer::Extra::default());
+        let why = e.require_consent().unwrap_err();
+        e.accept_consent(&crate::consent::hash(&e.facts())).unwrap();
+        assert!(e.consent_again());
+        e.line_start_refused(t.0, &e.line_entry(t.0).unwrap(), &why);
+        assert!(!e.in_line(t.0) && e.consent_again());
     }
 }

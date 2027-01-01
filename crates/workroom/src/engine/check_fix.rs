@@ -35,6 +35,11 @@ const TOLD_LINES: usize = 30;
 const TOLD_OUTPUT: usize = 3000;
 /// How much of the end of that run's output the agent gets back.
 pub(super) const RUN_CHECK_OUTPUT: usize = 12000;
+/// The same of a run that passed. What an agent is told stays in its conversation and is paid for at every later step,
+/// and of a run that passed it reads only the sums at the end; asking once more costs a whole step, so no less.
+const PASSED_OUTPUT: usize = 2000;
+/// Added for an agent that asks for the long end of a run that only the conversation still has.
+const ALL_KEPT: &str = "\n\nThis is all that was kept of its output.";
 /// How long `wait_for` looks for a run one or two above the newest, in case `run_check` was sent in the same step.
 const WAIT_FOR_START: Duration = Duration::from_secs(10);
 /// What Workroom's server tells the agent of the tool, when the project has a check.
@@ -45,9 +50,10 @@ failed tests it names, the end of the output): leave out | tail and | grep. A ru
 while you do other work; wait_for gives you its result.";
 /// Told where a command of the agent's is described: why agents cut their output (the description did not say that it
 /// comes back cut), and what the marks mean. In words that fit a command with no tests in it.
-const SHORT_ALREADY: &str = "You get only the end of the output (its last 12000 bytes) and, before it, the lines from \
-all of it that name a failure, so write the command plainly: `| tail`, `| head` and `| grep` save you nothing here and \
-can cut off what you need. Every part of the command counts, each program of a pipe and each command of a row, and the \
+const SHORT_ALREADY: &str = "You get only the end of the output, its last 12000 bytes, and before it the lines from all \
+of it that name a failure. Of a run that passed and names none you get the last 2000, unless it only reads (`ls`) or you \
+give output \"long\". So write the command plainly: `| tail`, `| head` and `| grep` save you nothing here and can cut \
+off what you need. Every part of the command counts, each program of a pipe and each command of a row, and the \
 result names the part that failed. `passed` means that nothing in it failed. `not known to have passed` means that it \
 ended without an error, and says what is not known (only its last part could be judged, or its output names a \
 failure). The project's own check goes by how its parts ended: when all ended well it has passed, and what its output \
@@ -107,6 +113,7 @@ impl Drop for Leaves<'_> {
                     "Run {} could not be made: Workroom failed on it. Ask for it again.",
                     self.2
                 ),
+                short: None,
                 state: "error",
             },
         );
@@ -356,6 +363,75 @@ pub(super) fn fenced_end(output: &str, lines: usize, bytes: usize) -> String {
     let longest = printed.split(|c| c != '`').map(str::len).max().unwrap_or(0);
     let fence = "`".repeat((longest + 1).max(3));
     format!("{fence}\n{printed}\n{fence}")
+}
+
+/// The last [`PASSED_OUTPUT`] bytes of an output, in its fence, from the start of a line on unless the last line alone is
+/// longer; none where that is all of it.
+fn short_end(output: &str) -> Option<String> {
+    let text = output.trim_end().lines().collect::<Vec<_>>().join("\n");
+    let at = text.len().checked_sub(PASSED_OUTPUT).filter(|at| *at > 0)?;
+    // From the byte before, which may be the break that ends the line before.
+    let mut near = text.as_bytes()[at - 1..].iter();
+    let part_of_a_line = near.position(|b| *b == b'\n').unwrap_or(0);
+    Some(fenced_end(
+        &text,
+        usize::MAX,
+        PASSED_OUTPUT - part_of_a_line,
+    ))
+}
+
+/// The short answer of run `n`, after the words `said`: of one that passed (a quick check: found nothing), with no words
+/// of its own about its end and no failure named in its `output`, and where that leaves something out.
+fn short_answer(n: i64, end: &check::CheckEnd, output: &str, said: &str) -> Option<String> {
+    let how = match end.state {
+        "passed" => "It passed",
+        "nothing" => "It found nothing",
+        _ => return None,
+    };
+    if !end.why.is_empty() || failures(output) != Failures::default() {
+        return None;
+    }
+    let printed = short_end(output)?;
+    Some(format!(
+        "{said}{printed}\n{how}, so this is only the end. More of it: wait_for with {{\"run\": {n}, \"output\": \"long\"}}."
+    ))
+}
+
+/// What the agent is told of run `n`, which ended so: the words `said`, and then the end of what it printed. `kept`: all
+/// that was kept of that, and the `output` told of it. `always_long`: it has no short answer, however it ended.
+pub(super) fn end_told(
+    n: i64,
+    end: &check::CheckEnd,
+    (kept, output): (&str, &str),
+    said: String,
+    always_long: bool,
+) -> End {
+    End {
+        short: (!always_long)
+            .then(|| short_answer(n, end, kept, &said))
+            .flatten(),
+        text: said + &fenced_end(output, usize::MAX, RUN_CHECK_OUTPUT),
+        state: end.state,
+    }
+}
+
+/// Does this call of `run_check` or `wait_for` ask for the long end of the output, whatever way the run ends?
+pub(super) fn long_asked(args: &Value) -> R<bool> {
+    match &args["output"] {
+        Value::Null => Ok(false),
+        Value::String(o) if o == "long" => Ok(true),
+        _ => Err(no(
+            400,
+            "output may only be \"long\", for the long end of what a run printed: leave it out otherwise",
+        )),
+    }
+}
+
+/// `output` among the properties of `run_check`.
+fn output_property() -> Value {
+    json!({"type": "string", "enum": ["long"], "description": "\"long\": the long end of the output if it passes too, \
+        for a command whose output you want to read. It holds for this call alone: where the run goes on by itself, \
+        give it again in wait_for"})
 }
 
 /// The end of a failed check's output as an agent is sent it. Of a check in CI it is what the first failed job's log
@@ -700,6 +776,7 @@ pub(super) fn check_tool(project: &Value, most: Option<Duration>) -> Value {
                 "type": "object",
                 "properties": {
                     "command": {"type": "string", "description": format!("one shell command of at most {} bytes to run there from the top of your work copy, instead of the quick check", check::MAX_COMMAND)},
+                    "output": output_property(),
                 },
                 "additionalProperties": false,
             },
@@ -740,6 +817,7 @@ fn full_tool(most: Option<Duration>) -> Value {
             "type": "object",
             "properties": {
                 "command": {"type": "string", "description": format!("one shell command of at most {} bytes to run in the check's sandbox from the top of your work copy, such as the command for one test file, with no | tail or | grep after it; none runs the project's whole check", check::MAX_COMMAND)},
+                "output": output_property(),
             },
             "additionalProperties": false,
         },
@@ -747,8 +825,8 @@ fn full_tool(most: Option<Duration>) -> Value {
 }
 
 /// How run `n` stands, in words for the agent, and the word for it a program goes by. `why`: what it waits for on the
-/// machine, for one that does.
-fn run_words(n: i64, seen: Seen, why: &str) -> (String, &'static str) {
+/// machine, for one that does. `long`: the long answer of one that has a short one.
+fn run_words(n: i64, seen: Seen, why: &str, long: bool) -> (String, &'static str) {
     match seen {
         // Held back by a restart that waits: the line is gone with the restart, so it does not begin by itself then.
         Seen::Room if why == check_line::SHUT_WORDS => (
@@ -768,7 +846,10 @@ fn run_words(n: i64, seen: Seen, why: &str) -> (String, &'static str) {
             ),
             "waiting",
         ),
-        Seen::Ended(end) => (end.text, end.state),
+        Seen::Ended(end) => (
+            end.short.filter(|_| !long).unwrap_or(end.text),
+            end.state,
+        ),
         Seen::Going(secs) => (
             format!(
                 "Run {n} is not over yet, after {secs} s. It goes on by itself, and nothing you do now changes it: it \
@@ -994,6 +1075,7 @@ impl Engine {
         let task = self.row("tasks", task_id)?;
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
         let given = Self::given_command(&args["command"])?;
+        let long = long_asked(args)?;
         let quick = Self::given_quick(&args["quick"], given.is_some())?;
         let whole = given.is_none();
         // Asked for by name, or the only check the project has.
@@ -1078,7 +1160,7 @@ impl Engine {
         };
         let engine = Arc::clone(self);
         std::thread::spawn(move || engine.make_in_line(&run));
-        let (text, state) = self.run_words(task_id, n, self.check_line.held(task_id, n));
+        let (text, state) = self.run_words(task_id, n, self.check_line.held(task_id, n), long);
         Ok((text, state, n))
     }
 
@@ -1132,6 +1214,7 @@ impl Engine {
         );
         Some(End {
             text: format!("The check was not run. {why}"),
+            short: None,
             state: "error",
         })
     }
@@ -1247,6 +1330,9 @@ impl Engine {
             let mut end = self.make_try(run, place, no_copy.as_deref());
             if run.tries && !matches!(end.state, "error" | "dropped") {
                 end.text.push_str(access::CHECKED_TRIED);
+                if let Some(short) = &mut end.short {
+                    short.push_str(access::CHECKED_TRIED);
+                }
             }
             // The first run took over what was copied ahead for it, or had a build of the agent's own.
             if let Some(copy) = &copy {
@@ -1260,7 +1346,7 @@ impl Engine {
         }
     }
 
-    fn run_words(&self, task_id: i64, n: i64, seen: Seen) -> (String, &'static str) {
+    fn run_words(&self, task_id: i64, n: i64, seen: Seen, long: bool) -> (String, &'static str) {
         let why = match seen {
             // A restart that waits holds it back, whatever else it waits for: its copy, or the run it stands behind.
             Seen::Room | Seen::Waiting { .. } if self.check_line.is_shut() => {
@@ -1290,16 +1376,16 @@ impl Engine {
                 .unwrap_or_else(|| "it is starting".into()),
             _ => String::new(),
         };
-        run_words(n, seen, &why)
+        run_words(n, seen, &why, long)
     }
 
     /// `wait_for` with a run's number: its result, once it ended, or how it stands after `most`, or as soon as another
     /// run that the agent asked for in this turn has ended without having passed: it is named then, and the word for how
-    /// things stand is still that of run `n`.
+    /// things stand is still that of run `n`. `long`: with the long end of its output, if it passed too.
     pub(super) fn wait_for_run(
         &self,
         (task_id, turn_id): (i64, i64),
-        n: i64,
+        (n, long): (i64, bool),
         most: Duration,
         caller: &proxy::Caller,
     ) -> R<(String, &'static str)> {
@@ -1311,11 +1397,12 @@ impl Engine {
             let gone = || !caller.waits();
             let (seen, others) = self.check_line.wait((task_id, n), &asker, left, &gone);
             if seen != Seen::Unknown {
-                let (text, state) = self.run_words(task_id, n, seen);
+                let (text, state) = self.run_words(task_id, n, seen, long);
                 return Ok((others_words(&others) + &text, state));
             }
             if let Some(kept) = self
                 .run_kept(task_id, n)
+                .map(|(text, state)| (text + if long { ALL_KEPT } else { "" }, state))
                 .or_else(|| Some((self.run_cut(task_id, n)?, "dropped")))
             {
                 return Ok(kept);
@@ -1543,6 +1630,7 @@ impl Engine {
                 return End {
                     text: "The quick check could not be made: it had no place on this machine."
                         .into(),
+                    short: None,
                     state: "error",
                 };
             };
@@ -1557,6 +1645,7 @@ impl Engine {
                 )
                 .unwrap_or_else(|e| End {
                     text: e.text,
+                    short: None,
                     state: "error",
                 });
         }
@@ -1587,7 +1676,8 @@ impl Engine {
         );
         self.say_what_is_big(task_id, &mut end, (repo, &run.work));
         let ms = clock.elapsed().as_millis() as i64;
-        let output = check::tail(&redact(&end.output), RUN_CHECK_OUTPUT);
+        let printed = redact(&end.output);
+        let output = check::tail(&printed, RUN_CHECK_OUTPUT);
         let f = failures(&output);
         let secs = format!("{:.1} s", ms as f64 / 1000.0);
         let ended = match end.state {
@@ -1612,14 +1702,14 @@ impl Engine {
                 "check_try": end.state, "run": n, "tried": run.tries, "failing": f.tests, "output": check::tail(&output, 4000),
                 "error": !matches!(end.state, "passed" | "unsure"), "why": end.why, "command": command, "duration_ms": ms}),
         );
-        End {
-            text: format!(
-                "`{command}` {ended}, after {secs}.\n{}\nThe end of its output (text the command wrote):\n{}",
-                failures_list(&f, &output),
-                fenced_end(&output, usize::MAX, RUN_CHECK_OUTPUT)
-            ),
-            state: end.state,
-        }
+        let said = format!(
+            "`{command}` {ended}, after {secs}.\n{}\nThe end of its output (text the command wrote):\n",
+            failures_list(&f, &output)
+        );
+        // What a command that only reads printed is what was asked for. Not `run.light`: that is none too for one that names
+        // a folder of the ready-made build.
+        let reads = looks(command, &[]).is_some();
+        end_told(n, &end, (&printed, &output), said, reads)
     }
 
     /// Nothing is cleared under an agent that works: when its work copy was too big for a run, it is told what is big,
@@ -2559,7 +2649,7 @@ mod tests {
     /// What a wait of task 7 for run `n` is told, in a word when it is an answer and in full when it is a refusal.
     fn waited(e: &Engine, n: i64) -> Result<&'static str, String> {
         let most = Duration::from_millis(20);
-        e.wait_for_run((7, 1), n, most, &proxy::Caller::default())
+        e.wait_for_run((7, 1), (n, false), most, &proxy::Caller::default())
             .map(|(_, state)| state)
             .map_err(|e| e.text)
     }
@@ -2645,6 +2735,15 @@ mod tests {
             "{}",
             err.text
         );
+        // So is an `output` that is not the one word it may be.
+        let err = e
+            .check_call(&called, &json!({"command": "ls", "output": "all"}))
+            .unwrap_err();
+        assert!(
+            err.status == 400 && err.text.contains("\"long\""),
+            "{}",
+            err.text
+        );
         // Exactly at the limit passes command validation (fails later for no running turn).
         let exact = "x".repeat(check::MAX_COMMAND);
         let err = e
@@ -2661,14 +2760,15 @@ mod tests {
         // Three above newest is refused immediately without waiting.
         let t0 = std::time::Instant::now();
         let far = e
-            .wait_for_run((7, 1), 3, Duration::from_secs(5), &caller)
+            .wait_for_run((7, 1), (3, false), Duration::from_secs(5), &caller)
             .unwrap_err();
         assert!(far.text.contains("this task has had none"), "{}", far.text);
         assert!(t0.elapsed() < Duration::from_secs(1));
         // Two waits (1 and 2 above newest) meet their runs given out right behind them.
+        let most = Duration::from_secs(5);
         std::thread::scope(|s| {
-            let w1 = s.spawn(|| e.wait_for_run((7, 1), 1, Duration::from_secs(5), &caller));
-            let w2 = s.spawn(|| e.wait_for_run((7, 1), 2, Duration::from_secs(5), &caller));
+            let w1 = s.spawn(|| e.wait_for_run((7, 1), (1, false), most, &caller));
+            let w2 = s.spawn(|| e.wait_for_run((7, 1), (2, false), most, &caller));
             std::thread::sleep(Duration::from_millis(20));
             assert_eq!(e.join_run(7, "one", false).ok(), Some(1));
             e.check_line.end(
@@ -2676,6 +2776,7 @@ mod tests {
                 1,
                 End {
                     text: "ok".into(),
+                    short: None,
                     state: "passed",
                 },
             );
@@ -2685,12 +2786,120 @@ mod tests {
                 2,
                 End {
                     text: "ok2".into(),
+                    short: None,
                     state: "passed",
                 },
             );
             assert_eq!(w1.join().unwrap().unwrap().1, "passed");
             assert_eq!(w2.join().unwrap().unwrap().1, "passed");
         });
+    }
+
+    #[test]
+    fn only_a_run_that_passed_with_nothing_to_look_into_has_a_short_answer() {
+        let short = |state, why: &str, output: &str| {
+            let (output, why) = (output.to_string(), why.to_string());
+            let end = check::CheckEnd {
+                state,
+                exit_code: Some(0),
+                output: output.clone(),
+                why,
+            };
+            short_answer(7, &end, &output, "It ended:\n")
+        };
+        let more = "More of it: wait_for with {\"run\": 7, \"output\": \"long\"}.";
+        // Lines of 16 bytes, 40,000 in all: 125 of them are 2,000, and one goes for the break that is cut from the end.
+        let long: String = (0..2500).map(|n| format!("line {n:010}\n")).collect();
+        let told = short("passed", "", &long).unwrap();
+        let from = "not shown)\nline 0000002375\nline";
+        assert!(
+            told.starts_with("It ended:\n```\n… (") && told.contains(from),
+            "{told}"
+        );
+        assert!(told.ends_with(&format!(
+            "line 0000002499\n```\nIt passed, so this is only the end. {more}"
+        )));
+        // Where 2,000 bytes begin in the middle of a line, that line is left out.
+        let told = short("nothing", "", &format!("{long}x")).unwrap();
+        assert!(
+            told.contains("not shown)\nline 0000002376\n") && told.contains("It found nothing, so"),
+            "{told}"
+        );
+        // All of it, when it is no longer than that.
+        for whole in [500, PASSED_OUTPUT] {
+            assert_eq!(short("passed", "", &"x".repeat(whole)), None);
+        }
+        // A last line that is longer alone.
+        let told = short("passed", "", &format!("first\n{}\n", "y".repeat(5000))).unwrap();
+        assert!(
+            told.contains(&format!("not shown)\n{}\n```\n", "y".repeat(PASSED_OUTPUT)))
+                && told.ends_with(more),
+            "{told}"
+        );
+        for state in ["failed", "unsure", "error", "found", "dropped"] {
+            assert_eq!(short(state, "", &long), None, "{state}");
+        }
+        assert_eq!(short("passed", "a part was skipped", &long), None);
+        let names = format!("test a::b ... FAILED\n{long}");
+        assert_eq!(short("passed", "", &names), None);
+        // The numbers the tools' words give are those kept to.
+        for most in [RUN_CHECK_OUTPUT, PASSED_OUTPUT] {
+            assert!(SHORT_ALREADY.contains(&format!("last {most}")));
+        }
+    }
+
+    #[test]
+    fn the_long_end_is_told_to_who_asks_for_it_and_each_call_goes_by_its_own_word() {
+        let dir = testdir::TestDir::new("wr", "long-end");
+        let e = Arc::new(crate::engine::tests::engine_in(&dir, ""));
+        let wait = |args: Value| {
+            e.wait_for((1, 7), 1, &args, proxy::Caller::default())
+                .map(|w| w.text)
+                .map_err(|e| (e.status, e.text))
+        };
+        let plain = |n: i64| wait(json!({"run": n, "seconds": 1})).unwrap();
+        let long = |n: i64| wait(json!({"run": n, "seconds": 1, "output": "long"})).unwrap();
+        let n = e.join_run(7, "make", false).ok().unwrap();
+        assert!(e.check_line.my_turn(7, n));
+        // Not over: as without it.
+        assert!(long(n).starts_with("Run 1 is not over yet"), "{}", long(n));
+        let end = |n, short: Option<&str>, state| {
+            let (text, short) = ("all of it".into(), short.map(str::to_string));
+            e.check_line.end(7, n, End { text, short, state });
+        };
+        end(n, Some("its end"), "passed");
+        let told = [plain(n), long(n), long(n), plain(n)];
+        assert_eq!(told, ["its end", "all of it", "all of it", "its end"]);
+        let failed = e.join_run(7, "make", false).ok().unwrap();
+        end(failed, None, "failed");
+        assert_eq!((plain(failed), long(failed)), (long(failed), plain(failed)));
+        // One that only the conversation has.
+        e.emit(
+            8,
+            0,
+            "note",
+            json!({"check_try": "passed", "run": 1, "text": "It passed", "output": "ok"}),
+        );
+        let kept = |long| {
+            let (most, caller) = (Duration::ZERO, proxy::Caller::default());
+            let told = e.wait_for_run((8, 1), (1, long), most, &caller);
+            told.ok().unwrap().0
+        };
+        assert!(kept(false).contains("\nok\n") && !kept(false).contains(ALL_KEPT));
+        assert_eq!(kept(true), kept(false) + ALL_KEPT);
+        // What it may not be, and may not go with.
+        for args in [
+            json!({"run": n, "output": "short"}),
+            json!({"run": n, "output": true}),
+            json!({"message": 1, "output": "long"}),
+            json!({"call": 1, "output": "long"}),
+        ] {
+            let (status, why) = wait(args.clone()).unwrap_err();
+            assert!(
+                status == 400 && why.contains("output") && why.contains("\"long\""),
+                "{args}: {why}"
+            );
+        }
     }
 
     /// Every end word but the two good ones, in words for the agent; and the state is that of the run it waits for, which
@@ -2705,13 +2914,15 @@ mod tests {
             n
         };
         let end = |n, state| {
-            let text = "M's own result".into();
-            e.check_line.end(7, n, End { text, state });
+            let (text, short) = ("M's own result".into(), None);
+            e.check_line.end(7, n, End { text, short, state });
         };
         let wait = |n| {
             let caller = proxy::Caller::default();
             let most = Duration::from_secs(60);
-            e.wait_for_run((7, 1), n, most, &caller).ok().unwrap()
+            e.wait_for_run((7, 1), (n, false), most, &caller)
+                .ok()
+                .unwrap()
         };
         let ends = [
             ("failed", "it failed"),
@@ -2742,7 +2953,7 @@ mod tests {
             let (seen, others) =
                 e.check_line
                     .wait((7, waits), &asker, Duration::from_secs(60), &|| false);
-            let (text, stands) = e.run_words(7, waits, seen);
+            let (text, stands) = e.run_words(7, waits, seen, false);
             assert_eq!(
                 (others, stands),
                 (vec![(first, state)], "waiting"),
@@ -2761,7 +2972,7 @@ mod tests {
         }
         // Once it has copied the work, it says so.
         e.check_line.copied(7, last);
-        let (text, _) = e.run_words(7, last, e.check_line.seen(7, last));
+        let (text, _) = e.run_words(7, last, e.check_line.seen(7, last), false);
         assert!(text.contains("nothing you do now changes it"), "{text}");
     }
 
@@ -2795,7 +3006,12 @@ mod tests {
         let n = e.join_run(task, "make", false).ok().unwrap();
         e.check_line.asked_in(task, n, 1);
         let (text, state) = e
-            .wait_for_run((task, 1), n, Duration::ZERO, &proxy::Caller::default())
+            .wait_for_run(
+                (task, 1),
+                (n, false),
+                Duration::ZERO,
+                &proxy::Caller::default(),
+            )
             .ok()
             .unwrap();
         assert!(

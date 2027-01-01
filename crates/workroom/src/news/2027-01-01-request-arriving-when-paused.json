@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "10:39",
+  "kind": "fixed",
+  "title": "A press is not lost when Workroom is paused for a moment",
+  "body": "What you pressed is now done also when Workroom was stopped for a moment, and went on, while the press was just arriving.",
+  "open": "",
+  "moved": []
+}

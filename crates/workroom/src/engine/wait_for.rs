@@ -54,6 +54,7 @@ pub(super) fn wait_tool(runs: bool, messages: bool, calls: bool, most: i64) -> V
         what.push("the result of a run of run_check (run)");
         properties["run"] =
             json!({"type": "integer", "description": "the run's number, as run_check gave it"});
+        properties["output"] = json!({"type": "string", "enum": ["long"], "description": "with run: \"long\" gives the long end of its output if it passed too, where you get a short one otherwise"});
     }
     if messages {
         what.push("the answer to a message you sent with needs_reply (message)");
@@ -103,11 +104,17 @@ impl Engine {
                 .filter(|s| (1..=most).contains(s))
                 .ok_or_else(|| no(400, format!("seconds is a whole number from 1 to {most}")))?,
         };
+        let long = check_fix::long_asked(args)?;
         let of = |key: &str| args[key].as_i64();
         match (of("run"), of("message"), of("call")) {
+            (None, Some(_), None) | (None, None, Some(_)) if long => Err(no(
+                400,
+                "output \"long\" goes with run alone: a message or a call has no long end to ask for",
+            )),
             (Some(n), None, None) => {
                 let most = Duration::from_secs(seconds as u64);
-                let (text, state) = self.wait_for_run((task_id, turn_id), n, most, &caller)?;
+                let (text, state) =
+                    self.wait_for_run((task_id, turn_id), (n, long), most, &caller)?;
                 Ok(Waited {
                     text,
                     run: Some((n, state)),
@@ -180,7 +187,7 @@ mod tests {
     #[test]
     fn the_tool_names_only_what_the_agent_can_wait_for() {
         let props = |t: &Value| t["inputSchema"]["properties"].clone();
-        let both = wait_tool(true, true, false, 300);
+        let both = wait_tool(true, true, false, messages::MAX_WAIT);
         assert!(props(&both)["run"].is_object() && props(&both)["message"].is_object());
         let one = wait_tool(false, true, false, 50);
         assert!(props(&one)["run"].is_null() && props(&one)["seconds"]["maximum"] == 50);

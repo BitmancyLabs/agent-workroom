@@ -212,9 +212,9 @@ The command runs files of the agent's own copy of the work, its scripts and its 
 
 ## What Workroom makes of it
 
-What the command prints is what the agent gets at its end, and what you see in the conversation as it comes. Workroom
-does not read it: when your command says how many things it looked at, that is passed on, and nothing is guessed.
-How it ends says the rest:
+The end of what the command prints is what the agent gets, and what you see in the conversation. When it found nothing and
+names no failure, the agent gets only a short end, and more if it asks. Where your command says how many things it looked
+at, that is passed on, and nothing is guessed. How it ends says the rest:
 
 - `0`: it found nothing in what it looked at
 - `126` or `127` (a program that is not there or could not be started), and `129` to `159` (how a shell says that a signal

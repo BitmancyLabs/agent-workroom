@@ -76,11 +76,13 @@ fn arguments_of(args: &[String]) -> Value {
 
 /// Ask for the run, and wait for it to end: the tool comes back while a long run goes on, or waits in line, and
 /// `wait_for` then gives its result. A shell command is over when its work is, so this one stays; it says on standard
-/// error when its run waits for another, and for which.
+/// error when its run waits for another, and for which. Who runs it has no `wait_for` to ask for more of the output with,
+/// so it always asks for the long end.
 fn to_the_end(
-    arguments: Value,
+    mut arguments: Value,
     ask: impl Fn(&str, Value) -> Result<Value, String>,
 ) -> Result<Value, String> {
+    arguments["output"] = json!("long");
     let mut answer = ask("run_check", arguments)?;
     let mut told = false;
     loop {
@@ -98,7 +100,7 @@ fn to_the_end(
             );
         }
         let run = run.clone();
-        answer = ask("wait_for", json!({ "run": run }))?;
+        answer = ask("wait_for", json!({"run": run, "output": "long"}))?;
     }
 }
 
@@ -231,11 +233,14 @@ mod tests {
             Ok(stands(states[asked.borrow().len() - 1]))
         });
         assert_eq!(outcome(end), ("failed".into(), 1));
-        let wait = ("wait_for".to_string(), json!({"run": 4}));
+        let wait = ("wait_for".to_string(), json!({"run": 4, "output": "long"}));
         assert_eq!(
             asked.into_inner(),
             vec![
-                ("run_check".to_string(), json!({"command": "make"})),
+                (
+                    "run_check".to_string(),
+                    json!({"command": "make", "output": "long"})
+                ),
                 wait.clone(),
                 wait
             ]

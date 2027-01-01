@@ -177,7 +177,7 @@ impl Engine {
                    OR (key LIKE 'cross-%' AND NOT EXISTS (SELECT 1 FROM crossings x WHERE x.from_task = ?2 AND x.state = 'open' AND notices.key = 'cross-' || x.id)) \
                    OR (key LIKE 'held-%' AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.to_task = ?2 AND m.state = 'held' AND notices.key = 'held-' || m.id)) \
                    OR (kind IN ('ready', 'failed', 'interrupted', 'made') \
-                       AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = ?2 AND (t.state IN ('merged', 'done', 'discarded', 'working') OR t.archived_ts >= notices.ts))))",
+                       AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = ?2 AND (t.state IN ('merged', 'done', 'discarded', 'working') OR t.archived_ts - t.archived_working >= notices.ts))))",
                 params![at, task_id],
             )
         });

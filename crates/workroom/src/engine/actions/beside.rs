@@ -85,11 +85,12 @@ impl Engine {
         let Some(check) = check_of(&at.step) else {
             return Value::Null;
         };
-        let last =
-            self.last_ended_check(at.task_id, check == RUN_QUICK_CHECK, "state != 'running'");
         // As for a step that only waits for the check (`act_run_check`).
-        json!({"check": check, "from": if chain.cause.by == "again" { last } else { 0 }, "after": last, "moves": chain.moves,
-            "stop_rest_on": at.step["stop_rest_on"]})
+        let mut beside = self.which_answer(at.task_id, check == RUN_QUICK_CHECK, chain);
+        beside["check"] = json!(check);
+        beside["moves"] = json!(chain.moves);
+        beside["stop_rest_on"] = at.step["stop_rest_on"].clone();
+        beside
     }
 
     /// The step's agent begins, or stands in line to: start the check beside it, unless one has looked at this commit
@@ -105,6 +106,7 @@ impl Engine {
         }
         if let Look::Start(started) = self.check_says(&task, &beside) {
             if self.start_for_step(task_id, &beside).is_ok() {
+                self.says_once_more(task_id, &beside, &started);
                 self.flow_put(task_id, |f| {
                     if f["running"]["beside"].is_object() {
                         f["running"]["beside"]["started"] = started;
@@ -164,7 +166,7 @@ impl Engine {
             f["why"] = json!("");
             f["running"] = json!({"action": action_of(beside), "step": ran["step"], "trigger": "turn_end", "since": now(),
                 "from": beside["from"], "after": beside["after"], "started": beside["started"],
-                "moves": beside["moves"], "cut": true});
+                "once_more": beside["once_more"], "moves": beside["moves"], "cut": true});
         });
         self.flow_state(task_id);
     }
@@ -293,7 +295,7 @@ impl Engine {
             f["why"] = json!("");
             f["running"] = json!({"action": action, "step": at.step_id(), "trigger": at.trigger, "since": now(),
                 "from": beside["from"].as_i64().unwrap_or(0), "after": after, "started": beside["started"],
-                "moves": chain.moves, "said": {"word": word, "about": about}});
+                "once_more": beside["once_more"], "moves": chain.moves, "said": {"word": word, "about": about}});
         });
         self.flow_log(
             at,

@@ -69,9 +69,10 @@ def stop_rest(base, others):
         stops = [(e["actor"], e["detail"].get("program_was_running")) for e in h.entries("session.stop", task=a)]
         check(stops and all(who == "workroom" for who, _ in stops), "the record says that Workroom ended the turn, not the person", json.dumps(stops))
 
-        # The second round changed nothing, so the check of that very commit is known: its agent is not started at all.
-        check(len(ran(a)) == 1 and len(v["turns"]) == 3 and any(e["detail"].get("result") == "not needed" for e in h.entries("workflow.action", task=a)),
-              "a commit whose check has failed already is not read again", json.dumps([ran(a), turns(v)]))
+        # The second round changed nothing: the old failure does not end the reader's turn at its start, the check runs once more.
+        unread = lambda: [e for e in h.entries("workflow.action", task=a) if e["detail"].get("result") == "not needed"]
+        check(ran(a) == ["failed"] * 2 and len(v["turns"]) == 4 and turns(v)[3] == cut and not unread() and sum("so it runs once more" in n for n in notes(v)) == 1,
+              "a failure that was followed is looked at once more beside the reader", json.dumps([ran(a), turns(v), notes(v)])[:1500])
 
         # The person sends the item there again: the old failure settles the step as before, and the item says what helps.
         helps = lambda v: [(e["data"]["text"], e["data"].get("warn")) for e in v["events"] if e["kind"] == "note" and "(Run the check)" in e["data"].get("text", "")]
@@ -80,17 +81,19 @@ def stop_rest(base, others):
         v = h.wait(a, lambda v: len(way(a)) > 6 and yours(v), secs=60)
         check(helps(v) == [("The project's check failed on this version before, so this step's agent was not started. If that was not the work's doing, run the check again (Run the check), then choose this again.", True)],
               "a person's choice that an old failure settles says so once, with what helps", json.dumps([way(a), notes(v)])[:1500])
-        check(way(a)[5:] == ["review", "build", "review", "build", "review", "decide"] and len(ran(a)) == 1 and len(v["turns"]) == 5,
-              "the item goes on as before: only the builder is called, and the check is not run again by itself", json.dumps([way(a), ran(a), turns(v)]))
+        check(way(a)[5:] == ["review", "build", "review", "build", "review", "decide"] and len(ran(a)) == 2 and len(v["turns"]) == 6 and len(unread()) == 3,
+              "after two failures of one commit only the builder is called, and the check is not run again by itself", json.dumps([way(a), ran(a), turns(v)]))
 
         # A check that ended with no result is told as that, not as a failure.
         unsure = project("repo-sr-unsure", "true & echo began")
         u = start(unsure, "No result", "unsure")
         v = end(u)
         check(way(u) == ["build", "review", "decide"] and ran(u) == ["unsure"] and helps(v) == [], "a check without a result settles the step, and says nothing new where no person chose it", json.dumps([way(u), ran(u), notes(v)])[:900])
-        h.ok("POST", f"/api/tasks/{u}/outcome", {"word": "again"})
-        v = h.wait(u, lambda v: len(way(u)) > 4 and yours(v), secs=60)
-        check(way(u)[3:] == ["review", "decide"] and len(helps(v)) == 1 and helps(v)[0][0].startswith("The project's check gave no result on this version before, so"),
+        # Looked at once more, and then known.
+        for times in (1, 2):
+            h.ok("POST", f"/api/tasks/{u}/outcome", {"word": "again"})
+            v = h.wait(u, lambda v: len(way(u)) > 2 + 2 * times and yours(v), secs=60)
+        check(way(u)[3:] == ["review", "decide"] * 2 and ran(u) == ["unsure"] * 2 and len(helps(v)) == 1 and helps(v)[0][0].startswith("The project's check gave no result on this version before, so"),
               "a person's choice that a check without a result settles says that", json.dumps([way(u), helps(v)]))
 
         # The agent wants changes while the check runs: the check is stopped and the item goes back.
@@ -142,7 +145,7 @@ def stop_rest(base, others):
         check(len(v["turns"]) == 1 and any("which waited in line, is not started" in n for n in notes(v)), "an agent that waits in line is not started once the check has failed", json.dumps([turns(v), notes(v)])[:900])
         h.ok("POST", f"/api/tasks/{other}/stop")
         v = end(f)
-        check(way(f) == ["build", "review", "build", "review", "decide"] and len(v["turns"]) == 2, "and the item goes on as from any failed check", json.dumps([way(f), turns(v)]))
+        check(way(f) == ["build", "review", "build", "review", "decide"] and len(v["turns"]) == 3, "and the item goes on as from any failed check", json.dumps([way(f), turns(v)]))
     except Exception:  # noqa: BLE001 -- a part that breaks is a failed check, with why
         import traceback
         check(False, "the stop_rest part ran to its end", traceback.format_exc())

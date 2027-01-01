@@ -76,7 +76,10 @@ pub const MAX_CHARS: usize = 16_000;
 pub const MAX_UNREAD: i64 = 50;
 /// The longest an agent may wait in `send_message` for the answer to its question, in seconds: Claude Code, which
 /// Workroom tells to wait longer than this for the call ([`agent::mcp::WORKROOM_TIMEOUT_MS`]).
-pub const MAX_WAIT: i64 = 300;
+/// For many accounts the model's server keeps a conversation for five minutes after each request (Claude Code's
+/// documentation, "How Claude Code uses prompt caching", section "Cache lifetime"), and the next request after that pays
+/// for all of it anew. So a wait ends well before them, with time for the model to ask for it and to go on.
+pub const MAX_WAIT: i64 = 240;
 /// The same for another program, which ends a request to a server over HTTP when it chooses (Claude Code's own
 /// default is 60 seconds): a wait it gives up on would give the answer to nobody.
 pub const MAX_WAIT_OTHER: i64 = 50;

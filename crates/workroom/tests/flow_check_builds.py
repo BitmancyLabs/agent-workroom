@@ -109,8 +109,10 @@ def check_builds(base, others):
     # A command that waits its turn is not run either once that is chosen.
     h.ok("POST", f"/api/projects/{p}/settings", {"key": "rules.commands", "value": "ask"})
     at = copies.parent / "checks"
-    t = new(p, "wrs " + json.dumps([["run_check", {"command": "touch at-gate; while [ ! -e go ]; do sleep 0.1; done"}], ["run_check", {"command": "echo of its own"}]]))
-    until(lambda: [*at.glob(f"a{t}/work/at-gate")], "the first command of the agent's runs")
+    # Both stand at the gate, as either may come first: that one runs, and the other waits.
+    stands = "touch at-gate; while [ ! -e go ]; do sleep 0.1; done"
+    t = new(p, "wrs " + json.dumps([["run_check", {"command": stands}], ["run_check", {"command": f"{stands} # the other"}]]))
+    until(lambda: [*at.glob(f"a{t}/work/at-gate")], "one of the agent's two commands to run")
     h.wait(t, lambda v: any(e["data"].get("check_try") == "waiting" for e in v["events"]))
     h.ok("POST", f"/api/projects/{p}/settings", {"key": "rules.commands", "value": "deny"})
     [gate] = at.glob(f"a{t}/work/at-gate"); (gate.parent / "go").write_text("")

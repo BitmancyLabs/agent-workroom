@@ -116,7 +116,12 @@ jobs:
         run: python3 tests/install/service_live.py "$HOME/.local/bin/workroom"
 
   quick-start:
-    # What main publishes, not this checkout: only the script itself is from here.
+    # What main publishes, not this checkout: only the script itself is from here. Quick start speaks of Debian and of
+    # Fedora too, so all three run here. The 30 minutes are each image's own.
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [ubuntu:24.04, debian:13, fedora:45]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -126,7 +131,10 @@ jobs:
         # A container cannot load an AppArmor profile, so the one step of a new Ubuntu that lets the sandbox start is not
         # tried here: the job `service` tries it.
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - name: Run the published Quick start
+      - name: "Run the published Quick start on ${{ matrix.image }}"
+        env:
+          # The image is not written into the command.
+          QUICK_START_IMAGE: ${{ matrix.image }}
         run: bash tests/install/quick_start.sh --published
 
   tests-arm64:
