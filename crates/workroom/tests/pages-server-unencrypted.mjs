@@ -1,6 +1,6 @@
 // seconds: 6
 // needs the network: this machine's own address on a private network stands for another computer there
-// fits: crates/workroom/src/engine/model_server/* crates/workroom/web-app/src/pages/model-servers.tsx crates/workroom/web-app/src/pages/server-password.tsx crates/workroom/web-app/src/pages/account-dialog.tsx
+// fits: crates/workroom/src/engine/model_server/* crates/workroom/web-app/src/pages/model-servers.tsx crates/workroom/web-app/src/pages/server-password.tsx crates/workroom/web-app/src/pages/account-dialog.tsx crates/workroom/web-app/src/lib/modelServer.ts crates/workroom/web-app/src/lib/accountForm.ts crates/workroom/web-app/src/lib/accountSave.ts
 // A model server on another computer of a private network, with no https: the key waits for a yes, which is asked with what
 // it means, and holds for that server alone.
 //   node pages-server-unencrypted.mjs WORKROOM [PICTURE-FOLDER]

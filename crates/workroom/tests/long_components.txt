@@ -6,7 +6,7 @@ pages/Board.tsx Lanes 190
 pages/CardPanel.tsx CardPanel 110
 pages/ProjectMemory.tsx MemoryCard 110
 pages/Team.tsx RoomView 120
-pages/account-dialog.tsx AccountDialog 340
+pages/account-dialog.tsx AccountDialog 250
 pages/added-tools.tsx ToolDialog 130
 pages/model-servers.tsx FindServers 110
 pages/workflows/Editor.tsx Editor 150

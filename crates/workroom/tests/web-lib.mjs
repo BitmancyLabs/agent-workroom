@@ -1,6 +1,7 @@
 // The page's helpers that need no browser, judged here in Node: each file of web-app/src/lib named below is made
 // JavaScript with the TypeScript the page is built with, then imported. A file named here imports packages only (from
 // web-app/node_modules, where the JavaScript is written), not other files of the page.
+// fits: crates/workroom/web-app/src/lib/accountForm.ts crates/workroom/web-app/src/lib/accountSave.ts crates/workroom/web-app/src/lib/modelServer.ts
 //   node web-lib.mjs                       (after `npm ci` in crates/workroom/web-app)
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -1438,6 +1439,330 @@ try {
     assert.equal(accounts.serverPlace({ base_url: "http://192.0.2.7:8000" }), "At 192.0.2.7, uses no plan");
     assert.equal(accounts.serverAddress({ base_url: at, runs_on: "Workstation" }), `On Workstation, through ${at}`);
     assert.equal(accounts.serverAddress({ base_url: at }), at);
+  });
+  // The account's form rules (lib/accountForm.ts), the model server's address helpers (lib/modelServer.ts) and the
+  // save's requests (lib/accountSave.ts): the rules of pages/account-dialog.tsx and pages/model-servers.tsx, judged
+  // without a browser. The save goes through calls this test stands in for.
+  const serverRules = await load("modelServer");
+  const formRules = await load("accountForm", {
+    "@/components/app/form": "export const NAME_FIRST = 'Give it a name first.';",
+    "./accounts": 'export * from "./accounts.mjs";',
+    "./modelServer": 'export * from "./modelServer.mjs";',
+  });
+  const saveRules = await load("accountSave", {
+    "./accounts": 'export * from "./accounts.mjs";',
+    "./accountForm": 'export * from "./accountForm.mjs";',
+  });
+  const kinds = [
+    { kind: "claude", name: "Claude Code", ways: ["signin"], movable_login: true, login_dir_variable: null, login_dir: null, needs_model_server: false, program: "claude" },
+    { kind: "codex", name: "Codex", ways: ["signin"], movable_login: false, login_dir_variable: null, login_dir: null, needs_model_server: false, program: "codex" },
+    { kind: "acp", name: "Any ACP agent", ways: ["signin"], movable_login: false, login_dir_variable: null, login_dir: null, needs_model_server: false, program: null },
+    { kind: "model", name: "Model only", ways: ["key", "server"], movable_login: false, login_dir_variable: null, login_dir: null, needs_model_server: true, program: null },
+  ];
+  const apis = [
+    { word: "anthropic", name: "Anthropic", short: "Anthropic", host: "api.anthropic.com", kind: "claude", keys_page: "https://console.anthropic.com" },
+    { word: "openai", name: "OpenAI", short: "OpenAI", host: "api.openai.com", kind: "model", keys_page: "https://platform.openai.com" },
+  ];
+  const here = [{ kind: "claude", found: true }, { kind: "codex", found: false }];
+  const serverAccount = { id: "s1", label: "My server", kind: "model", api: null, base_url: "http://192.0.2.50:8000", key_header: null, key: null, model: "llama-3", context_tokens: 131072, wants_password: true };
+  check("two addresses name one model server when they agree on host, port and how it is spoken to, each said where it counts", () => {
+    assert.equal(serverRules.sameServer("192.0.2.50:8000", "http://192.0.2.50:8000"), true);
+    assert.equal(serverRules.sameServer("192.0.2.50:8000", "http://192.0.2.50:8001"), false);
+    assert.equal(serverRules.sameServer("http://example.com", "https://example.com"), false);
+    // A port left unsaid is not a port said: only "port left out" takes one for the other's.
+    assert.equal(serverRules.sameServer("192.0.2.50", "http://192.0.2.50:8000"), false);
+    assert.equal(serverRules.sameServer("192.0.2.50", "http://192.0.2.50:8000", "port left out"), true);
+    // "any port" counts the computer, but for this one's own address, where a port may lead to another.
+    assert.equal(serverRules.sameServer("example.com:8000", "http://example.com:9000", "any port"), true);
+    assert.equal(serverRules.sameServer("example.com:8000", "http://example.com:9000"), false);
+    assert.equal(serverRules.sameServer("localhost:8000", "http://localhost:9000", "any port"), false);
+  });
+  check("a picked model's account is named for its model and where it runs, numbered when another has the name", () => {
+    const at = { base_url: "http://192.0.2.50:8000", model: "llama-3", program: null };
+    assert.equal(serverRules.suggestedName(at, []), "llama-3 on 192.0.2.50");
+    assert.equal(serverRules.suggestedName({ base_url: "http://localhost:8000", model: "qwen", program: null }, []), "qwen on this machine");
+    // A model's path is left out of the name, and its program is said when there is one.
+    assert.equal(serverRules.suggestedName({ base_url: "http://192.0.2.50:8000", model: "org/llama-3", program: "claude" }, ["llama-3 on 192.0.2.50"]), "llama-3 on 192.0.2.50 (claude)");
+    // The port says which of two on one computer, and a number follows.
+    assert.equal(serverRules.suggestedName(at, ["llama-3 on 192.0.2.50", "llama-3 on 192.0.2.50 (8000)"]), "llama-3 on 192.0.2.50 (8000, 2)");
+    // A name longer than an account can hold loses its middle, its end kept.
+    const long = serverRules.suggestedName({ base_url: "http://192.0.2.50:8000", model: "m".repeat(70), program: null }, []);
+    assert.equal(long.length, 60);
+    assert.ok(long.includes("…"));
+  });
+  check("a new account's form starts as a login of a program here, or as a model server where none is", () => {
+    assert.equal(formRules.startOf(null, kinds, here).way, "signin");
+    assert.equal(formRules.startOf(null, kinds, here).kind, "claude");
+    const away = [{ kind: "claude", found: false }, { kind: "codex", found: false }];
+    const server = formRules.startOf(null, kinds, away);
+    assert.equal(server.way, "server");
+    assert.equal(server.kind, "model");
+    // With no programs asked yet, nothing is hidden: the login form stands.
+    assert.equal(formRules.startOf(null, kinds, []).way, "signin");
+  });
+  check("an account's form says its way and what it holds, a key's provider and its API, an agent's program written", () => {
+    const keyAccount = { id: "k1", label: "Anthropic", kind: "claude", api: "anthropic", base_url: null, key_header: null, key: { set: true }, wants_password: false, model: null, context_tokens: null, orgs: ["acme"] };
+    const f = formRules.formOf(keyAccount);
+    assert.equal(f.way, "key");
+    assert.equal(f.keyMode, "provider");
+    assert.equal(f.api, "anthropic");
+    assert.equal(f.base_url, "");
+    assert.equal(f.orgs, "acme");
+    const s = formRules.formOf(serverAccount);
+    assert.equal(s.way, "server");
+    assert.equal(s.keepPassword, true);
+    assert.equal(s.context_tokens, "131072");
+    assert.equal(s.model, "llama-3");
+    // An ACP agent of a program Workroom does not know has its program written.
+    const acp = formRules.formOf({ id: "a1", label: "Agent", kind: "acp", program: "my-agent", api: null, base_url: null, key_header: null, key: null, sign_in_file: "agent.json", args: "--x", egress: "none" });
+    assert.equal(acp.program, "my-agent");
+    assert.equal(acp.login_file, "agent.json");
+  });
+  check("what a save sends names every key, empty where it does not apply, and trims what the person typed", () => {
+    const f = { ...formRules.startOf(null, kinds, here), way: "server", base_url: "  http://192.0.2.50:8000 ", model: " llama-3 ", runs_on: " Workstation ", context_tokens: " 131072 ", keepPassword: true };
+    const body = formRules.bodyOf(f, kinds, apis);
+    assert.equal(body.base_url, "http://192.0.2.50:8000");
+    assert.equal(body.model, "llama-3");
+    assert.equal(body.runs_on, "Workstation");
+    assert.equal(body.context_tokens, 131072);
+    assert.equal(body.wants_password, "true");
+    assert.equal(body.api, "");
+    assert.equal(body.key_header, "");
+    assert.equal(body.login_dir, "");
+    // The yes to send it unencrypted says something only of a plain address: an https address is encrypted anyway,
+    // so there the yes says nothing and the body says "true" all the same.
+    assert.equal(formRules.bodyOf({ ...f, unencrypted: true }, kinds, apis).wants_password, "unencrypted");
+    assert.equal(formRules.bodyOf({ ...f, unencrypted: true, base_url: "https://192.0.2.50:8000" }, kinds, apis).wants_password, "true");
+    // A login of a program Workroom knows sends its folder only when the folder can move.
+    const login = formRules.bodyOf({ ...formRules.startOf(null, kinds, here), login_dir: " ~/.claude " }, kinds, apis);
+    assert.equal(login.kind, "claude");
+    assert.equal(login.login_dir, "~/.claude");
+    assert.equal(login.program, "");
+    assert.equal(login.model, "");
+    // A program Workroom does not know is started with the words, network and sign-in its account names.
+    const open = formRules.bodyOf({ ...formRules.startOf(null, kinds, here), kind: "acp", program: "my-agent", args: " --x ", egress: " none ", login_file: " agent.json " }, kinds, apis);
+    assert.equal(open.program, "my-agent");
+    assert.equal(open.args, "--x");
+    assert.equal(open.egress, "none");
+    assert.equal(open.login_file, "agent.json");
+  });
+  check("what a save changes of an account names each key that differs, and a key's yes again for another address", () => {
+    const before = { base_url: "http://192.0.2.50:8000", model: "llama-3", label: "Mine", wants_password: "" };
+    assert.deepEqual(formRules.changedOf({ ...before, label: "Theirs" }, before), { label: "Theirs" });
+    // The same yes for another address is said again, though the yes itself did not change.
+    const again = { base_url: "http://192.0.3.1:8000", model: "llama-3", label: "Mine", wants_password: "true" };
+    assert.deepEqual(formRules.changedOf(again, { ...again, base_url: "http://192.0.2.50:8000" }), { base_url: "http://192.0.3.1:8000", wants_password: "true" });
+  });
+  check("the program a key account runs speaks its provider's API, or the form names for a gateway", () => {
+    const key = { ...formRules.startOf(null, kinds, here), way: "key", keyMode: "provider", api: "openai" };
+    assert.equal(formRules.keyKind(key, kinds, apis), "model");
+    assert.equal(formRules.keyKind({ ...formRules.startOf(null, kinds, here), way: "key", keyMode: "provider", api: "anthropic" }, kinds, apis), "claude");
+    // A gateway runs as the program the form names when that is a key kind, else as the first.
+    assert.equal(formRules.keyKind({ ...formRules.startOf(null, kinds, here), way: "key", keyMode: "gateway", kind: "model" }, kinds, apis), "model");
+    assert.equal(formRules.keyKind({ ...formRules.startOf(null, kinds, here), way: "key", keyMode: "gateway", kind: "codex" }, kinds, apis), "model");
+  });
+  check("what is missing before the server is asked is said in words, and a complete form says nothing", () => {
+    const start = formRules.startOf(null, kinds, here);
+    const full = { ...start, way: "server", label: "Mine", base_url: "http://192.0.2.50:8000", model: "llama-3", context_tokens: "131072" };
+    const said = (f, at = start) => formRules.missingIn(f, kinds, apis, at);
+    assert.deepEqual(said(full), {});
+    assert.equal(said({ ...full, label: "" }).label, "Give it a name first.");
+    assert.match(said({ ...full, base_url: "" }).base_url, /the server’s address/);
+    assert.match(said({ ...full, model: "" }).model, /Find its models/);
+    assert.equal(said({ ...full, context_tokens: "lots" }).context_tokens, "A whole number, such as 131072.");
+    assert.equal(said({ ...full, password: "two words" }).password, "A key is one word, with no space in it.");
+    // A kept key is for the address it was kept for: another address says it again.
+    assert.match(said({ ...full, keepPassword: true, password: "", base_url: "http://192.0.3.1:8000" }).password, /The kept one is for the old address alone/);
+    // A key of a gateway says its header; a program Workroom does not know is named by the person.
+    const gateway = { ...start, way: "key", keyMode: "gateway", label: "G", base_url: "http://192.0.2.50:8000", key_header: "" };
+    assert.equal(said(gateway).key_header, "Say which header takes the key, such as authorization.");
+    assert.match(said({ ...start, kind: "acp", label: "A" }).program, /Say which program: Any ACP agent has no usual name/);
+  });
+  check("a pick of a model server fills the form, keeping what the person typed and nothing of another server", () => {
+    const start = formRules.startOf(null, kinds, here);
+    const f = { ...start, way: "server", label: "", base_url: "http://old:1", model: "old-model", context_tokens: "999", runs_on: "Workstation", password: "keepme", unencrypted: true };
+    const p = { base_url: "http://192.0.2.50:8000", model: "llama-3", context: null, program: null, password: null };
+    const r = formRules.pickedInto(f, p, "", []);
+    assert.equal(r.label, "llama-3 on 192.0.2.50");
+    assert.equal(r.model, "llama-3");
+    // A size the server does not say is left empty, never the last pick's.
+    assert.equal(r.context_tokens, "");
+    // The key's yes and the computer it runs on are for one server alone.
+    assert.equal(r.unencrypted, false);
+    assert.equal(r.runs_on, "");
+    // A key the pick does not say leaves the form's own.
+    assert.equal(r.password, "keepme");
+    // A name the person typed is kept; the one the last pick suggested is not theirs.
+    assert.equal(formRules.pickedInto({ ...f, label: "Mine" }, p, "llama-3 on 192.0.2.50", []).label, "Mine");
+    assert.equal(formRules.pickedInto({ ...f, label: "llama-3 on 192.0.2.50" }, p, "llama-3 on 192.0.2.50", []).label, "llama-3 on 192.0.2.50");
+    // The same server keeps the key's yes and the computer, a port left out notwithstanding. An address with no port
+    // says nothing of one; one spoken to as http says port 80, and that is another server.
+    const same = formRules.pickedInto({ ...f, base_url: "192.0.2.50" }, p, "", []);
+    assert.equal(same.unencrypted, true);
+    assert.equal(same.runs_on, "Workstation");
+    // The same computer, another port: "Computer it runs on" stays, but not for this one's own address, where a port
+    // may lead to another.
+    const port = formRules.pickedInto({ ...f, base_url: "192.0.2.50:8000" }, { ...p, base_url: "http://192.0.2.50:9000" }, "", []);
+    assert.equal(port.runs_on, "Workstation");
+    assert.equal(formRules.pickedInto({ ...f, base_url: "localhost:8000" }, { ...p, base_url: "http://localhost:9000" }, "", []).runs_on, "");
+  });
+  check("\"Try it\" fills an empty size of a new account, and only for the address and model it asked", () => {
+    const f = { ...formRules.startOf(null, kinds, here), way: "server", base_url: " http://192.0.2.50:8000 ", model: " llama-3 ", context_tokens: "" };
+    assert.equal(formRules.triedInto(f, { base_url: "http://192.0.2.50:8000", model: "llama-3" }, 131072, false).context_tokens, "131072");
+    // A field that is filled keeps what it says.
+    assert.equal(formRules.triedInto({ ...f, context_tokens: "999" }, { base_url: "http://192.0.2.50:8000", model: "llama-3" }, 131072, false).context_tokens, "999");
+    // Another model's size is left out.
+    assert.equal(formRules.triedInto(f, { base_url: "http://192.0.2.50:8000", model: "qwen" }, 131072, false).context_tokens, "");
+    // An account that is there keeps what it says.
+    assert.equal(formRules.triedInto(f, { base_url: "http://192.0.2.50:8000", model: "llama-3" }, 131072, true).context_tokens, "");
+  });
+  check("the kept key is asked for while nothing else is typed and the address is still that server's", () => {
+    const start = formRules.formOf(serverAccount);
+    const f = { ...start, keepPassword: true, password: "" };
+    assert.equal(formRules.keptKeyOf(f, start, "s1"), "s1");
+    assert.equal(formRules.keptKeyOf({ ...f, password: "typed" }, start, "s1"), "");
+    assert.equal(formRules.keptKeyOf({ ...f, base_url: "http://192.0.3.1:8000" }, start, "s1"), "");
+    assert.equal(formRules.keptKeyOf({ ...f, keepPassword: false }, start, "s1"), "");
+  });
+  // The save's requests are awaited: each check runs one scene and reports what it found.
+  const scene = async (what, fn) => { let wrong; try { await fn(); } catch (e) { wrong = e; } check(what, () => { if (wrong) throw wrong; }); };
+  // The requests the save makes, through calls this test stands in for: each step answers the next request of its kind.
+  const fake = (steps) => {
+    const log = [];
+    const take = (kind, path, body) => { log.push([kind, path, body]); const [step] = steps; steps.splice(0, 1); return step ?? {}; };
+    return {
+      log,
+      calls: {
+        send: async (path, body) => { const s = take("send", path, body); return s.error ? { r: null, error: s.error } : { r: s.r ?? {}, error: null }; },
+        post: async (path, body) => { const s = take("post", path, body); if (s.throw) throw s.throw; return s.r ?? {}; },
+      },
+    };
+  };
+  check("a change to an account makes the page ask again for accounts and agent programs", () => {
+    assert.deepEqual(saveRules.KEYS, [["accounts"], ["agent-programs"]]);
+  });
+  await scene("a new account is saved with its offers, and its key kept after, each through one request", async () => {
+    const start = formRules.startOf(null, kinds, here);
+    const f = { ...start, way: "key", keyMode: "provider", api: "anthropic", label: "Mine", key: "sk-test" };
+    const { calls, log } = fake([
+      { r: { account: { id: "n1", sign_in_command: null }, said: "Saved." } },
+      { r: { said: "Its key is kept." } },
+    ]);
+    const end = await saveRules.saveAccount({ form: f, account: null, kinds, apis, start, calls, chosen: { kind: "save", offer: true, useIt: false } });
+    assert.equal(end.how, "saved-with-words");
+    assert.equal(end.words.id, "n1");
+    assert.equal(end.words.keyNote, "Its key is kept outside every sandbox.");
+    assert.equal(end.words.offered, true);
+    assert.deepEqual(log.map((l) => l[1]), ["/api/accounts", "/api/accounts/n1/key"]);
+    assert.equal(log[0][2].offer, true);
+    assert.equal(log[0][2].default, false);
+    // The key goes to its own request, not with the account.
+    assert.equal(log[0][2].key, undefined);
+    assert.equal(log[1][2].key, "sk-test");
+  });
+  await scene("an account saved with no change says nothing and closes; one changed sends only what differs", async () => {
+    const start = formRules.formOf(serverAccount);
+    const asks = { account: serverAccount, kinds, apis, start, chosen: { kind: "save", offer: false, useIt: false } };
+    assert.equal((await saveRules.saveAccount({ ...asks, calls: fake([]).calls, form: start })).how, "nothing-changed");
+    const { calls, log } = fake([{ r: { said: "Saved.", account: { id: "s1", sign_in_command: null } } }]);
+    const end = await saveRules.saveAccount({ ...asks, calls, form: { ...start, model: "llama-4" } });
+    assert.equal(end.how, "saved");
+    assert.deepEqual(log[0][1], "/api/accounts/s1");
+    assert.deepEqual(log[0][2], { model: "llama-4" });
+  });
+  await scene("an account in use that would become another program asks, and each answer the question offers", async () => {
+    const start = formRules.formOf(serverAccount);
+    const asks = { account: serverAccount, kinds, apis, start };
+    const f = { ...start, model: "llama-4" };
+    const { calls } = fake([{ throw: { status: 409, message: "Items use this account.", api: { switch: { to: "Codex" } } } }]);
+    const end = await saveRules.saveAccount({ ...asks, calls, form: f, chosen: { kind: "save", offer: false, useIt: false } });
+    assert.deepEqual(end, { how: "in-use", words: "Items use this account.", to: "Codex" });
+    // Switch anyway: the account in place, as a fresh one.
+    const { calls: c2, log } = fake([{ r: { said: "Switched.", account: { id: "s1", sign_in_command: null } } }]);
+    const sw = await saveRules.saveAccount({ ...asks, calls: c2, form: f, chosen: { kind: "switch-anyway" } });
+    assert.equal(sw.how, "saved-with-words");
+    assert.equal(sw.words.added, false);
+    assert.equal(log[0][2].fresh, true);
+    assert.equal(log[0][2].model, "llama-4");
+    // Add instead: a new account of that program beside it, offered for new tasks.
+    const { calls: c3, log: l3 } = fake([{ r: { said: "Added.", account: { id: "n2", sign_in_command: "codex login" } } }]);
+    const add = await saveRules.saveAccount({ ...asks, calls: c3, form: { ...start, way: "signin", kind: "codex", label: "Mine" }, chosen: { kind: "add-instead" } });
+    assert.equal(add.how, "saved-with-words");
+    assert.equal(add.words.added, true);
+    assert.equal(add.words.command, "codex login");
+    assert.equal(l3[0][1], "/api/accounts");
+    assert.equal(l3[0][2].label, "Mine (Codex)");
+    assert.equal(l3[0][2].offer, true);
+  });
+  // What the two of the question send when a server's key was typed in the same form: each sends the account's request
+  // alone, and the key goes with neither. This is what the code does today, said here so a change to it is seen.
+  await scene("a typed key with an account in use: each of the two sends the account's request alone, and the key is not sent", async () => {
+    const start = formRules.formOf(serverAccount);
+    const asks = { account: serverAccount, kinds, apis, start };
+    const f = { ...start, model: "llama-4", password: "sk-typed" };
+    const { calls: c1, log: l1 } = fake([{ r: { said: "Switched.", account: { id: "s1", sign_in_command: null } } }]);
+    const sw = await saveRules.saveAccount({ ...asks, calls: c1, form: f, chosen: { kind: "switch-anyway" } });
+    assert.equal(sw.how, "saved-with-words");
+    assert.deepEqual(l1.map((l) => l[1]), ["/api/accounts/s1"]);
+    assert.equal("key" in l1[0][2], false);
+    assert.equal(l1[0][2].model, "llama-4");
+    const { calls: c2, log: l2 } = fake([{ r: { said: "Added.", account: { id: "n2", sign_in_command: null } } }]);
+    const add = await saveRules.saveAccount({ ...asks, calls: c2, form: f, chosen: { kind: "add-instead" } });
+    assert.equal(add.how, "saved-with-words");
+    assert.deepEqual(l2.map((l) => l[1]), ["/api/accounts"]);
+    assert.equal("key" in l2[0][2], false);
+    assert.equal(l2[0][2].label, "My server (Model only)");
+  });
+  await scene("a server's key the server refuses is said as the note, and nothing of keeping it", async () => {
+    const start = formRules.formOf(serverAccount);
+    const f = { ...start, model: "llama-4", password: "sk-bad" };
+    const { calls, log } = fake([
+      { r: { said: "", account: { id: "s1", sign_in_command: null } } },
+      { r: { said: "The server didn’t accept the key.", usage: { password: "refused" } } },
+    ]);
+    const end = await saveRules.saveAccount({ form: f, account: serverAccount, kinds, apis, start, calls, chosen: { kind: "save", offer: false, useIt: false } });
+    assert.equal(end.how, "saved-with-words");
+    assert.equal(end.words.modelNote, "The server didn’t accept the key.");
+    assert.equal(end.words.keyNote, null);
+    assert.deepEqual(log.map((l) => l[1]), ["/api/accounts/s1", "/api/accounts/s1/key"]);
+    assert.equal(log[1][2].key, "sk-bad");
+  });
+  // A key's request refused after the account was saved: the account is saved, and the words say the key was not kept.
+  await scene("a key that could not be kept is said as saved-without-its-key, in the note of a key account and of a server's password", async () => {
+    const start = formRules.startOf(null, kinds, here);
+    // A new server account with its password typed: the account is saved, then the key's request is refused.
+    const fs = { ...start, way: "server", label: "Mine", base_url: "http://192.0.2.50:8000", model: "llama-4", password: "sk-typed" };
+    const { calls, log } = fake([
+      { r: { said: "", account: { id: "n1", sign_in_command: null } } },
+      { error: "no room" },
+    ]);
+    const end = await saveRules.saveAccount({ form: fs, account: null, kinds, apis, start, calls, chosen: { kind: "save", offer: true, useIt: false } });
+    assert.equal(end.how, "saved-with-words");
+    assert.equal(end.words.modelNote, "The account is saved, but its key was not kept: no room");
+    assert.equal(end.words.keyNote, null);
+    assert.deepEqual(log.map((l) => l[1]), ["/api/accounts", "/api/accounts/n1/key"]);
+    // The same for a key account: there the words are in keyNote.
+    const fk = { ...start, way: "key", keyMode: "provider", api: "anthropic", label: "Mine", key: "sk-test" };
+    const k2 = fake([{ r: { said: "Saved.", account: { id: "n2", sign_in_command: null } } }, { error: "no room" }]);
+    const end2 = await saveRules.saveAccount({ form: fk, account: null, kinds, apis, start, calls: k2.calls, chosen: { kind: "save", offer: true, useIt: false } });
+    assert.equal(end2.how, "saved-with-words");
+    assert.equal(end2.words.keyNote, "The account is saved, but its key was not kept: no room");
+    assert.equal(end2.words.modelNote, null);
+  });
+  await scene("a server that does not list the account's model says so, and the account is kept as typed", async () => {
+    const start = formRules.formOf(serverAccount);
+    const f = { ...start, model: "llama-9" };
+    const { calls } = fake([{ r: { said: "", account: { id: "s1", sign_in_command: null }, model_check: { model: "llama-9", listed: false, offers: ["llama-3"] } } }]);
+    const end = await saveRules.saveAccount({ form: f, account: serverAccount, kinds, apis, start, calls, chosen: { kind: "save", offer: false, useIt: false } });
+    assert.equal(end.how, "saved-with-words");
+    assert.match(end.words.modelNote, /does not list llama-9; it offers llama-3/);
+  });
+  await scene("a refusal is the server's words, and nothing is kept past it", async () => {
+    const start = formRules.startOf(null, kinds, here);
+    const f = { ...start, way: "key", keyMode: "provider", api: "anthropic", label: "Mine", key: "sk-test" };
+    const { calls } = fake([{ error: "The name is taken." }]);
+    const end = await saveRules.saveAccount({ form: f, account: null, kinds, apis, start, calls, chosen: { kind: "save", offer: true, useIt: false } });
+    assert.deepEqual(end, { how: "refused", words: "The name is taken." });
   });
   // The theme's role classes the page's source uses are built into ui.css: a class with no rule draws nothing (a
   // status pill with no fill) and nothing else says so.
