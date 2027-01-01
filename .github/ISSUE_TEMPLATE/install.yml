@@ -1,0 +1,29 @@
+name: It does not install or start
+description: Something in the quick start, the setup or the first start went wrong.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. Take out names, addresses and folder names you do not want others to read.
+  - type: textarea
+    id: happened
+    attributes:
+      label: What did you do, and what happened?
+      description: The command you ran and the last lines it printed.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: What does `workroom doctor` say?
+      description: Leave this empty if the install did not get that far.
+      render: text
+  - type: input
+    id: system
+    attributes:
+      label: Which system?
+      placeholder: Ubuntu 24.04 on a laptop, x86-64
+    validations:
+      required: true

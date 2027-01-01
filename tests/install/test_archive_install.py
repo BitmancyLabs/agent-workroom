@@ -113,7 +113,7 @@ class NightlyWorkflowTest(unittest.TestCase):
         for need in ('cron: "23 7 * * *"', "workflow_dispatch:"):
             self.assertIn(need, self.text)
         paths = next(line for line in self.text.splitlines() if line.strip().startswith("paths:"))
-        for need in (".github/workflows/nightly.yml", "tests/install/archive_install.sh", "tests/install/narrow_apparmor_fix.py", "tests/install/service_live.py", "scripts/install.sh"):
+        for need in (".github/workflows/nightly.yml", "tests/install/archive_install.sh", "tests/install/narrow_apparmor_fix.py", "tests/install/service_live.py", "tests/install/quick_start.sh", "scripts/install.sh"):
             self.assertIn(need, paths)
 
     def test_no_secrets_or_caches_and_pinned_actions(self):
@@ -138,6 +138,19 @@ class NightlyWorkflowTest(unittest.TestCase):
             self.assertIn(need, self.jobs["clean"])
         self.assertIn("kernel.apparmor_restrict_unprivileged_userns=1", self.jobs["service"])
         self.assertIn("WORKROOM_SERVICE_TEST: required", self.jobs["service"])
+
+    def test_the_published_quick_start_runs_beside_the_others(self):
+        job = self.jobs["quick-start"]
+        self.assertIn("run: bash tests/install/quick_start.sh --published", job)
+        self.assertIn("run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0", job)
+        self.assertIn("\n    runs-on: ubuntu-24.04\n    timeout-minutes: 30\n", job)
+        self.assertNotRegex(job, r"(?m)^    (needs|if):")
+
+    def test_tell_hears_of_every_job(self):
+        others = [name for name in self.jobs if name != "tell"]
+        self.assertIn(f"    needs: [{', '.join(others)}]\n", self.jobs["tell"])
+        results = re.search(r"^          RESULTS: (.*)$", self.jobs["tell"], re.M).group(1)
+        self.assertEqual(re.findall(r"needs\.([\w-]+)\.result", results), others)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,19 @@
+name: An idea
+description: Something Workroom could do, or do better.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: trying
+    attributes:
+      label: What are you trying to get done?
+      description: The work itself, before any solution.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How would you like it to go?
+  - type: textarea
+    id: today
+    attributes:
+      label: What do you do today instead?
