@@ -1116,7 +1116,7 @@ impl Engine {
             self.after_failed_check(
                 (task_id, check_fix::Which::Full),
                 (by, &head),
-                (end.state, &end.why),
+                (end.state, &push_refused::without_details(&end.why)),
                 &command,
                 &output,
             );
@@ -1910,7 +1910,8 @@ impl Engine {
         self.last_check_for(task_id, &head)
     }
 
-    /// The same for the work at `head`: a finished task has no copy any more.
+    /// The same for the work at `head`: a finished task has no copy any more. Its `why` points to no Details: only the
+    /// conversation has them, and that has the check's own event.
     fn last_check_for(&self, task_id: i64, head: &str) -> Value {
         let row = self
             .db(|c| {
@@ -1926,6 +1927,9 @@ impl Engine {
             return Value::Null;
         };
         row["current"] = json!(!head.is_empty() && row["head"].as_str() == Some(head));
+        if let Some(why) = row["why"].as_str().map(push_refused::without_details) {
+            row["why"] = json!(why);
+        }
         // While it runs, that is only the stretch it is in, kept for a restart: `why` says it once it is to be shown.
         if row["state"] == "running" {
             row["output"] = json!("");

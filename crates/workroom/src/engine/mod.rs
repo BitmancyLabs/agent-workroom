@@ -1209,7 +1209,7 @@ pub struct Engine {
     connecting: services::Connecting,
     /// The places turns take on their account and on the machine while they start (`turn_line.rs`).
     room: Mutex<turn_line::Room>,
-    /// What the line shows, made once for all who ask at the same time (`Engine::line_view`).
+    /// What the line shows, made once for all who ask at the same time (`Engine::line_as_shown`).
     line_shown: shared_answer::Shared<HashMap<i64, Value>>,
     /// Tells who waits for a task that something happened to it (`standing.rs`).
     stirred: stirred::Stirred,

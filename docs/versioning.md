@@ -43,6 +43,14 @@ changes `Cargo.lock`, a maintainer merges it (AGENTS.md, Merging).
 `python3 scripts/version.py check` fails when `Cargo.toml`, `Cargo.lock` and the script's own line (below) disagree, or
 when `CHANGELOG.md` has no section for the version in `Cargo.toml`. `make test-checks` runs it.
 
+## The database's version
+
+The database has a version of its own ([architecture.md](architecture.md)), and `tests/install/update_rehearsal.py`
+rehearses an update across it: a data folder that an older build wrote is opened by the new one, and where a copy of the
+database was made, `workroom database put-back` goes back to it and the older build opens the folder again. When a step
+is added to the database's changes (`STEPS` in `crates/workroom/src/db.rs`), add the last commit from before it to
+`tests/install/older_builds.txt`, the list of builds to rehearse from.
+
 ## Leaving 0.0
 
 The script only ever raises the last number. The line `SERIES = "0.0"` in `scripts/version.py` says which MAJOR.MINOR

@@ -944,7 +944,10 @@ impl Engine {
             );
         }
         if before.is_none() || anew {
-            let said = self.line_view().remove(&w.task_id).unwrap_or(Value::Null);
+            let said = self
+                .line_as_shown()
+                .remove(&w.task_id)
+                .unwrap_or(Value::Null);
             self.note(
                 w.task_id,
                 "workroom",
@@ -1473,7 +1476,7 @@ impl Engine {
     /// Every open page and every wait for a task asks this, so all who ask at the same time share one answer, and the
     /// look along the line, which reads the database many times, is made without the lock that turns start under: what
     /// is shown may be a moment behind a start that is under way, which shows itself as it is written.
-    pub(super) fn line_view(&self) -> HashMap<i64, Value> {
+    pub(super) fn line_as_shown(&self) -> HashMap<i64, Value> {
         self.line_shown.get(|| self.line_looked_at())
     }
 
@@ -1851,9 +1854,9 @@ mod tests {
             told.recv_timeout(Duration::from_secs(20))
                 .unwrap_or_else(|_| panic!("{what}: the read never came back"))
         }
-        assert!(comes_back(&e, "before the edit", |e| e.line_view()).contains_key(&t));
+        assert!(comes_back(&e, "before the edit", |e| e.line_as_shown()).contains_key(&t));
         put("copilot");
-        assert!(comes_back(&e, "the line's look", |e| e.line_view()).contains_key(&t));
+        assert!(comes_back(&e, "the line's look", |e| e.line_as_shown()).contains_key(&t));
         // The task is settled all the same, once, and waits at its place.
         let since = Instant::now();
         let notes = || {
@@ -2019,7 +2022,7 @@ mod tests {
         };
         line_up(&e, cut, "go on", "person", restarted);
         assert_eq!(order(&e), [cut.0, a.0, b.0]);
-        let said = e.line_view();
+        let said = e.line_as_shown();
         assert_eq!(said[&b.0]["words"], "Waiting for room: 1 ahead of it");
         assert_eq!(said[&b.0]["why"], "this machine runs 1 turn at once");
         // Closed, it is out of the line.
@@ -2036,7 +2039,7 @@ mod tests {
             e.plan_told("claude", &json!({}), &usage, e.plans_void());
         };
         let reads = |t: (i64, i64), key: &str| {
-            let said = e.line_view().remove(&t.0).unwrap();
+            let said = e.line_as_shown().remove(&t.0).unwrap();
             said[key].as_str().unwrap().to_string()
         };
         tells(json!([
@@ -2293,7 +2296,7 @@ mod tests {
         e.queued_drop(a.0, second).unwrap();
         assert_eq!(order(&e), [b.0], "nothing of it goes by itself");
         assert_eq!(e.queued(a.0).unwrap()[0]["text"], "the first");
-        assert_eq!(e.line_view()[&b.0]["for"], "", "the next one starts");
+        assert_eq!(e.line_as_shown()[&b.0]["for"], "", "the next one starts");
     }
 
     /// One held back by a turn that failed does not take the place of one that was taken back.

@@ -722,6 +722,8 @@ pub const ACTIONS: &[Action] = &[
     a("lead.wake", "gave the coordinator news of project {project}"),
     a("lead.skip", "kept news from the coordinator: nothing changed"),
     a("lead.capped", "kept news for the coordinator's next turn: {wakes} a day"),
+    a("lead.restart", "started a task of the coordinator's again: {text}"),
+    a("lead.send_back", "sent a task of the coordinator's back: {text}"),
     // Folders shared with a task or project, read-only (engine/shares.rs).
     a("share.ask", "asked to read a folder: {what}"),
     a("share.allow", "shared {folder} at {at}"),

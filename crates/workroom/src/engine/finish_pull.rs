@@ -340,6 +340,15 @@ fn not_sent(why: impl std::fmt::Display) -> Refusal {
     no(409, format!("Not sent, and nothing changed: {why}"))
 }
 
+/// The push of a Finish failed: the refusal keeps what git and the person's push check printed (`printed`), for the
+/// task's conversation and the command (`Engine::finish_leaves_with`).
+fn not_pushed(said: &str) -> Refusal {
+    Refusal {
+        api: Some(json!({ "printed": said })),
+        ..not_sent(said_no(said))
+    }
+}
+
 /// What git or GitHub said, in one line a person can act on.
 pub(super) fn said_no(said: &str) -> String {
     if let Some(plain) = push_refused::explain(said, "finish it again") {
@@ -713,7 +722,10 @@ impl Engine {
         let sent = self.pull_send(&task, project, &there, seen, who, &words);
         if let Err(e) = &sent {
             self.pull_not_sent(task_id, before.as_ref())
-                .map_err(|_| no(e.status, e.text.clone()))?;
+                .map_err(|_| Refusal {
+                    api: e.api.clone(),
+                    ..no(e.status, e.text.clone())
+                })?;
             // A look passes over one on its way, and its agent may have been written to since.
             self.pull_look_now(int(project, "id"));
         }
@@ -942,7 +954,7 @@ impl Engine {
                 &["push", &there.up.remote, &to],
                 crate::ask::MAX_ANSWER,
             )
-            .map_err(|e| not_sent(said_no(&e)))?;
+            .map_err(|e| not_pushed(&e))?;
         }
         self.save_pull_pushed(task_id);
         self.finish_cut_here("online-pushed");

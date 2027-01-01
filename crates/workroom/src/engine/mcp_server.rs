@@ -14,7 +14,8 @@
 //! - `suggestions`: `suggest_note` and `suggest_skill` (a named agent), `agent_notes` (one that may suggest for others),
 //!   `read_skill` (one that has skills, or may suggest for others)
 //! - `pull_text`: `pull_request_text` (a task whose finished work goes online)
-//! - `leads`: `project_status`, `task_summary`, `start_task` (a project's coordinator)
+//! - `leads`: `project_status`, `task_summary`, `start_task`, `restart_task`, `send_back_task`, `end_task` (a project's
+//!   coordinator)
 //! - `memory`: `memory_list`, `memory_read`, `memory_write`, `memory_delete` (a project's memory)
 //! - `project_files`: `project_files`, `project_file_read`, `project_file_save` (a project's files)
 //! - `update_waits`: `bring_in_newest` (the project's newest version, into the task when the turn ends)
@@ -373,7 +374,8 @@ impl Engine {
                     Err(e) => (said(e.text, true), proxy::Sent::default()),
                 }
             }
-            "project_status" | "task_summary" | "start_task" | "end_task" => {
+            "project_status" | "task_summary" | "start_task" | "restart_task"
+            | "send_back_task" | "end_task" => {
                 let done = self
                     .running_turn(sid)
                     .and_then(|turn_id| self.lead_call(task_id, turn_id, name, args));

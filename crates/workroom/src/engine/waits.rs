@@ -26,7 +26,7 @@ pub(super) struct HoldsAll {
     consent: OnceCell<bool>,
     /// Whether any agent is paused.
     pauses: OnceCell<bool>,
-    /// The whole line for room, as `line_view` tells it.
+    /// The whole line for room, as `line_as_shown` tells it.
     line: OnceCell<HashMap<i64, Value>>,
 }
 
@@ -47,8 +47,8 @@ impl HoldsAll {
     }
 
     /// The line for room, as a task of it shows it.
-    pub(super) fn line(&self, e: &Engine) -> &HashMap<i64, Value> {
-        self.line.get_or_init(|| e.line_view())
+    fn line(&self, e: &Engine) -> &HashMap<i64, Value> {
+        self.line.get_or_init(|| e.line_as_shown())
     }
 
     /// The task's place in the line for room, or null.
@@ -140,6 +140,11 @@ fn refused(reason: &str, at: i64) -> Value {
 }
 
 impl Engine {
+    /// The line for room as one reading has it: looked along once, whoever of it asks ([`Engine::line_as_shown`]).
+    pub(super) fn line_view<'a>(&self, all: &'a HoldsAll) -> &'a HashMap<i64, Value> {
+        all.line(self)
+    }
+
     /// What the task's next turn waits for, from its row of [`reading::to_start`]; null when none starts by itself, or
     /// the task is in the line for room.
     pub(super) fn waits_for(&self, task: &Value, row: Option<&Value>, all: &HoldsAll) -> Value {
@@ -272,7 +277,7 @@ impl Engine {
         }
     }
 
-    /// A task's place in the line as it is told (`line_view`'s, or null). Nothing of the line starts while "Before you
+    /// A task's place in the line as it is told (`line_as_shown`'s, or null). Nothing of the line starts while "Before you
     /// start" is not accepted or a restart waits, whatever room there is; what holds this task alone is said first.
     ///
     /// One that waits for room in its workflow (`actions/room.rs`) says that, but where a turn of it is asked for already

@@ -69,7 +69,7 @@ fn what_is_shown_of_the_line_holds_up_no_start() {
     let database = lock(&e.db);
     let looks = {
         let e = e.clone();
-        std::thread::spawn(move || e.line_view())
+        std::thread::spawn(move || e.line_as_shown())
     };
     let until = Instant::now() + Duration::from_secs(20);
     while e.line_shown.begun() == 0 {

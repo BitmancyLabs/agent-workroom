@@ -399,6 +399,8 @@ copy of your files. What it wrote comes back through one checked path, and you r
    holds nothing does not stand in the way of that (`check::nobodys`).
    A run goes on by itself (`engine/check_line.rs`): the call that asked for it comes back once the work copy was read
    and 3 more seconds passed, with the result or with the run's number, and the agent gets the result with `wait_for`.
+   A wait for a run also comes back when another run that the agent asked for in the same turn has ended without passing
+   and no answer has told it so yet, and names that run: Claude Code gives the answers of a step only when the last is back.
    Runs of one task use the same folders, so they go one after the other; one asked for while another goes waits in
    line, and the agent is told so at once, and behind which. A run that still waits when the turn ends is not made; one
    that goes ends by itself, and the next turn can still ask for its result. When a person stops the agent, or finishes or
@@ -752,7 +754,10 @@ copy of your files. What it wrote comes back through one checked path, and you r
    was shown (`online` in `POST /api/tasks/N/merge`), and is refused where the work goes elsewhere by now; the line keeps
    it too (`finish_line.goes`), and a task whose work would go another way when its turn comes leaves. In its turn in
    the line, what they read is sent as one commit in their name on the newest version online (`worktree::for_online`),
-   with their own sign-in and their git hooks, on a branch of its own, and a pull request is opened. More work
+   with their own sign-in and their git hooks, on a branch of its own, and a pull request is opened. Where that push
+   fails, what git and the hooks printed (keys taken out, 1,500 characters at most) is in the task's conversation, under
+   Details, and in the task's status (`finish_line.printed`), which `workroom task` prints: it may hold the very name a
+   hook found, so the pull request, the record, the bell and what Workroom tells an agent by itself do not get it. More work
    for it follows what is on that branch, never by force, and what others added there has to be in the task first (Update
    brings it). Then the task leaves the line and has a row in `pull_requests`, so nobody waits behind it. A task that
    changed several projects (`engine/finish_parts.rs`) goes in nowhere while one of them sends its work online: its page
@@ -1540,7 +1545,7 @@ to 30 seconds before and 0.05 now. Changes, and the page's other answers, still 
 
 A wait for a task (`GET /api/tasks/N/status?wait=S`) is read on that second connection too. It looks when something happened to its task
 (`engine/stirred.rs`), and every two seconds besides, for what nobody tells of. What is shown of the line for room
-(`Engine::line_view`) takes some thirty questions to the database for each turn that waits. It is made once for all who
+(`Engine::line_as_shown`) takes some thirty questions to the database for each turn that waits. It is made once for all who
 ask at the same time (`engine/shared_answer.rs`): each gets an answer begun after they asked. It is made without the lock
 that turns start under, so that reading holds up no start; what decides who starts still looks under that lock.
 `engine/reading_cost_tests.rs` holds how much these answers read.
@@ -2229,6 +2234,13 @@ every session has that server, for `read_web_page` ([below](#web-search-and-web-
   work copy, and refuses when any differs; the record names the coordinator, and a message opens the task again. It
   refuses too once the person has written to the task or was given it, and while a message waits for the task.
   `flow_whose_move.py` and `engine/finish_line_tests.rs` hold that it cannot close a task of the person's.
+  It can also have a task it started go on: `restart_task` where the task stopped by itself, `send_back_task` where it is
+  ready (`engine/actions/by_lead.rs`). Before, only the person could. Both are refused while it may only propose, and for
+  a task that a script or a named driver has taken up since. Workroom tells a task that stopped by itself from
+  one that waits for the person by a mark it keeps when a turn fails or gives no outcome, not by the words shown; every
+  wait without it, a task the person stopped, one they finished and one whose work is online are refused. At most 3
+  times a task, both together, and what it says is an agent's message that approves nothing.
+  `crates/workroom/tests/flow_lead_again.py` holds it.
 - **What is put aside is decided in one place.** `tasks.later` keeps until when and what the task waited for then
   (`engine/later.rs`); `engine/whose_move.rs` asks it before it says that a task is the person's move, so the page, the
   counts, the bell and `workroom task` agree without a rule of their own. The look at moves that runs each second brings

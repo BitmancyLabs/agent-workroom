@@ -60,6 +60,8 @@ Beside the tools every agent on Workroom's server has ([messages.md](messages.md
 | `project_status` | Each open task of the project (number, title, state, step, what it waits for from you, its place in line when it waits for [room to start](agents.md#how-many-turns-run-at-once), that it is "paused" where you [paused its agent](agents.md#pause-an-agent), whether its check is running, passed, failed or could not run, who made it, which files it is to change and has changed, its agent's last words cut to 300 bytes) and the tasks that ended in the last three days, with the proposals that wait for you. Then the named agents, workflows and goals a task can be given, a line each; one that cannot be used now says why. Never a whole conversation |
 | `task_summary` | One task's summary, as `@` hands it on (what was asked, the agent's last reply, the files it changed), 8 KB at a time: a longer one says from which byte (`from`) to read on. Only a task of its project |
 | `start_task` | `title`, `prompt` and optionally `agent`, `workflow` and `goal` (by their ids in `project_status`), or `no_named_agent` where the project's [workspace names one](agents.md#a-workspaces-own) that the task is not to have, and `summaries` (up to 5 tasks of the project, whose summaries the new task's agent is given whole, as files with the prompt) and `after` (tasks of the project that must be finished first, [links.md](links.md#starting-after-other-tasks): the task is made now and starts by itself then, with their work in its copy) and `changes` (up to 10 files or folders it is to change: the answer names the open tasks that change the same, [links.md](links.md#tasks-that-change-the-same-file)): the task is made in the project and started, by the coordinator. At most 3 a turn and 10 it started open at once. One there is no room for waits in line and starts by itself, and the coordinator is told so. When it may only propose, this proposes the task to you instead: the card in Needs you says what it chose, and your Start makes the task so (with summaries or `after`, only in the coordinator's own project) |
+| `restart_task` | `task` and `message`: starts a task it started itself again, after it stopped by itself ([below](#its-own-tasks-again)). Refused when it may only propose |
+| `send_back_task` | `task` and `message`: sends a task it started itself back, when it is ready but something still has to change ([below](#its-own-tasks-again)). Refused when it may only propose |
 | `end_task` | Closes a task it started itself, at rest, that changed no file: nothing is brought into the project, and the answer stays readable. Refused for any other task. The record names the coordinator, and a message of yours opens the task again |
 
 It reaches the agent of each of the project's tasks with `list_peers` and `send_message`, whatever
@@ -80,6 +82,47 @@ shows it apart ([task-command.md](task-command.md#whose-move-it-is)). Once the c
 it is, or has been quiet for too long, it is yours. So it is when news has started the coordinator as often as it may in
 a day: it cannot look then. A task you wrote to is yours too, and the coordinator cannot close it until it has written
 to it again.
+
+### Its own tasks again
+
+Where you let it start tasks itself, it can have a task it started, in the conversation it has now, go on without you,
+with words of its own that the task's agent is given in that turn. They are an agent's words: they approve nothing. Where
+it may only propose, both tools are refused, also for tasks it started before you changed the setting: starting work is
+your choice there, and it tells you what a task needs.
+
+- **Start again** (`restart_task`) is for a task that stopped by itself: its agent's turn failed or was cut, gave no
+  outcome its step can follow, or the agent of its workflow's step could not start. What the step does on entering happens
+  anew, commands before the agent too, and the agent starts with the step's prompt. Where a step starts no agent on
+  entering, and on the built-in workflow, the coordinator's message starts it. A task on the built-in workflow that never
+  began is refused: only you can start it.
+- **Send back** (`send_back_task`) is for a task at a last step of the kind `done`. It goes to the step whose agent did
+  the work: the one in which its files were changed last, or, where no file was, the last step with a finished turn that
+  may change the work. From there it goes through the steps after it again, reading and checks too, in a
+  [new round](workflows.md#limits), and stands ready for you once more. On the built-in workflow its agent goes on. Where
+  no step of the workflow had such a turn, it is refused.
+
+Both together happen at most 3 times for a task. After that the task is left to you, and the coordinator is told so.
+A try whose agent could not start counts too. Where the task was sent back or its step ran by then, the coordinator, the
+conversation and the record say where it stands, and the words are kept for the agent. What is refused below does not count.
+
+Workroom refuses, and says why:
+
+- a task the coordinator did not start: yours, another project's, a proposal you started;
+- a task that a script or a [named driver](task-command.md#whose-move-it-is) has taken up since, also once that gave it to
+  you. One you wrote to since may go on;
+- a task you stopped, until another turn of it has run;
+- a wait that is yours: a permission request, a question, a step that asks you, a limit on tries, two versions of a file;
+- a task you finished that is in the line to go in, and one whose work is online in a pull request. The coordinator tells
+  you what is wrong instead, and nothing is taken back;
+- a task that is finished, closed or discarded. One whose workflow came to its end with no file changed is closed by
+  itself, so there is nothing to send back;
+- a task that goes on by itself: at work, in line, waiting for an account's limit, or with its check running. One whose
+  check failed can be started or sent back;
+- a task you wrote to while your message still waits: yours goes first;
+- while the project is paused or archived, and where the agent that would go on is given no messages.
+
+A start keeps to the same limits as any other: where there is no room, or the account or the agent rests, the task
+waits in line, and the coordinator is told that it does.
 
 ## When it runs
 
@@ -131,4 +174,6 @@ starts it (with the news' SHA-256; the news itself is a message, in the record a
 was dropped because nothing changed, and `lead.capped` when it waits past the day's limit, by Workroom. A task it
 makes is `task.create` by the coordinator's agent, with its turn as the principal and `lead:N` as the task's source;
 each summary it hands on is `task.referred` in the new task, by the coordinator's agent (by you, for a proposal you
-start). What it chose for a proposal is in `proposal.make` (`chosen`).
+start). What it chose for a proposal is in `proposal.make` (`chosen`). A task it starts again is `lead.restart` and one it
+sends back `lead.send_back`, by the coordinator's agent, with what it said and how many times that makes; the task's
+conversation says so too.

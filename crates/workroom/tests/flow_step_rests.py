@@ -217,9 +217,11 @@ def step_rests_again(base, others):
     w.limited(cut)
     at = w.rows("SELECT until FROM account_rest")[0][0]
     for t, step, n in ((cut, "cuts", 1), (words, "words", 2)):
-        # Twice, as a person does who sees nothing start.
-        h.move(t, step, again=True), w.rests(t)
-        h.move(t, step, again=True)
+        # Twice, as a person does who sees nothing start. It waits for the reset before each of them already, so what it says
+        # of this one is what shows that the start waits too.
+        for times in (1, 2):
+            h.move(t, step, again=True)
+            h.wait(t, lambda v: len(told(v)) == times)
         v = w.rests(t, at)
         check(sum("The turn that was cut does not go on" in x for x in notes(v)) == 1 and not any("has left the step" in x for x in notes(v)) and len(told(v)) == 2 and len(v["turns"]) == n,
               f"{v['task']['title']}: the item says once that the cut turn does not go on, and each time it is run again until when the step waits", json.dumps(notes(v))[-1200:])

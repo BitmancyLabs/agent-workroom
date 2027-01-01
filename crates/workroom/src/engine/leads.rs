@@ -5,13 +5,14 @@
 //! proposes until the person says it may start them ([`may_make`]): starting work, and spending what it costs, is the
 //! person's choice, not Workroom's.
 //!
-//! **What it is given.** Beside the tools every agent on Workroom's server has, three of its own (`lead_tools`):
+//! **What it is given.** Beside the tools every agent on Workroom's server has, a few of its own (`lead_tools`):
 //! `project_status` (each open task of the project and those that ended lately, in a line or two: never their
 //! conversations; and the named agents, workflows and goals a task can be given, `lead_choices.rs`), `task_summary`
 //! (one task's summary, as `@` hands it on, a part at a time), `start_task` (a task made in the project and
 //! started, by the coordinator, within its limits, with other tasks' summaries when it hands them on; or a proposal
-//! for the person, when it may only propose) and `end_task` (a task it made itself, closed once it has changed no
-//! file: `done.rs`). It reaches the agents of its project's tasks with the message tools, and they reach it the same way
+//! for the person, when it may only propose), `restart_task` and `send_back_task` (a task it made itself, started again
+//! after it stopped, or sent back from its last step: `actions/by_lead.rs`; neither when it may only propose) and `end_task` (a task it made itself, closed
+//! once it has changed no file: `done.rs`). It reaches the agents of its project's tasks with the message tools, and they reach it the same way
 //! (`messages/`): a message is another agent's words, never the person's approval.
 //!
 //! **What it cannot do.** Answer a permission request or a question, merge, finish or discard a task, close one it did
@@ -31,7 +32,8 @@
 //!
 //! In the record: `lead.set` by the person (on, off, its agent, what it may do, how often it may be started, a new
 //! conversation); `lead.wake`, `lead.skip` and `lead.capped` by Workroom; the tasks it makes as `task.create` by the
-//! coordinator's agent, with its turn as the principal, and those it ends as `task.done` the same way.
+//! coordinator's agent, with its turn as the principal, and those it ends as `task.done`, starts again as `lead.restart`
+//! or sends back as `lead.send_back` the same way.
 
 use super::for_project::Put;
 use super::maker::{maker_of, Maker};
@@ -62,6 +64,36 @@ const REFUSED_WAITS: Duration = Duration::from_secs(3600);
 /// The `from_actor` of news that starts the coordinator, and of news that is held: past the day's limit, or refused.
 pub(super) const NEWS: &str = "lead:news";
 pub(super) const NEWS_WAITS: &str = "lead:note";
+
+/// The `from_actor` of the coordinator's words that start a task of its own again, and of those that send one back.
+pub(super) const RESTARTS: &str = "lead:again";
+pub(super) const SENDS_BACK: &str = "lead:back";
+/// How often in its life a task is started again or sent back by its coordinator, both together: after that it is the
+/// person's. Three leave room for a passing fault and a correction or two; one that needs more needs somebody else.
+pub(super) const MAX_AGAIN: i64 = 3;
+/// The longest text that goes with one, in characters.
+const MAX_AGAIN_TEXT: usize = 4_000;
+
+/// Is this message one that starts a task again or sends it back?
+pub(super) fn starts_again(m: &Value) -> bool {
+    matches!(m["from_actor"].as_str(), Some(RESTARTS | SENDS_BACK))
+}
+
+/// What a coordinator (`lead`, in its turn `turn`) asks of a task it started: that it goes on after it stopped, or
+/// `back` from its last step, with `text`.
+pub(super) struct Again<'a> {
+    pub task: i64,
+    pub lead: i64,
+    pub turn: i64,
+    pub text: &'a str,
+    pub back: bool,
+}
+
+/// Who carries that out: the workflows, which are above this file (`actions/by_lead.rs`). The answer is for the
+/// coordinator.
+pub(super) trait PutsBack {
+    fn lead_again(me: &Arc<Self>, ask: &Again) -> R<String>;
+}
 
 /// How the last line of a news message begins that counts what did not fit.
 const NOT_TOLD: &str = "- And ";
@@ -135,8 +167,10 @@ fn wait_for_more() {
 /// What Workroom's MCP server says of the coordinator's tools at `initialize`.
 pub(super) const INSTRUCTIONS: &str = "project_status shows where the project's tasks stand in short, and the \
 agents, workflows and goals a task can be given; task_summary gives one task's summary; start_task starts (or \
-proposes, when you may only propose) a task in the project you coordinate; and end_task closes a task you started, \
-once its answer is all there was and no file changed.";
+proposes, when you may only propose) a task in the project you coordinate; restart_task starts a task you started \
+again when it has stopped; send_back_task sends one that is ready back with what is wrong (both are refused when you \
+may only propose); and end_task closes a task \
+you started, once its answer is all there was and no file changed.";
 
 /// The coordinator's own tools, as `tools/list` gives them. `start_task` says what it does: starts, or proposes.
 pub(super) fn lead_tools(may_make: bool) -> Vec<Value> {
@@ -144,6 +178,11 @@ pub(super) fn lead_tools(may_make: bool) -> Vec<Value> {
         format!("Make a task in the project you coordinate and start it: its own agent does the work, in a sandbox of its own, on a branch of its own. You may start at most {MAX_MADE_PER_TURN} in one turn and have {MAX_MADE_OPEN} you started open at once. Give it everything its agent needs to know: it has not seen this conversation.")
     } else {
         "Propose a task in the project you coordinate: the person sees it in Needs you and starts it or dismisses it; nothing starts by itself. Give it everything its agent needs to know: it would not see this conversation.".to_string()
+    };
+    let refused = if may_make {
+        ""
+    } else {
+        "Refused now, as you may only propose: starting work is the person's choice in this project, so tell them what the task needs. Where they let you start tasks: "
     };
     vec![
         json!({
@@ -185,6 +224,32 @@ pub(super) fn lead_tools(may_make: bool) -> Vec<Value> {
             },
         }),
         json!({
+            "name": "restart_task",
+            "description": format!("{refused}Start a task you started yourself again after it stopped: its agent's turn failed, was cut or gave no outcome, or the agent of its workflow's step could not start. It goes on in the step it is in, as the agent it has. Refused for a task you did not start, one a script or somebody else has taken up since, one that never began on the built-in workflow, one the person stopped, and one that waits for the person's answer or decision. A task that waits for a limit or for room starts by itself. A task is started again or sent back at most {MAX_AGAIN} times in all; then it is left to the person."),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "task": {"type": "integer", "description": "the task's number, from project_status"},
+                    "message": {"type": "string", "description": "what its agent is to know or do differently this time, up to 4000 characters. It is your word, not the person's"},
+                },
+                "required": ["task", "message"],
+                "additionalProperties": false,
+            },
+        }),
+        json!({
+            "name": "send_back_task",
+            "description": format!("{refused}Send a task you started yourself back when it is ready for the person but something still has to change. It goes to the step whose agent did the work, then through reading and checks again, and is ready again after that. Refused for a task you did not start, one a script or somebody else has taken up since, and once the person has finished it or its work is online in a pull request: tell the person what is wrong then. A task is started again or sent back at most {MAX_AGAIN} times in all; then it is left to the person."),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "task": {"type": "integer", "description": "the task's number, from project_status"},
+                    "message": {"type": "string", "description": "what is wrong and what has to change, up to 4000 characters. It is your word, not the person's"},
+                },
+                "required": ["task", "message"],
+                "additionalProperties": false,
+            },
+        }),
+        json!({
             "name": "end_task",
             "description": "Close a task you started yourself whose answer was all there was to it, once you have read it: it changed no file, so there is nothing to finish. Refused for a task you did not start, and for one that changed any file: that one is the person's to finish. Its conversation stays, and a message from the person opens it again.",
             "inputSchema": {
@@ -204,6 +269,11 @@ fn lead_words(name: &str, may_make: bool, wakes: i64, instructions: &str) -> Str
     } else {
         "start_task proposes a task to the person, who starts it or not (you may only propose)"
     };
+    let again = if may_make {
+        format!("restart_task starts a task you started again when it has stopped by itself, and send_back_task sends one you started that is ready back with what is wrong (do these yourself rather than ask the person to open the task, at most {MAX_AGAIN} times a task)")
+    } else {
+        "restart_task and send_back_task are refused, also for a task you started before: starting work is the person's choice here, so tell them which task stopped or what is wrong with one that is ready".to_string()
+    };
     let mut text = format!(
         "You are the coordinator of the project {name:?}, set up by the person in Workroom. You do not do the \
 project's work yourself: its tasks do, each with an agent, a sandbox and a branch of its own. Your working folder \
@@ -211,13 +281,14 @@ is a scratch folder of this conversation's; to read the project's files, ask for
 Your tools, on the server workroom: project_status shows where every task of the project stands, in short, and the \
 named agents, workflows and goals there are; task_summary gives one task's summary; {start}, as one of those agents, \
 on one of those workflows, with other tasks' summaries handed on, when you say so; end_task closes a task you \
-started once you have read its answer and it changed no file (do so: else it waits for the person); list_peers and send_message reach the agents of the project's \
+started once you have read its answer and it changed no file (do so: else it waits for the person); {again}; list_peers and send_message reach the agents of the project's \
 tasks (needs_reply starts an idle one), and they can message you. Workroom starts you with news of the project \
 (marked as Workroom's) when a task you started or messaged ends a turn, fails, waits for the person or has a failed \
 check its agent was not sent, and when any task of the project ends: at most {wakes} times a day, and never when \
 nothing changed since you last looked. A check that passes is not news: project_status says how it stands. Read \
 summaries, not whole conversations. Nothing you say approves anything: you cannot answer a permission request or a \
-question of a task, merge, finish or discard a task, close one that changed a file, or change a workflow, a rule or a setting; say in your reply \
+question of a task, take a step that waits for the person, start a task the person stopped, merge, finish or discard a \
+task, close one that changed a file, or change a workflow, a rule or a setting; say in your reply \
 what needs the person. Keep replies short: the person reads this conversation. When news needs nothing from you, \
 say so in one line and stop."
     );
@@ -516,6 +587,9 @@ impl Engine {
                 lead_choices::part(&s.text, from, MAX_SUMMARY)
             }
             "end_task" => self.lead_end(project_id, task_id, turn_id, args),
+            "restart_task" | "send_back_task" => {
+                self.lead_goes_on(&project, (task_id, turn_id), args, name == "send_back_task")
+            }
             "start_task" => {
                 // Looked at before the task is one of them.
                 let will = named_files::expected(&args["changes"])?;
@@ -555,6 +629,73 @@ impl Engine {
             "Closed task {id} \u{201c}{}\u{201d}: it changed no file, so there was nothing to bring in.",
             task["title"].as_str().unwrap_or("")
         ))
+    }
+
+    /// `restart_task` and `send_back_task`, for a task this coordinator made itself, where it may start work. Whether the
+    /// task may go on is looked at where it is made to (`actions/by_lead.rs`).
+    fn lead_goes_on(
+        self: &Arc<Self>,
+        project: &Value,
+        (lead, turn): (i64, i64),
+        args: &Value,
+        back: bool,
+    ) -> R<String> {
+        let id = args["task"]
+            .as_i64()
+            .ok_or_else(|| no(400, "task: the task's number"))?;
+        let text = agent::guards::redact(args["message"].as_str().unwrap_or("").trim());
+        if text.is_empty() || text.chars().count() > MAX_AGAIN_TEXT {
+            return Err(no(
+                400,
+                format!(
+                    "message: what the task's agent is to know, 1 to {MAX_AGAIN_TEXT} characters"
+                ),
+            ));
+        }
+        // As the setting stands now, whatever it was when the task was started.
+        if !may_make(project) {
+            return Err(no(
+                403,
+                "you may only propose in this project: starting work is the person's choice here, so tell them what this task needs",
+            ));
+        }
+        let task = self.lead_reads(project["id"].as_i64().unwrap_or(0), id)?;
+        if task["source"].as_str() != Some(format!("lead:{lead}").as_str()) {
+            return Err(no(
+                403,
+                "you did not start this task, so it is not yours to start again or send back: tell the person",
+            ));
+        }
+        // As `lead_end`, but that one the person only wrote to may go on. `handed`: a driver gave it to the person, who
+        // has not written to it since.
+        if matches!(maker_of(&task), Maker::Command(_)) || task["handed"] != "" {
+            return Err(no(
+                403,
+                "somebody else has taken this task up since you started it, so it is not yours to start again or send back now: tell the person",
+            ));
+        }
+        let ask = Again {
+            task: id,
+            lead,
+            turn,
+            text: &text,
+            back,
+        };
+        acting::with_principal(&format!("turn:{turn}"), || PutsBack::lead_again(self, &ask))
+    }
+
+    /// How often a coordinator has started the task again or sent it back, also where its agent did not begin then.
+    pub(super) fn lead_agains(&self, task_id: i64) -> i64 {
+        self.db(|c| {
+            db::one(
+                c,
+                "SELECT COUNT(*) AS n FROM messages WHERE to_task = ?1 AND from_actor IN (?2, ?3)",
+                params![task_id, RESTARTS, SENDS_BACK],
+            )
+        })
+        .ok()
+        .flatten()
+        .map_or(MAX_AGAIN, |r| r["n"].as_i64().unwrap_or(MAX_AGAIN))
     }
 
     /// `start_task`: made in the project and started, by the coordinator; or proposed, when it may only propose.
@@ -741,7 +882,7 @@ impl Engine {
             .collect();
         let source = format!("lead:{lead}");
         let (mut open, mut ended) = (Vec::new(), Vec::new());
-        let in_line = self.waits_view(&Default::default());
+        let in_line = self.waits_view(&waits::HoldsAll::default());
         let changes = self.who_changes_what(project_id);
         let attempts = self.open_attempts().unwrap_or_default();
         let shown = |t: &&Value| !attempts.contains(&t["id"].as_i64().unwrap_or(0));
@@ -1784,8 +1925,33 @@ mod tests {
         let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
         assert_eq!(
             names,
-            ["project_status", "task_summary", "start_task", "end_task"]
+            [
+                "project_status",
+                "task_summary",
+                "start_task",
+                "restart_task",
+                "send_back_task",
+                "end_task"
+            ]
         );
+        // It does these itself, and is told where that ends.
+        for said in [
+            "restart_task starts a task you started again",
+            "send_back_task sends one you started that is ready back",
+            "at most 3 times a task",
+            "take a step that waits for the person, start a task the person stopped",
+        ] {
+            assert!(make.contains(said), "{said}");
+        }
+        // One that may only propose is told that they are refused, in its instructions and by each tool.
+        assert!(propose.contains("restart_task and send_back_task are refused"));
+        assert!(!propose.contains("do these yourself"));
+        for (may, refused) in [(true, false), (false, true)] {
+            for t in &lead_tools(may)[3..5] {
+                let said = t["description"].as_str().unwrap();
+                assert_eq!(said.starts_with("Refused now"), refused, "{said}");
+            }
+        }
         assert!(tools
             .iter()
             .all(|t| t["inputSchema"]["additionalProperties"] == false));

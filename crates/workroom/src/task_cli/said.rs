@@ -237,6 +237,11 @@ fn indented(text: &str, by: &str) -> String {
         .collect()
 }
 
+/// What git and the person's push check printed where the push of a Finish failed, of its `place`; else nothing.
+pub fn printed(place: &Value) -> String {
+    indented(text(place, "printed"), "  | ")
+}
+
 /// `Task 5 (Fix the login page): working.`
 ///
 /// One in the line of finished work says its place, or why it left, and what the line stands still for. One whose work is
@@ -259,6 +264,7 @@ pub fn line(status: &Value) -> String {
         if !text(place, "url").is_empty() {
             more.push_str(&format!("  {}\n", plain(text(place, "url"))));
         }
+        more = printed(place) + &more;
     } else if text(status, "standing") == "finishing" && !text(place, "why").is_empty() {
         stands = plain(text(place, "words"));
         more = format!("  {}.\n", plain(text(place, "why")));

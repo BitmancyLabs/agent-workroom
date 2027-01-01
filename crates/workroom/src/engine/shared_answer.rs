@@ -1,7 +1,7 @@
 //! Area: Base.
 //!
 //! One answer for all who ask the same thing at the same time, such as what the line for room shows
-//! (`Engine::line_view`): every open page and every wait for a task asks it again and again, and each answer reads the
+//! (`Engine::line_as_shown`): every open page and every wait for a task asks it again and again, and each answer reads the
 //! database many times.
 //!
 //! Whoever asks gets an answer whose making began after they asked, never an older one. So one who finds an answer

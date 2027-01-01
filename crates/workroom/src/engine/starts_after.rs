@@ -196,7 +196,7 @@ impl Engine {
             .collect();
         // One reason at a time: what a task waits for first.
         out.extend(self.room_waits_view());
-        out.extend(all.line(self).clone());
+        out.extend(self.line_view(all).clone());
         out
     }
 
