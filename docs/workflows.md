@@ -1340,10 +1340,11 @@ Refused:
 - a step the task's workflow (in the task's version) does not have;
 - a step with `manual: false`, which is every step of `simple`;
 - while an agent's turn is running in the task, or its workflow is acting on it: stop it first;
-- a task that is itself merged, closed or discarded, whatever step it stands in: nothing would start, and no agent would
-  be told your note. Message it first, which opens it again and brings its worktree back; one that was discarded before
-  its agent began is not opened again. A task in a `done` step that changed no file is closed there. One that only
-  stands in a `done` or `stopped` column with its work not merged can be moved back out;
+- a task that is itself merged, closed or discarded, whatever step it stands in: nothing would start, and no agent
+  would be told your note. Message it first, which opens it again and brings its worktree back; one that was discarded
+  before its agent began is not opened again. Without a note it still goes into a final step, to tidy its card away. A
+  task in a `done` step that changed no file is closed there. One that only stands in a `done` or `stopped` column
+  with its work not merged can be moved back out;
 - a quick chat.
 
 A follow-up to a merged, closed or discarded task reopens it, and on a workflow of your own it also takes the task out of the

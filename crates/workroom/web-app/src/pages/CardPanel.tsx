@@ -344,6 +344,8 @@ function Move({ card, steps, running, ended, never }: { card: PanelCard; steps: 
   useEffect(() => { setTo(here ? card.step : options[0]?.value ?? ""); }, [card.step]); // eslint-disable-line react-hooks/exhaustive-deps
   const again = to === card.step;
   const target = steps.find((s) => s.id === to);
+  // One that has ended is only tidied away: into a last step, with no note, as nobody would be told it.
+  const stays = ended && (again || !target?.final || !!note.trim());
   const go = async () => {
     if (busy || !to) return;
     setBusy(true);
@@ -356,14 +358,14 @@ function Move({ card, steps, running, ended, never }: { card: PanelCard; steps: 
   };
   return (
     <Section id="cp-move" title="Move it"
-      hint={running ? "A turn is running: wait for it or stop it from the item first." : never ? NEVER_RAN : ended ? "It has ended: message it first, which opens it again." : "The note goes to the next agent the workflow starts on it, once, as your words."}>
+      hint={running ? "A turn is running: wait for it or stop it from the item first." : ended ? `${never ? NEVER_RAN : "It has ended: message it first, which opens it again."} Without a note it can still go into a last step.` : "The note goes to the next agent the workflow starts on it, once, as your words."}>
       {options.length === 0 ? <p className="text-sm text-muted-foreground">No step of this workflow takes an item by hand.</p> : (
         <>
           <Picker name="cp-to" label="To" variant="field" className="max-w-none" options={options} value={to} onChange={setTo} />
           <Textarea id="cp-note" aria-label="A note for the next agent" placeholder="A note for the next agent (optional)…" value={note} maxLength={MAX_NOTE}
             onChange={(e) => setNote(e.target.value)} className="min-h-16 rounded-xl" />
           <div className="flex">
-            <Button id="cp-move-go" size="sm" variant="outline" className="wb-press ml-auto h-8 rounded-full" disabled={busy || running || ended} onClick={() => void go()}>
+            <Button id="cp-move-go" size="sm" variant="outline" className="wb-press ml-auto h-8 rounded-full" disabled={busy || running || stays} onClick={() => void go()}>
               {again ? <RotateCw /> : <ArrowRightLeft />}{again ? "Run again" : note.trim() ? "Move with the note" : "Move"}
             </Button>
           </div>

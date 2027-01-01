@@ -2,8 +2,8 @@
   "date": "2027-01-01",
   "time": "03:13",
   "kind": "fixed",
-  "title": "A card that has ended stays where it is",
-  "body": "Dragging a merged or discarded card into the middle of its workflow looked as if it worked, though nothing started. Now the card goes back and the board says what to do: message it first, which opens it again.",
+  "title": "An ended card no longer seems to go back to work",
+  "body": "Dragging a merged or discarded card into the middle of its workflow looked as if it worked, though nothing started. Now the card goes back and the board says what to do: message it first, which opens it again. You can still drag it into a last column such as Done.",
   "open": "board",
   "moved": []
 }

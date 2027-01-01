@@ -62,6 +62,20 @@ try {
   await b.evaluate(`${item}.click()`);
   await refused("sent there from its menu");
 
+  // Without a note it is tidied into the last column, and it stays ended; the form offers that too.
+  await b.click(title);
+  await b.wait("#cp-note", 10000);
+  const goes = () => b.evaluate(`!document.querySelector("#cp-move-go").disabled`);
+  await b.click("[aria-label^='To:']"); await choose("Sent");
+  ok(await goes(), "the form lets it go to the last step");
+  await b.type("#cp-note", "one more word");
+  ok(!await goes(), "and not with a note, which nobody would be told");
+  await b.key("Escape");
+  await b.until(`!document.querySelector("#card-panel")`, "the panel to close", 5000);
+  await b.drag(title, `[data-lane="sent"]`);
+  await waitFor(async () => await step() === "sent", "the card to be tidied away").catch(() => {});
+  ok(await step() === "sent" && (await get(`/api/tasks/${id}`)).task.state === "discarded", "dragged to the last column it goes there, and has ended still", await step());
+
   // What it says to do works.
   await post(`/api/tasks/${id}/prompt`, { text: "say again" });
   await rests();
