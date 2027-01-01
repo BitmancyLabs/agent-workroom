@@ -95,7 +95,11 @@ test`, but not `sudo bash`). Such words that an earlier version took are taken o
 entry in the record and a note in the task it was given in. A program allowed by its name alone (`make`, offered for
 `make` with nothing after it) does not cover an option before what it runs (`make -f other.mk`, `git -c ...`), and one
 that reads with some options and writes with others (`find`, `sort`, `sed`) covers only the uses that read. A rule that refuses a kind of request wins over "always
-allow" given in a task. One given for a whole project holds until you take it back, or, with
+allow" given in a task. A command of its own that an agent hands to Workroom's `run_check` is one of its commands too:
+where you refuse them all it is refused, and the project's own check still runs. In the sandbox it is not asked about,
+as it runs on a copy; where a project's agents run [with no sandbox](agents.md#without-a-sandbox), it is asked about like the others,
+with the same "always allow"; a card nobody answers within nine minutes is taken away, and the agent goes on without
+that command. One given for a whole project holds until you take it back, or, with
 `rules.project_allow_days`, for that many days: then it lapses (`project.rule_lapsed` in the record) and the next
 such request asks you again. The days count from when you gave it, and one given before the setting keeps no end. One thing is not a rule
 and does not change: a question an agent puts to you is yours to answer. An agent

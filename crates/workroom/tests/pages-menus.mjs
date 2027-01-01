@@ -16,14 +16,17 @@ const items = () => b.evaluate(`[...document.querySelectorAll(${JSON.stringify(I
 const shown = (css) => b.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(css)}); return !!e && !e.hidden && e.getClientRects().length > 0; })()`);
 
 try {
-  // Escape closes a dialog also when focus is in the left column: the sidebar's own parts are not a menu that takes it.
+  // The left column behind an open dialog takes no focus (lib/windowKeys.ts), and Escape closes the dialog opened from it.
   await w.open("overview");
   await b.click("#project-new"); await b.wait("#project-dialog:not([hidden])", 5000);
+  await b.until("!!document.activeElement?.closest('#project-dialog')", "the focus in Add a project", 5000);
   await b.evaluate("document.querySelector('#project-new').focus()");
-  const inSidebar = await b.evaluate("!!document.activeElement?.closest('[data-slot=sidebar-content]')");
+  const stays = await b.evaluate("!!document.activeElement?.closest('#project-dialog')");
   await b.key("Escape");
   await b.until("document.querySelector('#project-dialog').hidden", "Add a project to close on Escape", 5000).catch(() => {});
-  ok(inSidebar && !(await shown("#project-dialog")), "Escape closes Add a project while focus is on the left column's + button");
+  ok(stays && !(await shown("#project-dialog")), "the left column's + button takes no focus while Add a project is open, and Escape closes it");
+  await b.until("document.activeElement?.id === 'project-new'", "the focus back on the + button", 5000).catch(() => {});
+  ok(await b.evaluate("document.activeElement?.closest('[data-slot=sidebar-content]') && document.activeElement.id === 'project-new'"), "closed, the focus is back on the + button");
 
   // Settings: a setting with choices is the kit's menu, with what each choice means; picked, it is in the file.
   await b.click("#settings-open"); await b.wait("#settings:not([hidden]) .setting", 5000);

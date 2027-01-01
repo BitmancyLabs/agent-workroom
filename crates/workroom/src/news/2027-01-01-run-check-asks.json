@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "03:45",
+  "kind": "improved",
+  "title": "With the sandbox off, agents ask before test commands too",
+  "body": "If a project's agents run with no sandbox and commands are on \"ask\", a test command an agent makes up itself now shows you a card first. \"Always allow\" for the project lets such commands through from then on. Where commands are refused, these now are too. Your own check never asks.",
+  "open": "",
+  "moved": []
+}
