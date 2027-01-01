@@ -281,6 +281,7 @@ mod workspaces;
 mod writer;
 pub use accounts::Afresh;
 use proxy::Proxy;
+pub(crate) use tasks::stopped;
 
 /// The longest line taken from the agent. A longer one ends the turn.
 const MAX_LINE: usize = 16 << 20;

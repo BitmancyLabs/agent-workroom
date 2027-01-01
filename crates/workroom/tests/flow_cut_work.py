@@ -44,7 +44,8 @@ def cut_work(base, others):
         status, said = h.finish(slow)
         check(len(v["queued"]) == 1 and len(v["turns"]) == 1 and status == 409, "a message to it waits in line, and it cannot be finished",
               f"{status} {said} {v['queued']}")
-        h.ok("POST", f"/api/tasks/{stopped}/stop")
+        answer = h.ok("POST", f"/api/tasks/{stopped}/stop")
+        check(answer == {"ok": True, "stopped": ["cut_turn"]}, "a stop says that it stopped a cut turn whose work is on the way back", str(answer))
         check(h.cut_work() == 2, "both were asked while their work was on the way back", str(h.cut_work()))
 
         until(lambda: h.cut_work() == 0, "all work to be back", 30, 0.1)

@@ -235,7 +235,8 @@ def made_files(base, others):
     check(bool(left()), "other tasks go on meanwhile")
     h.prompt(two, "say after the update")
     check(len(h.task(two)["queued"]) == 1, "a message waits for it")
-    h.ok("POST", f"/api/tasks/{two}/stop")
+    answer = h.ok("POST", f"/api/tasks/{two}/stop")
+    check(answer == {"ok": True, "stopped": ["made_files"]}, "a stop says that it stopped the command that writes made files", str(answer))
     v = h.wait(two, lambda v: idle(v) and len(v["turns"]) == 2 and not v["queued"])
     until(lambda: "update" in said, "the update's answer")
     check(said["update"][0] == 409 and "you stopped the command" in said["update"][1]["error"] and head(two) == at and tip() == was,

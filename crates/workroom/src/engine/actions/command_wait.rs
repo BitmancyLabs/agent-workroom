@@ -578,10 +578,10 @@ impl Engine {
         })
     }
 
-    /// The person stops the wait of the item's command. False when it does not wait.
-    pub(super) fn stop_command_wait(&self, task_id: i64) -> R<bool> {
+    /// The person stops the wait of the item's command. Nothing when it does not wait.
+    pub(super) fn stop_command_wait(&self, task_id: i64) -> R<Option<&'static str>> {
         if !self.waits_for_command(task_id) {
-            return Ok(false);
+            return Ok(None);
         }
         let _claim = match self.flow_claim(task_id) {
             Ok(claim) => claim,
@@ -592,7 +592,7 @@ impl Engine {
             Err(busy) => return Err(busy),
         };
         if !self.waits_for_command(task_id) {
-            return Ok(false);
+            return Ok(None);
         }
         self.rec(
             "person",
@@ -602,7 +602,7 @@ impl Engine {
         )
         .map_err(|e| no(500, e))?;
         self.command_wait_stopped(task_id);
-        Ok(true)
+        Ok(Some(stopped::COMMAND_WAIT))
     }
 
     /// The wait was stopped by the person, who has the item now.
@@ -1323,13 +1323,14 @@ mod tests {
         assert!(e.discard(task).unwrap_err().text.contains("or stop it"));
         assert_eq!(e.row("tasks", task).unwrap()["state"], "idle");
         assert!(e.goes_on_by_itself(task));
-        assert!(e.stop_command(task).unwrap(), "a Stop ends the wait");
+        let answer = e.stop(task).unwrap();
+        assert_eq!(answer["stopped"], json!(["command_wait"]));
         assert!(flow(&e, task)["why"]
             .as_str()
             .unwrap()
             .contains("you stopped its wait"));
         assert!(e.row_at_rest(task).is_ok() && !e.goes_on_by_itself(task));
-        assert!(!e.stop_command(task).unwrap());
+        assert_eq!(e.stop(task).unwrap_err().status, 409);
         e.stall_tick(200_000);
         assert_eq!(at(), "late", "from then on the time limit counts");
     }

@@ -496,7 +496,8 @@ fn work_that_changed_or_was_written_to_or_stopped_leaves_and_a_discarded_task_to
     let (written, stopped, gone, changed) =
         (new("a.txt"), new("b.txt"), new("c.txt"), new("d.txt"));
     p.e.finish_written_to(written);
-    assert_eq!(p.e.stop(stopped).unwrap()["ok"], true);
+    let answer = p.e.stop(stopped).unwrap();
+    assert_eq!(answer, json!({"ok": true, "stopped": ["finish_line"]}));
     assert_eq!(
         p.e.stop(stopped).unwrap_err().status,
         409,
@@ -2038,6 +2039,23 @@ fn out_of_the_line_while_it_is_not_known_whether_it_is_in() {
     assert_eq!((p.state(t), p.went_in(t)), ("merged".into(), 2));
 }
 
+/// The work is in, and Workroom cannot read that: the answer to Stop must not have it finished again unseen.
+#[test]
+fn a_stop_names_work_apart_that_may_be_in_the_project_already() {
+    let mut p = place("fl-stop-not-known", false);
+    let t = p.task("a.txt", "2\n");
+    stop_at(&mut p, t, "committed");
+    p.set(
+        "UPDATE finish_line SET tip = '0000000000000000000000000000000000000000' WHERE task_id = ?1",
+        t,
+    );
+    p.e = open(&p.dir);
+    p.walk();
+    let answer = p.e.stop(t).unwrap();
+    assert_eq!(answer["stopped"], json!(["finish_not_known"]));
+    assert_eq!(p.went_in(t), 1);
+}
+
 #[test]
 fn a_part_whose_folder_is_away_refuses_discard_while_archiving_still_works() {
     let p = place("fl-not-known-part", false);
@@ -2084,12 +2102,28 @@ fn a_part_whose_folder_is_away_refuses_discard_while_archiving_still_works() {
 }
 
 #[test]
+fn a_stop_names_what_waited_in_the_task_and_that_its_work_left_the_line() {
+    let p = place("fl-stop-both", false);
+    let t = p.task("a.txt", "2\n");
+    let moving = p.e.finish_begin(p.project).unwrap();
+    p.finish(t).unwrap();
+    p.set(
+        "UPDATE tasks SET flow = '{\"running\":{\"action\":\"run_check\",\"step\":\"doing\"}}' WHERE id = ?1",
+        t,
+    );
+    let answer = p.e.stop(t).unwrap();
+    assert_eq!(answer["stopped"], json!(["check_wait", "finish_line"]));
+    drop(moving);
+    assert!(p.e.finish_row(t).is_none());
+}
+
+#[test]
 fn finish_let_go_keeps_an_unread_away_row_and_drops_a_normal_one() {
     let p = place("fl-let-go-unread", false);
     let normal = p.task("a.txt", "2\n");
     p.check(normal, "running");
     p.finish(normal).unwrap();
-    assert!(p.e.finish_let_go(normal, "you took it out"));
+    assert!(p.e.finish_let_go(normal, "you took it out").is_some());
     assert!(p.e.finish_row(normal).is_none());
 
     let mut p = place("fl-let-go-away", false);
@@ -2099,7 +2133,7 @@ fn finish_let_go_keeps_an_unread_away_row_and_drops_a_normal_one() {
     std::fs::rename(p.folder(), &away).unwrap();
     p.e = open(&p.dir);
     p.walk();
-    assert!(!p.e.finish_let_go(t, "you took it out"));
+    assert!(p.e.finish_let_go(t, "you took it out").is_none());
     assert_eq!(text(&p.e.finish_row(t).unwrap(), "state"), "waits");
     let err = p.e.finish_stopped(t).unwrap_err();
     assert!(err.text.contains("cannot tell yet"), "{}", err.text);
