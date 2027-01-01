@@ -693,10 +693,16 @@ function showSetupNote(c: Building, e: Ev, d: any) {
   // The workflow stopped for the person: that stays the group's line, marked, until a note says it went on (the
   // item was moved, or let in). A later ordinary note, such as the person's own message, does not undo it.
   if (d.error && (d.workflow?.waiting === "flagged" || /^The workflow stopped/.test(d.text ?? ""))) b.stop = d.text;
-  else if (d.moved || d.workflow?.waiting === "") b.stop = undefined;
+  else if (d.moved || d.workflow?.waiting === "") {
+    b.stop = undefined;
+    // The person's message may have stood between the stop and this note, so the stop can be in an earlier group.
+    for (const block of c.blocks) if (block.t === "setup" && block.stop !== undefined) { block.stop = undefined; block.bad = false; }
+  }
   // Otherwise the line says the latest note, marked as that note is: an earlier error stays marked on its own row.
   b.sum = d.error ? d.text : b.stop ?? plainNote(d.text ?? "", d.lines ?? []);
   b.bad = !!d.error || b.stop !== undefined;
+  // The group's line shows the note whose words it shows, at that note's time: an error, or when no stop stays the line.
+  if (d.error || b.stop === undefined) b.ts = e.ts;
 }
 
 // Which note goes where. Each kind is known by a field of its own, and the FIRST line here that takes a note shows it:
@@ -743,8 +749,8 @@ const NOTES: { is: (d: any, where?: Where) => unknown; show: Show }[] = [
 function showNote(c: Building, e: Ev, d: any) {
   // Only the newest line about the folder offers the press, and none once there is a new copy or the task is discarded.
   if (d.unread || d.new_copy_made || /^Task discarded\b/.test(d.text ?? "")) c.over("newCopy");
-  // A message to a step of a workflow that replies to marked places shows as any other message that does.
-  if (d.comment && d.marks?.length) {
+  // A message to a step of a workflow shows as any other message that does, with its marks where it has them.
+  if (d.comment) {
     c.message("you", e).items.push({ t: "you", key: `e${e.id}`, text: String(d.text ?? "").replace(/^You wrote: /, ""), attachments: [], marks: d.marks, mentions: [], steered: false });
     return;
   }

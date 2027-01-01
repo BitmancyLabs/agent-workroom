@@ -39,12 +39,26 @@ pub(super) fn took(time: Duration, stretch: &str) -> String {
 pub(super) const ENDED_BARE: &str = "the project's CI ended the commit's run without a check: the run was cancelled before it began (a newer run of the same branch can do that, or a person), or it could not start";
 
 /// What a check's output says when GitHub has made the commit's run and has not begun it.
-pub(super) const NOT_BEGUN: &str = "[Workroom] GitHub has this commit's run and has not begun it: it waits there for a free machine, or behind an earlier run of the same branch. Workroom waits with it.\n";
+pub(super) const NOT_BEGUN: &str = "[Workroom] GitHub has this commit's run and has not begun it: it waits there for a free machine, or behind other runs that go first. Workroom waits with it.\n";
 
-/// A wait in whole minutes, as words.
+/// Why a check ended that waited as long as it may (`line`) for a machine; `left`: the jobs that wait, none where the
+/// next one is not in the list yet.
+pub(super) fn line_over_words(left: &[&str], line: Duration) -> String {
+    let names = match left {
+        [] => String::new(),
+        left => format!(" ({})", left.join(", ")),
+    };
+    format!(
+        "the check's jobs in the project's CI waited {} in all, for other runs to go first or for a free machine, and the rest of them{names} did not get one. That is the line at the CI, not a fault of the change: the check can be asked for again later",
+        minutes(line)
+    )
+}
+
+/// A wait in whole minutes, or hours from two on, as words.
 pub(super) fn minutes(wait: Duration) -> String {
     match wait.as_secs() / 60 {
         1 => "1 minute".into(),
+        n if n >= 120 && n % 60 == 0 => format!("{} hours", n / 60),
         n => format!("{n} minutes"),
     }
 }

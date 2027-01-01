@@ -5,10 +5,11 @@
 //! next ([`Next`]).
 
 use super::again::{key_lacks, Again};
+use super::clocks::{stand_of, Clocks};
 use super::runs::{echoes_words, failed_apart, not_again, runs_made, runs_of, verdict};
-use super::runs::{workflow_runs, Run, FAILED, RUNS_JQ, SUITES_JQ, WORKFLOW_RUNS_JQ};
+use super::runs::{workflow_runs, Run, Stage, FAILED, RUNS_JQ, SUITES_JQ, WORKFLOW_RUNS_JQ};
 use super::send::Way;
-use super::words::{kept_of, log_words, minutes, ENDED_BARE, NOT_BEGUN, NO_START};
+use super::words::{kept_of, line_over_words, log_words, minutes, ENDED_BARE, NOT_BEGUN, NO_START};
 use super::*;
 
 /// The most of a failed job's log read: a long log's failures are often at its end.
@@ -18,8 +19,8 @@ const MAX_LOG: u64 = 32 << 20;
 struct SoFar {
     /// The check's output.
     said: String,
-    /// Since when the run's time counts.
-    started: std::time::Instant,
+    /// How long the checks ran, and how long they only waited.
+    clocks: Clocks,
     /// How long until the next look.
     wait: Duration,
     /// How many times in a row gh could not say how the checks stand.
@@ -36,10 +37,8 @@ struct SoFar {
     earlier: bool,
     /// A run that GitHub has made and not begun: whether that was said (once),
     noted: bool,
-    /// whether the reading waits for one now,
-    in_line: bool,
-    /// whether the clock was set anew when it began (once),
-    reset: bool,
+    /// whether it was said that what is left waits (once),
+    line_told: bool,
     /// how often gh could not say which runs there are,
     runs_refused: u32,
     /// and whether the runs were found ended with no check at the look before.
@@ -65,9 +64,10 @@ struct Reading<'a> {
     /// The files the commit changed and the project's number, where what failed is run once more.
     again: Option<(&'a [String], i64)>,
     on: &'a Telling<'a>,
-    /// How long a commit may have no check, and how long its run may take.
+    /// How long a commit may have no check, how long its checks may run, and how long they may wait for that.
     start: Duration,
     whole: Duration,
+    line: Duration,
 }
 
 fn ended(state: &'static str, why: String, said: &str) -> CheckEnd {
@@ -77,6 +77,11 @@ fn ended(state: &'static str, why: String, said: &str) -> CheckEnd {
         output: said.to_string(),
         why,
     }
+}
+
+fn names_at(runs: &[Run], stage: Stage) -> Vec<&str> {
+    let at = runs.iter().filter(|r| r.2 == stage);
+    at.map(|r| r.1.as_str()).collect()
 }
 
 /// Waits as long as `wait`, or until the check is to stop: whether it is.
@@ -116,6 +121,7 @@ impl Engine {
             .map_or(CI_START, Duration::from_millis);
         let whole = crate::test_hooks::number(test_hook!("WORKROOM_TEST_CI_WAIT_MS"))
             .map_or_else(|| self.command_time(), Duration::from_millis);
+        let line = time_of(test_hook!("WORKROOM_TEST_CI_LINE_MS"), CI_LINE);
         let reading = Reading {
             engine: self,
             way,
@@ -124,6 +130,7 @@ impl Engine {
             on,
             start,
             whole,
+            line,
         };
         let runs = loop {
             let wait = so_far.wait;
@@ -174,7 +181,7 @@ impl SoFar {
     fn new(said: String) -> SoFar {
         SoFar {
             said,
-            started: std::time::Instant::now(),
+            clocks: Clocks::new(std::time::Instant::now()),
             wait: Duration::from_secs(3),
             refused: 0,
             read: Vec::new(),
@@ -183,24 +190,10 @@ impl SoFar {
             once: None,
             earlier: false,
             noted: false,
-            in_line: false,
-            reset: false,
+            line_told: false,
             runs_refused: 0,
             ended_bare: false,
             goes_on: Vec::new(),
-        }
-    }
-
-    /// A run that waited in GitHub's line has a check now.
-    fn begun(&mut self, runs: &[Run]) {
-        if self.in_line && !runs.is_empty() {
-            // Begun at last. The time it stood in GitHub's line is not the run's: its own time counts from here,
-            // the first time (a list that is empty again later gives no new time).
-            self.in_line = false;
-            if !self.reset {
-                self.reset = true;
-                self.started = std::time::Instant::now();
-            }
         }
     }
 
@@ -236,33 +229,44 @@ impl Reading<'_> {
         let asked = self.asked();
         self.is_there(&asked);
         let (runs, suites) = self.answered(so_far, asked)?;
-        if runs.is_empty() && so_far.once.is_none() && so_far.started.elapsed() > self.start {
+        let stand = stand_of(&runs);
+        so_far.clocks.look(std::time::Instant::now(), stand);
+        if runs.is_empty() && so_far.once.is_none() && so_far.clocks.waiting > self.start {
             return Err(self.no_check_yet(so_far));
         }
-        so_far.begun(&runs);
         // One run that failed decides the check: the agent hears now, not once the slowest job has ended too,
         // and what still runs of that commit is stopped.
         // A failure that only echoes a cancelled job decides nothing: the rest is waited for.
         let failed: Vec<Run> = failed_apart(&runs)
             .0
             .into_iter()
-            .filter(|r| r.2)
+            .filter(|r| r.2.ended())
             .cloned()
             .collect();
         if self.decides(so_far, &failed) {
-            self.stop_rest(so_far, &runs);
+            self.stop_rest(so_far, &runs, ("A check failed", "still ran"));
             return Ok(runs);
         }
         // A job that waits on another has no run until that one ends, so every suite must be complete too.
-        if !runs.is_empty()
-            && runs.iter().all(|r| r.2)
+        if stand.ended()
             && suites.lines().all(|s| s.trim() == "completed")
             && self.all_ended(so_far, &runs, &failed)?
         {
             return Ok(runs);
         }
-        if so_far.started.elapsed() > self.whole {
-            return Err(self.time_over(so_far, &runs));
+        if so_far.clocks.over(stand, self.whole, self.line) {
+            return Err(match stand {
+                Stage::Runs => self.time_over(so_far, &runs),
+                _ => self.line_over(so_far, &runs),
+            });
+        }
+        // Said once, and not of a run that the task has said is not begun while that is so: no job was seen to run,
+        // and none has ended (a short one does between two looks).
+        let ran = !so_far.clocks.running.is_zero() || runs.iter().any(|r| r.2.ended());
+        let known = so_far.line_told || (so_far.noted && !ran);
+        if so_far.clocks.this_wait > self.start && !known {
+            so_far.line_told = true;
+            (self.on.told)(CiTold::InLine(check::CI_WAITS));
         }
         Err(Next::Look)
     }
@@ -334,7 +338,7 @@ impl Reading<'_> {
     }
 
     /// No check yet. A workflow run that GitHub has made and not begun has none: its machines are all
-    /// taken, or an earlier run of the branch goes first. That is waited for, as a run that goes is.
+    /// taken, or other runs go first. That is waited for, as a job without a machine is.
     fn no_check_yet(&self, so_far: &mut SoFar) -> Next {
         let (owner, repo) = self.way.at();
         let made = match self
@@ -380,14 +384,13 @@ impl Reading<'_> {
             return Next::Ends(ended("error", ENDED_BARE.into(), &so_far.said));
         }
         so_far.ended_bare = false;
-        so_far.in_line = true;
         if !so_far.noted {
             so_far.noted = true;
             so_far.said.push_str(NOT_BEGUN);
-            (self.on.told)(CiTold::NotBegun);
+            (self.on.told)(CiTold::InLine(check::CI_NOT_BEGUN));
             return Next::Look;
         }
-        if so_far.started.elapsed() > self.whole {
+        if so_far.clocks.waiting > self.line {
             return self.given_up(so_far, &waiting);
         }
         Next::Look
@@ -404,8 +407,8 @@ impl Reading<'_> {
         Next::Ends(ended(
             "error",
             format!(
-                "the project's CI had not begun the commit's run after {}: it waited there for a free machine, or behind an earlier run of the same branch. {}{}",
-                minutes(self.whole),
+                "the project's CI had not begun the commit's run after {}: it waited there for a free machine, or behind other runs that go first. {}{}",
+                minutes(self.line),
                 if refused.is_empty() {
                     "Workroom stopped the run there"
                 } else {
@@ -455,11 +458,11 @@ impl Reading<'_> {
         decides
     }
 
-    /// A failure decided: what still runs of the commit is stopped.
-    fn stop_rest(&self, so_far: &mut SoFar, runs: &[Run]) {
+    /// It is decided, `why` says by what: what has not ended of the commit is stopped.
+    fn stop_rest(&self, so_far: &mut SoFar, runs: &[Run], why: (&str, &str)) {
         let at = self.way.at();
         let rest = self.engine.ci_stop_rest(&self.way.dir, at, runs);
-        so_far.said.push_str(&rest.words(at));
+        so_far.said.push_str(&rest.words(at, why));
         so_far.goes_on = rest.goes_on.into_iter().map(|(id, _)| id).collect();
     }
 
@@ -514,22 +517,32 @@ impl Reading<'_> {
         }
     }
 
-    /// The time for the run is over.
-    fn time_over(&self, so_far: &SoFar, runs: &[Run]) -> Next {
-        let left: Vec<&str> = runs.iter().filter(|r| !r.2).map(|r| r.1.as_str()).collect();
-        Next::Ends(ended(
-            "error",
-            format!(
-                "the project's CI had not ended after {} ({}still running)",
-                minutes(self.whole),
-                if left.is_empty() {
-                    String::new()
-                } else {
-                    format!("{} ", left.join(", "))
-                }
-            ),
-            &so_far.said,
-        ))
+    /// The time for the checks to run is over, and one still runs.
+    fn time_over(&self, so_far: &mut SoFar, runs: &[Run]) -> Next {
+        let why = ("The check ran for as long as it may", "had not ended");
+        self.stop_rest(so_far, runs, why);
+        let why = format!(
+            "the project's CI had not ended after {} of running ({} still running)",
+            minutes(self.whole),
+            names_at(runs, Stage::Runs).join(", ")
+        );
+        Next::Ends(ended("error", why, &so_far.said))
+    }
+
+    /// The time to wait for a machine is over, and nothing runs.
+    fn line_over(&self, so_far: &mut SoFar, runs: &[Run]) -> Next {
+        let left = names_at(runs, Stage::Waits);
+        if left.is_empty() {
+            // What is still to come has no check yet, so it is found by the commit's runs.
+            let (dir, at) = (&self.way.dir, self.way.at());
+            let stopped = self.engine.ci_stop_all(dir, at, self.commit);
+            so_far.said.push_str(&stopped);
+        } else {
+            let why = ("No machine was free for too long", "still waited");
+            self.stop_rest(so_far, runs, why);
+        }
+        let why = line_over_words(&left, self.line);
+        Next::Ends(ended("error", why, &so_far.said))
     }
 
     /// The check was stopped while it read.
@@ -547,8 +560,8 @@ impl Reading<'_> {
         so_far.said.push_str(&ran_words(runs, &so_far.goes_on));
         // For the time of a check that read on what an earlier one began: Workroom may have been away for longer
         // than the runs took, so the time it reads them at says nothing.
-        let all_ended = runs.iter().all(|r| r.2);
-        let decided = |r: &&Run| all_ended || (r.2 && FAILED.contains(&r.3.as_str()));
+        let all_ended = runs.iter().all(|r| r.2.ended());
+        let decided = |r: &&Run| all_ended || (r.2.ended() && FAILED.contains(&r.3.as_str()));
         if let Some(at) = runs.iter().filter(decided).map(|r| r.5 .1).max() {
             if at > 0 {
                 (self.on.told)(CiTold::RunsEnded(at));
@@ -607,9 +620,9 @@ fn ran_words(runs: &[Run], goes_on: &[i64]) -> String {
             .map(|r| format!(
                 "{} {}",
                 r.1,
-                if !r.2 && goes_on.contains(&r.0) {
+                if !r.2.ended() && goes_on.contains(&r.0) {
                     "not waited for"
-                } else if !r.2 {
+                } else if !r.2.ended() {
                     "stopped"
                 } else if r.3.is_empty() {
                     "ended"

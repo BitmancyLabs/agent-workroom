@@ -763,7 +763,8 @@ Two limits hold for one command. Both follow your machine and your projects, and
 
 - **Time**, `machine.command_minutes`: how long a project's check, its setup, the command that writes files again or a
   check an agent runs with `run_check` may take before Workroom ends it. An hour when you set nothing; 0 for as long as
-  it takes. A check in the project's CI is waited for as long. Time in line, and time paused, does not count. An agent's own
+  it takes. A check in the project's CI may run as long: its wait for a free machine, or for other runs to go first,
+  does not count, and is given up after six hours. Time in line, and time paused, does not count. An agent's own
   run is also ended when it has written nothing for 10 minutes, since nobody watches it. A workflow's command has a time of its
   own, in the workflow ([workflows.md](workflows.md)).
 - **Memory**, `machine.sandbox_memory`: how many GB one sandbox may hold, that is an agent with the commands it runs, or
