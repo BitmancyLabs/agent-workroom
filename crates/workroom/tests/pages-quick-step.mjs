@@ -1,5 +1,5 @@
 // seconds: 25
-// fits: crates/workroom/web-app/src/pages/workflows/StepPanel.tsx crates/workroom/web-app/src/task/FlowBar.tsx crates/workroom/web-app/src/lib/words.ts crates/workroom/src/engine/actions/quick_step.rs
+// fits: crates/workroom/web-app/src/pages/workflows/StepPanel.tsx crates/workroom/web-app/src/pages/workflows/StepAgent.tsx crates/workroom/web-app/src/pages/workflows/stepWords.ts crates/workroom/web-app/src/task/FlowBar.tsx crates/workroom/web-app/src/lib/words.ts crates/workroom/src/engine/actions/quick_step.rs
 // A workflow step that waits for the project's quick check, as a person sees it: a switch in the panel of a reading step
 // writes it into the file in the place of the full check; a step that only waits says what it does, and which project has
 // none; the item's page says which check it waits for, and ends the quick one alone; and nothing calls it a check that

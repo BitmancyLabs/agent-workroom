@@ -2120,7 +2120,7 @@ project, and can be taken back in the project's settings; `deny` refuses them al
 out every "always allow" for its tools (`mcp__ID__...`), of every task and project, and the record's
 `settings.mcp.change` or `.remove` says how many (`grants_dropped`): they were given for what the tool was. A change
 made in a text editor or with `workroom config` takes them out too, when Workroom next reads the file
-(`settings.mcp.grants_dropped`); one made while Workroom was not running is not seen. A request asked before its tool
+(`settings.mcp.grants_dropped`); one made while Workroom was not running does so at the next start. A request asked before its tool
 changed can be allowed once, not always. A tool taken out of the settings while a turn runs is no longer the task's:
 every request of the agent is refused by rule from then until the turn ends, and the next turn does not start without
 it. An ACP agent's request comes by

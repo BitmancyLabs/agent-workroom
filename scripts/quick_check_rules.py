@@ -22,6 +22,9 @@ APP = "crates/workroom/web-app/src/"
 TESTS = "crates/workroom/tests/"
 # Every place of the page at many window widths, a file for each two or three of them (layout-check.mjs).
 LAYOUT = "page:layout-phone page:layout-narrow page:layout-tablet page:layout-small page:layout-laptop page:layout-wide page:layout-beside page:layout-beside-wide"
+# What task/TaskView.tsx puts together: the same tests as its own.
+TASK_PAGE = ("task/offers.ts", "task/SessionPane.tsx", "task/TaskHead.tsx", "task/TaskPanel.tsx", "task/replyBridge.ts", "task/useConversation.ts",
+             "task/useDetails.ts", "task/useEarlyPart.ts", "task/useTask.ts", "task/useTaskActions.ts")
 
 RULES = [
     # The engine: turns, tasks and what they run behind.
@@ -40,6 +43,7 @@ RULES = [
     (ENGINE + "opening.rs", "flow:walk flow:cut_work flow:restart_waits flow:restart_sweeps flow:health"),
     (ENGINE + "clock.rs", "flow:health flow:cut_consent flow:intake flow:backups flow:stall flow:account_limits page:triggers"),
     (ENGINE + "session.rs", "flow:walk flow:harder flow:check_fix flow:quick_check flow:guidance flow:allow_line"),
+    (ENGINE + "session/*", "flow:walk flow:harder flow:check_fix flow:quick_check flow:guidance flow:allow_line flow:own_login flow:no_sandbox"),
     (ENGINE + "tasks.rs", "flow:walk flow:archive flow:tidy flow:task_command flow:attachments"),
     (ENGINE + "starting.rs", "flow:starts flow:walk flow:cut_work"),
     (ENGINE + "space*", "flow:repeats"),
@@ -149,6 +153,8 @@ RULES = [
     (ENGINE + "actions/project_check.rs", "flow:check_step"),
     (ENGINE + "actions/project_check.rs", "page:check-step flow:beside flow:stop_rest"),
     (ENGINE + "actions/between.rs", "flow:cut_between"),
+    (ENGINE + "actions/start_agent.rs", "flow:workflow_actions flow:since_last flow:comes_back flow:said_not_lost"),
+    (ENGINE + "actions/told_*", "flow:workflow_actions flow:since_last flow:comes_back flow:said_not_lost"),
     (ENGINE + "actions/starts.rs", "flow:starts_in_workflow"),
     (ENGINE + "actions/by_lead.rs", "flow:lead_again flow:lead_again_refused"),
     (ENGINE + "actions/beside.rs", "flow:beside flow:stop_rest page:beside"),
@@ -165,6 +171,7 @@ RULES = [
      "flow:crossing_always_loop flow:crossing_always_ends flow:places page:crossing-always"),
     (ENGINE + "messages/crossing_person.rs", "unit:workroom flow:crossing flow:crossing_limits flow:places page:crossing"),
     (ENGINE + "starts_after.rs", "flow:starts_after page:links"),
+    (ENGINE + "taken_up.rs", "unit:workroom flow:changed_while_off flow:places flow:mcp_tools"),
     (ENGINE + "taking_back.rs", "unit:workroom flow:places"),
     (ENGINE + "together.rs", "unit:workroom flow:places flow:together page:together"),
     (ENGINE + "task_parts.rs", "unit:workroom flow:together flow:together_work"),
@@ -238,6 +245,7 @@ RULES = [
     (SRC + "agent_files.rs", "flow:orgs flow:step_options"),
     (SRC + "orgs.rs", "flow:org_edges page:orgs"),
     (SRC + "workspaces.rs", "unit:workroom flow:orgs flow:workspace_rules flow:workspace_set"),
+    (ENGINE + "half_saved.rs", "unit:workroom flow:budgets flow:mcp_tools"),
     (ENGINE + "holds.rs", "unit:workroom flow:workspace_rules flow:orgs"),
     (ENGINE + "workspaces.rs", "unit:workroom flow:orgs flow:workspace_set page:workspaces page:workspace-form"),
     (ENGINE + "for_project*", "unit:workroom flow:workspace_own flow:lead_choices flow:intake"),
@@ -355,7 +363,7 @@ RULES = [
     # The page beside a task's conversation, and what tells a page which of the two places it is in.
     *[(APP + name, "page:page-beside page:beside-small") for name in (
         "lib/route.ts", "lib/beside.ts", "lib/overlay.ts", "hooks/use-narrow.ts", "shell/Shell.tsx", "shell/Beside.tsx",
-        "shell/AsideButton.tsx", "shell/PlaceView.tsx", "shell/Jump.tsx", "task/TaskView.tsx")],
+        "shell/AsideButton.tsx", "shell/PlaceView.tsx", "shell/Jump.tsx", "task/TaskView.tsx", *TASK_PAGE)],
     (APP + "shell/Beside.tsx", "page:layout-beside"),
     # The keys: their one list, what each does, and the place in Settings that changes them.
     (APP + "lib/keys.ts", "page:keys page:keys-settings page:panels checks:page_keys"),
@@ -408,6 +416,9 @@ RULES = [
     (APP + "pages/known-services*", "page:known-services checks:known_services"),
     (APP + "pages/added-tools.tsx", "page:tools page:services page:tool-key page:tool-sign-in"),
     (APP + "pages/Usage.tsx", "page:accounts"),
+    (APP + "pages/budgetRules.ts", "web-lib.mjs page:usage page:accounts"),
+    (APP + "pages/triggerRules.ts", "web-lib.mjs page:triggers"),
+    (APP + "pages/workflows/stepWords.ts", "web-lib.mjs"),
     (APP + "pages/Tools.tsx", "page:accounts"),
     (APP + "pages/AgentPause.tsx", "page:agent-pause"),
     (APP + "pages/Agents.tsx", "page:orgs page:first-install page:agent-pause"),
@@ -433,7 +444,9 @@ RULES = [
     (APP + "shell/toast.tsx", "page:menus"),
     (APP + "shell/Updated.tsx", "page:frame"),
     (APP + "task/*", "page:task page:words"),
-    (APP + "task/TaskView.tsx", "page:send page:live page:past-task page:quick-check"),
+    *[(APP + name, "page:send page:live page:past-task page:quick-check") for name in ("task/TaskView.tsx", *TASK_PAGE)],
+    (APP + "task/offers.ts", "web-lib.mjs"),
+    (APP + "task/useDetails.ts", "page:panels"),
     (APP + "task/Conversation.tsx", "page:check-fix page:quick-check page:plain-words"),
     (APP + "task/Newest.tsx", "page:base page:online-clash"),
     (APP + "task/conversation.ts", "page:every-part page:check-fix page:quick-check page:after-finish"),

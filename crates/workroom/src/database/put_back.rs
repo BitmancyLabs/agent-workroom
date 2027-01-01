@@ -675,6 +675,23 @@ fn agents_as_now(conn: &Connection, then: &str, present: bool) -> Result<(), Str
     Ok(())
 }
 
+/// The row of `upkeep` with what the "always allow" answers were given for (`engine/taken_up.rs`).
+pub const GIVEN_FOR: &str = "answers_given_for";
+
+/// The answers that stay are those of the present database, so what they were given for is as it is there. Where that one
+/// cannot say, no answer stays, and the next start begins with its settings.
+fn given_for_as_now(conn: &Connection, then: &str, present: bool) -> Result<(), String> {
+    let both = shared(conn, then, "upkeep")?.join(", ");
+    if both.is_empty() {
+        return Ok(());
+    }
+    let mut sql = format!("DELETE FROM {then}.upkeep WHERE name = '{GIVEN_FOR}';");
+    if present {
+        sql += &format!("INSERT INTO {then}.upkeep ({both}) SELECT {both} FROM main.upkeep WHERE name = '{GIVEN_FOR}'");
+    }
+    conn.execute_batch(&sql).map_err(err)
+}
+
 /// Which messages still wait for the person's yes to go to another project: those that wait in the present database, taken
 /// over with [`COUNTS`], of the tasks the copy has. Where the present one cannot say it, none does.
 fn asks_as_now(conn: &Connection, then: &str, present: bool) -> Result<(), String> {
@@ -1026,6 +1043,7 @@ fn fill(
             keep_counts(conn, then)?;
         }
         agents_as_now(conn, then, present)?;
+        given_for_as_now(conn, then, present)?;
         asks_as_now(conn, then, present)?;
         // After all that is taken over by what the copy has a place for.
         keep_numbers(conn, then, newer_tables(conn, then)?, home, present)?;

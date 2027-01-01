@@ -80,6 +80,7 @@ pub mod tries;
 /// (`engine::cut_runs`), and the order of the line for heavy commands at a restart with the commands that restart
 /// cut (`engine::kept_places`). `database_log` holds what was
 /// done to the database itself (`crate::database`) until the record has it: written in the same step as the change.
+/// A row of `upkeep` also says what the "always allow" answers were given for (`engine::taken_up`).
 /// `suggestions` holds what named agents suggested to keep in mind (`engine::suggestions`): its `kind` (`note`, or
 /// `skill`; or `advice`, which changes nothing), the agent it is about (`org`, `agent`, and which `life` of that id,
 /// `crate::track`), the agent that made it (`by_agent`), what it would do (`action`: `add`, `change`, `remove`) to which

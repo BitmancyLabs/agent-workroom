@@ -585,7 +585,10 @@ copy of your files. What it wrote comes back through one checked path, and you r
    ([below](#scratch-files)).
    A project whose lists pin Python packages (`requirements*.txt`, `uv.lock`) can have them downloaded once, by the
    person's press of Download packages (`engine/packages.rs`): on this machine, for the Python the sandbox runs, only
-   the prebuilt files the lists name, their hashes checked, so nothing of the project runs; into a folder beside
+   the prebuilt files the lists name, their hashes checked, so nothing of the project runs: pip is given a list Workroom
+   writes from the project's, of package names and versions only (`engine/packages/lists.rs`), works in an empty
+   folder, and finds no program or module that is a project's own. A line that names a folder, an address or another index is left out, and the person is told which; a list
+   that names an index in place of pip's own is downloaded once that is pip's own on this computer. All goes into a folder beside
    Workroom's data folder (never in it), shown read-only at its own path to the project's agents, checks, setups and
    workflows' commands, with `PIP_FIND_LINKS`/`UV_FIND_LINKS` naming it and, where the sandbox cannot reach the
    package index, `PIP_NO_INDEX`/`UV_OFFLINE`. The project's own install then works in each sandbox, in the folder it runs in. A
@@ -2027,6 +2030,10 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
   a `.mcp.json` in the work copy, the program's own lists and a plugin's are not loaded. With no tools there is no
   list and no server. An ACP agent is given the same servers in `session/new`. A tool that is gone from the settings, or whose program is not there, stops the task: it is not run
   with fewer.
+- **A settings file caught while it is being saved is not taken.** Many editors empty the file and then write it, so a
+  blank or missing one is taken only when it is still so two seconds after it was first found, and one that changes while it
+  is read is read again (`engine/half_saved.rs`). Until then the settings from before hold, nothing is taken back, and a save on the page
+  is refused. Workroom writes the file in one step, and one with nothing set holds a comment.
 - **An "always allow" holds for what a tool was.** A change or removal of a tool, on the page or in the file (seen
   when Workroom next reads it), takes out every "always allow" for its tools, and the ACP agents' answers by kind of
   the tasks that have it and of their projects; a request asked before the change is allowed once at most. Each
@@ -2034,10 +2041,15 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
   A tool that becomes every agent's, or stops being so, takes out the ACP agents' answers by kind of every task and
   project, since "other" would now cover it. One taken from a named agent on the page takes its answers out too
   (`change_named_agent`): given again, it asks first.
+- **A change is found also when Workroom was stopped.** The database keeps what the answers were given for: a digest of
+  each tool, and each project's organization (`engine/taken_up.rs`). What differs from the settings is taken back at the
+  start and whenever the file is read again. If that fails the clock tries again, and until it is done no answer and no
+  shared folder is used. The digests are keyed with `answers.key` of the data folder (0600, in no backup), so a copy of
+  the database does not help to guess a short password in a tool's `env`; without it every tool counts as changed.
 - **An "always allow" holds in one organization.** A project that the settings file puts in another one (seen when it is
   next read, whoever changed it) loses its answers and its tasks', and the folder shares that now cross organizations
-  (`Engine::projects_moved`); the entry is `project.left_behind`. Workroom compares the file with what it read before, so
-  a move made while it is stopped is not seen.
+  (`Engine::projects_moved`); the entry is `project.left_behind`. A move made while Workroom is stopped is
+  seen at the next start; one there and back meanwhile is not.
 - **A project whose tasks may change another one** (not to be used yet) is a row of `project_links`, which only a person's
   request writes (`engine/together.rs`). It holds one way, between two projects of one organization of which neither is
   archived, and that is asked each time it is used, so a move that was not seen gives nothing away. A move that was

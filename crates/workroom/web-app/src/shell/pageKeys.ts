@@ -1,5 +1,5 @@
 // What the page's keys do, wherever the person is in it. Which keys they are is in lib/keys.ts; the side column's are
-// heard by the column (components/ui/sidebar.tsx) and the details' by the task (task/TaskView.tsx).
+// heard by the column (components/ui/sidebar.tsx) and the details' by the task (task/useDetails.ts).
 import { logAction } from "@/components/workbench/log";
 import type { Here } from "../lib/here";
 import { useKey } from "../lib/keys";

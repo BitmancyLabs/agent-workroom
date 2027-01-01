@@ -132,7 +132,7 @@ def model_chat(base, others):
               "a plain answer uses no tool, asks no permission and changes nothing in the work copy",
               json.dumps([e for e in v["events"] if e["kind"] in ("tool_use", "tool_result")])[:600])
 
-        used = next((x for x in h.ok("GET", "/api/usage?by=item")["usage"] if x["item"] == t), {})
+        used = next((x for x in h.ok("GET", "/api/usage?by=item&since=2020-01-01")["usage"] if x["item"] == t), {})
         check([used.get(k) for k in ("input_tokens", "output_tokens", "cache_read_tokens", "turns_without_tokens")] == [10, 2, 30, 0],
               "the turn's tokens are the server's, those from its cache apart from the ones it read anew", str(used))
         h.prompt(t, "and once more")

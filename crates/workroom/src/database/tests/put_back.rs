@@ -6,6 +6,27 @@ use testdir::TestDir;
 use super::*;
 
 #[test]
+fn what_the_answers_were_given_for_is_as_it_is_now_as_the_answers_are() {
+    for (damaged, left) in [(false, vec![json!({"stage": "now"})]), (true, vec![])] {
+        let t = TestDir::new("wr-database", &format!("given-for-{damaged}"));
+        let home = data(&t);
+        let set = |stage: &str| {
+            let sql = "INSERT OR REPLACE INTO upkeep (name, stage, ts) VALUES (?1, ?2, 1)";
+            raw(&home).execute(sql, [GIVEN_FOR, stage]).unwrap();
+        };
+        set("then");
+        let copy = went_on(&home);
+        set("now");
+        if damaged {
+            std::fs::write(crate::paths::db_file(&home), [7u8; 9000]).unwrap();
+        }
+        put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
+        let sql = format!("SELECT stage FROM upkeep WHERE name = '{GIVEN_FOR}'");
+        assert_eq!(all(&home, &sql), left);
+    }
+}
+
+#[test]
 fn a_copy_put_back_brings_the_work_back_and_leaves_the_record_and_the_permissions_as_they_are() {
     let t = TestDir::new("wr-database", "put-back");
     let home = data(&t);
