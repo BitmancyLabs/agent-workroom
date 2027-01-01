@@ -18,8 +18,8 @@ def command_said(base, others):
         w.h, w.p, w.flow, w.new, w.stands, w.began, w.notes, w.restart)
     held = []
 
-    def hold():
-        held.append(w.hold())
+    def hold(**where):
+        held.append(w.hold(**where))
         return held[-1]
 
     def let_go(t):
