@@ -80,7 +80,7 @@ def base_remote(base, others):
         check(h.entries("task.base_behind", task=t_equal) == [] and h.entries("task.base_behind", task=t_alone) == []
               and h.entries("task.base_fetch_failed", task=t_alone) == [],
               "an up-to-date project and one with no remote write nothing about it to the record")
-        failed = h.entries("task.base_fetch_failed", task=t_gone)
+        failed = until(lambda: h.entries("task.base_fetch_failed", task=t_gone), "the record entry of the remote that is not there")
         check(len(failed) == 1 and failed[0]["detail"].get("upstream") == "origin/main" and failed[0]["detail"].get("why"),
               "a remote that cannot be reached is a quiet record entry, not a note", json.dumps(failed)[:600])
         check(took < 45, "the turns ran on without waiting for the remotes", f"{took:.1f} s")
@@ -187,7 +187,7 @@ def base_remote(base, others):
         mid = clone("br-mid")
         push(1)
         pid_mid = h.ok("POST", "/api/projects", {"path": str(mid)})["id"]
-        t_mid = h.new_task(pid_mid, "sleep 5\nsay first done", title="Update mid-turn", start=True)
+        t_mid = h.new_task(pid_mid, "waitfor go\nsay first done", title="Update mid-turn", start=True)
         h.wait(t_mid, lambda v: v["task"]["state"] == "working", secs=30)
         old_base = h.task(t_mid)["task"]["base_sha"]
         (mid / "later.txt").write_text("came later\n"); git(mid, "add", "-A"); git(mid, "commit", "-q", "-m", "later")
@@ -203,6 +203,7 @@ def base_remote(base, others):
               and len(h.entries("task.update_waits", task=t_mid)) == 1,
               "asked twice, it waits once")
         h.prompt(t_mid, "say after the update")
+        h.go(t_mid)
         after = h.wait(t_mid, lambda v: idle(v) and "after the update" in " ".join(says(v)), secs=60)
         kinds = [(e["kind"], e["data"].get("text", "")) for e in after["events"]]
         merged_at = next((i for i, (k, t) in enumerate(kinds) if k == "note" and t.startswith("Merged main into the task's branch")), -1)
@@ -219,7 +220,7 @@ def base_remote(base, others):
         mid2 = clone("br-mid2")
         push(1)
         pid_mid2 = h.ok("POST", "/api/projects", {"path": str(mid2)})["id"]
-        t_mid2 = h.new_task(pid_mid2, "sleep 5\nsay first done", title="Update main mid-turn", start=True)
+        t_mid2 = h.new_task(pid_mid2, "waitfor go\nsay first done", title="Update main mid-turn", start=True)
         h.wait(t_mid2, lambda v: v["task"]["state"] == "working", secs=30)
         push(1)
         tip = git(origin, "rev-parse", "main").strip()
@@ -227,6 +228,7 @@ def base_remote(base, others):
         check(upd.get("moved") is True and "This task gets the newest version when the agent's turn ends" in upd.get("said", "")
               and git(mid2, "rev-parse", "main").strip() == tip,
               "Update main while the task's turn runs moves main now, and says the task follows when its turn ends", json.dumps(upd))
+        h.go(t_mid2)
         h.wait(t_mid2, lambda v: idle(v) and v["task"]["base_sha"] == tip, secs=60)
         check(True, "and when the turn ends, the task is updated from the newer main")
 

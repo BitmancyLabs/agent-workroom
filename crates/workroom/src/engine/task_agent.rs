@@ -67,13 +67,12 @@ impl Engine {
     /// agents: whoever asks meanwhile waits for the one that does it ([`taking_back`]), who needs no other locks than
     /// those named here.
     pub(crate) fn agents(&self) -> Arc<crate::settings::Agents> {
-        let file: Vec<PathBuf> = crate::settings::file_path().into_iter().collect();
-        let seen = Seen::of(&file);
+        let seen = Seen::of_settings();
         {
             let now = lock(&self.agents);
             if now.0 == seen {
                 let agents = now.1.clone();
-                self.half_saved.over();
+                self.half_saved.in_force(&now.1);
                 // The agents' lock first: the one that takes back asks for the agents too.
                 drop(now);
                 self.taking_back.wait();
@@ -103,12 +102,12 @@ impl Engine {
                 break (now, taking);
             }
         };
-        let seen = Seen::of(&file);
+        let seen = Seen::of_settings();
         if now.0 == seen {
-            self.half_saved.over();
+            self.half_saved.in_force(&now.1);
             return now.1.clone();
         }
-        let Some(read) = self.half_saved.read_whole(&file, &seen) else {
+        let Some(read) = self.half_saved.read_whole(&seen) else {
             return now.1.clone();
         };
         let read = read.and_then(|s| self.agents_of(&s, &projects));
@@ -156,7 +155,11 @@ impl Engine {
     fn take_back_now(&self) -> R<()> {
         let agents = lock(&self.agents).1.clone();
         let now = Picture::of(&agents, &self.home).map_err(|e| no(500, e))?;
-        if let Some(was) = self.db(Picture::kept)? {
+        if let Some(was) = self.db(Picture::kept)?.filter(|was| *was != now) {
+            // Workroom started on a blank file: it may have been caught while it was being saved.
+            if agents.of_blank && self.half_saved.may_be_full_yet() {
+                return Ok(());
+            }
             let why = if was.key != now.key {
                 "what tells whether the tool was changed is lost (answers.key in the data folder), so it counts as changed"
             } else {

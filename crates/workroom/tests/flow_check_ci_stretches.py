@@ -173,12 +173,13 @@ if [ -e '{state}/refuse-push' ]; then echo 'push-check: refused' >&2; exit 1; fi
           "look was given up and after how long", end["output"][:900])
 
     # So is the taking away of an old branch. What is left there then refuses the push, in the words of a refused push.
+    # Made before: there are 5 seconds from here on until the look is given up.
+    other = git(base / "repo-ci-limit", "commit-tree", "HEAD^{tree}", "-m", "something else").strip()
+    (state / "hold-clear").write_text("")
     (state / "hold-look").write_text("")
     t = begin(h, project, "The old branch stays")
     until(lambda: why(h, t).startswith(ASKS), "the held look", 60, 0.05)
-    other = git(base / "repo-ci-limit", "commit-tree", "HEAD^{tree}", "-m", "something else").strip()
     git(base / "repo-ci-limit", "push", "-q", "origin", f"{other}:refs/heads/workroom-check/t{t}")
-    (state / "hold-clear").write_text("")
     (state / "hold-look").unlink()
     end = over(h, t)
     (state / "hold-clear").unlink()

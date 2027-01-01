@@ -59,8 +59,8 @@ try {
   ok(note.includes(w.project.name) && /has none/.test(note), "and which project has no check for it to wait for", note);
   await w.shot("check-step-panel.png");
 
-  // With a check set the note is gone, and an item waits for it: slow enough to look at, then it fails.
-  await post(`/api/projects/${pid}/check-command`, { command: "sleep 12; echo 'test page::has_a_date ... FAILED'; exit 1" });
+  // With a check set the note is gone, and an item waits for it: it stands at a gate to be looked at, then it fails.
+  await post(`/api/projects/${pid}/check-command`, { command: `${w.GATE}; echo 'test page::has_a_date ... FAILED'; exit 1` });
   await b.goto(`${w.url}#workflows`);
   await b.goto(`${w.url}#workflows/default/checked?step=check`);
   await b.wait("[data-panel=step]", 20000);
@@ -84,10 +84,12 @@ try {
   await w.shot("check-step-waits-phone.png");
   await b.viewport(1280, 860); await b.settle();
 
+  await w.openGate(id);
   // It fails: the page follows by itself to the person's step, and nobody is told they ran the check.
   await b.wait("#t-flow [data-outcome=again]", 30000);
   ok(await has("The item's workflow waited for this check and decides what follows."), "the failed check says who acts on it");
   ok(!(await has("you ran this check")), "and not that the person ran it");
+  await waitFor(async () => (await notices()).length, "the notice").catch(() => {}); // written a moment after the step moved
   ok((await notices()).length === 1 && /^The page is ready for you: /.test((await notices())[0]), "now the bell says once that it is ready for you", JSON.stringify(await notices()));
   ok((await standing()) === "Waiting for you to look it over", "and so do the Details", await standing());
   await w.shot("check-step-failed.png");
@@ -98,7 +100,7 @@ try {
   await waitFor(async () => (await item(id)).workflow.step.id === "decide" && !(await item(id)).workflow.busy, "the kept result to be followed");
   // The page too: the button of the wait that has just ended goes with it.
   await b.wait("#t-flow [data-outcome=again]", 20000);
-  await post(`/api/projects/${pid}/check-command`, { command: "sleep 20" });
+  await post(`/api/projects/${pid}/check-command`, { command: "sleep 600" });
   await post(`/api/tasks/${id}/move`, { step: "check" });
   await b.wait("#t-flow-stop-wait", 20000);
   await b.click("#t-flow-stop-wait");

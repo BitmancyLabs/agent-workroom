@@ -139,10 +139,11 @@ def kept_undone(h, folder, project):
         both = [f"{name}-both.txt", f"{name}-other.txt"]
         check(changed(h, other) == both[1:], f"{name}: only its own is a change", str(changed(h, other)))
         if after:
-            h.prompt(other, "sleep 3")
+            h.prompt(other, "waitfor go")
             h.wait(other, lambda v: v["task"]["state"] == "working")
             status, said = h.call("POST", f"/api/tasks/{first}/unkeep")
             check(status == 409 and f"Other {name}" in said["error"] and f"{name}-both.txt" in in_folder(folder), "nothing is undone while the other's agent works", str(said))
+            h.go(other)
             done(h, other)
         h.ok("POST", f"/api/tasks/{first}/unkeep")
         check(both[0] not in in_folder(folder) and changed(h, other) == both, f"{name}: undone, the beginning is the other's own again", str(changed(h, other)))

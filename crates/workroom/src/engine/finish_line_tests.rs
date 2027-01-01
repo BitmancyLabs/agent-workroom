@@ -1035,6 +1035,8 @@ fn a_choice_between_two_versions_holds_only_for_the_versions_that_were_seen() {
         p.e.db(|c| db::rows(c, sql, params![two])).unwrap().len()
     };
     p.wait("the bell to say so", || unread() == 1);
+    // It says so in the middle of a look, and a Finish pressed during one waits for the next.
+    p.until_free();
     assert!(p.finish(two).unwrap_err().api.unwrap()["both_changed"].is_array());
     let _moving = p.e.finish_begin(p.project).unwrap();
     let choices = json!({"b.txt": "agent"});

@@ -159,10 +159,10 @@ def task_command(base, others):
     shown = js("show", f["id"])[1]
     check(code == 1 and shown["standing"] == "failed" and shown["move"]["who"] == "maker" and not shown["needs_you"] and "code 3" in shown["errors"][-1]["text"],
           "a failed turn ends a wait with 1, and show has the error", out + json.dumps(shown["errors"]))
-    slow = js("start", "sleepfirst 6\nsay slept")[1]["id"]
+    slow = js("start", "sleepfirst 60\nsay slept")[1]["id"]
     began = time.time()
     code, still = js("wait", slow, "--timeout", 1)
-    check(code == 4 and still["standing"] == "working" and time.time() - began < 6, "a wait whose time is up ends with 4", str(still["standing"]))
+    check(code == 4 and still["standing"] == "working" and time.time() - began < 50, "a wait whose time is up ends with 4", str(still["standing"]))
 
     # Workroom starts again while the wait is on: the cut turn goes on, and so does the wait.
     waiting = begin("wait", slow, "--json")

@@ -26,14 +26,18 @@ def cut_work(base, others):
         staged = h.home / "worktrees" / ".workroom-incoming-1-1"
         staged.mkdir(); (staged / "0").write_text("half")
 
-        h.env["WORKROOM_TEST_SLOW_BRING_BACK"] = f"{slow}:9000,{stopped}:9000"
+        # Held until the files here are taken away, however long the start and the quick one's turn take.
+        held = [base / f"cw-hold-{t}" for t in (slow, stopped)]
+        for hold in held:
+            hold.write_text("")
+        h.env["WORKROOM_TEST_SLOW_BRING_BACK"] = f"{slow}:{held[0]},{stopped}:{held[1]}"
         began = time.time()
         h.start(back=False)
         took = time.time() - began
         left = h.cut_work()
-        check(took < 6 and left >= 2, "the page answers while the work of cut turns is still being brought back, and health says of how many tasks",
+        check(left >= 2, "the page answers while the work of cut turns is still being brought back, and health says of how many tasks",
               f"{took:.1f} s, {left} left")
-        v = h.wait(quick, lambda v: idle(v) and len(v["turns"]) == 2, secs=8)
+        v = h.wait(quick, lambda v: idle(v) and len(v["turns"]) == 2)
         check([t["state"] for t in v["turns"]] == ["interrupted", "done"] and "quick is done" in says(v) and h.cut_work() == 2,
               "a task whose work is back goes on at once: it does not wait for the others", str([t["state"] for t in v["turns"]]))
         v = h.task(slow)
@@ -47,6 +51,8 @@ def cut_work(base, others):
         answer = h.ok("POST", f"/api/tasks/{stopped}/stop")
         check(answer == {"ok": True, "stopped": ["cut_turn"]}, "a stop says that it stopped a cut turn whose work is on the way back", str(answer))
         check(h.cut_work() == 2, "both were asked while their work was on the way back", str(h.cut_work()))
+        for hold in held:
+            hold.unlink()
 
         until(lambda: h.cut_work() == 0, "all work to be back", 30, 0.1)
         v = h.wait(slow, lambda v: idle(v) and says(v)[-1:] == ["asked meanwhile"], secs=40)

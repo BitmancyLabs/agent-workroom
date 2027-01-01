@@ -580,16 +580,22 @@ impl Engine {
 
     /// The person stops the wait of the item's command. Nothing when it does not wait.
     pub(super) fn stop_command_wait(&self, task_id: i64) -> R<Option<&'static str>> {
-        if !self.waits_for_command(task_id) {
-            return Ok(None);
-        }
-        let _claim = match self.flow_claim(task_id) {
-            Ok(claim) => claim,
-            // It got its place just now: there is a command to stop.
-            Err(_) if lock(&self.commands).contains_key(&task_id) => {
-                return self.stop_command(task_id)
+        let until = std::time::Instant::now() + PRESS_WAIT;
+        let _claim = loop {
+            // The row first: a command that gets its place is in `commands` before its row says that it waits no more.
+            let waits = self.waits_for_command(task_id);
+            // Asked each time: who holds the item keeps it for as long as its command runs.
+            if lock(&self.commands).contains_key(&task_id) {
+                return self.stop_command(task_id);
             }
-            Err(busy) => return Err(busy),
+            if !waits {
+                return Ok(None);
+            }
+            match self.flow_claim(task_id) {
+                Ok(claim) => break claim,
+                Err(busy) if std::time::Instant::now() >= until => return Err(busy),
+                Err(_) => std::thread::sleep(Duration::from_millis(50)),
+            }
         };
         if !self.waits_for_command(task_id) {
             return Ok(None);
@@ -1255,6 +1261,79 @@ mod tests {
             assert_eq!(events(), before, "{what}: nothing is said");
             assert!(lock(&e.commands).is_empty() && lock(&e.flowing).is_empty());
         }
+    }
+
+    /// A press of Stop on an item that the workflow holds and goes on holding, until `then` has happened. Gives its
+    /// answer, for each stop in the record whether it was of a wait, and how many lines the conversation has.
+    fn pressed_while_held(
+        (e, task): (&Arc<Engine>, i64),
+        then: impl FnOnce(Claim) -> Option<Claim>,
+    ) -> (R<Option<&'static str>>, Vec<bool>, i64) {
+        let held = e.flow_claim(task).ok().unwrap();
+        let (at_its_place, pressed) = std::sync::mpsc::channel();
+        let (me, began) = (e.clone(), std::time::Instant::now());
+        let press = std::thread::spawn(move || {
+            at_its_place.send(()).unwrap();
+            me.stop_command(task)
+        });
+        pressed.recv().unwrap();
+        // What must not happen: an answer while the item is held and its command waits.
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!press.is_finished(), "it is answered with the item held");
+        let still_held = then(held);
+        let answer = press.join().unwrap();
+        assert!(began.elapsed() < PRESS_WAIT, "it waited the whole time");
+        drop(still_held);
+        let stops = e
+            .record_entries(Some(task), Some("workflow.stop"), 9)
+            .unwrap();
+        let stops = stops["entries"].as_array().unwrap().iter();
+        let stops = stops.map(|s| s["detail"]["waited"] == true).collect();
+        let lines = "SELECT COUNT(*) AS n FROM events WHERE task_id = ?1 AND kind = 'note'";
+        let lines = e.db(|c| db::one(c, lines, params![task])).unwrap().unwrap();
+        (answer, stops, lines["n"].as_i64().unwrap())
+    }
+
+    #[test]
+    fn a_stop_waits_for_who_holds_the_item_for_a_moment() {
+        let dir = testdir::TestDir::new("wr", "command-stop-held");
+        let (e, task) = waiting(&dir, go());
+        let (answer, stops, lines) = pressed_while_held((&e, task), |held| {
+            drop(held);
+            None
+        });
+        assert_eq!(answer.unwrap(), Some(stopped::COMMAND_WAIT));
+        assert_eq!((stops, lines), (vec![true], 1));
+        assert_eq!(flow(&e, task)["why"], STOPPED);
+    }
+
+    /// Who holds the item keeps it for as long as the command runs.
+    #[test]
+    fn a_stop_that_waits_ends_the_command_that_gets_its_place_meanwhile() {
+        let dir = testdir::TestDir::new("wr", "command-stop-begins");
+        let (e, task) = waiting(&dir, go());
+        let stop = Arc::new(AtomicBool::new(false));
+        let (answer, stops, lines) = pressed_while_held((&e, task), |held| {
+            // As `command_begins` does.
+            lock(&e.commands).insert(task, stop.clone());
+            e.command_taken(task, 4);
+            Some(held)
+        });
+        assert_eq!(answer.unwrap(), Some(stopped::COMMAND));
+        assert!(stop.load(Ordering::SeqCst));
+        assert_eq!((stops, lines), (vec![false], 1));
+    }
+
+    #[test]
+    fn a_stop_that_waits_finds_nothing_once_the_command_waits_no_more() {
+        let dir = testdir::TestDir::new("wr", "command-stop-over");
+        let (e, task) = waiting(&dir, go());
+        let (answer, stops, lines) = pressed_while_held((&e, task), |held| {
+            e.flow_put(task, |f| f["running"] = Value::Null);
+            Some(held)
+        });
+        assert_eq!(answer.unwrap(), None);
+        assert_eq!((stops, lines), (vec![], 0));
     }
 
     #[test]

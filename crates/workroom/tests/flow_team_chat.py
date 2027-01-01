@@ -234,7 +234,7 @@ def team_chat(base, others):
 
     # A room's agent whose turn fails, and whose retry cannot start (a budget of one turn an item is used up), is
     # reported as not answering: the room does not wait for it.
-    h.ok("POST", "/api/budgets", {"id": "one-turn", "scope": "item", "measure": "turns", "limit": 1, "period": "day", "tz": "UTC"})
+    h.ok("POST", "/api/budgets", {"id": "one-turn", "scope": "item", "measure": "turns", "limit": 1, "period": "total"})
     other = h.ok("POST", "/api/rooms", {"agents": ["alpha", "gamma"], "name": "Second"})
     rid2 = other["room"]["id"]
     chats2 = {a["id"]: a["task"] for a in other["agents"]}

@@ -585,7 +585,10 @@ copy of your files. What it wrote comes back through one checked path, and you r
    ([below](#scratch-files)).
    A project whose lists pin Python packages (`requirements*.txt`, `uv.lock`) can have them downloaded once, by the
    person's press of Download packages (`engine/packages.rs`): on this machine, for the Python the sandbox runs, only
-   the prebuilt files the lists name, their hashes checked, so nothing of the project runs; into a folder beside
+   the prebuilt files the lists name, their hashes checked, so nothing of the project runs: pip is given a list Workroom
+   writes from the project's, of package names and versions only (`engine/packages/lists.rs`), works in an empty
+   folder, and finds no program or module that is a project's own. A line that names a folder, an address or another index is left out, and the person is told which; a list
+   that names an index in place of pip's own is downloaded once that is pip's own on this computer. All goes into a folder beside
    Workroom's data folder (never in it), shown read-only at its own path to the project's agents, checks, setups and
    workflows' commands, with `PIP_FIND_LINKS`/`UV_FIND_LINKS` naming it and, where the sandbox cannot reach the
    package index, `PIP_NO_INDEX`/`UV_OFFLINE`. The project's own install then works in each sandbox, in the folder it runs in. A
@@ -1545,6 +1548,13 @@ therefore read on a second connection that cannot write (`page_reads.rs`): in th
 waits for no writer. Each call of it reads as of one moment. With the database held for 30 seconds these answers took up
 to 30 seconds before and 0.05 now. Changes, and the page's other answers, still wait.
 
+A wait for a task (`GET /api/tasks/N/status?wait=S`) is read on that second connection too. It looks when something happened to its task
+(`engine/stirred.rs`), and every two seconds besides, for what nobody tells of. What is shown of the line for room
+(`Engine::line_as_shown`) takes some thirty questions to the database for each turn that waits. It is made once for all who
+ask at the same time (`engine/shared_answer.rs`): each gets an answer begun after they asked. It is made without the lock
+that turns start under, so that reading holds up no start; what decides who starts still looks under that lock.
+`engine/reading_cost_tests.rs` holds how much these answers read.
+
 **Finding what was said** (`engine/find_said.rs`) is one search, for the person's Ctrl K (`GET /api/find?q=WORDS`) and
 for the agents' `search_sessions` ([messages.md](messages.md#reading-other-sessions)). The two differ only in what
 they may see. The person's looks through what they wrote, what agents said and asked, and the answers they picked, in
@@ -2029,7 +2039,8 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
 - **A settings file caught while it is being saved is not taken.** Many editors empty the file and then write it, so a
   blank or missing one is taken only when it is still so two seconds after it was first found, and one that changes while it
   is read is read again (`engine/half_saved.rs`). Until then the settings from before hold, nothing is taken back, and a save on the page
-  is refused. Workroom writes the file in one step, and one with nothing set holds a comment.
+  is refused. Workroom writes the file in one step, and one with nothing set holds a comment. A start that finds an empty
+  file looks again for two seconds before anything runs. Where the file is a link, a change of what it leads to counts.
 - **An "always allow" holds for what a tool was.** A change or removal of a tool, on the page or in the file (seen
   when Workroom next reads it), takes out every "always allow" for its tools, and the ACP agents' answers by kind of
   the tasks that have it and of their projects; a request asked before the change is allowed once at most. Each

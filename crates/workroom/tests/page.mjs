@@ -524,7 +524,7 @@ try {
   const fresh = (await w.post("/api/tasks", { project_id: 1, title: "Fresh", prompt: "say hi" })).id;
   // A running agent looks alive: a last row in the conversation with what it does, for how long, and Stop; the tab's
   // title counts what runs.
-  const slow = await b.evaluate(`fetch("/api/tasks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project_id: 1, title: "Slow", prompt: "say thinking it over\\nsleep 120" }) }).then((r) => r.json()).then((t) => t.id)`);
+  const slow = await b.evaluate(`fetch("/api/tasks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project_id: 1, title: "Slow", prompt: "say thinking it over\\nwaitfor never" }) }).then((r) => r.json()).then((t) => t.id)`);
   await b.evaluate(`location.hash = 'task-${slow}'`); await b.click("#act-start");
   await b.until("!document.querySelector('#working').hidden && /is working/.test(document.querySelector('#working .w-what').textContent) && /\\ds$/.test(document.querySelector('#working .w-time').textContent)", "the working row", 30000);
   await b.until("/1 running · Workroom/.test(document.title)", "the title to count what runs");
@@ -1086,7 +1086,7 @@ try {
   let out2 = "";
   second = spawn(path.resolve(bin), ["start", "--home", `${base}/data2`, "--host", "0.0.0.0", "--port", "0"], { env: { ...process.env, WORKROOM_AGENT_PROGRAM: path.join(import.meta.dirname, "fake_claude.py"), WORKROOM_AGENT_LOGIN_FILE: "none", WORKROOM_AGENT_EGRESS: "", WORKROOM_CONFIG: `${base}/settings2/settings.toml`, WORKROOM_HTTPS: "off" } });
   second.stdout.on("data", (d) => (out2 += d)); second.stderr.on("data", (d) => (out2 += d));
-  for (let i = 0; i < 100 && !/#setup=[0-9a-f]+/.test(out2); i++) await sleep(100);
+  for (let i = 0; i < 300 && !/#setup=[0-9a-f]+/.test(out2); i++) await sleep(100);
   const link = out2.match(/http:\/\/\S+#setup=[0-9a-f]+/)?.[0];
   ok(!!link, "with no password, a start on every address prints a setup link", out2);
   const port2 = out2.match(/is at http:\/\/127\.0\.0\.1:(\d+)/)[1];

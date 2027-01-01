@@ -358,9 +358,10 @@ def workflow_actions(base, others):
         h.wait(fl, idle)
         move(fl, "work")
         h.wait(fl, lambda v: rested(v) and v["workflow"]["needs_person"])
-        h.prompt(fl, "sleep 3")
+        h.prompt(fl, "waitfor go")
         h.wait(fl, lambda v: v["task"]["state"] == "working")
         q = h.prompt(fl, "say queued-after-flag")
+        h.go(fl)
         v = h.wait(fl, lambda v: idle(v) and not v["queued"] and "queued-after-flag" in says(v), secs=30)
         check(q.get("queued_now") and len(v["turns"]) == 3 and not v["workflow"]["waiting"] and not v["workflow"]["needs_person"]
               and v["task"]["step"] == "work" and any(e["kind"] == "note" and e["data"].get("workflow") == {"waiting": ""} for e in v["events"]),

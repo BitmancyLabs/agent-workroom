@@ -6,7 +6,7 @@ from flowlib import check, new_repo, rested, step_yaml, until, workflow_yaml, Wo
 near = lambda a, b: a is not None and abs(a - b) < 0.006
 
 
-# fits: crates/workroom/src/track/patterns.rs crates/workroom/src/look_back_cli.rs crates/workroom/src/engine/track.rs
+# fits: crates/workroom/src/track/patterns.rs crates/workroom/src/track/waits.rs crates/workroom/src/track/command_names.rs crates/workroom/src/track/calls.rs crates/workroom/src/look_back_cli.rs crates/workroom/src/engine/track.rs
 # seconds: 25
 def look_back(base, others):
     """One task a stand-in reader sends back once: the request and `workroom look-back` agree on the turns and cost."""
@@ -18,7 +18,7 @@ def look_back(base, others):
         (root / "agents" / f"{name}.md").write_text(
             f"---\nname: {name.capitalize()}\nkind: claude\nmode: accept-edits\n---\nDo the {name}'s work.\n"
         )
-    (root / "prompts" / "build.md").write_text("waitfor go\ncost 1.5\nsay built\noutcome done\n")
+    (root / "prompts" / "build.md").write_text("waitfor go\nread README.md\ncost 1.5\nsay built\noutcome done\n")
     (root / "prompts" / "review.md").write_text("cost 0.25\nsay no date\noutcome changes\n")
     h = Workroom(base / "h-lb", {"WORKROOM_CONFIG": str(cfg)}).start()
     others.append(h)
@@ -84,6 +84,12 @@ def look_back(base, others):
           and "$2.00" in cli_text.stdout
           and "This is what doing it again took." in cli_text.stdout,
           "plain output matches what happened", cli_text.stdout)
+    waits = ans["waits"]
+    read = {k["kind"]: k for k in waits["kinds"]}.get("Read", {})
+    check((read.get("calls"), read.get("tasks"), waits["turns_not_known"]) == (2, 1, 0) and read["examples"] == ag["examples"]
+          and waits["seconds"] == h.ok("GET", f"/api/tasks/{task}/times")["sums"]["tools_seconds"]
+          and "What agents waited for" not in cli_text.stdout,
+          "what agents waited for is in the same answer, and less than a minute of it is not printed", str(waits))
     check(h.call("GET", "/api/track-record?by=wrong")[0] == 400, "unknown by is refused")
 
     # After the project moves to another organization, both the request and the command tell the task by number alone.

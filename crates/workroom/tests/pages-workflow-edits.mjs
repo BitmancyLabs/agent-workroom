@@ -2,7 +2,7 @@
 // The Workflows editor where its changes meet the program's rules, and the places the page writes in the address, a
 // part for each case: each part says what it holds, and one that breaks does not stop the next.
 //   node pages-workflow-edits.mjs WORKROOM [PICTURE-FOLDER]
-import { startWorkroom, sleep } from "./kitpage.mjs";
+import { startWorkroom, waitFor } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-workflow-edits");
 const { b, ok, get, post, press, choose } = w;
@@ -189,7 +189,7 @@ try {
     const task = await post("/api/tasks", { project_id: pid, title: "Plan the spring page", prompt: "outcome next", workflow: "plan-and-build" });
     await post(`/api/tasks/${task.id}/move`, { step: "planning" });
     let at = "";
-    for (let i = 0; i < 100 && at !== "done"; i++) { await sleep(200); at = (await get(`/api/tasks/${task.id}`)).workflow?.step?.id; }
+    await waitFor(async () => { at = (await get(`/api/tasks/${task.id}`)).workflow?.step?.id; return at === "done"; }, "the item to come to Done").catch(() => {});
     ok(at === "done", "an item moved into Planning is planned, built, and goes on to Done by itself", at);
 
     // Turned off, nothing starts the agent: the panel says so, and Save asks first. Go back keeps the change unsaved.

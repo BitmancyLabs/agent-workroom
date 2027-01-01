@@ -161,7 +161,7 @@ def ran(own, base, others):
     h.env["WORKROOM_TEST_FREE_BYTES"] = str(1024 * MB)
     h.start()
     put_away(t7)
-    t7 = h.new_task(p, f"bash head -c {300 * MB} /dev/zero > $TMPDIR/much\nsleep 7", title="Low", start=True)
+    t7 = h.new_task(p, f"bash fallocate -l {300 * MB} $TMPDIR/much\nsleep 7", title="Low", start=True)
     v = answer_all(h, t7)
     notes = [e["data"]["text"] for e in v["events"] if e["kind"] == "note" and "getting full" in e["data"].get("text", "")]
     check(len(notes) == 1 and "1 GB free" in notes[0] and "300 MB" in notes[0] and v["turns"][-1]["outcome"] == "finished",

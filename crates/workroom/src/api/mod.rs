@@ -634,7 +634,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
 fn start(words: &[String]) -> Result<(), String> {
     let args = parse_args(words)?;
     let settings_seen = Seen::of_settings();
-    let settings = Settings::load()?;
+    let settings = Settings::load_to_change()?;
     let flags: Vec<(&'static str, String)> = [
         args.home.clone().map(|h| ("home", h)),
         args.host.clone().map(|h| ("host", h)),
