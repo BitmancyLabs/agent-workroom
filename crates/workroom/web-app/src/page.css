@@ -212,6 +212,8 @@ ul.plain { margin:4px 0; padding-left:18px; }
 :is([data-slot=sheet-portal], [data-slot=dialog-portal], [data-slot=alert-dialog-portal]) > [data-base-ui-inert] { clip-path:var(--toast-hole, none) !important; }
 .overlay { position:fixed; inset:0; background:var(--scrim); display:flex; align-items:flex-start; justify-content:center; overflow-y:auto; padding:40px 16px; z-index:8; }
 .overlay .panel { width:100%; }
+/* A window that opens with nothing to write in puts the keyboard at its title (lib/windowKeys.ts): read, not pressed. */
+:is(.overlay, .setup-screen) :is(h1, h2):focus { outline:none; }
 .panel.narrow { max-width:640px; }
 .field { display:flex; flex-direction:column; gap:6px; font-size:12.5px; color:var(--wb-muted); }
 .chips { gap:8px; }
