@@ -281,6 +281,7 @@ mod tests {
         ("workflow_files", "what files of this computer were seen"),
         ("workflow_kept", "of a task"),
         ("meter", "of a turn"),
+        ("searches", "what a search for a task used"),
         ("work_marks", "of a turn"),
         ("agent_versions", "named by the agent and its count"),
         ("agent_offers", "what a program of this computer offers"),

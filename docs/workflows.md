@@ -930,8 +930,11 @@ with less in it.
   - any other message to an open item. It is words for an agent, not a choice of where the item goes,
     and it leaves the item in its step. An outcome or a move beside it says that a new round should begin;
   - letting in an item from outside, whose first step has not run yet;
-  - every move the workflow makes, a step's time limit, a schedule, and whatever an agent or the project's
-    coordinator does. A loop cannot give itself more tries.
+  - every move the workflow makes, a step's time limit, a schedule, and whatever an agent does. A loop cannot give
+    itself more tries.
+
+  One thing is not yours and begins a round all the same: the project's coordinator sending a task it started
+  [back from its last step](coordinator.md#its-own-tasks-again). It may do that a few times for a task and no more.
 - At most 20 moves follow one another with no turn of an agent between them: steps whose `move_to` lead in a
   circle stop there.
 - A workflow moves one item at most 100 moves in the item's whole life. After that it goes on by your hand only.

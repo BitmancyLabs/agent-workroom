@@ -74,6 +74,9 @@ impl Engine {
                 f["why"] = json!(why);
                 f["running"] = Value::Null;
             });
+            if running["action"] == "start_agent" {
+                self.stopped_by_itself(task_id);
+            }
             self.interrupted(task_id, &task["step"], &running, &why);
         }
     }

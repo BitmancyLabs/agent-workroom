@@ -26,6 +26,8 @@ const WORDS: Record<string, [done: string, doing: string]> = {
   read_skill: ["Opened a skill", "opening a skill"],
   agent_notes: ["Looked at the notes and skills of its organization's agents", "looking at the notes and skills of its organization's agents"],
   start_task: ["Started a task", "starting a task"],
+  restart_task: ["Started a task again", "starting a task again"],
+  send_back_task: ["Sent a task back", "sending a task back"],
   end_task: ["Closed a task that changed no file", "closing a task that changed no file"],
   bring_in_newest: ["Brought in the newest work", "bringing in the newest work"],
   web_search: ["Searched the web", "searching the web"],

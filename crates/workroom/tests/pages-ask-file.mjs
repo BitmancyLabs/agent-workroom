@@ -120,6 +120,25 @@ try {
   await b.goto(`${w.url}#task-${cmd}`); await b.wait("#asks pre", 20000);
   ok((await preOf("#asks pre")) === "$ touch hi.txt", "a command keeps its own form", await preOf("#asks pre"));
 
+  // What Antigravity CLI writes, and a notebook's cell, whole: what has no place of its own stands by its name.
+  const list = "# Shopping list\n- Flour", cell = { notebook_path: "sums.ipynb", cell_id: "c7" };
+  for (const [tool, input, want, what] of [
+    ["acp:edit", { Path: "new.md", Content: list, Overwrite: false }, `new.md\n\n${list}\n\nOverwrite: false`, "a file Antigravity CLI writes"],
+    ["acp:edit", { Path: "new.md", Content: list, ArtifactMetadata: { a: 1 } }, `new.md\n\n${list}\n\nArtifactMetadata: {"a":1}`, "one with more about it"],
+    ["acp:edit", { Path: "new.md", Target: "Flour", Replacement: "", Append: true }, "new.md\n\n- Flour\n+ \n\nAppend: true", "text it takes out"],
+    ["acp:edit", { Content: list, Overwrite: true }, JSON.stringify({ Content: list, Overwrite: true }, null, 2), "a file with no path"],
+    ["acp:delete", { Path: "new.md", Content: "x" }, "new.md\n\nContent: x", "a request that writes no file"],
+    ["NotebookEdit", { ...cell, cell_type: "code", edit_mode: "insert", new_source: "a = 1\nb = 2" }, "sums.ipynb\n\na = 1\nb = 2\n\ncell_id: c7\ncell_type: code\nedit_mode: insert", "a new cell"],
+    ["NotebookEdit", { notebook_path: "sums.ipynb", new_source: "a = 2" }, "sums.ipynb\n\na = 2", "a cell with nothing else said"],
+    ["NotebookEdit", { ...cell, edit_mode: "delete", new_source: "" }, "sums.ipynb\n\ncell_id: c7\nedit_mode: delete\nnew_source: ", "a cell that is taken out"],
+    ["mcp__other__run", { CommandLine: "ls", toolSummary: "Look" }, JSON.stringify({ CommandLine: "ls", toolSummary: "Look" }, null, 2), "an added tool with a CommandLine"],
+    ["acp:execute", { Line: "ls" }, JSON.stringify({ Line: "ls" }, null, 2), "a command of an unknown shape"],
+  ]) {
+    const id = await asks(what, `askuse ${tool} ${JSON.stringify(input)}`, "claude");
+    await b.goto(`${w.url}#task-${id}`); await b.wait("#asks pre", 20000);
+    ok((await preOf("#asks pre")) === want && !/The agent says/.test(await b.text("#asks")), `the card shows ${what} as it is`, await preOf("#asks pre"));
+  }
+
   // Overview and Needs you show the same words and the file icon (not a wrench).
   for (const [hash, box] of [["#overview", ""], ["#needs", "#needs-cards "]]) {
     await b.goto(`${w.url}${hash}`);

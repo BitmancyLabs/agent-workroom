@@ -8,7 +8,8 @@
 //! Only the person's own acts begin a round: an outcome they choose, a move by hand (running the step again is one),
 //! a message that reopens a merged or discarded item, and one in a step whose `comment` list moves the item. Any other
 //! comment does not: it is words for an agent and leaves the item where it is.
-//! Nothing the workflow, a schedule or an agent does begins one, so a loop cannot give itself more tries.
+//! Nothing the workflow, a schedule or an agent does begins one, so a loop cannot give itself more tries. One exception
+//! has a limit of its own: the project's coordinator sends a task it started back from its last step (`by_lead.rs`).
 
 use super::*;
 

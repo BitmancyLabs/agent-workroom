@@ -58,6 +58,7 @@ mod beside;
 mod between;
 pub(super) use beside::ENDED_EARLY;
 mod blocked;
+mod by_lead;
 mod children;
 mod closing;
 mod combined;
@@ -134,6 +135,8 @@ const BY_FINISH: &str = "finish";
 const BY_ONLINE: &str = "online";
 /// The same where the item's work was combined with newer work at Finish (`combined.rs`).
 const BY_COMBINED: &str = "combined";
+/// The same where the project's coordinator sent its own task back from its final step (`by_lead.rs`).
+const BY_LEAD: &str = "lead";
 
 /// What set a list of actions off: the person, or an event (a turn's end, an item's end), and by which act.
 #[derive(Clone, Debug)]
@@ -268,6 +271,7 @@ impl Flow {
         self.0["limit"] = json!(false);
         self.0["after"] = Value::Null;
         no_room_wait(&mut self.0);
+        by_lead::no_stop(&mut self.0);
         after_update::no_wait(&mut self.0);
         self
     }
@@ -493,6 +497,8 @@ enum Did {
     Move { to: String, word: String },
     /// The workflow cannot go on by itself: the task stays and waits for the person, with why.
     Flag(String),
+    /// The same where the step's agent did not start, or its turn gave no outcome (`by_lead.rs`).
+    Stopped(String),
 }
 
 /// The commit a task's branch is at, read from its worktree; empty when the task has none yet (no agent and no
@@ -959,6 +965,7 @@ impl Engine {
             f["why"] = json!(why);
             f["running"] = Value::Null;
             no_room_wait(f);
+            by_lead::no_stop(f);
         });
         self.note(
             at.task_id,
@@ -1037,6 +1044,7 @@ impl Engine {
             f["why"] = json!(why);
             f["running"] = Value::Null;
             no_room_wait(f);
+            by_lead::no_stop(f);
         });
         self.note(
             task_id,
@@ -1237,6 +1245,10 @@ impl Engine {
                         self.flow_flag(&at, &mut chain, &why);
                         return;
                     }
+                    Did::Stopped(why) => {
+                        self.flow_flag(&at, &mut chain, &why);
+                        return self.stopped_by_itself(task_id);
+                    }
                 }
             }
             // A command that ended well, with nothing after it that used its word: the word is followed where the
@@ -1290,7 +1302,7 @@ impl Engine {
                 Ok(()) => Did::Rest,
                 Err(why) => {
                     self.flow_log(at, chain, name, "not started", &why, json!({"why": why}));
-                    Did::Flag(why)
+                    Did::Stopped(why)
                 }
             },
             "use_outcome" => {
@@ -1313,8 +1325,7 @@ impl Engine {
                 let about = chain.about.as_ref().map(|(head, _)| head.clone());
                 // What the agent's own turn reported (no word, or one the step does not have), as opposed to a
                 // command's word or a list that has nothing to use: the agent can be asked again.
-                let by_agent = chain.cause.by == "turn_end"
-                    && chain.may_ask_again
+                let by_turn = chain.cause.by == "turn_end"
                     && matches!(
                         &chain.reported,
                         Some(Err(_))
@@ -1323,6 +1334,7 @@ impl Engine {
                                 ..
                             }))
                     );
+                let by_agent = by_turn && chain.may_ask_again;
                 let reported = match chain.reported.take() {
                     None => Err("use_outcome found no outcome: one is reported by the end of an agent's turn (on: turn_end) or by a command before it in the list".to_string()),
                     Some(r) => r,
@@ -1384,7 +1396,7 @@ impl Engine {
                             why
                         };
                         self.flow_log(at, chain, name, "no outcome", &why, json!({"why": why}));
-                        Did::Flag(why)
+                        Did::no_outcome(why, by_turn)
                     }
                 }
             }
@@ -1482,7 +1494,8 @@ impl Engine {
         let mut visits = visits_of(&task);
         let been = |visits: &Value, id: &str| visits[id].as_i64().unwrap_or(0);
         // What the person writes where the step says that a message moves the item is their decision, as an outcome is.
-        let decided = chain.cause.by == "comment" && chain.moves == 0;
+        // So is a sending back by the project's coordinator, which may do that a few times and no more (`by_lead.rs`).
+        let decided = ["comment", BY_LEAD].contains(&chain.cause.by.as_str()) && chain.moves == 0;
         if decided {
             flow = flow.fresh_round(&visits);
         }
@@ -1591,6 +1604,8 @@ impl Engine {
             format!("{how}, because a check failed online")
         } else if chain.cause.by == BY_COMBINED && chain.moves == 0 {
             format!("{how}, because its work was combined with newer work at Finish")
+        } else if chain.cause.by == BY_LEAD && chain.moves == 0 {
+            format!("{how}, because the project's coordinator sent it back")
         } else {
             how
         };

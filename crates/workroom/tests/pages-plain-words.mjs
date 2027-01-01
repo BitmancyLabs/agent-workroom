@@ -64,7 +64,7 @@ try {
   await b.until("!!document.querySelector('#stream .event.check')", "the check in the conversation", 20000);
   await eachSize("check", async (size) => {
     const head = await b.evaluate("(() => { const e = document.querySelector('#t-check'); const r = e.getBoundingClientRect(); return { text: e.innerText, h: r.height, line: parseFloat(getComputedStyle(e).lineHeight) || 18 }; })()");
-    ok(/check could not run/.test(head.text) && /your push check on this computer/.test(head.text) && !/commit 0000|\[identity\]|git push/.test(head.text) && head.h <= head.line * 2 + 6,
+    ok(/check could not run/.test(head.text) && /your push check on this computer/.test(head.text) && !/commit 0000|\[identity\]|git push|under Details/.test(head.text) && head.h <= head.line * 2 + 6,
       `${size}: the head says the check's line in at most two lines, none of the push check's words`, JSON.stringify(head));
     const block = await b.evaluate("(() => { const e = document.querySelector('#stream .event.check'); const d = e.querySelector('details.check-output'); return { line: e.querySelector(':scope > span').innerText, open: d.open, summary: d.querySelector('summary').innerText, wide: e.scrollWidth - e.clientWidth }; })()");
     ok(block.line.startsWith("✕ The check could not run: your push check") && block.line.length < 260 && !block.open && block.summary === "Details" && block.wide <= 1,

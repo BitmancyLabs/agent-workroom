@@ -1,0 +1,4 @@
+# The commits whose Workroom writes the data folder that tests/install/update_rehearsal.py opens with the new one.
+# One on a line: the whole commit, its database version, why it is here. docs/versioning.md says when one is added.
+45e8e4b6f329727ce2b5ac2b820da237df33495f46da311282789a8bb5f08049 0 from before the database had a version
+076869d4f5943917e782b6a324bc0a090c2811d457b95f8d9cd511a10261d879 1 from before a project's folder had a table of its own
