@@ -335,11 +335,14 @@ pub(super) fn failures_words(f: &Failures, of_tests: bool) -> String {
 }
 
 /// The end of an output, at most `lines` lines and `bytes` bytes, in a fence longer than any run of backticks in it,
-/// so the output cannot end it.
+/// so the output cannot end it. Both count as not shown where they leave something out.
 pub(super) fn fenced_end(output: &str, lines: usize, bytes: usize) -> String {
-    let all: Vec<&str> = output.trim_end().lines().collect();
-    let from = all.len().saturating_sub(lines);
-    let printed = check::tail(&all[from..].join("\n"), bytes);
+    let printed = check::end_of(output.trim_end(), |text| {
+        let ends = text.match_indices('\n').map(|(at, _)| at + 1);
+        let first = ends.rev().nth(lines - 1).unwrap_or(0);
+        first.max(text.len().saturating_sub(bytes))
+    })
+    .replace("\r\n", "\n");
     let longest = printed.split(|c| c != '`').map(str::len).max().unwrap_or(0);
     let fence = "`".repeat((longest + 1).max(3));
     format!("{fence}\n{printed}\n{fence}")
@@ -2132,6 +2135,27 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_end_an_agent_is_sent_counts_the_lines_left_out_too() {
+        let said = |text: &str, lines, bytes| fenced_end(text, lines, bytes).replace("```", "");
+        assert_eq!(said("one\ntwo\n", 2, 100), "\none\ntwo\n");
+        assert_eq!(
+            said("one\ntwo\nthree\n", 2, 100),
+            "\n… (4 bytes before this not shown)\ntwo\nthree\n"
+        );
+        // Its start was cut off when it was kept: those bytes and the line that goes now are one number.
+        let kept = "… (1000 bytes before this not shown)\none\ntwo\nthree\n";
+        assert_eq!(
+            said(kept, 2, 100),
+            "\n… (1004 bytes before this not shown)\ntwo\nthree\n"
+        );
+        assert_eq!(
+            said(kept, 2, 5),
+            "\n… (1008 bytes before this not shown)\nthree\n"
+        );
+        assert_eq!(said(kept, 3, 100), format!("\n{kept}"));
+    }
 
     #[test]
     fn a_command_needs_no_build_only_where_it_surely_reads() {

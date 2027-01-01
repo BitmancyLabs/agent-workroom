@@ -146,6 +146,7 @@ mod later;
 mod launchers;
 mod lead_choices;
 mod leads;
+mod letters;
 mod levels;
 mod links;
 mod made;

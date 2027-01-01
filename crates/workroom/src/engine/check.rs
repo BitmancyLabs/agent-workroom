@@ -12,6 +12,7 @@
 use super::command_memory::Ceiling;
 use super::command_sandbox::{begin, cleared, CommandSandbox};
 use super::how_runs::NoSandbox;
+use super::letters::Letters;
 use super::parts::Followed;
 use super::*;
 use std::cell::Cell;
@@ -257,19 +258,34 @@ pub(super) fn offline_hint(output: &str) -> Option<String> {
     })
 }
 
-/// How a text begins whose start was cut off ([`tail`]).
+/// How a text begins whose start was cut off ([`tail`]), and how that line goes on after the number.
 const CUT: &str = "… (";
+const NOT_SHOWN: &str = " bytes before this not shown)\n";
 
 /// The end of a text, cut on a character, with what was cut said in front.
 pub(super) fn tail(text: &str, max: usize) -> String {
     if text.len() <= max {
         return text.to_string();
     }
-    let mut at = text.len() - max;
+    end_of(text, |text| text.len().saturating_sub(max))
+}
+
+/// What of a text comes after `from`, with how much does not in front. Of one whose start was cut off before, that counts
+/// too, and `from` is asked about the rest.
+pub(super) fn end_of(text: &str, from: impl Fn(&str) -> usize) -> String {
+    let (before, text) = text
+        .strip_prefix(CUT)
+        .and_then(|t| t.split_once(NOT_SHOWN))
+        .and_then(|(n, rest)| Some((n.parse::<usize>().ok()?, rest)))
+        .unwrap_or((0, text));
+    let mut at = from(text);
     while !text.is_char_boundary(at) {
         at += 1;
     }
-    format!("{CUT}{at} bytes before this not shown)\n{}", &text[at..])
+    match before + at {
+        0 => text.to_string(),
+        all => format!("{CUT}{all}{NOT_SHOWN}{}", &text[at..]),
+    }
 }
 
 /// Hears what a program behind a fence writes, as it comes (both of its outputs, from a thread each).
@@ -1587,7 +1603,7 @@ impl Engine {
             let mut sieve = sieves.next().flatten();
             std::thread::spawn(move || {
                 let mut buf = [0u8; 8192];
-                let mut line = String::new();
+                let (mut line, mut letters) = (String::new(), Letters::default());
                 loop {
                     let n = stream.read(&mut buf).unwrap_or(0);
                     let own = match (&mut sieve, n) {
@@ -1602,13 +1618,13 @@ impl Engine {
                             None => Vec::new(),
                         },
                     };
-                    if n == 0 && own.is_empty() {
+                    let text = letters.of(&own, n == 0);
+                    if n == 0 && text.is_empty() {
                         break;
                     }
                     if n > 0 && !own.is_empty() {
                         writes.fetch_add(1, Ordering::Relaxed);
                     }
-                    let text = String::from_utf8_lossy(&own);
                     if let Some(hear) = &hear {
                         hear(&text);
                     }
@@ -2554,6 +2570,27 @@ mod tests {
             t.ends_with(" end") && t.contains("bytes before this not shown"),
             "{t}"
         );
+    }
+
+    #[test]
+    fn what_was_cut_off_is_counted_whole_however_often_the_text_was_cut() {
+        let all = "0123456789".repeat(100);
+        let mut kept = String::new();
+        for piece in all.as_bytes().chunks(70) {
+            kept.push_str(std::str::from_utf8(piece).unwrap());
+            if kept.len() > 200 {
+                kept = tail(&kept, 100);
+            }
+        }
+        for max in [90, 50] {
+            kept = tail(&kept, max);
+            let said = format!("{CUT}{}{NOT_SHOWN}{}", 1000 - max, &all[1000 - max..]);
+            assert_eq!(kept, said);
+        }
+        assert_eq!(tail(&kept, 200), kept, "nothing more to cut");
+        // A program that prints such words itself, and no number in them.
+        let own = format!("{CUT}many{NOT_SHOWN}{}", "x".repeat(50));
+        assert!(tail(&own, 10).ends_with(&format!("{NOT_SHOWN}xxxxxxxxxx")));
     }
 
     #[test]
