@@ -245,6 +245,7 @@ mod setup;
 mod shared_answer;
 mod shares;
 mod shell;
+mod sign_in_ends;
 mod space;
 mod standing;
 mod starting;
@@ -1185,7 +1186,7 @@ struct TurnEnd {
 ///   acquire `starting` and all below, and nobody waits for a mark.
 /// - `db`, `live`, `retried`, `refusal_told`, `cut_off_told`, `consent_word`, `agents`, `commands`, `making`, `intake`,
 ///   `backup_next`, `changed_files`, `clash_counts`, `restarting`, `servers_off`, `tidied`, `lead_settling`, `room_goes`,
-///   `lead_refused`, `paused_looks`, `not_saved`, those in `disk_room` and in `moves`, and the marks in `starting` are leaf locks.
+///   `lead_refused`, `paused_looks`, `sign_in_looks`, `not_saved`, those in `disk_room` and in `moves`, and the marks in `starting` are leaf locks.
 /// - `plan_looks` acquires `db` and nothing else. The line takes it under `room` (`kept_found`).
 /// - `recorder` has locks of its own (`recorder.rs`), which are leaves too: it calls nothing of `Engine` under them.
 /// - Outside `Engine`, `SAVING_ORG_FILES` is always acquired before `SAVING_SETTINGS`. The lock of a press of Pause or Start
@@ -1230,6 +1231,8 @@ pub struct Engine {
     servers_off: own_servers::ServersOff,
     /// When the accounts were asked how much of their plan is used, for the turns that wait for it (`kept_for_me.rs`).
     plan_looks: Mutex<kept_for_me::Looks>,
+    /// When the accounts were asked until when they are signed in (`sign_in_ends.rs`).
+    sign_in_looks: Mutex<sign_in_ends::Looks>,
     /// The pause that the line found last to hold each task's turn (`agent_pause.rs`).
     paused_looks: Mutex<HashMap<i64, agent_pause::Pause>>,
     /// The order in which finished work goes into its project (`finish_line.rs`).

@@ -131,6 +131,7 @@ RULES = [
     (ENGINE + "account*", "flow:accounts flow:account_fallback flow:account_limits flow:api_keys flow:server_password page:accounts"),
     (ENGINE + "plan_usage/*", "flow:account_limits flow:accounts page:accounts"),
     (ENGINE + "kept_for_me.rs", "flow:kept_for_me flow:kept_over_restart flow:kept_limits flow:turn_line page:kept-for-me"),
+    (ENGINE + "sign_in_ends.rs", "flow:sign_in_ends page:sign-in-ends"),
     (ENGINE + "agent_pause.rs", "flow:agent_pause flow:agent_pause_waits page:agent-pause"),
     (ENGINE + "agent_stop.rs", "flow:agent_pause flow:agent_pause_again flow:agent_pause_around page:agent-pause"),
     (ENGINE + "turn_behind.rs", "flow:agent_pause_again flow:agent_pause_waits flow:account_limits flow:restart_cuts"),
