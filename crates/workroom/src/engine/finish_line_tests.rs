@@ -2049,7 +2049,8 @@ fn out_of_the_line_while_it_is_not_known_whether_it_is_in() {
     assert_eq!((p.state(t), p.went_in(t)), ("merged".into(), 2));
 }
 
-/// The work is in, and Workroom cannot read that: the answer to Stop must not have it finished again unseen.
+/// The work is in, and Workroom cannot read that: neither the answer to Stop nor the task's conversation may have it
+/// finished again unseen.
 #[test]
 fn a_stop_names_work_apart_that_may_be_in_the_project_already() {
     let mut p = place("fl-stop-not-known", false);
@@ -2063,6 +2064,23 @@ fn a_stop_names_work_apart_that_may_be_in_the_project_already() {
     p.walk();
     let answer = p.e.stop(t).unwrap();
     assert_eq!(answer["stopped"], json!(["finish_not_known"]));
+    let said = p
+        .e
+        .db(|c| {
+            db::one(
+                c,
+                "SELECT json_extract(data, '$.text') AS text FROM events WHERE task_id = ?1 AND kind = 'note' \
+                 ORDER BY id DESC LIMIT 1",
+                params![t],
+            )
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        said["text"],
+        "Left the line: you stopped it. It is not known whether what you finished is in the project already. Look there \
+         before you finish it again."
+    );
     assert_eq!(p.went_in(t), 1);
 }
 
