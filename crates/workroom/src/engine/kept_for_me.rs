@@ -60,6 +60,17 @@ impl KeptBack {
         )
     }
 
+    /// Why a search is not made in a turn the person did not ask for, for its agent.
+    pub(super) fn no_search(&self, name: &str) -> String {
+        format!(
+            "The person keeps the last {}% of {name} for themselves, and {}% of a limit is used. A turn they did not ask \
+             for can search with it again {}",
+            self.keep,
+            self.used,
+            self.starts()
+        )
+    }
+
     /// What is past the mark, after "you".
     pub(super) fn past(&self, name: &str) -> String {
         format!(

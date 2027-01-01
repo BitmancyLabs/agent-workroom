@@ -1053,6 +1053,9 @@ try {
     assert.equal(figures.costWords("not known", ["your server names no price", "", "your server names no price"]), "No cost is known: your server names no price.");
     assert.equal(figures.costWords("not known", []), "The agent's program did not say what it cost.");
     assert.match(figures.costWords("$0.17, and 1 turn not known", ["your server names no price"]), /reported, not a bill\. Some turns are not in it: your server names no price\.$/);
+    const spend = figures.taskCost({ sessions: [{ cost_usd: 1 }], turns: [], searches: [{ state: "done", cost_usd: 0.5 }, { state: "failed", cost_usd: null }, { state: "running", cost_usd: null }] });
+    assert.equal(spend, "$1.50, and 1 search not known");
+    assert.match(figures.costWords(spend, ["cut"]), /Some searches are not in it: cut\.$/);
   });
   check("a title made of a long prompt ends with a whole word", () => {
     assert.equal(words.titleFrom("  Fix it.\nMore.  "), "Fix it.");

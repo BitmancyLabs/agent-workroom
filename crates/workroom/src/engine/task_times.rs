@@ -540,6 +540,14 @@ fn costs(turns: &[Value]) -> Value {
     json!({"cost_usd": said.then_some(sum), "turns_without_cost": without, "no_cost": why.join("; ")})
 }
 
+/// The [`costs`] of the turns and of the searches that accounts made for the task (`budgets::searches_of`).
+fn with_searches(turns: &[Value], searches: &[Value]) -> Value {
+    let mut cost = costs(&[turns, searches].concat());
+    cost["turns_without_cost"] = costs(turns)["turns_without_cost"].take();
+    cost["searches_without_cost"] = costs(searches)["turns_without_cost"].take();
+    cost
+}
+
 fn cut_by(row: &Value, downs: &[Down]) -> Option<Down> {
     turn_times::cut_by(int(row, "started_ts"), int(row, "ended_ts"), downs)
 }
@@ -694,7 +702,8 @@ impl Engine {
         let cost = if hidden {
             json!({"cost_usd": null, "turns_without_cost": null, "no_cost": null})
         } else {
-            costs(&turns)
+            let searches = self.db(|c| crate::budgets::searches_of(c, task_id))?;
+            with_searches(&turns, &searches)
         };
         for (key, value) in cost.as_object().into_iter().flatten() {
             sums[key] = value.clone();
@@ -1826,5 +1835,15 @@ mod tests {
             (&Value::Null, &json!(0))
         );
         assert_eq!(costs(&[turn(json!(0.5), ""), runs])["cost_usd"], 0.5);
+        // What was searched for the task is in it, and one that is not known is said.
+        let searches = [turn(json!(0.25), ""), turn(Value::Null, "cut")];
+        assert_eq!(
+            with_searches(&[turn(Value::Null, "it names none")], &searches),
+            json!({"cost_usd": 0.25, "turns_without_cost": 1, "searches_without_cost": 1, "no_cost": "cut; it names none"})
+        );
+        assert_eq!(
+            with_searches(&[json!({"state": "running"})], &[])["cost_usd"],
+            Value::Null
+        );
     }
 }

@@ -95,7 +95,10 @@ impl StateRows {
         )?;
         let sessions = db::rows(
             c,
-            "SELECT task_id, cost_usd, no_cost FROM sessions ORDER BY id",
+            // With what accounts searched for the task (`budgets::searches`).
+            "SELECT task_id, cost_usd, no_cost FROM (\
+               SELECT 0 AS turns, id, task_id, cost_usd, no_cost FROM searches WHERE state != 'not_started' \
+               UNION ALL SELECT 1, id, task_id, cost_usd, no_cost FROM sessions) ORDER BY turns, id",
             [],
         )?;
         let last = db::one(c, "SELECT COALESCE(MAX(id), 0) AS id FROM events", [])?;
@@ -552,10 +555,11 @@ impl Engine {
         // read a moment before as idle, with the message it sends gone from the line.
         // With them, whether its workflow is acting on it at that moment: asked later, a task read between a move and
         // what its new step does on entering would be shown at rest there (`with_acted_on`).
-        let ((task, sessions, turns, mut perms, events, queued, to_start, attached_row, last_turn_row), acted_on) =
+        let ((task, searches, sessions, turns, mut perms, events, queued, to_start, attached_row, last_turn_row), acted_on) =
             self.with_acted_on(|| self.db(|c| {
             Ok((
                 db::one(c, "SELECT * FROM tasks WHERE id = ?1", params![task_id])?,
+                crate::budgets::searches_of(c, task_id)?,
                 db::rows(c, "SELECT * FROM sessions WHERE task_id = ?1 ORDER BY id", params![task_id])?,
                 db::rows(
                     c,
@@ -681,6 +685,8 @@ impl Engine {
             // A cost no program reported is null here, with `no_cost` saying why.
             "sessions": db::unknown_costs(sessions),
             "turns": db::unknown_costs(turns),
+            // What accounts searched for it, which its cost counts too.
+            "searches": searches,
             "permissions": perms,
             // What a person allowed without asking, in words: in this task, then for its project.
             "rules": self.grants(task_id).iter().map(|g| if !g.project { g.words() } else if chat { format!("{} (every quick chat)", g.words()) } else { format!("{} (this project)", g.words()) }).collect::<Vec<_>>(),

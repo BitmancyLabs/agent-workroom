@@ -33,6 +33,8 @@ pub(super) struct Making<'a> {
     pub dir: PathBuf,
     /// The folder the agent program keeps its own files in.
     pub login: PathBuf,
+    /// The folder its sign-in is shown from.
+    pub sign_in: PathBuf,
 }
 
 impl Making<'_> {
@@ -196,6 +198,7 @@ impl Engine {
             zone,
             dir: self.home.join("sessions").join(format!("s{sid}")),
             login: self.home.join("login").join(format!("s{sid}")),
+            sign_in: self.home.join("sign-in").join(format!("s{sid}")),
         })
     }
 
@@ -225,9 +228,8 @@ impl Engine {
         Ok(None)
     }
 
-    /// Make the sandbox `start` describes, and hand the work in.
-    pub(super) fn make(&self, making: &Making, mut start: Start) -> R<Made> {
-        let (sid, task, browsers) = (making.sid, making.task, making.browsers);
+    /// Make the sandbox `start` describes, with nothing in it yet. Says whether it has a scope of systemd's.
+    pub(super) fn make_empty(&self, browsers: bool, mut start: Start) -> R<(Session, bool)> {
         let scoped = std::env::var_os("XDG_RUNTIME_DIR").is_some()
             && Path::new(fence::bwrap::SYSTEMD_RUN).exists();
         if scoped {
@@ -239,8 +241,17 @@ impl Engine {
                 extra_props: Vec::new(),
             });
         }
-        let mut fence = Session::start(start)
+        #[cfg(test)]
+        crate::engine::command_sandbox_tests::note(&start);
+        let fence = Session::start(start)
             .map_err(|e| fail("the sandbox could not be made", e.to_string()))?;
+        Ok((fence, scoped))
+    }
+
+    /// Make the sandbox `start` describes, and hand the work in.
+    pub(super) fn make(&self, making: &Making, start: Start) -> R<Made> {
+        let (sid, task) = (making.sid, making.task);
+        let (mut fence, scoped) = self.make_empty(making.browsers, start)?;
         // The commit the copy is made of, read before it is made: a commit made by hand while it is made is not
         // one the agent is said to start from.
         let worktree_dir = Path::new(task["worktree"].as_str().unwrap_or(""));

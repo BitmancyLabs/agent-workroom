@@ -748,6 +748,14 @@ impl Settings {
     /// service in its place.
     pub fn searches(&self) -> Option<web_search::Service> {
         use web_search::{own_address, Service};
+        // Nobody can choose an account yet: a debug build can be told one, for the tests and a first real search.
+        #[cfg(debug_assertions)]
+        if let Some(id) = std::env::var("WORKROOM_TEST_SEARCH_ACCOUNT")
+            .ok()
+            .filter(|id| !id.is_empty())
+        {
+            return Some(Service::Account(id));
+        }
         match self.word(WEB_SEARCH)? {
             "exa" => Some(Service::Exa),
             "parallel" => Some(Service::Parallel),

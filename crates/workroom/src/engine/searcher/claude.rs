@@ -14,18 +14,50 @@ use super::*;
 use crate::budgets::Total;
 
 const SEARCH: &str = "WebSearch";
+/// The model that searches, by the name the program has for it: its smallest. It only calls the tool.
+pub(super) const MODEL: &str = "haiku";
 
-struct Claude;
+pub(super) struct Claude;
+
+fn question(subtype: &str) -> Value {
+    json!({"type": "control_request", "request_id": format!("workroom-{subtype}"), "request": {"subtype": subtype}})
+}
 
 impl Program for Claude {
+    /// Its one tool, and nothing it could find by itself: no settings but the wall's, no server, no command or skill of
+    /// the person's (`--safe-mode`), and no file of this conversation.
+    #[rustfmt::skip]
+    fn args(&self) -> &'static [&'static str] {
+        &["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+          "--permission-prompt-tool", "stdio", "--tools", SEARCH, "--model", MODEL, "--setting-sources", "",
+          "--strict-mcp-config", "--safe-mode", "--no-session-persistence"]
+    }
+
+    fn first(&self) -> Value {
+        json!({"type": "user", "message": {"role": "user", "content": [{"type": "text",
+            "text": "Use your WebSearch tool once, with the query: words. Then stop."}]}})
+    }
+
+    fn so_far(&self) -> Value {
+        question("get_session_cost")
+    }
+
+    fn enough(&self) -> Value {
+        question("interrupt")
+    }
+
     fn said(&self, v: &Value) -> Option<Said> {
         let read = match v["type"].as_str() {
             Some("system") if v["subtype"] == "init" => Some(Said::Has {
                 only_search: only_search(v),
             }),
             Some("rate_limit_event") => plan(&v["rate_limit_info"]).map(Said::Plan),
-            Some("control_request") if v["request"]["subtype"] == "can_use_tool" => asks(v),
-            Some("control_request") => Some(Said::AsksUnknown),
+            // One that cannot be read waits for an answer that nobody can give it.
+            Some("control_request") => Some(asks(v).unwrap_or(Said::AsksUnknown)),
+            Some("control_response") => {
+                let total = Total::of_words(v["response"]["response"]["text"].as_str()?)?;
+                return Some(Said::SoFar(reported(MODEL.into(), total)));
+            }
             Some("user") => return answered(v),
             Some("result") => Some(Said::Used(used(v))),
             Some(_) => return None,
@@ -73,6 +105,9 @@ fn plan(info: &Value) -> Option<Plan> {
 
 fn asks(v: &Value) -> Option<Said> {
     let request = &v["request"];
+    if request["subtype"] != "can_use_tool" {
+        return None;
+    }
     Some(Said::Asks {
         request: v["request_id"].as_str()?.into(),
         call: request["tool_use_id"].as_str()?.into(),
@@ -131,16 +166,18 @@ fn found(raw: &Value) -> Result<Answer, &'static str> {
 }
 
 fn used(v: &Value) -> Reported {
-    let total = Total::of_result(v);
+    let models = v["modelUsage"].as_object();
+    let model = models.and_then(|m| m.keys().next().cloned());
+    reported(model.unwrap_or_default(), Total::of_result(v))
+}
+
+fn reported(model: String, total: Total) -> Reported {
     let unsaid = |known: bool, what: &str| match known {
         true => String::new(),
         false => format!("the program did not say {what}"),
     };
-    let models = v["modelUsage"].as_object();
     Reported {
-        model: models
-            .and_then(|m| m.keys().next().cloned())
-            .unwrap_or_default(),
+        model,
         tokens: total.tokens,
         cost_usd: total.cost,
         no_cost: unsaid(total.cost.is_some(), "what it cost"),
@@ -247,6 +284,16 @@ mod tests {
             (Some(0.00001), "claude-haiku-5-5")
         );
         assert_eq!(used.tokens.map(|t| (t.input, t.output)), Some((10, 18)));
+    }
+
+    #[test]
+    fn a_last_word_with_smaller_numbers_takes_nothing_from_what_was_known() {
+        let of = |line: &str| used(&serde_json::from_str(line).unwrap());
+        // Made up: a later report with more of one count, and less of the other and of the cost.
+        let later = RESULT.replace(":10,", ":12,").replace(":18,", ":7,");
+        let last = run::at_least(of(&later.replace("0.00001", "0")), of(RESULT));
+        let tokens = last.tokens.map(|t| (t.input, t.output));
+        assert_eq!((last.cost_usd, tokens), (Some(0.00001), Some((12, 18))));
     }
 
     #[test]

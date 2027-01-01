@@ -1217,6 +1217,11 @@ pub fn times(v: &Value) -> String {
         cost = "hidden, as who did it is, until you choose".into();
     } else if !sums["cost_usd"].is_null() {
         cost.push_str(&and_without(&sums["turns_without_cost"]));
+        cost.push_str(&match sums["searches_without_cost"].as_i64() {
+            None | Some(0) => String::new(),
+            Some(1) => ", and 1 search not known".into(),
+            Some(n) => format!(", and {n} searches not known"),
+        });
     }
     out.push_str(&format!("Cost in all:   {cost}\n"));
     if !text(sums, "no_cost").is_empty() {

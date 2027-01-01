@@ -240,8 +240,6 @@ mod same_files;
 mod sandbox_room;
 mod saved;
 mod scratch;
-// Only its tests use it, until a program is started that it reads.
-#[cfg_attr(not(test), expect(dead_code))]
 mod searcher;
 mod server_off;
 mod services;

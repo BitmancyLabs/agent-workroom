@@ -172,7 +172,7 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
           ["Runtime", <span id="d-runtime">{spentWords(spent)}</span>],
           spend ? ["Cost", <span id="d-cost" className="wb-num">{spend}</span>] : null]} />
         {/* In sight, not behind a pointer: a phone has none, and what a cost means is asked at once. */}
-        {spend ? <p id="d-cost-why" className="dim small">{costWords(spend, [...v.turns, ...sessions].map((x: any) => x.no_cost))}</p> : null}
+        {spend ? <p id="d-cost-why" className="dim small">{costWords(spend, [...v.turns, ...sessions, ...(v.searches ?? [])].map((x: any) => x.no_cost))}</p> : null}
       </section>
 
       {task.lead_of ? <section className="d-card"><h3 className="d-card-h">Its project's tasks</h3><LeadOverview st={st} projectId={Number(task.lead_of)} /></section> : null}

@@ -1,10 +1,12 @@
 //! What a searching program answers: an agent program that makes one web search with an account of the person's, for an
 //! agent that has no search of its own. From the lines it writes, [`Reading`] says what happened, one [`Step`] after the
-//! other. Nothing here starts a program, opens a connection or writes to the database, and nothing calls it yet.
+//! other. Nothing in this file starts a program, opens a connection or writes to the database.
 //!
 //! - `claude.rs`: one program's lines, read into what every program can say ([`Said`]). A second program is a second
 //!   [`Program`]; the rules are here, once for all.
 //! - `answer.rs`: the results and the summary, held to their limits and cleaned.
+//! - `may.rs`: whether an account may search now, and the whole of one search.
+//! - `run.rs`: the program in its sandbox, from its start to its end.
 //!
 //! The search is allowed only when the program has shown that it has its web search and nothing else, and has said that
 //! the account is not on paid extra use: until both are said, its question waits. Whoever runs the program holds the
@@ -14,11 +16,15 @@
 
 mod answer;
 mod claude;
+mod may;
+mod run;
 
 use super::rest::Limit;
 use super::*;
 use crate::budgets::Reported;
 use answer::Answer;
+pub(super) use may::Search;
+pub(super) use run::{MakesRoom, Room};
 
 /// The longest line read, and the most of a program's whole output. A real answer is about 10 kB in all.
 const MOST_LINE: usize = 512 << 10;
@@ -41,7 +47,15 @@ const ENDED: &str = "The program ended before it gave the results of a search";
 const ONE_SEARCH: &str = "Only one web search is made here, and nothing else.";
 
 /// A program that can search: how its lines are read, and how it is answered.
-trait Program {
+trait Program: Sync {
+    /// The words after the program that start it with its web search and nothing else.
+    fn args(&self) -> &'static [&'static str];
+    /// The first line written to it: a fixed sentence, which never holds a word of the agent's.
+    fn first(&self) -> Value;
+    /// The line that asks what it used until now.
+    fn so_far(&self) -> Value;
+    /// The line that ends its work, so that it says what it used in all.
+    fn enough(&self) -> Value;
     /// What a line says; none when it is nothing a search needs to know.
     fn said(&self, line: &Value) -> Option<Said>;
     /// The line that allows a request with these words as the whole of its input, or refuses it and says why.
@@ -68,6 +82,8 @@ enum Said {
         call: String,
         found: Result<Answer, &'static str>,
     },
+    /// What it used until now.
+    SoFar(Reported),
     /// Its last word: what it used.
     Used(Reported),
     /// It should say one of these, in a shape that is not known.
@@ -105,6 +121,7 @@ enum Step {
     Stop(&'static str),
     /// It waits for an answer that it will not get: it is to be ended at once, also when the search's answer is there.
     Stuck,
+    SoFar(Reported),
     /// What it used, said once in every reading. Without numbers when it ended before it said them.
     Used(Reported),
 }
@@ -202,6 +219,7 @@ impl<'a> Reading<'a> {
             }
             Some(Said::AsksUnknown) => [self.stop(UNKNOWN_ASK), vec![Step::Stuck]].concat(),
             Some(Said::Answered { call, found }) => self.answered(&call, found),
+            Some(Said::SoFar(used)) => vec![Step::SoFar(used)],
             Some(Said::Used(used)) => {
                 let mut steps = self.stop(ENDED);
                 if !std::mem::replace(&mut self.used, true) {
@@ -257,7 +275,12 @@ impl<'a> Reading<'a> {
         self.held = None;
         let mut steps = self.stop(why);
         if !self.used {
-            let unsaid = "the program did not say what it used before its output ended";
+            let unsaid = match why {
+                TOO_MUCH => {
+                    "Workroom stopped reading what the program wrote before it said what it used"
+                }
+                _ => "the program did not say what it used before its output ended",
+            };
             steps.push(Step::Used(Reported {
                 no_cost: unsaid.into(),
                 no_tokens: unsaid.into(),
@@ -276,6 +299,19 @@ mod tests {
     struct Finder;
 
     impl Program for Finder {
+        fn args(&self) -> &'static [&'static str] {
+            &[]
+        }
+        fn first(&self) -> Value {
+            Value::Null
+        }
+        fn so_far(&self) -> Value {
+            Value::Null
+        }
+        fn enough(&self) -> Value {
+            Value::Null
+        }
+
         fn said(&self, line: &Value) -> Option<Said> {
             let text = |key: &str| line[key].as_str().unwrap_or("").to_string();
             Some(match line["now"].as_str()? {

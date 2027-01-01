@@ -17,10 +17,13 @@
 //!   it would refuse as it is written is refused before the person is asked.
 //! - A service that refuses is not replaced by another: the agent is told why, and so is the person. One that does not
 //!   answer in time is asked once more by itself, unless the turn was stopped (`web/search.rs`).
+//! - A search can go through an account of the person's instead, whose own program makes it in a sandbox of its own
+//!   (`searcher/`). Nobody can choose that yet.
 
 use super::allowed::{Called, Wish};
 use super::gate::Looked;
 use super::note_origins::Outside;
+use super::searcher::Search;
 use super::*;
 use crate::web::Service;
 use proxy::WebAddress;
@@ -167,10 +170,35 @@ impl Wanted {
         })
     }
 
-    fn tool(&self) -> &'static str {
+    /// The name it is decided under. A search through an account has one of its own with the account's id in it, so that
+    /// an "always allow" holds for this account alone: not for another, nor for [`SEARCH`], nor the other way round. To
+    /// the rules it is one of the other tools, as [`SEARCH`] is.
+    fn tool(&self) -> String {
         match self {
-            Wanted::Search { .. } => SEARCH,
-            Wanted::Page(_) => READ,
+            Wanted::Search {
+                service: Service::Account(id),
+                ..
+            } => taken_up::search_through(id),
+            Wanted::Search { .. } => SEARCH.into(),
+            Wanted::Page(_) => READ.into(),
+        }
+    }
+
+    /// The search through an account that this is, if it is one.
+    fn through<'a>(&'a self, called: &Called) -> Option<Search<'a>> {
+        match self {
+            Wanted::Search {
+                service: Service::Account(account),
+                query,
+                results,
+            } => Some(Search {
+                task_id: called.task_id,
+                turn_id: called.turn_id,
+                account,
+                words: query,
+                results: *results,
+            }),
+            _ => None,
         }
     }
 
@@ -196,6 +224,12 @@ impl Wanted {
         }
     }
 
+    /// What a search found, marked as the web's.
+    fn found(service: &Service, query: &str, found: &str, mark: &str) -> String {
+        let what = format!("What {} found for {query:?}", service.said());
+        crate::web::marked(&what, found, mark)
+    }
+
     /// Ask the web. The text for the agent, marked as the web's. `go_on` says whether a search that got no answer is
     /// still wanted.
     fn done(
@@ -212,8 +246,7 @@ impl Wanted {
             } => {
                 let times = search_times();
                 let found = crate::web::search(web, service, query, *results, &times, go_on)?;
-                let what = format!("What {} found for {query:?}", service.said());
-                Ok(crate::web::marked(&what, &found, mark))
+                Ok(Self::found(service, query, &found, mark))
             }
             Wanted::Page(address) => {
                 let (what, text) = crate::web::read_page(web, address)?;
@@ -312,11 +345,17 @@ impl Engine {
             .web_for(task_id)
             .ok_or_else(|| no(404, format!("there is no tool {name:?} here")))?;
         let wanted = Wanted::of(&tools, name, args)?;
+        let through = wanted.through(called);
+        if let Some(search) = &through {
+            // Before the person is asked for what cannot be.
+            self.may_search(search)
+                .map_err(|failed| self.came_to_nothing(called, &wanted, failed))?;
+        }
         let input = wanted.input();
         let live = self.allowed(
             called,
             Wish {
-                tool: wanted.tool().into(),
+                tool: wanted.tool(),
                 what: wanted.what(),
                 names: Looked::Text(input.clone()),
                 input,
@@ -342,36 +381,51 @@ impl Engine {
             !live.stop_asked.load(Ordering::SeqCst)
                 && self.running_turn(sid).is_ok_and(|now| now == turn_id)
         };
-        let done = wanted.done(&web(), &mark, &go_on);
+        let done = match &through {
+            Some(search) => {
+                let service = Service::Account(search.account.into());
+                let found = self.search_through(search, &go_on);
+                found.map(|found| Wanted::found(&service, search.words, &found, &mark))
+            }
+            None => wanted.done(&web(), &mark, &go_on),
+        };
         // A call that failed brings the agent no text from outside: what a service said is for the person alone.
         if done.is_ok() {
             self.outside_came(task_id, Outside::Web, &wanted.what());
         }
-        done.map_err(|failed| {
-                let why = failed.why;
-                if !go_on() {
-                    return no(409, format!("{why}. Your turn was stopped."));
-                }
-                let (text, more) = match &wanted {
-                    Wanted::Search { .. } => (
-                        format!("The agent's web search gave nothing: {why}. No other service was asked."),
-                        " No other search service is asked in its place, and the person was told. Go on without it, or \
-                         say in your reply what you could not look up.",
-                    ),
-                    Wanted::Page(_) => (format!("The web page was not read: {why}."), ""),
-                };
-                let hint = if failed.refused {
-                    " If the service gave a reason in plain words, the person can read it. Other words may help."
-                } else {
-                    ""
-                };
-                let mut note = json!({"text": text, "warn": true});
-                if !failed.details.is_empty() {
-                    note["output"] = json!(failed.details);
-                }
-                self.emit(task_id, sid, "note", note);
-                no(502, format!("{why}.{hint}{more}"))
-            })
+        done.map_err(|failed| match go_on() {
+            true => self.came_to_nothing(called, &wanted, failed),
+            false => no(409, format!("{}. Your turn was stopped.", failed.why)),
+        })
+    }
+
+    /// The person is told that a call came to nothing, and the agent gets the answer that says why.
+    fn came_to_nothing(
+        &self,
+        called: &Called,
+        wanted: &Wanted,
+        failed: crate::web::Failed,
+    ) -> Refusal {
+        let why = failed.why;
+        let (text, more) = match wanted {
+            Wanted::Search { .. } => (
+                format!("The agent's web search gave nothing: {why}. No other service was asked."),
+                " No other search service is asked in its place, and the person was told. Go on without it, or \
+                 say in your reply what you could not look up.",
+            ),
+            Wanted::Page(_) => (format!("The web page was not read: {why}."), ""),
+        };
+        let hint = if failed.refused {
+            " If the service gave a reason in plain words, the person can read it. Other words may help."
+        } else {
+            ""
+        };
+        let mut note = json!({"text": text, "warn": true});
+        if !failed.details.is_empty() {
+            note["output"] = json!(failed.details);
+        }
+        self.emit(called.task_id, called.sid, "note", note);
+        no(502, format!("{why}.{hint}{more}"))
     }
 }
 
@@ -488,5 +542,34 @@ mod tests {
             assert!(Wanted::of(&both, name, &args).is_err(), "{name} {args}");
         }
         assert!(Wanted::of(&tools(None), "web_search", &json!({"query": "x"})).is_err());
+    }
+
+    #[test]
+    fn a_search_through_an_account_is_one_of_the_other_tools_and_allowed_for_that_account_alone() {
+        use rules::{decide, read_only_refuses, Answer, Decision, Grant, Kind, Rules};
+        let name = |id: &str| {
+            let through = tools(Some(Service::Account(id.into())));
+            let wanted = Wanted::of(&through, "web_search", &json!({"query": "x"})).unwrap();
+            wanted.tool()
+        };
+        let (b, b2) = (name("b"), name("b2"));
+        assert_eq!(b, "web search through the account b");
+        assert_eq!(Kind::of(&b), Kind::OtherTools);
+        assert_eq!(read_only_refuses(&b, None), read_only_refuses(SEARCH, None));
+        let asks = |tool: &str, granted: &str| {
+            let decision = decide(tool, None, &[Grant::task(granted)], &Rules::default());
+            matches!(decision, Decision::Ask)
+        };
+        assert!(!asks(&b, &b), "allowed always for itself");
+        let pairs = [(&*b, &*b2), (&b2, &b), (&b, SEARCH), (SEARCH, &b)];
+        for (n, (tool, granted)) in pairs.into_iter().enumerate() {
+            assert!(asks(tool, granted), "pair {n}: one is no yes to the other");
+        }
+        let no = Rules {
+            other_tools: Answer::Deny,
+            ..Rules::default()
+        };
+        let decision = decide(&b, None, &[Grant::task(&b)], &no);
+        assert!(matches!(decision, Decision::Deny(_)));
     }
 }

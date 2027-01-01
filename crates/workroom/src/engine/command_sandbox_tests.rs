@@ -25,6 +25,11 @@ pub(super) fn note(start: &Start) {
     STARTED.with_borrow_mut(|all| all.push((start.clone(), private && empty)));
 }
 
+/// The starts of this thread since this was last asked.
+pub(super) fn starts() -> Vec<Start> {
+    STARTED.take().into_iter().map(|(start, _)| start).collect()
+}
+
 const OPEN: NoSandbox = NoSandbox {
     task_id: 1,
     began: Began::ByItself,

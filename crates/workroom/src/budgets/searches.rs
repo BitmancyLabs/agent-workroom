@@ -2,7 +2,7 @@
 //!
 //! A search that an account runs for an agent of another one uses that account's plan and is no turn of any agent. Its
 //! row names the task that asked and the account that searched. A budget in money or tokens and the usage count it with
-//! the turns ([`USED`]); what counts turns does not. Nothing writes a row yet: the search itself is still to come.
+//! the turns ([`USED`]); what counts turns does not.
 
 use super::*;
 
@@ -23,7 +23,6 @@ const NOT_SAID: &str = "its program did not say what the search used";
 
 /// A search starts: its row, with nothing reported yet, and its number. `of` is the turn that asks, with the account
 /// that searches in place of its own.
-#[cfg_attr(not(test), expect(dead_code, reason = "the search comes next"))]
 pub fn search_start(
     conn: &Connection,
     of: &Turn,
@@ -38,15 +37,19 @@ pub fn search_start(
     Ok(conn.last_insert_rowid())
 }
 
+/// What was searched for a task, for its cost: one whose program never started used nothing.
+pub fn searches_of(conn: &Connection, task_id: i64) -> Result<Vec<Value>, String> {
+    let sql = "SELECT state, cost_usd, no_cost FROM searches WHERE task_id = ?1 AND state != ?2";
+    db::rows(conn, sql, params![task_id, NOT_STARTED])
+}
+
 /// What a search that still runs has used until now, so that one cut at any moment has it.
-#[cfg_attr(not(test), expect(dead_code, reason = "the search comes next"))]
 pub fn search_so_far(conn: &Connection, id: i64, r: &Reported) -> Result<(), String> {
     write(conn, id, "running", r, 0)
 }
 
 /// A search has ended: what its program reported, and why it did not where it did not. One whose program never started
 /// ends as [`NOT_STARTED`], and used nothing.
-#[cfg_attr(not(test), expect(dead_code, reason = "the search comes next"))]
 pub fn search_end(
     conn: &Connection,
     id: i64,
@@ -57,7 +60,6 @@ pub fn search_end(
     write(conn, id, state, r, now)
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "the search comes next"))]
 fn write(conn: &Connection, id: i64, state: &str, r: &Reported, now: i64) -> Result<(), String> {
     let t = r.tokens.map(Tokens::held);
     // A number that is there needs no reason, and one that is missing at the end is never without.

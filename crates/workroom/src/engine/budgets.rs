@@ -482,6 +482,27 @@ impl Engine {
         .is_ok_and(|n| n > 0)
     }
 
+    /// What a search through `agent`'s account counts as, for a turn of `task`, and its project; or the budget that is
+    /// used up. One in turns does not count searches. A turn the person allowed past a budget is not a search they did.
+    pub(super) fn budget_of_search(&self, task: &Value, agent: &AgentEntry) -> R<(Turn, i64)> {
+        let (agents, now) = (self.agents(), now());
+        let task = self.counted_on(task);
+        let turn = match agents.budgets.iter().any(|b| asks_where(&b.scope)) {
+            true => self.budget_turn_placed(&task, agent, &agents)?,
+            false => Self::budget_turn(&task, agent),
+        };
+        let counts = |b: &&Budget| b.measure != Measure::Turns && budgets::counts(&b.scope, &turn);
+        for b in agents.budgets.iter().filter(counts) {
+            let item = (b.scope == budgets::Scope::Item).then_some(turn.task_id);
+            let s = self.db(|c| budgets::status(c, b, item, now, &places_of(&agents)))?;
+            if s.over(b) {
+                let (which, whole) = self.budget_called(b);
+                return Err(no(409, format!("{which} ({whole}) is used up")));
+            }
+        }
+        Ok((turn, turns_project(&task)))
+    }
+
     /// Before a turn starts: every budget that counts it is asked. One at or past its limit, with no turn the
     /// person allowed left, refuses the turn. Called under the lock that starts turns one at a time, so two turns
     /// cannot both take the last allowed one.
