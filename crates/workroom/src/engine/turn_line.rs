@@ -2369,6 +2369,65 @@ mod tests {
         assert_eq!(its(), first);
     }
 
+    /// A task in the line with three messages: one that a failed turn holds back, then M, which has the place, and N.
+    fn one_held_back(name: &str) -> (testdir::TestDir, Arc<Engine>, (i64, i64), [i64; 3]) {
+        let (dir, e) = engine(name, "[machine]\nturns = \"1\"\n");
+        let a = task(&e);
+        e.db(|c| {
+            db::insert(
+                c,
+                "INSERT INTO turns (session_id, prompt, state, started_ts, ended_ts) VALUES (?1, 'p', 'failed', 1, ?2)",
+                params![a.1, now() - 1],
+            )
+        })
+        .unwrap();
+        let k = e
+            .db(|c| composer::queue_message(c, a.0, "held back", "", false))
+            .unwrap();
+        e.db(|c| db::exec(c, "UPDATE queued SET created_ts = created_ts - 5", []))
+            .unwrap();
+        for text in ["M", "N"] {
+            let extra = composer::Extra {
+                message: true,
+                ..Default::default()
+            };
+            line_up(&e, a, text, "person", extra);
+        }
+        let q = e.queued(a.0).unwrap();
+        let id = |i: usize| q[i]["id"].as_i64().unwrap();
+        assert_eq!(id(0), k);
+        let ids = [k, id(1), id(2)];
+        (dir, e, a, ids)
+    }
+
+    /// The message that goes when the place comes.
+    fn goes(e: &Engine, a: (i64, i64)) -> String {
+        let its = e.line_entry(a.0).unwrap().row["queued"].as_i64().unwrap();
+        let goes = e.next_message(a.0, its, false).unwrap().unwrap();
+        goes["text"].as_str().unwrap().to_string()
+    }
+
+    #[test]
+    fn a_message_moved_up_behind_one_that_is_held_back_goes_first() {
+        let (_d, e, a, [_, _, n]) = one_held_back("turn-line-moved-up");
+        assert_eq!(goes(&e, a), "M");
+        e.queued_move(a.0, n, &json!({"to": 1})).unwrap();
+        assert_eq!(goes(&e, a), "N", "the page shows N before M");
+    }
+
+    #[test]
+    fn a_message_moved_down_sends_none_that_is_held_back() {
+        let (_d, e, a, [_, m, _]) = one_held_back("turn-line-moved-down");
+        assert_eq!(goes(&e, a), "M");
+        e.queued_move(a.0, m, &json!({"to": 2})).unwrap();
+        assert_eq!(goes(&e, a), "N", "the held back one must not go");
+        // Nor one that the person took out of the line, moved to the front.
+        let taken_out = "UPDATE queued SET held = 1 WHERE id = ?1";
+        e.db(|c| db::exec(c, taken_out, params![m])).unwrap();
+        e.queued_move(a.0, m, &json!({"to": 0})).unwrap();
+        assert_eq!(goes(&e, a), "N");
+    }
+
     /// One held back by a turn that failed does not take the place of one that was taken back.
     #[test]
     fn a_place_is_given_back_where_only_a_message_after_a_failed_turn_is_left() {

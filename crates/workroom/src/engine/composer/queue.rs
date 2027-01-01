@@ -115,7 +115,7 @@ impl Engine {
         order.remove(at);
         let to = usize::try_from(to).unwrap_or(usize::MAX).min(order.len());
         order.insert(to, id);
-        let first = order[0];
+        let held_until = self.held_until(task_id, false);
         let placed = self.db(|c| {
             for (i, q) in order.iter().enumerate() {
                 db::exec(
@@ -124,13 +124,7 @@ impl Engine {
                     params![i as i64 + 1, q, task_id],
                 )?;
             }
-            // The task's place in the line for room is for the message that goes first: this one, or the one it let past.
-            db::exec(
-                c,
-                "UPDATE turn_line SET queued = ?1 WHERE task_id = ?2 AND how = 'message' AND queued <> ?1 \
-                 AND (?1 = ?3 OR queued = ?3)",
-                params![first, task_id, id],
-            )
+            place_to_first(c, task_id, held_until)
         })?;
         if placed > 0 {
             self.line_soon();
@@ -240,8 +234,14 @@ impl Engine {
         first: i64,
         waits: bool,
     ) -> R<Option<Value>> {
+        let held_until = self.held_until(task_id, waits);
+        self.db(|c| next_queued(c, task_id, first, held_until))
+    }
+
+    /// Up to when a message was written that [`Engine::next_message`] holds back; none where it holds back none.
+    fn held_until(&self, task_id: i64, waits: bool) -> Option<i64> {
         let last = self.last_author_turn(task_id).unwrap_or(Value::Null);
-        let held_until = if waits {
+        if waits {
             Some(i64::MAX)
         } else if last.is_null() || last["state"] == "done" {
             None
@@ -249,8 +249,7 @@ impl Engine {
             // 0 where the end was not kept: then all of it is held back.
             let ended = last["ended_ts"].as_i64().filter(|ts| *ts > 0);
             Some(ended.unwrap_or(i64::MAX))
-        };
-        self.db(|c| next_queued(c, task_id, first, held_until))
+        }
     }
 
     fn send_waiting(self: &Arc<Self>, task_id: i64, from_line: Option<(i64, &str)>) {
@@ -444,6 +443,20 @@ fn next_queued(
          AND (now = 1 OR rest = 1 OR id = ?2 OR ?3 IS NULL OR created_ts > ?3) \
          ORDER BY now DESC, id = ?2 DESC, pos, id LIMIT 1",
         params![task_id, first, held_until],
+    )
+}
+
+/// The waiting messages were put in another order: a place in the line that is for one of them is for the first now that
+/// goes by itself, as [`next_queued`] has it; the one it was for does. How many places that changed.
+fn place_to_first(c: &Connection, task_id: i64, held_until: Option<i64>) -> Result<usize, String> {
+    db::exec(
+        c,
+        "UPDATE turn_line SET queued = f.id FROM (SELECT q.id FROM queued q JOIN turn_line l ON l.task_id = q.task_id \
+           WHERE q.task_id = ?1 AND (q.held = 0 OR q.now = 1) \
+           AND (q.now = 1 OR q.rest = 1 OR q.id = l.queued OR ?2 IS NULL OR q.created_ts > ?2) \
+           ORDER BY q.pos, q.id LIMIT 1) AS f \
+         WHERE task_id = ?1 AND how = 'message' AND queued <> f.id",
+        params![task_id, held_until],
     )
 }
 
