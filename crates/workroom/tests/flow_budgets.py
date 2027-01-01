@@ -323,6 +323,22 @@ def budgets(base, others):
               "a budget mistyped in the file is said, and the budgets from before go on holding: a typo is not no limit", str(problem)[:400])
         cfg.write_text(good)
 
+        # A start that meets the file while an editor has emptied it waits for what comes: with the empty one it would run
+        # without a limit. Here a mistake comes, so that the start ends by itself and its words show which file it took.
+        half = base / "half-saved.toml"
+        half.write_text("")
+        begun = subprocess.Popen([WORKROOM, "start", "--home", str(base / "half-saved-home"), "--port", "0"], text=True,
+                                 env={**h.env, "WORKROOM_CONFIG": str(half)}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        time.sleep(0.7)
+        half.write_text("[budgets.org-usd]\nlimit = \"plenty\"\n")
+        try:
+            said = begun.communicate(timeout=30)[0]
+        except subprocess.TimeoutExpired:
+            begun.terminate()  # it took the empty file and runs
+            said = begun.communicate(timeout=30)[0]
+        check(begun.returncode > 0 and "half-saved.toml" in said and "budgets" in said,
+              "a start on an emptied settings file waits for the full one, and runs nothing without its limits", said[:400])
+
         # A turn a person allowed past a stop whose program then never starts gives the allowed turn back: here the
         # sandbox kept from the item's last turn has lost its proxy's socket, and refuses to start the program.
         pn = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-bud-net"))})["id"]

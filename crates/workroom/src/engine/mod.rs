@@ -1369,7 +1369,10 @@ pub(crate) struct Seen(Vec<Option<[i64; 7]>>);
 impl Seen {
     /// The settings file, taken before it is read: a change from then on is one that was not read.
     pub(crate) fn of_settings() -> Seen {
-        Seen::of(&crate::settings::file_path().into_iter().collect::<Vec<_>>())
+        let file = crate::settings::file_path();
+        // Where it is a link (a folder of dotfiles), also the file it leads to, which a change changes.
+        let to = file.as_ref().and_then(|p| p.canonicalize().ok());
+        Seen::of(&file.into_iter().chain(to).collect::<Vec<_>>())
     }
 
     /// The same without the status-change time, for SQLite's files: a reader that opens the database changes that
