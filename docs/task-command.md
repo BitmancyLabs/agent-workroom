@@ -106,6 +106,9 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
   and with 3 when it does not go on without you, such as after a check failed there. All of these
   say who merges it: GitHub, somebody, or a person because of a file it changes that the project keeps for one. For such a
   file `wait` goes on while the checks there run, and ends with 3 once only that person's merge is missing.
+  Where the work could not be sent, because your own push check on this computer stopped it for example, `show` and
+  `wait` print what that check and git said below the reason (`finish_line.printed` with `--json`), until you finish it
+  again or write to its agent. It can hold the very name the check found.
 - **`finish` on a task whose pull request does not go on without you** does what that needs, or refuses and names it;
   `--anyway` changes nothing there. Where GitHub does not merge it by itself any more, it has GitHub merge it again: it
   first says so and ends with 3, and the command it prints does it. While the project is paused, GitHub is told only once
@@ -261,7 +264,7 @@ For one task also:
 | `last_turn` | Its last turn that ended: `state`, `outcome` (of one that Workroom's end cut: how often, and whether it goes on by itself), `ended_ts` |
 | `clashes` | With `show` only: whether the project has anything the task does not have yet (`newer`), how many of the task's files clash with it (`count`), the first of them (`files`), and whether there were too many to look at them all (`more`) |
 | `restart` | With `show` only, while a restart of Workroom waits and would cut something of this task: `until` when at the latest (and `usual`, the time that was set, which is sooner where the restart waits longer for a command like one an earlier restart cut; `cut_before`: it is this task's), whether the restart waits for this task (`waited`: it does for a check or long command that runs, not for a turn), that command in words once it runs (`runs`), whether what is cut begins again by itself (`again`: false for a workflow's command whose step does not let it run again), and how often its turn was cut before (`cuts`). `null` otherwise |
-| `check` | `state`, `current` (whether it is about the work as it is now), `command`, `exit_code`, `why`, and the end of the `output` of one that failed or is not known to have passed. `null` when none ran |
+| `check` | `state`, `current` (whether it is about the work as it is now), `command`, `exit_code`, `why`, and the end of the `output` of one that failed, could not run or is not known to have passed. `null` when none ran |
 | `quick_check` | Only where the project's check runs at Finish and has not run on the work as it is now: what the quick check after a turn said. `state` (`running`, `waiting`, `nothing`, `found`, `unsure`, `error`), `current`, `command`, `exit_code`, `why`, `output`, and `words`, which also say what one that is `waiting` waits for, and when the full check comes. It is never a check that passed. `null` otherwise. `list` has `state`, `current` and `words` |
 | `command_waits` | The command of the task that waits for room on the machine: `words`, `why`. `null` when none does |
 | `errors` | What went wrong since the last message: `ts`, `text` |

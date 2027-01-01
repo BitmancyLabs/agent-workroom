@@ -1015,6 +1015,8 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         // Workroom took the Finish (`engine/pull_files.rs`)
         ("finish_line", "person_merges", "TEXT"),
         ("pull_requests", "person_merges", "TEXT"),
+        // what git and the person's push check printed where the push of a Finish failed (`Engine::finish_place`)
+        ("finish_line", "printed", "TEXT NOT NULL DEFAULT ''"),
     ] {
         if !has_col(tx, table, column)? {
             tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"))

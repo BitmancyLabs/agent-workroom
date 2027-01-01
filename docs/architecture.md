@@ -752,7 +752,10 @@ copy of your files. What it wrote comes back through one checked path, and you r
    was shown (`online` in `POST /api/tasks/N/merge`), and is refused where the work goes elsewhere by now; the line keeps
    it too (`finish_line.goes`), and a task whose work would go another way when its turn comes leaves. In its turn in
    the line, what they read is sent as one commit in their name on the newest version online (`worktree::for_online`),
-   with their own sign-in and their git hooks, on a branch of its own, and a pull request is opened. More work
+   with their own sign-in and their git hooks, on a branch of its own, and a pull request is opened. Where that push
+   fails, what git and the hooks printed (keys taken out, 1,500 characters at most) is in the task's conversation, under
+   Details, and in the task's status (`finish_line.printed`), which `workroom task` prints: it may hold the very name a
+   hook found, so the pull request, the record, the bell and what Workroom tells an agent by itself do not get it. More work
    for it follows what is on that branch, never by force, and what others added there has to be in the task first (Update
    brings it). Then the task leaves the line and has a row in `pull_requests`, so nobody waits behind it. A task that
    changed several projects (`engine/finish_parts.rs`) goes in nowhere while one of them sends its work online: its page
