@@ -16,6 +16,15 @@ pub(super) fn step_of<'a>(parsed: &'a Value, id: &str) -> Option<&'a Value> {
     parsed["steps"].as_array()?.iter().find(|s| s["id"] == id)
 }
 
+/// A task's count of visits to each step, from its row.
+pub(super) fn visits_of(task: &Value) -> Value {
+    task["visits"]
+        .as_str()
+        .and_then(|t| serde_json::from_str::<Value>(t).ok())
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}))
+}
+
 /// Whether an item that comes into the step starts the step's agent: its `on: enter` list has `start_agent`.
 pub(super) fn starts_on_enter(step: &Value) -> bool {
     step["on"]["enter"]

@@ -9,8 +9,9 @@ import { useConfirm } from "@/components/workbench/confirm";
 import { Pill } from "@/components/app/pill";
 import { act, api, type ApiError } from "../lib/api";
 import { toast } from "../lib/toast";
-import { isAside } from "../lib/move";
-import { capital, combiner, finishPlace, plural, short, stageOf } from "../lib/words";
+import { isAside, isMakers } from "../lib/move";
+import { readTask } from "../lib/queries";
+import { capital, choiceWaits, combiner, finishBack, finishLeft, finishPlace, finishWaits, lineOf, plural, short, stageOf, turnFailed } from "../lib/words";
 import { CLOSED } from "./done";
 import { CLOSE_TITLE, hasCheck } from "./offers";
 import { sentWords, useOnlineAsk, type Words } from "./onlineAsk";
@@ -137,6 +138,19 @@ export function combineAsk({ base: branch, in: other, files, under_way, why, who
       + `${agent} can combine the two so that both are kept; you finish when it is done.`,
     yes: `Let ${it} combine them`,
   };
+}
+
+// Finish is offered by what is so of the item, also while something is at it that its badge says instead.
+export function finishOffered({ task: t, permissions }: any): boolean {
+  return finishLeft(t) && !permissions?.length && !lineOf(t) && !choiceWaits(t) && !finishWaits(t) && !finishBack(t) && !turnFailed(t) && !isMakers(t);
+}
+
+// After a choice that ends a workflow in a done step, go straight on to Finish's question when Finish is offered.
+export async function finishNext(id: number, finish: (id: number, base: string) => Promise<boolean>): Promise<boolean> {
+  let v: any;
+  try { v = await readTask(id); } catch { return false; }
+  if (!v || v.chat || v.task?.attempt || !finishOffered(v)) return false;
+  return finish(id, v.project?.base_branch ?? "");
 }
 
 // The Finish of one task: `[dialog, finish]`; render the dialog, call `finish(id, base, head?)`. `head` is the commit

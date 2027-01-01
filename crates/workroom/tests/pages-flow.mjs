@@ -91,6 +91,7 @@ try {
   await b.until("document.querySelector('#t-flow-step')?.innerText === 'Finished'", "the page to show the last step");
   ok(!(await b.evaluate("!!document.querySelector('#t-flow-again') || !!document.querySelector('#t-flow [data-outcome]')")), "a final step offers nothing to run or choose");
   await b.until("/nothing to bring in/.test(document.querySelector('#t-state')?.innerText ?? '')", "the head to say how it ended", 10000).catch(() => {});
+  ok(!(await b.evaluate("!!document.querySelector('[data-slot=alert-dialog-content]')")), "with nothing changed, choosing the last step asks no Finish question");
   ok(/^closed, nothing to bring in$/.test(await b.text("#t-state")) && !(await b.evaluate("!!document.querySelector('#t-flow-finish')")),
     "with no change on its branch, its workflow's last step ends it: the head says there was nothing to bring in, and offers no Finish", await b.text("#t-state"));
 
@@ -104,6 +105,10 @@ try {
   await b.click("#t-flow [data-outcome=good]");
   await b.wait("#t-flow-choose");
   await b.click("#t-flow-choose");
+  await b.wait("[data-slot=alert-dialog-content]", 10000);
+  ok((await b.text("[data-slot=alert-dialog-content]")).includes("Add this task's work to main?"),
+    "choosing the word that ends the workflow goes straight to Finish's question", await b.text("[data-slot=alert-dialog-content]"));
+  await answer("Not yet");
   await waitFor(async () => (await flowOf(work)).step.id === "finished", "the choice");
   await b.until("!!document.querySelector('#t-flow-finish')", "Finish in the bar", 15000).catch(() => {});
   ok((await b.text("#t-state")) === "done: finish to merge" && /Done in its workflow \(Finished\): finish it to merge its work into main\./.test(await b.text("#t-note")),

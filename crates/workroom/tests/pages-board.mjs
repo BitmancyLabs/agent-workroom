@@ -209,6 +209,10 @@ try {
   await b.wait("#cp-choice-reason", 5000);
   await b.type("#cp-choice-reason", "Looks good.");
   await b.click("#cp-choice-choose");
+  await b.wait("[data-slot=alert-dialog-content]", 10000);
+  ok(/Add this task's work to main\?/.test(await b.text("[data-slot=alert-dialog-content]")),
+    "choosing the word that ends the workflow from the panel goes straight to Finish's question", await b.text("[data-slot=alert-dialog-content]"));
+  await answer("Not yet");
   await waitFor(async () => (await view(gate)).task.step === "done", "the choice from the panel");
   const chose = (await get(`/api/record?task=${gate}&limit=200`)).entries.filter((e) => e.action === "task.move").pop();
   ok(chose.actor === "person" && chose.detail.word === "approve" && chose.detail.message === "Looks good.", "a choice from the panel is the person's outcome, with its reason", JSON.stringify(chose.detail));
@@ -261,6 +265,39 @@ try {
   ok((phoneHead.match(/\bDone\b/g) ?? []).length === 1, "on a phone too, the panel names Done once", phoneHead);
   await b.viewport();
   await b.key("Escape");
+
+  // A second item on that workflow finished while it waits stands under Done; one that stays has no in-step clock.
+  const second = (await post("/api/tasks", { project_id: pid, title: "Paint the fence", prompt: "writenow fence.txt white\nsay OUTCOME: done", workflow: "checked" })).id;
+  await post(`/api/tasks/${second}/move`, { step: "build" });
+  await waitFor(async () => { const v = await view(second); return v.task.step === "wait" && v.task.state === "idle" && !v.workflow.busy; }, "the second item to wait");
+  const fin = (await get(`/api/tasks/${second}/diff`)).head;
+  await post(`/api/tasks/${second}/merge`, { head: fin });
+  await waitFor(async () => (await view(second)).task.state === "merged", "the second item to merge");
+  await b.goto(`${w.url}#board?workflow=checked`);
+  await b.wait(`[data-lane="done"] [data-card="${second}"]`, 15000);
+  ok(await b.evaluate(`!!document.querySelector('[data-lane="done"] [data-card="${second}"]')`), "an item finished while waiting stands under Done");
+
+  await post("/api/orgs/default/workflows", { text: [
+    "schema: 1", "id: stays", "name: Stays", "start: todo", "", "steps:",
+    "  - id: todo", "    name: To do", "    category: backlog",
+    "  - id: build", "    name: Building", "    category: active", "    on:", "      enter: [start_agent]", "      turn_end: [use_outcome]", "    outcomes:", "      done: wait",
+    "  - id: wait", "    name: Waiting for me", "    category: waiting", "    on:", "      enter: [wait_for_person]", "    outcomes:", "      good: done-a", "      great: done-b", "      changes: build",
+    "  - id: done-a", "    name: Done A", "    category: done",
+    "  - id: done-b", "    name: Done B", "    category: done", "",
+  ].join("\n") });
+  const staying = (await post("/api/tasks", { project_id: pid, title: "Fix the bench", prompt: "writenow bench.txt steady\nsay OUTCOME: done", workflow: "stays" })).id;
+  await post(`/api/tasks/${staying}/move`, { step: "build" });
+  await waitFor(async () => { const v = await view(staying); return v.task.step === "wait" && v.task.state === "idle" && !v.workflow.busy; }, "the staying item to wait");
+  const stayHead = (await get(`/api/tasks/${staying}/diff`)).head;
+  await post(`/api/tasks/${staying}/merge`, { head: stayHead });
+  await waitFor(async () => (await view(staying)).task.state === "merged", "the staying item to merge");
+  await b.goto(`${w.url}#board?workflow=stays`);
+  await b.wait(`[data-lane="wait"] [data-card="${staying}"]`, 15000);
+  // /api/state can lag behind the fresh /api/board read, leaving the card showing its old state for a moment.
+  await b.until(`/\\bDone\\b/.test(document.querySelector('[data-card="${staying}"]')?.innerText ?? '')`, "the card to show Done", 15000).catch(() => {});
+  const stayText = await b.text(`[data-card="${staying}"]`);
+  ok(/\bDone\b/.test(stayText) && !(await b.evaluate(`!!document.querySelector('[data-card="${staying}"] [data-in-step]')`)),
+    "finished work that stays in a waiting step shows no time-in-step clock", stayText);
   await b.goto(`${w.url}#board?workflow=letters`);
 
   // ----------------------------------------------------------------- the panel follows the item, not the board's read

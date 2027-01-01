@@ -354,7 +354,7 @@ function CardView({ card, app, now, lanes, dragging, open, onDown, onOpen, onMov
   const lane = lanes.find((l) => l.id === card.step);
   const limit = lane?.stall_after && lane.on_stall
     ? `; after ${lane.stall_after} with nothing running it goes to ${lanes.find((l) => l.id === lane.on_stall)?.name ?? lane.on_stall}` : "";
-  const inStep = s !== "running" && s !== "discarded" && !(lane?.final ?? card.status.step.final) && card.step_ts ? ago(card.step_ts, now / 1000) : "";
+  const inStep = s !== "running" && s !== "discarded" && s !== "done" && !(lane?.final ?? card.status.step.final) && card.step_ts ? ago(card.step_ts, now / 1000) : "";
   return (
     <li
       data-card={card.id}

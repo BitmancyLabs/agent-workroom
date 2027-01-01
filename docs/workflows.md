@@ -1034,7 +1034,9 @@ not go in, it is yours to look at. Its workflow still takes it on once there is 
 
 An item that you finish in any other step stays where it is too, until its work is in: in line to finish, and online as a
 pull request. A check of its step that passes, a time limit that runs out, and the end of what blocked it or of the items it
-made neither move it nor start an agent meanwhile. Where it does not go in (you take it out of the line, it does not fit, its
+made neither move it nor start an agent meanwhile. Once its work is in, if the step's outcomes lead to exactly one final
+`done` step, the item moves there (without running anything, as a final step runs nothing); if there are none or two
+different ones, it stays where it is. Where it does not go in (you take it out of the line, it does not fit, its
 pull request is closed), its workflow takes up what came due. A check that fails is followed at once: the one that Finish
 waits for, and any while the work waits online. While that waits, a step you move the item to yourself, or one that such a
 failure leads to, does all it says. A Stop ends its wait for a check as well.
@@ -1057,7 +1059,9 @@ has said that it is done: Workroom closes the item there. It reads "closed, noth
 readable, the record has a `task.done` by the workflow, and a follow-up opens it again. A `stopped` step closes
 nothing. `GET /api/state` gives each such item `ended_in`: the step's `step`, `name` and `category`, and
 `changed` (its branch holds work since it left the base). Finish, wherever it is offered, asks first: the branch,
-the commit, the base branch, and how many commits and files it brings.
+the commit, the base branch, and how many commits and files it brings. On the page, choosing a word that ends the workflow
+in a `done` step asks Finish's question right away when Finish is offered; choosing "Not yet" leaves the item in that step
+with Finish where it is.
 
 **After a restart, what had not begun goes on, and what was cut is not repeated unless you said it may be.** What a
 workflow is doing on an item is written to the item before it starts. A command that only waited for its place on this
