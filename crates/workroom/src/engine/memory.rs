@@ -20,6 +20,7 @@
 use super::note_origins::{kinds, told, told_unread, Origin, Writer};
 use super::per_turn::PerTurn;
 use super::*;
+use crate::marks::{between_marks, fresh_mark, kept_mark};
 
 /// The file every agent of the project is told at the start of each turn.
 pub const INDEX: &str = "MEMORY.md";
@@ -491,7 +492,10 @@ impl Engine {
                 let name = given_name(args).map_err(|e| no(400, e))?;
                 let (text, _, origin) = self.memory_file(project_id, &name)?;
                 let head = self.origin_head(project_id, &name, &origin);
-                Ok(format!("{head}\n\n{text}"))
+                Ok(format!(
+                    "{head}\n\n{}",
+                    between_marks(&name, text.trim_end(), &fresh_mark())
+                ))
             }
             "memory_write" | "memory_delete" => {
                 if !CHANGES.one_more(turn_id) {
@@ -568,8 +572,9 @@ impl Engine {
         if !index.is_empty() {
             let told: String = index.chars().take(MAX_TOLD).collect();
             out.push_str(&format!(
-                "\n\nIts index, {INDEX}{}:\n\n{told}",
-                origins.index
+                "\n\nIts index, {INDEX}{}:\n\n{}",
+                origins.index,
+                between_marks(INDEX, &told, &kept_mark(ctx.sid))
             ));
             if told.len() < index.len() {
                 out.push_str(&format!(
@@ -638,7 +643,12 @@ mod tests {
         let note = e.memory_note_with(&ctx, true).unwrap();
         assert!(note.contains(" Where these notes came from could not be read just now."));
         assert!(note.contains("Its other files: prices.md."), "{note}");
-        assert!(note.contains("Its index, MEMORY.md:\n\n- prices.md"));
+        assert!(
+            note.contains("Its index, MEMORY.md:\n\n[Start of MEMORY.md ")
+                && note.contains(" ends it]\n- prices.md\n[End of MEMORY.md ")
+        );
+        // The same at every turn of a conversation, for the model's cache.
+        assert_eq!(note, e.memory_note_with(&ctx, true).unwrap());
         assert!(!note.contains("not known") && !note.contains(&by_agent));
 
         lock(&e.db)

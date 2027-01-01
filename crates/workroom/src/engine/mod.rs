@@ -596,6 +596,16 @@ fn each_text(v: &Value, f: &dyn Fn(&str) -> String) -> Value {
     }
 }
 
+/// Whether a text in `v`, at any depth, was cut for length ([`clip_value`]).
+fn is_cut(v: &Value) -> bool {
+    match v {
+        Value::String(s) => s.ends_with(crate::words::CLIPPED),
+        Value::Array(a) => a.iter().any(is_cut),
+        Value::Object(o) => o.values().any(is_cut),
+        _ => false,
+    }
+}
+
 /// One line that says what a tool call is about, for the record.
 /// The "always allow" rows of a project or a task, as the page shows them: what each covers, in words.
 fn allowed_rows(rows: Vec<Value>) -> Value {
@@ -615,7 +625,8 @@ fn allowed_rows(rows: Vec<Value>) -> Value {
 /// Put on a request, as the page shows it, the words offered for "always allow" when it runs a command, under the
 /// task's grants and its agent's rules (`rules::suggest_prefixes`): `prefix`, the one that would let the command
 /// through alone; `prefixes`, every one offered, which would do it together; and `still_asks`, the commands of the line
-/// that keep asking whatever is allowed.
+/// that keep asking whatever is allowed. Words that hold a character nobody sees are not offered. `cut`: part of what it
+/// asks is not shown.
 fn say_offer(
     request: &mut Value,
     tool: &str,
@@ -624,14 +635,28 @@ fn say_offer(
 ) {
     let offer = rules::command_of(tool, input)
         .map(|c| rules::suggest_prefixes(tool, &c, grants, rules))
+        .filter(|o| {
+            o.words
+                .iter()
+                .all(|w| crate::unseen::written_out_exactly(w) == *w)
+        })
         .unwrap_or_default();
     let alone = match (&offer.words[..], &offer.still_asks[..]) {
         ([one], []) => Some(one),
         _ => None,
     };
+    request["cut"] = json!(is_cut(input));
     request["prefix"] = json!(alone);
     request["prefixes"] = json!(offer.words);
     request["still_asks"] = offer.still_asks.iter().map(|c| clip(c, 120)).collect();
+}
+
+/// What the agent calls a request of no kind Workroom knows, on one line, as it is stored (`ask_person`, gate.rs).
+fn called(tool: &str, stored: &Value) -> Option<String> {
+    let called = stored["called"]
+        .as_str()
+        .filter(|_| tool == rules::UNNAMED_TOOL)?;
+    Some(crate::marks::in_header(called, "")).filter(|c| !c.is_empty())
 }
 
 fn summarize(tool: &str, input: &Value) -> String {

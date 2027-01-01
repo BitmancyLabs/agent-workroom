@@ -5,6 +5,7 @@
 
 use super::told_first::Talk;
 use super::*;
+use crate::marks::{between_marks, fresh_mark};
 
 impl Engine {
     /// What the person said in a cut turn of the step's run before is told as what they say now, and not as earlier words too:
@@ -35,12 +36,14 @@ impl Engine {
                 last = self.own_last(task_id).map_err(|r| r.text)?;
             }
             let last = crate::workflows::message_without_outcome(&last);
-            let there = format!("\n\n{last}");
+            // As `between_marks` puts it: a note that only begins or ends with these words is another.
+            let there = format!(" ends it]\n{last}\n[End of ");
             let shown_already = parts[before_shown..].iter().any(|p| p.contains(&there));
             parts.extend(persons_told(&persons));
             if !last.is_empty() && !shown_already {
                 let over = last.chars().count().saturating_sub(MAX_OWN_LAST);
                 let end: String = last.chars().skip(over).collect();
+                let end = between_marks("what you said", &end, &fresh_mark());
                 parts.push(format!("{OWN_LAST}\n\n{end}"));
             }
         }

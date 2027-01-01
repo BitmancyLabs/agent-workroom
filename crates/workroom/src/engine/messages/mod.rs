@@ -49,6 +49,7 @@
 
 use super::check_line::HELD;
 use super::*;
+use crate::marks::{fresh_mark, in_header, without_mark};
 
 // The parts of the module, whose items are named as the module's own.
 mod always;
@@ -254,53 +255,6 @@ fn paused_words(to: i64) -> String {
 /// person's or as Workroom's.
 fn told(m: &Value, from_title: &str) -> String {
     told_with(m, from_title, &fresh_mark())
-}
-
-/// A word drawn for one telling, which whoever wrote the text told cannot know ahead.
-pub(in crate::engine) fn fresh_mark() -> String {
-    match crate::password::random_hex::<6>() {
-        // leak-gate: allow password module call, no secret
-        Ok(mark) => mark,
-        // No random bytes: a word from the clock and a count of this program's marks, which the sender cannot know
-        // ahead either. Nothing of the text goes in: the word is a marker, not a secret or a hash of anything.
-        Err(_) => {
-            static DRAWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            let n = DRAWN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            ledger::hex::sha256_hex(format!("{:?} {n}", std::time::SystemTime::now()))
-                .chars()
-                .take(12)
-                .collect()
-        }
-    }
-}
-
-/// `text` with every copy of `mark` taken out, again until none is left: copies that overlap (`markmarkwordword` for
-/// `markword`) would build the word back after one pass.
-pub(in crate::engine) fn without_mark(text: &str, mark: &str) -> String {
-    let mut text = text.to_string();
-    if mark.is_empty() {
-        return text;
-    }
-    while text.contains(mark) {
-        text = text.replace(mark, "");
-    }
-    text
-}
-
-/// A name or title as it is put inside a header line of Workroom's: on one line, with no quote or bracket that would
-/// close the header early, and without the telling's word. Such a title can come from outside (a webhook's body).
-pub(in crate::engine) fn in_header(text: &str, mark: &str) -> String {
-    let one_line: String = without_mark(text, mark)
-        .chars()
-        .map(|c| match c {
-            '"' => '\'',
-            '[' => '(',
-            ']' => ')',
-            c if c.is_control() => ' ',
-            c => c,
-        })
-        .collect();
-    one_line.trim().to_string()
 }
 
 fn told_with(m: &Value, from_title: &str, mark: &str) -> String {

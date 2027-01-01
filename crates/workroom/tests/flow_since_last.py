@@ -40,8 +40,8 @@ def since_last(base, others):
             step_yaml("end", "End", "done"))})
         t = h.new_task(project, "Make the files.", title="Looked at twice", workflow="looks")
 
-        # A note as it is told, on a line of its own; the step's prompt, which has the stand-in say it, has it in a line too.
-        notes = lambda told, text: told.count(f"\n\n{text}\n")
+        # A note as it is told, between two lines of its own; the step's prompt, which has the stand-in say it, has it in a line too.
+        notes = lambda told, text: told.count(f" ends it]\n{text}\n[End of ")
 
         def goes(to):
             """The item goes through a step; what its agent was told, and what the record says it was shown."""
