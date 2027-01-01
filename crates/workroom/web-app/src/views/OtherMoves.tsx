@@ -10,8 +10,9 @@ import { useHere } from "../lib/here";
 import { othersOf } from "../lib/move";
 import { useNav } from "../lib/route";
 import { CLOSE_WORDS } from "../lib/words";
-import { CLOSE_TITLE, closeTask } from "../task/done";
+import { closeTask } from "../task/done";
 import { MoveLine } from "../task/MoveLine";
+import { CLOSE_TITLE } from "../task/offers";
 import { CardButton, WaitCard } from "../task/WaitCard";
 
 /** `st`: the open organization's part of the state (`here.st`). */

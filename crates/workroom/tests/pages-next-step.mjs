@@ -1,5 +1,6 @@
 // seconds: 30
-// fits: crates/workroom/web-app/src/task/TaskView.tsx crates/workroom/web-app/src/task/Details.tsx
+// fits: crates/workroom/web-app/src/task/TaskView.tsx crates/workroom/web-app/src/task/Details.tsx crates/workroom/web-app/src/task/offers.ts
+// fits: crates/workroom/web-app/src/task/TaskHead.tsx crates/workroom/web-app/src/task/TaskPanel.tsx crates/workroom/web-app/src/task/useDetails.ts crates/workroom/web-app/src/task/useTaskActions.ts
 // What a person does next stands on a task's page with its words at every window size: while the details panel is out of
 // sight (a window too narrow for it, a phone, or hidden by the person), Start the agent, Finish, Keep the work, Retry the
 // turn or Make it a task is in the task's head, or on a phone on the line under it. Not twice, and not where the page says

@@ -101,10 +101,12 @@ test-web:
 	  echo "test-web: ui.js and ui.css weigh $$kb KB gzipped (budget $(WEB_BUDGET_KB) KB); fetched later: ui-pages.js $$(( $$(gzip -9c crates/workroom/web/ui-pages.js | wc -c) / 1024 )) KB, ui-graph.js $$(( $$(gzip -9c crates/workroom/web/ui-graph.js | wc -c) / 1024 )) KB"; \
 	  [ $$kb -le $(WEB_BUDGET_KB) ] || { echo "test-web: over the budget" >&2; exit 1; }
 
+# CARGO_TEST_FLAGS=--no-fail-fast tries every package though one failed, as the nightly run wants it.
+CARGO_TEST_FLAGS ?=
 rust:
 	cargo fmt --all --check
 	cargo clippy --locked --workspace --all-targets -- -D warnings
-	cargo test --locked --workspace --config 'target."cfg(target_os = \"linux\")".runner = ["$(CURDIR)/scripts/as_in_a_task.py", "--crate"]'
+	cargo test --locked --workspace $(CARGO_TEST_FLAGS) --config 'target."cfg(target_os = \"linux\")".runner = ["$(CURDIR)/scripts/as_in_a_task.py", "--crate"]'
 
 # The sandbox, started for real and judged from outside it. Needs bubblewrap. Built with the workspace's features (one
 # build of the libraries both programs share, which `-p fence` alone would build a second time with fewer).

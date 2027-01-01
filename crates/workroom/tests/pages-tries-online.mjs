@@ -1,5 +1,5 @@
 // seconds: 15
-// fits: crates/workroom/web-app/src/task/FinishBar.tsx crates/workroom/web-app/src/task/TaskView.tsx crates/workroom/tests/fake_gh_pulls.py
+// fits: crates/workroom/web-app/src/task/FinishBar.tsx crates/workroom/web-app/src/task/TaskView.tsx crates/workroom/web-app/src/task/offers.ts crates/workroom/tests/fake_gh_pulls.py
 // Attempts in a project whose finished work goes online as a pull request: before the choice an attempt offers "Keep this
 // one" where Finish stands and says nothing of a pull request; the one that is kept is finished as any task there is.
 //   node pages-tries-online.mjs WORKROOM [PICTURE-FOLDER]

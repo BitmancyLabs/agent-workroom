@@ -34,7 +34,7 @@ def cut_use(base, others):
     h = Workroom(base / "h-cu", {"WORKROOM_CONFIG": str(base / "cu-settings" / "config.toml")}).start(); others.append(h)
     p = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-cu"))})["id"]
     budget = lambda: next(b for b in h.ok("GET", "/api/budgets")["budgets"] if b["id"] == "team")
-    usage = lambda: h.ok("GET", "/api/usage?by=account")["usage"][0]
+    usage = lambda: h.ok("GET", "/api/usage?by=account&since=2020-01-01")["usage"][0]
 
     def counted(task):
         """The use of a task's first turn, once both of its calls are in the meter."""
@@ -100,7 +100,7 @@ def cut_use(base, others):
               and [tokens(r) for r in rows] == [(12, 300, 2188, 500)] * 3,
               "the first turn of a program that counts from nothing again is counted in full ($2.56, not the $0.49 above the last total), and the one after it by itself",
               str([(r["cost_usd"], tokens(r)) for r in rows]) + str([(x["state"], x["outcome"]) for x in v["turns"]])[:300])
-        total = h.ok("GET", "/api/usage?by=item")["usage"]
+        total = h.ok("GET", "/api/usage?by=item&since=2020-01-01")["usage"]
         check(any(x["item"] == t and near(x["cost_usd"], 5.13) for x in total), "and the task's total is the sum of its turns", str(total)[:400])
         h.ok("POST", "/api/settings", {"key": "agent.warm_minutes", "value": "0"})
 

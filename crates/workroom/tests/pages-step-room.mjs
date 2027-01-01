@@ -1,5 +1,5 @@
 // seconds: 30
-// fits: crates/workroom/web-app/src/task/RoomLine.tsx crates/workroom/web-app/src/pages/workflows/StepPanel.tsx
+// fits: crates/workroom/web-app/src/task/RoomLine.tsx crates/workroom/web-app/src/pages/workflows/StepPanel.tsx crates/workroom/web-app/src/pages/workflows/fields.tsx crates/workroom/web-app/src/pages/workflows/WorkflowPanel.tsx crates/workroom/web-app/src/pages/workflows/StepAgent.tsx crates/workroom/web-app/src/pages/workflows/stepWords.ts
 // How much of a workflow may be under way, as a person sets and sees it: a field for each of the two limits in the
 // Workflows editor, empty where there is none and with no number suggested; "2 of 1" over a full column of the board;
 // an item that waits for room, which says its place and why, asks nothing of the person, and goes on by their hand.

@@ -1,5 +1,5 @@
 // seconds: 25
-// fits: crates/workroom/web-app/src/pages/workflows/StepPanel.tsx crates/workroom/web-app/src/task/conversation.ts crates/workroom/web-app/src/task/Asks.tsx crates/workroom/web-app/src/lib/workflows.ts
+// fits: crates/workroom/web-app/src/pages/workflows/StepPanel.tsx crates/workroom/web-app/src/pages/workflows/StepAgent.tsx crates/workroom/web-app/src/pages/workflows/stepWords.ts crates/workroom/web-app/src/task/conversation.ts crates/workroom/web-app/src/task/Asks.tsx crates/workroom/web-app/src/lib/workflows.ts
 // What a workflow step's agent does with the work, as a person sees it: three choices in the step's panel, written into
 // the file and there after a reload; only one of them has the project's check beside it; and the item's page says which
 // of the three each turn had, and what is asked for in a copy that is thrown away.
