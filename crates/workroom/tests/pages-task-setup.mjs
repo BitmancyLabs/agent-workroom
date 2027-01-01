@@ -12,7 +12,7 @@ import { startWorkroom, waitFor } from "./kitpage.mjs";
 const pythons = fs.mkdtempSync(path.join(os.tmpdir(), "wr-uv-pythons-"));
 fs.mkdirSync(`${pythons}/cpython-3.99.1-linux-x86_64-gnu/bin`, { recursive: true });
 fs.writeFileSync(`${pythons}/cpython-3.99.1-linux-x86_64-gnu/bin/python3`, "#!/bin/sh\necho Python 3.99.1\n", { mode: 0o755 });
-const w = await startWorkroom("pages-task-setup", { env: { UV_PYTHON_INSTALL_DIR: pythons } });
+const w = await startWorkroom("pages-task-setup", { env: (base) => ({ UV_PYTHON_INSTALL_DIR: pythons, PIP_CONFIG_FILE: `${base}/pip.conf` }) });
 const { b, ok, get, post } = w;
 const pid = w.project.id;
 const COMMAND = "mkdir -p deps && echo installed-before-the-agent > deps/lib.txt";
@@ -67,7 +67,9 @@ out = sys.argv[1] + "/demo_pkg-0.1-py3-none-any.whl"
 with zipfile.ZipFile(out, "w") as z:
     [z.writestr(p, t) for p, t in files.items()]
 print(hashlib.sha256(open(out, "rb").read()).hexdigest())`, index]).toString().trim();
-  fs.writeFileSync(`${w.repo}/requirements-ci.txt`, `--find-links ${index}\n--no-index\ndemo-pkg==0.1 --hash=sha256:${sha}\n`);
+  // Where packages come from is the person's own word, in pip's settings.
+  fs.writeFileSync(`${w.base}/pip.conf`, `[global]\nfind-links = ${index}\nno-index = true\n`);
+  fs.writeFileSync(`${w.repo}/requirements-ci.txt`, `demo-pkg==0.1 --hash=sha256:${sha}\n`);
   execFileSync("git", ["-C", w.repo, "add", "requirements-ci.txt"]);
   execFileSync("git", ["-C", w.repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "pinned packages"]);
   // The page opened afresh, as a person coming back to it: the settings read the project's folder as it is now.
@@ -92,7 +94,7 @@ print(hashlib.sha256(open(out, "rb").read()).hexdigest())`, index]).toString().t
   await w.shot("task-setup-packages.png");
 
   // A list whose checksum is not the file's: one plain sentence, with what pip printed folded away behind Details.
-  fs.writeFileSync(`${w.repo}/requirements-ci.txt`, `--find-links ${index}\n--no-index\ndemo-pkg==0.1 --hash=sha256:${"0".repeat(64)}\n`);
+  fs.writeFileSync(`${w.repo}/requirements-ci.txt`, `demo-pkg==0.1 --hash=sha256:${"0".repeat(64)}\n`);
   await b.click("#ps-packages-get");
   await b.wait("#ps-packages-failed", 60000);
   const failed = await b.evaluate("document.querySelector('#ps-packages-failed p').textContent");
