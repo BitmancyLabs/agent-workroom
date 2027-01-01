@@ -1457,7 +1457,10 @@ fn a_check_that_ends_before_its_item_waits_for_it_is_followed_all_the_same() {
     let at_once = |why: &str| {
         let begun = std::time::Instant::now();
         assert!(!eng.check_is_followed(task, false), "{why}");
-        assert!(begun.elapsed().as_secs() < 2, "said without a wait: {why}");
+        assert!(
+            begun.elapsed() < super::check::LIST_WAIT,
+            "said without a wait: {why}"
+        );
     };
     super::lock(&eng.flowing).insert(task);
     at_once("it is on no workflow of the person's own");
@@ -1476,10 +1479,10 @@ fn a_check_that_ends_before_its_item_waits_for_it_is_followed_all_the_same() {
     let eng = &eng;
     std::thread::scope(|s| {
         s.spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(300));
+            std::thread::sleep(std::time::Duration::from_millis(150));
             super::lock(&eng.flowing).insert(task);
             drop(follows);
-            std::thread::sleep(std::time::Duration::from_millis(300));
+            std::thread::sleep(std::time::Duration::from_millis(150));
             eng.db(|c| {
                 db::exec(
                     c,

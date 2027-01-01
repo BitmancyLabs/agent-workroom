@@ -16,14 +16,17 @@ const items = () => b.evaluate(`[...document.querySelectorAll(${JSON.stringify(I
 const shown = (css) => b.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(css)}); return !!e && !e.hidden && e.getClientRects().length > 0; })()`);
 
 try {
-  // Escape closes a dialog also when focus is in the left column: the sidebar's own parts are not a menu that takes it.
+  // The left column behind an open dialog takes no focus (lib/windowKeys.ts), and Escape closes the dialog opened from it.
   await w.open("overview");
   await b.click("#project-new"); await b.wait("#project-dialog:not([hidden])", 5000);
+  await b.until("!!document.activeElement?.closest('#project-dialog')", "the focus in Add a project", 5000);
   await b.evaluate("document.querySelector('#project-new').focus()");
-  const inSidebar = await b.evaluate("!!document.activeElement?.closest('[data-slot=sidebar-content]')");
+  const stays = await b.evaluate("!!document.activeElement?.closest('#project-dialog')");
   await b.key("Escape");
   await b.until("document.querySelector('#project-dialog').hidden", "Add a project to close on Escape", 5000).catch(() => {});
-  ok(inSidebar && !(await shown("#project-dialog")), "Escape closes Add a project while focus is on the left column's + button");
+  ok(stays && !(await shown("#project-dialog")), "the left column's + button takes no focus while Add a project is open, and Escape closes it");
+  await b.until("document.activeElement?.id === 'project-new'", "the focus back on the + button", 5000).catch(() => {});
+  ok(await b.evaluate("document.activeElement?.closest('[data-slot=sidebar-content]') && document.activeElement.id === 'project-new'"), "closed, the focus is back on the + button");
 
   // Settings: a setting with choices is the kit's menu, with what each choice means; picked, it is in the file.
   await b.click("#settings-open"); await b.wait("#settings:not([hidden]) .setting", 5000);
@@ -140,10 +143,13 @@ try {
   await post(`/api/tasks/${slow}/start`);
   await b.goto(`${w.url}#task-${slow}`); await b.wait("#task:not([hidden])", 20000);
   await b.until("!document.querySelector('#act-stop').hidden", "Stop to be offered", 20000);
-  // A slow program, played by time: the page's stop is answered 1.5 s late.
-  await b.evaluate(`(() => { const f = window.fetch; window.fetch = (u, o) => (/\\/stop$/.test(String(u)) ? new Promise((r) => setTimeout(r, 1500)).then(() => f(u, o)).then((r) => { window.__stopped = true; return r; }) : f(u, o)); })()`);
+  // A slow program, played here: the page's stop goes out only once the person has left the view.
+  await b.evaluate(`(() => { const f = window.fetch; window.fetch = (u, o) => (/\\/stop$/.test(String(u)) ? new Promise((r) => { window.__letStop = r; }).then(() => f(u, o)).then((r) => { window.__stopped = true; return r; }) : f(u, o)); })()`);
   await b.click("#act-stop");
   await b.evaluate("location.hash = 'workflows'");
+  await b.wait("#view-workflows:not([hidden])", 10000);
+  await b.settle();
+  await b.evaluate("window.__letStop()");
   await b.until(`fetch('/api/tasks/${slow}').then((r) => r.json()).then((v) => v.task.state !== 'working')`, "the stop", 20000);
   await b.until("window.__stopped", "the page's stop to be answered", 10000);
   await b.settle();

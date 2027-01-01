@@ -1,7 +1,7 @@
 """The flow check's `harder` part, in a Workroom of its own: `flow.py WORKROOM --only harder` runs it alone.
 What the parts share is in flowlib.py."""
 import json, pathlib, signal, sqlite3, subprocess, tempfile, time
-from flowlib import (answer_all, check, CONSENT, git, idle, new_repo, own_address, processes_of, record_of, says, turn_end, until, Workroom,
+from flowlib import (answer_all, check, CONSENT, first_line, git, idle, new_repo, own_address, processes_of, record_of, says, turn_end, until, Workroom,
     WORKROOM)
 
 
@@ -907,7 +907,7 @@ true
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         w.proc = s
         others.append(w)
-        lines = [s.stdout.readline() for _ in range(5)]
+        lines = [first_line(s, "h27")] + [s.stdout.readline() for _ in range(4)]
         link = next((l.strip() for l in lines if "/#setup=" in l), "")
         check("is at http://127.0.0.1:" in lines[0] and "no page password yet" in "".join(lines) and link.startswith("http://"),
               "without a password, another address starts and prints a one-time setup link", "".join(lines))
@@ -949,7 +949,7 @@ true
               "`password set` keeps a hash beside the settings file, readable by its owner alone", r.stdout + r.stderr)
         w.proc = subprocess.Popen([WORKROOM, "start", "--home", str(home27), "--host", "0.0.0.0", "--port", "0"], env=w.env,
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        first, second, third = w.proc.stdout.readline(), w.proc.stdout.readline(), w.proc.stdout.readline()
+        first, second, third = first_line(w.proc, "h27"), w.proc.stdout.readline(), w.proc.stdout.readline()
         check("is at http://127.0.0.1:" in first and "open to other machines on 0.0.0.0:" in second and "setup" not in third,
               "with a password, it listens on every address and says so, with no setup link", first + second + third)
         w.url = first.split(" is at ")[1].strip().rstrip("/")
@@ -993,7 +993,7 @@ true
         con.close()
         w.proc = subprocess.Popen([WORKROOM, "start", "--home", str(home27), "--host", "0.0.0.0", "--port", "0"], env=w.env,
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        first = w.proc.stdout.readline()
+        first = first_line(w.proc, "h27")
         w.proc.stdout.readline(), w.proc.stdout.readline()
         w.url = first.split(" is at ")[1].strip().rstrip("/")
         port = int(w.url.rsplit(":", 1)[1])

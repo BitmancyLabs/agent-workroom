@@ -1,6 +1,6 @@
 //! Which check that failed online goes back to the task's agent, and how often, with the stand-in for GitHub of
 //! `finish_pull_tests.rs`.
-// fits: engine/pull_failed.rs engine/pull_follow.rs engine/check_ci.rs tests/fake_gh_pulls.py
+// fits: engine/pull_failed.rs engine/pull_follow.rs engine/check_ci.rs engine/check_ci/*.rs tests/fake_gh_pulls.py
 
 use super::super::finish_pull::tests::{again, git, Online};
 use super::*;

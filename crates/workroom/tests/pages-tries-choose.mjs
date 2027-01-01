@@ -50,6 +50,7 @@ try {
   const won = after.kept_task === both.t[0] ? b : second, lost = won === b ? second : b;
   await won.wait(`#t-key[data-id="${after.kept_task}"]`, 20000);
   await lost.until("document.querySelector('#attempts')?.dataset.state === 'kept'", "the other window to say what was decided", 15000);
+  await lost.until("/the choice is made already/.test(document.body.innerText)", "the other window to be told", 10000).catch(() => {}); // its own answer comes by another way
   ok(/the choice is made already/.test(await lost.evaluate("document.body.innerText")) && new RegExp(`Attempt ${after.kept_task === both.t[0] ? 1 : 2} was kept`).test(await lost.text("#attempts-stand")),
     "of two windows one wins, and the other is told what was decided", await lost.text("#attempts-stand"));
   await second.close(); second = undefined;

@@ -1,7 +1,7 @@
 """The flow check's `quick_check` part, in a Workroom of its own: `flow.py WORKROOM --only quick_check` runs it alone.
 What the parts share is in flowlib.py."""
 import json, os, pathlib, signal, subprocess, time
-from flowlib import answer_all, check, git, idle, new_repo, record_of, says, Workroom, WORKROOM
+from flowlib import answer_all, check, GATE, git, idle, new_repo, open_gate, record_of, says, Workroom, WORKROOM
 
 QUICK = '{"quick": true}'
 # A person's quick check of their letters: a word they never want in one, looked for in the files the task changed.
@@ -131,11 +131,13 @@ def quick_check(base, others):
     # step of its own, whose answer (after 3 s) says that it goes: of two calls sent at once, a busy machine may take
     # the second first.
     h.ok("POST", f"/api/projects/{both}/check-command", {"command": "echo no; exit 1", "fix_rounds": 0, "quick": "echo looked"})
-    slow = {"command": "sleep 10; echo went on"}
+    slow = {"command": f"{GATE}; echo went on"}
     noted = lambda v, n: [(k, e["data"][k]) for e in v["events"] if e["kind"] == "note" and e["data"].get("run") == n for k in ("check_quick", "check_try") if k in e["data"]]
     made = len(record_of(h, failed, "check.quick"))
     steps = lambda n: "wrs " + json.dumps([["run_check", slow]]) + "\nwrs " + json.dumps([["run_check", {"quick": True}]]) + (f'\nwrs [["wait_for", {{"run": {n}, "seconds": 18}}]]' if n else "")
     h.prompt(failed, steps(5))
+    h.wait(failed, lambda v: noted(v, 5) == [("check_quick", "waiting")])
+    open_gate(h, "a*")
     v = h.wait(failed, lambda v: idle(v) and len(v["turns"]) >= 5, secs=60)
     check(noted(v, 5) == [("check_quick", x) for x in ("waiting", "running", "nothing")] and "found nothing in what it looked at" in says(v)[-1],
           "a quick check waits for the run before it, and wait_for gives its result", json.dumps([noted(v, 5), says(v)[-2:]])[:900])
@@ -145,6 +147,7 @@ def quick_check(base, others):
           "one that still waits when the turn ends is not made, and that is said", json.dumps(noted(v, 7)))
 
     # A stop ends the quick check that goes, and what the agent asked for behind it does not begin in its place.
+    open_gate(h, "a*")
     h.wait(failed, lambda v: noted(v, 6)[-1:] == [("check_try", "passed")])
     h.ok("POST", f"/api/projects/{both}/check-command", {"command": "echo no; exit 1", "fix_rounds": 0, "quick": "echo began; sleep 300"})
     # Each in a step of its own here too: the first answer (after 3 s) says that the quick check goes.

@@ -34,10 +34,10 @@ export function goToState(org: string, open: () => void): Promise<boolean> {
 const leave = () => { going?.left(); going = null; };
 /** The person stays where they are after all, or the other one could not be read. What was read meanwhile was the other
  *  one's, so this one is read again. */
-export const stay = () => { if (going) { leave(); reloadSoon(); } };
+export const stay = () => { if (going) { leave(); void loadState().catch(() => {}); } };
 /** Whether another organization is being opened. */
 export const isGoing = () => going !== null;
-export async function loadState(): Promise<AppState> {
+async function readState(): Promise<AppState> {
   const to = going, org = to?.org ?? openNow();
   const show = (st: AppState) => { if (to && to === going) to.arrive(); if (org === openNow()) setAppState(st); };
   if (!await reads.read(() => api("GET", at(org, "/api/state")), show)) return state;
@@ -48,8 +48,9 @@ export async function loadState(): Promise<AppState> {
   if (c && typeof st?.consent_needed === "boolean" && st.consent_needed === !!c.accepted) loadConsent(false).catch(() => {});
   return st;
 }
-// Several events in a row ask for the state once.
-export const reloadSoon = later(() => loadState().catch(() => {}), { ms: 120, mode: "debounce" }).soon;
+/** `reloadSoon` is for live events: several in a row ask for the state once, and one read at a time. `loadState` is for
+ *  what the person did, and a lost connection: a read begun after the call, whatever is under way. */
+export const { soon: reloadSoon, now: loadState } = later(readState, { ms: 120, mode: "debounce" });
 
 const ALL = ["state-of-all"];
 /** The state with every organization's things, for a page that shows them all because the person asked for it; read with

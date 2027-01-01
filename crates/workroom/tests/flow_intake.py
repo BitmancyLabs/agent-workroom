@@ -1,7 +1,7 @@
 """The flow check's `intake` part, in a Workroom of its own: `flow.py WORKROOM --only intake` runs it alone.
 What the parts share is in flowlib.py."""
 import json, os, signal, sqlite3, subprocess, time
-from flowlib import (answer_all, check, CONSENT, idle, new_repo, own_address, processes_of, rested, says, step_yaml, until,
+from flowlib import (answer_all, check, CONSENT, first_line, idle, new_repo, own_address, processes_of, rested, says, step_yaml, until,
     workflow_yaml, Workroom, WORKROOM)
 
 
@@ -237,7 +237,7 @@ def intake(base, others):
         h2.proc = subprocess.Popen([WORKROOM, "start", "--home", str(h2.home), "--host", "0.0.0.0", "--port", "0"], env=h2.env,
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         others.append(h2)
-        h2.url = h2.proc.stdout.readline().split(" is at ")[1].strip().rstrip("/")
+        h2.url = first_line(h2.proc, "h-in-2").split(" is at ")[1].strip().rstrip("/")
         port2 = int(h2.url.rsplit(":", 1)[1])
         p2 = h2.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-in-2"))})["id"]
         h2.ok("POST", "/api/hooks", {"id": "open", "project_id": p2})

@@ -163,14 +163,19 @@ fn a_step_that_happened_while_the_database_was_locked_goes_in_by_itself_and_says
 #[test]
 fn steps_go_in_in_the_order_they_happened_and_before_a_newer_one() {
     let p = Place::new("order");
-    let r = p.open_still();
+    let waits = Waits {
+        happened: Duration::from_secs(3),
+        again: Duration::from_secs(3600),
+        ..QUICK
+    };
+    let r = Arc::new(Recorder::open(p.file(), p.store(), waits).unwrap());
     let held = p.stall();
     let began = Instant::now();
     for a in ["one", "two", "three"] {
         r.happened(e(a));
     }
     // Only the first waits for the database.
-    assert!(began.elapsed() < QUICK.happened * 2 + Duration::from_millis(500));
+    assert!(began.elapsed() < waits.happened * 2);
     assert_eq!(p.waits(), ["one", "two", "three"]);
     drop(held);
     // The database answers again: a newer step that happened still goes behind them, and one that is asked first

@@ -152,6 +152,7 @@ CREATE TABLE IF NOT EXISTS turns (id INTEGER PRIMARY KEY, session_id INTEGER NOT
   state TEXT NOT NULL, unit TEXT NOT NULL DEFAULT '', outcome TEXT NOT NULL DEFAULT '', commit_sha TEXT NOT NULL DEFAULT '',
   cost_usd REAL NOT NULL DEFAULT 0, started_ts INTEGER NOT NULL, ended_ts INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS turns_session ON turns (session_id, id);
+CREATE INDEX IF NOT EXISTS turns_running ON turns (session_id) WHERE state = 'running';
 CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, task_id INTEGER NOT NULL,
   session_id INTEGER NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS events_task ON events (task_id, id);
@@ -497,6 +498,7 @@ pub(crate) fn open_by<T>(
 ) -> Result<Connection, Trouble> {
     crate::paths::in_a_unit_test(path);
     let mut conn = Connection::open(path).map_err(err)?;
+    conn.set_prepared_statement_cache_capacity(STATEMENTS_KEPT);
     store::giving_way::wait_politely(&mut conn).map_err(err)?;
     let from = version(&conn)?;
     if from > steps.len() as i64 {
@@ -1126,14 +1128,22 @@ fn count_one() {
     RUN.set(RUN.get() + 1);
 }
 
+/// How many statements a connection keeps ready to run again. One answer of the page runs several hundred, of some
+/// hundred kinds, and to compile one often takes longer than to run it.
+pub(crate) const STATEMENTS_KEPT: usize = 200;
+
 /// Every row of a query, each as an object.
 pub fn rows(conn: &Connection, sql: &str, params: impl Params) -> Result<Vec<Value>, String> {
     count_one();
-    let mut st = conn.prepare(sql).map_err(err)?;
-    let names: Vec<String> = st.column_names().map(|s| s.to_string()).collect();
+    let mut st = conn.prepare_cached(sql).map_err(err)?;
     let mut found = st.query(params).map_err(err)?;
-    let mut out = Vec::new();
+    let (mut out, mut names) = (Vec::new(), Vec::new());
     while let Some(row) = found.next().map_err(err)? {
+        // Only now: a kept statement learns of a column that came since when it is run.
+        if names.is_empty() {
+            let of: &rusqlite::Statement = row.as_ref();
+            names = of.column_names().map(|s| s.to_string()).collect();
+        }
         let mut m = Map::new();
         for (i, name) in names.iter().enumerate() {
             let v = match row.get_ref(i).map_err(err)? {
@@ -1158,7 +1168,7 @@ pub fn typed_one<T>(
     from: impl Fn(&rusqlite::Row) -> rusqlite::Result<T>,
 ) -> Result<Option<T>, String> {
     count_one();
-    let mut st = conn.prepare(sql).map_err(err)?;
+    let mut st = conn.prepare_cached(sql).map_err(err)?;
     let mut found = st.query(params).map_err(err)?;
     match found.next().map_err(err)? {
         Some(row) => from(row).map(Some).map_err(err),
@@ -1531,6 +1541,7 @@ mod tests {
             "tasks_parent",
             "sessions_task",
             "turns_session",
+            "turns_running",
             "events_task",
             "events_kind_task",
             "frames_ts",
@@ -1561,5 +1572,20 @@ mod tests {
             people::name_of(&conn, &id).unwrap(),
             Some((String::new(), true))
         );
+    }
+
+    /// Statements are kept and run again, so one may be older than a column.
+    #[test]
+    fn a_statement_run_again_gives_a_column_that_came_since() {
+        let dir = testdir::TestDir::new("wr", "db-kept-statement");
+        let conn = open(&dir.join("workroom.db")).unwrap();
+        conn.execute_batch("CREATE TABLE kept (a); INSERT INTO kept VALUES (1)")
+            .unwrap();
+        let read = || one(&conn, "SELECT * FROM kept", []).unwrap().unwrap();
+        assert_eq!(read(), json!({"a": 1}));
+        conn.execute_batch("ALTER TABLE kept ADD COLUMN b NOT NULL DEFAULT 2")
+            .unwrap();
+        assert_eq!(read(), json!({"a": 1, "b": 2}));
+        conn.execute_batch("DROP TABLE kept").unwrap();
     }
 }

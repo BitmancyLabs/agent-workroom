@@ -685,12 +685,16 @@ mod tests {
     fn a_held_port_refuses_a_second_bind_but_leaves_other_ports_free() {
         use std::net::{Ipv4Addr, TcpListener};
         // A free loopback port to try the hold on, so the test does not fight a fixed one. `scout` is dropped at the end
-        // of the block, freeing the port again just before the hold.
-        let port = {
+        // of `free`, freeing the port again just before the hold.
+        // Another program may take it in between, so some are tried.
+        let free = || {
             let scout = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a free port");
             scout.local_addr().expect("its address").port()
         };
-        hold_port(port).expect("the port is held");
+        let port = (0..20)
+            .map(|_| free())
+            .find(|port| hold_port(*port).is_ok())
+            .expect("a port is held");
         // While it is held, nothing in this process can take it: a Node inspector's bind would fail the same way, and a
         // program this process execs into inherits the held socket (its close-on-exec flag is cleared), so the port
         // stays held across the exec too — which the end-to-end `hold-ports` test proves against a real program.
@@ -699,11 +703,10 @@ mod tests {
             "a held port must refuse a second bind, so the inspector cannot open it"
         );
         // A different free port still binds, so the hold is the one port, not a blanket refusal.
-        let other = {
-            let scout = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("another free port");
-            scout.local_addr().expect("its address").port()
-        };
-        TcpListener::bind((Ipv4Addr::LOCALHOST, other)).expect("an unheld port still binds");
+        assert!(
+            (0..20).any(|_| TcpListener::bind((Ipv4Addr::LOCALHOST, free())).is_ok()),
+            "an unheld port still binds"
+        );
     }
 
     #[test]

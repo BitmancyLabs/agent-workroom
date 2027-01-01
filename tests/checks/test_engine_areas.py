@@ -73,7 +73,7 @@ budgets Engine::save_settings
 check Engine::check_has_ended
 check Engine::task_view
 check actions::command_copy
-check_ci publish::plain
+check_ci/send publish::plain
 check_fix Engine::begin_turn
 check_fix Engine::big_words
 check_fix Engine::lead_news

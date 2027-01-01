@@ -35,6 +35,26 @@ pub(super) fn to_start(c: &Connection, task_id: i64) -> Result<Vec<Value>, Strin
     db::rows(c, TO_START, params![task_id])
 }
 
+/// What of a task's row is in the task's own view and not in the state, which the page reads again at every turn: long
+/// texts, the same for hundreds of tasks, and the report of its agents, which the state has beside the tasks.
+const ONLY_IN_ITS_VIEW: &[&str] = &[
+    "agent_report",
+    "prompt",
+    "agent_notes",
+    "org_notes",
+    "workspace_notes",
+    "goal_notes",
+];
+
+/// The last thing the agent of each task did. For each task its newest event of each kind is looked up in the index:
+/// grouped, every such event of every conversation would be read.
+pub(super) const LAST_ACTS: &str =
+    "SELECT e.task_id, e.ts, e.kind, e.data FROM seen_tasks t JOIN events e ON e.id = max( \
+     COALESCE((SELECT MAX(id) FROM events WHERE kind = 'tool' AND task_id = t.id), 0), \
+     COALESCE((SELECT MAX(id) FROM events WHERE kind = 'say' AND task_id = t.id), 0), \
+     COALESCE((SELECT MAX(id) FROM events WHERE kind = 'ask' AND task_id = t.id), 0)) \
+   WHERE t.state != 'discarded'";
+
 /// The rows of the state's projects, tasks, requests and held messages. They are read in one go
 /// ([`StateRows::read`]), so that these fit each other: what they need of a new table is read there too, not by a
 /// query of its own later.
@@ -92,12 +112,7 @@ impl StateRows {
              WHERE id IN (SELECT MAX(id) FROM events WHERE kind = 'state' GROUP BY task_id)",
             [],
         )?;
-        let act_events = db::rows(
-            c,
-            "SELECT task_id, ts, kind, data FROM events \
-             WHERE id IN (SELECT MAX(id) FROM events WHERE kind IN ('tool', 'say', 'ask') GROUP BY task_id)",
-            [],
-        )?;
+        let act_events = db::rows(c, LAST_ACTS, [])?;
         let held = db::rows(
             c,
             "SELECT m.id, m.uid, m.from_task, m.from_name, m.to_task, m.text, m.needs_reply, m.why, m.created_ts, \
@@ -369,10 +384,10 @@ impl Engine {
         chats_id: Option<&Value>,
     ) {
         // The tasks that wait in line for room (what for, and how many are ahead), or for other tasks to be finished.
-        let mut in_line = self.waits_view();
+        let all = waits::HoldsAll::default();
+        let mut in_line = self.waits_view(&all);
         // And those with a heavy command that waits for the machine (`check_line.rs`).
         let mut heavy = self.heavy_view();
-        let all = waits::HoldsAll::default();
         // And those whose finished work waits to go into the project (`finish_line.rs`).
         let mut finished = self.finish_view();
         let several = self.tasks_with_parts();
@@ -404,9 +419,8 @@ impl Engine {
             actions::show_own_agent(task);
             task["chat"] = json!(chats_id == Some(&task["project_id"]));
             without_learned(task);
-            // `/api/state` carries the per-agent report map at top level; omit the raw blob from each task row.
             if let Some(o) = task.as_object_mut() {
-                o.remove("agent_report");
+                o.retain(|name, _| !ONLY_IN_ITS_VIEW.contains(&name.as_str()));
             }
         }
     }
@@ -599,7 +613,10 @@ impl Engine {
         let all = waits::HoldsAll::default();
         say_resumes(&mut task, to_start.first());
         task["waits"] = self.waits_for(&task, to_start.first(), &all);
-        let line = self.waits_view().remove(&task_id).unwrap_or(Value::Null);
+        let line = self
+            .waits_view(&all)
+            .remove(&task_id)
+            .unwrap_or(Value::Null);
         task["line"] = self.say_line(task_id, line, &task["waits"], &all);
         task["command_waits"] = self.heavy_view().remove(&task_id).unwrap_or(Value::Null);
         task["own_words_tries"] = json!(self.own_words_tries(task_id));

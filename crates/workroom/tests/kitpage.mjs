@@ -53,14 +53,15 @@ export async function bootWorkroom(name, { files = {}, accept = true, askName = 
   // well under a second. A busy CI machine gets 30 s, a slow start is said, and one that never comes up leaves in
   // `notUp` whether the program ended or what it was waiting for.
   let notUp = "";
-  const launch = async (port) => {
+  // `ms`: how long it may take, longer where a test itself keeps it from opening its data.
+  const launch = async (port, ms = 30000) => {
     const from = out.length, began = Date.now(), secs = () => `${((Date.now() - began) / 1000).toFixed(1)} s`;
     let ended = false;
     const child = server = spawn(path.resolve(bin), ["start", "--home", `${base}/data`, "--port", String(port)], { env });
     child.stdout.on("data", (d) => (out += d)); child.stderr.on("data", (d) => (out += d));
     child.once("close", () => { ended = true; });
     const at = () => out.slice(from).match(/is at (\S+)/)?.[1];
-    while (!at() && !ended && Date.now() - began < 30000) await sleep(100);
+    while (!at() && !ended && Date.now() - began < ms) await sleep(100);
     if (!at()) notUp = ended ? `it ended after ${secs()} with ${child.exitCode ?? child.signalCode}` : `still running after ${secs()}, with these below it:\n${below(child.pid)}\n`;
     else if (Date.now() - began > 10000) console.log(`note   ${name}: the program took ${secs()} to start`);
     return at();
@@ -138,13 +139,13 @@ export async function bootWorkroom(name, { files = {}, accept = true, askName = 
     bin, url, base, repo, env, project, ok, get, post, restartNow, turn, go, GATE, atGate, openGate, checkAtGate, out: () => out,
     get server() { return server; },
     // Stops the program, runs `between` (on the stopped home: `${base}/data`), and starts it again at the same address;
-    // `program`: another one in its place from now on, as an update puts it there.
-    async restart(between, program) {
+    // `program`: another one in its place from now on, as an update puts it there; `ms`: see `launch`.
+    async restart(between, program, ms) {
       const gone = new Promise((r) => server.once("exit", r));
       server.kill("SIGTERM"); await gone;
       if (between) await between(`${base}/data`);
       if (program) bin = program;
-      if ((await launch(new URL(url).port)) !== url) throw new Error(`the program did not start again: ${notUp} ${out.slice(-500)}`);
+      if ((await launch(new URL(url).port, ms)) !== url) throw new Error(`the program did not start again: ${notUp} ${out.slice(-500)}`);
     },
     // Stops the program and removes its folder.
     async stop() {

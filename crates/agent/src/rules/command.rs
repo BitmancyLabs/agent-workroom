@@ -585,7 +585,7 @@ pub(super) fn lone_program(prefix: &str) -> Option<(usize, &str)> {
     (words.len() == start + 1).then(|| (words.len(), words[start]))
 }
 
-fn past_starters(words: &[&str]) -> Option<usize> {
+pub fn past_starters(words: &[&str]) -> Option<usize> {
     let mut i = 0;
     loop {
         while words.get(i).is_some_and(|w| sets_variable(w)) {

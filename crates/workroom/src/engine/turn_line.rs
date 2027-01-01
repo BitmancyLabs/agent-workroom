@@ -182,8 +182,14 @@ fn still_words(need: u64, free: u64) -> String {
     )
 }
 
+/// The turns that run now, each with what it takes: found by an index of their own (`turns_running`), as every turn there
+/// ever was is in that table, long prompts and all.
+pub(super) const RUNS_NOW: &str =
+    "SELECT s.task_id, COALESCE(m.account, '') AS account, t.read_only, t.tries FROM turns t \
+     JOIN sessions s ON s.id = t.session_id LEFT JOIN meter m ON m.turn_id = t.id WHERE t.state = 'running'";
+
 /// What of the line is kept in memory only.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Room {
     /// The places taken by starts under way, by task, until their turn is written or they fail.
     taking: HashMap<i64, Use>,
@@ -292,6 +298,19 @@ fn turns_words(n: u64) -> String {
     format!("{n} turn{}", if n == 1 { "" } else { "s" })
 }
 
+/// The end of what the conversation says of a turn that waits: when it goes on, and what the person can do sooner.
+fn goes_on_when(held_by: Option<&str>, step_has_one: bool) -> &'static str {
+    match held_by {
+        // Its reason says when.
+        Some("kept") => ".",
+        Some("limit") if step_has_one => ". It starts by itself then. To go on sooner, set another account for this step's agent on the Agents page and run this step again, or move the item to another step.",
+        Some("limit") => ". It starts by itself then. To go on sooner, give the item another account, or move it to another step.",
+        Some("paused") => ". It goes on once you start that agent again.",
+        Some("server") => ". It starts by itself once the server answers.",
+        _ => ". It starts by itself when there is room.",
+    }
+}
+
 impl Engine {
     /// What stands for an account in the limits: its model server, when it runs on one of the person's own, so that
     /// two accounts on one server share its room; else the account.
@@ -382,12 +401,7 @@ impl Engine {
         });
         // Read after the cut ones, so that one that starts between the two reads is in this one.
         let rows = self.db(|c| {
-            let mut rows = db::rows(
-                c,
-                "SELECT s.task_id, COALESCE(m.account, '') AS account, t.read_only, t.tries FROM turns t \
-                 JOIN sessions s ON s.id = t.session_id LEFT JOIN meter m ON m.turn_id = t.id WHERE t.state = 'running'",
-                [],
-            )?;
+            let mut rows = db::rows(c, RUNS_NOW, [])?;
             rows.extend(cut);
             for id in &back {
                 rows.extend(db::rows(
@@ -943,7 +957,10 @@ impl Engine {
             );
         }
         if before.is_none() || anew {
-            let said = self.line_view().remove(&w.task_id).unwrap_or(Value::Null);
+            let said = self
+                .line_as_shown()
+                .remove(&w.task_id)
+                .unwrap_or(Value::Null);
             self.note(
                 w.task_id,
                 "workroom",
@@ -966,15 +983,7 @@ impl Engine {
                     "{}: {}{}",
                     said["words"].as_str().unwrap_or("Waiting for room"),
                     said["why"].as_str().unwrap_or(""),
-                    match said["for"].as_str() {
-                        // Its reason says when.
-                        Some("kept") => ".",
-                        Some("limit") if step_has_one => ". It starts by itself then. To go on sooner, set another account for this step's agent on the Agents page and run this step again, or move the item to another step.",
-                        Some("limit") => ". It starts by itself then. To go on sooner, give the item another account, or move it to another step.",
-                        Some("paused") => ". It goes on once you start that agent again.",
-                        Some("server") => ". It starts by itself once the server answers.",
-                        _ => ". It starts by itself when there is room.",
-                    }
+                    goes_on_when(said["for"].as_str(), step_has_one),
                 ),
             );
         } else if message || w.extra.for_person {
@@ -1468,15 +1477,22 @@ impl Engine {
     /// Every task that waits in line, with what is shown of it: `ahead` (how many before it wait for the same),
     /// `for` (`account`, `turns`, `memory`, or, for something else than room, `server`, `kept`, `paused`, `limit` or `held`),
     /// and both in words. `at`: when it goes, for `limit`, which the task tells as what it `waits` for (`waits.rs`).
-    pub(super) fn line_view(&self) -> HashMap<i64, Value> {
-        let room = lock(&self.room);
+    ///
+    /// Every open page and every wait for a task asks this, so all who ask at the same time share one answer, and the
+    /// look along the line, which reads the database many times, is made without the lock that turns start under: what
+    /// is shown may be a moment behind a start that is under way, which shows itself as it is written.
+    pub(super) fn line_as_shown(&self) -> HashMap<i64, Value> {
+        self.line_shown.get(|| self.line_looked_at())
+    }
+
+    fn line_looked_at(&self) -> HashMap<i64, Value> {
+        let room = lock(&self.room).clone();
         if self.line_entries().map_or(true, |l| l.is_empty()) {
             return HashMap::new();
         }
         let Ok((look, _)) = self.look_along(&room, None) else {
             return HashMap::new();
         };
-        drop(room);
         let agents = self.agents();
         look.line
             .iter()
@@ -1843,9 +1859,9 @@ mod tests {
             told.recv_timeout(Duration::from_secs(20))
                 .unwrap_or_else(|_| panic!("{what}: the read never came back"))
         }
-        assert!(comes_back(&e, "before the edit", |e| e.line_view()).contains_key(&t));
+        assert!(comes_back(&e, "before the edit", |e| e.line_as_shown()).contains_key(&t));
         put("copilot");
-        assert!(comes_back(&e, "the line's look", |e| e.line_view()).contains_key(&t));
+        assert!(comes_back(&e, "the line's look", |e| e.line_as_shown()).contains_key(&t));
         // The task is settled all the same, once, and waits at its place.
         let since = Instant::now();
         let notes = || {
@@ -2011,7 +2027,7 @@ mod tests {
         };
         line_up(&e, cut, "go on", "person", restarted);
         assert_eq!(order(&e), [cut.0, a.0, b.0]);
-        let said = e.line_view();
+        let said = e.line_as_shown();
         assert_eq!(said[&b.0]["words"], "Waiting for room: 1 ahead of it");
         assert_eq!(said[&b.0]["why"], "this machine runs 1 turn at once");
         // Closed, it is out of the line.
@@ -2028,7 +2044,7 @@ mod tests {
             e.plan_told("claude", &json!({}), &usage, e.plans_void());
         };
         let reads = |t: (i64, i64), key: &str| {
-            let said = e.line_view().remove(&t.0).unwrap();
+            let said = e.line_as_shown().remove(&t.0).unwrap();
             said[key].as_str().unwrap().to_string()
         };
         tells(json!([
@@ -2285,7 +2301,7 @@ mod tests {
         e.queued_drop(a.0, second).unwrap();
         assert_eq!(order(&e), [b.0], "nothing of it goes by itself");
         assert_eq!(e.queued(a.0).unwrap()[0]["text"], "the first");
-        assert_eq!(e.line_view()[&b.0]["for"], "", "the next one starts");
+        assert_eq!(e.line_as_shown()[&b.0]["for"], "", "the next one starts");
     }
 
     /// One held back by a turn that failed does not take the place of one that was taken back.

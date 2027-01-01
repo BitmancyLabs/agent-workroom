@@ -1,7 +1,7 @@
 """The flow check's `empty_folder` part, in a Workroom of its own: `flow.py WORKROOM --only empty_folder` runs it alone.
 What the parts share is in flowlib.py."""
 import json, pathlib
-from flowlib import check, git, idle, new_repo, says, until, Workroom
+from flowlib import check, git, idle, new_repo, said_of_ready, says, until, Workroom
 
 # out/a is built from a.txt, and so on, by the files' times. Each thing built is said.
 MAKE = """all: out/a out/b
@@ -40,7 +40,7 @@ def empty_folder(base, others):
         return t
 
     def of_ready(t):
-        return [e["data"]["text"] for e in h.task(t)["events"] if e["kind"] == "note" and "ready-made build" in e["data"].get("text", "")]
+        return said_of_ready(h, t)
 
     def goes_on(t, told):
         """After a first run that built both: nothing is built again but what changed, and never tried as it was."""

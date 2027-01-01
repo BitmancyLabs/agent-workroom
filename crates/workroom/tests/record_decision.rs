@@ -31,11 +31,30 @@ fn decide(home: &str, extra: &[&str]) -> Run {
     workroom(&args, "")
 }
 
-#[test]
-fn decisions_join_the_chain_and_are_counted() {
-    let home = demo_home("decide");
+/// A decision, and a reversal of it (entry 5) in the same area, in a home of their own.
+fn two_decisions(name: &str) -> (testdir::TestDir, Run, Run) {
+    let home = demo_home(name);
     let h = home.to_str().unwrap();
     let first = decide(h, &[]);
+    let second = decide(h, &["--choice", "github-actions", "--reverses", "5"]);
+    (home, first, second)
+}
+
+#[test]
+fn decisions_join_the_chain_and_are_counted() {
+    // Counted by the week, from Monday 00:00 UTC (1970 began on a Thursday): both must fall in one.
+    let week = || {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap();
+        (now.as_secs() / 86_400 + 3) / 7
+    };
+    let began = week();
+    let (mut home, mut first, mut second) = two_decisions("decide");
+    if week() != began {
+        (home, first, second) = two_decisions("decide-again");
+    }
+    let h = home.to_str().unwrap();
     assert_eq!(first.code, 0, "{}", first.stderr);
     assert!(
         first.stdout.contains(r#""action":"decision""#),
@@ -48,8 +67,6 @@ fn decisions_join_the_chain_and_are_counted() {
         first.stdout
     );
     assert!(first.stdout.contains(r#""seq":5"#), "{}", first.stdout);
-    // A reversal of entry 5, in the same area.
-    let second = decide(h, &["--choice", "github-actions", "--reverses", "5"]);
     assert_eq!(second.code, 0, "{}", second.stderr);
     assert!(
         second.stdout.contains(r#""reverses":5"#),
