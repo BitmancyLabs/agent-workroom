@@ -168,9 +168,13 @@ impl Engine {
             return restarting(update);
         }
         // Git could not read the task's folder at the last look (`copy_unread.rs`).
-        let unread = self.unread_told(id);
+        let (unread, new_copy) = self.unread_told(id);
         if !unread.is_empty() {
-            let why = format!("{unread}. This task goes on by itself once git can read it.");
+            let press = "\"Go on in a new copy\", in its conversation, lets it go on";
+            let why = match new_copy {
+                true => format!("{unread}. {press}, and so does git being able to read it again."),
+                false => format!("{unread}. This task goes on by itself once git can read it."),
+            };
             return waits("refused", "waits for its folder", why, None);
         }
         let Some(at) = turn_at else {

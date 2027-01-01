@@ -163,6 +163,29 @@ fn put_together(
     );
 }
 
+/// The first turn in a new copy of the task's folder is told first what is not in it (`new_copy.rs`). Not a command of the
+/// agent's own, which would be none behind other words: the turn after it is.
+fn tell_of_new_copy(
+    c: &Connection,
+    turn: i64,
+    asked: Asked,
+    extra: &mut composer::Extra,
+) -> Result<(), String> {
+    if super::super::rest::is_agent_command(asked.text) {
+        return Ok(());
+    }
+    let sql = "UPDATE workflow_kept SET data = json_set(data, '$.turn', ?3) WHERE task_id = ?1 AND kind = ?2 \
+               AND json_extract(data, '$.turn') IS NULL RETURNING json_extract(data, '$.told') AS told";
+    let row = db::one(c, sql, params![asked.task_id, words_kept::NEW_COPY, turn])?;
+    let told = row.as_ref().and_then(|r| r["told"].as_str());
+    let all = told.into_iter().chain([extra.preface.as_str()]);
+    extra.preface = all
+        .filter(|t| !t.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    Ok(())
+}
+
 /// What was told before the words that the person had said before the turn, ahead of what the turn itself is told.
 fn with_told_before(begun: &Begun, preface: &str) -> String {
     match &begun.before {
@@ -244,13 +267,13 @@ impl Engine {
         self.message_waits_still(task_id, extra.queued)?;
         // Git can't read the folder the turn would write to (`copy_unread.rs`). One that was cut, or held for a restart, is
         // kept as it is, and the next look asks again; its item waits for the person meanwhile.
-        let unread = self.unread_for_turn(&task, extra.ask);
+        let unread = self.unread_for_turn(&task, extra.ask, by);
         if extra.has_row {
             self.flow_waits_for_folder(task_id, unread.as_ref().map(|u| u.said()));
         }
         if let Some(unread) = unread {
             if !extra.has_row {
-                return Err(unread.refused());
+                return Err(self.unread_refused(task_id, by, &unread));
             }
             self.say_unread(task_id, &unread);
             return Ok(turn_line::IN_LINE);
@@ -483,9 +506,13 @@ impl Engine {
             (_, true) => "resume_after_limit",
             _ => return Ok(false),
         };
-        // Not one that goes on at once with a turn that just ended.
-        if extra.ask != writer::Ask::Combine
-            || extra.front
+        let new_copy = self.flow_kept(task_id, words_kept::NEW_COPY);
+        let anew = new_copy.is_object() && new_copy["turn"].is_null();
+        // Not one that goes on at once with a turn that just ended, nor one a restart cut, but in a new copy: of that one
+        // a plain task keeps only what its agent was told.
+        let asked_to = anew && extra.told_combine == Told::Asked;
+        if !(extra.ask == writer::Ask::Combine || asked_to)
+            || (extra.front && !anew)
             || made::asks_about_made(asked.text)
             || self.combining(task_id)
         {
@@ -502,8 +529,11 @@ impl Engine {
         })?;
         self.leave_line(task_id);
         self.ask_taken_up(task_id);
-        let words =
-            "The two versions of its files are combined by now, so no agent was asked for that.";
+        let words = if anew {
+            "The two versions of its files are not in the new copy, so no agent was asked to combine them. Press Update again."
+        } else {
+            "The two versions of its files are combined by now, so no agent was asked for that."
+        };
         self.tell(task_id, asked.sid, words);
         Ok(true)
     }
@@ -818,6 +848,7 @@ impl Engine {
                 // With the turn: between two writes `resume_tick` would take it for one the person went on without.
                 Self::own_behind(&tx, asked.task_id, asked.by, &chosen.agent.id)?;
                 put_together(begun, &chosen.task, &mut chosen.switch, first, extra);
+                tell_of_new_copy(&tx, begun.turn_id, asked, extra)?;
                 // One kept whole by a Workroom that did not keep them apart goes on as such a one.
                 if asked.by.starts_with("workflow:") && (extra.said.is_some() || !extra.whole) {
                     let had = extra.said.take().flatten().map(|said| *said);
@@ -1041,6 +1072,12 @@ impl Engine {
     /// the item ([`PutOn`]).
     fn take_turn_back(&self, live: &Arc<Live>, ctx: &TurnCtx, taken: Option<&Value>) {
         self.messages_back(ctx.turn_id);
+        self.save_once("what the next turn is told of its new copy", |c| {
+            let sql = "UPDATE workflow_kept SET data = json_remove(data, '$.turn') WHERE task_id = ?1 AND kind = ?2 \
+                       AND json_extract(data, '$.turn') = ?3";
+            let new_copy = params![ctx.task_id, words_kept::NEW_COPY, ctx.turn_id];
+            db::exec(c, sql, new_copy).map(|_| ())
+        });
         // The waiting message it was to send is put back in the line, where what sent it finds it and gives it
         // back to the person: it is not lost with a turn that never ran.
         if let Some(row) = taken {

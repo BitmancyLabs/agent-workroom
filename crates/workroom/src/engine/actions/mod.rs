@@ -293,6 +293,18 @@ impl Flow {
             .filter(|w| !w.is_empty())
     }
 
+    /// Whether the workflow stopped in the actions the step begins with because this folder could not be read, so that they
+    /// are to run again. Not where a turn of the step began, and ended for that: what it did is for the person to read.
+    pub(super) fn stopped_for(&self, folder: &str) -> bool {
+        let why = self.0["why"].as_str().unwrap_or("");
+        let last = self.0["last"].as_array().and_then(|l| l.last());
+        self.waiting() == "flagged"
+            && self.0["running"].is_null()
+            && last.is_some_and(|l| l["trigger"] == "enter")
+            && why.contains(folder)
+            && !why.starts_with(agents::NOT_FINISHED)
+    }
+
     /// The item waits for the items it made to end, and goes on by itself then.
     pub(super) fn waits_for_items(&self) -> bool {
         self.0["kids"] == "waiting"
@@ -960,6 +972,9 @@ impl Engine {
             self.takes_room_message(&task, chain);
         }
         let why = &self.said_stays(at.task_id, chain.comment.take(), why.to_string());
+        let note = json!({"text": format!("The workflow stopped in the step {} and waits for you: {why}", at.step_name()), "error": true,
+            "workflow": {"waiting": "flagged", "step": at.step_id()}});
+        let note = self.with_unread(at.task_id, why, note);
         self.flow_put(at.task_id, |f| {
             f["waiting"] = json!("flagged");
             f["why"] = json!(why);
@@ -975,13 +990,7 @@ impl Engine {
                 "principal": chain.cause.principal, "by": chain.cause.by,
                 "workflow": at.workflow, "workflow_sha": at.sha}),
         );
-        self.emit(
-            at.task_id,
-            0,
-            "note",
-            json!({"text": format!("The workflow stopped in the step {} and waits for you: {why}", at.step_name()), "error": true,
-                "workflow": {"waiting": "flagged", "step": at.step_id()}}),
-        );
+        self.emit(at.task_id, 0, "note", note);
         self.flow_state(at.task_id);
         // Whoever had it started was told that it starts, and no turn ends that would say otherwise.
         let not_begun = self
@@ -1026,6 +1035,9 @@ impl Engine {
             Some(said) => self.said_stays(task_id, Some(said), why.to_string()),
             None => why.to_string(),
         };
+        let note = json!({"text": format!("The workflow stopped and waits for you: {why}"), "error": true,
+            "workflow": {"waiting": "flagged"}});
+        let note = self.with_unread(task_id, why, note);
         self.flow_put(task_id, |f| {
             f["waiting"] = json!("flagged");
             f["why"] = json!(why);
@@ -1039,13 +1051,7 @@ impl Engine {
             "workflow.flag",
             json!({"why": why, "principal": "workroom"}),
         );
-        self.emit(
-            task_id,
-            0,
-            "note",
-            json!({"text": format!("The workflow stopped and waits for you: {why}"), "error": true,
-                "workflow": {"waiting": "flagged"}}),
-        );
+        self.emit(task_id, 0, "note", note);
         self.flow_state(task_id);
     }
 
@@ -1054,7 +1060,7 @@ impl Engine {
     pub(in crate::engine) fn flow_waits_for_folder(&self, task_id: i64, why: Option<String>) {
         let task = self.row("tasks", task_id).unwrap_or_default();
         let flow = Flow::of(&task);
-        let waits = flow.waiting() == "flagged";
+        let waits = flow.waiting() == "flagged" && (why.is_none() || flow.why() == why);
         if flow.0["running"]["action"] != "start_agent" || waits == why.is_some() {
             return;
         }

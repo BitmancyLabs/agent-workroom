@@ -287,7 +287,7 @@ impl Engine {
         }
         // Git can't read the task's folder: the message waits for that, and each look asks again. Asked only here, where one
         // would go. A place in the line for room is given to others meanwhile.
-        if let Some(unread) = self.unread_for_turn(&task, writer::Ask::Nothing) {
+        if let Some(unread) = self.unread_for_turn(&task, writer::Ask::Nothing, "person") {
             self.say_unread(task_id, &unread);
             if let Some((_, preface)) = from_line {
                 self.save_once(

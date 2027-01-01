@@ -368,9 +368,13 @@ impl Engine {
     }
 
     /// The task's worktree, branch and author session: made on the first start, by whoever started it (`actor`: the
-    /// person, or the task's workflow), and found again afterwards. Returns the session.
+    /// person, or the task's workflow), and found again afterwards. Returns the session. A copy that was made once and is
+    /// gone is not made anew here: the task would go on from the newest files, without its earlier work, and say nothing.
     pub(super) fn worktree_and_session(&self, task_id: i64, actor: &str) -> R<i64> {
         let task = self.row("tasks", task_id)?;
+        if !self.is_chat(task_id) {
+            self.needs_its_copies(&task, actor)?;
+        }
         self.parts_worktrees(task_id, actor)?;
         if has_worktree(&task) {
             return Ok(self.author_session(task_id)?["id"].as_i64().unwrap_or(0));
@@ -662,7 +666,7 @@ impl Engine {
             ));
         }
         self.not_while_flowing(task_id)?;
-        self.needs_its_copies(&task)?;
+        self.needs_its_copies(&task, "person")?;
         let wt = Path::new(task["worktree"].as_str().unwrap_or(""));
         if worktree::merge_head(wt).is_some() {
             let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
@@ -1057,7 +1061,7 @@ impl Engine {
             }
             // Asked for now, it no longer waits.
             self.update_is_asked_now(task_id);
-            self.needs_its_copies(&task)?;
+            self.needs_its_copies(&task, by)?;
             crate::test_hooks::wait(test_hook!("WORKROOM_TEST_UPDATE_HOLD"));
             let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
             let (branch, base) = (task["branch"].as_str().unwrap_or(""), project.base_branch());
@@ -1459,7 +1463,7 @@ impl Engine {
             let base_sha = task["base_sha"].as_str().unwrap_or("").to_string();
             let (person, agent) = self.lies_beside(task_id)?.unwrap_or_else(|| {
                 let with = ", with the work it had";
-                match self.lies_aside(task_id) {
+                match self.lies_aside(task_id, None) {
                     // Not all of it was saved on the branch.
                     Some(at) => (
                         format!("{with} saved there. Its folder from before is at {at}."),
@@ -1615,7 +1619,7 @@ impl Engine {
         self.pull_let_go(task_id)?;
         // One set aside by a Discard that did not get further (Workroom was stopped) is not said to be removed.
         let there = Path::new(task["worktree"].as_str().unwrap_or("")).is_dir();
-        let before = self.lies_aside(task_id).filter(|_| !there);
+        let before = self.lies_aside(task_id, None).filter(|_| !there);
         let mut aside = before.map(PathBuf::from);
         for (copy, not_saved) in &beside.aside {
             let at = self.set_copy_aside(copy, not_saved.as_deref());
