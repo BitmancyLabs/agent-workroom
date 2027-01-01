@@ -9,7 +9,7 @@ from flowlib import answer_all, check, new_repo, until, Workroom
 
 
 # fits: crates/workroom/src/engine/chat_files.rs crates/workroom/src/engine/work_file.rs crates/worktree/src/sharing.rs
-# seconds: 9
+# seconds: 55
 def team_files(base, others):
     """The files of a team chat are one set: what one agent leaves is there for the next, also where an agent changed the
     same file in its own chat; the page lists, shows and hands them over, and says under each answer which files it
