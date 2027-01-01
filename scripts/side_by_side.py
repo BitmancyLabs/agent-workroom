@@ -67,6 +67,24 @@ def place(command):
     return as_in_a_task.before() if page and not as_in_a_task.needs_the_network(page) else []
 
 
+PRINTING = threading.Lock()
+
+
+def one(command):
+    """Run a command and print its output whole. Gives the command, its exit code and its output."""
+    began = time.time()
+    r = subprocess.run(place(command) + shlex.split(command), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    with PRINTING:
+        print(f"---- {command} ({time.time() - began:.0f} s, exit code {r.returncode})\n{r.stdout}", end="", flush=True)
+    return command, r.returncode, r.stdout
+
+
+def run_all(commands, jobs):
+    """What `one` gives for each command, `jobs` at a time, begun in their order."""
+    with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
+        return list(pool.map(one, commands))
+
+
 def main(argv):
     jobs, shard, again = 4, None, False
     while argv[:1] and argv[0] in ("--jobs", "--shard", "--second-go"):
@@ -84,18 +102,7 @@ def main(argv):
     if shard:
         argv = split(argv, command_weight, shard[1])[shard[0] - 1]
     argv = sorted(argv, key=lambda c: -command_weight(c))
-    lock = threading.Lock()
-
-    def one(command):
-        began = time.time()
-        r = subprocess.run(place(command) + shlex.split(command), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        with lock:
-            print(f"---- {command} ({time.time() - began:.0f} s, exit code {r.returncode})\n{r.stdout}", end="", flush=True)
-        return command, r.returncode, r.stdout
-
-    with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
-        ended = list(pool.map(one, argv))
-    failed = [(c, output) for c, code, output in ended if code != 0]
+    failed = [(c, output) for c, code, output in run_all(argv, jobs) if code != 0]
     if again and failed:
         failed = second_go(failed, one)
     # Each command that failed, with the checks it said failed again below it: the end of a long run's output is

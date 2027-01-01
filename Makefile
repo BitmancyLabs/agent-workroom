@@ -4,7 +4,7 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := ci
 PYTHON ?= python3
 
-.PHONY: setup ci hooks public design test-checks test-web web web-deps page-built readme-shots rust test-phone test-fence test-flow test-page test-install licences given-up pr run install uninstall dist
+.PHONY: setup ci hooks public design test-checks test-web web web-deps page-built readme-shots rust test-phone test-fence test-flow test-page test-fresh test-install licences given-up pr run install uninstall dist
 
 # Turn the git hooks on for this clone. A contributor needs nothing else. A maintainer passes the list of private
 # names and the leak gate:  make setup PRIVATE_NAMES_FILE=/path/to/list LEAK_GATE=/path/to/gate
@@ -133,6 +133,13 @@ PAGE_SHARD ?=
 test-page: page-built
 	cargo build --locked --workspace
 	$(PYTHON) scripts/side_by_side.py --second-go --jobs $(PAGE_JOBS) $(if $(PAGE_SHARD),--shard $(PAGE_SHARD)) $(foreach f,crates/workroom/tests/page.mjs $(sort $(wildcard crates/workroom/tests/pages-*.mjs)),"node $(f) target/debug/workroom")
+
+# The flow parts and page tests whose own file this branch's commits add or alter, several times each (scripts/fresh_tests.py).
+# Not part of `make ci`: it compares with main, and on main there is nothing to compare with. CI runs it in a job of its own.
+test-fresh:
+	@names=$$($(PYTHON) scripts/fresh_tests.py --list); if [ -n "$$names" ]; then \
+	  $(MAKE) --no-print-directory page-built; cargo build --locked --workspace; \
+	  $(PYTHON) scripts/fresh_tests.py target/debug/workroom; fi
 
 # Every tab, button and menu of the page tapped as a finger taps it, on phone sizes, in Chromium and, where it is
 # installed, WebKit (Safari's engine). CI installs WebKit; elsewhere a missing WebKit is said and skipped.

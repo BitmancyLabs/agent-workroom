@@ -23,7 +23,8 @@ class TestMakeCi(unittest.TestCase):
         in_ci = [w for line in re.findall(r"^\s*run: make (.*)$", workflow, re.M) for w in line.split()]
         local = ci_targets_of_the_makefile()
         self.assertEqual(sorted(local), sorted(set(local)), "a target is run twice")
-        self.assertEqual(sorted(local), sorted(in_ci))
+        # test-fresh compares a change with main, so it is no check of a tree by itself (the Makefile says why).
+        self.assertEqual(sorted([*local, "test-fresh"]), sorted(in_ci))
 
     def test_the_quick_checks_run_before_the_long_ones(self):
         local = ci_targets_of_the_makefile()
