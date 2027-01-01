@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "08:57",
+  "kind": "fixed",
+  "title": "A check online is not given up because GitHub is busy",
+  "body": "Where your project's check runs on GitHub, only the time its jobs run counts now, not the time they wait for a free machine. The task says when they wait, and after six hours of that the check ends and says why.",
+  "open": "",
+  "moved": []
+}

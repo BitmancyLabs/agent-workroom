@@ -484,8 +484,7 @@ copy of your files. What it wrote comes back through one checked path, and you r
    A project can have its check run in its own CI on GitHub instead (`engine/check_ci.rs` and `engine/check_ci/`, `check_ci`), when you turn
    it on: Workroom makes a commit of the task commit's files by your git identity, pushes it as you, with your git
    hooks, to `workroom-check/tN` on the project's GitHub remote (made new each time, deleted once read), waits
-   for that commit's checks and check suites (`gh api` on the repository the push went to, as long as a check may take, `machine.command_minutes`, and
-   as long again before that where GitHub is slow to begin the commit's run), and
+   for that commit's checks and check suites (`gh api` on the repository the push went to), and
    reads a failed GitHub Actions job's log for what failed. Handed over of it are the lines that said something
    failed, the first of them with a few lines around (8 before and 5 after, so a deep traceback lacks its outer
    frames), then the last 25 lines up to the end of the step that failed (the log's last
@@ -502,16 +501,18 @@ copy of your files. What it wrote comes back through one checked path, and you r
    sent to the agent, and its page is shown to you. A failure of the code's own beside it goes back as ever, with its
    own log only. Your CI must run on pushes to `workroom-check/*`; when no check starts within 4 minutes and GitHub
    has made no run of the commit, the check could not run. A run that GitHub has made and not begun, because its
-   machines are all taken or an earlier run of the branch goes first, is waited for (as long again at most): the task
-   says that the check has not begun yet, and the time of the run itself counts from when its first check is
-   there. Until the commit's run is found, the task says which stretch the check is in and since when (fetching the
+   machines are all taken or other runs go first, is waited for, and the task says that the check has not begun yet.
+   The limit, `machine.command_minutes`, is for the time the project's checks run; waiting for a free machine, or for
+   other runs to go first, does not count, and is given up after six hours in all. Where nothing of the check has run
+   for 4 minutes and something is left, the task says once that it waits. Until the commit's run is found, the task says which stretch the check is in and since when (fetching the
    base, asking the remote for an old branch, taking that away, pushing, waiting for a run), once that has lasted 5
    seconds; the check's output keeps how long each took. Each of these calls has five minutes. One that runs out is
    noted there, with how long it was waited for. A fetch, a question or a taking away that runs out is passed by, but
    for a fetch in a project whose base was never fetched: then the check could not run. A push that runs out is named
    in the error.
-   If the wait for a machine runs out, the check ends with an error that says so, and Workroom asks GitHub to
-   cancel the run (the error says when GitHub did not). A run that ended without a check, as one cancelled before it
+   If either time runs out, the check ends with an error that says which, and Workroom asks GitHub to cancel the
+   runs of the jobs that are left, or all of the commit's where no job is (the error or the check's output says when
+   GitHub did not). Beside such a job, another workflow's run that has no job yet may still begin, and is not read. A run that ended without a check, as one cancelled before it
    began does, ends the check with an error that says that; so does GitHub not saying, four times in a row, which
    runs the commit has.
    A project that checks in its CI can also have the CI run what failed once more, for tests that fail now and then

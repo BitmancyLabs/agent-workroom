@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "06:24",
+  "kind": "fixed",
+  "title": "What you wrote to a step stands in the conversation",
+  "body": "What you wrote to a step of an item now stands in the conversation as your own message, between the lines before and after it. A group of Workroom's lines shows the time of the note whose words its line shows.",
+  "open": "",
+  "moved": []
+}

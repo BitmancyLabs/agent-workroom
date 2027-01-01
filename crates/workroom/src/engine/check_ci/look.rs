@@ -71,7 +71,7 @@ impl Engine {
             ".workflow_runs[] | .status",
         )?;
         let others = ask(format!("commits/{commit}/status?"), ".statuses[] | .state")?;
-        if runs.iter().any(|r| !r.2)
+        if runs.iter().any(|r| !r.2.ended())
             || made.lines().any(|l| l.trim() != "completed")
             || others.lines().any(|l| l.trim() == "pending")
         {
