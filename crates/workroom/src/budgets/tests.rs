@@ -823,6 +823,7 @@ fn a_turn_that_reported_no_cost_is_unknown_and_never_zero() {
         [Unknown {
             account: "copilot".into(),
             turns: 2,
+            searches: 0,
             why: "it reports no cost".into()
         }]
     );
@@ -1023,6 +1024,135 @@ fn usage_is_added_up_by_account_org_item_model_and_day_with_what_was_not_reporte
             && table.contains("cost: 1, tokens: 1"),
         "{table}"
     );
+}
+
+/// A turn of account "copilot" for task 1 (1 USD, 10 tokens), and the numbers of four searches it asked for through
+/// "claude": one that said all (0.5 USD, 30 tokens), one that said nothing, one whose program never started, and one that
+/// still runs, with 0.25 USD and no tokens said so far.
+fn searched(conn: &Connection, now: i64) -> [i64; 4] {
+    ran(
+        conn,
+        1,
+        1,
+        "acme",
+        "copilot",
+        "build",
+        now,
+        Some(1.0),
+        Some(10),
+    );
+    let of = Turn {
+        task_id: 1,
+        org: "acme".into(),
+        account: "claude".into(),
+        workflow: "build".into(),
+        ..Turn::default()
+    };
+    let ids = [0; 4].map(|_| search_start(conn, &of, 1, now).unwrap());
+    let said = Reported {
+        model: "small".into(),
+        tokens: Some(Tokens {
+            input: 20,
+            output: 10,
+            ..Tokens::default()
+        }),
+        cost_usd: Some(0.5),
+        ..Reported::default()
+    };
+    let nothing = Reported::default();
+    search_end(conn, ids[0], "done", &said, now + 5).unwrap();
+    search_end(conn, ids[1], "failed", &nothing, now + 5).unwrap();
+    search_end(conn, ids[2], NOT_STARTED, &nothing, now + 5).unwrap();
+    let so_far = Reported {
+        cost_usd: Some(0.25),
+        ..Reported::default()
+    };
+    search_so_far(conn, ids[3], &so_far).unwrap();
+    ids
+}
+
+#[test]
+fn a_search_counts_on_its_task_and_the_account_that_searched_and_is_no_turn() {
+    let conn = meter();
+    db::migrate(&conn).unwrap();
+    let now = at("2026-12-15T12:00:00+00:00[UTC]");
+    searched(&conn, now);
+    let of = |scope: &str, measure: &str, item: Option<i64>| {
+        let b = Budget::parse("b", &text(scope, measure, "100", "total")).unwrap();
+        status(&conn, &b, item, now, &nowhere()).unwrap()
+    };
+    let used = |scope: &str, measure: &str, item| {
+        let s = of(scope, measure, item);
+        (s.spent, s.turns)
+    };
+    assert_eq!(used("account:claude", "usd", None), (0.75, 0));
+    assert_eq!(used("account:copilot", "usd", None), (1.0, 1));
+    assert_eq!(used("item", "usd", Some(1)), (1.75, 1));
+    assert_eq!(used("workflow:acme/build", "tokens", None), (40.0, 1));
+    assert_eq!(used("org:acme", "turns", None), (1.0, 1));
+    assert_eq!(used("account:claude", "turns", None), (0.0, 0));
+    // The one that ended and said nothing is not known, which is not 0. One that runs or never started is not missing.
+    let unknown = of("org:acme", "usd", None).unknown;
+    assert_eq!(unknown.len(), 1);
+    assert_eq!((unknown[0].turns, unknown[0].searches), (0, 1));
+    assert!(!unknown[0].why.is_empty());
+    let b = Budget::parse("b", &text("org:acme", "usd", "100", "total")).unwrap();
+    let line = budget_line(&view(&conn, &b, now, &nowhere()).unwrap());
+    assert!(line.contains("what 1 search used is not known"), "{line}");
+
+    let by = |by: &str| usage(&conn, by, 0, &tz("UTC"), None, None, &nowhere()).unwrap();
+    let accounts = by("account");
+    let claude = &accounts[0];
+    assert_eq!(claude["account"], "claude");
+    assert_eq!(
+        ["turns", "running", "turns_without_cost", "searches"].map(|k| claude[k].as_i64()),
+        [Some(0), Some(0), Some(0), Some(4)]
+    );
+    assert_eq!(
+        ["searches_without_cost", "searches_without_tokens"].map(|k| claude[k].as_i64()),
+        [Some(1), Some(1)]
+    );
+    assert_eq!(
+        (&claude["cost_usd"], &claude["input_tokens"]),
+        (&json!(0.75), &json!(20))
+    );
+    let item = &by("item")[0];
+    assert_eq!(
+        (&item["cost_usd"], &item["turns"]),
+        (&json!(1.75), &json!(1))
+    );
+    assert!(by("model").iter().any(|r| r["model"] == "small"));
+    let table = usage_table("account", &accounts);
+    assert!(table.contains("With what 4 searches used"), "{table}");
+    let lines = not_known_lines(&not_known(&conn, 0, None, None).unwrap());
+    assert!(lines.contains("cost of 1 search of claude: "), "{lines}");
+}
+
+#[test]
+fn a_search_cut_by_a_stop_keeps_what_it_had_used_and_says_why_for_the_rest() {
+    let conn = meter();
+    db::migrate(&conn).unwrap();
+    let now = at("2026-12-15T12:00:00+00:00[UTC]");
+    let ids = searched(&conn, now);
+    meter_recover(&conn, now + 9).unwrap();
+    let row = |id: i64| {
+        db::one(&conn, "SELECT * FROM searches WHERE id = ?1", [id])
+            .unwrap()
+            .unwrap()
+    };
+    let cut = row(ids[3]);
+    assert_eq!(
+        (&cut["state"], &cut["ended_ts"], &cut["cost_usd"]),
+        (&json!("interrupted"), &json!(now + 9), &json!(0.25))
+    );
+    assert_eq!(
+        (&cut["no_cost"], &cut["no_tokens"]),
+        (&json!(""), &json!(SEARCH_CUT))
+    );
+    // Those that had ended stay as they were, and a word that comes too late changes nothing.
+    assert_eq!(row(ids[0])["ended_ts"], json!(now + 5));
+    search_end(&conn, ids[3], "done", &Reported::default(), now + 20).unwrap();
+    assert_eq!(row(ids[3]), cut);
 }
 
 #[test]

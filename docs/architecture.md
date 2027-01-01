@@ -399,6 +399,8 @@ copy of your files. What it wrote comes back through one checked path, and you r
    holds nothing does not stand in the way of that (`check::nobodys`).
    A run goes on by itself (`engine/check_line.rs`): the call that asked for it comes back once the work copy was read
    and 3 more seconds passed, with the result or with the run's number, and the agent gets the result with `wait_for`.
+   A wait for a run also comes back when another run that the agent asked for in the same turn has ended without passing
+   and no answer has told it so yet, and names that run: Claude Code gives the answers of a step only when the last is back.
    Runs of one task use the same folders, so they go one after the other; one asked for while another goes waits in
    line, and the agent is told so at once, and behind which. A run that still waits when the turn ends is not made; one
    that goes ends by itself, and the next turn can still ask for its result. When a person stops the agent, or finishes or
@@ -752,14 +754,19 @@ copy of your files. What it wrote comes back through one checked path, and you r
    was shown (`online` in `POST /api/tasks/N/merge`), and is refused where the work goes elsewhere by now; the line keeps
    it too (`finish_line.goes`), and a task whose work would go another way when its turn comes leaves. In its turn in
    the line, what they read is sent as one commit in their name on the newest version online (`worktree::for_online`),
-   with their own sign-in and their git hooks, on a branch of its own, and a pull request is opened. More work
+   with their own sign-in and their git hooks, on a branch of its own, and a pull request is opened. Where that push
+   fails, what git and the hooks printed (keys taken out, 1,500 characters at most) is in the task's conversation, under
+   Details, and in the task's status (`finish_line.printed`), which `workroom task` prints: it may hold the very name a
+   hook found, so the pull request, the record, the bell and what Workroom tells an agent by itself do not get it. More work
    for it follows what is on that branch, never by force, and what others added there has to be in the task first (Update
    brings it). Then the task leaves the line and has a row in `pull_requests`, so nobody waits behind it. A task that
    changed several projects (`engine/finish_parts.rs`) goes in nowhere while one of them sends its work online: its page
    says so, and what to choose. What the pull request says (`engine/pull_text.rs`) goes with the press too (`says`: a title
    and a text, or `draft`, the name of the words its caller was shown) and is kept in the line (`finish_line.says`): what
    stood there is what is sent, and a press without words sends the task's title and a fixed sentence, never a draft that
-   nobody was shown. The task's agent only drafts, with its tool `pull_request_text` (table `pull_texts`); names in a
+   nobody was shown. Words that nobody wrote say that a person read the change, or that a program sent it, by who sends
+   the request (`engine/maker.rs`, `Sender`); of a press without words they say neither.
+   The task's agent only drafts, with its tool `pull_request_text` (table `pull_texts`); names in a
    draft are marked as code, as GitHub would tell them, or start a program, with the person's rights; a draft where
    that fails is refused. The person's own words are not replaced by a draft. Refused are what looks like a key,
    characters that change how a text reads, and words in the title that keep GitHub's checks from running. A pull
@@ -2019,6 +2026,10 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
   a `.mcp.json` in the work copy, the program's own lists and a plugin's are not loaded. With no tools there is no
   list and no server. An ACP agent is given the same servers in `session/new`. A tool that is gone from the settings, or whose program is not there, stops the task: it is not run
   with fewer.
+- **A settings file caught while it is being saved is not taken.** Many editors empty the file and then write it, so a
+  blank or missing one is taken only when it is still so two seconds after it was first found, and one that changes while it
+  is read is read again (`engine/half_saved.rs`). Until then the settings from before hold, nothing is taken back, and a save on the page
+  is refused. Workroom writes the file in one step, and one with nothing set holds a comment.
 - **An "always allow" holds for what a tool was.** A change or removal of a tool, on the page or in the file (seen
   when Workroom next reads it), takes out every "always allow" for its tools, and the ACP agents' answers by kind of
   the tasks that have it and of their projects; a request asked before the change is allowed once at most. Each
@@ -2026,10 +2037,15 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
   A tool that becomes every agent's, or stops being so, takes out the ACP agents' answers by kind of every task and
   project, since "other" would now cover it. One taken from a named agent on the page takes its answers out too
   (`change_named_agent`): given again, it asks first.
+- **A change is found also when Workroom was stopped.** The database keeps what the answers were given for: a digest of
+  each tool, and each project's organization (`engine/taken_up.rs`). What differs from the settings is taken back at the
+  start and whenever the file is read again. If that fails the clock tries again, and until it is done no answer and no
+  shared folder is used. The digests are keyed with `answers.key` of the data folder (0600, in no backup), so a copy of
+  the database does not help to guess a short password in a tool's `env`; without it every tool counts as changed.
 - **An "always allow" holds in one organization.** A project that the settings file puts in another one (seen when it is
   next read, whoever changed it) loses its answers and its tasks', and the folder shares that now cross organizations
-  (`Engine::projects_moved`); the entry is `project.left_behind`. Workroom compares the file with what it read before, so
-  a move made while it is stopped is not seen.
+  (`Engine::projects_moved`); the entry is `project.left_behind`. A move made while Workroom is stopped is
+  seen at the next start; one there and back meanwhile is not.
 - **A project whose tasks may change another one** (not to be used yet) is a row of `project_links`, which only a person's
   request writes (`engine/together.rs`). It holds one way, between two projects of one organization of which neither is
   archived, and that is asked each time it is used, so a move that was not seen gives nothing away. A move that was
@@ -2222,6 +2238,13 @@ every session has that server, for `read_web_page` ([below](#web-search-and-web-
   work copy, and refuses when any differs; the record names the coordinator, and a message opens the task again. It
   refuses too once the person has written to the task or was given it, and while a message waits for the task.
   `flow_whose_move.py` and `engine/finish_line_tests.rs` hold that it cannot close a task of the person's.
+  It can also have a task it started go on: `restart_task` where the task stopped by itself, `send_back_task` where it is
+  ready (`engine/actions/by_lead.rs`). Before, only the person could. Both are refused while it may only propose, and for
+  a task that a script or a named driver has taken up since. Workroom tells a task that stopped by itself from
+  one that waits for the person by a mark it keeps when a turn fails or gives no outcome, not by the words shown; every
+  wait without it, a task the person stopped, one they finished and one whose work is online are refused. At most 3
+  times a task, both together, and what it says is an agent's message that approves nothing.
+  `crates/workroom/tests/flow_lead_again.py` holds it.
 - **What is put aside is decided in one place.** `tasks.later` keeps until when and what the task waited for then
   (`engine/later.rs`); `engine/whose_move.rs` asks it before it says that a task is the person's move, so the page, the
   counts, the bell and `workroom task` agree without a rule of their own. The look at moves that runs each second brings

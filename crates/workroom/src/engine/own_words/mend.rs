@@ -248,25 +248,6 @@ impl Engine {
         self.notice_ready(&task, format!("own-words-{task_id}-{last}-{tree}"), words);
     }
 
-    /// The last turn of the task's agent, and how it stands or ended; empty when it has had none.
-    fn last_turn(&self, task_id: i64) -> (i64, String) {
-        self.db(|c| {
-            db::one(
-                c,
-                "SELECT t.id, t.state FROM turns t JOIN sessions s ON s.id = t.session_id \
-                 WHERE s.task_id = ?1 AND s.role = 'author' ORDER BY t.id DESC LIMIT 1",
-                params![task_id],
-            )
-        })
-        .ok()
-        .flatten()
-        .map(|t| {
-            let state = t["state"].as_str().unwrap_or("");
-            (t["id"].as_i64().unwrap_or(0), state.to_string())
-        })
-        .unwrap_or_default()
-    }
-
     /// How often the rules went back to the agent since the person last wrote. A turn that was started again counts once:
     /// the message names its round.
     fn own_words_rounds(&self, task_id: i64) -> i64 {

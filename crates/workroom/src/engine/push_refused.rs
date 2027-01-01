@@ -106,6 +106,13 @@ pub(super) fn hook_words(output: &str) -> Option<String> {
     })
 }
 
+/// `why` for a place that has no Details to look under: without the half sentence that points there, here and in
+/// `check_ci::push_refused_words`.
+pub(super) fn without_details(why: &str) -> String {
+    why.replace(". Its words are under Details", "")
+        .replace(". What git said is under Details", "")
+}
+
 /// `OWNER/REPO` and `USER` from git's `Permission to OWNER/REPO.git denied to USER.`
 fn denied_to(output: &str) -> Option<(String, String)> {
     output.lines().find_map(|line| {

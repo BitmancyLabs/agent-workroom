@@ -131,6 +131,7 @@ mod glance;
 mod goals;
 mod going_round;
 mod guidance;
+mod half_saved;
 mod health;
 mod holds;
 mod how_runs;
@@ -242,6 +243,7 @@ mod starting;
 mod starts_after;
 mod stopping;
 mod suggestions;
+mod taken_up;
 mod taking_back;
 mod task_agent;
 mod task_facts;
@@ -844,6 +846,9 @@ pub struct Config {
     /// The agents as the settings said when this program started. The engine reads them again when the settings file
     /// changes (`Engine::agents`).
     pub agents: crate::settings::Agents,
+    /// The settings file as it was before `agents` were read from it: what comes until the engine is open can take
+    /// minutes, and a change in them is read then.
+    pub(crate) settings_seen: Seen,
     /// The settings given on the command line (`--home`, `--port`), and every setting as this program started with
     /// it. The Settings panel compares the file with them to say what a restart would change: only where the page is
     /// served from (`settings::Setting::at_start`).
@@ -1277,6 +1282,7 @@ pub struct Engine {
     agents: Mutex<(Seen, Arc<crate::settings::Agents>, Option<String>)>,
     /// Held while what a changed settings file no longer allows is taken back ([`Engine::agents`]).
     taking_back: taking_back::TakingBack,
+    half_saved: half_saved::HalfSaved,
     /// Tasks whose workflow is acting now (`actions/`): one chain of actions at a time for each.
     flowing: Mutex<HashSet<i64>>,
     /// How often a task was put into `flowing` or taken out of it, counted while `flowing` is held: a read that
@@ -1354,6 +1360,11 @@ pub struct Engine {
 pub(crate) struct Seen(Vec<Option<[i64; 7]>>);
 
 impl Seen {
+    /// The settings file, taken before it is read: a change from then on is one that was not read.
+    pub(crate) fn of_settings() -> Seen {
+        Seen::of(&crate::settings::file_path().into_iter().collect::<Vec<_>>())
+    }
+
     /// The same without the status-change time, for SQLite's files: a reader that opens the database changes that
     /// time on its write-ahead log without writing to it. A write still moves the modification time.
     pub(crate) fn written(paths: &[PathBuf]) -> Seen {

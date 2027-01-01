@@ -64,7 +64,7 @@ impl Engine {
         let store = Store::open(&crate::paths::db_file(&home))?;
         let recorder = Recorder::open(crate::paths::record_file(&home), store, Waits::default())?;
         let agents = (
-            Seen::of(&crate::settings::file_path().into_iter().collect::<Vec<_>>()),
+            cfg.settings_seen.clone(),
             Arc::new(agents_now),
             login_problem,
         );
@@ -114,6 +114,7 @@ impl Engine {
             offers: Mutex::new(probe::Offers::default()),
             agents: Mutex::new(agents),
             taking_back: taking_back::TakingBack::default(),
+            half_saved: half_saved::HalfSaved::default(),
             flowing: Mutex::new(HashSet::new()),
             flow_changes: AtomicUsize::new(0),
             step_room: Mutex::new(()),
@@ -147,6 +148,7 @@ impl Engine {
             clash_counts: Mutex::new(HashMap::new()),
         });
         let _ = engine.me.set(Arc::downgrade(&engine));
+        let left = engine.left_by_stop()?; // Before the first write: what follows changes these rows.
         let me = Arc::downgrade(&engine);
         engine.recorder.when_changed(move || {
             if let Some(engine) = me.upgrade() {
@@ -166,7 +168,7 @@ impl Engine {
             }),
         )?;
         engine.database_steps_to_record();
-        let cut_checks = engine.forget_running_checks();
+        let cut_checks = engine.forget_running_checks(&left.checks);
         engine.forget_running_quick_checks();
         // Before anything runs: a run of an agent's that the last stop ended is closed in its conversation.
         engine.close_open_runs();
@@ -176,14 +178,14 @@ impl Engine {
         engine.load_same_work();
         // The page does not wait for the work of turns the last stop cut: those tasks are left out of what follows
         // here, and each has it done once its own work is back (`recover.rs`).
-        let cut_turns = engine.cut_turns();
+        let cut_turns = engine.cut_turns(&left);
         engine.drop_cut_copies();
-        // Before anything else can happen to a task whose work was going into its project.
-        engine.finish_after_restart();
+        engine.finish_after_restart(&left.finishes);
         engine.drop_cut_making();
         engine.start_track();
         // A project may have moved to another organization while Workroom was stopped.
         engine.directions_at_start();
+        engine.take_back_rest();
         // The settings may run other programs than when Workroom stopped: before anything starts a turn or reads a list.
         engine.settle_programs(None);
         engine.flow_recover(None);

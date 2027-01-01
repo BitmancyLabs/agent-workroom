@@ -510,6 +510,11 @@ impl Engine {
     pub fn stop(&self, task_id: i64) -> R<Value> {
         let line = self.finish_stopped(task_id);
         let ran = self.stop_running(task_id);
+        // The project's coordinator does not start what they stopped (`actions/by_lead.rs`), until a turn has begun since.
+        if ran.is_ok() || matches!(line, Ok(Some(_))) {
+            let turn = self.last_turn(task_id).0;
+            self.flow_keep(task_id, task_facts::STOPPED, &json!({"turn": turn}));
+        }
         match (ran, line) {
             (Ok(ran), Ok(Some(left))) => Ok(json!({"ok": true, "stopped": [ran, left]})),
             (Ok(ran), _) => Ok(json!({"ok": true, "stopped": [ran]})),

@@ -577,6 +577,7 @@ impl Engine {
     fn task_shares_rows(&self, project_id: i64, task_id: i64) -> R<Vec<Value>> {
         // A change of the settings file that takes some back is taken up first ([`Engine::projects_moved`]).
         self.agents();
+        self.taking_back.known()?;
         let kept = self.db(|c| {
             db::rows(
                 c,

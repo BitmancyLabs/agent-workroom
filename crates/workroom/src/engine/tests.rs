@@ -23,6 +23,7 @@ pub(super) fn engine_with(
             fence_bin: PathBuf::from("/bin/true"),
             program_bin: PathBuf::from("/bin/true"),
             agents,
+            settings_seen: Seen::of_settings(),
             flags: Vec::new(),
             settings_at_start: Vec::new(),
             page_port: None,
@@ -1045,6 +1046,7 @@ fn a_restart_waits_for_the_command_that_runs_and_starts_no_new_one() {
     assert!(build.is_some());
     let waited = |e: &Engine| -> Vec<(i64, String, bool)> {
         e.still_at_work()
+            .0
             .iter()
             .map(|w| {
                 let runs = w["runs"].as_str().unwrap_or("").to_string();
@@ -1175,7 +1177,7 @@ fn a_restart_waits_for_a_check_beside_a_turn_of_the_same_task() {
     };
     assert!(eng.restart_ask(ask, How::InPlace, 0).unwrap());
     let waited = |task: i64| {
-        let all = eng.still_at_work();
+        let (all, _) = eng.still_at_work();
         let own = all.into_iter().find(|w| w["task"] == task).unwrap();
         (
             own["what"].as_str().unwrap().to_string(),

@@ -11,7 +11,8 @@ import { act, api, type ApiError } from "../lib/api";
 import { toast } from "../lib/toast";
 import { isAside } from "../lib/move";
 import { capital, choiceWaits, combiner, doneNothingLeft, finishBack, finishLeft, finishPlace, finishWaits, lineOf, plural, short } from "../lib/words";
-import { CLOSE_TITLE, CLOSED } from "./done";
+import { CLOSED } from "./done";
+import { CLOSE_TITLE, hasCheck } from "./offers";
 import { sentWords, useOnlineAsk, type Words } from "./onlineAsk";
 import { StatePill } from "./pills";
 import { partsOf } from "./Diff";
@@ -27,10 +28,6 @@ const commandsAfter = (diff: any, folder: string) =>
 // In a project whose check waits for Finish: it runs first, and nothing goes in before it has passed.
 const checkFirst = (diff: any) =>
   (diff?.check_first ? " First the project's full check runs on exactly this work, and the task waits in line for it. Once it has passed, the work goes in by itself; if it fails, nothing goes in." : "");
-
-/** Whether "Run the check" has something to run, by the task's view. Of a task that changes several projects the check may
- *  be another project's: one that ran says so. */
-export const hasCheck = (v: any) => !!v.project.check_command || !!(v.task.also?.length && v.check);
 
 // Work whose check did not pass on it goes in all the same when the person says so: named before anything else. Where it
 // failed on this version and can run again (`again`, set in `useFinish`), that way comes first. It says to finish once the

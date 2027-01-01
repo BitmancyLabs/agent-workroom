@@ -284,10 +284,14 @@ try {
   // ------------------------------------------------------------------------------------------------- what the server gives
   // Asked for one organization, an answer holds nothing of the other, and says only how much there is. Some have no word
   // of their own here: Default's project is not called after it, and the other's left its workspace when it moved.
-  const plain = ["org", "account", "project", "workspace"].map((by) => `usage?by=${by}`);
+  // The usage ones ask from 2020-01-01, so that a turn made before the first of this month is still in the answer. The
+  // two lists below are built from this one helper on purpose: the check lets an answer without the organization's word
+  // stand only when `plain` holds the very address it was asked with.
+  const usage = (by) => `usage?by=${by}&since=2020-01-01`;
+  const plain = ["org", "account", "project", "workspace"].map(usage);
   for (const org of ["default", LAB]) {
     const { word, other, name } = OF[org];
-    for (const p of ["notices", "record?limit=2000", "budgets", "usage?by=item", "usage?by=org", "usage?by=account", "usage?by=project", "usage?by=workspace", "find?q=said"]) {
+    for (const p of ["notices", "record?limit=2000", "budgets", usage("item"), usage("org"), usage("account"), usage("project"), usage("workspace"), "find?q=said"]) {
       const answer = await get(`/api/${p}${p.includes("?") ? "&" : "?"}org=${org}`);
       if (answer.entries) answer.entries = answer.entries.filter((e) => e.action !== "consent.accept");
       const said = JSON.stringify(answer), at = said.search(new RegExp(other, "i"));

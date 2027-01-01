@@ -6,7 +6,8 @@
 //! price list and works out no price. The row is filled as the turn's calls go by ([`meter_so_far`]), so a turn that is
 //! cut keeps what was counted until then; how a turn's own is told from a program's running total is in [`Count`].
 //! What a program did not say is stored as unknown (SQL `NULL`) with the reason in words (`no_cost`, `no_tokens`),
-//! never as 0.
+//! never as 0. What a search through an account uses has rows of its own (`searches.rs`): its cost and its tokens count
+//! with those of the turns, and it is not a turn.
 //!
 //! **A budget** is a table of the settings file, which is the machine's and not an organization's, because it is
 //! about the person's money:
@@ -45,6 +46,9 @@ mod periods;
 pub use periods::*;
 mod places;
 pub use places::*;
+mod searches;
+#[cfg_attr(not(test), allow(unused_imports))]
+pub use searches::*;
 mod usage;
 pub use usage::*;
 mod used;

@@ -234,6 +234,7 @@ impl Engine {
             subject,
             mut detail,
         } = change;
+        self.not_half_saved(before)?;
         settings::check_all(after, check_key)
             .map_err(|why| no(400, format!("not saved: {why}")))?;
         before_write(&mut detail)?;

@@ -8,6 +8,7 @@ use super::*;
 impl Engine {
     /// Take out the project "always allow" answers whose end is `now` or before.
     pub(super) fn lapse_tick(&self, now: i64) {
+        self.take_back_rest();
         let rows = self
             .db(|c| {
                 db::rows(

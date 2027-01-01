@@ -1,5 +1,5 @@
 // seconds: 12
-// fits: crates/workroom/web-app/src/task/TaskView.tsx
+// fits: crates/workroom/web-app/src/task/TaskView.tsx crates/workroom/web-app/src/task/SessionPane.tsx crates/workroom/web-app/src/task/replyBridge.ts
 // A reply that is written and not sent yet stays in its task's box (chat/drafts.ts): through another page, through
 // another task (which never shows it) and through a load of the page, with the files added to it while the page is open.
 // Sent, it is gone for good; refused after its page was left, it waits in the box; and signing out leaves none behind.

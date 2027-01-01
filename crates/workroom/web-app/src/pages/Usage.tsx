@@ -18,6 +18,7 @@ import { ListCard, ProblemNote, RowMenu } from "./accounts-shared";
 import { amount, bare, budgetWords, compact, dollars, NOT_KNOWN, PERIOD_WORDS, scopeWords, whole } from "@/lib/figures";
 import { StatePill } from "@/components/app/budgets-of";
 import { Field, FormDialog, Refusal, Segmented, TextInput } from "@/components/app/form";
+import { cannotWords, changedOf, measureHint, missingIn, newOf, orgOfScope, startOf, withAccount, withGone, type BForm, type ScopeKind } from "./budgetRules";
 
 // Usage and budgets: what the meter holds, added up (GET /api/usage), and the limits checked before each turn
 // (GET /api/budgets). Figures are what the agent programs reported, a running turn's as far as it has come: a turn whose
@@ -47,7 +48,6 @@ const BY: PickOption[] = [
 const BY_HEAD: Record<By, string> = { account: "Account", org: "Organization", workspace: "Workspace", project: "Project", model: "Last model", item: "Work item", day: "Day" };
 const KEYS = [["budgets"], ["usage"]];
 // Where a budget is changed: in the organization the server says it is in, which for one that was removed is the built-in one; one of an account, or of each item, is this computer's.
-const orgOfScope = (scope = "") => /^(?:org|workflow|workspace):([^/]+)/.exec(scope)?.[1];
 const placeOf = (b: { id: string; org?: string }, what = "", counts?: string) => {
   const org = b.org ?? counts, path = `/api/budgets/${encodeURIComponent(b.id)}${what}`;
   return org ? at(org, path) : path;
@@ -405,24 +405,32 @@ function ItemMeters({ b, called }: { b: Budget; called: string }) {
 
 // ------------------------------------------------------------------------------------------------- the forms
 
-type ScopeKind = "account" | "org" | "workspace" | "project" | "workflow" | "item";
-// `project`: its folder, by which the budget names it.
-type BForm = { id: string; scopeKind: ScopeKind; account: string; org: string; workflow: string; workspace: string; project: string; measure: Budget["measure"]; limit: string; period: Budget["period"]; tz: string; warn_at: string };
+type Set = <K extends keyof BForm>(k: K, v: BForm[K]) => void;
 
-function formOf(b: Budget | null, org: string): BForm {
-  const f: BForm = { id: "", scopeKind: "account", account: "", org, workflow: "", workspace: "", project: "", measure: "usd", limit: "", period: "month", tz: "", warn_at: "80" };
-  if (!b) return f;
-  const [kind, rest] = b.scope === "item" ? ["item", ""] : [b.scope.slice(0, b.scope.indexOf(":")), b.scope.slice(b.scope.indexOf(":") + 1)];
-  const sk = kind as ScopeKind;
+// What the form `f` can count, by name: those of its organization, and what it counted at the `start` also where that is gone.
+function useCountable(f: BForm, start: BForm, scope: Scope, every: ReturnType<typeof useOrg>["orgs"], its: string | undefined) {
+  // One that counts an organization stays with it: another organization's is a budget of its own.
+  const orgs = every.filter((o) => (its ? o.id === its : scope.shows(o.id) || o.id === f.org));
+  const workflows = useQuery<{ workflows: { id: string; name: string }[] }>({
+    queryKey: ["budget-workflows", f.org], enabled: f.scopeKind === "workflow" && !!f.org,
+    queryFn: () => api("GET", `/api/orgs/${encodeURIComponent(f.org)}/workflows`),
+  });
+  // Its workspaces and projects, by name. Those of an organization that is not open are read where all are shown.
+  const everyOrg = useEveryOrg(scope.every).data?.orgs;
+  const spacesOf = (id: string) => usableWorkspaces((scope.every ? everyOrg : every)?.find((o) => o.id === id));
+  const gone = (kind: ScopeKind, id: string, there: PickOption[]) => withGone(start.scopeKind === kind && start.org === f.org ? id : "", there);
+  const listed = projectsIn(scope.st, f.org) as { id: number; name: string; path: string }[];
+  const kinds: { value: ScopeKind; label: string }[] = [{ value: "account", label: "An account" }, { value: "org", label: "An organization" },
+    ...(f.scopeKind === "workspace" || orgs.some((o) => spacesOf(o.id).length) ? [{ value: "workspace" as const, label: "A workspace" }] : []),
+    { value: "project", label: "A project" }, { value: "workflow", label: "A workflow" }, { value: "item", label: "Each item" }];
   return {
-    ...f, id: b.id, scopeKind: sk, measure: b.measure, period: b.period, limit: String(b.limit), tz: b.tz ?? "", warn_at: String(b.warn_at),
-    account: sk === "account" ? rest : "", org: orgOfScope(b.scope) ?? b.org ?? org,
-    workspace: sk === "workspace" ? rest.split("/")[1] : "", project: sk === "project" ? rest : "",
-    workflow: sk === "workflow" ? rest.split("/").slice(1).join("/") : "",
+    kinds, orgs: withGone(its ? start.org : "", orgs.map((o) => ({ value: o.id, label: o.name, description: o.id }))),
+    // Null until they are read.
+    workflows: workflows.isPending ? null : gone("workflow", start.workflow, (workflows.data?.workflows ?? []).map((w) => ({ value: w.id, label: w.name, description: w.id }))),
+    spaces: gone("workspace", start.workspace, spacesOf(f.org).map((w) => ({ value: w.id, label: w.name ?? w.id, description: w.about || undefined }))),
+    projects: gone("project", start.project, listed.map((p) => ({ value: p.path, label: p.name, description: listed.some((o) => o.id !== p.id && o.name === p.name) ? p.path : undefined }))),
   };
 }
-const scopeOf = (f: BForm) => (f.scopeKind === "item" ? "item" : f.scopeKind === "account" ? `account:${f.account}` : f.scopeKind === "org" ? `org:${f.org}` : f.scopeKind === "project" ? `project:${f.project}` : f.scopeKind === "workspace" ? `workspace:${f.org}/${f.workspace}` : `workflow:${f.org}/${f.workflow}`);
-const bodyOf = (f: BForm) => ({ scope: scopeOf(f), measure: f.measure, limit: f.limit.trim(), period: f.period, tz: f.tz.trim(), warn_at: f.warn_at.trim() });
 
 // `scope`: the organizations and accounts it can count are the page's, the open one's unless all are shown.
 // `begin`: what a new one starts with. `called`: one that is there, in words.
@@ -431,132 +439,42 @@ function BudgetDialog({ budget, called, begin, scope, onClose }: { budget: Budge
   const { id: org, orgs: every } = useOrg();
   // The one it was opened in, also when another is opened meanwhile.
   const [opened] = useState(org);
-  const start = useMemo(() => {
-    const f = formOf(budget, opened);
-    if (!begin) return f;
-    return "workspace" in begin ? { ...f, scopeKind: "workspace" as const, workspace: begin.workspace }
-      : { ...f, scopeKind: "project" as const, project: projectsIn(scope.st, opened).find((p) => p.id === begin.project)?.path ?? "" };
-  }, [budget, opened, begin]); // eslint-disable-line react-hooks/exhaustive-deps
+  const start = useMemo(() => startOf(budget, opened, begin, projectsIn(scope.st, opened)), [budget, opened, begin]); // eslint-disable-line react-hooks/exhaustive-deps
   const [f, setF] = useState<BForm>(start);
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
-  const set = <K extends keyof BForm>(k: K, v: BForm[K]) => setF((s) => ({ ...s, [k]: v }));
-  const accounts = useAccounts({}, scope.every);
+  const set: Set = (k, v) => setF((s) => ({ ...s, [k]: v }));
+  const accounts = useAccounts({}, scope.every).data?.accounts ?? [];
   // What the chosen account's program can be counted in: a measure it never reports is not offered first.
-  const budgets = useBudgets().data;
-  const cannot = budgets?.cannot?.[f.scopeKind === "account" ? f.account : ""] ?? null;
-  const accountName = (accounts.data?.accounts ?? []).find((a) => a.id === f.account)?.label ?? f.account;
-  const pickAccount = (id: string) => setF((s) => {
-    const c = budgets?.cannot?.[id];
-    // Dollars is the form's first choice; for an account that can never be counted in them, turns are.
-    const measure = !editing && s.measure === "usd" && c?.usd_refused ? "turns" : s.measure;
-    return { ...s, account: id, measure };
-  });
-  // One that counts an organization stays with it: another organization's is a budget of its own.
-  const its = budget?.org;
-  const orgs = every.filter((o) => (its ? o.id === its : scope.shows(o.id) || o.id === f.org));
-  // What it counts now is a choice too when it is gone, in the organization that had it.
-  const goneOf = (now: string, there: PickOption[]): PickOption[] =>
-    (now && !there.some((o) => o.value === now) ? [...there, { value: now, label: now, description: "It is not there, or cannot be used" }] : there);
-  const orgOptions = goneOf(its ? start.org : "", orgs.map((o) => ({ value: o.id, label: o.name, description: o.id })));
-  const workflows = useQuery<{ workflows: { id: string; name: string }[] }>({
-    queryKey: ["budget-workflows", f.org], enabled: f.scopeKind === "workflow" && !!f.org,
-    queryFn: () => api("GET", `/api/orgs/${encodeURIComponent(f.org)}/workflows`),
-  });
-  // Its workspaces and projects, by name. Those of an organization that is not open are read where all are shown.
-  const everyOrg = useEveryOrg(scope.every).data?.orgs;
-  const spacesOf = (id: string) => usableWorkspaces((scope.every ? everyOrg : every)?.find((o) => o.id === id));
-  const gone = (kind: ScopeKind, id: string, there: PickOption[]): PickOption[] =>
-    goneOf(start.scopeKind === kind && start.org === f.org ? id : "", there);
-  const spaces = gone("workspace", start.workspace, spacesOf(f.org).map((w) => ({ value: w.id, label: w.name ?? w.id, description: w.about || undefined })));
-  const listed = projectsIn(scope.st, f.org) as { id: number; name: string; path: string }[];
-  const projects = gone("project", start.project, listed.map((p) => ({ value: p.path, label: p.name, description: listed.some((o) => o.id !== p.id && o.name === p.name) ? p.path : undefined })));
-  const kinds: { value: ScopeKind; label: string }[] = [{ value: "account", label: "An account" }, { value: "org", label: "An organization" },
-    ...(f.scopeKind === "workspace" || orgs.some((o) => spacesOf(o.id).length) ? [{ value: "workspace" as const, label: "A workspace" }] : []),
-    { value: "project", label: "A project" }, { value: "workflow", label: "A workflow" }, { value: "item", label: "Each item" }];
-  const missing: Partial<Record<keyof BForm, string>> = {};
-  if (tried) {
-    if (f.scopeKind === "account" && !f.account) missing.account = "Choose the account it counts.";
-    if (f.scopeKind === "workflow" && !f.workflow) missing.workflow = "Choose the workflow it counts.";
-    if (f.scopeKind === "workspace" && !f.workspace) missing.workspace = "Choose the workspace it counts.";
-    if (f.scopeKind === "project" && !f.project) missing.project = "Choose the project it counts.";
-    if (!f.limit.trim()) missing.limit = "Say how much: a number above 0.";
-  }
+  const cannot = useBudgets().data?.cannot;
+  const countable = useCountable(f, start, scope, every, budget?.org);
+  const missing = tried ? missingIn(f) : {};
   const save = async () => {
     setTried(true); setRefused(null);
-    const f2 = f;
-    if (!f2.limit.trim() || (f2.scopeKind === "account" && !f2.account) || (f2.scopeKind === "workflow" && !f2.workflow)
-      || (f2.scopeKind === "workspace" && !f2.workspace) || (f2.scopeKind === "project" && !f2.project)) return;
+    if (Object.keys(missingIn(f)).length) return;
     setBusy(true);
-    const body: Record<string, string> = bodyOf(f2);
     let res;
     if (editing) {
-      const before = bodyOf(start) as Record<string, string>;
-      const changed = Object.fromEntries(Object.entries(body).filter(([k, v]) => v !== before[k]));
-      if (!Object.keys(changed).length) { setBusy(false); onClose(); return; }
-      res = await send(placeOf(budget, "", f2.scopeKind === "account" || f2.scopeKind === "item" ? undefined : f2.org), changed, KEYS);
+      const changed = changedOf(start, f);
+      if (!changed) { setBusy(false); onClose(); return; }
+      res = await send(placeOf(budget, "", f.scopeKind === "account" || f.scopeKind === "item" ? undefined : f.org), changed, KEYS);
     } else {
-      res = await send(at(f2.org || org, "/api/budgets"), Object.fromEntries(Object.entries({ id: f2.id.trim(), ...body }).filter(([, v]) => v !== "")), KEYS);
+      res = await send(at(f.org || org, "/api/budgets"), newOf(f), KEYS);
     }
     setBusy(false);
     if (res.r) onClose(); else setRefused(res.error);
   };
-  const unit = f.measure === "usd" ? "US dollars" : f.measure === "tokens" ? "tokens" : "turns";
   return (
     <FormDialog id="budget-form" open onOpenChange={(o) => !o && onClose()} busy={busy} onSubmit={() => void save()} wide
       title={editing ? `Edit ${called}` : "Add budget"} submit={editing ? "Save" : "Add budget"}
       description="A limit on what agents use. It is checked before each turn it counts, from the next one; a running turn is never ended for it.">
-      <div className="grid gap-2">
-        <span className="text-sm font-semibold">What it counts</span>
-        <Segmented name="scope" label="What it counts" value={f.scopeKind} onChange={(v) => set("scopeKind", v)}
-          options={kinds} />
-        {f.scopeKind === "account" && (
-          <Choice label="Account" error={missing.account}>
-            <Picker name="budget-account" label="Account" placeholder="Choose an account" value={f.account} onChange={pickAccount} className="h-10 max-w-none"
-              options={(accounts.data?.accounts ?? []).filter((a) => scope.offers(a.orgs) || a.id === f.account).map((a) => ({ value: a.id, label: a.label, description: `${a.id} · ${a.kind_name}` }))} />
-          </Choice>
-        )}
-        {(f.scopeKind === "org" || f.scopeKind === "workflow" || ((f.scopeKind === "workspace" || f.scopeKind === "project") && orgOptions.length > 1)) && (
-          <Choice label="Organization">
-            <Picker name="budget-org" label="Organization" value={f.org} onChange={(v) => setF((s) => ({ ...s, org: v, workflow: "", workspace: "", project: "" }))} className="h-10 max-w-none"
-              options={orgOptions} />
-          </Choice>
-        )}
-        {f.scopeKind === "workflow" && (
-          <Choice label="Workflow" error={missing.workflow}>
-            <Picker name="budget-workflow" label="Workflow" placeholder={workflows.isPending ? "Loading…" : "Choose a workflow"} value={f.workflow} onChange={(v) => set("workflow", v)} className="h-10 max-w-none"
-              options={workflows.isPending ? [] : gone("workflow", start.workflow, (workflows.data?.workflows ?? []).map((w) => ({ value: w.id, label: w.name, description: w.id })))} />
-          </Choice>
-        )}
-        {f.scopeKind === "workspace" && (
-          <Choice label="Workspace" error={missing.workspace}>
-            <Picker name="budget-workspace" label="Workspace" placeholder="Choose a workspace" value={f.workspace} onChange={(v) => set("workspace", v)} className="h-10 max-w-none" options={spaces} />
-            <p className="text-xs text-muted-foreground">It counts the projects that are in the workspace now. One you put in later brings what its tasks made in this organization have used in the period.</p>
-          </Choice>
-        )}
-        {f.scopeKind === "project" && (
-          <Choice label="Project" error={missing.project}>
-            <Picker name="budget-project" label="Project" placeholder="Choose a project" value={f.project} onChange={(v) => set("project", v)} className="h-10 max-w-none" options={projects} />
-          </Choice>
-        )}
-        {f.scopeKind === "item" && <p className="text-xs text-muted-foreground">The limit holds for every work item, and each is counted by itself.</p>}
-      </div>
-      <div className="grid gap-2">
-        <span className="text-sm font-semibold">Measured in</span>
-        <Segmented name="measure" label="Measured in" value={f.measure} onChange={(v) => set("measure", v)}
-          options={[{ value: "usd", label: "Dollars" }, { value: "tokens", label: "Tokens" }, { value: "turns", label: "Turns" }]} />
-        <p className="text-xs text-muted-foreground">{f.measure === "usd" ? "The cost the program reported; Claude Code’s is its own estimate. A program that reports none is not counted." : f.measure === "tokens" ? "In, out and cache, as the program reported them." : "Turns of an agent, whatever they used: always countable."}</p>
-        {cannot && (f.measure === "usd" || f.measure === "tokens") && cannot[f.measure] && (
-          <p id="budget-cannot" data-refused={String(!!cannot[`${f.measure}_refused` as "usd_refused" | "tokens_refused"])} className="text-xs text-wb-s-amber">
-            {cannot[`${f.measure}_refused` as "usd_refused" | "tokens_refused"]
-              ? `${accountName} cannot be counted in ${f.measure === "usd" ? "dollars" : "tokens"}: ${cannot[f.measure]}. Count its turns${f.measure === "usd" && !cannot.tokens ? " or tokens" : ""} instead.`
-              : `${accountName} may not report ${f.measure === "usd" ? "a cost" : "tokens"}: ${cannot[f.measure]}. A budget in turns always counts.`}
-          </p>
-        )}
-      </div>
+      <CountsPart f={f} set={set} missing={missing} countable={countable} accounts={accounts.filter((a) => scope.offers(a.orgs) || a.id === f.account)}
+        onAccount={(id) => setF((s) => withAccount(s, id, cannot?.[id], editing))} onOrg={(v) => setF((s) => ({ ...s, org: v, workflow: "", workspace: "", project: "" }))} />
+      <MeasurePart measure={f.measure} set={set}
+        cannot={cannotWords(f.measure, cannot?.[f.scopeKind === "account" ? f.account : ""] ?? null, accounts.find((a) => a.id === f.account)?.label ?? f.account)} />
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Limit" error={missing.limit} hint={`In ${unit}${f.measure === "usd" ? "" : ", a whole number"}.`}>
+        <Field label="Limit" error={missing.limit} hint={`In ${f.measure === "usd" ? "US dollars" : `${f.measure}, a whole number`}.`}>
           {(p) => <TextInput {...p} name="limit" mono inputMode="decimal" placeholder={f.measure === "usd" ? "50" : f.measure === "tokens" ? "2000000" : "100"} value={f.limit} onChange={(e) => set("limit", e.target.value)} />}
         </Field>
         <Field label="Warn at" optional hint="A percent of the limit; 80 when left empty.">
@@ -585,6 +503,62 @@ function BudgetDialog({ budget, called, begin, scope, onClose }: { budget: Budge
       </Collapsible>
       <Refusal text={refused} />
     </FormDialog>
+  );
+}
+
+function CountsPart({ f, set, missing, countable, accounts, onAccount, onOrg }: {
+  f: BForm; set: Set; missing: ReturnType<typeof missingIn>; countable: ReturnType<typeof useCountable>;
+  accounts: { id: string; label: string; kind_name: string }[]; onAccount: (id: string) => void; onOrg: (id: string) => void;
+}) {
+  const { kinds, orgs, workflows, spaces, projects } = countable;
+  return (
+    <div className="grid gap-2">
+      <span className="text-sm font-semibold">What it counts</span>
+      <Segmented name="scope" label="What it counts" value={f.scopeKind} onChange={(v) => set("scopeKind", v)}
+        options={kinds} />
+      {f.scopeKind === "account" && (
+        <Choice label="Account" error={missing.account}>
+          <Picker name="budget-account" label="Account" placeholder="Choose an account" value={f.account} onChange={onAccount} className="h-10 max-w-none"
+            options={accounts.map((a) => ({ value: a.id, label: a.label, description: `${a.id} · ${a.kind_name}` }))} />
+        </Choice>
+      )}
+      {(f.scopeKind === "org" || f.scopeKind === "workflow" || ((f.scopeKind === "workspace" || f.scopeKind === "project") && orgs.length > 1)) && (
+        <Choice label="Organization">
+          <Picker name="budget-org" label="Organization" value={f.org} onChange={onOrg} className="h-10 max-w-none"
+            options={orgs} />
+        </Choice>
+      )}
+      {f.scopeKind === "workflow" && (
+        <Choice label="Workflow" error={missing.workflow}>
+          <Picker name="budget-workflow" label="Workflow" placeholder={workflows ? "Choose a workflow" : "Loading…"} value={f.workflow} onChange={(v) => set("workflow", v)} className="h-10 max-w-none"
+            options={workflows ?? []} />
+        </Choice>
+      )}
+      {f.scopeKind === "workspace" && (
+        <Choice label="Workspace" error={missing.workspace}>
+          <Picker name="budget-workspace" label="Workspace" placeholder="Choose a workspace" value={f.workspace} onChange={(v) => set("workspace", v)} className="h-10 max-w-none" options={spaces} />
+          <p className="text-xs text-muted-foreground">It counts the projects that are in the workspace now. One you put in later brings what its tasks made in this organization have used in the period.</p>
+        </Choice>
+      )}
+      {f.scopeKind === "project" && (
+        <Choice label="Project" error={missing.project}>
+          <Picker name="budget-project" label="Project" placeholder="Choose a project" value={f.project} onChange={(v) => set("project", v)} className="h-10 max-w-none" options={projects} />
+        </Choice>
+      )}
+      {f.scopeKind === "item" && <p className="text-xs text-muted-foreground">The limit holds for every work item, and each is counted by itself.</p>}
+    </div>
+  );
+}
+
+function MeasurePart({ measure, set, cannot }: { measure: BForm["measure"]; set: Set; cannot: ReturnType<typeof cannotWords> }) {
+  return (
+    <div className="grid gap-2">
+      <span className="text-sm font-semibold">Measured in</span>
+      <Segmented name="measure" label="Measured in" value={measure} onChange={(v) => set("measure", v)}
+        options={[{ value: "usd", label: "Dollars" }, { value: "tokens", label: "Tokens" }, { value: "turns", label: "Turns" }]} />
+      <p className="text-xs text-muted-foreground">{measureHint(measure)}</p>
+      {cannot && <p id="budget-cannot" data-refused={String(cannot.refused)} className="text-xs text-wb-s-amber">{cannot.words}</p>}
+    </div>
   );
 }
 

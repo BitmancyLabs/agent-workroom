@@ -6,6 +6,27 @@ use testdir::TestDir;
 use super::*;
 
 #[test]
+fn what_the_answers_were_given_for_is_as_it_is_now_as_the_answers_are() {
+    for (damaged, left) in [(false, vec![json!({"stage": "now"})]), (true, vec![])] {
+        let t = TestDir::new("wr-database", &format!("given-for-{damaged}"));
+        let home = data(&t);
+        let set = |stage: &str| {
+            let sql = "INSERT OR REPLACE INTO upkeep (name, stage, ts) VALUES (?1, ?2, 1)";
+            raw(&home).execute(sql, [GIVEN_FOR, stage]).unwrap();
+        };
+        set("then");
+        let copy = went_on(&home);
+        set("now");
+        if damaged {
+            std::fs::write(crate::paths::db_file(&home), [7u8; 9000]).unwrap();
+        }
+        put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
+        let sql = format!("SELECT stage FROM upkeep WHERE name = '{GIVEN_FOR}'");
+        assert_eq!(all(&home, &sql), left);
+    }
+}
+
+#[test]
 fn a_copy_put_back_brings_the_work_back_and_leaves_the_record_and_the_permissions_as_they_are() {
     let t = TestDir::new("wr-database", "put-back");
     let home = data(&t);
@@ -136,6 +157,42 @@ fn a_copy_put_back_brings_the_work_back_and_leaves_the_record_and_the_permission
     let titles = all(&home, "SELECT title FROM tasks ORDER BY id");
     assert_eq!(titles.last().unwrap(), &json!({"title": "New one"}));
     assert!(verified(&home));
+}
+
+#[test]
+fn what_searches_used_still_counts_after_a_copy_is_put_back_also_one_from_before_there_were_any() {
+    for before in [false, true] {
+        let t = TestDir::new("wr-database", "put-back-searches");
+        let home = data(&t);
+        let add = "INSERT INTO searches (started_ts, task_id, project_id, org, account, workflow, state, cost_usd) VALUES";
+        raw(&home)
+            .execute_batch(if before {
+                "DROP TABLE searches"
+            } else {
+                "INSERT INTO searches (started_ts, task_id, project_id, org, account, workflow, cost_usd) \
+                 VALUES (1, 1, 1, '', 'a', '', 1.0)"
+            })
+            .unwrap();
+        let copy = went_on(&home);
+        // The next start makes the table where it is missing.
+        drop(open(&home).unwrap());
+        raw(&home)
+            .execute_batch(&format!(
+                "UPDATE searches SET state = 'done', cost_usd = 2.0; {add} (9, 1, 1, '', 'a', '', 'done', 5.0)"
+            ))
+            .unwrap();
+        put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
+        drop(open(&home).unwrap());
+        let used = if before { 5.0 } else { 7.0 };
+        assert_eq!(
+            all(
+                &home,
+                "SELECT sum(cost_usd) AS c, sum(state = 'running') AS n FROM searches"
+            ),
+            [json!({"c": used, "n": 0})],
+            "a copy from before there were searches: {before}"
+        );
+    }
 }
 
 #[test]

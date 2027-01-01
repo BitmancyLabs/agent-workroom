@@ -1292,7 +1292,11 @@ fn finish(client: &Client, given: &Given) -> Done {
         return Err(Fault::Failed(format!(
             "not finished: {}. See `workroom task show {id}`.{}",
             text(&merged["finish_line"], "words"),
-            status(client, id).map_or(String::new(), |now| sent_back(&now))
+            status(client, id).map_or(String::new(), |now| {
+                let printed = said::printed(&now["finish_line"]);
+                let below = if printed.is_empty() { "" } else { "\n" };
+                sent_back(&now) + below + printed.trim_end()
+            })
         )));
     }
     let by_hand = if diff["uncommitted"].as_i64().unwrap_or(0) > 0 {
