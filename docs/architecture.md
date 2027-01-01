@@ -2172,7 +2172,8 @@ every session has that server, for `read_web_page` ([below](#web-search-and-web-
   unread. A test in `crates/workroom/tests/flow_messages.py` holds a chain of two stand-in agents answering each other: it is held at the
   fifth message, held again four after a release, and still after a drop.
 - **An agent file narrows, never widens.** A named agent's `messages` (`send`, `receive`, `off`) takes tools or
-  peers away; with `messages.reach` off no file gives them back. A call that waits for an answer holds only the
+  peers away; with `messages.reach` off no file gives them back. One thing is given all the same, also where messages are off: the
+  answer to the agent's own [request](requests.md), which Workroom passes on. A call that waits for an answer holds only the
   proxy's connection for that call, at most 300 seconds, and a turn of its own is never started by the answer.
 - **A question goes through the one gate.** `ask_user` is a request for the person like Claude Code's
   `AskUserQuestion`: one that names the sign-in is refused by the rule every request meets, and the rest are stored,
