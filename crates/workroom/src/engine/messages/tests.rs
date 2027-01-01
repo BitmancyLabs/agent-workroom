@@ -611,3 +611,15 @@ fn the_notice_of_a_held_message_is_read_once_the_person_decided_it() {
     eng.messages_to_ended(2);
     assert_eq!(unread(), 0);
 }
+
+#[test]
+fn waking_message_skips_non_waking_messages_ahead_of_news() {
+    let dir = testdir::TestDir::new("wr", "msg-waker");
+    let eng = crate::engine::tests::engine_in(&dir, "");
+    let note = json!({"id": 10, "from_actor": "agent", "needs_reply": 0, "reply_to": 0});
+    let kept = json!({"id": 11, "from_actor": leads::NEWS_KEPT, "needs_reply": 0, "reply_to": 0});
+    let news = json!({"id": 12, "from_actor": leads::NEWS, "needs_reply": 0, "reply_to": 0});
+    let ask = json!({"id": 13, "from_actor": "agent", "needs_reply": 1, "reply_to": 0});
+    assert_eq!(eng.waking_message(&[&note, &kept, &news])["id"], 12);
+    assert_eq!(eng.waking_message(&[&note, &ask, &news])["id"], 13);
+}

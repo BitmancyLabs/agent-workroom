@@ -162,28 +162,26 @@ impl AtOnce {
             project_folder::ROWS
         ))?;
         let drivers = rows("SELECT name, seen_ts FROM drivers".into())?;
-        let day = now() - 86_400;
+        let at = now();
         let told = db::rows(
             c,
             "SELECT to_task, from_actor, state, delivered_turn, delivered_ts FROM messages \
              WHERE to_task IN (SELECT lead_task FROM projects) AND from_actor IN (?1, ?2) \
-             AND (state = 'waiting' OR (state = 'delivered' AND (delivered_turn = 0 OR delivered_ts >= ?3)))",
-            params![leads::NEWS, leads::NEWS_WAITS, day],
+             AND (state = 'waiting' OR (state = 'delivered' AND delivered_turn = 0))",
+            params![leads::NEWS, leads::NEWS_WAITS],
         )?;
         let mut news: HashMap<i64, News> = HashMap::new();
         for m in told {
             let of = news.entry(m["to_task"].as_i64().unwrap_or(0)).or_default();
-            let starts = m["from_actor"] == leads::NEWS;
             if m["state"] == "waiting" {
-                of.waits |= starts;
+                of.waits |= m["from_actor"] == leads::NEWS;
                 continue;
             }
             let ts = m["delivered_ts"].as_i64().unwrap_or(0);
-            if m["delivered_turn"] == 0 {
-                of.told_ts = of.told_ts.max(Some(ts));
-            }
-            // The starts that count for the day's limit, as `lead_wakes_used` counts them.
-            of.wakes += i64::from(starts && (day..=day + 2 * 86_400).contains(&ts));
+            of.told_ts = of.told_ts.max(Some(ts));
+        }
+        for (lead, wakes) in lead_wakes_in(c, None, at)? {
+            news.entry(lead).or_default().wakes = wakes;
         }
         let mut asks: HashMap<i64, Vec<String>> = HashMap::new();
         for r in pending.iter().chain(&asked) {
@@ -361,6 +359,36 @@ impl AtOnce {
             || news.told_ts.is_some_and(|ts| ts >= since);
         Some(Lead { id, hears })
     }
+}
+
+/// How often news started each coordinator (or only `lead`) in the last day: one per turn Workroom started for news
+/// (not what the person or another agent started), or one being started now (`delivered_turn = 0`). A start more than a
+/// day ahead is not counted (wrong clock). Lives here (`Views`) so both `AtOnce` and `leads.rs` (`Team`) share it.
+pub(super) fn lead_wakes_in(
+    c: &Connection,
+    only: Option<i64>,
+    at: i64,
+) -> Result<HashMap<i64, i64>, String> {
+    let target = if only.is_some() {
+        "m.to_task = ?4"
+    } else {
+        "m.to_task IN (SELECT lead_task FROM projects)"
+    };
+    let sql = format!(
+        "SELECT m.to_task, COUNT(DISTINCT m.delivered_turn) AS n FROM messages m \
+         WHERE {target} AND m.from_actor = ?1 AND m.state = 'delivered' AND m.delivered_ts BETWEEN ?2 AND ?3 \
+         AND (m.delivered_turn = 0 OR EXISTS ( \
+             SELECT 1 FROM turns t JOIN messages p ON p.id = CAST(substr(t.principal, 9) AS INTEGER) \
+             WHERE t.id = m.delivered_turn AND t.by = 'workroom' AND t.principal LIKE 'message:%' AND p.from_actor = ?1)) \
+         GROUP BY m.to_task"
+    );
+    let (a, b) = (at - 86_400, at + 86_400);
+    let rows = match only {
+        Some(lead) => db::rows(c, &sql, params![leads::NEWS, a, b, lead])?,
+        None => db::rows(c, &sql, params![leads::NEWS, a, b])?,
+    };
+    let n = |r: &Value, k: &str| r[k].as_i64().unwrap_or(0);
+    Ok(rows.iter().map(|r| (n(r, "to_task"), n(r, "n"))).collect())
 }
 
 impl Engine {

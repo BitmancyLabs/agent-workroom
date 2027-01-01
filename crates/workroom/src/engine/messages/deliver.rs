@@ -161,7 +161,7 @@ impl Engine {
             from_line,
             ..Default::default()
         };
-        let first = given[0]["id"].as_i64().unwrap_or(0);
+        let first = self.waking_message(&given)["id"].as_i64().unwrap_or(0);
         let text = self.started_by(&given);
         let started = self.author_session(task_id).and_then(|s| {
             acting::with_principal(&format!("message:{first}"), || {
@@ -187,6 +187,16 @@ impl Engine {
                 e.text
             )),
         }
+    }
+
+    /// The oldest message in `given` that wakes its recipient, so a turn's principal names what started it rather than a
+    /// non-waking message that waited ahead of it.
+    pub(super) fn waking_message<'a>(&self, given: &'a [&'a Value]) -> &'a Value {
+        given
+            .iter()
+            .copied()
+            .find(|m| self.wakes(m))
+            .unwrap_or(given[0])
     }
 
     /// What a turn that messages started is asked, in the conversation: which messages, and who sent them.

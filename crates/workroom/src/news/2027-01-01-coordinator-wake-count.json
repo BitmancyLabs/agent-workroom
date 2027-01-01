@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "20:48",
+  "kind": "fixed",
+  "title": "A coordinator's daily limit counts only real starts",
+  "body": "News given with your own message or put into a running turn no longer uses up a project coordinator's daily news limit. Each turn started by Workroom for news now counts once.",
+  "open": "",
+  "moved": []
+}
