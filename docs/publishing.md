@@ -105,8 +105,8 @@ when a change touches the README, the installer or another file that job names. 
 alone. `agents` installs the newest release of each agent program, on both kinds of machine, and tries each in the
 installed Workroom without a sign-in (`tests/install/newest_agents.py`). `update` builds each older commit that
 `tests/install/older_builds.txt` names, and has the new Workroom open the data folder the old one wrote, and the way
-back (`tests/install/update_rehearsal.py`). `given-up` runs `make given-up`, described below. A failing scheduled run comments on (or
-opens) the one open issue labelled `nightly-failed`, titled "The nightly run fails"; a passing one closes it.
+back (`tests/install/update_rehearsal.py`). `given-up` runs `make given-up`, described below. A failing scheduled run
+comments on (or opens) the one open issue labelled `nightly-failed`, titled "The nightly run fails"; a passing one closes it.
 
 `make given-up` says when a package we use was withdrawn or given up by its maker: `cargo deny` looks up the Rust
 packages (`deny.toml`), and `scripts/given_up.py` asks the npm registry about each release in the page's lock file. It

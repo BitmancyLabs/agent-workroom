@@ -10,7 +10,7 @@ on:
     - cron: "23 7 * * *"
   workflow_dispatch:
   pull_request:
-    paths: [".github/workflows/nightly.yml", "tests/install/archive_install.sh", "tests/install/narrow_apparmor_fix.py", "tests/install/service_live.py", "tests/install/quick_start.sh", "scripts/install.sh", "scripts/ci_install_sandbox.sh", "scripts/build_page.sh", "tests/install/install_newest_agents.sh", "tests/install/newest_agents.py", "tests/install/update_rehearsal.py", "tests/install/older_builds.txt", "scripts/given_up.py"]
+    paths: [".github/workflows/nightly.yml", "tests/install/archive_install.sh", "tests/install/narrow_apparmor_fix.py", "tests/install/service_live.py", "tests/install/quick_start.sh", "scripts/install.sh", "scripts/ci_install_sandbox.sh", "scripts/build_page.sh", "tests/install/install_newest_agents.sh", "tests/install/newest_agents.py", "tests/install/update_rehearsal.py", "tests/install/older_builds.txt", "scripts/given_up.py", "scripts/given_up_allowed.json", "deny.toml"]
 
 permissions:
   contents: read
@@ -131,7 +131,7 @@ jobs:
 
   tests-arm64:
     # ci.yml tests on x86-64 alone, and the sandbox's filter counts system calls by other numbers here. Not the page and
-    # phone tests: the page is the same file on both. Nothing is kept between runs: ci.yml's is for the other machine.
+    # phone tests: the page is the same file on both. No cache: ci.yml's is for the other machine.
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 75
     steps:
@@ -215,6 +215,7 @@ jobs:
               && python3 tests/install/update_rehearsal.py --old "$old/target/release/workroom" \
                 --old-tests "$old/crates/workroom/tests" --new "$HOME/.local/bin/workroom" \
               || { echo "::error::the update from $commit failed"; failed=true; }
+            rm -rf "$old/target"  # a few GB for each build
           done
           [ "$failed" = false ]
 

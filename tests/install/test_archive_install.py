@@ -122,7 +122,8 @@ class NightlyWorkflowTest(unittest.TestCase):
         paths = next(line for line in self.text.splitlines() if line.strip().startswith("paths:"))
         for need in (".github/workflows/nightly.yml", "tests/install/archive_install.sh", "tests/install/narrow_apparmor_fix.py", "tests/install/service_live.py", "tests/install/quick_start.sh", "scripts/install.sh",
                      "scripts/ci_install_sandbox.sh", "scripts/build_page.sh", "tests/install/install_newest_agents.sh", "tests/install/newest_agents.py",
-                     "tests/install/update_rehearsal.py", "tests/install/older_builds.txt", "scripts/given_up.py"):
+                     "tests/install/update_rehearsal.py", "tests/install/older_builds.txt", "scripts/given_up.py",
+                     "scripts/given_up_allowed.json", "deny.toml"):
             self.assertIn(f'"{need}"', paths)
 
     def test_no_secrets_or_caches_and_pinned_actions(self):
