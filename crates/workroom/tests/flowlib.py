@@ -305,12 +305,21 @@ class Workroom:
             self.wait(tid, lambda v: v["task"]["state"] == "merged")
         return status, said
 
-    def past_end(self, tid, view, secs=10):
-        """The task's view once the end of its turn is over: at once where `view` is not of that moment (`ending`)."""
+    def past_end(self, tid, seen, secs=10):
+        """The task's view once the end of its turn is over, after the view `seen`: at once where the workflow or a check is
+        at work. That a task is at rest is believed when two views in a row say so. A view reads the task first and whose
+        turn it is after that, so one asked for in the moment of `ending` may show the task of that moment and, as the
+        moment passed meanwhile, no sign that more follows."""
         end = time.time() + secs
-        while ending(view) and time.time() < end:
-            time.sleep(0.05)
+        rests = lambda view: idle(view) and view["task"]["move"]["why"] != "working"
+        while True:
             view = self.task(tid)
+            if not ending(view) and (rests(seen) or not rests(view)):
+                return view
+            if time.time() > end:
+                break
+            seen = view
+            time.sleep(0.05)
         if ending(view):
             print(f"note   task {tid} is idle, and Workroom has counted it as at work for {secs} s: the test goes on", flush=True)
         return view
@@ -327,7 +336,7 @@ class Workroom:
         while time.time() < end:
             view = self.task(tid)
             if want(view):
-                now = self.past_end(tid, view)
+                now = self.past_end(tid, view) if idle(view) and not view["workflow"]["busy"] else view
                 if want(now):
                     return now
                 if not now["workflow"]["busy"]:
