@@ -1283,6 +1283,8 @@ pub struct Engine {
     record_checked: Mutex<Option<ledger::report::Checked>>,
     /// The record's last word about consent, and the record file as it was when it was read.
     consent_word: Mutex<Option<(Seen, Option<crate::consent::Last>)>>,
+    /// "Before you start" was refused to somebody since the clock last looked: work may wait for it (`consent_again`).
+    consent_refused: AtomicBool,
     /// Tasks whose check runs now, each with who asked for another meanwhile (the person, or Workroom), if anyone.
     checking: Mutex<HashMap<i64, Option<check::AskedBy>>>,
     /// The checks a person can end now, by their task: set, the check ends (`Engine::stop_check`).

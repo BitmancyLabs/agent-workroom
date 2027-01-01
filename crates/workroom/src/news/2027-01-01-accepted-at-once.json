@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "08:45",
+  "kind": "fixed",
+  "title": "Waiting messages go on when you accept at once",
+  "body": "Messages between agents and team chats that wait for \"Before you start\" now go on however quickly you accept it after changing a setting.",
+  "open": "",
+  "moved": []
+}
