@@ -193,6 +193,7 @@ impl Engine {
             );
             r["person_merges"] = held;
         }
+        self.pulls_renamed(&mut rows, &project);
         let mut of: Vec<(Repo, Vec<&Value>)> = Vec::new();
         for r in rows.iter().filter(|r| text(r, "state") != "merged") {
             let Some(repo) = repo_of(r, &project) else {

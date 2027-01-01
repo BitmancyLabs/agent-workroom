@@ -632,7 +632,8 @@ impl Engine {
         )
     }
 
-    /// What a Finish of the task does online, for its confirm: null where it goes into the project here.
+    /// What a Finish of the task does online, for its confirm: null where it goes into the project here. By what is known
+    /// here: GitHub is not asked, as this is read with every look at the task.
     pub(super) fn finish_online_ask(&self, task: &Value, project: &Value) -> Value {
         // One that cannot be read is refused by the Finish itself.
         if let Ok(Some(why)) = self.parts_not_online(int(task, "id"), project) {
@@ -646,17 +647,7 @@ impl Engine {
         };
         let open = self
             .pull_row(int(task, "id"))
-            .filter(|r| text(r, "state") == "open");
-        let open = match open.map_or(Ok(None), |r| self.pull_there(&there, r)) {
-            Ok(open) => open,
-            Err(e) => {
-                let why = format!(
-                    "GitHub could not be asked about its pull request ({}). Try it again later",
-                    said_no(&e)
-                );
-                return json!({"repo": "", "why": why});
-            }
-        };
+            .filter(|r| text(r, "state") == "open" && text(r, "repo") == there.repo.words());
         let (rules, held) = match self.who_merges(int(task, "id"), project) {
             Merges::GitHub => (true, None),
             Merges::Somebody(files) if files.is_empty() => (false, None),
@@ -680,18 +671,57 @@ impl Engine {
         self.not_an_attempt(task_id, "finished")?;
         let task = self.row("tasks", task_id)?;
         let project = self.row("projects", int(&task, "project_id"))?;
+        let renamed = self.pull_renamed(task_id, &project)?;
         let ask = self.finish_online_ask(&task, &project);
         let (goes, shown) = (text(&ask, "goes"), body["online"].as_str().unwrap_or(""));
         if !ask.is_null() && goes.is_empty() {
             return Err(not_sent(text(&ask, "why")));
         }
-        if goes == shown {
-            return self.finish_still_known(task_id, &project, body);
-        }
+        // They were told that it opens one.
+        let another = match renamed {
+            Some(row) => conflict(format!(
+                "Not finished: {} is open in {}, the new name of its repository, and this work goes into it. Look again, \
+                 then finish.",
+                named(&row),
+                text(&row, "repo")
+            )),
+            None if goes == shown => return self.finish_still_known(task_id, &project, body),
+            None => another_way(goes),
+        };
         Err(Refusal {
             api: Some(json!({"finish_online": ask})),
-            ..another_way(goes)
+            ..another
         })
+    }
+
+    /// The task's open pull request, where its repository has another name now and that was not known yet: GitHub is asked,
+    /// and the name is kept.
+    fn pull_renamed(&self, task_id: i64, project: &Value) -> R<Option<Value>> {
+        let row = self
+            .pull_row(task_id)
+            .filter(|r| text(r, "state") == "open");
+        let (Some(row), Ok(there)) = (row, there_of(project)) else {
+            return Ok(None);
+        };
+        if text(&row, "repo") == there.repo.words() {
+            return Ok(None);
+        }
+        self.pull_there(&there, row).map_err(|e| {
+            not_sent(format!(
+                "GitHub could not be asked about its pull request ({}). Try it again later",
+                said_no(&e)
+            ))
+        })
+    }
+
+    /// The same for all of these, before they are looked at: what the person is told of a Finish says it from then on.
+    pub(super) fn pulls_renamed(&self, rows: &mut [Value], project: &Value) {
+        for r in rows.iter_mut() {
+            // GitHub away: the look that follows says so, and the next one asks again.
+            if let Ok(Some(row)) = self.pull_renamed(int(r, "task_id"), project) {
+                *r = row;
+            }
+        }
     }
 
     /// The commit was sent already, and nothing came since.
@@ -836,8 +866,8 @@ impl Engine {
 
     /// The task's pull request (its `row`) in the repository its work goes to now, or none. Under another name than it was
     /// opened in, that is the same repository, renamed or moved, or another one (a fork, a copy), whose number 7 is
-    /// somebody else's: GitHub is asked for it by its branch and its number; or its commit, where a stop came before its
-    /// number was kept.
+    /// somebody else's: GitHub is asked for it by its branch and its number, and the new name is kept; or by its commit,
+    /// where a stop came before its number was kept.
     fn pull_there(&self, there: &There, row: Value) -> Result<Option<Value>, String> {
         if text(&row, "repo") == there.repo.words() {
             return Ok(Some(row));
@@ -849,7 +879,16 @@ impl Engine {
         });
         Ok(its.map(|p| {
             let mut row = row;
-            row["url"] = json!(p.url);
+            let (name, was) = (there.repo.words(), text(&row, "repo").to_string());
+            let id = int(&row, "task_id");
+            self.save_may_lose(
+                &format!("the new name of the repository of task {id}'s pull request"),
+                |c| {
+                    let sql = "UPDATE pull_requests SET repo = ?1, url = ?2 WHERE task_id = ?3 AND number = ?4 AND repo = ?5 AND number > 0";
+                    db::exec(c, sql, params![name, p.url, id, p.number, was]).map(|_| ())
+                },
+            );
+            (row["repo"], row["url"]) = (json!(name), json!(p.url));
             row
         }))
     }

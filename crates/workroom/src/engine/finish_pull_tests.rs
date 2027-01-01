@@ -1397,11 +1397,27 @@ fn more_work_goes_into_the_open_pull_request_after_the_repository_was_renamed() 
     o.goes_to("widget-two", &o.up());
     o.p.works(t, "a.txt", "two\nthree\n");
     o.p.set("UPDATE tasks SET head_sha = 'newer' WHERE id = ?1", t);
+    // The press learns the name. They were told that it opens one, so it says where the work goes before it is sent.
+    let press = || o.p.e.finish_shown(t, &json!({"online": "acme/widget-two"}));
+    let no = press().unwrap_err();
+    assert!(
+        no.text.contains("#7 is open in acme/widget-two"),
+        "{}",
+        no.text
+    );
+    assert_eq!(
+        (&no.api.unwrap()["finish_online"], &o.asks_first(t)),
+        (
+            &o.asks_first(t),
+            &o.p.e.diff_to_finish(t).unwrap()["online"]
+        )
+    );
     assert_eq!(
         o.asks_first(t)["number"],
         7,
         "the confirm says that it goes into this one"
     );
+    assert!(press().is_ok());
     o.finish(t);
     let there: Vec<_> = o
         .pulls()
@@ -1415,6 +1431,34 @@ fn more_work_goes_into_the_open_pull_request_after_the_repository_was_renamed() 
     o.look();
     assert_eq!(o.p.state(t), "merged", "{}", o.said(t));
     assert_eq!(o.p.read("a.txt"), "two\nthree\n");
+}
+
+/// What the page reads again and again, a task's changes and how it stands, goes by what is known here. The clock's look at
+/// the pull requests learns the repository's new name, and keeps it.
+#[test]
+fn reading_a_task_asks_github_nothing_and_a_look_keeps_the_repositorys_new_name() {
+    let o = Online::on("fp-renamed-read");
+    let rules = json!({"online": true, "rules": true, "hold": "a.txt"});
+    let t = o.p.task("a.txt", "two\n");
+    o.finish(t);
+    o.p.e.set_finish_by(o.p.project, &rules).unwrap();
+    o.answers_to("widget-two", &o.p.dir);
+    o.goes_to("widget-two", &o.up());
+    o.p.works(t, "a.txt", "two\nthree\n");
+    o.p.set("UPDATE tasks SET head_sha = 'newer' WHERE id = ?1", t);
+    let asked = || std::fs::read_to_string(o.p.dir.join("log")).unwrap();
+    let before = asked();
+    let ask = o.p.e.diff_to_finish(t).unwrap()["online"].clone();
+    assert_eq!(
+        (&ask["repo"], &ask["held"]),
+        (&json!("acme/widget-two"), &json!("a.txt"))
+    );
+    assert_eq!(o.p.e.task_status(t, 0).unwrap()["person_merges"], "a.txt");
+    assert_eq!(asked(), before, "nothing was asked of GitHub");
+    o.look();
+    assert_ne!(asked(), before);
+    assert_eq!(o.row(t)["repo"], "acme/widget-two");
+    assert_eq!(o.asks_first(t)["number"], 7);
 }
 
 /// The project was given another repository, a copy of the first, which has a number 7 of somebody else's.
@@ -1487,9 +1531,10 @@ fn with_github_away_a_renamed_repository_gets_no_second_pull_request() {
     o.p.works(t, "a.txt", "two\nthree\n");
     o.p.set("UPDATE tasks SET head_sha = 'newer' WHERE id = ?1", t);
     std::fs::write(o.p.dir.join("down"), "error connecting to api.github.com\n").unwrap();
-    let ask = o.asks_first(t);
-    assert!(
-        ask["repo"] == "" && text(&ask, "why").contains("could not be asked"),
-        "{ask}"
-    );
+    let no =
+        o.p.e
+            .finish_shown(t, &json!({"online": "acme/widget-two"}))
+            .unwrap_err();
+    assert!(no.text.contains("could not be asked"), "{}", no.text);
+    assert_eq!(o.row(t)["repo"], "acme/widget");
 }
