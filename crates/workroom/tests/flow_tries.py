@@ -107,7 +107,7 @@ def tries(base, others):
     until(lambda: [state(x) for x in t] == ["discarded"] * 2, "those to be discarded")
 
     # A budget that lets one start: the answer says why the other did not, and it starts once there is money again.
-    used = h.ok("GET", "/api/usage?by=org")["usage"][0]["turns"]
+    used = h.ok("GET", "/api/usage?by=org&since=2020-01-01")["usage"][0]["turns"]
     n, t = give(p, "say hi", "claude", "b")
     h.ok("POST", "/api/budgets", {"id": "one-more", "scope": "org:default", "measure": "turns", "limit": used + 1, "period": "total"})
     began = h.ok("POST", f"{at(p)}/{n}/start")

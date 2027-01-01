@@ -22,6 +22,9 @@ APP = "crates/workroom/web-app/src/"
 TESTS = "crates/workroom/tests/"
 # Every place of the page at many window widths, a file for each two or three of them (layout-check.mjs).
 LAYOUT = "page:layout-phone page:layout-narrow page:layout-tablet page:layout-small page:layout-laptop page:layout-wide page:layout-beside page:layout-beside-wide"
+# What task/TaskView.tsx puts together: the same tests as its own.
+TASK_PAGE = ("task/offers.ts", "task/SessionPane.tsx", "task/TaskHead.tsx", "task/TaskPanel.tsx", "task/replyBridge.ts", "task/useConversation.ts",
+             "task/useDetails.ts", "task/useEarlyPart.ts", "task/useTask.ts", "task/useTaskActions.ts")
 
 RULES = [
     # The engine: turns, tasks and what they run behind.
@@ -239,6 +242,7 @@ RULES = [
     (SRC + "agent_files.rs", "flow:orgs flow:step_options"),
     (SRC + "orgs.rs", "flow:org_edges page:orgs"),
     (SRC + "workspaces.rs", "unit:workroom flow:orgs flow:workspace_rules flow:workspace_set"),
+    (ENGINE + "half_saved.rs", "unit:workroom flow:budgets flow:mcp_tools"),
     (ENGINE + "holds.rs", "unit:workroom flow:workspace_rules flow:orgs"),
     (ENGINE + "workspaces.rs", "unit:workroom flow:orgs flow:workspace_set page:workspaces page:workspace-form"),
     (ENGINE + "for_project*", "unit:workroom flow:workspace_own flow:lead_choices flow:intake"),
@@ -356,7 +360,7 @@ RULES = [
     # The page beside a task's conversation, and what tells a page which of the two places it is in.
     *[(APP + name, "page:page-beside page:beside-small") for name in (
         "lib/route.ts", "lib/beside.ts", "lib/overlay.ts", "hooks/use-narrow.ts", "shell/Shell.tsx", "shell/Beside.tsx",
-        "shell/AsideButton.tsx", "shell/PlaceView.tsx", "shell/Jump.tsx", "task/TaskView.tsx")],
+        "shell/AsideButton.tsx", "shell/PlaceView.tsx", "shell/Jump.tsx", "task/TaskView.tsx", *TASK_PAGE)],
     (APP + "shell/Beside.tsx", "page:layout-beside"),
     # The keys: their one list, what each does, and the place in Settings that changes them.
     (APP + "lib/keys.ts", "page:keys page:keys-settings page:panels checks:page_keys"),
@@ -409,6 +413,9 @@ RULES = [
     (APP + "pages/known-services*", "page:known-services checks:known_services"),
     (APP + "pages/added-tools.tsx", "page:tools page:services page:tool-key page:tool-sign-in"),
     (APP + "pages/Usage.tsx", "page:accounts"),
+    (APP + "pages/budgetRules.ts", "web-lib.mjs page:usage page:accounts"),
+    (APP + "pages/triggerRules.ts", "web-lib.mjs page:triggers"),
+    (APP + "pages/workflows/stepWords.ts", "web-lib.mjs"),
     (APP + "pages/Tools.tsx", "page:accounts"),
     (APP + "pages/AgentPause.tsx", "page:agent-pause"),
     (APP + "pages/Agents.tsx", "page:orgs page:first-install page:agent-pause"),
@@ -434,7 +441,9 @@ RULES = [
     (APP + "shell/toast.tsx", "page:menus"),
     (APP + "shell/Updated.tsx", "page:frame"),
     (APP + "task/*", "page:task page:words"),
-    (APP + "task/TaskView.tsx", "page:send page:live page:past-task page:quick-check"),
+    *[(APP + name, "page:send page:live page:past-task page:quick-check") for name in ("task/TaskView.tsx", *TASK_PAGE)],
+    (APP + "task/offers.ts", "web-lib.mjs"),
+    (APP + "task/useDetails.ts", "page:panels"),
     (APP + "task/Conversation.tsx", "page:check-fix page:quick-check page:plain-words"),
     (APP + "task/Newest.tsx", "page:base page:online-clash"),
     (APP + "task/conversation.ts", "page:every-part page:check-fix page:quick-check page:after-finish"),

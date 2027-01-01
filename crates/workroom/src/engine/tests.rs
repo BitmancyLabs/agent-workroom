@@ -23,6 +23,7 @@ pub(super) fn engine_with(
             fence_bin: PathBuf::from("/bin/true"),
             program_bin: PathBuf::from("/bin/true"),
             agents,
+            settings_seen: Seen::of_settings(),
             flags: Vec::new(),
             settings_at_start: Vec::new(),
             page_port: None,

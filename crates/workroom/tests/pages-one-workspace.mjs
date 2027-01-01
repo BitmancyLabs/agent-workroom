@@ -1,5 +1,5 @@
 // seconds: 30
-// fits: crates/workroom/web-app/src/lib/here.ts crates/workroom/web-app/src/lib/route.ts crates/workroom/web-app/src/pages/Board.tsx crates/workroom/web-app/src/pages/Usage.tsx crates/workroom/web-app/src/views/Overview.tsx crates/workroom/web-app/src/views/Projects.tsx
+// fits: crates/workroom/web-app/src/lib/here.ts crates/workroom/web-app/src/lib/route.ts crates/workroom/web-app/src/pages/Board.tsx crates/workroom/web-app/src/pages/Usage.tsx crates/workroom/web-app/src/pages/budgetRules.ts crates/workroom/web-app/src/views/Overview.tsx crates/workroom/web-app/src/views/Projects.tsx
 // A person looks at one workspace at a time on Tasks, Overview, Board and Usage: the choice is the same on all four, goes
 // along between them, and comes back with a reload, a kept link and Back. What waits in the part that is not on show is
 // still in Needs you, and the Overview says how much it is. Before there is a workspace the four pages have no such choice.

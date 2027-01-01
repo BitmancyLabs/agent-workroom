@@ -23,8 +23,6 @@ function goes(of: One[]): string {
   return `${stopped}${named(left)} ${left.length === 1 ? "is" : "are"} discarded. `;
 }
 
-export const KEEP_ONE_TITLE = "This attempt goes on as a task like any other, and the others are discarded; you are asked first";
-
 /** `keep` for the page of one attempt: the others are read from the row of the work, which knows how each stands now. */
 export function keepThis(keep: ReturnType<typeof useKeep>[1], st: any, task: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
   const at = attemptOf(task)!;

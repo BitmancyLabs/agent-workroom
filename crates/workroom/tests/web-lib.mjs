@@ -607,6 +607,115 @@ try {
     assert.equal(after({ op: "key", step: "a", key: "on_cap", value: "" }).steps[0].on_cap, undefined);
     assert.equal(wf.apply(m, { op: "top", key: "id", value: "x" }), m, "a file's id is not the model's");
   });
+  // What the form says of a step: whether an agent starts by itself, or an item waits for ever.
+  await load("workflows", { "@tanstack/react-query": none("useQuery"), "./api": none("api", "at"), "./query": none("queryClient"), "./route": none("place"), "./soon": none("useLiveReread") });
+  const form = await load("stepWords", { "../../lib/workflows": 'export * from "./workflows.mjs";', "../../lib/workflowText": 'export * from "./workflowText.mjs";' }, "src/pages/workflows");
+  const step = (more = {}) => ({ id: "check", name: "Check", category: "active", ...more });
+  const starts = { enter: ["start_agent"] }, both = { ...starts, turn_end: ["use_outcome"] };
+  check("the form says whether a step starts its agent, by its name or the item's own, and warns where nothing starts the one it names", () => {
+    const said = (more) => { const { idle, words } = form.startsHint(step(more), form.agentNameOf(step(more), [{ value: "mia", label: "Mia" }])); return [idle, words]; };
+    assert.deepEqual(said({ agent: "mia", on: starts }), [false, "It is given the step's prompt and the item."]);
+    assert.deepEqual(said({ on: starts }), [false, "With no agent picked, the item's own agent starts, with the step's prompt."]);
+    assert.deepEqual(said({}), [false, "Off: an item here waits for you."]);
+    assert.deepEqual(said({ agent: "mia" }), [true, "Off, so nothing starts Mia here: an item that comes in waits until you write to it."]);
+    assert.match(said({ agent: "gone" })[1], /nothing starts gone here/, "an agent that is not listed is called by its id");
+    assert.match(said({ prompt: "check.md" })[1], /nothing starts an agent here/);
+  });
+  check("the form says whether the outcome is followed or the person chooses", () => {
+    assert.equal(form.followsHint(step({ on: both })), "The agent is told the outcome words below and ends with one; the item goes where it leads. No word, and the item waits for you.");
+    assert.equal(form.followsHint(step({ on: starts })), "Off: when its turn ends the item stays here, and you choose an outcome.");
+  });
+  check("a switch stands only for an action that is all its list holds, and every other list is shown in words", () => {
+    const shown = (more) => [form.switchesOf(step(more)).map((a) => a.action), form.listsOf(step(more)).map(([trigger]) => trigger)];
+    assert.deepEqual(shown({}), [["start_agent", "use_outcome"], []]);
+    assert.deepEqual(shown({ on: both }), [["start_agent", "use_outcome"], []]);
+    assert.deepEqual(shown({ on: { enter: ["start_agent", "run_check"], comment: ["start_agent"] } }), [["use_outcome"], ["enter", "comment"]]);
+    assert.deepEqual(shown({ category: "done", on: both }), [[], ["enter", "turn_end"]], "a final step has no switch");
+    assert.deepEqual([{ on: both }, { on: { comment: ["start_agent"] } }, {}, { category: "done", on: both }].map((more) => form.agentWorks(step(more))), [true, true, false, false]);
+  });
+  check("the form says what an agent still knows when it comes back, and that one which reads its own work does", () => {
+    assert.equal(form.anewHint(step({ conversation: "new" })), "It is told the item again and remembers nothing of its earlier turns.");
+    for (const access of ["read", "try"]) assert.equal(form.anewHint(step({ access })), "Off: after another agent's turn it starts a new one by itself.");
+    assert.equal(form.anewHint(step()), "Off: when an item comes back within an hour, the agent that wrote the work still knows it.");
+    const write = { id: "write", name: "Write", category: "active", agent: "mia", on: starts, outcomes: { ready: "check" } };
+    const note = (more) => { const s = step({ agent: "mia", access: "read", on: both, ...more }); return form.ownWorkNote(s, [write, s]); };
+    assert.equal(note({}), "The same agent works in “Write”, so here it reads its own work, in the same conversation. Pick another agent for a fresh look.");
+    assert.equal(note({ access: "try", conversation: "new" }), "The same agent works in “Write”, so here it reads its own work. Pick another agent for a fresh look.");
+    for (const more of [{ agent: "jon" }, { access: undefined }]) assert.equal(note(more), "");
+  });
+  check("the check beside an agent is offered where it only reads and its outcome is followed, or where one is there already", () => {
+    const offered = (more) => form.besideOf(step({ on: both, ...more })).offered;
+    assert.deepEqual([{ access: "read" }, { access: "read", on: starts }, { access: "try" }, {}, { beside: ["run_check"] }].map(offered), [true, false, false, false, true]);
+    const { full, quick } = form.besideOf(step({ beside: ["run_quick_check"] }));
+    assert.deepEqual([full, quick], [false, true]);
+  });
+  check("the form says where an item goes after a check or a quick check beside its agent, with a word that stops the other and with none", () => {
+    const hints = (check, stop_rest_on) => { const s = step({ beside: check && [check], stop_rest_on }); return [form.besideHint(s), form.settlesHint(s)]; };
+    const failed = "If the check failed, it goes where the outcome “failed” leads; if it passed, where the agent's outcome leads.";
+    const found = "If the quick check found something, it goes where the outcome “found” leads; if it found nothing, where the agent's outcome leads. It does not stand for the project's check, which runs when the project's settings say.";
+    const none = (word) => `None picked: both always run to their end. Pick a word that decides alone, such as “${word}”, to save the rest of the time and its cost.`;
+    const stops = "As soon as the check or the agent says one of these, the item goes on. The other one is stopped, and what it would have said is not known.";
+    assert.equal(hints()[0], "Off: only its agent works here.");
+    assert.deepEqual(hints("run_check"), [`The item goes on once both have ended. ${failed}`, none("failed")]);
+    assert.deepEqual(hints("run_check", ["failed"]), [`The item goes on once both have ended, or at a word picked below. ${failed}`, stops]);
+    assert.deepEqual(hints("run_quick_check"), [`The item goes on once both have ended. ${found}`, none("found")]);
+    assert.deepEqual(hints("run_quick_check", ["found"]), [`The item goes on once both have ended, or at a word picked below. ${found}`, stops]);
+    assert.deepEqual([[["a"], "b"], [["a", "b"], "a"], [["a"], "a"], [undefined, "a"]].map(([now, word]) => form.settlesAfter(step({ stop_rest_on: now }), word)), [["a", "b"], ["b"], undefined, ["a"]]);
+  });
+  check("each kind of action is said in words, and one the form does not know as the file has it", () => {
+    const said = (a) => form.actionWords(a, form.nameIn([step()]));
+    for (const [action, words] of [["start_agent", "start the step's agent"], ["use_outcome", "follow the outcome that was reported"], ["wait_for_person", "wait for you"],
+      ["run_check", "wait for the project's check, and follow what it says"], ["run_quick_check", "wait for the project's quick check, and follow what it says"], ["send_post", "send_post"],
+      [{ move_to: "check" }, "move to Check"], [{ move_to: "gone" }, "move to gone"], [{ run_command: { run: ["make", "test"], timeout: 60 } }, "run “make test” (at most 60 s)"], [{ run_command: { run: ["make"] } }, "run “make”"],
+      [{ create_items: [{ title: "Draft" }, {}] }, "make 2 items: Draft"], [{ create_items: [{}] }, "make 1 item"], [{ send_post: 1 }, '{"send_post":1}']]) assert.equal(said(action), words);
+    const known = readFileSync(join(app, "../src/workflows/mod.rs"), "utf8").match(/const TRIGGERS: \[&str; \d+\] = \[([^\]]+)\]/)[1].match(/\w+/g);
+    assert.deepEqual(Object.keys(form.TRIGGERS).sort(), known.sort(), "every moment the program knows has words");
+  });
+  check("what else a step does is said as names and words, its agent's access only where the form does not ask for it", () => {
+    const steps = [step(), { id: "ask", name: "Ask", category: "waiting" }];
+    assert.deepEqual(form.factsOf(step({ access: "read", show: ["diff", "weather"], independent_of: ["ask"], max_visits: 3, on_cap: "ask", stall_after: "3d", on_stall: "ask" }), steps), [
+      ["Its agent", "Only reads it"], ["Its agent is also shown", "the change, weather"], ["Done by another agent and model than", "Ask"],
+      ["At most", "3 tries, counted from your last decision", "figures"], ["Then it goes to", "Ask"], ["After 3d with nothing running", "it goes to Ask"]]);
+    assert.equal(form.factsOf(step({ max_visits: 1 }), steps)[0][1], "1 try, counted from your last decision");
+    assert.deepEqual(form.factsOf(step({ access: "try", on: starts }), steps), []);
+  });
+  const triggers = await load("triggerRules", { "@/lib/chats": "export const isChatProject = (st, id) => st?.chats_project === id;", "@/lib/words": 'export * from "./words.mjs";' }, "src/pages");
+  check("only what a webhook made and nobody let go waits for you, in the organization of its project", () => {
+    const st = { chats_project: 9, projects: [{ id: 1, name: "Shop", path: "/shop", org: "acme" }, { id: 2, name: "Site", path: "/site" }, { id: 9, name: "Chats", path: "/chats" }] };
+    const there = triggers.projectsOf(st), held = { id: 5, title: "Broken", source: "hook:inbox", project_id: 1, state: "new", flow: { waiting: "held" } };
+    assert.deepEqual(there.map((p) => [p.id, p.org]), [[1, "acme"], [2, "default"]]);
+    const tasks = [held, { ...held, id: 6, state: "discarded" }, { ...held, id: 7, flow: {} }, { ...held, id: 8, source: "page" }, { ...held, id: 10, project_id: 4 }];
+    assert.deepEqual(triggers.heldOf({ ...st, tasks }, there).map((t) => [t.id, t.org]), [[5, "acme"], [10, "default"]]);
+    assert.deepEqual([{ org: "own", project: "/shop" }, { org: "", project: "/shop" }, { org: "", project: "/gone" }].map((h) => triggers.hookOrg(h, there)), ["own", "acme", "default"]);
+  });
+  check("before a schedule runs the person is told whether its item starts or waits", () => {
+    const asked = (lands) => triggers.runAsk({ title: "Post", workflow: "w", project: "blog", project_id: null, lands }, []).body;
+    assert.match(asked({ name: "To do", then: "nothing" }), /^It makes one item in blog on the workflow w, .* It waits in To do until someone moves it\.$/);
+    assert.match(asked({ name: "Write", then: "starts" }), / It is made in Write, which then does what it says\.$/);
+    assert.match(asked(), / It is made in the workflow’s first step, which then does what it says\.$/);
+  });
+  const budget = await load("budgetRules", {}, "src/pages");
+  check("a budget's form says what it counts as the server does, and sends of one that is there only what was changed", () => {
+    const b = { id: "b", measure: "usd", limit: 50, period: "month", tz: null, warn_at: 80 };
+    for (const scope of ["item", "account:claude", "org:acme", "workspace:acme/web", "project:/srv/a:b", "workflow:acme/triage"]) {
+      const f = budget.formOf({ ...b, scope }, "default");
+      assert.equal(budget.newOf(f).scope, scope);
+      assert.equal(budget.changedOf(f, f), null);
+      assert.deepEqual(budget.changedOf(f, { ...f, limit: " 60 ", id: "other" }), { limit: "60" });
+    }
+    const begun = (begin) => budget.newOf(budget.startOf(null, "acme", begin, [{ id: 3, path: "/shop" }])).scope;
+    assert.deepEqual([{ workspace: "web" }, { project: 3 }].map(begun), ["workspace:acme/web", "project:/shop"]);
+  });
+  check("a budget's form names what is missing, and what an account's program cannot count", () => {
+    const f = budget.formOf(null, "acme"), none = { usd: null, tokens: null, usd_refused: false, tokens_refused: false }, usd = { ...none, usd: "no price", usd_refused: true };
+    for (const kind of ["account", "workflow", "workspace", "project"]) assert.deepEqual(budget.missingIn({ ...f, scopeKind: kind }), { [kind]: `Choose the ${kind} it counts.`, limit: "Say how much: a number above 0." });
+    assert.deepEqual(budget.missingIn({ ...f, scopeKind: "item", limit: "5" }), {});
+    assert.deepEqual([[usd, false], [usd, true], [none, false]].map(([cannot, editing]) => budget.withAccount(f, "pi", cannot, editing).measure), ["turns", "usd", "usd"]);
+    assert.deepEqual(budget.cannotWords("usd", usd, "Pi"), { refused: true, words: "Pi cannot be counted in dollars: no price. Count its turns or tokens instead." });
+    assert.deepEqual(budget.cannotWords("tokens", { ...none, tokens: "it says none" }, "Pi"), { refused: false, words: "Pi may not report tokens: it says none. A budget in turns always counts." });
+    for (const m of ["tokens", "turns"]) assert.equal(budget.cannotWords(m, usd, "Pi"), null);
+    assert.deepEqual(budget.withGone("old", [{ value: "a", label: "A" }]).map((o) => o.value), ["a", "old"]);
+  });
   const now = 1_800_000_000;
   check("a short age is said in the fewest letters, and a missing time says nothing", () => {
     assert.deepEqual([0, 59, 60, 3599, 3600, 86399, 86400 * 3].map((d) => time.ago(now - d, now)), ["0s", "59s", "1m", "59m", "1h", "23h", "3d"]);
@@ -848,6 +957,133 @@ try {
     // With no longer wait, as before.
     assert.match(restart.mayBeCut({ until: 60, usual: 60, at_work }, 10, (ts) => `T${ts}`), /waits until T60 at the latest for what runs here now\./);
   });
+  // What a task's page offers next (task/offers.ts), state by state.
+  const nothing = (...names) => names.map((n) => `export const ${n} = () => null;`).join("\n");
+  await load("archive", { "@/components/workbench/log": nothing("logAction"), "./toast": nothing("toast"), "./api": nothing("act", "api") });
+  const { ownWordsWaits, OWN_COMMAND } = await load("ownWords", { "./words": 'export * from "./words.mjs";' });
+  await load("workflows", { "@tanstack/react-query": nothing("useQuery"), "./api": nothing("api", "at"), "./query": "export const queryClient = {};", "./route": nothing("place"), "./soon": nothing("useLiveReread") });
+  const { offersOf } = await load("offers", { ...Object.fromEntries(["attempts", "archive", "move", "ownWords", "restart", "words", "workflows"].map((n) => [`../lib/${n}`, `export * from "./${n}.mjs";`])),
+    "../lib/time": "export const restEnds = (ts) => `T${ts}`;" }, "src/task");
+  {
+    // A task of a project with a check, whose turn has ended and left a change in one file: what differs is given.
+    const offer = (task = {}, view = {}, know = {}) => offersOf({ id: 7, st: null, changed: 1, detailsShown: false, tab: "session", ...know,
+      v: { project: { base_branch: "main", check_command: "make test" }, ...view, task: { id: 7, project_id: 1, state: "idle", worktree: "w", ...task } } });
+    const buttons = (o) => Object.keys(o.show).filter((k) => o.show[k]).join(" ");
+    const not_begun = { state: "new", worktree: null }, own = { workflow: { step: { id: "draft" } } }, chat = { chat: true };
+    const folder = { project: { base_branch: "main", history: true } }, two = { also: [{}] }, attempt = { state: "open", try: 1, n: 1 };
+    const line = { ahead: 1, words: "1 ahead", why: "" }, move = (why, more) => ({ move: { who: "you", why, ...more } });
+    const limit = { waits: { for: "limit", at: 5 } }, failed = { last_turn: { state: "failed", outcome: "it broke" } }, cut = { last_turn: { state: "stopped" } };
+    const waits = { finish_line: { state: "waits", kind: "" } }, clash = { finish_line: { state: "left", kind: "clash" } }, choice = move("choice", { choice: "Two versions wait" });
+    const rest = "check update discard archive", FINISH = "Finish: add to main";
+    // Each state: its buttons in the details, and the next step where they are out of sight ("": none).
+    const STATES = [
+      ["not begun", [not_begun], "start discard archive", "Start the agent"],
+      ["not begun, its agent off", [not_begun, { agent_off: {} }], "start discard archive", ""],
+      ["not begun, on the person's own workflow", [not_begun, own], "here discard archive", ""],
+      ["the same, held", [not_begun, { workflow: { held: true } }], "discard archive", ""],
+      ["the same, its step's command waiting for its place", [not_begun, { workflow: { running: { action: "run_command", waits: true } } }], "discard archive", ""],
+      ["the same, resting", [{ ...not_begun, ...limit }, own], "discard archive", ""],
+      ["not begun, on the built-in workflow", [not_begun, { workflow: { builtin: true } }], "start discard archive", "Start the agent"],
+      ["not begun, in line", [{ ...not_begun, line }], "discard archive", ""],
+      ["not begun, at its account's limit", [{ ...not_begun, ...limit }], "start discard archive", ""],
+      ["in line for its next turn", [{ line }], `merge ${rest}`, ""],
+      ["at work", [{ state: "working" }], "stop check update archive", ""],
+      ["at work, its check too", [{ state: "working" }, { check: { state: "running" } }], "stop update archive", ""],
+      ["ready with a change", [], `merge ${rest}`, FINISH],
+      ["ready with a change, in a project with no check", [{}, { project: { base_branch: "main" } }], "merge update discard archive", FINISH],
+      ["ready with a change, its agent off", [{}, { agent_off: {} }], `merge ${rest}`, FINISH],
+      ["ready with none", [move("answer"), {}, { changed: 0 }], `done ${rest}`, ""],
+      ["in line for its next turn, with no change", [{ ...move("answer"), line }, {}, { changed: 0 }], rest, ""],
+      ["ready, the change not read yet", [{}, {}, { changed: undefined }], `merge ${rest}`, ""],
+      ["ready on the person's own workflow", [{}, own], `merge ${rest}`, ""],
+      ["its turn failed", [failed], `retry merge ${rest}`, "Retry the turn"],
+      ["its turn failed in a step of the person's workflow", [failed, own], `retry merge ${rest}`, ""],
+      ["its turn failed after that workflow's end", [failed, { workflow: { step: { final: true } } }], `retry merge ${rest}`, "Retry the turn"],
+      ["its turn cut", [cut], `merge ${rest}`, FINISH],
+      ["two versions to choose from", [choice], `merge ${rest}`, ""],
+      ["in the line of finished work", [waits], rest, ""],
+      ["out of that line after a clash", [clash], `merge combine ${rest}`, ""],
+      ["at its account's limit after a turn", [limit], `merge ${rest}`, ""],
+      ["stopped by its account's limit", [{}, { account_stop: {} }], `merge ${rest}`, ""],
+      ["an attempt", [{ attempt }], "check discard archive keep", "Keep this one"],
+      ["an attempt whose turn failed", [{ attempt, ...failed }], "check discard archive keep", "Keep this one"],
+      ["an attempt not begun", [{ ...not_begun, attempt }], "start discard archive", "Start the agent"],
+      ["an attempt of a trial", [{ attempt: { ...attempt, trial: true } }], "check discard archive", ""],
+      ["an attempt that was not kept", [{ state: "discarded", attempt: { ...attempt, state: "kept" } }], "", ""],
+      ["the attempt that was kept", [{ attempt: null }], `merge ${rest}`, FINISH],
+      ["a quick chat", [move("answer"), chat], "discard carry", "Make it a task"],
+      ["a quick chat, its agent off", [{}, { ...chat, agent_off: {} }], "discard carry", "Make it a task"],
+      ["a quick chat not begun", [not_begun, chat], "start discard", "Start the agent"],
+      ["a quick chat at work", [{ state: "working" }, chat], "stop carry", ""],
+      ["a folder of files", [{}, folder], "merge update discard archive", "Keep the work"],
+      ["a folder that has the work", [{ state: "merged", merge_sha: "a" }, folder], "archive unkeep", ""],
+      ["several projects", [two, { check: { state: "passed" }, project: { base_branch: "main" } }], `merge ${rest}`, "Finish: add to its projects"],
+      ["several folders that have the work", [{ state: "merged", merge_sha: "a", ...two }, folder], "archive", ""],
+      ["merged", [{ state: "merged", merge_sha: "a" }], "archive", ""],
+      ["discarded", [{ state: "discarded" }], "", ""],
+    ];
+    check("a task's page: each state has its buttons, and no other", () => {
+      assert.deepEqual(STATES.map(([of, given]) => [of, buttons(offer(...given))]), STATES.map(([of, , has]) => [of, has]));
+    });
+    check("a task's page: the next step stands in the head while the details are shut or on another tab, and nowhere twice", () => {
+      const next = ([task, view, know], where) => offer(task, view, { ...know, ...where }).next?.label ?? "";
+      for (const [of, given, , step] of STATES) {
+        assert.equal(next(given, { detailsShown: false }), step, of);
+        assert.equal(next(given, { detailsShown: false, tab: "changes" }), step, of);
+        assert.equal(next(given, { detailsShown: true }), "", `${of}, with the details open`);
+        assert.equal(next(given, { detailsShown: true, tab: "record" }), step, `${of}, on the record`);
+        assert.equal(next(given, { detailsShown: true, tab: "changes" }), /^(Finish|Keep the work|Make it)/.test(step) ? "" : step, `${of}, on the changes`);
+      }
+    });
+    check("a task's page: work on a quick check in own words has its Finish on the card, until the project uses it", () => {
+      const words = { asked: 7, task: 7, yes: "", sentences: [], shown: { state: "ready", tree: "t" }, used: { tree: "t", task: 7, sentences: [] } };
+      const next = (quick_check, task = 7) => offer({}, {}, { st: { projects: [{ id: 1, quick_check, own_words: JSON.stringify({ ...words, task }) }] } }).next?.label;
+      assert.deepEqual([next(""), next(OWN_COMMAND), next("", 8)], [undefined, FINISH, FINISH]);
+    });
+    check("a task's page: Finish and the next step are the main thing only where nothing comes before them", () => {
+      const main = (...given) => { const o = offer(...given); return [o.buttons.merge.cls ?? "", o.next?.quiet]; };
+      assert.deepEqual([main(), main(cut), main(choice), main(clash)], [["primary", false], ["", true], ["", undefined], ["", undefined]]);
+      assert.deepEqual([main(not_begun)[1], main(failed)[1], main({ attempt })[1], main({}, chat)[1]], [false, false, true, true]);
+    });
+    check("a task's page: a button says what it does here, and its title how", () => {
+      const says = (key, ...given) => { const { label, title } = offer(...given).buttons[key]; return `${label}|${title ?? ""}`; };
+      assert.match(says("merge"), /^Finish: add to main\|Adds the task's work to main in your project folder\./);
+      assert.match(says("merge", {}, { project: { base_branch: "main", finish_by: "pull_request" } }), /^Finish: send online\|Sends the task's work online/);
+      assert.match(says("merge", {}, folder), /^Keep the work\|Puts the agent's work into your folder\./);
+      assert.match(says("merge", two, folder), /^Finish: add to its projects\|Puts the work into each project/);
+      assert.match(says("merge", cut, folder), /^Keep the work\|The last turn did not finish: /);
+      assert.match(says("update"), /^Update from main\|Brings what changed in this project's local main branch .+ the agent is asked to resolve it\.$/);
+      assert.match(says("update", { state: "working" }), /^Update from main after this turn\|When this turn ends, /);
+      assert.match(says("update", { state: "working", update_after: true }), /^Update from main waits for this turn\|/);
+      assert.match(says("update", {}, folder), /^Bring in my newest files\|Gives the task your folder's newest files\./);
+      assert.match(says("update", two, folder), /^Bring in what is new\|Gives the task what is new in each project/);
+      assert.match(says("combine", clash), /^Let the agent combine them\|.+ and its agent brings the two together\./);
+      assert.match(says("combine", clash, { workflow: { combines: { name: "Ann" } } }), /^Let Ann combine them\|.+ and Ann brings the two together\./);
+      assert.match(says("check", {}, { no_sandbox: true }), /^Run the check\|.+ as you: the sandbox is off$/);
+      assert.match(says("check"), /in a sandbox of its own$/);
+      assert.deepEqual([says("archive"), says("archive", { archived_ts: 3 })].map((w) => w.split("|")[0]), ["Archive", "Unarchive"]);
+      assert.deepEqual([offer(not_begun).next.title, offer(cut).next.title, offer(failed).next.title], ["Start the agent on this task's text", offer(cut).buttons.merge.title, offer(failed).buttons.retry.title]);
+    });
+    check("a task's page: the line under the title says what matters most of it, and nothing twice", () => {
+      const note = (...given) => offer(...given).note, done = { ended_in: { name: "Sent", category: "done" } };
+      assert.equal(note({ ...failed, ...choice }), "Two versions wait.");
+      assert.match(note({ ...failed, ...limit }), /^Its account reached its usage limit\./);
+      assert.equal(note({ ...failed, ...done }), "The agent's last turn failed: it broke.");
+      assert.equal(note({ ...cut, ...done }), "Stopped by you: send a follow-up to go on.");
+      assert.equal(note({ ...done, note: "kept" }), "Done in its workflow (Sent): finish it to merge its work into main.");
+      assert.equal(note({ note: "kept" }) + note({ note: "merged" }) + note({ ...limit, line }), "kept");
+      const left = (task, view) => offer({ ...done, ...task }, view).toFinish;
+      assert.deepEqual([left(), left(failed), left(waits), left(choice), left({}, chat)], [true, false, false, false, false]);
+    });
+    check("a task's page: its place in a line is the newest the state has, and a restart says what it means for its turn", () => {
+      const st = { tasks: [{ id: 7, line: { ...line, ahead: 0 }, finish_line: { ...waits.finish_line, ahead: 4 }, command_waits: { ahead: 2 } }] };
+      const placed = (task) => { const o = offer(task, {}, { st }); return [o.line?.ahead, o.place?.ahead, o.heavy?.ahead]; };
+      assert.deepEqual([placed({}), placed({ line, ...waits, command_waits: { ahead: 9 } })], [[undefined, undefined, undefined], [0, 4, 2]]);
+      const again = { state: "working", last_turn: { state: "interrupted", outcome: "Cut once" } };
+      assert.equal(offer(again).restart + offer({ ...again, state: "idle" }).restart, "Cut once.");
+      assert.match(offer(again, {}, { st: { restart: { waiting: { until: 60, at_work: [{ task: 7 }] } } } }).restart, /^Workroom is about to restart, at T60/);
+    });
+  }
   // What comes late, after another organization was opened or the person stayed. Each read waits in `asked` until the
   // test answers it.
   {
@@ -1439,7 +1675,6 @@ try {
     assert.equal(thinks(undefined), "· high||0");
     assert.equal(thinks({ efforts: [], effort_why: "None." }), "· high|Thinking|1", "with a reason, the menu says it and lets the level go");
   });
-  const { ownWordsWaits } = await load("ownWords", { "./words": "export const lineOf = (t) => t.line ?? null, commandWaits = (t) => t.command_waits ?? null, isResting = (t) => !!t.waits, restWhy = (t) => t.waits.why;" });
   check("a quick check in own words: that it is tried is said only while it is, and else what is waited for", () => {
     const state = (task, shown = null, asks = 0) => ownWordsWaits({ sentences: [], asked: 1, task: 1, yes: "", shown }, { id: 1, state: "idle", ...task }, asks)?.state;
     assert.equal(state({ own_words_tries: true }), "tries");

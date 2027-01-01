@@ -64,7 +64,7 @@ impl Engine {
         let store = Store::open(&crate::paths::db_file(&home))?;
         let recorder = Recorder::open(crate::paths::record_file(&home), store, Waits::default())?;
         let agents = (
-            Seen::of(&crate::settings::file_path().into_iter().collect::<Vec<_>>()),
+            cfg.settings_seen.clone(),
             Arc::new(agents_now),
             login_problem,
         );
@@ -114,6 +114,7 @@ impl Engine {
             offers: Mutex::new(probe::Offers::default()),
             agents: Mutex::new(agents),
             taking_back: taking_back::TakingBack::default(),
+            half_saved: half_saved::HalfSaved::default(),
             flowing: Mutex::new(HashSet::new()),
             flow_changes: AtomicUsize::new(0),
             step_room: Mutex::new(()),
