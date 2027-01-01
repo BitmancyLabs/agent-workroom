@@ -1721,17 +1721,18 @@ impl Engine {
             // Work that its workflow's reader is to see, or may be, is not to be finished past them.
             let unread = text(&row, "state") == "combines"
                 && !matches!(self.combined_leads(task_id), Ok(false));
-            let (what, then) = if unread {
+            let (what, then) = if allow_unread {
+                (
+                    stopped::FINISH_NOT_KNOWN,
+                    "It is not known whether what you finished is in the project already. Look there before you finish it again",
+                )
+            } else if unread {
                 (stopped::FINISH_UNREAD, "Nothing of it went in")
             } else {
                 (stopped::FINISH_LINE, "Finish it again when you like")
             };
             self.tell(task_id, 0, &format!("Left the line: {why}. {then}."));
-            left = Some(if allow_unread {
-                stopped::FINISH_NOT_KNOWN
-            } else {
-                what
-            });
+            left = Some(what);
         }
         self.line_changed();
         self.finish_soon();
