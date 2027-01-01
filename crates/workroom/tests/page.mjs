@@ -829,6 +829,9 @@ try {
   git(other, "init", "-q", "-b", "trunk"); fs.writeFileSync(`${other}/notes.txt`, "x\n"); git(other, "add", "-A"); git(other, "commit", "-q", "-m", "first");
   const writing = `${base}/writing`; fs.mkdirSync(writing);
   fs.writeFileSync(`${writing}/chapter1.md`, "It begins.\n"); fs.writeFileSync(`${writing}/.env`, "KEY=1\n");
+  // The dialog opens on the code projects found only once the page has read that there is a code project, and the page
+  // has just loaded.
+  await b.wait("#projects .project", 15000);
   await b.evaluate("location.hash = 'overview'"); await b.click("#project-new");
   await b.wait("#project-dialog:not([hidden]) #project-picker [data-role=look]", 5000);
   // Opening the dialog scans where it looked last; Scan is off until that scan ends, and its answer draws the Look in

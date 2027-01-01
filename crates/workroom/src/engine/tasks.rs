@@ -38,10 +38,12 @@ impl Engine {
         // The language versions it asks for that agents have only older, with the folder of this machine that has one.
         if let Some(home) = crate::paths::user_home() {
             let agent = self.agent_for(&real.to_string_lossy());
+            let mut projects = self.project_folders()?;
+            projects.push(real.clone());
             let var = |name: &str| std::env::var(name).ok();
             let gaps = crate::runtimes::gaps(
                 &real,
-                &real,
+                &projects,
                 &agent.tools,
                 std::path::Path::new(crate::runtimes::SYSTEM_BIN),
                 &home,
