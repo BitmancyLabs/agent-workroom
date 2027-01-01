@@ -752,13 +752,13 @@ pub const SETTINGS: [Setting; 49] = [
             unit: "minutes",
             zero: "as long as it takes",
         },
-        "how many minutes a project's check, its setup, the command that writes files again and a check an agent runs with run_check may take before Workroom ends them; for a check in the project's CI, how long Workroom waits for it (default 60; 0: as long as it takes)",
+        "how many minutes a project's check, its setup, the command that writes files again and a check an agent runs with run_check may take before Workroom ends them; for a check in the project's CI, how long its jobs may run: waiting for a free machine, or for other runs to go first, does not count, and is given up after six hours (default 60; 0: as long as it takes)",
     )
     .default("60")
     .page(
         "agent",
         "Checks and setups may take",
-        "How many minutes a project's check, its setup, or a check an agent asks for may take before Workroom ends it. A check in the project's CI is waited for as long. Give more when your tests take longer. Time in line for a place on this machine does not count. 0: as long as it takes.",
+        "How many minutes a project's check, its setup, or a check an agent asks for may take before Workroom ends it. A check in the project's CI may run as long: its wait for a free machine, or for other runs to go first, does not count, and is given up after six hours. Give more when your tests take longer. Time in line for a place on this machine does not count. 0: as long as it takes.",
     )
     .empty_is_default(),
     Setting::new(
