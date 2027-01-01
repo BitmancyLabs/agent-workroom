@@ -2973,8 +2973,12 @@ same task begun anew.
   read settings, hooks and instructions from their working folder (`.agents/`, `.gemini/`, `.github/copilot/`, and
   others). One the agent writes there is named after the turn, as it shows in the diff, and it can change what the
   program does in the task's next turns.
-- **No question tool, no refusal message.** ACP version 1 has no question for the person, and a refusal carries no
-  reason; an agent says what it needs in its reply.
+- **No question tool; refusal messages need steering.** ACP version 1 has no question for the person, and a refusal
+  itself carries no reason. Where the adapter announces `"_meta": {"steering": {"supported": true}}` at `initialize`
+  (Pi needs pi-acp 0.0.36 or later; Copilot CLI 1.0.128 announces it too; Antigravity CLI and Hermes do not yet),
+  Workroom sends the words of a refusal into the running turn with `_session/steering` (while the conversation already
+  has a name). Otherwise the words wait in the line and several refusals of the same turn go together as one message
+  after it. Messages typed while such an agent works, "Send now", and messages from other agents still wait.
 - **Model choice only where offered.** A task's model and thinking level reach the program only through the choices
   the program itself offers over ACP; one that offers none uses the model in its own settings, and the task says so.
 

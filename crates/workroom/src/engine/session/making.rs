@@ -293,6 +293,7 @@ impl Engine {
             lingered: AtomicBool::new(false),
             plan_approved: AtomicBool::new(false),
             steerable: Mutex::new(None),
+            steering: Mutex::new(acp_steer::Steering::default()),
             sign_in: shown.sign_in,
             built_for: making.built_for,
             shares: making.shares,

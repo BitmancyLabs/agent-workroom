@@ -82,6 +82,9 @@ export type Block =
       check?: Block & { t: "check" }; asked?: boolean };
 
 const SCOPE_WORDS: Record<string, string> = { project: "in every task of this project", task: "for the rest of this task" };
+const REFUSAL_LATER = "\n(This agent hears only the no while it works: your words go to it as your next message.)";
+const isRefusalText = (promptText: string, message: string) =>
+  promptText.startsWith("About the request I said no to (") && promptText.endsWith(`): ${message.trim()}`);
 
 // What an agent did, in the words a person uses: "Read AGENTS.md", "Searched for “provider” in crates", "Ran cargo
 // test". `done` is the step as it shows, `doing` the same while it runs, `cat` the kind that the group's line counts,
@@ -244,6 +247,10 @@ class Building {
   /** Calls that failed with nothing to say while a request still waited on the person: the agent may have dropped them
    *  on the no before Workroom wrote the no down, so a no that follows still makes them "not run". */
   private failedWhileAsked: Step[] = [];
+  /** Steered prompt texts seen in this turn, to tell when a refusal's words went in rather than waiting. */
+  steeredNoes: string[] = [];
+  /** Refusal steps in this turn whose answer had `goes_next: true` and have not yet matched a steered prompt. */
+  waitingNoes: { s: Step; message: string }[] = [];
 
   constructor(private readonly roles: Record<string, string>, private readonly speaker: string | undefined, readonly where: Where | undefined, private readonly access: TurnAccess) {}
 
@@ -337,8 +344,12 @@ class Building {
   forgetFailed() { this.failedWhileAsked = []; }
   turnEnded() {
     this.saidNo = false;
-    // The turn can end before the no is written down: the calls it dropped wait for that no.
-    if (!this.waitsForAnswer()) this.forgetFailed();
+    // The turn can end before the no is written down: the calls it dropped and its steered notes wait for that no.
+    if (!this.waitsForAnswer()) {
+      this.forgetFailed();
+      this.steeredNoes = [];
+      this.waitingNoes = [];
+    }
   }
   private waitsForAnswer(but?: Step) { return this.unanswered.size > (but && this.unanswered.has(but) ? 1 : 0); }
 }
@@ -362,6 +373,19 @@ function showPrompt(c: Building, e: Ev, d: any) {
   if (typeof d.agent === "string" && d.agent.trim()) c.answering = d.agent;
   if (d.role === "reviewer") return c.line(e, "An earlier version of Workroom asked a second agent to review this change (the full request is in the record).");
   if (d.by === "person") {
+    const text = String(d.text ?? "");
+    if (d.steered) {
+      const i = c.waitingNoes.findIndex((w) => isRefusalText(text, w.message));
+      if (i >= 0) {
+        const [w] = c.waitingNoes.splice(i, 1);
+        setOut(w.s, `You said: ${w.message}`, true);
+      } else {
+        c.steeredNoes.push(text);
+      }
+    } else {
+      c.steeredNoes = [];
+      c.waitingNoes = [];
+    }
     const said: Item = { t: "you", key: `e${e.id}`, text: d.text ?? "", attachments: d.attachments ?? [], marks: d.marks, mentions: d.mentions ?? [], steered: !!d.steered, from: d.turn != null ? e.id : undefined };
     c.message("you", e).items.push(said);
     return c.sayAccess(e, d.turn);
@@ -446,7 +470,17 @@ function refuse(c: Building, s: Step, d: any) {
   if (you) c.personSaidNo();
   c.forgetFailed();
   setState(s, "refused", you ? "you said no" : "refused by your rules");
-  const later = d.goes_next ? "\n(This agent hears only the no while it works: your words go to it as your next message.)" : "";
+  let wentIn = false;
+  if (d.goes_next && d.message) {
+    const i = c.steeredNoes.findIndex((t) => isRefusalText(t, String(d.message)));
+    if (i >= 0) {
+      c.steeredNoes.splice(i, 1);
+      wentIn = true;
+    } else {
+      c.waitingNoes.push({ s, message: String(d.message) });
+    }
+  }
+  const later = d.goes_next && !wentIn ? REFUSAL_LATER : "";
   setOut(s, d.message ? (you ? `You said: ${d.message}${later}` : d.message) : "", !!d.message);
 }
 

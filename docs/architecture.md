@@ -265,12 +265,19 @@ copy of your files. What it wrote comes back through one checked path, and you r
    agent's is that its sign-in is shown only as long as its program needs it (`agents.md`). Tests in
    `agent/src/guards.rs`, `engine/gate.rs` and `flow_acp_flow.py` hold both ways: the edit that only mentions a name
    goes to the rules, and a path at the sign-in, however written or linked, is refused.
-   ACP's answer to a request carries no words, and Antigravity CLI ends its turn without a reply on any refusal,
-   cancelling the calls it sent with it. When an ACP agent ends a turn without a word after a rule refused one of its
-   requests, the turn is not a failure: the conversation says what was refused and why, and Workroom tells the agent
-   the same in a turn it starts for it at once (by `workroom` in the record), so it can go on. Once in a row: an agent
-   that stops on a refusal again fails the turn with words that name the refusal, and a message of yours that waits
-   goes to it instead of Workroom's.
+   ACP version 1's answer to a request carries no words, and Antigravity CLI ends its turn without a reply on any
+   refusal, cancelling the calls it sent with it. When the adapter announces `"_meta": {"steering": {"supported": true}}`
+   at `initialize` (for example pi-acp 0.0.36 or later), Workroom queues the person's refusal words first, sends them
+   into the running turn via `_session/steering` (where the conversation has a name), and waits up to two seconds
+   without holding a lock before writing the refusal. Only `"outcome": "injected"` takes the words out of the line and
+   shows them as a message that went into the turn; any other answer, an error, or no answer before the turn ends
+   leaves them waiting. When words wait after a turn, refusal notes of the same turn are joined into one message in
+   the order said, leaving messages the person wrote in between where they stand. Messages typed while an ACP agent
+   works, "Send now", and messages from other agents still wait. When an ACP agent ends a turn without a word after a
+   rule refused one of its requests, the turn is not a failure: the conversation says what was refused and why, and
+   Workroom tells the agent the same in a turn it starts for it at once (by `workroom` in the record), so it can go on.
+   Once in a row: an agent that stops on a refusal again fails the turn with words that name the refusal, and a message
+   of yours that waits goes to it instead of Workroom's.
 6. The work copy is read back into the worktree, and the program commits it on the task's branch, leaving out build
    output such as `__pycache__` that the project does not track. A new link comes back only where its text shows it
    stays put (`fence`, `copy.rs`): inside the work copy, or into `/usr` or a tool folder, which every sandbox shows at

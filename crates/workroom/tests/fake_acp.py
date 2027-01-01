@@ -109,11 +109,16 @@ model that reads none does. Started with
 Antigravity CLI does each time. Started with `--asks-on-load`, it sends its commands and a request of its own
 (`fs/read_text_file`) after the conversation it sends again and before its answer to `session/load`.
 """
-import json, os, subprocess, sys, time, uuid
+import json, os, subprocess, sys, threading, time, uuid
 
 args = sys.argv[1:]
 home = os.environ.get("HOME", "/tmp")
 sign_in = args[args.index("--sign-in") + 1] if "--sign-in" in args else None
+steer_mode = args[args.index("--steer-mode") + 1] if "--steer-mode" in args else "inject"
+steer_gate = args[args.index("--steer-gate") + 1] if "--steer-gate" in args else None
+pending_steer = []
+steer_seen = 0
+out_lock = threading.Lock()
 store = os.path.join(home, ".fake-acp")
 os.makedirs(store, exist_ok=True)
 if "--empty-mcp-config" in args:
@@ -130,8 +135,9 @@ next_id = 1000
 
 
 def out(obj):
-    sys.stdout.write(json.dumps(obj) + "\n")
-    sys.stdout.flush()
+    with out_lock:
+        sys.stdout.write(json.dumps(obj) + "\n")
+        sys.stdout.flush()
 
 
 def read():
@@ -427,7 +433,7 @@ def agy_edit(sid, rest):
 
 
 def run_prompt(msg):
-    global next_id
+    global next_id, steer_mode, steer_gate
     sid = msg["params"]["sessionId"]
     blocks = msg["params"]["prompt"]
     prompt = "".join(p.get("text", "") for p in blocks if p.get("type") == "text")
@@ -501,10 +507,19 @@ def run_prompt(msg):
                 r = subprocess.run(["/bin/sh", "-c", command], capture_output=True, text=True)
                 done(sid, tid, r.stdout + r.stderr, r.returncode != 0)
             last = f"asked {times} times"; say(sid, last)
+        elif verb == "steermode":
+            steer_mode = rest.strip()
+        elif verb == "steergate":
+            steer_gate = rest.strip()
+        elif verb == "steercount":
+            say(sid, f"steer_seen: {steer_seen}")
         elif verb == "waitfor":
             while not os.path.exists(rest):
                 time.sleep(0.05)
             os.remove(rest)
+            if steer_mode != "inject_silent":
+                while pending_steer:
+                    say(sid, f"steered: {pending_steer.pop(0)}")
         elif verb == "say":
             last = rest; say(sid, rest)
         elif verb == "agylimit":
@@ -616,7 +631,10 @@ def run_prompt(msg):
                 done(sid, tid, (r.stdout + r.stderr).strip() or f"(exit {r.returncode})", r.returncode != 0); last = f"ran: {rest}"
             else:
                 done(sid, tid, "refused", True); last = "not allowed to run it"
-            say(sid, last)
+            if steer_mode != "inject_silent":
+                say(sid, last)
+                if pending_steer:
+                    say(sid, f"steered: {pending_steer.pop(0)}")
         elif verb == "read":
             tid, ok = ask(sid, "read", f"Read {rest}", {"path": rest})
             if ok:
@@ -774,6 +792,9 @@ def run_prompt(msg):
             except OSError:
                 last = f"port {rest}: held"
             say(sid, last)
+    if steer_mode != "inject_silent":
+        while pending_steer:
+            say(sid, f"steered: {pending_steer.pop(0)}")
     # How full the conversation is, as an agent that reports it says so (usage_update).
     report = {"sessionUpdate": "usage_update", "used": 12_000 * conversation["turns"], "size": 128_000}
     if "cost" in conversation:
@@ -806,7 +827,7 @@ def pi_ended():
 
 
 def handle(msg):
-    global conversation, offered, mcp_given
+    global conversation, offered, mcp_given, steer_seen
     method, mid = msg.get("method"), msg.get("id")
     if method in ("session/new", "session/load"):
         mcp_given = msg["params"].get("mcpServers", [])
@@ -816,11 +837,11 @@ def handle(msg):
     if method == "initialize":
         offered = msg["params"].get("clientCapabilities", {})
         if "--slow-init" in args:
-            import time
             time.sleep(3)
         out({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": 1, "agentCapabilities": {"loadSession": True, "promptCapabilities": {"image": "--no-images" not in args},
                                                                                               "mcpCapabilities": {"http": "--mcp-http" in args, "sse": False}},
-             "authMethods": [], "agentInfo": {"name": "fake-acp", "title": "Stand-in ACP agent", "version": "0.1"}}})
+             "authMethods": [], "agentInfo": {"name": "fake-acp", "title": "Stand-in ACP agent", "version": "0.1"},
+             **({"_meta": {"steering": {"supported": True}}} if "--steering" in args else {})}})
     elif method == "session/new":
         if sign_in:
             try:
@@ -881,6 +902,28 @@ def handle(msg):
         out({"jsonrpc": "2.0", "id": mid, "result": {}})
     elif method == "session/prompt":
         run_prompt(msg)
+    elif method == "_session/steering":
+        steer_seen += 1
+        p = msg["params"]
+        text = "".join(b.get("text", "") for b in p.get("prompt", []) if b.get("type") == "text")
+        if steer_mode in ("inject", "inject_silent"):
+            pending_steer.append(text)
+            out({"jsonrpc": "2.0", "id": mid, "result": {"outcome": "injected"}})
+        elif steer_mode in ("failed", "promptRequired"):
+            out({"jsonrpc": "2.0", "id": mid, "result": {"outcome": steer_mode}})
+        elif steer_mode == "error":
+            out({"jsonrpc": "2.0", "id": mid, "error": {"code": -32603, "message": "steering error"}})
+        elif steer_mode == "never":
+            pass
+        elif steer_mode == "late":
+            def reply_later(rid=mid, txt=text, g=steer_gate):
+                while g and not os.path.exists(g):
+                    time.sleep(0.05)
+                pending_steer.append(txt)
+                out({"jsonrpc": "2.0", "id": rid, "result": {"outcome": "injected"}})
+                if g:
+                    open(g + ".sent", "w").close()
+            threading.Thread(target=reply_later, daemon=True).start()
     elif mid is not None:
         out({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"no method {method}"}})
 

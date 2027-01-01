@@ -17,7 +17,7 @@ use super::*;
 /// The protocol version Workroom speaks.
 pub(super) const PROTOCOL_VERSION: i64 = 1;
 /// The ids of Workroom's own requests in a turn. Each is sent once.
-const INIT: i64 = 1;
+pub(super) const INIT: i64 = 1;
 const LOAD: i64 = 2;
 const NEW: i64 = 3;
 const PROMPT: i64 = 4;
@@ -626,6 +626,7 @@ impl Engine {
                 }
             }
             (Some(_), false) => {}
+            (None, _) if self.steer_answered(live, ctx, &v) => {}
             (None, _) => self.on_acp_response(live, ctx, &v, end),
         }
     }
@@ -1107,6 +1108,7 @@ impl Engine {
                 .map(|(kind, data, _)| json!({"type": "image", "mimeType": kind, "data": data})),
         );
         self.acp_before_prompt(ctx, end);
+        self.steer_session(live, &end.acp.session);
         let prompt = request(
             PROMPT,
             "session/prompt",
@@ -1345,7 +1347,7 @@ impl Engine {
     }
 
     /// A part of an answer: the model's words, or the program's own where it says which they are.
-    fn on_words(&self, ctx: &TurnCtx, u: &Value, end: &mut TurnEnd) {
+    fn on_words(&self, live: &Live, ctx: &TurnCtx, u: &Value, end: &mut TurnEnd) {
         let text = text_of(&u["content"]);
         match who_wrote(u, &text) {
             Wrote::Mark { begins } => return self.on_program_mark(ctx, begins, end),
@@ -1381,14 +1383,25 @@ impl Engine {
         if end.acp.message.is_empty() {
             end.acp.message_at = Some(crate::clock::clock());
         }
+        if !text.is_empty() {
+            self.steer_heard(live);
+        }
         end.acp.message.push(text);
+    }
+
+    fn on_acp_thought(&self, live: &Live, u: &Value, end: &mut TurnEnd) {
+        let text = text_of(&u["content"]);
+        if !text.is_empty() {
+            self.steer_heard(live);
+        }
+        end.acp.thought.push_str(&text);
     }
 
     fn on_acp_update(&self, live: &Arc<Live>, ctx: &TurnCtx, u: &Value, end: &mut TurnEnd) {
         let (task_id, sid) = (ctx.task_id, ctx.sid);
         match u["sessionUpdate"].as_str().unwrap_or("") {
-            "agent_message_chunk" => self.on_words(ctx, u, end),
-            "agent_thought_chunk" => end.acp.thought.push_str(&text_of(&u["content"])),
+            "agent_message_chunk" => self.on_words(live, ctx, u, end),
+            "agent_thought_chunk" => self.on_acp_thought(live, u, end),
             "available_commands_update" => {
                 let said = json!({"commands": commands_offered(u)});
                 self.refresh_offer(task_id, &said);

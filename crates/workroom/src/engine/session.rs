@@ -179,14 +179,14 @@ impl Engine {
             let taken = (h.pending.remove(&perm_id), h.held.remove(&perm_id));
             (!response.is_null()).then(|| (response.to_string(), h.stdin.clone(), taken))
         };
-        // ACP has no place for the person's words with a refusal (above; the answer to one of Workroom's own tools has,
-        // and holds them already): they go to the agent as the person's next
-        // message instead, waiting in the box like one written while the turn runs, so the agent hears them. Put in
-        // the box before the no goes: an agent that ends its turn on the no at once finds them waiting.
+        // ACP version 1 carries no words with a refusal (above; Workroom's own tools do): they wait in the box first,
+        // so an agent that ends its turn at once finds them. One that offers steering is given them before the no goes,
+        // and takes them out of the box only when it answers "injected" (`acp_steer.rs`); otherwise they wait as one
+        // message per turn.
         let acp_note =
             decision == "deny" && !message.is_empty() && tool.starts_with("acp:") && sent.is_some();
         if acp_note {
-            self.refusal_note_next(task_id, &p, &message);
+            self.refusal_note(&live, sent.as_ref().map(|s| &s.1), task_id, &p, &message);
         }
         let state = if decision == "deny" {
             "denied"
@@ -318,10 +318,15 @@ impl Engine {
         Ok(json!({"ok": true}))
     }
 
-    /// The person said no to an ACP agent's request and wrote why. ACP version 1 carries no words with a refusal, so
-    /// the agent would only learn that it was refused: the words go as the person's next message, after the turn,
-    /// naming the request they are about. A turn that has ended meanwhile is followed at once.
-    fn refusal_note_next(self: &Arc<Self>, task_id: i64, asked: &Value, message: &str) {
+    /// Queue a person's words with a refusal to an ACP agent, naming the request they are about. Where the agent
+    /// offers steering, [`Self::refusal_note`] then sends them into the running turn; otherwise they stay waiting to go
+    /// as the person's next message (a turn that has ended meanwhile is followed at once).
+    pub(super) fn refusal_note_next(
+        self: &Arc<Self>,
+        task_id: i64,
+        asked: &Value,
+        message: &str,
+    ) -> Option<String> {
         let input = asked["input"]
             .as_str()
             .and_then(|s| serde_json::from_str::<Value>(s).ok())
@@ -352,7 +357,9 @@ impl Engine {
                 json!({"text": format!("Your words with the no could not wait for the agent: {}. Send them as a message.", e.text),
                     "error": true, "text_back": message}),
             );
+            return None;
         }
+        Some(text.trim().to_string())
     }
 
     /// The person let an agent go on from its plan in a turn of which nothing is kept. One that only reads changes no

@@ -279,6 +279,7 @@ impl Engine {
         let first = from_line.map_or(0, |(q, _)| q);
         let flow = actions::Flow::of(&task);
         let waits = from_line.is_none() && !flow.waiting_for_person().is_empty();
+        self.join_noes(task_id);
         let Ok(Some(next)) = self.next_message(task_id, first, waits) else {
             return;
         };

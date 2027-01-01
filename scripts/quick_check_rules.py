@@ -134,6 +134,7 @@ RULES = [
     (ENGINE + "adding.rs", "flow:walk flow:kept page:folders"),
     # Agent programs, accounts and models.
     (ENGINE + "acp.rs", "flow:acp_flow flow:acp_use flow:hermes_flow flow:pi_flow flow:same_tools"),
+    (ENGINE + "acp_steer.rs", "flow:acp_flow flow:pi_flow"),
     (ENGINE + "acp_used.rs", "flow:acp_use flow:pi_flow"),
     (ENGINE + "account*", "flow:accounts flow:account_fallback flow:account_limits flow:api_keys flow:server_password page:accounts"),
     (ENGINE + "plan_usage/*", "flow:account_limits flow:accounts page:accounts"),
