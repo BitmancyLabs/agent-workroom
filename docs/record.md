@@ -58,6 +58,12 @@ long. A line in it that cannot be read is never guessed at: the file is kept as 
 says so (`record.waiting_damaged`). A version of Workroom from before this ignores the file; the next one that knows it
 writes the steps down.
 
+## A request too long to show
+
+`permission.ask` holds one line of what was asked, in `what`, at most 300 bytes. The person is shown up to 6,000 bytes of
+each text of a request, and 60,000 of a plan. Of one that is longer, and so not shown whole, the entry also holds
+`bytes` and `sha256`, the length and the checksum of the whole command, or of the whole request where it is no command.
+
 ## The actions
 
 The list is one table in the program, `crates/workroom/src/record_actions.rs`. The page reads it from

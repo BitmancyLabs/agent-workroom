@@ -15,6 +15,7 @@ import { Markdown } from "../lib/Markdown";
 import { useOpenTask } from "../lib/openTask";
 import { queryClient } from "../lib/query";
 import { spentWords, useNow } from "../lib/time";
+import { writtenOut } from "../lib/unseen";
 import { capital, failWords, seconds } from "../lib/words";
 import { AskCard } from "./Asks";
 import { modelWords } from "./ranAs";
@@ -80,7 +81,7 @@ function Changes({ a, work }: { a: any; work: WorkOf }) {
               <button type="button" data-file={f.path} aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setShown(open ? null : f.path)}
                 className="flex min-h-10 w-full items-center gap-2 rounded-md px-1 text-left text-xs hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring">
                 <ChevronRight aria-hidden className={cn("size-3.5 flex-none text-muted-foreground transition-transform", open && "rotate-90")} />
-                <span className="min-w-0 flex-1 font-mono wrap-anywhere">{f.path}</span>
+                <span className="min-w-0 flex-1 font-mono wrap-anywhere">{writtenOut(f.path, true)}</span>
                 {word ? <span className="flex-none text-muted-foreground">{word}</span> : null}
                 {f.add === null ? null : <span className="wb-num flex-none"><span className="text-wb-s-green">{`+${f.add}`}</span>{f.del ? <span className="text-wb-s-red">{` −${f.del}`}</span> : null}</span>}
               </button>

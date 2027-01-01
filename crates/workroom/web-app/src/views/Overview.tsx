@@ -26,7 +26,7 @@ import { ago, clockTime } from "../lib/time";
 import { plainWhy } from "../lib/plain";
 import { actionWords, happenedAt, useRecordActions, whoWords } from "../lib/recordWords";
 import { useSettingWords } from "../lib/settingWords";
-import { ALWAYS_LATER, askedIn, askExactly, AskNew, askTitle, askWhere, AskWhy, AskWrites, isFileAsk, placeOf, PLAN_TOOL, planOf, useAnswer, webAsk } from "../task/Asks";
+import { ALL_UNNAMED, ALWAYS_LATER, askedIn, askExactly, AskNew, askTitle, askWhere, AskWhy, AskWrites, isFileAsk, placeOf, PLAN_TOOL, planOf, UNNAMED, useAnswer, webAsk } from "../task/Asks";
 import { sentWords, ServiceAsk } from "../task/ServiceAsk";
 import { CardButton, CardGrid, Exactly, Fold, MD_IN_CARD, WaitCard, widest } from "../task/WaitCard";
 import { Markdown } from "../lib/Markdown";
@@ -112,7 +112,7 @@ function askWhat(p: any): [Icon, string, ReactNode] {
   }
   const kind = p.tool === "Read" ? "Asks to read a file" : capital(askTitle(p)[0].replace(/^wants/, "asks"));
   const icon = COMMAND_TOOLS.includes(p.tool) ? Terminal : isFileAsk(p) ? (p.tool === "Read" ? FileText : FilePen) : webAsk(p) || sentWords(p) ? Globe : Wrench;
-  return [icon, kind, <><Exactly text={askExactly(p)} /><ServiceAsk s={p.service} /></>];
+  return [icon, kind, <><Exactly {...askExactly(p)} cut={p.cut} /><ServiceAsk s={p.service} /></>];
 }
 // A failed turn is tried again by sending its prompt once more: the agent resumes its conversation and the work so far.
 async function retryTurn(id: number) {
@@ -234,6 +234,7 @@ function AskCard({ t, p, v, at, open }: { t: Task; p: any; v: any; at: At; open:
       {open("Deny…")}
     </>}><AskNew p={p} /><AskWhy p={p} />{where ? <What>{where}</What> : null}{what}<AskWrites p={p} busy={busy} ans={ans} />
       {always.length > 1 ? <div className="need-words text-xs text-muted-foreground wrap-anywhere">{`“Always allow these” lets every command go ahead in this task that starts with ${always.map((w) => `“${w}”`).join(" or ")}.`}</div> : null}
+      {p.tool === UNNAMED ? <div className="need-wide text-xs text-muted-foreground">{`“Always”: ${ALL_UNNAMED}`}</div> : null}
       {tries && offersAlways ? <div className="need-later text-xs text-muted-foreground">{ALWAYS_LATER}</div> : null}{more}</WaitCard>
   );
 }

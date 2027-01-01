@@ -14,6 +14,7 @@ import type { InFile, Mark } from "../lib/marks";
 import { toast } from "../lib/toast";
 import { countOfWork, Diff, filesWord, partsOf, shownPath, type DiffFile, type Size } from "./Diff";
 import { FilePreview, previewOf } from "./Preview";
+import { writtenOut } from "../lib/unseen";
 import { saveWhole } from "./ChatFiles";
 import { FinishBar, stillThere, type Offered } from "./FinishBar";
 import { HowTested } from "./Tested";
@@ -108,7 +109,7 @@ function FileList({ own, files, count, file, setFile }: { own: string; files: Di
             {/* Of a task that changes several projects: whose files come now. */}
             {files.some((x) => x.of) && (!i || files[i - 1].of?.id !== f.of?.id) ? <div className="rv-of dim small" data-project={f.of?.id ?? "own"}>{f.of?.name ?? own}</div> : null}
             <button className={`rf ${file === f.id ? "on" : ""}`} type="button" title={shownPath(f)} data-file={f.id} onClick={() => setFile(f.id)}>
-              <span className="p">{f.path}</span>{f.binary ? null : <Lines add={f.add} del={f.del} />}
+              <span className="p">{writtenOut(f.path, true)}</span>{f.binary ? null : <Lines add={f.add} del={f.del} />}
             </button>
           </Fragment>
         ))}

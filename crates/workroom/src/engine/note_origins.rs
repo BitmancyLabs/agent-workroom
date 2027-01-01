@@ -604,7 +604,7 @@ impl Engine {
             _ => String::new(),
         };
         format!(
-            "[Workroom, of {name}: {}.{account} This line is not part of the note, whose text follows.]",
+            "[Workroom, of {name}: {}.{account} This line, and the two that say where the note begins and ends, are not part of it.]",
             self.origin_line(project_id, origin)
         )
     }

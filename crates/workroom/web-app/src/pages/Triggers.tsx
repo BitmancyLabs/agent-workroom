@@ -1,3 +1,4 @@
+import { writtenOut } from "../lib/unseen";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import {
@@ -145,7 +146,7 @@ function HeldList({ held, projects, now, onLetGo }: { held: Held[]; projects: Pr
           <li key={t.id} data-held={t.id} className="flex flex-wrap items-center gap-3 px-5 py-3">
             <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-wb-s-amber/10 text-wb-s-amber"><Hand className="size-4" /></span>
             <div className="min-w-[min(100%,14rem)] flex-1">
-              <a href={`#task-${t.id}`} className="line-clamp-2 break-words font-semibold hover:underline focus-visible:rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" title={t.title}>{t.title}</a>
+              <a href={`#task-${t.id}`} className="line-clamp-2 break-words font-semibold hover:underline focus-visible:rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" title={writtenOut(t.title)}>{writtenOut(t.title)}</a>
               <div className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
                 <span className="wb-num font-mono">#{t.id}</span><span aria-hidden>·</span>
                 <span className="font-mono">{t.source.slice(5)}</span><span aria-hidden>·</span>

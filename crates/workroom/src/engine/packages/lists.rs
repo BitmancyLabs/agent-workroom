@@ -84,7 +84,7 @@ fn shown(line: &str) -> String {
         rest = &address[host..];
     }
     out.push_str(rest);
-    crate::words::clip(&crate::agent_files::notes::written_out(&out), NAMED_LENGTH)
+    crate::words::clip(&crate::unseen::written_out(&out), NAMED_LENGTH)
 }
 
 /// Why nothing of `list` is asked for, when it names `index` in place of the index pip is set to use.
