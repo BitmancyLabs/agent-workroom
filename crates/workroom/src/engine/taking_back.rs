@@ -4,7 +4,8 @@
 //!
 //! Area: Base.
 
-use super::lock;
+use super::{lock, no, R};
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Condvar, Mutex};
 use std::thread::{current, ThreadId};
 
@@ -13,12 +14,28 @@ pub(super) struct TakingBack {
     /// The thread that takes back now, and how many times it began: what it calls may see the next change.
     who: Mutex<Option<(ThreadId, usize)>>,
     done: Condvar,
+    /// All that the settings of now end is taken back. Until it is, no answer kept in the database is used.
+    holds: AtomicBool,
 }
 
 /// One taking back, until it is dropped.
 pub(super) struct Taking<'a>(&'a TakingBack);
 
 impl TakingBack {
+    pub(super) fn holds(&self) -> bool {
+        self.wait();
+        self.holds.load(SeqCst)
+    }
+
+    pub(super) fn known(&self) -> R<()> {
+        let why = "what was always allowed or shared is not yet held against the settings as they are now: allow it once, or try again in a moment";
+        self.holds().then_some(()).ok_or_else(|| no(409, why))
+    }
+
+    pub(super) fn set(&self, holds: bool) {
+        self.holds.store(holds, SeqCst);
+    }
+
     /// Wait until no other thread takes back. The thread that does goes on at once: what it calls asks for the agents.
     pub(super) fn wait(&self) {
         let mut who = lock(&self.who);

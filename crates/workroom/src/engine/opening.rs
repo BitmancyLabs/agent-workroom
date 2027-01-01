@@ -184,6 +184,7 @@ impl Engine {
         engine.start_track();
         // A project may have moved to another organization while Workroom was stopped.
         engine.directions_at_start();
+        engine.take_back_rest();
         // The settings may run other programs than when Workroom stopped: before anything starts a turn or reads a list.
         engine.settle_programs(None);
         engine.flow_recover(None);

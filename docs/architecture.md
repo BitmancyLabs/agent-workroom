@@ -2033,10 +2033,15 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
   A tool that becomes every agent's, or stops being so, takes out the ACP agents' answers by kind of every task and
   project, since "other" would now cover it. One taken from a named agent on the page takes its answers out too
   (`change_named_agent`): given again, it asks first.
+- **A change is found also when Workroom was stopped.** The database keeps what the answers were given for: a digest of
+  each tool, and each project's organization (`engine/taken_up.rs`). What differs from the settings is taken back at the
+  start and whenever the file is read again. If that fails the clock tries again, and until it is done no answer and no
+  shared folder is used. The digests are keyed with `answers.key` of the data folder (0600, in no backup), so a copy of
+  the database does not help to guess a short password in a tool's `env`; without it every tool counts as changed.
 - **An "always allow" holds in one organization.** A project that the settings file puts in another one (seen when it is
   next read, whoever changed it) loses its answers and its tasks', and the folder shares that now cross organizations
-  (`Engine::projects_moved`); the entry is `project.left_behind`. Workroom compares the file with what it read before, so
-  a move made while it is stopped is not seen.
+  (`Engine::projects_moved`); the entry is `project.left_behind`. A move made while Workroom is stopped is
+  seen at the next start; one there and back meanwhile is not.
 - **A project whose tasks may change another one** (not to be used yet) is a row of `project_links`, which only a person's
   request writes (`engine/together.rs`). It holds one way, between two projects of one organization of which neither is
   archived, and that is asked each time it is used, so a move that was not seen gives nothing away. A move that was

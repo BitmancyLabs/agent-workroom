@@ -165,6 +165,7 @@ RULES = [
      "flow:crossing_always_loop flow:crossing_always_ends flow:places page:crossing-always"),
     (ENGINE + "messages/crossing_person.rs", "unit:workroom flow:crossing flow:crossing_limits flow:places page:crossing"),
     (ENGINE + "starts_after.rs", "flow:starts_after page:links"),
+    (ENGINE + "taken_up.rs", "unit:workroom flow:changed_while_off flow:places flow:mcp_tools"),
     (ENGINE + "taking_back.rs", "unit:workroom flow:places"),
     (ENGINE + "together.rs", "unit:workroom flow:places flow:together page:together"),
     (ENGINE + "task_parts.rs", "unit:workroom flow:together flow:together_work"),
