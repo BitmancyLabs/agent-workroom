@@ -1998,6 +1998,12 @@ try {
     assert.equal(convo.stepWords("acp:execute", { CommandLine: "npm test" }, "acp:execute").done, "Ran npm test");
     assert.deepEqual(["acp:other", "mcp__x__run", "Bash"].map((tool) => words.commandIn(tool, { CommandLine: "ls" }).line), ["", "", ""]);
     assert.deepEqual([["a", "b"], ["a", 1], {}, ""].map((command) => words.commandIn("acp:execute", { command }).byWords), [true, false, false, false]);
+    // By its words only where nothing else stands beside it, as the server reads it.
+    const agy = { CommandLine: "npm test", WaitMsBeforeAsync: 5000, toolSummary: "Test", NotificationTimeoutSeconds: 60 };
+    for (const [more, byWords] of [[{}, true], [{ Cwd: "/srv" }, false], [{ command: "npm test" }, false], [{ command: null }, false], [{ args: [] }, false],
+      [{ WaitMsBeforeAsync: "5000" }, false], [{ toolSummary: 3 }, false], [{ CommandLine: "" }, false], [{ CommandLine: " " }, false], [{ CommandLine: ["ls"] }, false]]) {
+      assert.equal(words.commandIn("acp:execute", { ...agy, ...more }).byWords, byWords, JSON.stringify(more));
+    }
     for (const [name, kind] of [["MCP Tool run_check", "acp:other"], ["mcp__workroom__run_check", null]]) {
       assert.equal(convo.stepWords(name, {}, kind).doing, "checking its work", name);
     }

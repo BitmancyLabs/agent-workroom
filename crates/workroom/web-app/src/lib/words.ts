@@ -53,12 +53,14 @@ export function commandIn(tool: string | null | undefined, input: any): { line: 
   // Antigravity CLI's own names.
   if (tool === "acp:execute" && !c && typeof i.CommandLine === "string" && i.CommandLine) {
     const has = (k: string, type: string) => (typeof i[k] === type ? [k] : []);
-    return { line: i.CommandLine, why: typeof i.toolSummary === "string" ? i.toolSummary : "", byWords: false,
-      shown: ["CommandLine", ...has("toolSummary", "string"), ...has("WaitMsBeforeAsync", "number"), ...has("NotificationTimeoutSeconds", "number")] };
+    const shown = ["CommandLine", ...has("toolSummary", "string"), ...has("WaitMsBeforeAsync", "number"), ...has("NotificationTimeoutSeconds", "number")];
+    // As the server does, by words only where it holds nothing else (`antigravity_line`).
+    return { line: i.CommandLine, why: typeof i.toolSummary === "string" ? i.toolSummary : "", shown,
+      byWords: !!i.CommandLine.trim() && Object.keys(i).every((k) => shown.includes(k)) };
   }
   const line = Array.isArray(c) ? c.join(" ") : typeof c === "string" ? c : "";
   return { line, why: String(i.description ?? ""), shown: ["command", "description", "timeout"],
-    byWords: !!line && (!Array.isArray(c) || c.every((w) => typeof w === "string")) };
+    byWords: !!line && !(tool === "acp:execute" && "CommandLine" in i) && (!Array.isArray(c) || c.every((w) => typeof w === "string")) };
 }
 // Who speaks for an agent: the name the server gives (`speaker`: the named agent, else its account's label or its
 // program's name), never a word of the page's own. `reviewer` is the role of a session in which an earlier version ran

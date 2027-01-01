@@ -864,6 +864,42 @@ fn the_command_of_a_request() {
 }
 
 #[test]
+fn antigravitys_command_line_is_read_only_where_nothing_stands_beside_it() {
+    use serde_json::json;
+    let line = |input| command_of("acp:execute", &input);
+    let whole = json!({"CommandLine": "npm test", "WaitMsBeforeAsync": 5000, "toolSummary": "Test",
+        "NotificationTimeoutSeconds": 60});
+    assert_eq!(line(whole.clone()).as_deref(), Some("npm test"));
+    assert_eq!(
+        line(json!({"CommandLine": "ls"})).as_deref(),
+        Some("ls"),
+        "the others may be missing"
+    );
+    for (field, value) in [
+        ("Cwd", json!("/srv/other")),
+        ("Shell", json!("fish")),
+        ("Unknown", json!(null)),
+        ("command", json!(null)),
+        ("args", json!([])),
+        ("WaitMsBeforeAsync", json!("5000")),
+        ("NotificationTimeoutSeconds", json!(null)),
+        ("toolSummary", json!(3)),
+        ("CommandLine", json!(["npm", "test"])),
+        ("CommandLine", json!("")),
+        ("CommandLine", json!(" \n")),
+    ] {
+        let mut input = whole.clone();
+        input[field] = value;
+        assert_eq!(line(input.clone()), None, "{input}");
+    }
+    // Beside a `command`, neither is taken: which of the two would run is not known.
+    assert_eq!(line(json!({"CommandLine": "ls", "command": "rm x"})), None);
+    for tool in ["Bash", "acp:other", "mcp__other__run"] {
+        assert_eq!(command_of(tool, &whole), None, "{tool}");
+    }
+}
+
+#[test]
 fn a_shell_handed_one_line_is_judged_by_that_line() {
     // ACP agents run each command as `bash -lc LINE`: the line is what runs, as Claude Code's Bash runs its own.
     let line = |words: &[&str]| command_of("acp:execute", &serde_json::json!({ "command": words }));

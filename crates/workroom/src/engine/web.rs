@@ -561,8 +561,9 @@ mod tests {
             matches!(decision, Decision::Ask)
         };
         assert!(!asks(&b, &b), "allowed always for itself");
-        for (tool, granted) in [(&*b, &*b2), (&b2, &b), (&b, SEARCH), (SEARCH, &b)] {
-            assert!(asks(tool, granted), "{granted} is no yes to {tool}");
+        let pairs = [(&*b, &*b2), (&b2, &b), (&b, SEARCH), (SEARCH, &b)];
+        for (n, (tool, granted)) in pairs.into_iter().enumerate() {
+            assert!(asks(tool, granted), "pair {n}: one is no yes to the other");
         }
         let no = Rules {
             other_tools: Answer::Deny,

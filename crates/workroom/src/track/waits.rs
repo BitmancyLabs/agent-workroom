@@ -172,7 +172,8 @@ fn kinds_of(call: &Call) -> (Vec<String>, bool) {
         },
         (Some(own), _) => named_so(own, plain(own)),
         (None, Some("execute")) => {
-            // A field `command_of` does not know: the title is the line (Antigravity CLI says `CommandLine`).
+            // A request `command_of` reads no command from, with fields it does not know beside Antigravity CLI's
+            // `CommandLine`: the title is the line.
             let title = || {
                 input["CommandLine"]
                     .is_string()

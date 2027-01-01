@@ -193,13 +193,15 @@ impl Engine {
 
     /// A task's parts in other projects that were not discarded, in the order of the projects' numbers.
     pub(super) fn parts_of(&self, task_id: i64) -> R<Vec<Value>> {
-        self.db(|c| {
+        read_once::once("a task's parts", task_id, || {
+            self.db(|c| {
             db::rows(
                 c,
                 // `!= 0` names the index over parts alone, so that asking it of many tasks reads no whole table.
                 "SELECT * FROM tasks WHERE part_of = ?1 AND part_of != 0 AND state != 'discarded' ORDER BY project_id",
                 params![task_id],
             )
+        })
         })
     }
 

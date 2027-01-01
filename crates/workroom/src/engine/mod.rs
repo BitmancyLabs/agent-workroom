@@ -218,6 +218,7 @@ mod push_refused;
 mod quick_after;
 mod quick_check;
 mod reach;
+mod read_once;
 mod reading;
 #[cfg(test)]
 mod reading_cost_tests;
@@ -636,8 +637,10 @@ fn say_offer(
     input: &Value,
     (grants, rules): &(Vec<rules::Grant>, rules::Rules),
 ) {
-    let offer = rules::command_of(tool, input)
-        .map(|c| rules::suggest_prefixes(tool, &c, grants, rules))
+    // By the rules the gate decides such a request by. One in a turn that only reads is refused there, never asked.
+    let (command, rules) = rules::command_and_rules(tool, input, rules, false);
+    let offer = command
+        .map(|c| rules::suggest_prefixes(tool, &c, grants, &rules))
         .filter(|o| {
             o.words
                 .iter()
@@ -666,7 +669,8 @@ fn summarize(tool: &str, input: &Value) -> String {
     let pick = |key: &str| input[key].as_str().map(str::to_string);
     let text = match tool {
         "Bash" => pick("command"),
-        "Write" | "Edit" | "Read" | "NotebookEdit" | "MultiEdit" => pick("file_path"),
+        "Write" | "Edit" | "Read" | "MultiEdit" => pick("file_path"),
+        "NotebookEdit" => pick("notebook_path").or_else(|| pick("file_path")),
         "WebFetch" => pick("url"),
         "WebSearch" => pick("query"),
         "AskUserQuestion" => input["questions"][0]["question"]
@@ -1518,45 +1522,55 @@ impl Engine {
     }
 
     fn row(&self, table: &str, id: i64) -> R<Value> {
-        let from = if table == "projects" {
-            project_folder::ROWS
-        } else {
-            table
+        let (from, kept_as) = match table {
+            "projects" => (project_folder::ROWS, Some("a project's row")),
+            "tasks" => (table, Some(read_once::TASK)),
+            _ => (table, None),
         };
-        self.db(|c| {
-            db::one(
-                c,
-                &format!("SELECT * FROM {from} WHERE id = ?1"),
-                params![id],
-            )
-        })?
-        .ok_or_else(|| not_found(table.strip_suffix('s').unwrap_or(table), id))
+        let read = || {
+            self.db(|c| {
+                db::one(
+                    c,
+                    &format!("SELECT * FROM {from} WHERE id = ?1"),
+                    params![id],
+                )
+            })?
+            .ok_or_else(|| not_found(table.strip_suffix('s').unwrap_or(table), id))
+        };
+        match kept_as {
+            Some(what) => read_once::once(what, id, read),
+            None => read(),
+        }
     }
 
     /// A task's row, typed (`rows.rs`): a column named wrong is an error where [`Engine::row`] would give null.
     fn task(&self, id: i64) -> R<rows::Task> {
-        self.db(|c| {
-            db::typed_one(
-                c,
-                "SELECT * FROM tasks WHERE id = ?1",
-                params![id],
-                rows::Task::from_row,
-            )
-        })?
-        .ok_or_else(|| not_found("task", id))
+        read_once::once(read_once::TASK_TYPED, id, || {
+            self.db(|c| {
+                db::typed_one(
+                    c,
+                    "SELECT * FROM tasks WHERE id = ?1",
+                    params![id],
+                    rows::Task::from_row,
+                )
+            })?
+            .ok_or_else(|| not_found("task", id))
+        })
     }
 
     /// A project's row, typed as [`Engine::task`] is.
     fn project(&self, id: i64) -> R<rows::Project> {
-        self.db(|c| {
-            db::typed_one(
-                c,
-                &format!("SELECT * FROM {} WHERE id = ?1", project_folder::ROWS),
-                params![id],
-                rows::Project::from_row,
-            )
-        })?
-        .ok_or_else(|| not_found("project", id))
+        read_once::once("a project, typed", id, || {
+            self.db(|c| {
+                db::typed_one(
+                    c,
+                    &format!("SELECT * FROM {} WHERE id = ?1", project_folder::ROWS),
+                    params![id],
+                    rows::Project::from_row,
+                )
+            })?
+            .ok_or_else(|| not_found("project", id))
+        })
     }
 
     /// A turn's row, typed as [`Engine::task`] is.

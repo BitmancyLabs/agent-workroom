@@ -378,6 +378,8 @@ fn a_tool_call_is_summed_up_in_one_line() {
         summarize("Write", &json!({"file_path": "/w/a.txt", "content": "x"})),
         "/w/a.txt"
     );
+    let cell = json!({"notebook_path": "/w/sums.ipynb", "new_source": "a = 1"});
+    assert_eq!(summarize("NotebookEdit", &cell), "/w/sums.ipynb");
     assert!(summarize("Other", &json!({"k": 1})).contains("\"k\""));
 }
 
