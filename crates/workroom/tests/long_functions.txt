@@ -58,9 +58,9 @@ crates/workroom/src/engine/check.rs check_once 240
 crates/workroom/src/engine/check.rs run_fenced 120
 crates/workroom/src/engine/check.rs run_in_fence 230
 crates/workroom/src/engine/check.rs set_check_command 150
-crates/workroom/src/engine/check_fix.rs after_failed_check 240
-crates/workroom/src/engine/check_fix.rs check_call 110
-crates/workroom/src/engine/check_fix.rs make_try 110
+crates/workroom/src/engine/check_fix/after_failed.rs after_failed_check 240
+crates/workroom/src/engine/check_fix/own_runs.rs check_call 110
+crates/workroom/src/engine/check_fix/own_runs.rs make_try 110
 crates/workroom/src/engine/clock.rs start_schedules 110
 crates/workroom/src/engine/composer/choices.rs set_config 130
 crates/workroom/src/engine/examples.rs add_workflow_example 200
