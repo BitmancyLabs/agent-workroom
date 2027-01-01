@@ -27,7 +27,7 @@ use signin::address_key;
 
 use crate::checks;
 use crate::engine::whose_move::Sender;
-use crate::engine::{lock, no, now, Afresh, Config, Engine, Refusal, R};
+use crate::engine::{lock, no, now, Afresh, Config, Engine, Refusal, Seen, R};
 use crate::machine_checks;
 use crate::password;
 use crate::people::Standing;
@@ -633,6 +633,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
 
 fn start(words: &[String]) -> Result<(), String> {
     let args = parse_args(words)?;
+    let settings_seen = Seen::of_settings();
     let settings = Settings::load()?;
     let flags: Vec<(&'static str, String)> = [
         args.home.clone().map(|h| ("home", h)),
@@ -738,6 +739,7 @@ fn start(words: &[String]) -> Result<(), String> {
             fence_bin,
             program_bin: exe,
             agents,
+            settings_seen,
             flags,
             settings_at_start,
             page_port: Some(port),

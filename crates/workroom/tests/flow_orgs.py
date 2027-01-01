@@ -295,7 +295,7 @@ def orgs(base, others):
         # What was used, of one workspace: its projects' tasks alone, the rest under "-", and none of another organization's.
         poster = h.new_task(pw, "cost 0.25\nsay done", start=True, title="Poster")
         until(lambda: idle(h.task(poster)), "the poster's turn", 40, 0.1)
-        used = lambda part: h.ok("GET", f"/api/usage?by=item&org=newsroom{part}")["usage"]
+        used = lambda part: h.ok("GET", f"/api/usage?by=item&org=newsroom&since=2020-01-01{part}")["usage"]
         items = lambda part: {r["item"] for r in used(part)}
         check(items("&workspace=marketing") == {poster} and used("&workspace=marketing")[0]["cost_usd"] == 0.25 and items("&workspace=-") and poster not in items("&workspace=-")
               and items("&workspace=-") | {poster} == items("") == items("&workspace="), "usage can be asked for one workspace, and for the projects in none", str([used(p) for p in ("&workspace=marketing", "&workspace=-", "")])[:900])

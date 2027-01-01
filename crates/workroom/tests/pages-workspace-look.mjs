@@ -1,5 +1,5 @@
 // seconds: 45
-// fits: crates/workroom/web-app/src/components/app/change-there.tsx crates/workroom/web-app/src/components/app/who-can-use.tsx crates/workroom/web-app/src/views/newTaskGets.tsx crates/workroom/web-app/src/pages/Triggers.tsx crates/workroom/web-app/src/pages/Orgs.tsx crates/workroom/src/engine/for_project.rs
+// fits: crates/workroom/web-app/src/components/app/change-there.tsx crates/workroom/web-app/src/components/app/who-can-use.tsx crates/workroom/web-app/src/views/newTaskGets.tsx crates/workroom/web-app/src/pages/Triggers.tsx crates/workroom/web-app/src/pages/triggerRules.ts crates/workroom/web-app/src/pages/Orgs.tsx crates/workroom/src/engine/for_project.rs
 // A person looks at Marketing alone on Agents and on Workflows: its own first, then everybody's, and how many are left out,
 // with one press to all. A project's settings say what its new tasks get and from where. A schedule that would make nothing
 // says what to change, and leads there. A move that is refused leads to what stands in its way: the project's workflow, a

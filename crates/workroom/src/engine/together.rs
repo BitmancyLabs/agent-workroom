@@ -232,25 +232,16 @@ impl Engine {
         Ok(found)
     }
 
-    /// A project went to another organization: take back what ties it to one it is not with any more, in either
-    /// direction. Gives how many.
-    pub(super) fn together_no_more(&self, project_id: i64) -> R<usize> {
+    /// What ties a project to one it is not with any more, in either direction: taken back when it went to another
+    /// organization.
+    pub(super) fn ties_across(&self, project_id: i64) -> R<Vec<(i64, i64)>> {
         let at = self.placed()?;
         let ties =
             "SELECT project_id, also_id FROM project_links WHERE project_id = ?1 OR also_id = ?1";
         let rows = self.db(|c| db::rows(c, ties, params![project_id]))?;
-        let mut taken = 0;
-        for row in rows {
-            let id = |key: &str| row[key].as_i64().unwrap_or(0);
-            let (from, to) = (id("project_id"), id("also_id"));
-            if !one_org(&at, from, to) {
-                taken += self.db(|c| {
-                    let tie = "DELETE FROM project_links WHERE project_id = ?1 AND also_id = ?2";
-                    db::exec(c, tie, params![from, to])
-                })?;
-            }
-        }
-        Ok(taken)
+        let id = |row: &Value, key: &str| row[key].as_i64().unwrap_or(0);
+        let both = rows.iter().map(|r| (id(r, "project_id"), id(r, "also_id")));
+        Ok(both.filter(|(a, b)| !one_org(&at, *a, *b)).collect())
     }
 }
 

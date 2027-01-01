@@ -1,5 +1,5 @@
 // seconds: 25
-// fits: crates/workroom/src/engine/actions/command_wait.rs crates/workroom/web-app/src/pages/workflows/StepPanel.tsx crates/workroom/web-app/src/task/FlowBar.tsx crates/workroom/web-app/src/lib/workflowEdits.ts
+// fits: crates/workroom/src/engine/actions/command_wait.rs crates/workroom/web-app/src/pages/workflows/StepPanel.tsx crates/workroom/web-app/src/pages/workflows/stepWords.ts crates/workroom/web-app/src/task/FlowBar.tsx crates/workroom/web-app/src/lib/workflowEdits.ts
 // A step's command and a restart of Workroom, as a person sees them: the switch beside each command in the step's panel
 // changes that command's setting in the file and nothing else; an item whose command waits for its place says so and is not
 // in Needs you; one whose command a restart cut is, with why and a way on.
