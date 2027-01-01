@@ -60,6 +60,7 @@ RULES = [
     (ENGINE + "recover.rs", "flow:cut_work flow:restart_sweeps"),
     (ENGINE + "restart.rs", "flow:restart_waits flow:restart_cuts flow:restart_sweeps"),
     (ENGINE + "update_waits.rs", "flow:combine flow:base_remote"),
+    (ENGINE + "updating*", "flow:combine flow:made_files flow:newest_first flow:finish_combine"),
     (ENGINE + "gate.rs", "flow:waiting_asks flow:allow_lapse flow:walk"),
     (ENGINE + "git_look.rs", "flow:step_options unit:workroom"),
     (ENGINE + "asking.rs", "flow:waiting_asks page:plan"),

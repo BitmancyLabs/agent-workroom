@@ -1,5 +1,5 @@
-//! What a person does with a project and a task: add, start, follow up, stop, update, merge, discard. A task is made
-//! in `new_task.rs`.
+//! What a person does with a project and a task: add, start, follow up, stop, merge, discard. A task is made in
+//! `new_task.rs`, and updated in `updating.rs`; what that asks of the workflow is here.
 
 use super::part_copies::has_worktree;
 use super::*;
@@ -993,46 +993,6 @@ impl Engine {
         })
     }
 
-    /// Bring the base branch into the task's branch, in the task's worktree. Where both changed the same lines
-    /// the author is asked to resolve it, and the commit at the end of that turn concludes the merge. Asked for again
-    /// while such a merge is not concluded (the turn failed, or left a file with both sides marked), the author is
-    /// asked again.
-    /// `look`: the person wants its agent to look where the text of a removed file belongs that Workroom found nowhere.
-    pub fn update(self: &Arc<Self>, task_id: i64, look: bool) -> R<Value> {
-        let updated = self.update_and_look(task_id, "person", look)?;
-        // What it was sent back out of the line of finished work for is seen to now.
-        self.finish_updated(task_id);
-        self.update_is_through(task_id);
-        Ok(updated)
-    }
-
-    /// An update was made, or its last file was settled, as the person asked: the workflow looks at the item again where
-    /// it waits for that (`actions/after_update.rs`).
-    pub(super) fn update_is_through(&self, task_id: i64) {
-        if self
-            .row("tasks", task_id)
-            .is_ok_and(|t| update_waits::holds_an_outcome(&t))
-        {
-            self.after_making(task_id);
-        }
-    }
-
-    /// [`Engine::update`], asked for by `by`: the person, or the task's agent (`bring_in_newest`).
-    pub(super) fn update_by(self: &Arc<Self>, task_id: i64, by: &str) -> R<Value> {
-        self.update_and_look(task_id, by, false)
-    }
-
-    fn update_and_look(self: &Arc<Self>, task_id: i64, by: &str, look: bool) -> R<Value> {
-        let ran = std::cell::Cell::new(false);
-        let done = self.update_now(task_id, by, look, &ran);
-        if ran.get() {
-            self.after_making(task_id);
-        }
-        // It may have asked the person with no turn, whose end would tell the bell.
-        self.notice_choice_at_rest(task_id);
-        done
-    }
-
     /// What came of the update that an outcome waits for: written first, and only then is the update owed no more. One
     /// that was made as far as two versions of files, or files still to be written, is waited for still by those.
     pub(super) fn update_settled(&self, task_id: i64, made: &R<Value>) {
@@ -1047,348 +1007,40 @@ impl Engine {
         self.update_waits_no_more(task_id);
     }
 
-    /// [`Engine::update_by`]. `ran` is set when the command that writes the project's made files ran.
-    fn update_now(
-        self: &Arc<Self>,
+    /// Whether the update can go now. Gives the task's view where it waits for the turn that runs, and refuses it where the
+    /// task is not at rest.
+    pub(super) fn update_cannot_go_now(
+        &self,
         task_id: i64,
+        task: &Value,
         by: &str,
-        look: bool,
-        ran: &std::cell::Cell<bool>,
-    ) -> R<Value> {
-        self.not_for_a_chat(task_id, "update from")?;
-        self.not_an_attempt(task_id, "updated")?;
-        // Before the merge: an update with conflicts starts the author, and a refusal after the merge would leave
-        // the worktree in a merge nobody concludes.
-        self.require_consent()?;
-        // For the line of finished work: the person may take the task out of it, or stop it, at any time before its
-        // agent begins.
-        let called_off = || by == finish_combine::FOR_THE_LINE && !self.finish_combining(task_id);
-        // Whether its agent can do something about a file that has no marks: else the person is asked at once.
-        let for_the_agent =
-            |t: &versions::TwoVersions| t.for_the_agent() || (look && t.can_be_looked_for());
-        let mut ask_instead = None;
-        // Files with two versions and no marks in them.
-        let mut open: Vec<versions::TwoVersions> = Vec::new();
-        // Who changed the files too, or what is left of them, as the conversation says it.
-        let mut who = String::new();
-        // The other projects the task changes too (`parts_update.rs`).
-        let parts;
-        // The files, and what the agent is asked to do about them (`combining.rs`).
-        let (files, text) = 'merged: {
-            let one_at_a_time = self.starting.of(task_id);
-            if called_off() {
-                return self.task_view(task_id);
-            }
-            let task = self.counted(self.row("tasks", task_id)?);
-            let state = task["state"].as_str().unwrap_or("");
-            // While a turn runs, the update waits for it to end and happens then, before a waiting message goes:
-            // the agent is not stopped, and the person need not come back to ask again (`update_waiting`).
-            if state == TaskState::Working
-                || (state == TaskState::Idle && self.running_session(task_id)?.is_some())
-            {
-                return self.update_when_turn_ends(task_id, &task, by);
-            }
-            if state != TaskState::Idle {
-                return Err(no(
-                    409,
-                    format!("a task is updated when its work is at rest; this task is {state}"),
-                ));
-            }
-            // Nothing of it changes while files a command writes are written again.
-            if self.is_making(task_id) {
-                self.not_while_flowing(task_id)?;
-            }
-            // Asked for now, it no longer waits.
-            self.update_is_asked_now(task_id);
-            self.needs_its_copies(&task, by)?;
-            crate::test_hooks::wait(test_hook!("WORKROOM_TEST_UPDATE_HOLD"));
-            let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
-            let (branch, base) = (task["branch"].as_str().unwrap_or(""), project.base_branch());
-            let wt = Path::new(task["worktree"].as_str().unwrap_or(""));
-            parts = self.update_parts(task_id, by)?;
-            if worktree::merge_head(wt).is_some() {
-                // The last update waits for its author: it is asked again, on what is left.
-                open = self
-                    .open_versions(&task, &project)
-                    .map_err(|e| no(500, e))?;
-                let all = worktree::unmerged(wt).map_err(|e| no(500, e))?;
-                if all.is_empty() {
-                    // Settled whole, and Workroom stopped before it was committed.
-                    self.end_update(task_id, wt)?;
-                    if !parts.clashes.is_empty() {
-                        break 'merged (Vec::new(), parts.told());
-                    }
-                    self.name_parts(task_id, wt)?;
-                    self.check_after_turn(task_id);
-                    return self.task_view(task_id);
-                }
-                let mut left = without(all, &open);
-                if left.is_empty() && !open.iter().any(for_the_agent) {
-                    self.ask_which_version(task_id, 0, &open);
-                    // No turn and no new state of the task tells the lists that a choice waits now.
-                    self.at_rest_now(task_id);
-                    return self.task_view(task_id);
-                }
-                left.extend(open.iter().map(|t| t.file.clone()));
-                who = if self.joins_online(&project, wt) {
-                    self.who_changed_words(&task, &project, &left)
-                } else {
-                    format!("Not combined yet: {}", left.join(", "))
-                };
-                let how = (true, look);
-                let text = self.words_to_combine(&task, &project, &left, &open, how, &parts)?;
-                (left, text)
-            } else {
-                // Anything Workroom brought back and could not commit goes onto the branch first.
-                self.save_rest(task_id, wt, "work not yet committed, before an update")
-                    .map_err(|e| no(409, e))?;
-                // What others added to its pull request comes first: the person looks at both together.
-                let added = self.pull_added_in(&task, &project)?;
-                // With base.check_remote = "update", the base is brought up to date with its remote branch first.
-                let first = self.base_up_at_update(task_id, task_id, &project)?;
-                // A plain folder: the person's newest files are what the task is brought up to.
-                self.save_kept(&project, &format!("task {task_id} was brought up to date"))?;
-                let base_tip =
-                    worktree::head_of(Path::new(project.folder()), base).map_err(|e| no(409, e))?;
-                let message = format!("Merge {base} into {branch} (Workroom)");
-                // Files a command of the person's writes, which both sides changed: written again from the two
-                // together, with no turn of the agent's where nothing else clashes (`made.rs`).
-                let (_one_at_a_time, made) = self.made_at_update(
-                    one_at_a_time,
-                    &task,
-                    &project,
-                    &base_tip,
-                    by,
-                    &message,
-                    ran,
-                )?;
-                if matches!(made, made::AtUpdate::TurnRuns) {
-                    return self.update_when_turn_ends(task_id, &task, by);
-                }
-                // The base may have moved while the command ran.
-                let mut base_tip =
-                    worktree::head_of(Path::new(project.folder()), base).map_err(|e| no(409, e))?;
-                // The look online and the command may have taken long.
-                if called_off() && !matches!(made, made::AtUpdate::Wrote(..)) {
-                    return self.task_view(task_id);
-                }
-                let mut wrote = None;
-                let outcome = match &made {
-                    made::AtUpdate::Wrote(sha, tip, note) => {
-                        base_tip = tip.clone();
-                        wrote = Some(note.clone());
-                        worktree::Updated::Merged(sha.clone())
-                    }
-                    _ => worktree::merge_base_in(
-                        wt,
-                        task["base_sha"].as_str().unwrap_or(""),
-                        base,
-                        &message,
-                    )
-                    .map_err(|e| no(409, e))?,
-                };
-                // Files an earlier update left to be written, which the command does not write: the agent sees to it.
-                let due = made::Due::of(&self.row("tasks", task_id)?);
-                let unmade = match &made {
-                    made::AtUpdate::Failed(why) if !due.files.is_empty() => {
-                        Some(self.unmade_told(&due.files, &project, why))
-                    }
-                    _ => None,
-                };
-                match first {
-                    Some(Value::Null) => {}
-                    Some(note) => {
-                        self.emit(task_id, 0, "note", note);
-                    }
-                    // Off the update's path, whatever it brought: a note follows when the base is behind its remote.
-                    None => self.look_at_base_remote(
-                        task_id,
-                        0,
-                        if matches!(outcome, worktree::Updated::UpToDate) {
-                            base_remote::Look::UpdateUpToDate
-                        } else {
-                            base_remote::Look::Update
-                        },
-                    ),
-                }
-                match outcome {
-                    worktree::Updated::UpToDate if unmade.is_some() => {
-                        ask_instead = unmade;
-                        (due.files, String::new())
-                    }
-                    worktree::Updated::UpToDate if added => {
-                        // What others built on may have been newer than what the task started from.
-                        self.db(|c| {
-                            db::exec(
-                                c,
-                                "UPDATE tasks SET base_sha = ?1 WHERE id = ?2",
-                                params![base_tip, task_id],
-                            )
-                        })?;
-                        if !parts.clashes.is_empty() {
-                            break 'merged (Vec::new(), parts.told());
-                        }
-                        self.name_parts(task_id, wt)?;
-                        self.check_after_turn(task_id);
-                        return self.task_view(task_id);
-                    }
-                    worktree::Updated::UpToDate => {
-                        self.emit(task_id, 0, "note", json!({"text": if kept::is_kept(&project) {
-                            "This task already has your folder's newest files.".to_string()
-                        } else {
-                            format!("The task's branch already has everything from this project's {base}.")
-                        }}));
-                        if !parts.clashes.is_empty() {
-                            break 'merged (Vec::new(), parts.told());
-                        }
-                        if parts.moved {
-                            self.name_parts(task_id, wt)?;
-                            self.set_task(task_id, TaskState::Idle, "updated");
-                            self.check_after_turn(task_id);
-                        }
-                        return self.task_view(task_id);
-                    }
-                    worktree::Updated::Merged(sha) => {
-                        self.db(|c| {
-                            db::exec(
-                                c,
-                                "UPDATE tasks SET base_sha = ?1, head_sha = ?2 WHERE id = ?3",
-                                params![base_tip, sha, task_id],
-                            )
-                        })?;
-                        // The work copies in the sandboxes are of the files before the update.
-                        self.drop_task_lives(task_id);
-                        self.happened(
-                            by,
-                            "task.update",
-                            &subject(task_id),
-                            json!({"base": base, "base_sha": base_tip, "merge_commit": sha, "conflicts": []}),
-                        );
-                        self.emit(task_id, 0, "note", wrote.unwrap_or_else(|| json!({"text": if kept::is_kept(&project) {
-                            "Your folder's newest files are in this task's copy now, with the task's own changes. The agent's next turn starts from them.".to_string()
-                        } else {
-                            format!("Merged {base} into the task's branch: {}. The agent's next turn starts from the updated files.", &sha[..sha.len().min(10)])
-                        }})));
-                        self.set_task(task_id, TaskState::Idle, &format!("updated from {base}"));
-                        if unmade.is_some() {
-                            ask_instead = unmade;
-                            break 'merged (due.files, String::new());
-                        }
-                        if !parts.clashes.is_empty() {
-                            break 'merged (Vec::new(), parts.told());
-                        }
-                        self.name_parts(task_id, wt)?;
-                        // What the merge made is new: the last check was of the work before it.
-                        self.check_after_turn(task_id);
-                        return self.task_view(task_id);
-                    }
-                    worktree::Updated::Conflicts(files) => {
-                        self.drop_task_lives(task_id);
-                        // The agent is asked only about the files that need a mind, unless the command does not work.
-                        let files = if matches!(made, made::AtUpdate::Others) {
-                            self.made_after_the_rest(&task, &project, files)
-                        } else {
-                            self.keep_due(task_id, &made::Due::default());
-                            files
-                        };
-                        // Workroom's own quick check reads this folder. One that a step waits for stays.
-                        let of_a_step = self.quick_for_a_step(task_id).is_some();
-                        if let (false, Some((_, why))) = (of_a_step, self.two_open(&task, true)) {
-                            self.drop_quick_because(task_id, &format!("it {why}"));
-                        }
-                        self.happened(
-                            by,
-                            "task.update",
-                            &subject(task_id),
-                            json!({"base": base, "base_sha": base_tip, "conflicts": files}),
-                        );
-                        open = self
-                            .open_versions(&task, &project)
-                            .map_err(|e| no(500, e))?;
-                        who = self.who_changed_words(&task, &project, &files);
-                        let texts = without(files.clone(), &open);
-                        // One side removed each of them, and its text is nowhere else: there is nothing to combine, so
-                        // the person is asked at once.
-                        if texts.is_empty() && !open.iter().any(for_the_agent) {
-                            self.ask_which_version(task_id, 0, &open);
-                            self.set_task(
-                                task_id,
-                                TaskState::Idle,
-                                "two versions wait for your choice",
-                            );
-                            return self.task_view(task_id);
-                        }
-                        let how = (false, look);
-                        let text =
-                            self.words_to_combine(&task, &project, &files, &open, how, &parts)?;
-                        (files, text)
-                    }
-                }
-            }
-        };
-        if called_off() {
-            self.tell(
-                task_id,
-                0,
-                &format!("{who}. Its agent was not asked to combine the two: press Update when you want that."),
-            );
-            return self.task_view(task_id);
+    ) -> R<Option<Value>> {
+        let state = task["state"].as_str().unwrap_or("");
+        // While a turn runs, the update waits for it to end and happens then, before a waiting message goes:
+        // the agent is not stopped, and the person need not come back to ask again (`update_waiting`).
+        if state == TaskState::Working
+            || (state == TaskState::Idle && self.running_session(task_id)?.is_some())
+        {
+            return self.update_when_turn_ends(task_id, task, by).map(Some);
         }
-        // The two versions are combined already, and only the command that writes the made files did not work.
-        let only_unmade = ask_instead.is_some();
-        let text = ask_instead.map_or(text, |ask| combining::with_more(ask, &parts.told()));
-        // Who that is, where the task goes through several agents (`writer.rs`).
-        let agent = self
+        if state != TaskState::Idle {
+            return Err(no(
+                409,
+                format!("a task is updated when its work is at rest; this task is {state}"),
+            ));
+        }
+        // Nothing of it changes while files a command writes are written again.
+        if self.is_making(task_id) {
+            self.not_while_flowing(task_id)?;
+        }
+        Ok(None)
+    }
+
+    /// Who is asked to combine what an update brought together, as the conversation names them.
+    pub(super) fn who_is_asked(&self, task_id: i64) -> R<String> {
+        Ok(self
             .who_combines(&self.row("tasks", task_id)?, None)
-            .map_or_else(|| "The agent".to_string(), |c| c.name);
-        // An Update they pressed, or work of theirs that goes in with Finish: not what an agent or a workflow asked for.
-        let for_person = by == "person" || by == finish_combine::FOR_THE_LINE;
-        let started = self.ask_writer(task_id, &text, writer::Ask::Combine, for_person);
-        let whose: Vec<String> = parts.clashes.iter().map(|c| c.who.clone()).collect();
-        let who = match (files.is_empty(), whose.is_empty()) {
-            (_, true) => who,
-            (true, _) => whose.join(". "),
-            _ => format!("{who}. {}", whose.join(". ")),
-        };
-        let mut files = files;
-        files.extend(parts.files());
-        // Said once it is known whether the agent has begun.
-        let doing = versions::doing(&files, &open);
-        let (why, does, to_do) = if only_unmade {
-            let it = files.join(", ");
-            (
-                String::new(),
-                format!("sees to {it}"),
-                format!("see to {it}"),
-            )
-        } else {
-            (
-                format!("{who}. {}", doing.found),
-                doing.does.to_string(),
-                doing.to_do.to_string(),
-            )
-        };
-        let then = match &started {
-            Ok(turn_line::IN_LINE) => Some(format!(
-                "{agent} waits in line, and {does} when its turn comes."
-            )),
-            Ok(restart::HELD) => Some(format!("{agent} {does} once Workroom has restarted.")),
-            // The note on the command said already that the agent is asked.
-            Ok(_) if only_unmade => None,
-            Ok(_) => Some(format!("{agent} is {}.", doing.now)),
-            Err(e) => Some(format!("{agent} could not start to {to_do}: {}.", e.text)),
-        };
-        if let Some(then) = then {
-            self.emit(
-                task_id,
-                0,
-                "note",
-                // `begun`: the agent has the versions now, so a question about them that stood before is over.
-                json!({"text": format!("{why}{then}"), "combine": files, "begun": matches!(started, Ok(turn) if turn > 0)}),
-            );
-        }
-        started?;
-        self.task_view(task_id)
+            .map_or_else(|| "The agent".to_string(), |c| c.name))
     }
 
     /// Take a finished or discarded task up again, for a message the person sends it. A finished task's branch starts
