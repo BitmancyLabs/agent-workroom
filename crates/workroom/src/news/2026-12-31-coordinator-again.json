@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-31",
+  "time": "23:20",
+  "kind": "new",
+  "title": "A coordinator starts its own tasks again",
+  "body": "This is for a coordinator that you let start tasks itself. When a task it started stops by itself, it can start it again. When one is ready but something is wrong, it can send it back. At most 3 times a task, and never one you stopped or finished.",
+  "open": "",
+  "moved": []
+}

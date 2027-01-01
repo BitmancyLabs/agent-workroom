@@ -124,31 +124,39 @@ impl Engine {
         }
         let why = format!("item {task_id} ended before it was given this message");
         for m in open {
-            let id = m["id"].as_i64().unwrap_or(0);
-            let closed = self
-                .db(|c| {
-                    db::exec(
-                        c,
-                        "UPDATE messages SET state = 'dropped', why = ?2 WHERE id = ?1 AND state IN ('waiting', 'held')",
-                        params![id, why],
-                    )
-                })
-                .unwrap_or(0);
-            if closed == 0 {
-                continue;
-            }
-            self.happened(
-                "workroom",
-                "message.drop",
-                &subject(task_id),
-                Self::entry_of(&m, json!({"was": m["state"], "why": why})),
-            );
-            self.tell_state(
-                task_id,
-                &m,
-                json!({"id": id, "state": "dropped", "by": "workroom", "why": why}),
-            );
+            self.close_message(&m, &why);
         }
+    }
+
+    /// Workroom drops a message that nobody was given yet, with why.
+    pub(in crate::engine) fn close_message(&self, m: &Value, why: &str) {
+        let (id, to) = (
+            m["id"].as_i64().unwrap_or(0),
+            m["to_task"].as_i64().unwrap_or(0),
+        );
+        let closed = self
+            .db(|c| {
+                db::exec(
+                    c,
+                    "UPDATE messages SET state = 'dropped', why = ?2 WHERE id = ?1 AND state IN ('waiting', 'held')",
+                    params![id, why],
+                )
+            })
+            .unwrap_or(0);
+        if closed == 0 {
+            return;
+        }
+        self.happened(
+            "workroom",
+            "message.drop",
+            &subject(to),
+            Self::entry_of(m, json!({"was": m["state"], "why": why})),
+        );
+        self.tell_state(
+            to,
+            m,
+            json!({"id": id, "state": "dropped", "by": "workroom", "why": why}),
+        );
     }
 
     /// The person drops a held or waiting message: it is kept, as dropped, and never given.

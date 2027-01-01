@@ -158,6 +158,8 @@ mod tests {
             "send_message",
             "read_messages",
             "start_task",
+            "restart_task",
+            "send_back_task",
             "end_task",
             "propose_task",
             "suggest_note",
