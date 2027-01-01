@@ -358,14 +358,18 @@ impl Engine {
     /// began keeps its place while the workflow is about to start the agent of the step the item is in now, whose turn
     /// takes that place over (`Engine::line_up`): until then it is held.
     pub(super) fn drop_left(&self, task_id: i64) {
+        self.drop_left_where(task_id, lock(&self.flowing).contains(&task_id));
+    }
+
+    /// `acts`: the workflow may be about to start that agent. Not where a start looks at what the last stop cut.
+    pub(super) fn drop_left_where(&self, task_id: i64, acts: bool) {
         let Ok(task) = self.row("tasks", task_id) else {
             return;
         };
         let (now, step) = (Self::step_of_turn(&task), self.step_now(&task));
         let left = |t: &Value| is_left(t, &now, &step);
         let first = self.first_in_line(task_id).filter(left);
-        let starts =
-            step["on"]["enter"][0] == "start_agent" && lock(&self.flowing).contains(&task_id);
+        let starts = step["on"]["enter"][0] == "start_agent" && acts;
         let mut lost = self.turns_behind(task_id);
         lost.retain(left);
         if let Some(first) = first.filter(|t| goes_on(t) || !starts) {

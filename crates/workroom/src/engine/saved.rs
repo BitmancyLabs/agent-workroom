@@ -10,7 +10,10 @@
 //! on a full disk the page would stand still, also for the click that makes room. Nor is the end of a turn that never ran,
 //! where a person waits for the answer ([`Engine::save_once`]). Both are counted here instead.
 //!
-//! `GET /api/health` says both (`work:saved`), and the log says each once.
+//! A read of what waits to go on is tried again the same way ([`Engine::look`]): a failure taken for "nothing waits"
+//! would leave all of it until the next start.
+//!
+//! `GET /api/health` says all of it (`work:saved`), and the log says each once.
 //!
 //! Area: Base.
 
@@ -24,13 +27,18 @@ const AGAIN: Duration = Duration::from_millis(500);
 /// What is not saved after this long is a fault, not a busy moment.
 const LATE_SECS: i64 = 60;
 
+/// What a [`Late`] one waits for.
+const SAVED: &str = "is not saved yet";
+const READ: &str = "can't be read yet";
+
 struct Late {
     what: String,
+    not_yet: &'static str,
     since: i64,
     why: String,
 }
 
-/// What happened and is not saved.
+/// What happened and is not saved, and what waits to go on and is not read.
 #[derive(Default)]
 pub(super) struct Unsaved {
     /// What is tried again now.
@@ -38,21 +46,24 @@ pub(super) struct Unsaved {
     next: AtomicU64,
     /// How many things were not saved since the start and are not tried again, and why the last one was not.
     lost: Mutex<(u64, String)>,
+    /// The looks that a thread tries again now, and whether each was asked for anew meanwhile.
+    looks: Mutex<BTreeMap<&'static str, bool>>,
 }
 
 impl Unsaved {
-    fn tried(&self, n: u64, what: &str, why: String) {
+    fn tried(&self, n: u64, what: &str, not_yet: &'static str, why: String) {
         let mut late = lock(&self.late);
         if let Some(known) = late.get_mut(&n) {
             known.why = why;
             return;
         }
-        eprintln!("workroom: {what} cannot be saved now ({why}): it is tried again until it is");
+        eprintln!("workroom: {what} {not_yet} ({why}): it is tried again until that is done");
         let since = now();
         late.insert(
             n,
             Late {
                 what: what.into(),
+                not_yet,
                 since,
                 why,
             },
@@ -61,8 +72,9 @@ impl Unsaved {
 
     fn done(&self, n: u64) {
         if let Some(was) = lock(&self.late).remove(&n) {
+            let how = if was.not_yet == READ { "read" } else { "saved" };
             let secs = now() - was.since;
-            eprintln!("workroom: {} is saved, after {secs} s", was.what);
+            eprintln!("workroom: {}: {how} after {secs} s", was.what);
         }
     }
 
@@ -72,15 +84,15 @@ impl Unsaved {
         late.values().any(|l| l.what.starts_with(what))
     }
 
-    /// `what` is not saved, and is not tried again.
+    /// `what` is not saved (or read), and is not tried again.
     pub(super) fn lost(&self, what: &str, why: &str) {
         let mut lost = lock(&self.lost);
         lost.0 += 1;
         why.clone_into(&mut lost.1);
-        eprintln!("workroom: {what} could not be saved: {why}");
+        eprintln!("workroom: {what} could not be saved or read: {why}");
     }
 
-    /// The check, and how many things are not saved.
+    /// The check, and how many things are not saved or read.
     pub(super) fn check(&self, now: i64) -> (Check, u64) {
         const NAME: &str = "work:saved";
         let late = lock(&self.late);
@@ -88,26 +100,30 @@ impl Unsaved {
         let count = late.len() as u64 + lost;
         let mut words = Vec::new();
         let mut status = Status::Pass;
-        if let Some(first) = late.values().min_by_key(|l| l.since) {
+        for not_yet in [SAVED, READ] {
+            let of_these = || late.values().filter(|l| l.not_yet == not_yet);
+            let Some(first) = of_these().min_by_key(|l| l.since) else {
+                continue;
+            };
             let secs = now - first.since;
-            status = if secs >= LATE_SECS {
+            status = status.max(if secs >= LATE_SECS {
                 Status::Fail
             } else {
                 Status::Warn
-            };
-            let more = match late.len() - 1 {
+            });
+            let more = match of_these().count() - 1 {
                 0 => String::new(),
                 n => format!(", and {n} more"),
             };
             words.push(format!(
-                "{} is not saved yet, after {secs} s{more}; Workroom tries again until it is: {}",
+                "{} {not_yet}, after {secs} s{more}; Workroom tries again until that is done: {}",
                 first.what, first.why
             ));
         }
         if lost > 0 {
             status = status.max(Status::Warn);
             words.push(format!(
-                "{lost} thing(s) that happened, such as a line of a conversation, could not be saved since Workroom \
+                "{lost} thing(s) that happened, such as a line of a conversation, could not be saved or read since Workroom \
                  started (its log names each): {why_lost}"
             ));
         }
@@ -177,7 +193,7 @@ impl Engine {
         };
         let n = self.unsaved.next.fetch_add(1, Ordering::Relaxed);
         // Known as late before this answers: whoever asks next sees it (`Unsaved::waits`).
-        self.unsaved.tried(n, what, why);
+        self.unsaved.tried(n, what, SAVED, why);
         let what = what.to_string();
         std::thread::spawn(move || {
             std::thread::sleep(AGAIN);
@@ -205,7 +221,7 @@ impl Engine {
                 self.unsaved.lost(what, &why);
                 return false;
             }
-            self.unsaved.tried(n, what, why);
+            self.unsaved.tried(n, what, SAVED, why);
             if let Some(late) = on_late.take() {
                 late();
             }
@@ -232,6 +248,89 @@ impl Engine {
         }
     }
 
+    /// Read, and try again until it succeeds. None where the call is refused as made inside another, which is counted.
+    /// Only for a thread that nobody waits for and that holds no lock.
+    pub(super) fn read_for_sure<T>(
+        &self,
+        what: &str,
+        read: impl Fn(&Connection) -> Result<T, String>,
+    ) -> Option<T> {
+        let n = self.unsaved.next.fetch_add(1, Ordering::Relaxed);
+        loop {
+            match self.db(&read) {
+                Ok(rows) => {
+                    self.unsaved.done(n);
+                    return Some(rows);
+                }
+                Err(e) if e.text.contains(page_reads::REFUSED) => {
+                    lock(&self.unsaved.late).remove(&n);
+                    self.unsaved.lost(what, &e.text);
+                    return None;
+                }
+                Err(e) => self.unsaved.tried(n, what, READ, e.text),
+            }
+            std::thread::sleep(AGAIN);
+        }
+    }
+
+    /// The rows of what waits, for a [`Self::look`]. With `sure` never None; else None where the read failed.
+    pub(super) fn waiting(&self, sure: bool, what: &str, sql: &str) -> Option<Vec<Value>> {
+        let read = |c: &Connection| db::rows(c, sql, []);
+        if !sure {
+            match self.db(read) {
+                Ok(rows) => return Some(rows),
+                Err(e) if !e.text.contains(page_reads::REFUSED) => return None,
+                Err(_) => {} // Refused again below, and counted.
+            }
+        }
+        Some(self.read_for_sure(what, read).unwrap_or_default())
+    }
+
+    /// Take up what waits. `part` does it, in its order, its reads by [`Self::waiting`]. Where one fails it is done anew
+    /// with `sure` on a thread of its own, so it must bear to be done twice. Asked for again meanwhile, that thread does
+    /// it once more, and no second one is started. With `here` this thread itself does it with `sure`.
+    pub(super) fn look(
+        &self,
+        name: &'static str,
+        here: bool,
+        mut part: impl FnMut(&Arc<Engine>, bool) -> Option<()> + Send + 'static,
+    ) {
+        let Some(me) = self.me.get().and_then(std::sync::Weak::upgrade) else {
+            return;
+        };
+        let tried_already = |begins: bool| {
+            let mut looks = lock(&self.unsaved.looks);
+            if let Some(anew) = looks.get_mut(name) {
+                *anew = true;
+                return true;
+            }
+            if begins {
+                looks.insert(name, false);
+            }
+            false
+        };
+        if here {
+            part(&me, true);
+            return;
+        }
+        if tried_already(false) || part(&me, false).is_some() || tried_already(true) {
+            return;
+        }
+        let goes_on = move || loop {
+            part(&me, true);
+            let mut looks = lock(&me.unsaved.looks);
+            if looks.insert(name, false) != Some(true) {
+                looks.remove(name);
+                return;
+            }
+        };
+        let thread = std::thread::Builder::new().name(format!("look-{name}"));
+        if let Err(e) = thread.spawn(goes_on) {
+            lock(&self.unsaved.looks).remove(name);
+            self.unsaved.lost(name, &e.to_string());
+        }
+    }
+
     #[track_caller]
     fn try_to_save<T>(&self, f: &impl Fn(&Connection) -> Result<T, String>) -> Result<(), String> {
         self.db(|c| {
@@ -245,7 +344,8 @@ impl Engine {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{maker::Driver, tests::engine_in};
+    use super::super::maker::Driver;
+    use super::super::tests::{engine_in, hide_flows, sql, wait};
     use super::*;
 
     /// A write to `table` fails as it does while another program holds the database.
@@ -350,6 +450,95 @@ mod tests {
             eng.set_task_for_sure(task, TaskState::Idle, "did it");
             assert_eq!(eng.row("tasks", task).unwrap()["state"], was, "{meanwhile}");
         }
+    }
+
+    /// 1 and 2 wait for 3 and 4, 5 is blocked by 3, which has a message; 6 waits for a check, 7 for its command's place.
+    /// The check of 8 failed at Finish, and that of 9 is to.
+    const WAITING: &str = r#"
+        INSERT INTO workflow_versions (sha, workflow, text, parsed, created_ts) VALUES ('w1', 'w', '', '{"steps":[{"id":"go",
+          "on":{"children_done":[{"wait_for_person":"x"}],"unblocked":[{"wait_for_person":"x"}]}},{"id":"by"}]}', 1);
+        INSERT INTO tasks (id, project_id, title, prompt, state, created_ts, workflow, workflow_sha, step, parent_id, flow)
+          SELECT column1, 1, 't', 'p', column2, 1, 'w', 'w1', 'go', column3, column4 FROM (VALUES
+          (1, 'idle', 0, '{"kids":"waiting"}'), (2, 'idle', 0, '{"kids":"waiting"}'), (3, 'done', 1, ''), (4, 'done', 2, ''),
+          (5, 'idle', 0, '{}'), (6, 'idle', 0, '{"running":{"action":"run_check","step":"go"}}'),
+          (7, 'idle', 0, '{"running":{"action":"run_command","step":"go","waits":true,"n":1}}'),
+          (8, 'idle', 0, '{}'), (9, 'idle', 0, '{}'));
+        INSERT INTO finish_line (task_id, project_id, pos, since, run, state, seen, why)
+          VALUES (8, 1, 8, 1, 1, 'left', 'abc', 'its check did not pass'), (9, 1, 9, 1, 1, 'left', 'abc', 'its check did not pass');
+        INSERT INTO checks (id, task_id, head, command, state, started_ts) VALUES (8, 8, 'abc', 'x', 'failed', 1);
+        INSERT INTO links (from_task, to_task, kind, by, ts) VALUES (3, 5, 'blocks', 'person', 1);
+        INSERT INTO messages (id, from_task, from_turn, from_actor, from_name, to_task, text, state, created_ts)
+          VALUES (1, 1, 0, 'a', 'a', 3, 'hi', 'waiting', 1);
+        INSERT INTO rooms (id, name, org, created_ts, queue) VALUES (1, 'r', '', 1, '[1]');"#;
+
+    /// How many lines of the task's conversation hold `text`.
+    fn lines(e: &Engine, task: i64, text: &str) -> usize {
+        let sql = "SELECT 1 FROM events WHERE task_id = ?1 AND instr(data, ?2) > 0";
+        let rows = e.db(|c| db::rows(c, sql, params![task, text]));
+        rows.unwrap().len()
+    }
+
+    /// Each has a quick check that was cut. While that can't be read, a newer one looks at the second's work, and a turn
+    /// of the third begins.
+    #[test]
+    fn a_cut_quick_check_is_told_once_it_can_be_read_and_runs_again_where_nothing_else_looks() {
+        let p = finish_line::tests::place("unread-quick", false);
+        let tasks @ [a, b, c] = ["a.txt", "b.txt", "c.txt"].map(|f| p.task(f, "2\n"));
+        let set = "quick_check = 'true', check_command = 'true', check_when = 'finish'";
+        p.set(&project_folder::set(set, 1), p.project);
+        let quick = "(task_id, head, command, state, started_ts)";
+        sql(&p.e, &format!("INSERT INTO quick_checks {quick} SELECT id, 'old', 'q', 'cut', 1 FROM tasks; ALTER TABLE quick_checks RENAME TO away"));
+        p.e.quick_checks_after_restart(None);
+        wait("it is tried", &|| lock(&p.e.unsaved.late).len() == 1);
+        sql(&p.e, &format!("INSERT INTO away {quick} VALUES ({b}, 'old', 'q', 'found', 1); ALTER TABLE away RENAME TO quick_checks;
+            INSERT INTO sessions (task_id, role, agent, state, created_ts) VALUES ({c}, 'author', 'claude', 'running', 1)"));
+        wait("it is read", &|| lock(&p.e.unsaved.looks).is_empty());
+        let told = |t| lines(&p.e, t, "before the quick check had ended");
+        assert_eq!(tasks.map(told), [1, 1, 1]);
+        let count = "SELECT 1 FROM quick_checks WHERE task_id = ?1";
+        let count = |t| p.e.db(|c| db::rows(c, count, [t])).unwrap().len();
+        wait("the first runs again", &|| count(a) == 2);
+        assert_eq!([count(b), count(c)], [2, 1], "nothing else does");
+    }
+
+    #[test]
+    fn what_cannot_be_read_at_first_is_taken_up_once_it_can() {
+        let dir = testdir::TestDir::new("wr", "unread-waits");
+        let e = engine_in(&dir, "");
+        e.accept_consent(&crate::consent::hash(&e.facts())).unwrap();
+        e.db(|c| project_folder::for_a_test(c, "one", "/tmp/no-such-one"))
+            .unwrap();
+        sql(&e, WAITING);
+        let view = hide_flows(&e);
+        sql(&e, "ALTER TABLE rooms RENAME TO away");
+        sql(&e, "ALTER TABLE checks RENAME TO gone");
+        e.flow_recover_waiting(None);
+        e.rooms_in_line();
+        e.finish_failures_again(None, 8);
+        wait("three are tried", &|| lock(&e.unsaved.late).len() == 3);
+        e.check_waits_again(None);
+        assert_eq!(lock(&e.unsaved.looks).len(), 3, "no second thread");
+        let said = format!("{:?}", e.unsaved.check(now()).0);
+        assert!(said.contains("can't be read yet"), "{said}");
+        // Meanwhile 2 is moved, and the check of 9 fails.
+        let moved = "INSERT INTO gone (id, task_id, head, command, state, started_ts) VALUES (9, 9, 'abc', 'x', 'failed', 1);
+            ALTER TABLE gone RENAME TO checks; ALTER TABLE away RENAME TO rooms; UPDATE tasks SET step = 'by' WHERE id = 2;";
+        sql(&e, &format!("{moved} {view}"));
+        let flow = |id| e.row("tasks", id).unwrap()["flow"].to_string();
+        wait("the items", &|| flow(1).contains("done"));
+        wait("the blocker", &|| flow(5).contains("unblocked"));
+        let message = || e.row("messages", 1).unwrap()["state"].clone();
+        wait("the message", &|| message() != "waiting");
+        // Neither can run: the project has no check, and nothing was kept of the command's list.
+        wait("the check", &|| flow(6).contains("flagged"));
+        wait("the command", &|| flow(7).contains("flagged"));
+        let line = || e.row("rooms", 1).unwrap()["queue"].clone();
+        wait("the chat", &|| line() == "[]");
+        wait("the failure", &|| lines(&e, 8, "check_held") == 1);
+        wait("all is read", &|| lock(&e.unsaved.looks).is_empty());
+        assert_eq!([8, 9].map(|t| lines(&e, t, "check_held")), [1, 0]);
+        assert!(flow(2).contains("waiting"), "{}", flow(2));
+        sql(&e, "UPDATE tasks SET state = 'discarded'");
     }
 
     #[test]
@@ -1171,17 +1360,16 @@ mod tests {
         // Sorted by path. A number may only fall; a file with none left loses its entry.
         #[rustfmt::skip]
         const LEFT: &[(&str, usize)] = &[
-            ("actions/between.rs", 1), ("actions/blocked.rs", 3), ("actions/children.rs", 1),
-            ("actions/command_wait.rs", 1), ("actions/mod.rs", 1), ("actions/project_check.rs", 2),
-            ("actions/room.rs", 3), ("actions/stall.rs", 1), ("actions/status.rs", 4), ("agent_pause.rs", 1),
+            ("actions/blocked.rs", 2), ("actions/children.rs", 1), ("actions/mod.rs", 1),
+            ("actions/room.rs", 3), ("actions/stall.rs", 1), ("agent_pause.rs", 1),
             ("agent_stop.rs", 1), ("attempts.rs", 1), ("cut_runs.rs", 2), ("cuts.rs", 3), ("disk_room.rs", 2),
             ("finish_command.rs", 1), ("finish_line.rs", 4), ("gate.rs", 1), ("intake.rs", 1),
             ("lapses.rs", 1), ("leads.rs", 2), ("links.rs", 1), ("messages/crossing.rs", 1),
             ("messages/crossing_person.rs", 2), ("messages/deliver.rs", 1), ("messages/person.rs", 1),
             ("news.rs", 1), ("notices.rs", 2), ("opening.rs", 1), ("own_words/mend.rs", 1), ("probe.rs", 1),
             ("project_controls.rs", 1), ("project_files.rs", 1), ("proposals.rs", 1), ("pull_follow.rs", 1),
-            ("quick_after.rs", 1), ("reading.rs", 1), ("ready.rs", 2), ("recover.rs", 1), ("requests.rs", 2),
-            ("rest.rs", 1), ("rooms.rs", 3), ("same_files.rs", 2), ("services/mod.rs", 1),
+            ("reading.rs", 1), ("ready.rs", 2), ("recover.rs", 1), ("requests.rs", 2),
+            ("rest.rs", 1), ("rooms.rs", 1), ("same_files.rs", 2), ("services/mod.rs", 1),
             ("services/table.rs", 1), ("serving.rs", 1), ("shares.rs", 2), ("starts_after.rs", 1),
             ("suggestions.rs", 1), ("task_agent.rs", 3), ("task_parts.rs", 1), ("tasks.rs", 1), ("tidy.rs", 1),
             ("trials_view.rs", 1), ("tries.rs", 1), ("turn/mod.rs", 1), ("turn/spawn.rs", 1),

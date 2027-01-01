@@ -141,14 +141,15 @@ impl Engine {
     }
 
     /// At a start, before the look at what ran (`flow_recover`): an item the last Workroom left between two things
-    /// waits for the person, with why. Not one that had come to rest when Workroom ended, or that goes on by itself, nor
-    /// one that is `not_now` looked at.
-    pub(super) fn between_cut(&self, not_now: &dyn Fn(i64) -> bool) {
-        for task in self.db(|c| db::rows(c, ITEMS, [])).unwrap_or_default() {
+    /// waits for the person, with why. Not one that had come to rest when Workroom ended, or that goes on by itself.
+    /// `read`: the item as it was read, which says it of itself still. None where it can't be read now (`is_still`).
+    pub(super) fn between_cut(&self, read: &Value, here: bool) -> Option<()> {
+        let says = |flow: &Flow| flow.0[ACTS].is_object() || !flow.0[ENDED].is_null();
+        if says(&Flow::of(read)) {
+            let Some(task) = self.is_still(read, &[ACTS, ENDED], here)? else {
+                return Some(());
+            };
             let task_id = task["id"].as_i64().unwrap_or(0);
-            if not_now(task_id) {
-                continue;
-            }
             let flow = Flow::of(&task);
             let was = if flow.0[ENDED].is_null() {
                 flow.0[ACTS].clone()
@@ -177,6 +178,7 @@ impl Engine {
                 self.interrupted(task_id, &task["step"], &was, &why);
             }
         }
+        Some(())
     }
 }
 

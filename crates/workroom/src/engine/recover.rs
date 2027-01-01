@@ -147,6 +147,12 @@ pub(super) struct LeftByStop {
     resting: Vec<Value>,
     /// The work that was going into its project.
     pub(super) finishes: Vec<Value>,
+    /// The items whose workflow was doing something, or stood between two things.
+    pub(super) flows: Vec<Value>,
+    /// The team chats that waited for an answer.
+    pub(super) rooms: Vec<Value>,
+    /// The newest check there was (0: none).
+    pub(super) last_check: i64,
 }
 
 /// A turn the end of the last Workroom cut.
@@ -262,7 +268,9 @@ impl Engine {
     /// What the last stop left. Read whole by the start before it changes any of it, because what takes one part up
     /// writes to the rows that tell of it: `forget_running_checks` marks the checks, `cut_turns` cancels the questions
     /// and sets the tasks at rest, `finish_after_restart` moves the finishes on. Nothing between the read and its use
-    /// changes what was read: nothing else runs yet, and none of these writes a turn's state. What can't be read is
+    /// changes the turns, checks and finishes read: nothing else runs yet, and none of these writes a turn's state. An
+    /// item's `flows` or a room may be changed by then (by a finish that went on, say): `flow_recover` and
+    /// `rooms_after_restart` look again at each. What can't be read is
     /// tried again for a few seconds; then the start ends, and the next one finds all of it as it was.
     pub(super) fn left_by_stop(&self) -> Result<LeftByStop, String> {
         tried_for(READ_FOR, || self.read_left()).map_err(|e| {
@@ -291,6 +299,9 @@ impl Engine {
                      JOIN sessions s ON s.id = t.session_id WHERE t.state = 'running')",
                 )?,
                 finishes: read("the finishes under way", "SELECT * FROM finish_line WHERE state = 'going'")?,
+                flows: read("what the workflows were doing", actions::status::AT_WORK)?,
+                rooms: read("the team chats that waited for an answer", rooms::ANSWERING)?,
+                last_check: read("the newest check", "SELECT MAX(id) AS id FROM checks")?[0]["id"].as_i64().unwrap_or(0),
             })
         })
     }
@@ -389,6 +400,7 @@ impl Engine {
         self: &Arc<Self>,
         cut: Vec<(i64, Vec<CutTurn>)>,
         mut checks: Vec<(i64, check::AskedBy)>,
+        last_check: i64,
     ) {
         self.own_words_after_restart(|task_id| self.bringing_back(task_id));
         let jobs: Vec<Job> = cut
@@ -413,7 +425,7 @@ impl Engine {
                 // Its own statement: the line is let go before the work, for the other threads.
                 let next = lock(&line).next();
                 let Some(job) = next else { return };
-                me.bring_back_task(job);
+                me.bring_back_task(job, last_check);
             };
             let spawned = std::thread::Builder::new()
                 .name("bring-back".into())
@@ -425,7 +437,7 @@ impl Engine {
         }
     }
 
-    fn bring_back_task(self: &Arc<Self>, job: Job) {
+    fn bring_back_task(self: &Arc<Self>, job: Job, last_check: i64) {
         let task_id = job.task_id;
         for t in &job.turns {
             self.bring_back_turn(task_id, t);
@@ -438,7 +450,9 @@ impl Engine {
         }
         // Before the task is free: a workflow's own note of what it was doing is about the cut turn, not about one
         // that starts from here on.
-        self.flow_recover(Some(task_id));
+        let what = "what the workflows were doing";
+        let flows = self.waiting(true, what, actions::status::AT_WORK);
+        self.flow_recover(&flows.unwrap_or_default(), Some(task_id));
         for t in &job.turns {
             self.save(
                 &format!(
@@ -470,12 +484,17 @@ impl Engine {
         }
         // The pages read the task again now that it takes messages, a stop and a finish.
         self.emit(task_id, 0, "state", json!({"brought_back": true}));
-        self.rooms_after_restart(Some(task_id));
+        // The task takes turns again, so its room may have asked it anew by the time the rooms can be read.
+        let newest = job.turns.iter().map(|t| t.turn).max();
+        let what = "the team chats that wait for an answer";
+        let rooms = self.waiting(true, what, rooms::ANSWERING);
+        let mut rooms = rooms.unwrap_or_default();
+        rooms.retain(|r| r["turn"].as_i64() <= newest);
+        self.rooms_after_restart(&rooms, Some(task_id));
         self.flow_recover_waiting(Some(task_id));
         self.checks_after_restart(job.check_by.into_iter().map(|by| (task_id, by)).collect());
-        self.quick_checks_after_restart(&|t| t == task_id);
-        self.finish_failures_again(Some(task_id));
-        self.check_waits_again(Some(task_id));
+        self.quick_checks_after_restart(Some(task_id));
+        self.finish_failures_again(Some(task_id), last_check);
         self.own_words_after_cut(task_id);
         for t in job.turns.iter().filter(over) {
             self.notice_after_turn(task_id, t.turn, "");
@@ -939,7 +958,7 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::tests::engine_in;
+    use crate::engine::tests::{engine_in, hide_flows, sql, wait};
 
     /// What a stop leaves of a task whose turn had asked something, with a check beside it, of one that is told to
     /// work and has no turn, and of a finish under way.
@@ -1012,6 +1031,7 @@ mod tests {
             ("permissions", "what the turns had asked"),
             ("tasks", "the tasks whose turn was over"),
             ("finish_line", "the finishes under way"),
+            ("rooms", "the team chats that waited"),
         ] {
             sql(&format!("ALTER TABLE {table} RENAME TO away"));
             let why = e.read_left().err().map(|e| e.text).unwrap_or_default();
@@ -1020,6 +1040,105 @@ mod tests {
         }
         let left = e.left_by_stop().unwrap();
         assert_eq!((left.questions.len(), left.resting.len()), (1, 1));
+        sql("DROP VIEW seen_tasks");
+        let why = e.read_left().err().map(|e| e.text).unwrap_or_default();
+        assert!(why.starts_with("what the workflows were doing"), "{why}");
+    }
+
+    /// Tasks 1 and 2 were cut. So were 3 and 4, which say something newer by the time a start comes to them. Where
+    /// they are `unread` by then, they are seen to once they can be read.
+    fn four_left(unread: bool) {
+        let dir = testdir::TestDir::new("wr", "four-left");
+        let e = engine_in(&dir, "");
+        sql(
+            &e,
+            r#"INSERT INTO tasks (id, project_id, title, prompt, state, created_ts, flow) VALUES
+                 (1, 1, 't', 'p', 'idle', 1, '{"running":{"action":"move","since":1}}'), (2, 1, 't', 'p', 'idle', 1, '{"ended":4}'),
+                 (3, 1, 't', 'p', 'idle', 1, '{"running":{"action":"move","since":1}}'), (4, 1, 't', 'p', 'idle', 1, '{"ended":4}');
+               INSERT INTO rooms (id, name, org, created_ts, current, turn) VALUES (1, 'r', '', 1, 1, 5), (2, 's', '', 1, 3, 6);"#,
+        );
+        let left = e.left_by_stop().unwrap();
+        let (began, ended) = (r#"{"running":{"since":9}}"#, r#"{"ended":5}"#);
+        sql(&e, &format!("UPDATE tasks SET flow = '{began}' WHERE id = 3; UPDATE tasks SET flow = '{ended}' WHERE id = 4; UPDATE rooms SET turn = 16 WHERE id = 2"));
+        if unread {
+            sql(&e, "ALTER TABLE tasks RENAME TO away");
+        }
+        e.flow_recover(&left.flows, None);
+        if unread {
+            let health = || e.health()["checks"]["work:saved"].to_string();
+            wait("it is said", &|| health().contains("how things stand"));
+            let held = |id| e.not_while_flowing(id).is_err();
+            assert!(held(1) && held(2), "something else may begin on it");
+            sql(&e, "ALTER TABLE away RENAME TO tasks");
+            wait("all are let go", &|| !(1..5).any(held));
+        }
+        e.rooms_after_restart(&left.rooms, None);
+        let flow = |id| e.row("tasks", id).unwrap()["flow"].clone();
+        let flagged = |id| flow(id).to_string().contains("flagged");
+        assert!(flagged(1) && flagged(2), "{} {}", flow(1), flow(2));
+        assert_eq!([flow(3), flow(4)], [began, ended]);
+        let waits = |id| e.row("rooms", id).unwrap()["current"].as_i64();
+        assert_eq!([waits(1), waits(2)], [Some(0), Some(3)]);
+    }
+
+    #[test]
+    fn what_says_something_else_by_the_time_a_start_comes_to_it_is_left_alone() {
+        four_left(false);
+    }
+
+    #[test]
+    fn what_can_not_be_read_again_at_a_start_is_seen_to_once_it_can() {
+        four_left(true);
+    }
+
+    /// Task 1, whose turn 5 was cut with a step of its workflow, and a team chat that waits for the turn `waits_for` of it.
+    fn one_cut(name: &str, waits_for: i64) -> (testdir::TestDir, Arc<Engine>, Job) {
+        let dir = testdir::TestDir::new("wr", name);
+        let e = engine_in(&dir, "");
+        let left = format!(
+            r#"INSERT INTO tasks (id, project_id, title, prompt, state, created_ts, flow)
+                 VALUES (1, 1, 't', 'p', 'idle', 1, '{{"running":{{"action":"move","since":1}}}}');
+               INSERT INTO sessions (id, task_id, role, agent, state, created_ts) VALUES (5, 1, 'author', 'claude', 'running', 1);
+               INSERT INTO turns (id, session_id, prompt, state, started_ts) VALUES (5, 5, 'p', 'running', 1);
+               INSERT INTO rooms (id, name, org, created_ts, current, turn) VALUES (1, 'r', '', 1, 1, {waits_for});"#
+        );
+        sql(&e, &left);
+        lock(&e.bringing).insert(1, Bringing::default());
+        let (task_id, turns) = e.cut_turns(&e.left_by_stop().unwrap()).remove(0);
+        let job = Job {
+            task_id,
+            turns,
+            check_by: None,
+        };
+        (dir, e, job)
+    }
+
+    /// The room asked the task anew once it was free, and that answer is there, and not followed yet.
+    #[test]
+    fn a_team_chats_newer_answer_is_not_called_lost() {
+        let (_dir, e, job) = one_cut("room-newer", 6);
+        e.bring_back_task(job, 0);
+        assert_eq!(e.row("rooms", 1).unwrap()["current"], 1);
+    }
+
+    #[test]
+    fn what_follows_cut_work_waits_on_its_thread_until_it_can_be_read() {
+        let (_dir, e, job) = one_cut("back-unread", 5);
+        let view = hide_flows(&e);
+        sql(&e, "ALTER TABLE rooms RENAME TO away");
+        let health = || e.health()["checks"]["work:saved"].to_string();
+        let says = |what: &str| health().contains(what);
+        let me = e.clone();
+        let back = std::thread::spawn(move || me.bring_back_task(job, 0));
+        wait("the workflow", &|| says("what the workflows were doing"));
+        assert!(e.bringing_back(1), "it is free before that is read");
+        sql(&e, &view);
+        wait("the chat", &|| says("the team chats that wait"));
+        let flow = e.row("tasks", 1).unwrap()["flow"].to_string();
+        assert!(flow.contains("flagged") && !e.bringing_back(1), "{flow}");
+        sql(&e, "ALTER TABLE away RENAME TO rooms");
+        back.join().unwrap();
+        assert_eq!(e.row("rooms", 1).unwrap()["current"], 0);
     }
 
     #[test]

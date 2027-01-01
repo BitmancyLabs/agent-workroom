@@ -47,6 +47,28 @@ pub(crate) fn during_a_write<T>(e: &Engine, f: impl FnOnce() -> T) -> T {
     f()
 }
 
+/// Until `done`. It is asked again and again, so it must go on being so.
+pub(super) fn wait(what: &str, done: &dyn Fn() -> bool) {
+    let by = std::time::Instant::now() + Duration::from_secs(60);
+    while !done() {
+        assert!(std::time::Instant::now() < by, "{what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+pub(super) fn sql(e: &Engine, all: &str) {
+    let done = e.db(|c| c.execute_batch(all).map_err(|e| e.to_string()));
+    done.unwrap();
+}
+
+/// The tasks with their workflows can't be read until what this gives is run.
+pub(super) fn hide_flows(e: &Engine) -> String {
+    let view = "SELECT sql FROM sqlite_master WHERE name = 'seen_tasks'";
+    let view = e.db(|c| db::one(c, view, [])).unwrap().unwrap();
+    sql(e, "DROP VIEW seen_tasks");
+    view["sql"].as_str().unwrap().into()
+}
+
 /// Run `f`: a failure, and no wait without end, where it stands still.
 fn comes_back<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) {
     let (tell, told) = std::sync::mpsc::channel();
