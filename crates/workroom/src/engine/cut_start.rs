@@ -69,6 +69,11 @@ impl Engine {
         let copy = json!({"id": id, "part_of": task["part_of"], "project_id": task["project_id"], "worktree": place,
             "branch": branch, "head_sha": "none"});
         self.make_way(&copy)?;
+        if let Some(head) = on_no_branch(&at, repo, base) {
+            let why = format!("it was there before this start, and its last commit {head} is on no branch of its own and not in {base}");
+            self.set_copy_aside(&copy, Some(&why))
+                .map_err(|e| no(409, e))?;
+        }
         self.tidy_merged(&copy, repo, base);
         if at.is_dir() {
             let why =
@@ -102,6 +107,17 @@ impl Engine {
             }
         }
     }
+}
+
+/// The commit that a folder with no branch of its own is at, where the base branch does not hold it: nothing in the
+/// project would name it once the folder is gone.
+fn on_no_branch(at: &Path, repo: &Path, base: &str) -> Option<String> {
+    if !worktree::is_worktree(at) || worktree::branch_at(at).is_some() {
+        return None;
+    }
+    let head = worktree::head(at).ok()?;
+    let held = worktree::is_ancestor(repo, &head, base).unwrap_or(false);
+    (!held).then_some(head)
 }
 
 #[cfg(test)]
@@ -287,5 +303,35 @@ mod tests {
         let left = cut(&p, task, task);
         p.e.discard(task).unwrap();
         assert!(!left.exists() && branches(&p).is_empty());
+    }
+
+    #[test]
+    fn commits_on_no_branch_keep_such_a_folder() {
+        let p = place("cut-start-detached", false);
+        let task = new_task(&p);
+        let left = cut(&p, task, task);
+        let git = |args: &[&str]| {
+            let ran = Command::new("git").current_dir(&left).args(args).status();
+            assert!(ran.unwrap().success());
+        };
+        git(&["checkout", "-q", "--detach"]);
+        std::fs::write(left.join("a.txt"), "work\n").unwrap();
+        worktree::commit_all(&left, "work", "test").unwrap();
+        let head = worktree::head(&left).unwrap();
+        p.e.worktree_and_session(task, "person").unwrap();
+        let there = aside(&p);
+        let text = std::fs::read_to_string(there[0].join("a.txt")).unwrap();
+        assert_eq!((there.len(), &*text), (1, "work\n"));
+        assert!(told(&p, task).contains(&head[..10]));
+        // One whose commit the project has is taken away.
+        let other = new_task(&p);
+        let left = cut(&p, other, other);
+        let ran = Command::new("git")
+            .current_dir(&left)
+            .args(["checkout", "-q", "--detach"])
+            .status();
+        assert!(ran.unwrap().success());
+        p.e.worktree_and_session(other, "person").unwrap();
+        assert_eq!(aside(&p).len(), 1);
     }
 }
