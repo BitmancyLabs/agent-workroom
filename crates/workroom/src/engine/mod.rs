@@ -172,6 +172,7 @@ mod offers;
 mod office;
 mod office_files;
 mod office_read;
+mod on_its_way;
 mod opening;
 mod org_examples;
 mod org_files;
@@ -1585,29 +1586,32 @@ impl Engine {
         // already), so an event that one thread numbered first and another overtook on the way would be lost to every
         // page that is open, until it reads the task again.
         let mut hub = lock(&self.hub);
-        let id = self
-            .db(|c| {
-                crate::said_index::write(&self.said_index, c, words.as_deref(), |c| {
-                    c.execute(
+        let on_its_way = on_its_way::KINDS.contains(&kind);
+        let write = |c: &Connection| {
+            crate::said_index::write(&self.said_index, c, words.as_deref(), |c| {
+                c.execute(
                         "INSERT INTO events (ts, task_id, session_id, kind, data) VALUES (?1, ?2, ?3, ?4, ?5)",
                         params![ts, task_id, session_id, kind, text],
                     )?;
-                    Ok(c.last_insert_rowid())
-                })
+                Ok(c.last_insert_rowid())
             })
-            .unwrap_or_else(|e| {
-                let what = format!("a line of the conversation of task {task_id}");
-                self.unsaved.lost(&what, &e.text);
-                0
-            });
+        };
+        let wrote = match on_its_way {
+            true => self.db_on_its_way(write),
+            false => self.db(write),
+        };
+        let id = wrote.unwrap_or_else(|e| {
+            let what = format!("a line of the conversation of task {task_id}");
+            self.unsaved.lost(&what, &e.text);
+            0
+        });
         let line = json!({"id": id, "ts": ts, "task_id": task_id, "session_id": session_id, "kind": kind, "data": data})
             .to_string();
         // A page that has fallen this far behind is let go: it connects again and is sent what it missed.
         hub.retain(|tx| tx.try_send((id, line.clone())).is_ok());
         drop(hub);
         // What an agent says and does on its way changes nothing of where its task stands.
-        const ON_ITS_WAY: &[&str] = &["tool", "tool_result", "say", "think", "status", "raw"];
-        if !ON_ITS_WAY.contains(&kind) {
+        if !on_its_way {
             self.stirred.stir(task_id);
         }
         // An ask answered or cancelled, an item that moved on: what the bell told of it is settled, and read.
@@ -1750,13 +1754,20 @@ impl Engine {
             None => kept_lines::kept(dir, &body),
         };
         let body = clip(&body, 1 << 20);
-        let _ = self.db(|c| {
+        let wrote = self.db_on_its_way(|c| {
             db::exec(
                 c,
                 "INSERT INTO frames (ts, session_id, turn_id, dir, body) VALUES (?1, ?2, ?3, ?4, ?5)",
                 params![now(), ctx.sid, ctx.turn_id, dir, body],
             )
         });
+        if let Err(e) = wrote {
+            let task = ctx.task_id;
+            eprintln!(
+                "workroom: a raw line of task {task} could not be saved (may be lost): {}",
+                e.text
+            );
+        }
     }
 }
 

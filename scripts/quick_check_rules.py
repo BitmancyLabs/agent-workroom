@@ -53,6 +53,7 @@ RULES = [
     (ENGINE + "reading_cost_tests.rs", "unit:workroom"),
     (ENGINE + "stirred.rs", "flow:task_command unit:workroom"),
     (ENGINE + "shared_answer.rs", "flow:turn_line unit:workroom"),
+    (ENGINE + "on_its_way.rs", "flow:live_stream flow:busy_database unit:workroom"),
     (ENGINE + "warm.rs", "flow:warm_turns"),
     (ENGINE + "rest.rs", "flow:account_limits flow:quiet_turns flow:cut_consent"),
     (ENGINE + "recover.rs", "flow:cut_work flow:restart_sweeps"),

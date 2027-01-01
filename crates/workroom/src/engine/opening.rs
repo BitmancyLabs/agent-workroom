@@ -60,6 +60,7 @@ impl Engine {
             (a, b) => a.or(b),
         };
         let own_person = people::own(&conn)?;
+        on_its_way::number_further_on(&conn)?;
         let reads = Reads::open(&crate::paths::db_file(&home))?;
         let store = Store::open(&crate::paths::db_file(&home))?;
         let recorder = Recorder::open(crate::paths::record_file(&home), store, Waits::default())?;
