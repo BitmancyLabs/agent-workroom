@@ -439,22 +439,7 @@ impl Engine {
         } else {
             String::new()
         };
-        let made = self.db(|c| {
-            let all = c.unchecked_transaction().map_err(|e| e.to_string())?;
-            // A project that moves meanwhile ends it without waiting for anybody (`placing.rs`).
-            if went_by != 0 && !always::counts(c, went_by)? {
-                return Err("messages in this direction are not always allowed any more".into());
-            }
-            always::begin(c, new)?;
-            let made = write_message(c, &row)?;
-            db::exec(
-                c,
-                "UPDATE crossings SET state = 'allowed', message = ?1, decided_ts = ?2, person_id = ?3, from_project = ?4, direction = ?6 WHERE id = ?5",
-                params![made.0, now(), who, home, id, went_by],
-            )?;
-            all.commit().map_err(|e| e.to_string())?;
-            Ok(made)
-        });
+        let made = self.db(|c| keep_allowed(c, &row, home, &who, new, went_by));
         let (message, ended) = made.inspect_err(|_| self.no_direction(new, home))?;
         let sent = self.rec(
             ask["from_actor"].as_str().unwrap_or(""),
@@ -563,6 +548,33 @@ impl Engine {
     }
 }
 
+/// A message that was allowed and its ask, together or neither: its number, and whether its recipient had ended.
+/// `new`: the direction it gives, `went_by`: the one it goes by (0: none).
+fn keep_allowed(
+    c: &Connection,
+    row: &Value,
+    home: i64,
+    who: &str,
+    new: i64,
+    went_by: i64,
+) -> Result<(i64, bool), String> {
+    let all = db::write_tx(c)?;
+    // A project that moves meanwhile ends it without waiting for anybody (`placing.rs`).
+    if went_by != 0 && !always::counts(c, went_by)? {
+        return Err("messages in this direction are not always allowed any more".into());
+    }
+    always::begin(c, new)?;
+    let made = write_message(c, row)?;
+    let ask = row["crossing"].as_i64().unwrap_or(0);
+    db::exec(
+        c,
+        "UPDATE crossings SET state = 'allowed', message = ?1, decided_ts = ?2, person_id = ?3, from_project = ?4, direction = ?6 WHERE id = ?5",
+        params![made.0, now(), who, home, ask, went_by],
+    )?;
+    all.commit().map_err(|e| e.to_string())?;
+    Ok(made)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -591,5 +603,25 @@ mod tests {
         ] {
             assert_eq!(only(&meant(named, &all)), project, "{named:?}");
         }
+    }
+
+    /// Something else writes at that moment, as the search's upkeep or another command does: it is waited for.
+    #[test]
+    fn one_always_allowed_goes_also_while_something_else_writes() {
+        let dir = testdir::TestDir::new("wr", "always-busy");
+        let open = || db::open(&dir.join("workroom.db")).unwrap();
+        let (c, other) = (open(), open());
+        let sql = "INSERT INTO directions (from_project, to_project, org, crossing, ts) VALUES (1, 2, 'o', 0, 1)";
+        let direction = db::insert(&c, sql, []).unwrap();
+        let row = json!({"from_task": 1, "from_turn": 1, "from_actor": "agent:qa", "from_name": "QA", "to_task": 2,
+            "text": "Done.", "needs_reply": 0, "reply_to": 0, "chain": 0, "hop": 0, "crossing": 1, "state": "held", "why": ""});
+        let held = db::write_tx(&other).unwrap();
+        let went = std::thread::scope(|s| {
+            let goes = s.spawn(move || keep_allowed(&c, &row, 1, "", 0, direction));
+            std::thread::sleep(Duration::from_millis(300));
+            held.commit().unwrap();
+            goes.join().unwrap()
+        });
+        assert!(went.is_ok(), "{went:?}");
     }
 }
