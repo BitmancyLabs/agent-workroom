@@ -6,6 +6,7 @@
 // Overview's card says the same as the task's.
 //   node pages-ask-card.mjs WORKROOM [PICTURE-FOLDER]
 import fs from "node:fs";
+import path from "node:path";
 import { startWorkroom, waitFor } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-ask-card");
@@ -25,8 +26,8 @@ try {
   const folder = `${w.base}/launch`;
   fs.mkdirSync(folder); fs.writeFileSync(`${folder}/brief.md`, "Candles\n");
   const project_id = (await post("/api/projects", { path: folder, name: "Launch", keep_history: true })).id;
-  const asks = async (title, prompt) => {
-    const { id } = await post("/api/tasks", { project_id, title, prompt, mode: "ask" });
+  const asks = async (title, prompt, kind) => {
+    const { id } = await post("/api/tasks", { project_id, title, prompt, mode: "ask", ...(kind ? { kind } : {}) });
     await post(`/api/tasks/${id}/start`);
     await waitFor(async () => (await get(`/api/tasks/${id}`)).permissions.length, `task ${id} to ask`, 30000);
     return id;
@@ -80,8 +81,32 @@ try {
     ok(rising(await order("#asks pre", has)), `the card says all of it: ${has.join(", ")}`, await b.text("#asks"));
   }
 
+  // A command of Antigravity CLI reads as Claude Code's does, on each card and in the step it becomes. The server takes no
+  // words for it yet: only every command is offered.
+  await b.viewport(1280, 800);
+  await post("/api/accounts", { id: "ag", kind: "acp", label: "Antigravity stand-in", program: path.join(import.meta.dirname, "fake_acp.py") });
+  await post("/api/settings", { key: "agent.kinds", value: "claude,ag" });
+  await post("/api/consent", { hash: (await get("/api/consent")).hash });
+  const agy = await asks("Count for me", "agybash count the words|echo counted > words.txt", "ag");
+  const lines = await asks("Several lines", `askuse acp:execute ${JSON.stringify({ CommandLine: "cd app\nnpm test", WaitMsBeforeAsync: 5000, NotificationTimeoutSeconds: 60, Cwd: "/srv/other" })}`);
+  await b.goto(`${w.url}#task-${lines}`); await b.wait("#asks .perm-allow", 20000);
+  ok(await b.evaluate("document.querySelector('#asks pre').textContent") === "$ cd app\nnpm test\nCwd: /srv/other", "a command of several lines is whole, without its waiting times, and with what else it holds", await b.text("#asks"));
+  for (const [hash, box] of [["overview", `.need[data-task="${agy}"]`], ["needs", `#needs-cards .need[data-task="${agy}"]`], [`task-${agy}`, "#asks"]]) {
+    await b.goto(`${w.url}#${hash}`); await b.wait(`${box} pre`, 20000);
+    ok(rising(await order(box, ["The agent says: Count the words", "$ echo counted", "This command writes words.txt"])) && !/CommandLine|toolSummary|WaitMs/.test(await b.text(box)), `#${hash.split("-")[0]} shows its command in plain words`, await b.text(box));
+  }
+  await b.click("#asks .perm-more"); await b.settle();
+  ok(/cannot yet allow .* by the words/.test(await b.text("#asks .always-row")) && !(await b.evaluate("!!document.querySelector('#asks .perm-prefix, #asks .perm-always-project')")), "no words are offered that would be refused", await b.text("#asks .always-row"));
+  await w.shot("ask-card-agy-always.png");
+  await b.click("#asks .perm-always-all");
+  await waitFor(async () => (await get(`/api/tasks/${agy}`)).task.state === "idle", "the command to run", 30000);
+  ok((await get(`/api/tasks/${agy}`)).task_rules.some((r) => r.tool === "acp:execute" && !r.prefix), "every command, as offered, is allowed");
+  await b.wait("#stream details.steps", 20000);
+  await b.evaluate("document.querySelectorAll('#stream details.steps').forEach((e) => { e.open = true; })"); await b.settle();
+  ok(rising(await order("#stream .steps-list", ["Count the words", "$ echo counted > words.txt"])), "its step, opened, holds the command", await b.text("#stream"));
+
   // The same words on the Overview, where it can be answered too.
-  await b.viewport(1280, 800); await b.goto(`${w.url}#overview`);
+  await b.goto(`${w.url}#overview`);
   const card = `.need[data-task="${long}"]`;
   await b.wait(`${card} .need-allow`, 20000); await b.settle();
   ok(rising(await order(card, parts)), "the Overview's card says the same, in the same order", await b.text(card));

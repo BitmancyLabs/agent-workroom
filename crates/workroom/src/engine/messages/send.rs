@@ -233,6 +233,48 @@ impl Engine {
         ))
     }
 
+    /// Where what a coordinator says with a start or a sending back stands in the chain of its turn. Refused where that
+    /// chain has its length already: such a message would be held for the person.
+    pub(in crate::engine) fn lead_chain(&self, turn_id: i64) -> R<(i64, i64)> {
+        let (chain, hop) = self.chain_after(turn_id)?;
+        if hop >= MAX_HOPS {
+            return Err(no(
+                429,
+                format!("{MAX_HOPS} messages in a row went from agent to agent, each started by the one before, so this is left to the person: tell them"),
+            ));
+        }
+        Ok((chain, hop))
+    }
+
+    /// The words of a project's coordinator that start its task `to` again, or send it back (`actions/by_lead.rs`): a
+    /// message like any other of its agent's, which waits for the turn that follows. `as_actor` is
+    /// [`leads::RESTARTS`] or [`leads::SENDS_BACK`]. The caller writes to the record what was done with it.
+    pub(in crate::engine) fn lead_message(
+        &self,
+        (lead, turn_id): (i64, i64),
+        (chain, hop): (i64, i64),
+        to: i64,
+        text: &str,
+        as_actor: &str,
+    ) -> R<Value> {
+        let name = self.name_on(lead);
+        let row = json!({"from_task": lead, "from_turn": turn_id, "from_actor": as_actor, "from_name": name,
+            "to_task": to, "text": text, "needs_reply": 0, "reply_to": 0, "chain": chain, "hop": hop,
+            "state": "waiting", "why": ""});
+        let (id, _) = self.db(|c| write_message(c, &row))?;
+        self.maker_wrote(lead, to);
+        for (item, dir) in [(lead, "out"), (to, "in")] {
+            self.emit(
+                item,
+                0,
+                "message",
+                json!({"id": id, "from": lead, "from_name": name, "to": to, "text": clip(text, 4000),
+                    "needs_reply": false, "reply_to": 0, "state": "waiting", "why": "", "dir": dir}),
+            );
+        }
+        self.row("messages", id)
+    }
+
     /// The chain a turn is on, when it was given a message, and how far along what it sends is.
     pub(super) fn chain_after(&self, turn_id: i64) -> R<(i64, i64)> {
         let row = self.db(|c| {
@@ -308,6 +350,7 @@ impl Engine {
         if m["needs_reply"] == json!(1)
             || m["from_actor"] == "request:wait"
             || m["from_actor"] == leads::NEWS
+            || leads::starts_again(m)
         {
             return true;
         }

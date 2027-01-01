@@ -36,6 +36,8 @@ whether all is well.
    Finish shows the title and the text the pull request gets, for you to change: a draft by the task's agent, which
    follows the repository's own template if there is one, or the task's title and one sentence. It also says what they do
    there, such as `Closes #12`, or a name that is told.
+   If a check of your own on this computer stops the sending, the task comes back to you, and its conversation shows what
+   the check said, under Details: which file and line, if the check names them.
    A task's details show its work copy's folder, to open in an editor or a terminal.
    When the project is Workroom's own source and the running program was built in it, the finish says the running
    program is unchanged: build it again your way, then Restart Workroom in Settings.

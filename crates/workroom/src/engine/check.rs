@@ -1123,7 +1123,7 @@ impl Engine {
             self.after_failed_check(
                 (task_id, check_fix::Which::Full),
                 (by, &head),
-                (end.state, &end.why),
+                (end.state, &push_refused::without_details(&end.why)),
                 &command,
                 &output,
             );
@@ -1924,7 +1924,8 @@ impl Engine {
         self.last_check_for(task_id, &head)
     }
 
-    /// The same for the work at `head`: a finished task has no copy any more.
+    /// The same for the work at `head`: a finished task has no copy any more. Its `why` points to no Details: only the
+    /// conversation has them, and that has the check's own event.
     fn last_check_for(&self, task_id: i64, head: &str) -> Value {
         let row = self
             .db(|c| {
@@ -1940,6 +1941,9 @@ impl Engine {
             return Value::Null;
         };
         row["current"] = json!(!head.is_empty() && row["head"].as_str() == Some(head));
+        if let Some(why) = row["why"].as_str().map(push_refused::without_details) {
+            row["why"] = json!(why);
+        }
         // While it runs, that is only the stretch it is in, kept for a restart: `why` says it once it is to be shown.
         if row["state"] == "running" {
             row["output"] = json!("");
@@ -1997,17 +2001,9 @@ impl Engine {
         }
     }
 
-    /// A check that was running when this program last ended did not finish.
-    pub(super) fn forget_running_checks(&self) -> Vec<(i64, AskedBy)> {
-        let cut = self
-            .db(|c| {
-                db::rows(
-                    c,
-                    "SELECT DISTINCT task_id, by, person_id FROM checks WHERE state = 'running' ORDER BY task_id",
-                    [],
-                )
-            })
-            .unwrap_or_default();
+    /// A check that was running when this program last ended did not finish. `cut`: whose those were, as the start found
+    /// them (`recover::LeftByStop`).
+    pub(super) fn forget_running_checks(&self, cut: &[Value]) -> Vec<(i64, AskedBy)> {
         self.save_once("checks cut by a stop", |c| {
             db::exec(
                 c,

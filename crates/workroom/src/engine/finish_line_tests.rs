@@ -1129,10 +1129,10 @@ fn what_a_start_brings_to_its_end_is_left_to_who_is_at_the_line() {
             "UPDATE finish_line SET state = 'going' WHERE task_id = ?1",
             t,
         );
-        p.e.finish_after_restart();
+        p.e.finish_after_restart(&p.e.left_by_stop().unwrap().finishes);
         assert_eq!(p.e.finish_row(t).unwrap()["state"], "going");
     });
-    p.e.finish_after_restart();
+    p.e.finish_after_restart(&p.e.left_by_stop().unwrap().finishes);
     p.e.finish_soon();
     p.wait("it is in", || p.state(t) == "merged");
     assert_eq!(p.went_in(t), 1);
