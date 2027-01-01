@@ -2333,8 +2333,8 @@ organization that requires it. A limit decides what may start without a sandbox,
 "Before you start" says so and is asked again before the first such agent starts. It is not asked
 again when you turn the sandbox back on.
 
-**What stays.** Each task still works on its own copy of the project, its program still asks as your rules say, and the
-record still says what it did. Such a task says "no sandbox" in its head, and its details claim no wall.
+**What stays.** Each task still works on its own copy of the project, its program still asks as your rules say, also for a
+command it hands to `run_check`, and the record still says what it did. Such a task says "no sandbox" in its head, and its details claim no wall.
 
 **What does not start.** A step of a workflow that tries things in a copy and keeps nothing
 ([`access: try`](workflows.md#a-step-that-tries-things)): only the sandbox keeps what it tries to that copy. The task

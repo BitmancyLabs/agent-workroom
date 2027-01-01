@@ -554,13 +554,13 @@ def open_gates_until(h, done, what):
     until(look, what)
 
 
-def answer_all(h, tid, decision="allow"):
+def answer_all(h, tid, decision="allow", **more):
     """Answer every request of a task until it is at rest; return the view."""
     end = time.time() + 60
     while time.time() < end:
         v = h.task(tid)
         if v["permissions"]:
-            h.call("POST", f"/api/permissions/{v['permissions'][0]['id']}/answer", {"decision": decision})
+            h.call("POST", f"/api/permissions/{v['permissions'][0]['id']}/answer", {"decision": decision, **more})
         elif idle(v):
             # A message that waits is taken as the turn before it ends: that task is not at rest.
             v = h.past_end(tid, v)
