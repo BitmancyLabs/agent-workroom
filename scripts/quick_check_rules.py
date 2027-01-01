@@ -536,6 +536,8 @@ RULES = [
     ("tests/install/test_*", "install"),
     ("tests/install/archive_install.sh", "install"),
     ("tests/install/narrow_apparmor_fix.py", "install"),
+    ("tests/install/update_rehearsal.py", "install"),
+    ("tests/install/older_builds.txt", "install"),
     ("tests/install/*newest_agents.*", "install"),
     ("docs/changes/*", "checks:changelog"),
     ("CHANGELOG.md", "checks:changelog checks:version"),
