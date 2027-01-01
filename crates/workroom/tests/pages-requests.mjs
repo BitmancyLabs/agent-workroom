@@ -17,7 +17,8 @@ try {
   await waitFor(async () => (await view(asker)).task.state === "idle", "the asker to start");
 
   // Ask a goal from the task's Details, as a person does.
-  await b.goto(`${w.url}#task-${asker}`);
+  // Loaded anew: the page that was open may have read the goals before these two were made.
+  await b.goto(`${w.url}#task-${asker}`); await b.reload();
   await b.wait("#d-requests #request-new", 20000);
   // The list is read after the panel shows: wait for it, not for a moment.
   await b.until("/No requests/.test(document.querySelector('#d-requests').innerText)", "the empty list", 10000).catch(() => {});
