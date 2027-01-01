@@ -370,6 +370,7 @@ impl Engine {
     /// The task's worktree, branch and author session: made on the first start, by whoever started it (`actor`: the
     /// person, or the task's workflow), and found again afterwards. Returns the session.
     pub(super) fn worktree_and_session(&self, task_id: i64, actor: &str) -> R<i64> {
+        let _making = self.makes_copies(task_id);
         let task = self.row("tasks", task_id)?;
         self.parts_worktrees(task_id, actor)?;
         if has_worktree(&task) {
@@ -441,6 +442,7 @@ impl Engine {
     pub(super) fn make_worktree(&self, task: &Value, project: &Value) -> R<NewWorktree> {
         let task_id = task["id"].as_i64().unwrap_or(0);
         let repo = Path::new(project.folder());
+        self.cut_start_makes_way(task, 1)?;
         let stem = branch_name(task_id, task["title"].as_str().unwrap_or(""));
         // Another Workroom (another home folder) may have used the name in this repository already.
         let branch = (1..=50)
@@ -453,7 +455,7 @@ impl Engine {
             })
             .find(|b| !worktree::branch_exists(repo, b))
             .ok_or_else(|| no(409, format!("no free branch name like {stem}")))?;
-        let worktree = self.home.join("worktrees").join(format!("t{task_id}"));
+        let worktree = self.copy_goes_to(task_id);
         let base = project.base_branch();
         let newest = || {
             // With base.check_remote = "update", the base is brought up to date with its remote branch first.
@@ -1624,6 +1626,7 @@ impl Engine {
             task["worktree"].as_str().unwrap_or(""),
         );
         let removed = self.take_worktree(&task)?;
+        self.no_cut_start_stays(&task);
         self.drop_task_copies(task_id);
         self.clear_versions(task_id);
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;

@@ -182,11 +182,17 @@ pub fn worktree_remove(repo: &Path, worktree: &Path) -> Result<(), String> {
 /// Forget the worktrees of `repo` whose folder lies in `under` and is gone (removed by hand, or half removed: its
 /// `.git` file is gone), so their branches are free again. Only those: `git worktree prune` would forget every
 /// worktree of the repository whose folder cannot be found, a person's own on a disk that is not plugged in
-/// included. A locked worktree is kept, as git keeps it. Says how many were forgotten.
+/// included. A locked worktree is kept, as git keeps it, but for one that git was ended in making. Says how many were
+/// forgotten.
 pub fn prune_under(repo: &Path, under: &Path) -> usize {
     alone(repo, || {
         forget_missing(repo, |folder| folder.starts_with(under) && folder != under)
     })
+}
+
+/// Forget the worktree that was at `folder`, where that is gone, so that one can be made there.
+pub fn forget_gone(repo: &Path, folder: &Path) {
+    alone(repo, || forget_missing(repo, |at| at == folder));
 }
 
 /// Forget the worktrees whose folder (as git has it) `which` says, when their `.git` file is not there: what
@@ -201,7 +207,11 @@ fn forget_missing(repo: &Path, which: impl Fn(&Path) -> bool) -> usize {
     let mut gone = 0;
     for entry in entries.flatten() {
         let admin = entry.path();
-        if std::fs::symlink_metadata(admin.join("locked")).is_ok() {
+        // git locks one while it makes it. Ended meanwhile, it leaves that lock, which is nobody's wish.
+        let locked = admin.join("locked");
+        let half_made =
+            || std::fs::read_to_string(&locked).is_ok_and(|why| why.trim() == "initializing");
+        if std::fs::symlink_metadata(&locked).is_ok() && !half_made() {
             continue;
         }
         // "gitdir" holds the path of the worktree's `.git` file.
