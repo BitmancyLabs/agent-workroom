@@ -1323,6 +1323,30 @@ mod tests {
         assert_eq!((stops, lines), (vec![false], 1));
     }
 
+    /// A command that could not begin is taken out of the list, and only then asks whether it was to stop: each Stop
+    /// that was told "yes" has to be there by then, however close the two come.
+    #[test]
+    fn a_stop_that_is_answered_is_seen_by_the_command_that_could_not_begin() {
+        let dir = testdir::TestDir::new("wr", "command-stop-seen");
+        let (e, task) = waiting(&dir, go());
+        let both = std::sync::Barrier::new(2);
+        for _ in 0..20_000 {
+            let stop = Arc::new(AtomicBool::new(false));
+            lock(&e.commands).insert(task, stop.clone());
+            let (answered, seen) = std::thread::scope(|s| {
+                let press = s.spawn(|| {
+                    both.wait();
+                    e.command_told_to_stop(task)
+                });
+                both.wait();
+                lock(&e.commands).remove(&task);
+                let seen = stop.load(Ordering::SeqCst);
+                (press.join().unwrap(), seen)
+            });
+            assert_eq!(answered, seen, "a Stop was answered and not seen");
+        }
+    }
+
     #[test]
     fn a_stop_that_waits_finds_nothing_once_the_command_waits_no_more() {
         let dir = testdir::TestDir::new("wr", "command-stop-over");

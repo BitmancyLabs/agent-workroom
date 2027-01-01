@@ -347,12 +347,20 @@ impl Engine {
         end
     }
 
+    /// Tell the command that runs, or is about to, to stop. False where there is none. Said while the list is held:
+    /// whoever takes a command out of it and then looks whether it was to stop finds every Stop that was answered so.
+    pub(super) fn command_told_to_stop(&self, task_id: i64) -> bool {
+        let commands = lock(&self.commands);
+        let stop = commands.get(&task_id);
+        stop.inspect(|stop| stop.store(true, Ordering::SeqCst))
+            .is_some()
+    }
+
     /// Stop the command a task's workflow runs now, or its wait for a place. Returns whether there was one.
     pub(in crate::engine) fn stop_command(&self, task_id: i64) -> R<bool> {
-        let Some(stop) = lock(&self.commands).get(&task_id).cloned() else {
+        if !self.command_told_to_stop(task_id) {
             return self.stop_command_wait(task_id);
-        };
-        stop.store(true, Ordering::SeqCst);
+        }
         // Stopped by a person, it is not run again, also where Workroom ends before it has.
         self.flow_put(task_id, |f| {
             if f["running"]["action"] == "run_command" {
