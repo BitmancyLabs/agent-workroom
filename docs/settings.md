@@ -93,7 +93,8 @@ such as `-c` or `-lc`, and one that only starts another (`sudo`, `env`, `nohup`,
 runners `uv run`, `npm exec`, `pnpm dlx`, `poetry run`) is looked through to the one it starts (`timeout 10 cargo
 test`, but not `sudo bash`). Such words that an earlier version took are taken out at the next start, each with an
 entry in the record and a note in the task it was given in. A program allowed by its name alone (`make`, offered for
-`make` with nothing after it) does not cover an option before what it runs (`make -f other.mk`, `git -c ...`), and one
+`make` with nothing after it) does not cover an option before what it runs (`make -f other.mk`, `git -c ...`), nor, for `make`, a variable set
+beside it (`make test CC=clang`), and one
 that reads with some options and writes with others (`find`, `sort`, `sed`) covers only the uses that read. A rule that refuses a kind of request wins over "always
 allow" given in a task. A command of its own that an agent hands to Workroom's `run_check` is one of its commands too:
 where you refuse them all it is refused, and the project's own check still runs. In the sandbox it is not asked about,

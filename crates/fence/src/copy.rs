@@ -22,7 +22,10 @@
 //!   bare repository under another name. Those are for whoever runs git on the host.) The repository's
 //!   own `.git` is never handed in. A new folder that holds a repository's records under another name (git's
 //!   own test: a `HEAD` file and `objects` and `refs` folders), such as a copy of `.git` an agent made to run
-//!   git with settings of its own, is left out too, with all under it.
+//!   git with settings of its own, is left out too, with all under it. In a folder that is there already and would
+//!   become one by what comes back, a repository's entries are left out, and the folder's other files come back. In
+//!   one the project itself keeps as a repository (test material), only what git goes by there is left out where it is
+//!   new or changed: its settings and its hooks.
 //! - **A copy that fails changes nothing**. Every file that will be written is first copied whole into a
 //!   staging folder beside the host folder. Only when the whole work copy has been read without an error are the
 //!   staged files moved into place, each in one step. A file that cannot be read, a folder that cannot be
@@ -300,20 +303,87 @@ struct Frame {
     rel: String,
     names: Vec<OsString>,
     next: usize,
+    /// On the way out: what may not come back into this folder.
+    records: Records,
 }
 
-/// The folder holds a git repository's records, by git's own test (`is_git_directory`): a file `HEAD` and the
-/// folders `objects` and `refs`. Nothing is followed: an entry that is a link is not the file or folder asked for.
-fn is_repository(dir: &OwnedFd) -> bool {
-    let kind = |name: &str| {
-        sys::meta_at(dir, OsStr::new(name))
-            .ok()
-            .flatten()
-            .map(|m| m.kind)
+/// What a folder is to git, or would be with what comes back into it, and so what may not come back.
+#[derive(Clone, Copy, PartialEq)]
+enum Records {
+    /// A folder like any other.
+    No,
+    /// The host's own folder is a repository: what git goes by there stays as the host has it ([`GOES_BY`]).
+    Kept,
+    /// It would become a repository: none of a repository's entries comes back ([`GOES_BY`], [`HOLDS`]).
+    New,
+    /// It lies in such an entry: nothing new or changed comes back.
+    Inside,
+}
+
+/// The entries of a repository that say what git does in it, or where more of it is.
+const GOES_BY: [&str; 11] = [
+    "config",
+    "config.worktree",
+    "commondir",
+    "hooks",
+    "info",
+    "modules",
+    "worktrees",
+    "branches",
+    "remotes",
+    "rebase-merge",
+    "rebase-apply",
+];
+/// The entries that hold what is in it.
+const HOLDS: [&str; 12] = [
+    "HEAD",
+    "objects",
+    "refs",
+    "packed-refs",
+    "reftable",
+    "logs",
+    "index",
+    "shallow",
+    "gitdir",
+    "description",
+    "FETCH_HEAD",
+    "ORIG_HEAD",
+];
+const GIT_RECORDS: &str = "a copy of git's own records";
+
+impl Records {
+    /// Of a folder of the work copy and the one at its place on the host, where there is one.
+    fn of(work: &OwnedFd, host: Option<&OwnedFd>) -> Records {
+        if host.is_some_and(|h| is_repository(&[h])) {
+            Records::Kept
+        } else if is_repository(&[Some(work), host].into_iter().flatten().collect::<Vec<_>>()) {
+            Records::New
+        } else {
+            Records::No
+        }
+    }
+
+    /// Is the entry `name` of such a folder one that may not come back new or changed?
+    fn holds(self, name: &str) -> bool {
+        let of = |names: &[&str]| names.iter().any(|n| n.eq_ignore_ascii_case(name));
+        match self {
+            Records::No => false,
+            Records::Kept => of(&GOES_BY),
+            Records::New => of(&GOES_BY) || of(&HOLDS),
+            Records::Inside => true,
+        }
+    }
+}
+
+/// Would the folder that `dirs` make together hold a git repository's records? By git's own test
+/// (`is_git_directory`): a `HEAD`, and `objects` and `refs`, here or where a file `commondir` says. Git follows a link
+/// at these names, so whatever is there counts.
+fn is_repository(dirs: &[&OwnedFd]) -> bool {
+    let has = |name: &str| {
+        dirs.iter()
+            .any(|dir| matches!(sys::meta_at(dir, OsStr::new(name)), Ok(Some(_))))
     };
-    kind("HEAD") == Some(Kind::File)
-        && kind("objects") == Some(Kind::Dir)
-        && kind("refs") == Some(Kind::Dir)
+    has("HEAD") && (has("commondir") || (has("objects") && has("refs")))
 }
 
 fn join(rel: &str, name: &str) -> String {
@@ -521,6 +591,7 @@ pub fn copy_in_as(
         rel: String::new(),
         names,
         next: 0,
+        records: Records::No,
     }];
     while let Some(top) = stack.last_mut() {
         let Some(name) = top.names.get(top.next).cloned() else {
@@ -672,6 +743,7 @@ fn in_step(
                 rel,
                 names,
                 next: 0,
+                records: Records::No,
             }))
         }
     }
@@ -771,7 +843,36 @@ struct OutState<'a> {
     link_roots: &'static [&'static str],
     /// Files that are the same on both sides although a stamp differs: the list is brought up to date.
     refresh: Vec<(String, Stamp, Stamp)>,
+    /// The host's own folders that are repositories ([`Records::Kept`]).
+    kept: BTreeSet<String>,
     report: OutReport,
+}
+
+impl OutState<'_> {
+    /// [`Records::of`] the folder `rel`; one the host keeps as a repository is remembered.
+    fn records_of(&mut self, rel: &str, work: &OwnedFd, host: Option<&OwnedFd>) -> Records {
+        let records = Records::of(work, host);
+        if records == Records::Kept {
+            self.kept.insert(rel.to_string());
+        }
+        records
+    }
+
+    /// Why `rel`, which is gone from the work copy, is not removed on the host: it is git metadata, or what git goes by
+    /// in a repository of the host's own, or lies in such an entry.
+    fn stays(&self, rel: &str) -> Option<&'static str> {
+        if rel.split('/').any(is_git_metadata) {
+            return Some("git metadata: not removed on the host");
+        }
+        let goes_by = self.kept.iter().any(|dir| {
+            let inside = match dir.as_str() {
+                "" => Some(rel),
+                dir => rel.strip_prefix(dir).and_then(|r| r.strip_prefix('/')),
+            };
+            inside.is_some_and(|r| Records::Kept.holds(r.split('/').next().unwrap_or(r)))
+        });
+        goes_by.then_some("git's own records: not removed on the host")
+    }
 }
 
 /// Take what the agent wrote in `work` back into `host`, against the hand-in `list` (see the module text for
@@ -817,6 +918,7 @@ fn copy_out_then(
         links: Vec::new(),
         link_roots: limits.link_roots,
         refresh: Vec::new(),
+        kept: BTreeSet::new(),
         report: OutReport::default(),
     };
 
@@ -824,6 +926,7 @@ fn copy_out_then(
     let host_root =
         sys::open_pinned_dir(&host_fd).map_err(|e| cannot("open", "the host folder", e))?;
     let mut stack = vec![Frame {
+        records: st.records_of("", &work_fd, Some(&host_root)),
         src: work_fd,
         other: Some(host_root),
         rel: String::new(),
@@ -849,9 +952,8 @@ fn copy_out_then(
         if st.seen.contains(rel) || under_any(rel, &st.not_entered) {
             continue;
         }
-        if rel.split('/').any(is_git_metadata) {
+        if let Some(why) = st.stays(rel) {
             if !matches!(handed, Handed::Dir) {
-                let why = "git metadata: not removed on the host";
                 st.report.left_out.push((rel.clone(), why.to_string()));
             }
             continue;
@@ -1179,6 +1281,46 @@ fn same_as_host(
     )
 }
 
+/// A link in the work copy, at `name` in the folder `top`.
+fn link_out(top: &Frame, name: &OsStr, rel: String, st: &mut OutState) -> Result<(), Error> {
+    let handed = st.list.and_then(|l| l.entries.get(&rel)).copied();
+    let host = match &top.other {
+        Some(dir) => sys::meta_at(dir, name).map_err(|e| cannot("look at the host's", &rel, e))?,
+        None => None,
+    };
+    st.not_entered.insert(rel.clone());
+    // One that was handed in and still reads as the host's own says nothing new.
+    let as_handed = matches!(handed, Some(Handed::Link))
+        && host.is_some_and(|m| m.kind == Kind::Link)
+        && top.other.as_ref().is_some_and(|dir| {
+            let (ours, theirs) = (
+                sys::readlink_at(dir, name),
+                sys::readlink_at(&top.src, name),
+            );
+            matches!((ours, theirs), (Ok(a), Ok(b)) if a == b)
+        });
+    if as_handed {
+        return Ok(());
+    }
+    let text = name.to_string_lossy();
+    let mut why = "a link: links are not taken back";
+    // A new one, with nothing at its name on the host, that stays where it points (see the function).
+    if handed.is_none() && host.is_none() && !is_git_metadata(&text) {
+        let target =
+            sys::readlink_at(&top.src, name).map_err(|e| cannot("read the link", &rel, e))?;
+        if top.records.holds(&text) {
+            why = GIT_RECORDS;
+        } else if link_may_come_back(&rel, &target, st.link_roots) {
+            st.links.push((rel, target));
+            return Ok(());
+        } else {
+            why = "a link that points outside the work copy: not taken back";
+        }
+    }
+    st.report.left_out.push((rel, why.to_string()));
+    Ok(())
+}
+
 fn out_step(
     top: &Frame,
     name: &OsStr,
@@ -1214,6 +1356,7 @@ fn out_step(
         Some(dir) => sys::meta_at(dir, name).map_err(|e| cannot("look at the host's", &rel, e))?,
         None => None,
     };
+    let record = top.records.holds(&text);
     let leave = |st: &mut OutState, rel: String, why: &str| {
         st.not_entered.insert(rel.clone());
         st.report.left_out.push((rel, why.to_string()));
@@ -1221,37 +1364,7 @@ fn out_step(
     let pin = match sys::pin_at(&top.src, name) {
         Ok(pin) => pin,
         Err(e) if sys::is_link_refusal(&e) => {
-            // A link. One that was handed in and still reads as the host's own says nothing new.
-            let as_handed = matches!(handed, Some(Handed::Link))
-                && host_meta.is_some_and(|m| m.kind == Kind::Link)
-                && top.other.as_ref().is_some_and(|dir| {
-                    let (ours, theirs) = (
-                        sys::readlink_at(dir, name),
-                        sys::readlink_at(&top.src, name),
-                    );
-                    matches!((ours, theirs), (Ok(a), Ok(b)) if a == b)
-                });
-            if as_handed {
-                st.not_entered.insert(rel);
-                return Ok(None);
-            }
-            // A new one, with nothing at its name on the host, that stays where it points (see the function).
-            if handed.is_none() && host_meta.is_none() && !is_git_metadata(&text) {
-                let target = sys::readlink_at(&top.src, name)
-                    .map_err(|e| cannot("read the link", &rel, e))?;
-                if link_may_come_back(&rel, &target, st.link_roots) {
-                    st.not_entered.insert(rel.clone());
-                    st.links.push((rel, target));
-                    return Ok(None);
-                }
-                leave(
-                    st,
-                    rel,
-                    "a link that points outside the work copy: not taken back",
-                );
-                return Ok(None);
-            }
-            leave(st, rel, "a link: links are not taken back");
+            link_out(top, name, rel, st)?;
             return Ok(None);
         }
         Err(e) => return Err(cannot("look at", &rel, e)),
@@ -1281,12 +1394,12 @@ fn out_step(
                 ));
             }
             let src = sys::open_pinned_dir(&pin).map_err(|e| cannot("read the folder", &rel, e))?;
-            // A new folder that is a repository's own records (a copy of a `.git` folder, or a bare repository):
-            // git's own test for one, a `HEAD` file with `objects` and `refs` folders beside it. Taken back, the
-            // project would hold a second repository that git can be made to run (its settings may name programs),
-            // and records that name this machine's folders. One the project already has is its own.
-            if host_meta.is_none() && handed.is_none() && is_repository(&src) {
-                leave(st, rel, "a copy of git's own records");
+            // A new folder that is a repository's own records (a copy of a `.git` folder, or a bare repository).
+            // Taken back, the project would hold a second repository that git can be made to run (its settings may
+            // name programs), and records that name this machine's folders. One the project already has is its own.
+            let new = host_meta.is_none() && handed.is_none();
+            if new && (record || is_repository(&[&src])) {
+                leave(st, rel, GIT_RECORDS);
                 return Ok(None);
             }
             let other = match (host_meta.map(|m| m.kind), &top.other) {
@@ -1307,7 +1420,13 @@ fn out_step(
             };
             let left = st.max_files.saturating_sub(st.count);
             let names = sys::names_in(&src, left).map_err(|e| cannot("list", &rel, e))?;
+            let records = if record {
+                Records::Inside
+            } else {
+                st.records_of(&rel, &src, other.as_ref())
+            };
             Ok(Some(Frame {
+                records,
                 src,
                 other,
                 rel,
@@ -1319,6 +1438,10 @@ fn out_step(
             st.not_entered.insert(rel.clone());
             let exec = meta.mode & 0o100 != 0;
             let mut write = |st: &mut OutState, rel: String, bits: Bits, over: Option<Stamp>| {
+                if record {
+                    st.report.left_out.push((rel, GIT_RECORDS.to_string()));
+                    return Ok(());
+                }
                 let staged = stage(staging, &pin, bits, &mut st.budget)
                     .map_err(|e| cannot("read", &rel, e))?;
                 st.writes.push(Planned {
@@ -1639,6 +1762,169 @@ mod tests {
             "ref: refs/heads/other\n",
             "the project's own repository material comes back as any file does"
         );
+    }
+
+    /// A folder's files, as `name: text`, and what was left out of the last copy back into it.
+    struct Sides {
+        base: PathBuf,
+        list: Option<List>,
+    }
+
+    impl Sides {
+        fn new(tag: &str, host: &[(&str, &str)]) -> Sides {
+            let base = scratch(tag);
+            for side in ["host", "work"] {
+                std::fs::create_dir_all(base.join(side)).expect("folders");
+            }
+            let mut s = Sides { base, list: None };
+            s.put("host", host);
+            let (host, work) = (s.base.join("host"), s.base.join("work"));
+            let (list, _) = copy_in(&host, &work, &Limits::default()).expect("handed in");
+            s.list = Some(list);
+            s
+        }
+
+        fn put(&mut self, side: &str, files: &[(&str, &str)]) {
+            for (path, text) in files {
+                let at = self.base.join(side).join(path);
+                std::fs::create_dir_all(at.parent().expect("a folder")).expect("folders");
+                std::fs::write(at, text).expect("a file");
+            }
+        }
+
+        /// Takes back; the paths left out as git's records, sorted.
+        fn back(&mut self) -> Vec<String> {
+            let (host, work) = (self.base.join("host"), self.base.join("work"));
+            let list = self.list.take();
+            let (out, list) =
+                copy_out(&work, &host, list.as_ref(), &Limits::default(), None).expect("back");
+            self.list = list;
+            let mut left: Vec<String> = Vec::new();
+            for (path, why) in out.left_out {
+                assert!(why.contains("git's own records"), "{path}: {why}");
+                left.push(path);
+            }
+            left.sort();
+            left
+        }
+
+        fn has(&self, path: &str) -> bool {
+            self.base.join("host").join(path).symlink_metadata().is_ok()
+        }
+    }
+
+    #[test]
+    fn a_folder_that_is_there_becomes_no_repository_by_what_comes_back() {
+        // One the project has, and the project's own folder.
+        for at in ["docs/", ""] {
+            let p = |name: &str| format!("{at}{name}");
+            let mut s = Sides::new("becomes", &[(&p("a.md"), "a\n")]);
+            s.put(
+                "work",
+                &[
+                    (&p("HEAD"), "ref: refs/heads/main\n"),
+                    (&p("config"), "[core]\n"),
+                    (&p("hooks/post-checkout"), "x\n"),
+                    (&p("objects/info/x"), "x\n"),
+                    (&p("refs/heads/main"), "x\n"),
+                    (&p("a.md"), "b\n"),
+                    (&p("new.md"), "n\n"),
+                ],
+            );
+            let want: Vec<String> = ["HEAD", "config", "hooks", "objects", "refs"]
+                .map(p)
+                .to_vec();
+            assert_eq!(s.back(), want);
+            assert!(want.iter().all(|w| !s.has(w)) && s.has(&p("new.md")));
+            let _ = std::fs::remove_dir_all(&s.base);
+        }
+        // One that is filled over two copies back: what makes it a repository does not come with the second.
+        let mut s = Sides::new("filled", &[("a.md", "a\n")]);
+        s.put("work", &[("x/objects/a", "1"), ("x/refs/b", "1")]);
+        assert!(s.back().is_empty() && s.has("x/objects/a"));
+        s.put(
+            "work",
+            &[
+                ("x/HEAD", "ref: refs/heads/main\n"),
+                ("x/objects/a", "2"),
+                ("x/refs/c", "1"),
+                ("x/note", "n"),
+            ],
+        );
+        assert_eq!(s.back(), ["x/HEAD", "x/objects/a", "x/refs/c"]);
+        assert!(s.has("x/note") && !s.has("x/HEAD") && s.has("x/objects/a"));
+        // Also where the host has the other half and the agent was not handed it.
+        let mut s = Sides::new("halves", &[("x/refs/b", "1")]);
+        s.put("host", &[("x/HEAD", "ref: refs/heads/main\n")]);
+        s.put("work", &[("x/objects/a", "1")]);
+        assert_eq!(s.back(), ["x/objects"]);
+        // And by what git takes for the same: a link, and a word where the rest is.
+        let mut s = Sides::new("likewise", &[("x/a", "1"), ("y/a", "1")]);
+        s.put(
+            "work",
+            &[
+                ("x/objects/a", "1"),
+                ("x/refs/heads/main", "1"),
+                ("y/HEAD", "ref: refs/heads/main\n"),
+                ("y/commondir", "../z\n"),
+                ("new/HEAD", "ref: refs/heads/main\n"),
+                ("new/commondir", "../z\n"),
+            ],
+        );
+        std::os::unix::fs::symlink("refs/heads/main", s.base.join("work/x/HEAD")).expect("a link");
+        assert_eq!(
+            s.back(),
+            [
+                "new",
+                "x/HEAD",
+                "x/objects",
+                "x/refs",
+                "y/HEAD",
+                "y/commondir"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_repository_the_project_keeps_stays_and_what_git_goes_by_in_it_stays_as_it_was() {
+        let own = [
+            ("r.git/HEAD", "ref: refs/heads/main\n"),
+            ("r.git/config", "[core]\n"),
+            ("r.git/hooks/update", "u\n"),
+            ("r.git/objects/a", "1"),
+            ("r.git/refs/heads/main", "1"),
+        ];
+        let mut s = Sides::new("kept", &own);
+        assert!(s.back().is_empty(), "untouched, nothing is said of it");
+        s.put(
+            "work",
+            &[
+                ("r.git/config", "[core]\n\tbare = true\n"),
+                ("r.git/hooks/update", "v\n"),
+                ("r.git/hooks/new", "n\n"),
+                ("r.git/objects/b", "2"),
+                ("r.git/refs/heads/main", "2"),
+            ],
+        );
+        assert_eq!(
+            s.back(),
+            ["r.git/config", "r.git/hooks/new", "r.git/hooks/update"]
+        );
+        // Nor are they taken away, while the rest may go, and the whole with all in it.
+        std::fs::remove_file(s.base.join("work/r.git/config")).expect("removed");
+        std::fs::remove_dir_all(s.base.join("work/r.git/hooks")).expect("removed");
+        std::fs::remove_file(s.base.join("work/r.git/objects/a")).expect("removed");
+        assert_eq!(s.back(), ["r.git/config", "r.git/hooks/update"]);
+        assert!(!s.has("r.git/objects/a"));
+        let text = |path: &str| {
+            std::fs::read_to_string(s.base.join("host").join(path)).unwrap_or_default()
+        };
+        assert_eq!(text("r.git/config"), "[core]\n");
+        assert_eq!(text("r.git/hooks/update"), "u\n");
+        assert_eq!(text("r.git/refs/heads/main"), "2");
+        assert_eq!(text("r.git/objects/b"), "2");
+        std::fs::remove_dir_all(s.base.join("work/r.git")).expect("removed");
+        assert!(s.back().is_empty() && !s.has("r.git"));
     }
 
     #[test]
