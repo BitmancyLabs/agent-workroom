@@ -103,13 +103,8 @@ pub fn status(
             });
         }
     }
-    let allowed_left = db::one(
-        conn,
-        "SELECT COALESCE(SUM(turns - used), 0) AS n FROM budget_allowed WHERE budget = ?1 AND period_start = ?2 AND item = ?3",
-        params![b.id, start, item.filter(|_| b.scope == Scope::Item).unwrap_or(0)],
-    )?
-    .and_then(|r| r["n"].as_i64())
-    .unwrap_or(0);
+    let one = item.filter(|_| b.scope == Scope::Item).unwrap_or(0);
+    let allowed_left = allowed_left(conn, b, start, one)?;
     Ok(Status {
         start,
         end,
