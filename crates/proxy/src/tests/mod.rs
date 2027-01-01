@@ -329,9 +329,11 @@ fn without_a_model_server_a_plain_request_is_refused_as_before() {
 
 #[test]
 fn a_model_server_that_is_not_there_is_said_and_counted() {
-    let gone = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = gone.local_addr().unwrap().port();
-    drop(gone);
+    // The port of a connection's own end: it stays taken, so no other test is given it, and nobody listens on it.
+    // One bound and given back could be another test's server by the time it is asked.
+    let other = TcpListener::bind("127.0.0.1:0").unwrap();
+    let held = TcpStream::connect(other.local_addr().unwrap()).unwrap();
+    let port = held.local_addr().unwrap().port();
     let place = Place::new("server-gone");
     let sock = place.0.join("relay.sock");
     let proxy =
