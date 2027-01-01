@@ -189,6 +189,35 @@ fn out_of_line(entry: (&str, &Value), now: Why, ready: bool) -> Why {
     }
 }
 
+/// What a turn in the line waits for, as its entry `turn.line` says it.
+fn line_why(detail: &Value) -> Why {
+    match detail["for"].as_str() {
+        Some("limit") => Why::Rest,
+        Some("account" | "turns" | "memory") => Why::TurnLine,
+        Some("paused") => Why::Pause,
+        Some("server") => Why::Server,
+        _ => Why::Unknown,
+    }
+}
+
+/// What a step's start that went into the line waits for, where `entry` is the step's own entry for it: what the line
+/// wrote right before it in the record. None where it wrote nothing for this start, or the turn has begun since.
+fn step_in_line(entries: &[Value], entry: Option<&Value>, turns: &[i64]) -> Option<Why> {
+    let step = entry.filter(|e| {
+        e["action"] == "workflow.action" && e["detail"]["turn"] == turn_line::IN_LINE
+    })?;
+    // By its place: in one second, `in_order` puts the move to the step between the two.
+    let at = entries.iter().position(|e| std::ptr::eq(e, step))?;
+    let line = entries[..at].last().filter(|l| {
+        l["action"] == "turn.line" && l["detail"]["session"] == step["detail"]["session"]
+    })?;
+    let why = line_why(&line["detail"]);
+    // No turn ends the wait for a reset in its second (`in_order`), only one after it.
+    let from = int(line, "ts") + i64::from(why == Why::Rest);
+    let since = from..=int(step, "ts");
+    (!turns.iter().any(|t| since.contains(t))).then_some(why)
+}
+
 /// Whether an entry says that a Finish did not go in while a turn had the task already: the agent gets what a check
 /// found at once, and the line sees it some seconds later. Nobody is waited for to take it up then.
 fn taken_up(entry: &Value, runs: &[Run]) -> bool {
@@ -256,6 +285,7 @@ fn waits_said(
         // Its entry has that in place of the turn's number: the times alone do not say that anything was to begin.
         let holds =
             action == "workflow.action" && detail["turn"] == restart::HELD && !now.outlasts(action);
+        let in_line = step_in_line(entries, entry, turns);
         now = match action {
             "" => Why::Unknown,
             _ if holds => Why::Restart,
@@ -282,12 +312,7 @@ fn waits_said(
                 rest_over = int(detail, "at") + rest::WORTH_SAYING_SECS;
                 Why::Rest
             }
-            "turn.line" => match detail["for"].as_str() {
-                Some("account" | "turns" | "memory") => Why::TurnLine,
-                Some("paused") => Why::Pause,
-                Some("server") => Why::Server,
-                _ => Why::Unknown,
-            },
+            "turn.line" => line_why(detail),
             "finish.line" => Why::FinishLine,
             "finish.line.combined" if detail["goes_in"] == true => Why::FinishLine,
             "finish.line.left" | "finish.line.out" => {
@@ -298,8 +323,7 @@ fn waits_said(
                 rest_over = int(detail, "until") + rest::AFTER_RESET_SECS + rest::WORTH_SAYING_SECS;
                 Why::Rest
             }
-            // The step's own entry for the start that went into the line.
-            "workflow.action" if detail["turn"] == turn_line::IN_LINE && now == Why::Rest => now,
+            _ if in_line.is_some() => in_line.unwrap_or(now),
             "workflow.flag" => Why::Choice,
             "workflow.action"
                 if detail["action"] == "wait_for_person" && detail["result"] == "waiting" =>
@@ -975,6 +999,29 @@ mod tests {
             [30, 1020, 2000].map(|t| at(&step, &[5], &[], t)),
             [Why::Rest, Why::Rest, Why::Unknown]
         );
+        // Where the turn began before the step's own entry was written, that entry does not bring the wait back.
+        let mut late = step.clone();
+        late[2]["ts"] = json!(21);
+        assert_eq!(at(&late, &[5, 21], &[], 30), Why::Unknown);
+        // So with what else the line says of that start, until the turn begins or a person takes it out.
+        for (what, why) in [
+            ("turns", Why::TurnLine),
+            ("memory", Why::TurnLine),
+            ("paused", Why::Pause),
+            ("server", Why::Server),
+        ] {
+            let mut step = step.clone();
+            step[1] = entry(20, "turn.line", json!({"for": what}));
+            let of_step = |turns: &[i64]| [30, 50].map(|t| at(&step, turns, &[], t));
+            assert_eq!(of_step(&[5, 40]), [why, Why::Unknown], "{what}");
+            // It began in the second it stood in line.
+            assert_eq!(of_step(&[5, 20]), [Why::Unknown; 2], "{what}");
+            let out = [&step[..], &[entry(40, "turn.line.out", json!({}))]].concat();
+            assert_eq!(at(&out, &[5], &[], 50), Why::Unknown, "{what}");
+            // Only the step's entry is there: a line from before it says nothing of this start.
+            step.swap(0, 1);
+            assert_eq!(at(&step, &[5], &[], 30), Why::Unknown, "{what}");
+        }
         // The pause of another task's agent is none of this one's.
         let pause = |task: i64| {
             [
