@@ -20,12 +20,11 @@ impl Engine {
                 .is_some_and(|r| pull_stands::holds(&r))
     }
 
-    /// The same, and the person has nothing to do for it.
+    /// Its work goes in and the person has nothing to do for it, in whichever step the item is by now.
     pub(super) fn finishes_without_them(&self, task_id: i64) -> bool {
-        self.is_finishing(task_id)
-            && (self.in_finish_line(task_id)
-                || self.finish_combining(task_id)
-                || self.pull_waits(task_id))
+        self.in_finish_line(task_id)
+            || self.finish_combining(task_id)
+            || (self.pull_waits(task_id) && self.online_failure(task_id).is_none())
     }
 
     /// The same, asked before the item's workflow acts on something that has come due: it is looked at again then.

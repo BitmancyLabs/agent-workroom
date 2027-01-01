@@ -272,3 +272,63 @@ fn a_check_that_fails_while_the_pull_request_waits_is_followed_and_one_that_pass
         assert_eq!(step(&p, t), at, "{state}");
     }
 }
+
+/// Its own check failed while the work waits online, and the workflow moved it to the step that mends that.
+#[test]
+fn the_step_a_failed_check_leads_to_keeps_its_time_limit() {
+    let p = place("finished-mend-limit", false);
+    let t = p.task("a.txt", "two\n");
+    let waits =
+        json!({"action": "run_check", "step": "check", "waits": true, "from": 0, "started": 1});
+    let steps = json!([
+        {"id": "check", "name": "Checking", "category": "active", "max_visits": 3,
+         "on": {"enter": ["run_check"]}, "outcomes": {"ok": "again", "failed": "mend"}},
+        {"id": "mend", "name": "Mending", "category": "active", "max_visits": 3,
+         "stall_after": "1h", "stall_secs": 3600, "on_stall": "again", "on": {}, "outcomes": {}},
+        {"id": "again", "name": "Again", "category": "active", "max_visits": 3, "on": {}, "outcomes": {}},
+    ]);
+    on(&p, t, steps, "check", json!({ "running": waits }));
+    p.e.set_check_command(p.project, &json!({"command": "x"}))
+        .unwrap();
+    sent(&p, t);
+    p.check(t, "failed");
+    p.e.check_has_ended(t);
+    assert_eq!(step(&p, t), "mend");
+    assert!(limit(&p, t).is_some(), "the page says when it goes on");
+    p.e.stall_tick(now() + 7200);
+    assert_eq!(step(&p, t), "again");
+}
+
+/// When the step's time limit moves the item, as its page says it.
+fn limit(p: &Place, t: i64) -> Option<i64> {
+    let task = p.e.row("tasks", t).unwrap();
+    let ((), rows) = p.e.at_once(Some(t), |_| Ok(())).unwrap();
+    p.e.moves_on_at(&task, &rows)
+}
+
+#[test]
+fn a_check_begins_in_the_step_the_person_moves_a_finished_item_to() {
+    // Sent long ago, in the very second of the move, and, by a clock that was set back since, after it.
+    for (n, since) in [1, now(), now() + 3600].into_iter().enumerate() {
+        let p = place(&format!("finished-moved-{n}"), false);
+        let t = p.task("a.txt", "two\n");
+        on(&p, t, steps(), "approval", json!({}));
+        p.e.set_check_command(p.project, &json!({"command": "true"}))
+            .unwrap();
+        p.e.accept_consent(&crate::consent::hash(&p.e.facts()))
+            .unwrap();
+        assert!(limit(&p, t).is_some());
+        sent(&p, t);
+        p.set("UPDATE pull_requests SET since = ?1", since);
+        assert!(p.e.is_finishing(t) && limit(&p, t).is_none());
+        p.e.move_task(t, &json!({"step": "check"})).unwrap();
+        p.wait("its check began", || {
+            let n = p.e.db(|c| db::rows(c, "SELECT id FROM checks", []));
+            !n.unwrap().is_empty()
+        });
+        assert!(!p.e.is_finishing(t));
+        // Finished again there: that step is the one it is sent from now.
+        p.set("UPDATE pull_requests SET since = ?1", now() + 7200);
+        assert!(p.e.is_finishing(t));
+    }
+}
