@@ -1208,14 +1208,14 @@ impl Engine {
                 ),
             ));
         }
-        let leaves_final = step_of(&parsed, &from).is_some_and(|s| s["final"] == json!(true));
-        if leaves_final && TaskState::parse(&state).is_some_and(TaskState::closed) {
-            return Err(no(
-                409,
-                format!(
-                    "this task is {state}, and stays in its last step: send it a follow-up, which reopens it, then move it"
-                ),
-            ));
+        // Nothing starts on one that has ended, whatever step it stands in, and no agent would be told the note. In the
+        // words of the card's own form (`CardPanel.tsx`).
+        if TaskState::is_closed(&task) {
+            let why = match self.never_ran(&task)? {
+                true => super::tasks::NEVER_RAN,
+                false => "it has ended: message it first, which opens it again",
+            };
+            return Err(no(409, why));
         }
         if self.running_session(task_id)?.is_some() {
             return Err(no(
@@ -1771,6 +1771,68 @@ mod tests {
         assert_eq!(
             reopen_step(&parsed("w", waits), "b", &been(&["a", "b"])),
             None
+        );
+    }
+
+    /// Merged or discarded in a step that is not a last one, an item runs nothing any more: a move is refused there as in
+    /// a last step, and not answered as done with the person's note dropped.
+    #[test]
+    fn an_item_that_has_ended_is_moved_by_nobody_whatever_step_it_stands_in() {
+        let p = crate::engine::finish_line::tests::place("closed-move", false);
+        let t = p.task("a.txt", "two\n");
+        let step = |id: &str, last: bool| json!({"id": id, "name": id, "category": "active", "max_visits": 3, "on": {}, "outcomes": {}, "final": last});
+        let parsed =
+            json!({"steps": [step("ask", false), step("review", false), step("end", true)]});
+        p.e.db(|c| {
+            db::exec(
+                c,
+                "INSERT INTO workflow_versions (sha, workflow, text, parsed, created_ts) VALUES ('w1', 'w', '', ?1, 1)",
+                params![parsed.to_string()],
+            )
+        })
+        .unwrap();
+        p.set(
+            "UPDATE tasks SET workflow = 'w', workflow_sha = 'w1', step = 'ask' WHERE id = ?1",
+            t,
+        );
+        let to = |step: &str, again: bool| {
+            let body = json!({"step": step, "message": "look at the blue part", "again": again});
+            p.e.move_task(t, &body).map_err(|e| (e.status, e.text))
+        };
+        assert!(to("review", false).is_ok(), "one that is open goes");
+        p.e.discard(t).unwrap();
+        let (status, said) = to("ask", false).unwrap_err();
+        assert!(
+            status == 409 && said == crate::engine::tasks::NEVER_RAN,
+            "{said}"
+        );
+        let turn = "INSERT INTO turns (session_id, prompt, state, started_ts) SELECT id, 'p', 'done', 1 FROM sessions WHERE task_id = ?1";
+        p.set(turn, t);
+        for state in ["discarded", "merged", "done"] {
+            p.set(
+                &format!("UPDATE tasks SET state = '{state}' WHERE id = ?1"),
+                t,
+            );
+            for (step, again) in [("ask", false), ("end", false), ("review", true)] {
+                let (status, said) = to(step, again).unwrap_err();
+                assert_eq!(
+                    (status, p.e.row("tasks", t).unwrap()["step"].as_str()),
+                    (409, Some("review"))
+                );
+                assert!(said.contains("message it first"), "{state}: {said}");
+            }
+        }
+        let said = p.e.db(|c| {
+            db::rows(
+                c,
+                "SELECT data FROM events WHERE task_id = ?1 AND data LIKE '%blue part%'",
+                params![t],
+            )
+        });
+        assert_eq!(
+            said.unwrap().len(),
+            1,
+            "only the move that was made is said"
         );
     }
 }

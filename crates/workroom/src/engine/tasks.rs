@@ -6,6 +6,10 @@ use super::*;
 use crate::copy_size;
 use std::time::Instant;
 
+/// Why a task that was discarded with no turn is not opened again, nor moved on a board (`CardPanel.tsx` says it too).
+pub(super) const NEVER_RAN: &str =
+    "this task was discarded before it started; make a new task for the work";
+
 /// The folder a person named for a project, by its real path: as a folder is named when a project is added any other
 /// way (`adding::real_folder`), so a path typed from the home folder (`~/code/app`) is taken here as it is there.
 fn project_folder(body: &Value) -> R<PathBuf> {
@@ -1343,6 +1347,18 @@ impl Engine {
         self.task_view(task_id)
     }
 
+    /// Whether the task's agent never had a turn: ended so, there is nothing to open again.
+    pub(super) fn never_ran(&self, task: &Value) -> R<bool> {
+        let turns = self.db(|c| {
+            db::one(
+                c,
+                "SELECT COUNT(*) AS n FROM turns WHERE session_id IN (SELECT id FROM sessions WHERE task_id = ?1 AND role = 'author')",
+                params![task["id"].as_i64()],
+            )
+        })?;
+        Ok(task["branch"] == "" || turns.is_none_or(|t| t["n"].as_i64().unwrap_or(0) == 0))
+    }
+
     /// Take a finished or discarded task up again, for a message the person sends it. A finished task's branch starts
     /// again from the tip of the base branch, which holds its earlier work, so what comes now is a new change on top
     /// of it; a discarded task gets its worktree back, on its branch, with the work it had. The agent's conversation
@@ -1358,18 +1374,8 @@ impl Engine {
             return Ok(None);
         }
         let branch = task["branch"].as_str().unwrap_or("").to_string();
-        let turns = self.db(|c| {
-            db::one(
-                c,
-                "SELECT COUNT(*) AS n FROM turns WHERE session_id IN (SELECT id FROM sessions WHERE task_id = ?1 AND role = 'author')",
-                params![task_id],
-            )
-        })?;
-        if branch.is_empty() || turns.is_none_or(|t| t["n"].as_i64().unwrap_or(0) == 0) {
-            return Err(no(
-                409,
-                "this task was discarded before it started; make a new task for the work",
-            ));
+        if self.never_ran(&task)? {
+            return Err(no(409, NEVER_RAN));
         }
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
         let repo = PathBuf::from(project.folder());

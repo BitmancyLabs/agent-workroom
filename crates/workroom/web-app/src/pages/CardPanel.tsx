@@ -242,6 +242,8 @@ function Body({ card, v, agent, steps, builtin }: { card: PanelCard; v: any; age
   const running = (card.status.busy && !awaited(card.status) && !isResting(v.task ?? {})) || v.task?.state === "working";
   const fresh = v.task?.state === "new";
   const ended = isClosed(v.task);
+  // Discarded before its agent had a turn: no message opens it again.
+  const never = ended && !(v.turns ?? []).length;
   const queued: { id: number; text: string }[] = v.queued ?? [];
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
@@ -272,7 +274,7 @@ function Body({ card, v, agent, steps, builtin }: { card: PanelCard; v: any; age
       </Section>
 
       <Section id="cp-message" title={`Message ${who}`}
-        hint={fresh ? (builtin ? "Start the item first: its agent has not begun." : "Its agent has not begun: move it to a step that starts its agent first (Move it, below).") : running ? "It waits for the turn that is running and goes when it ends, unless you send it now." : ended ? "A message opens the item again." : "It goes to the agent now."}>
+        hint={fresh ? (builtin ? "Start the item first: its agent has not begun." : "Its agent has not begun: move it to a step that starts its agent first (Move it, below).") : running ? "It waits for the turn that is running and goes when it ends, unless you send it now." : never ? NEVER_RAN : ended ? "A message opens the item again." : "It goes to the agent now."}>
         <input ref={picker} id="cp-file" type="file" multiple hidden tabIndex={-1} aria-label="Files or pictures to attach"
           onChange={(e) => { const list = [...(e.currentTarget.files ?? [])]; e.currentTarget.value = ""; void held.take(list); }} />
         <Chips id="cp-chips" files={held.files} onRemove={held.remove} off="the message" />
@@ -305,7 +307,7 @@ function Body({ card, v, agent, steps, builtin }: { card: PanelCard; v: any; age
         )}
       </Section>
 
-      {!builtin && <Move card={card} steps={steps} running={running} ended={ended} />}
+      {!builtin && <Move card={card} steps={steps} running={running} ended={ended} never={never} />}
 
       <Section id="cp-activity" title="What happened">
         {lines.length ? (
@@ -323,9 +325,12 @@ function Body({ card, v, agent, steps, builtin }: { card: PanelCard; v: any; age
   );
 }
 
+// As the server refuses a message or a move there (engine/tasks.rs).
+const NEVER_RAN = "This task was discarded before it started; make a new task for the work.";
+
 // A move by hand, with a note the next agent started on the item is told. The step the item is in is offered too:
 // "Run again" starts its actions once more, as the board's own move does.
-function Move({ card, steps, running, ended }: { card: PanelCard; steps: Step[]; running: boolean; ended: boolean }) {
+function Move({ card, steps, running, ended, never }: { card: PanelCard; steps: Step[]; running: boolean; ended: boolean; never: boolean }) {
   const takes = steps.filter((s) => s.manual !== false && s.id !== card.step);
   const here = steps.find((s) => s.id === card.step);
   const options: PickOption[] = [
@@ -351,7 +356,7 @@ function Move({ card, steps, running, ended }: { card: PanelCard; steps: Step[];
   };
   return (
     <Section id="cp-move" title="Move it"
-      hint={running ? "A turn is running: wait for it or stop it from the item first." : ended ? "It has ended: message it first, which opens it again." : "The note goes to the next agent the workflow starts on it, once, as your words."}>
+      hint={running ? "A turn is running: wait for it or stop it from the item first." : never ? NEVER_RAN : ended ? "It has ended: message it first, which opens it again." : "The note goes to the next agent the workflow starts on it, once, as your words."}>
       {options.length === 0 ? <p className="text-sm text-muted-foreground">No step of this workflow takes an item by hand.</p> : (
         <>
           <Picker name="cp-to" label="To" variant="field" className="max-w-none" options={options} value={to} onChange={setTo} />

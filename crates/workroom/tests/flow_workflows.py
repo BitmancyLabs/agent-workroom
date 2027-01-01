@@ -263,8 +263,8 @@ def workflows(base, others):
         h.ok("POST", f"/api/tasks/{busy}/move", {"step": "dropped"})
         h.ok("POST", f"/api/tasks/{busy}/discard")
         status, said = h.call("POST", f"/api/tasks/{busy}/move", {"step": "make"})
-        check(status == 409 and "discarded" in said.get("error", "") and "follow-up" in said.get("error", "") and row(busy)["step"] == "dropped",
-              "a discarded task is not moved out of its last step: it is reopened as before, by a follow-up", str(said))
+        check(status == 409 and "it has ended: message it first" in said.get("error", "") and row(busy)["step"] == "dropped",
+              "a discarded task is not moved out of its last step: it is reopened as before, by a message", str(said))
         chat = h.ok("POST", "/api/chats", {"prompt": "say hi"})["id"]
         h.wait(chat, idle)
         check(row(chat)["workflow"] == "simple" and h.call("POST", f"/api/tasks/{chat}/move", {"step": "done"})[0] == 409, "a quick chat is on the built-in workflow and is not moved")

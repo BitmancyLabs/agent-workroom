@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "03:13",
+  "kind": "fixed",
+  "title": "A card that has ended stays where it is",
+  "body": "Dragging a merged or discarded card into the middle of its workflow looked as if it worked, though nothing started. Now the card goes back and the board says what to do: message it first, which opens it again.",
+  "open": "board",
+  "moved": []
+}
