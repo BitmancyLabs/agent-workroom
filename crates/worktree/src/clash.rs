@@ -430,8 +430,9 @@ pub fn accept(dir: &Path, file: &str) -> Result<(), String> {
     git(dir, &["add", "-A", "--", file]).map(|_| ())
 }
 
-/// Put one version of a file in the folder, or remove the file, and with that settle it.
-fn put(dir: &Path, file: &str, version: Option<&Version>) -> Result<(), String> {
+/// Put one version of a file in the folder, or remove the file, and with that settle it. `-u`: the index knows the file it
+/// wrote, or git would take it for an edit of the person's and not take the merge back over it.
+pub(crate) fn put(dir: &Path, file: &str, version: Option<&Version>) -> Result<(), String> {
     let Some(v) = version else {
         git(dir, &["update-index", "--force-remove", "--", file])?;
         return match std::fs::remove_file(dir.join(file)) {
@@ -446,7 +447,7 @@ fn put(dir: &Path, file: &str, version: Option<&Version>) -> Result<(), String> 
         dir,
         &["update-index", "--add", "--replace", "--cacheinfo", &entry],
     )?;
-    git(dir, &["checkout-index", "-f", "--", file]).map(|_| ())
+    git(dir, &["checkout-index", "-f", "-u", "--", file]).map(|_| ())
 }
 
 /// Settle one file both sides changed, in the merge in progress, as the person chose. `mine` is the side whose version

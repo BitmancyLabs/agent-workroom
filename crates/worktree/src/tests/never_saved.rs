@@ -307,3 +307,70 @@ fn a_finish_onto_a_base_that_was_moved_looks_at_the_tasks_own_change() {
     assert_eq!(read(&dir, "x.txt"), MINE);
     assert_eq!(read(&dir, "work.txt"), "the agent's\n");
 }
+
+/// Both gave one file another name, and both changed a second one: the person is asked about that one, and their folder
+/// is as it was until they have chosen.
+#[test]
+fn a_folder_is_as_it_was_while_a_choice_waits_where_both_also_renamed_a_file() {
+    let t = temp("renamed-and-changed");
+    let dir = t.join("Marketing");
+    put(&dir, "plan.md", "plan\n");
+    put(&dir, "notes.md", "one\n");
+    start_history(&dir, &t.join("history/marketing.git"), "first").unwrap();
+    let wt = t.join("t1");
+    worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+    std::fs::rename(wt.join("plan.md"), wt.join("plan-final.md")).unwrap();
+    put(&wt, "notes.md", "the agent's\n");
+    let work = commit_all(&wt, "task", "agent").unwrap().unwrap();
+    std::fs::rename(dir.join("plan.md"), dir.join("plan-2026.md")).unwrap();
+    put(&dir, "notes.md", MINE);
+    save_folder(&dir, "yours").unwrap();
+    let keep = |choices| keep_work(&dir, "main", &work, "keep", &choices);
+    let Err(KeepRefused::BothChanged(files)) = keep(BTreeMap::new()) else {
+        panic!("both changed notes.md");
+    };
+    let named: Vec<&str> = files.iter().map(|c| c.file.as_str()).collect();
+    assert_eq!(named, ["notes.md"]);
+    let now = (read(&dir, "notes.md"), dir.join("plan-final.md").exists());
+    assert_eq!(now, (MINE.to_string(), false), "nothing changed in it");
+    assert_eq!(merge_head(&dir), None);
+    keep([("notes.md".to_string(), Choice::Mine)].into()).unwrap();
+    assert_eq!(read(&dir, "notes.md"), MINE);
+    forget_history(&dir);
+}
+
+/// An undo that cannot be committed, and one that was cut before its commit: the next save finds nothing in its way.
+#[test]
+fn an_undo_that_did_not_go_through_leaves_nothing_in_progress() {
+    let t = temp("undo-not-through");
+    let dir = t.join("Marketing");
+    put(&dir, "plan.md", "plan\n");
+    put(&dir, "notes.md", "one\n");
+    start_history(&dir, &t.join("history/marketing.git"), "first").unwrap();
+    let wt = t.join("t1");
+    worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+    put(&wt, "plan.md", "the agent's\n");
+    let work = commit_all(&wt, "task", "agent").unwrap().unwrap();
+    let kept = keep_work(&dir, "main", &work, "keep", &BTreeMap::new()).unwrap();
+    git(&dir, &["config", "commit.cleanup", "no such way"]).unwrap();
+    let why = undo_keep(&dir, &kept, "undo").unwrap_err();
+    assert!(why.contains("could not be undone"), "{why}");
+    assert_eq!(
+        (in_progress(&dir), read(&dir, "plan.md")),
+        (None, "the agent's\n".into())
+    );
+    git(&dir, &["config", "--unset", "commit.cleanup"]).unwrap();
+    // Cut: what git had done by then. The person writes on meanwhile, also in the file it had put back.
+    git(&dir, &["revert", "--no-commit", "-m", "1", &kept]).unwrap();
+    put(&dir, "plan.md", MINE);
+    put(&dir, "notes.md", "two\n");
+    let copies = take_back_undo(&dir, "mine").unwrap();
+    assert_eq!(copies, ["plan (mine).md"]);
+    assert_eq!(read(&dir, "plan (mine).md"), MINE);
+    assert_eq!(read(&dir, "plan.md"), "the agent's\n");
+    assert_eq!(read(&dir, "notes.md"), "two\n");
+    save_folder(&dir, "yours").unwrap().unwrap();
+    undo_keep(&dir, &kept, "undo").unwrap();
+    assert_eq!(read(&dir, "plan.md"), "plan\n");
+    forget_history(&dir);
+}

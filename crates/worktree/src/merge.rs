@@ -92,11 +92,12 @@ pub(crate) fn merge_commit_in(
         )?;
         return head(worktree).map(Updated::Merged);
     }
-    if merge_head(worktree).is_some() {
-        let _ = run(worktree, &["merge", "--abort"]);
-    }
     let said = if err.trim().is_empty() { out } else { err };
-    Err(format!("git merge failed: {}", said.trim()))
+    let said = format!("git merge failed: {}", said.trim());
+    if merge_head(worktree).is_some() {
+        take_back(worktree).map_err(|e| format!("{said}, and could not be taken back: {e}"))?;
+    }
+    Err(said)
 }
 
 /// Merge `online`, the commit the remote branch of the base is at, into the task's branch, in the task's worktree: for
@@ -333,7 +334,7 @@ pub(crate) fn finish_message(
     Ok(format!("{text}\n\n{}", lines.join("\n")))
 }
 
-/// Why a merge into the project did not happen. Nothing changed there.
+/// Why a merge into the project did not happen. Nothing changed there, or the words say that it could not be taken back.
 #[derive(Debug, PartialEq, Eq)]
 pub enum NotMerged {
     /// Both sides changed these files, and git could not join them.
@@ -528,76 +529,61 @@ fn merge_with(
     // A pick writes the one commit's own change.
     let range = (how == How::Pick).then(|| format!("{commit}^1..{commit}"));
     takes(repo, base, commit, how, range, again)?;
+    let mine = edited(repo)?;
     let (name, email) = person_identity(repo);
     let (user, mail) = (format!("user.name={name}"), format!("user.email={email}"));
-    let squash = how != How::Merge;
-    let result = if squash {
+    let id = ["-c", user.as_str(), "-c", mail.as_str()];
+    let result = if how == How::Merge {
+        let merge = ["merge", "--no-ff", "--no-edit", "-m", message, commit];
+        git(repo, &[&id[..], &merge].concat())
+    } else {
         // The change is staged by git's own merge (so a conflict is found as git finds it), then committed once.
         // `--allow-empty`: work the base already holds still ends in a commit that says the task was finished.
         let staging: &[&str] = match how {
-            How::Pick => &["cherry-pick", "--no-commit"],
-            _ => &["merge", "--squash", "--no-commit"],
+            How::Pick => &["cherry-pick", "--no-commit", commit],
+            _ => &["merge", "--squash", "--no-commit", commit],
         };
-        let mut args = vec!["-c", &user, "-c", &mail];
-        args.extend(staging);
-        args.push(commit);
-        git(repo, &args).and_then(|_| {
+        git(repo, &[&id[..], staging].concat()).and_then(|_| {
             if let Some(online) = online {
                 joins_too(repo, online)?;
             }
-            git(
-                repo,
-                &[
-                    "-c",
-                    &user,
-                    "-c",
-                    &mail,
-                    "commit",
-                    "--allow-empty",
-                    "--no-edit",
-                    "-m",
-                    message,
-                ],
-            )
+            let conclude = ["commit", "--allow-empty", "--no-edit", "-m", message];
+            git(repo, &[&id[..], &conclude].concat())
         })
-    } else {
-        git(
-            repo,
-            &[
-                "-c",
-                &user,
-                "-c",
-                &mail,
-                "merge",
-                "--no-ff",
-                "--no-edit",
-                "-m",
-                message,
-                commit,
-            ],
-        )
     };
     match result {
         Ok(_) => Ok(one_line(repo, &["rev-parse", "HEAD"])?),
-        Err(why) => {
-            // No merge was in progress before this call, so one that is in progress now is this call's own. A
-            // squash leaves no MERGE_HEAD: what it staged is taken back the same way, keeping the person's edits.
-            let files = unmerged(repo).unwrap_or_default();
-            if merge_head(repo).is_some() {
-                let _ = run(repo, &["merge", "--abort"]);
-            } else if squash {
-                let _ = run(repo, &["reset", "--merge"]);
-            }
-            if files.is_empty() {
-                Err(format!("the merge did not go through and was taken back: {why}").into())
-            } else {
-                Err(NotMerged::Clash(files))
-            }
+        Err(why) => Err(not_merged(repo, how, &mine, &why)),
+    }
+}
+
+/// Take back a merge of [`merge_with`] that did not go through, for `why`, and say so, or that it could not be. `mine`: the
+/// files the person had [`edited`] before.
+fn not_merged(repo: &Path, how: How, mine: &[String], why: &str) -> NotMerged {
+    // No merge was in progress before this call, so one that is in progress now is this call's own. A squash leaves no
+    // MERGE_HEAD: what it staged is taken back the same way, keeping the person's edits.
+    let files = unmerged(repo).unwrap_or_default();
+    if how != How::Merge || merge_head(repo).is_some() {
+        if let Err(e) = take_back_but(repo, mine) {
+            return NotMerged::Other(format!(
+                "the merge did not go through, and could not be taken back: {e}. Some of it is in the project folder \
+                 still: `git status` there shows what, and `git reset --merge` there takes it back"
+            ));
         }
+    }
+    if files.is_empty() {
+        NotMerged::Other(format!(
+            "the merge did not go through and was taken back: {why}"
+        ))
+    } else {
+        NotMerged::Clash(files)
     }
 }
 
 /// Take back an update that is in progress in a task's worktree: its files are as they were before it.
 pub fn leave_update(worktree: &Path) -> Result<(), String> {
-    git(worktree, &["merge", "--abort"]).map(|_| ())
+    if merge_head(worktree).is_none() {
+        return Err("no update is in progress there".into());
+    }
+    take_back(worktree)
 }

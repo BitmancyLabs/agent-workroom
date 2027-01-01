@@ -375,3 +375,87 @@ fn a_merge_takes_the_commit_that_was_read_and_nothing_after_it() {
     merge(&dir, "main", "", &read, "Merge").unwrap();
     assert!(dir.join("read.txt").exists() && !dir.join("later.txt").exists());
 }
+
+/// A folder of the project became one file there, while the task changed what was in the folder.
+#[test]
+fn a_clash_over_a_folder_that_became_a_file_changes_nothing_in_the_project() {
+    let (_temp, dir, wt) = repo("folder-to-file");
+    std::fs::create_dir(dir.join("config")).unwrap();
+    std::fs::write(dir.join("config/app"), "1\n2\n3\n").unwrap();
+    commit_all(&dir, "config", "test").unwrap().unwrap();
+    worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+    std::fs::write(wt.join("config/app"), "1\n2\n3\nthe task's\n").unwrap();
+    std::fs::write(wt.join("config/more"), "new\n").unwrap();
+    let work = commit_all(&wt, "turn", "agent").unwrap().unwrap();
+    std::fs::remove_dir_all(dir.join("config")).unwrap();
+    std::fs::write(dir.join("config"), "all in one file\n").unwrap();
+    commit_all(&dir, "one file", "person").unwrap().unwrap();
+    // An edit of the person's that is in no commit yet.
+    std::fs::write(dir.join("a.txt"), "not committed\n").unwrap();
+    let why = merge(&dir, "main", "", &work, "Merge task T1")
+        .unwrap_err()
+        .words("the task's branch", "main");
+    assert!(why.contains("taken back; nothing changed"), "{why}");
+    let now = git(&dir, &["status", "--porcelain"]).unwrap();
+    assert_eq!(now, " M a.txt\n", "only the person's own edit");
+    let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap();
+    assert_eq!(read("config"), "all in one file\n");
+    assert_eq!(read("a.txt"), "not committed\n");
+}
+
+/// The person gave a file another name and edits it there, in no commit yet, and the task removed it under the old one: git
+/// says that it clashes and does not touch the edit, which the taking back must not either.
+#[test]
+fn a_clash_over_a_file_with_an_edit_in_no_commit_leaves_the_edit() {
+    for (i, finish) in [true, false].into_iter().enumerate() {
+        let (_temp, dir, wt) = repo(&format!("edit-in-clash-{i}"));
+        std::fs::write(dir.join("old.txt"), "1\n2\n3\n4\n").unwrap();
+        commit_all(&dir, "old", "test").unwrap().unwrap();
+        worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+        std::fs::remove_file(wt.join("old.txt")).unwrap();
+        let work = commit_all(&wt, "turn", "agent").unwrap().unwrap();
+        std::fs::rename(dir.join("old.txt"), dir.join("new.txt")).unwrap();
+        commit_all(&dir, "renamed", "person").unwrap().unwrap();
+        std::fs::write(dir.join("new.txt"), "1\n2\n3\n4\nnot committed\n").unwrap();
+        let why = match finish {
+            true => merge(&dir, "main", "", &work, "Merge task T1"),
+            false => merge_in(&dir, "main", &work, "Merge", "press Update again"),
+        };
+        assert_eq!(why, Err(NotMerged::Clash(vec!["new.txt".into()])));
+        let now = git(&dir, &["status", "--porcelain"]).unwrap();
+        assert_eq!(now, " M new.txt\n", "only the person's own edit");
+        let text = std::fs::read_to_string(dir.join("new.txt")).unwrap();
+        assert!(text.ends_with("not committed\n"), "{text}");
+    }
+}
+
+/// Git cannot put the person's file back here, as the program its settings name for that fails.
+#[test]
+fn a_merge_that_cannot_be_taken_back_is_not_said_to_be() {
+    let (_temp, dir, wt) = repo("not-taken-back");
+    std::fs::write(dir.join(".gitattributes"), "a.txt filter=own\n").unwrap();
+    commit_all(&dir, "own", "test").unwrap().unwrap();
+    worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+    std::fs::write(wt.join("a.txt"), "the task's\n").unwrap();
+    let work = commit_all(&wt, "turn", "agent").unwrap().unwrap();
+    std::fs::remove_file(dir.join("a.txt")).unwrap();
+    std::fs::create_dir(dir.join("a.txt")).unwrap();
+    std::fs::write(dir.join("a.txt/in"), "a folder now\n").unwrap();
+    std::fs::write(dir.join("b.txt"), "two\n").unwrap();
+    commit_all(&dir, "folder", "person").unwrap().unwrap();
+    std::fs::write(wt.join("b.txt"), "the task's\n").unwrap();
+    std::fs::write(dir.join(".gitattributes"), "b.txt filter=own\n").unwrap();
+    commit_all(&dir, "own b", "person").unwrap().unwrap();
+    let work = commit_all(&wt, "turn 2", "agent").unwrap().unwrap_or(work);
+    // It works once, for the merge, and not for what comes after.
+    let once = dir.join(".git/once");
+    let smudge = format!("sh -c 'mkdir {} && cat'", once.display());
+    git(&dir, &["config", "filter.own.smudge", &smudge]).unwrap();
+    git(&dir, &["config", "filter.own.required", "true"]).unwrap();
+    git(&dir, &["config", "filter.own.clean", "cat"]).unwrap();
+    let why = merge(&dir, "main", "", &work, "Merge task T1")
+        .unwrap_err()
+        .words("the task's branch", "main");
+    assert!(why.contains("could not be taken back"), "{why}");
+    assert!(!why.contains("nothing changed"), "{why}");
+}

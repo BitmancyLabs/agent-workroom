@@ -37,7 +37,8 @@ pub enum KeepRefused {
     /// The folder and the task both changed these files since they parted, and the person has not chosen for every one
     /// of them. In each, `here` is the folder's version and `incoming` the task's. Nothing in the folder changed.
     BothChanged(Vec<Clash>),
-    /// Anything else, in words. Nothing in the folder changed.
+    /// Anything else, in words. Nothing in the folder changed, unless a merge is in progress there still: it could not be
+    /// taken back then, and the words say so.
     Other(String),
 }
 
@@ -82,6 +83,7 @@ pub fn keep_work(
             "keep the work again",
         )));
     }
+    let mine = edited(folder).map_err(other)?;
     let (name, email) = person_identity(folder);
     let (user, mail) = (format!("user.name={name}"), format!("user.email={email}"));
     let id = ["-c", user.as_str(), "-c", mail.as_str()];
@@ -92,19 +94,18 @@ pub fn keep_work(
         Err(why) => why,
     };
     // No merge was in progress before this call, so one that is in progress now is this call's own.
-    let take_back = || {
-        if merge_head(folder).is_some() {
-            let _ = run(folder, &["merge", "--abort"]);
-        }
+    let take_back = || match merge_head(folder) {
+        Some(_) => take_back_but(folder, &mine).map_err(|e| other(not_taken_back(&e))),
+        None => Ok(()),
     };
     let settled = settle_alone(folder, true).unwrap_or(false);
     let files = clashes(folder).unwrap_or_default();
     if files.is_empty() && !settled {
-        take_back();
+        take_back()?;
         return Err(other(format!("the work could not be kept: {why}")));
     }
     if files.iter().any(|c| !choices.contains_key(&c.file)) {
-        take_back();
+        take_back()?;
         return Err(KeepRefused::BothChanged(files));
     }
     let settled = files
@@ -118,10 +119,16 @@ pub fn keep_work(
     match settled {
         Ok(()) => one_line(folder, &["rev-parse", "HEAD"]).map_err(other),
         Err(e) => {
-            take_back();
+            take_back()?;
             Err(other(format!("the work could not be kept: {e}")))
         }
     }
+}
+
+/// What is said where [`take_back`] could not put a plain folder back. Whoever asks after it ([`in_progress`]) finds it
+/// there still.
+fn not_taken_back(why: &str) -> String {
+    format!("what had begun could not be taken back out of your folder, and some of it is still there: {why}")
 }
 
 /// `file` with `label` in its name, before its ending: `NAME (LABEL).EXT`, in the same folder.
@@ -196,9 +203,14 @@ pub fn undo_keep(folder: &Path, keep_commit: &str, message: &str) -> Result<Stri
     if !unsaved.is_empty() {
         return Err(never_saved_words(folder, &unsaved, "undo it again"));
     }
+    let mine = edited(folder)?;
+    let take_back = || match in_progress(folder) {
+        Some(_) => take_back_but(folder, &mine).map_err(|e| not_taken_back(&e)),
+        None => Ok(()),
+    };
     if let Err(why) = git(folder, &["revert", "--no-commit", "-m", "1", keep_commit]) {
         let files = unmerged(folder).unwrap_or_default();
-        let _ = run(folder, &["revert", "--abort"]);
+        take_back()?;
         return Err(if files.is_empty() {
             format!("the keep could not be undone: {why}")
         } else {
@@ -208,7 +220,10 @@ pub fn undo_keep(folder: &Path, keep_commit: &str, message: &str) -> Result<Stri
             )
         });
     }
-    commit_as_person(folder, message, true)?;
+    if let Err(why) = commit_as_person(folder, message, true) {
+        take_back()?;
+        return Err(format!("the keep could not be undone: {why}"));
+    }
     one_line(folder, &["rev-parse", "HEAD"])
 }
 

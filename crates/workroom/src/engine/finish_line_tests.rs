@@ -2210,3 +2210,136 @@ fn a_task_let_go_first_passes_one_whose_saved_commit_is_missing() {
     assert_eq!(text(&p.e.finish_row(a).unwrap(), "state"), "waits");
     p.e.finish_out(a).unwrap();
 }
+
+/// In a plain folder both gave one file another name, and both changed a second one.
+#[test]
+fn a_plain_folder_is_as_it_was_while_its_finish_waits_for_a_choice() {
+    let mut p = place("fl-renamed-and-changed", true);
+    let t = p.task("b.txt", "the agent's\n");
+    let wt = p.dir.join(format!("home/worktrees/t{t}"));
+    std::fs::rename(wt.join("a.txt"), wt.join("a-final.txt")).unwrap();
+    p.works(t, "b.txt", "the agent's words\n");
+    let other = p.task("c.txt", "two\n");
+    std::fs::rename(p.folder().join("a.txt"), p.folder().join("a-2026.txt")).unwrap();
+    std::fs::write(p.folder().join("b.txt"), "the person's words\n").unwrap();
+    let no = p.finish(t).unwrap_err();
+    assert!(
+        no.text.contains("Nothing in your folder changed"),
+        "{}",
+        no.text
+    );
+    let first = p.read("b.txt");
+    let others = |p: &Place| p.finish(other).map(drop).map_err(|e| e.text);
+    let before = others(&p);
+    p.e = open(&p.dir);
+    p.e.finish_after_restart();
+    let after = match &before {
+        Ok(()) => Ok(()),
+        Err(_) => others(&p),
+    };
+    assert_eq!(
+        (first.as_str(), before, after),
+        ("the person's words\n", Ok(()), Ok(()))
+    );
+}
+
+/// A folder of the project became one file there, while a task changed what was in the folder.
+#[test]
+fn a_finish_that_clashes_over_a_folder_that_became_a_file_leaves_the_project_as_it_was() {
+    let p = place("fl-folder-to-file", false);
+    std::fs::create_dir(p.folder().join("config")).unwrap();
+    std::fs::write(p.folder().join("config/app"), "1\n2\n3\n").unwrap();
+    worktree::commit_all(&p.folder(), "config", "person").unwrap();
+    let t = p.task("config/app", "1\n2\n3\nthe task's\n");
+    p.works(t, "config/more", "new\n");
+    let other = p.task("c.txt", "two\n");
+    std::fs::remove_dir_all(p.folder().join("config")).unwrap();
+    std::fs::write(p.folder().join("config"), "all in one file\n").unwrap();
+    worktree::commit_all(&p.folder(), "one file", "person").unwrap();
+    let no = p.finish(t).unwrap_err();
+    assert!(no.text.contains("nothing changed"), "{}", no.text);
+    let status = git(&p, &["status", "--porcelain"]);
+    let others = p.finish(other).map(drop).map_err(|e| e.text);
+    assert_eq!((status.as_str(), others), ("", Ok(())));
+}
+
+/// What a version before this left in a project, where a Finish met a clash that git could not take back.
+#[test]
+fn a_project_that_was_left_half_merged_comes_free_and_loses_no_edit() {
+    for (edits, starts) in [(false, false), (false, true), (true, false)] {
+        in_both(&format!("fl-left-{edits}-{starts}"), |mut p| {
+            std::fs::create_dir(p.folder().join("config")).unwrap();
+            std::fs::write(p.folder().join("config/app"), "1\n").unwrap();
+            let save = |p: &Place, what: &str| match p.kept {
+                true => worktree::save_folder(&p.folder(), what).map(drop).unwrap(),
+                false => worktree::commit_all(&p.folder(), what, "person")
+                    .map(drop)
+                    .unwrap(),
+            };
+            save(&p, "config");
+            let t = p.task("config/app", "1\nthe task's\n");
+            let other = p.task("c.txt", "two\n");
+            std::fs::remove_dir_all(p.folder().join("config")).unwrap();
+            std::fs::write(p.folder().join("config"), "all in one file\n").unwrap();
+            save(&p, "one file");
+            let work = git(&p, &["rev-parse", &format!("task/t{t}")]);
+            let how = if p.kept { "--no-ff" } else { "--squash" };
+            git(&p, &["merge", how, "--no-commit", &work]);
+            assert!(!git(&p, &["ls-files", "-u"]).is_empty());
+            if p.kept {
+                // That version settled this name too, and the index did not know the file it wrote.
+                let whole = format!(
+                    "100644,{},config~HEAD",
+                    git(&p, &["rev-parse", "HEAD:config"])
+                );
+                git(
+                    &p,
+                    &["update-index", "--add", "--replace", "--cacheinfo", &whole],
+                );
+            }
+            if edits {
+                std::fs::write(p.folder().join("config/app"), "the person's since\n").unwrap();
+            }
+            if starts {
+                p.e = open(&p.dir);
+                p.e.finish_after_restart();
+                let since = std::time::Instant::now();
+                while !git(&p, &["status", "--porcelain"]).is_empty() {
+                    assert!(since.elapsed() < SOON, "{}", p.now());
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                p.until_free();
+            }
+            let done = p.finish(other);
+            if edits {
+                assert!(p.state(other) == "idle", "{done:?}");
+                assert_eq!(p.read("config/app"), "the person's since\n");
+                return;
+            }
+            p.wait("it is in", || p.state(other) == "merged");
+            assert_eq!(p.read("config"), "all in one file\n");
+            assert_eq!(git(&p, &["status", "--porcelain"]), "");
+        });
+    }
+}
+
+/// A merge of the person's own, of a task's branch even, is theirs to end.
+#[test]
+fn a_merge_the_person_began_in_the_project_is_not_taken_back() {
+    let p = place("fl-own-merge", false);
+    let t = p.task("a.txt", "the task's\n");
+    let other = p.task("c.txt", "two\n");
+    std::fs::write(p.folder().join("a.txt"), "the person's\n").unwrap();
+    worktree::commit_all(&p.folder(), "mine", "person").unwrap();
+    for how in ["--no-ff", "--squash"] {
+        git(&p, &["merge", how, &format!("task/t{t}")]);
+        let before = (p.read("a.txt"), git(&p, &["status", "--porcelain"]));
+        assert!(before.0.contains("<<<<<<<"), "{before:?}");
+        p.e.finish_after_restart();
+        let _ = p.finish(other);
+        p.until_free();
+        let after = (p.read("a.txt"), git(&p, &["status", "--porcelain"]));
+        assert_eq!((after, p.state(other).as_str()), (before, "idle"), "{how}");
+        git(&p, &["reset", "--merge"]);
+    }
+}

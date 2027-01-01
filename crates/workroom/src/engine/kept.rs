@@ -185,6 +185,14 @@ impl Engine {
     }
 }
 
+/// What is said after a keep or an undo that did not go through, where that is so: nothing of it is left in the folder.
+pub(super) fn as_it_was(folder: &str) -> &'static str {
+    match worktree::in_progress(Path::new(folder)) {
+        None => " Nothing in your folder changed.",
+        Some(_) => "",
+    }
+}
+
 /// Whether a project row is a plain folder whose history Workroom keeps.
 pub(super) fn is_kept(project: &Value) -> bool {
     project.is_kept()

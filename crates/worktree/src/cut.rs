@@ -108,8 +108,8 @@ pub fn half_done(s: &Sides, how: Join, beside: &Path) -> Result<HalfDone, String
     if !its_own_merge || head(s.repo)? != s.tip {
         return Ok(HalfDone::Unsure(staged));
     }
-    let joined = join(s, how, beside, &[], &BTreeMap::new())
-        .and_then(|_| compare(s.repo, beside, &staged, how == Join::Keep));
+    let joined =
+        join(s, how, beside, &[], &BTreeMap::new()).and_then(|_| compare(s.repo, beside, &staged));
     drop_join(s.repo, beside);
     let differ = joined?;
     Ok(if differ.is_empty() {
@@ -120,22 +120,13 @@ pub fn half_done(s: &Sides, how: Join, beside: &Path) -> Result<HalfDone, String
 }
 
 /// The files in which `repo`, with `staged` in it, is not what the same join made in `beside`.
-fn compare(
-    repo: &Path,
-    beside: &Path,
-    staged: &[String],
-    merging: bool,
-) -> Result<Vec<String>, String> {
+fn compare(repo: &Path, beside: &Path, staged: &[String]) -> Result<Vec<String>, String> {
     let (here, there) = (index_of(repo)?, index_of(beside)?);
     let mut differ: BTreeSet<String> = here
         .symmetric_difference(&there)
         .map(|e| path_of(e).to_string())
         .collect();
-    let clashing: BTreeSet<String> = if merging {
-        unmerged(repo)?.into_iter().collect()
-    } else {
-        BTreeSet::new()
-    };
+    let clashing: BTreeSet<String> = unmerged(repo)?.into_iter().collect();
     // A file with both sides marked in it is in the folder only: its bytes are held against each other.
     for f in &clashing {
         if std::fs::read(repo.join(f)).ok() != std::fs::read(beside.join(f)).ok() {
@@ -152,9 +143,38 @@ fn compare(
     Ok(differ.into_iter().collect())
 }
 
-/// Take back what a cut finish left staged, for a folder [`half_done`] said [`HalfDone::Ours`] of. Edits to other
-/// files stay as they are.
+/// Take back what a merge, a pick or an undo of Workroom's own left in `repo` in no commit: one that met a clash, or a cut
+/// finish that [`half_done`] said [`HalfDone::Ours`] of. Edits to other files stay as they are. An error: it is there
+/// still, all of it or some.
 pub fn take_back(repo: &Path) -> Result<(), String> {
+    take_back_but(repo, &[])
+}
+
+/// The files with an edit of the person's that is in no commit, for [`take_back_but`]: to be asked before a merge begins.
+pub(crate) fn edited(repo: &Path) -> Result<Vec<String>, String> {
+    let mut files = changed_since(repo, "HEAD")?;
+    files.retain(|f| std::fs::symlink_metadata(repo.join(f)).is_ok());
+    Ok(files)
+}
+
+/// [`take_back`], but for the files of `mine`, which were [`edited`] before the merge began. Git can name one of them as
+/// clashing and not touch it (it has another name on the other side, where it was removed), and would put the last commit's
+/// version over the edit.
+pub(crate) fn take_back_but(repo: &Path, mine: &[String]) -> Result<(), String> {
+    // A file with another time and the same content is no edit.
+    let _ = run(repo, &["update-index", "-q", "--refresh"]);
+    for file in unmerged(repo)? {
+        match version_at(repo, "HEAD", &file) {
+            Some(v) if mine.contains(&file) => {
+                let entry = format!("{},{},{file}", v.mode(), v.object);
+                let put = ["update-index", "--add", "--replace", "--cacheinfo", &entry];
+                git(repo, &put)?;
+            }
+            // Git does not take a folder away to put a file back. What clashes in it only the merge wrote.
+            None if below_a_file(repo, &file) => put(repo, &file, None)?,
+            _ => {}
+        }
+    }
     let how = if merge_head(repo).is_some() {
         ["merge", "--abort"]
     } else {
@@ -163,7 +183,43 @@ pub fn take_back(repo: &Path) -> Result<(), String> {
     git(repo, &how).map(|_| ())
 }
 
-/// The same where the person said to, though it may hold an edit of theirs: each of `files` is first copied beside
+/// Whether the last commit has a file where `file` needs a folder.
+fn below_a_file(repo: &Path, file: &str) -> bool {
+    let above = Path::new(file).ancestors().skip(1);
+    above
+        .filter_map(Path::to_str)
+        .filter_map(|a| version_at(repo, "HEAD", a))
+        .any(|v| v.is_plain() || v.mode() == "120000")
+}
+
+/// Take back what an undo of a keep ([`undo_keep`]) left in the kept `folder` when it was cut before its commit. The
+/// history is Workroom's own, so the undo is too; a file that was edited since is kept beside ([`take_back_beside`]).
+pub fn take_back_undo(folder: &Path, label: &str) -> Result<Vec<String>, String> {
+    if !is_kept(folder) || in_progress(folder) != Some("a revert") {
+        return Ok(Vec::new());
+    }
+    let staged = staged(folder)?;
+    let mut files = names(folder, &["diff", "--name-only", "--no-renames", "-z"])?;
+    files.retain(|f| staged.contains(f));
+    take_back_beside(folder, &files, label)
+}
+
+/// The commit whose merge was begun in `repo` and is in no commit yet, with files that clash or a merge in progress. Git
+/// names that of a squash only in the message it made ready for it.
+pub fn began_with(repo: &Path) -> Option<String> {
+    if let Some(theirs) = merge_head(repo) {
+        return Some(theirs);
+    }
+    if unmerged(repo).ok()?.is_empty() {
+        return None;
+    }
+    let at = one_line(repo, &["rev-parse", "--git-path", "SQUASH_MSG"]).ok()?;
+    let said = std::fs::read_to_string(repo.join(at)).ok()?;
+    let named = said.lines().find_map(|l| l.strip_prefix("commit "))?;
+    rev_parse(repo, named.trim()).ok()
+}
+
+/// [`take_back`] where the person said to, though it may hold an edit of theirs: each of `files` is first copied beside
 /// itself, with `label` in the copy's name, so nothing they wrote is lost. Gives the copies.
 pub fn take_back_beside(repo: &Path, files: &[String], label: &str) -> Result<Vec<String>, String> {
     let clashing = unmerged(repo)?;
