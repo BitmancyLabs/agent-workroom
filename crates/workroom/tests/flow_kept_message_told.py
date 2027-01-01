@@ -126,3 +126,25 @@ def kept_message_step(base, others):
     heard = says(h.wait(t, at_rest(3)))[-1]
     check(SINCE not in heard and heard.count(MERGED) <= 1, "the next message does not tell what was kept again", heard[:900])
     h.kill(signal.SIGTERM)
+
+
+# fits: crates/workroom/src/engine/composer/mod.rs crates/workroom/src/engine/composer/told_first.rs
+# seconds: 8
+def kept_message_refused(base, others):
+    """A message that reopens a finished task and is refused a turn, by a budget that is used up: it is not kept, and the
+    next one still tells that the earlier work was merged."""
+    w = Bench(base, others, "kmr")
+    h = w.h
+    t = h.new_task(w.pa, "writenow refused.txt one", title="refused", mode="accept-edits", start=True)
+    h.wait(t, lambda v: idle(v) and v["turns"])
+    check(h.goes_in(t)[0] == 200, "it is finished")
+    h.ok("POST", "/api/budgets", {"id": "spent", "scope": "org:default", "measure": "turns", "limit": 1, "period": "total"})
+    status, said = h.call("POST", f"/api/tasks/{t}/prompt", {"text": "told"})
+    v = h.task(t)
+    check(status >= 400 and idle(v) and not v["queued"] and len(v["turns"]) == 1,
+          "the message reopens the task, and is refused a turn and not kept", json.dumps([status, said])[:600])
+    h.ok("POST", "/api/budgets/spent/remove")
+    h.prompt(t, "told")
+    heard = says(h.wait(t, at_rest(2)))[-1]
+    check(heard.count(MERGED) == 1 and heard.count(SINCE) == 1, "the next one tells that the earlier work was merged", heard[:900])
+    h.kill(signal.SIGTERM)

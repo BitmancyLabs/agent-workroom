@@ -403,13 +403,31 @@ impl Engine {
         };
         extra.after_turn = body["after_turn"] == json!(true);
         // A finished or discarded task takes more work: the message reopens it, and the agent is told how.
-        if let Some(preface) = self.reopen(task_id, &text)? {
-            extra.preface = preface;
+        let reopened = self.reopen(task_id, &text)?;
+        if let Some(preface) = &reopened {
+            extra.preface = preface.clone();
             // That says what to do about files with two versions too.
             if self.combining(task_id) {
                 extra.told_combine = Told::Asked;
             }
         }
+        let sent = self.goes_or_waits(task_id, text, extra, ask, &referred);
+        if let (Err(_), Some(preface)) = (&sent, &reopened) {
+            // The task is open all the same, and no later message opens it: the next one tells this.
+            self.told_first_stays(task_id, preface);
+        }
+        sent
+    }
+
+    /// Give a message to an agent, or to what the task's step does with one, or keep it where neither can be now.
+    fn goes_or_waits(
+        self: &Arc<Self>,
+        task_id: i64,
+        text: String,
+        mut extra: Extra,
+        ask: super::writer::Ask,
+        referred: &[(i64, String)],
+    ) -> R<Value> {
         let task = self.row("tasks", task_id)?;
         // While the item's account rests after its usage limit, and no account of `agent.fallback` can take the
         // item, a message waits for the reset, as it waits for a running turn, and goes by itself then (`rest.rs`).
@@ -453,12 +471,12 @@ impl Engine {
             // whatever the item's last turn came to, as the person was told.
             let rest =
                 !running && (behind || (resting || restarts || making || unread) && !in_line);
-            return self.message_waits(task_id, &text, &extra, rest, &referred);
+            return self.message_waits(task_id, &text, &extra, rest, referred);
         }
         // Where the step the task is in says what a person's message sets off (`on: comment`), that is what
         // happens with it, and only that.
         if self.flow_comment(task_id, &text, &extra)? {
-            self.note_referred(task_id, "person", &referred);
+            self.note_referred(task_id, "person", referred);
             return self.task_view(task_id);
         }
         self.not_while_flowing(task_id)?;
@@ -473,7 +491,7 @@ impl Engine {
             s["id"].as_i64().unwrap_or(0),
             &text,
             extra,
-            &referred,
+            referred,
         )
     }
 
