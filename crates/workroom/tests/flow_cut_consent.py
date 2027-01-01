@@ -51,6 +51,13 @@ def cut_consent(base, others):
     h.ok("POST", "/api/settings", {"key": "rules.other_tools", "value": "allow"})
     h.go(asks)
     h.wait(asks, lambda v: idle(v) and v["turns"])
+    # The message goes on once the clock has seen that it is not accepted, and then that it is. So first a whole look of the
+    # clock: each makes the backup of a new day at its end, and the second of two began after the first had ended.
+    backups = lambda: len(h.entries("workroom.backup"))
+    for days in (1, 2):
+        before = backups()
+        clock.write_text(str(7200 + days * 24 * 3600))
+        until(lambda: backups() > before, "a look at the clock", 30, 0.1)
     waited = h.ok("GET", "/api/consent")["accepted"] is False and len(h.task(asked)["turns"]) == 1
     h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
     v = h.wait(asked, lambda v: idle(v) and len(v["turns"]) == 2, secs=30)
