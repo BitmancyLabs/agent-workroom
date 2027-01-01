@@ -719,7 +719,7 @@ impl Engine {
                 .row("sessions", sid)
                 .is_ok_and(|s| !s["agent_session"].as_str().unwrap_or("").is_empty());
             let prompt = self.turn(turn).map(|t| t.prompt).unwrap_or_default();
-            let bare = self.ask_of(task_id, turn);
+            let bare = self.ask_and_heard(task_id, turn);
             self.kept_turn(task_id, turn, (!begun).then_some((prompt.as_str(), &bare)))
                 .ok()
         };
@@ -807,7 +807,7 @@ impl Engine {
                     &cut.asked,
                     &self.runs_cut(task_id),
                 ),
-                self.ask_of(task_id, turn_id).stored_ask(),
+                self.ask_and_heard(task_id, turn_id).stored_ask(),
             ),
         };
         let extra = self.with_the_steps_behind(task_id, extra);

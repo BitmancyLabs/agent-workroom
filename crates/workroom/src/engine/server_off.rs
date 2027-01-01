@@ -163,6 +163,7 @@ impl Engine {
             server_cuts: runs,
             request: rest::asked(ctx).to_string(),
             said: ctx.extra.said.clone(),
+            heard: ctx.extra.heard.clone(),
             ..Default::default()
         };
         // The program never came to a conversation that holds what was attached: it goes with the request again.

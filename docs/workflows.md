@@ -1354,8 +1354,19 @@ task says so. What it had written is kept.
   files. Where an agent may have read them before its turn was cut, the next one is told that too, and to look first at
   what is there. The line that says the turn does not go on ends with "What you wrote before goes to the agent that starts
   next."
-- **Not covered:** a message you send into a turn while it runs ("Send now"), and your answer to an agent's question.
-  Where that turn is cut and then dropped, the next agent is not told them as new.
+- **What you say while a turn runs** is kept in the same way where a limit, a restart or a pause cuts that turn: a message
+  that went into it ("Send now") with its files, your answer to its agent's question, with the question, and your words with
+  a no, with what was asked. The next agent is told each once, in the order you said them, behind the words the turn began
+  with. Where a file can't be found any more, the words go and name it. Your own turn that goes on is told them behind its
+  request where it goes on in another conversation, such as the next account's after a limit, and so is a turn of the step
+  that goes on there. A conversation that has the words already is not told them again.
+- **What is not told again:** anything of a turn that you stopped yourself, another agent's message as if it were yours, a
+  no without words, a plain yes, or a question you had not answered. What you allowed "always" stays as you gave it.
+- **Not covered:** a message the agent had not read yet when its turn was cut is not told again where the turn goes on in
+  the same conversation. A message is lost if Workroom ends in the moment between taking it from the line and writing it in
+  the conversation. Nor are these words told again where you give the item another account after a limit, where a second
+  limit in a row ends the turn, where Workroom starts a turn again because its sign-in was renewed, or behind a command of
+  the agent's own, such as `/compact`.
 - **Whatever a dropped turn was given before its agent began** is not lost: your words and files go to the next agent,
   once, in the order you said them, and another agent's message waits with the item again.
 

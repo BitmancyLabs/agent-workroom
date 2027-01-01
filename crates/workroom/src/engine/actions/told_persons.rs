@@ -11,7 +11,7 @@ impl Engine {
     /// What the person said in a cut turn of the step's run before is told as what they say now, and not as earlier words too:
     /// that turn is dropped, and gives them back, before the earlier ones are read.
     pub(super) fn words_of_the_cut_turn_first(&self, task_id: i64) {
-        let sql = "SELECT 1 FROM resume_after_limit WHERE task_id = ?1 AND extra LIKE '%said\":[%'";
+        let sql = "SELECT 1 FROM resume_after_limit WHERE task_id = ?1 AND (extra LIKE '%said\":[%' OR extra LIKE '%heard\":[%')";
         if let Ok(Some(_)) = self.db(|c| db::one(c, sql, params![task_id])) {
             self.drop_cut(task_id, true);
         }

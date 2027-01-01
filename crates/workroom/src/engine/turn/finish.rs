@@ -486,7 +486,7 @@ impl Engine {
         }
         // A side question does not wait for its server: the person asks it again.
         if server_off && !self.is_side(task_id) {
-            return self.follows_server_off(ctx);
+            return self.follows_server_off(&self.with_words_of_turn(ctx));
         }
         if sign_in_lost {
             self.emit(task_id, sid, "note", json!({"text": "The agent could not sign in, twice. Run `claude` yourself once in a terminal to renew the sign-in, then send a follow-up.", "error": true}));
@@ -509,6 +509,7 @@ impl Engine {
         whole: Option<&cut_before::Whole>,
     ) -> TurnAfter {
         let (task_id, sid) = (ctx.task_id, ctx.sid);
+        let ctx = &self.with_words_of_turn(ctx);
         let mut after = self.after_limit_of(ctx, whole);
         after.said = after.said.or(ctx.extra.said.clone());
         let (said, again) = self.rest_after(ctx, limit, rest, whole);
