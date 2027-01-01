@@ -608,3 +608,46 @@ fn a_clash_is_taken_back_where_the_task_removed_a_linked_repository() {
         .words("the task", "main");
     assert_eq!(git(&dir, &["status", "--porcelain"]).unwrap(), "", "{why}");
 }
+
+#[test]
+fn a_take_back_that_cannot_go_on_leaves_no_copy_each_time() {
+    let t = temp("copies");
+    let dir = t.join("Share");
+    put(&dir, "plan.md", "plan\n");
+    start_history(&dir, &t.join("history/share.git"), "first").unwrap();
+    let wt = t.join("t1");
+    worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+    put(&wt, "plan.md", "the agent's\n");
+    let work = commit_all(&wt, "task", "agent").unwrap().unwrap();
+    let kept = keep_work(&dir, "main", &work, "keep", &BTreeMap::new()).unwrap();
+    git(&dir, &["revert", "--no-commit", "-m", "1", &kept]).unwrap();
+    put(&dir, "plan.md", MINE);
+    // The git that was killed at the commit leaves it.
+    put(&t.join("history/share.git"), "index.lock", "");
+    let took: Vec<_> = (0..4).map(|_| take_back_undo(&dir, "mine")).collect();
+    let there: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    forget_history(&dir);
+    assert!(there.len() <= 2, "{took:?} {there:?}");
+}
+
+/// The same where the copy was made and git then fails: the edit is in its own place again.
+#[test]
+fn a_take_back_that_fails_after_the_copy_puts_the_edit_back() {
+    let (_t, dir, _) = repo("copies-back");
+    put(&dir, "a.txt", "staged\n");
+    put(&dir, "b.txt", "staged\n");
+    git(&dir, &["add", "-A"]).unwrap();
+    put(&dir, "a.txt", MINE);
+    // Not named to it, so git refuses to go over this one.
+    put(&dir, "b.txt", "another edit\n");
+    for _ in 0..2 {
+        take_back_beside(&dir, &["a.txt".to_string()], "mine").unwrap_err();
+        assert_eq!(read(&dir, "a.txt"), MINE);
+        assert!(!dir.join("a (mine).txt").exists());
+    }
+    take_back_beside(&dir, &["a.txt".to_string(), "b.txt".to_string()], "mine").unwrap();
+    assert_eq!(read(&dir, "a (mine).txt"), MINE);
+}

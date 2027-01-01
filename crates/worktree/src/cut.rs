@@ -7,6 +7,7 @@
 
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 
 /// What a cut finish left of itself in the project's folder.
 #[derive(Debug, PartialEq, Eq)]
@@ -241,29 +242,83 @@ pub fn take_back_beside(repo: &Path, files: &[String], label: &str) -> Result<Ve
     if is_kept(repo) {
         is_in_place(repo)?;
     }
-    let clashing = unmerged(repo)?;
     let mut copies = Vec::new();
+    let done = put_beside(repo, files, label, &mut copies).and_then(|()| take_back(repo));
+    if let Err(e) = done {
+        // It is tried again, and would leave one more copy each time.
+        copies.iter().for_each(|c| c.back(repo));
+        return Err(e);
+    }
+    Ok(copies.into_iter().map(|c| c.copy).collect())
+}
+
+/// A file of the person's that [`put_beside`] copied or moved to `copy`.
+struct Beside {
+    of: PathBuf,
+    copy: String,
+    /// Something else, or nothing, is in its own place since.
+    gone: bool,
+}
+
+impl Beside {
+    /// Back to its own place. The copy stays where that cannot be, or where the file changed meanwhile.
+    fn back(&self, repo: &Path) {
+        let (at, copy) = (repo.join(&self.of), repo.join(&self.copy));
+        if self.gone || std::fs::symlink_metadata(&at).is_err() {
+            if let Some(dir) = at.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let _ = std::fs::rename(&copy, &at);
+        } else if matches!((std::fs::read(&at), std::fs::read(&copy)), (Ok(a), Ok(b)) if a == b) {
+            let _ = std::fs::remove_file(&copy);
+        }
+    }
+}
+
+/// The copies [`take_back_beside`] makes before it takes anything back, each told to `copies` as soon as it is there.
+fn put_beside(
+    repo: &Path,
+    files: &[String],
+    label: &str,
+    copies: &mut Vec<Beside>,
+) -> Result<(), String> {
+    let clashing = unmerged(repo)?;
     for f in files {
         let at = repo.join(f);
         if !std::fs::symlink_metadata(&at).is_ok_and(|m| m.is_file()) {
             continue;
         }
         let copy = copy_of(repo, f, label);
-        std::fs::copy(&at, repo.join(&copy))
-            .map_err(|e| format!("{f} could not be copied to {copy}: {e}"))?;
-        copies.push(copy);
+        if let Err(e) = std::fs::copy(&at, repo.join(&copy)) {
+            // A part of it, on a full disk. The name was free before.
+            let _ = std::fs::remove_file(repo.join(&copy));
+            return Err(format!("{f} could not be copied to {copy}: {e}"));
+        }
+        copies.push(Beside {
+            of: f.into(),
+            copy,
+            gone: false,
+        });
         // git takes nothing back over a file that is not as it was staged; `-u` tells it that this one is again.
         if !clashing.contains(f) && !git(repo, &["ls-files", "-z", "--", f])?.is_empty() {
             git(repo, &["checkout-index", "-f", "-u", "--", f])?;
+            copies
+                .iter_mut()
+                .last()
+                .into_iter()
+                .for_each(|c| c.gone = true);
         }
     }
-    for f in in_the_way_back(repo)? {
-        let name = f.to_string_lossy();
-        let copy = copy_of(repo, name.trim_end_matches('/'), label);
-        std::fs::rename(repo.join(&f), repo.join(&copy))
+    for of in in_the_way_back(repo)? {
+        let name = of.to_string_lossy().trim_end_matches('/').to_string();
+        let copy = copy_of(repo, &name, label);
+        std::fs::rename(repo.join(&of), repo.join(&copy))
             .map_err(|e| format!("{name} could not be moved to {copy}: {e}"))?;
-        copies.push(copy);
+        copies.push(Beside {
+            of,
+            copy,
+            gone: true,
+        });
     }
-    take_back(repo)?;
-    Ok(copies)
+    Ok(())
 }
