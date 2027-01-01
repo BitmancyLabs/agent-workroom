@@ -326,8 +326,7 @@ mod tests {
 
     #[test]
     fn says_what_new_work_runs_as_and_the_accounts_to_pick_from() {
-        let dir = std::env::temp_dir().join(format!("workroom-setup-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = testdir::TestDir::new("workroom", "setup-accounts");
         let file = dir.join("config.toml");
         std::fs::write(&file, "").unwrap();
         let none = accounts_lines(&Settings::load_from(Some(file.clone())).unwrap());

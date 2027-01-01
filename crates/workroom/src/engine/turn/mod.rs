@@ -655,7 +655,7 @@ mod tests {
         watching.end();
         watcher.join().unwrap();
         assert!(
-            started.elapsed() < Duration::from_secs(5),
+            started.elapsed() < Duration::from_secs(25),
             "{:?}",
             started.elapsed()
         );

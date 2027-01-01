@@ -19,6 +19,7 @@
 //! Area: Views.
 
 use super::*;
+use crate::track::calls::Turn;
 use crate::track::turn_times::{self, Down};
 
 /// How many reasons for waiting the sums name.
@@ -635,13 +636,13 @@ impl Engine {
             let still = mine.map(|p| (int(p, "asked_ts"), int(p, "answered_ts")));
             runs.push(run_of(t, still.collect(), said, &downs, to));
         }
-        let of = turns.iter().zip(&runs).map(|(t, run)| times_tools::Turn {
+        let of = turns.iter().zip(&runs).map(|(t, run)| Turn {
             id: int(t, "id"),
             session: int(t, "session_id"),
             from: run.from,
             to: run.to,
         });
-        let of: Vec<times_tools::Turn> = of.collect();
+        let of: Vec<Turn> = of.collect();
         for k in &checks {
             // Of a hidden attempt without its names, as wherever its check is shown.
             let ended_by = k["ended_by"].as_str().map(|by| self.said_of(task_id, by));
@@ -1430,6 +1431,45 @@ mod tests {
         ];
         let two = e.downs(id, &two).unwrap();
         assert_eq!(cut_by(&check, &two).map(|d| d.stop), Some(300));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_look_back_has_the_same_waiting_seconds_for_a_task() {
+        let (dir, e, id) = made("times-waits", "'done', 110, 200, 0.25, ''");
+        let set = |sql: &str| e.db(|c| db::exec(c, sql, [])).unwrap();
+        // It waits for a person from 130 to 150, with a call open, and another runs beside that and never comes back.
+        set("INSERT INTO permissions (session_id, task_id, turn_id, request_id, tool, input, state, asked_ts, answered_ts) VALUES (1, 1, 1, 'r', 't', '', 'allow', 130, 150)");
+        set("INSERT INTO turns (session_id, prompt, state, started_ts, ended_ts) VALUES (1, 'p', 'done', 200, 260)");
+        set("INSERT INTO meter (turn_id, started_ts, ended_ts, state, task_id) VALUES (1, 110, 200, 'done', 1), (2, 200, 260, 'done', 1)");
+        for (ts, kind, data) in [
+            (
+                120,
+                "tool",
+                json!({"id": "a", "name": "Bash", "input": {"command": "make"}}),
+            ),
+            (160, "tool_result", json!({"id": "a", "text": ""})),
+            (170, "tool", json!({"id": "b", "name": "Read", "input": {}})),
+            (200, "prompt", json!({"turn": 2})),
+            (
+                200,
+                "tool",
+                json!({"id": "c", "name": "Bash", "input": {"command": "$X"}}),
+            ),
+            (225, "tool_result", json!({"id": "c", "text": ""})),
+        ] {
+            set(&format!("INSERT INTO events (ts, task_id, session_id, kind, data) VALUES ({ts}, 1, 1, '{kind}', '{data}')"));
+        }
+        let times = e.task_times(id).unwrap();
+        let org = |_| Some(crate::names::DEFAULT_ORG.to_string());
+        let back = e.db(|c| {
+            let org_here = crate::names::DEFAULT_ORG;
+            crate::track::patterns::answer(c, org_here, None, now(), false, &[], org)
+        });
+        let back = back.unwrap();
+        assert_eq!(times["sums"]["tools_seconds"], 75);
+        assert_eq!(back["waits"]["seconds"], times["sums"]["tools_seconds"]);
+        assert_eq!(back["seconds"], times["sums"]["agents_seconds"]);
         let _ = std::fs::remove_dir_all(dir);
     }
 

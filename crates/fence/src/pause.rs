@@ -86,8 +86,16 @@ impl Id {
 /// Every process of the system at one moment.
 pub struct Processes(HashMap<u32, Stat>);
 
+#[cfg(test)]
+thread_local! {
+    /// How often this thread looked at all processes, for the test that holding takes few looks.
+    static LOOKS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 impl Processes {
     pub fn now() -> Processes {
+        #[cfg(test)]
+        LOOKS.with(|looks| looks.set(looks.get() + 1));
         let Ok(dir) = std::fs::read_dir("/proc") else {
             return Processes(HashMap::new());
         };
@@ -770,20 +778,22 @@ mod tests {
             assert!(Instant::now() < until, "all of them start");
             std::thread::sleep(Duration::from_millis(20));
         }
-        // The best of some, as others may keep the processor from any one.
+        // Counted, not timed: how long a look takes depends on what else the computer does. The best of some, as others
+        // may keep the processor from any one.
+        let looks = || LOOKS.with(std::cell::Cell::get);
         let best = (0..20)
             .map(|_| {
-                let began = Instant::now();
-                let held = hold_part(root, root, Duration::from_secs(5)).unwrap();
-                let took = began.elapsed();
+                let before = looks();
+                let held = hold_part(root, root, Duration::from_secs(20)).unwrap();
+                let took = looks() - before;
                 assert_eq!(held.len(), DEEP as usize + 1);
                 release_part(root, &held);
-                std::thread::sleep(Duration::from_millis(5));
+                std::thread::sleep(LOOK_EVERY);
                 took
             })
             .min()
             .unwrap();
-        assert!(best < LOOK_EVERY * DEEP, "a look for each level: {best:?}");
+        assert!(best < DEEP, "a look for each level: {best}");
         for pid in tree(root.pid) {
             let _ = rustix::process::kill_process(Pid::from_raw(pid as i32).unwrap(), Signal::KILL);
         }

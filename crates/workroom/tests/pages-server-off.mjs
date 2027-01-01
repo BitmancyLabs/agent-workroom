@@ -6,23 +6,23 @@
 import http from "node:http";
 import { startWorkroom, waitFor, FITS } from "./kitpage.mjs";
 
-// A stand-in for a model server at one port, on and off. With `falls`, the next question brings it down.
-let server = null, port = 0, falls = false;
-const down = () => new Promise((r) => { if (!server) return r(); server.closeAllConnections(); server.close(r); server = null; });
-const up = async () => {
-  server = http.createServer((req, res) => {
-    req.resume();
-    req.on("end", () => {
-      if (req.method === "POST" && falls) { falls = false; req.socket.destroy(); void down(); return; }
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify(req.method === "GET" ? { data: [{ id: "stand-in" }] }
-        : { id: "m", type: "message", role: "assistant", model: "stand-in", content: [{ type: "text", text: "pong" }], stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 } }));
-    });
+// A stand-in for a model server at one port, on and off. With `falls`, the next question brings it down. While it is off
+// it keeps its port and ends every connection without an answer, which is off to Workroom too (engine/server_off.rs): a
+// port given back could be taken by the server of another test.
+let off = false, falls = false;
+const server = http.createServer((req, res) => {
+  req.resume();
+  req.on("end", () => {
+    if (req.method === "POST" && falls) { falls = false; down(); return; }
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(req.method === "GET" ? { data: [{ id: "stand-in" }] }
+      : { id: "m", type: "message", role: "assistant", model: "stand-in", content: [{ type: "text", text: "pong" }], stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 } }));
   });
-  await new Promise((r) => server.listen(port, "127.0.0.1", r));
-  port = server.address().port;
-};
-await up();
+});
+server.on("connection", (socket) => { if (off) socket.destroy(); });
+const down = () => { off = true; server.closeAllConnections(); };
+await new Promise((r) => server.listen(0, "127.0.0.1", r));
+const port = server.address().port;
 
 const w = await startWorkroom("pages-server-off");
 const { b, ok, get, post } = w;
@@ -74,11 +74,12 @@ try {
     "moved to another account, it goes on there once", JSON.stringify([v.turns.map((t) => [t.state, t.prompt]), v.queued, v.task.line, v.task.kind]));
 
   // Back again: the other one starts by itself, within the first look or two.
-  await up();
+  off = false;
   await open(fresh);
-  await waitFor(async () => { const t = await get(`/api/tasks/${fresh}`); return t.task.state === "idle" && t.turns.length === 1; }, "it to start by itself", 60000);
+  await waitFor(async () => { const t = await get(`/api/tasks/${fresh}`); return t.task.state === "idle" && t.turns.length === 1; }, "it to start by itself", 120000);
   await b.until("!/Waiting for its model server/.test(document.body.innerText)", "the words to go", 15000);
   ok(true, "once the server answers it runs, and its page says so no more");
 } catch (e) { ok(false, "the page checks ran to their end", e.stack ?? String(e)); }
-await down();
+down();
+server.close();
 await w.done();

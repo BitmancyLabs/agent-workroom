@@ -572,13 +572,13 @@ mod tests {
 
     #[test]
     fn only_a_plain_file_inside_the_work_copy_is_read() {
-        let base = std::env::temp_dir().join(format!("wr-files-{}", std::process::id()));
+        let base = testdir::TestDir::new("wr", "files");
         let root = base.join("work");
         std::fs::create_dir_all(root.join("sub")).unwrap();
         std::fs::write(root.join("sub/report.md"), "done\n").unwrap();
         std::fs::write(base.join("secret.txt"), "key\n").unwrap();
         std::os::unix::fs::symlink(base.join("secret.txt"), root.join("link.txt")).unwrap();
-        std::os::unix::fs::symlink(&base, root.join("up")).unwrap();
+        std::os::unix::fs::symlink(base.path(), root.join("up")).unwrap();
         let root = std::fs::canonicalize(&root).unwrap();
         assert_eq!(
             read_inside(&root, &root.join("sub/report.md")).ok(),
@@ -605,7 +605,6 @@ mod tests {
             read_inside(&root, &root.join("nothing.md")),
             Err(Inside::Missing)
         ));
-        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]

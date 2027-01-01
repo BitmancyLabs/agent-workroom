@@ -179,10 +179,11 @@ def tidy(base, others):
         h.kill(signal.SIGTERM)
 
         # The files of a removed worktree (gigabytes of build output, say) are deleted after it is taken out of the
-        # repository, with nothing waiting for that: here their deleting is made to take 8 seconds (a debug build's
-        # WORKROOM_TEST_SLOW_REMOVE), and the merge, and a turn of another task right after it, do not wait for it.
+        # repository, with nothing waiting for that: here their deleting is held until the file `hold` is gone (a
+        # debug build's WORKROOM_TEST_SLOW_REMOVE), and the merge, and a turn of another task right after it, do not wait for it.
         slow_repo = new_repo(base / "repo-tidy-slow")
-        hs = Workroom(base / "h-tidy-slow", {"WORKROOM_TEST_SLOW_REMOVE": "8000"}).start(); others.append(hs)
+        hold = base / "tidy-slow-hold"; hold.write_text("")
+        hs = Workroom(base / "h-tidy-slow", {"WORKROOM_TEST_SLOW_REMOVE": str(hold)}).start(); others.append(hs)
         ps = hs.ok("POST", "/api/projects", {"path": str(slow_repo)})["id"]
         x = hs.new_task(ps, "writenow x.txt x\nwritenow node_modules/p/index.js 1", title="Big", mode="accept-edits", start=True)
         y = hs.new_task(ps, "writenow y.txt y", title="Other", mode="accept-edits", start=True)
@@ -200,16 +201,17 @@ def tidy(base, others):
         status, _ = hs.finish(x)
         merge_secs = time.time() - t0
         hs.ok("POST", f"/api/tasks/{y}/prompt", {"text": "writenow y2.txt more"})
-        hs.wait(y, lambda v: idle(v) and len(v["turns"]) == 2, secs=6)
+        hs.wait(y, lambda v: idle(v) and len(v["turns"]) == 2, secs=60)
         both_secs = time.time() - t0
         moved = aside()
         kept = {name: [f.name for p in aside(name) for f in p.rglob("big.o")] for name in builds}
         check(all(kept.values()) and not any((pathlib.Path(hs.home) / at).exists() for at in builds.values()),
               "what the task's own runs kept is moved aside too, and its files are deleted after", str(kept))
-        check(status == 200 and merge_secs < 4 and both_secs < 6 and not wt_x.exists() and moved and (moved[0] / "node_modules" / "p" / "index.js").exists()
+        check(status == 200 and hold.read_text() == "waits" and not wt_x.exists() and moved and (moved[0] / "node_modules" / "p" / "index.js").exists()
               and record_of(hs, x, "task.merge")[0]["worktree_removed"],
               "a merge takes the worktree out at once and does not wait while its files are deleted, nor does another task's next turn",
               f"{status} merge {merge_secs:.1f}s, with the turn {both_secs:.1f}s, aside {moved}")
+        hold.unlink()
         until(lambda: not any(aside(name) for name in (wt_x.name, *builds)), "the files moved aside to be deleted", 30, 0.5)
         check(True, "the files moved aside are deleted after")
         hs.kill(signal.SIGTERM)

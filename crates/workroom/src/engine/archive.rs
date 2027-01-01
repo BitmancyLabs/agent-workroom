@@ -38,9 +38,13 @@ impl Engine {
     }
 
     /// `POST /api/tasks/ID/prompt`: the person's message, sent or queued. A message to an archived task brings it back
-    /// to the list, as the person is working on it again. Workroom's own messages (`prompt_or_queue`) do not.
+    /// to the list, as the person is working on it again. Workroom's own messages (`prompt_or_queue`) do not. With
+    /// `{"new_copy": true}` it is no message, but the press to go on in a new copy (`new_copy.rs`).
     pub fn prompt_from_person(self: &Arc<Self>, task_id: i64, body: &Value) -> R<Value> {
-        let sent = self.prompt_or_queue(task_id, body)?;
+        let sent = match &body["new_copy"] {
+            Value::Null => self.prompt_or_queue(task_id, body)?,
+            _ => self.go_on_in_new_copy(task_id, body)?,
+        };
         let _ = self.set_archived(task_id, false, json!({"because": "message"}));
         self.later_is_over(task_id, "message");
         Ok(sent)

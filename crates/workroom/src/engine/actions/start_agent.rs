@@ -24,6 +24,9 @@ impl Engine {
         if self.beside_needs_no_agent(at, chain, &task) {
             return Ok(());
         }
+        // Asked before anything is put on the item.
+        let why = |r: Refusal| format!("the step's agent could not be started: {}", r.text);
+        self.needs_its_copies(&task, &at.actor).map_err(why)?;
         let session = self.author_session(at.task_id).ok();
         let said = chain.comment.clone();
         let started = self.start_step_agent(at, chain);

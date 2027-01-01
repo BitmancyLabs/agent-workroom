@@ -94,18 +94,22 @@ fn why_again(restart: bool) -> &'static str {
     }
 }
 
+/// How it is told that its work is there: to another agent, and to the same one. In a new copy it may not be
+/// (`new_copy.rs`).
+pub(super) const NOTHING_LOST: [&str; 2] = [
+    "Nothing of the work is lost: go on from where it is.",
+    "Nothing is lost: go on from where you were.",
+];
+
 /// What the agent is told when the turn its account's usage limit cut starts again.
 pub(super) fn again_prompt(request: &str, moved: bool, access: Access) -> String {
     if is_agent_command(request) {
         return request.trim().to_string();
     }
     let (reset, usual) = if moved {
-        ("", "Nothing of the work is lost: go on from where it is.")
+        ("", NOTHING_LOST[0])
     } else {
-        (
-            " It has reset now.",
-            "Nothing is lost: go on from where you were.",
-        )
+        (" It has reset now.", NOTHING_LOST[1])
     };
     let on = access.goes_on(usual);
     format!("Your last turn was cut off because the account reached its usage limit.{reset} {on} The request was:\n\n{request}")

@@ -622,7 +622,9 @@ impl Engine {
             "Workroom was stopped while a review of an earlier version ran. This version runs no review of its own: a second agent that reads a change is a step of a workflow you write."
         };
         let task = self.row("tasks", task_id).unwrap_or_default();
-        if again && self.unread_for_turn(&task, writer::Ask::Nothing).is_some() {
+        let by = self.turn(turn).map(|t| t.by).unwrap_or_default();
+        let unread = || self.unread_for_turn(&task, writer::Ask::Nothing, &by);
+        if again && unread().is_some() {
             let later = " by itself once git can read the task's folder";
             self.tell(task_id, sid, &text.replace(" by itself", later));
         } else {

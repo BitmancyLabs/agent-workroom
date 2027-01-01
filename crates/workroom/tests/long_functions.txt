@@ -58,8 +58,6 @@ crates/workroom/src/engine/check.rs check_once 240
 crates/workroom/src/engine/check.rs run_fenced 120
 crates/workroom/src/engine/check.rs run_in_fence 230
 crates/workroom/src/engine/check.rs set_check_command 150
-crates/workroom/src/engine/check_ci.rs check_noting 240
-crates/workroom/src/engine/check_ci.rs ci_read 380
 crates/workroom/src/engine/check_fix.rs after_failed_check 240
 crates/workroom/src/engine/check_fix.rs check_call 110
 crates/workroom/src/engine/check_fix.rs make_try 110

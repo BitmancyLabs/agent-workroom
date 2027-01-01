@@ -220,7 +220,8 @@ def cut_moved_whole(base, others):
     check(w.quiet(asks, parked, stays) == [2, 2, 2] and h.ok("GET", f"/api/tasks/{asks}/messages")["waiting"] == 1, "in a step that waits for the person the message waits on")
     check([left(h.task(t)) for t in (free, asks, parked, stays)] == [1, 1, 1, 0], "and each item that was moved says once that the turn does not go on")
     w.later(2 * HOUR + MARGIN)
-    v = h.wait(stays, lambda v: len(v["turns"]) == 3 and idle(v), 60)
+    # Its turn done, the item goes to its last step and is closed: at rest for a moment only, and at its end for good.
+    v = h.wait(stays, lambda v: len(v["turns"]) == 3 and "one-ran" in says(v) and rested(v), 60)
     text = w.given(v["turns"][-1]["id"])[0][0]
     check(whole(text, ONE, FILE, f"say along-{stays}", "say one-ran") and "one-ran" in says(v), "in its step a turn that the limit cut before its conversation had a name starts again whole after the reset", text[-1800:])
     check(w.quiet(asks, parked) == [2, 2], "and nothing of the others starts then")
