@@ -9,6 +9,13 @@ pub fn now() -> i64 {
     ledger::record::now_ts() as i64
 }
 
+/// The time in milliseconds: two things of one second keep their order.
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
 /// The clock the schedules and the accounts' rests (`engine/rest.rs`) go by: the machine's, unless a test moves it
 /// (`test_clock`).
 pub fn clock() -> i64 {

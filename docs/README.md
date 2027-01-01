@@ -6,6 +6,7 @@ New here? Start with [install.md](install.md), [first-run.md](first-run.md) and 
 
 - [install.md](install.md): what it needs, the ways to install it, and running it as a service
 - [first-run.md](first-run.md): what happens the first time you run it, and its commands
+- [troubleshooting.md](troubleshooting.md): when something does not work, from the message you have
 - [remote.md](remote.md): open the page from another computer or a phone, with a password and HTTPS
 - [settings.md](settings.md): every setting, your rules, backups, and a project's own values
 - [settings-levels.md](settings-levels.md): which value wins when a setting is made in several places

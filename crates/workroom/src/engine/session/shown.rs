@@ -184,10 +184,9 @@ impl Engine {
         } else if making.net() {
             // For every other agent with a way out, show the `workroom` binary at the same place, so the port holder
             // (`hold_inspector`) can run it inside the fence. It is bound read-only and otherwise unused by the agent.
-            start.ro_binds.push((
-                self.cfg.program_bin.to_string_lossy().into_owned(),
-                wall::FENCED_WORKROOM.to_string(),
-            ));
+            start
+                .ro_binds
+                .push((this_program.to_string(), wall::FENCED_WORKROOM.to_string()));
         }
     }
 

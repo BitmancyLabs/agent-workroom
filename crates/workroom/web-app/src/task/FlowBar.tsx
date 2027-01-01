@@ -28,15 +28,18 @@ const RUNNING_WORDS: Record<string, string> = {
 const isQuick = (flow: any) => [flow.running?.action, flow.running?.beside?.check].includes("run_quick_check");
 
 // What the workflow does on an item now. A check can run beside the step's agent: the item goes on once both have ended.
-// `room`: the check has not begun, it waits until the machine has room.
-function runningWords(flow: any, room: boolean): string {
+// `room`: the check has not begun, it waits until the machine has room. `asks`: the agent stands still until the person
+// answers it, in the step's own turn or in one a message began while the step waits for a check.
+function runningWords(flow: any, room: boolean, asks: boolean): string {
   const { action, beside, said } = flow.running ?? {};
   const check = isQuick(flow) ? "the project's quick check" : "the project's check";
   const inLine = `${check} waits for room on this machine`;
+  const agent = asks ? "its agent waits for your answer" : "its agent is working";
   if (action === "start_agent" && beside) {
-    if (room) return `its agent is working, and ${inLine}`;
-    return flow.can_stop_check ? `its agent is working, and ${check} runs at the same time` : `its agent is working; the item goes on once it and ${check} have ended`;
+    if (room) return `${agent}, and ${inLine}`;
+    return flow.can_stop_check ? `${agent}, and ${check} runs at the same time` : `${agent}; the item goes on once it and ${check} have ended`;
   }
+  if (asks) return !awaited(flow) || commandAwaited(flow) ? agent : `${agent}, and ${room ? inLine : `the item waits for ${check}`}`;
   if (awaited(flow) && said) return `its agent has reported ${said.word}, and ${room ? inLine : `it waits for ${check}`}`;
   return RUNNING_WORDS[action] ?? "the workflow is acting";
 }
@@ -94,7 +97,7 @@ export function Choices({ id, ids, offered, name, strong, busy, onChosen, classN
   );
 }
 
-export function FlowBar({ id, task, flow, finish }: { id: number; task: any; flow: any; finish?: { words: string; run: () => void } }) {
+export function FlowBar({ id, task, flow, asks, finish }: { id: number; task: any; flow: any; asks: boolean; finish?: { words: string; run: () => void } }) {
   const [busyHere, setBusyHere] = useState(false);
   if (!flow || flow.builtin) return null;
   // The workflow, at the step the item is in, on the Workflows page of the organization the item was made in: it
@@ -137,11 +140,12 @@ export function FlowBar({ id, task, flow, finish }: { id: number; task: any; flo
   const quick = isQuick(flow), room = quick ? quickWaits(task) : checkWaits(task);
   // The agent goes on while the check beside it waits, but not while the project's setup does, which comes before its turn.
   const goesOn = !!flow.running?.said || (!!flow.running?.beside && room);
-  if (command) status = { tone: "quiet", text: `In this step ${placeWords(commandWaits(task))}, and starts by itself.` };
+  if (flow.busy && asks) status = { tone: "warn", text: `In this step ${runningWords(flow, room, true)}.` };
+  else if (command) status = { tone: "quiet", text: `In this step ${placeWords(commandWaits(task))}, and starts by itself.` };
   else if (flow.busy && commandWaits(task) && !goesOn) status = { tone: "quiet", text: "In this step a command waits for room on this machine." };
   else if (flow.busy && paused) status = { tone: "quiet", text: "This step waits for its agent, which you paused." };
   else if (flow.busy && rests) status = { tone: "quiet", text: `This step waits for its account, ${restWords(task)}.` };
-  else if (flow.busy) status = { tone: "live", text: `In this step ${runningWords(flow, room)}.` };
+  else if (flow.busy) status = { tone: "live", text: `In this step ${runningWords(flow, room, false)}.` };
   else if (flow.held) status = { tone: "warn", text: flow.why || "It came from outside and waits for you to let it in." };
   else if (flow.needs_person) status = { tone: "bad", text: flow.why || "The workflow could not go on by itself." };
   else if (asked) status = { tone: "warn", text: flow.why || "The step waits for you: choose an outcome or move it." };

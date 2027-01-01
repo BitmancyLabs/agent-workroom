@@ -399,8 +399,12 @@ impl Engine {
     }
 }
 
+/// The last number given to a waiting message since Workroom started.
+static LAST_GIVEN: AtomicI64 = AtomicI64::new(0);
+
 /// Keep a message of the person at hand as the last that waits in a task. `rest`: it waits for the account's reset
-/// (`rest.rs`).
+/// (`rest.rs`). Its number is given to no later one, so a press on a message that has gone reaches no other: it is the
+/// time in milliseconds, or one more than the last given or the highest that waits, where that is later.
 pub(in crate::engine) fn queue_message(
     c: &Connection,
     task_id: i64,
@@ -408,12 +412,16 @@ pub(in crate::engine) fn queue_message(
     stored: &str,
     rest: bool,
 ) -> Result<i64, String> {
-    db::insert(
+    let least = (LAST_GIVEN.load(Ordering::SeqCst) + 1).max(crate::clock::now_ms());
+    let id = db::insert(
         c,
-        "INSERT INTO queued (task_id, text, extra, created_ts, rest, person_id, pos) VALUES (?1, ?2, ?3, ?4, ?5, ?6, \
+        "INSERT INTO queued (id, task_id, text, extra, created_ts, rest, person_id, pos) VALUES \
+         (MAX(?7, (SELECT COALESCE(MAX(id), 0) + 1 FROM queued)), ?1, ?2, ?3, ?4, ?5, ?6, \
          (SELECT COALESCE(MAX(pos), 0) + 1 FROM queued WHERE task_id = ?1))",
-        params![task_id, text, stored, now(), rest, people::at_hand()],
-    )
+        params![task_id, text, stored, now(), rest, people::at_hand(), least],
+    )?;
+    LAST_GIVEN.fetch_max(id, Ordering::SeqCst);
+    Ok(id)
 }
 
 /// The message that goes next in a task: one the person asked to go now, else `first`, the one its place in the line for
@@ -522,6 +530,71 @@ mod tests {
         };
         assert_eq!(goes("running"), (1, true));
         assert_eq!(goes("idle"), (0, false));
+    }
+
+    /// A page that is a few seconds old names a message that has gone by its number: no later one has it, also when the
+    /// line was empty between the two, so the press is refused and the one that waits stays as it was.
+    #[test]
+    fn a_press_on_a_message_that_has_gone_reaches_no_other() {
+        let dir = testdir::TestDir::new("wr", "gone-message");
+        let e = composer::tests::engine_with_a_task(&dir);
+        let add = |text: &str| e.db(|c| queue_message(c, 1, text, "{}", false)).unwrap();
+        let sent = add("sent");
+        e.db(|c| take_queued(c, sent)).unwrap().unwrap();
+        let taken_back = add("taken back");
+        e.queued_drop(1, taken_back).unwrap();
+        let waits = add("waits");
+        let before = e.row("queued", waits).unwrap();
+        for gone in [sent, taken_back] {
+            assert_ne!(gone, waits);
+            for refused in [
+                e.queued_now(1, gone),
+                e.queued_move(1, gone, &json!({"to": 0})),
+                e.queued_edit(1, gone, &json!({"text": "changed"})),
+                e.queued_drop(1, gone),
+            ] {
+                let why = refused.unwrap_err();
+                assert_eq!(
+                    (why.status, why.text.as_str()),
+                    (404, "that message is not waiting any more")
+                );
+            }
+        }
+        assert_eq!(e.row("queued", waits).unwrap(), before);
+        assert_eq!(e.queued(1).unwrap().len(), 1);
+    }
+
+    /// However fast they come and go, and whatever number waits already.
+    #[test]
+    fn a_number_is_given_once_and_comes_back_with_its_message() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(db::SCHEMA).unwrap();
+        db::migrate(&c).unwrap();
+        let add = |text: &str| queue_message(&c, 5, text, "{}", false).unwrap();
+        let mut given = std::collections::HashSet::new();
+        for _ in 0..200 {
+            let id = add("comes and goes");
+            assert!(given.insert(id), "{id} was given twice");
+            take_queued(&c, id).unwrap().unwrap();
+        }
+        let (one, two) = (add("one"), add("two"));
+        assert!(one < two);
+        let row = take_queued(&c, one).unwrap().unwrap();
+        let three = add("three");
+        queued_back(&c, &row).unwrap();
+        let line = || -> Vec<i64> {
+            let rows = queued_in(&c, 5).unwrap();
+            rows.iter().filter_map(|m| m["id"].as_i64()).collect()
+        };
+        assert_eq!(line(), [one, two, three]);
+        // One that waits with a number later than the clock, as after the clock was set back.
+        let later = three + 86_400_000;
+        c.execute("UPDATE queued SET id = ?1 WHERE id = ?2", [later, three])
+            .unwrap();
+        let four = add("four");
+        assert_eq!(line(), [one, two, later, four]);
+        take_queued(&c, four).unwrap().unwrap();
+        assert!(add("five") > four);
     }
 
     #[test]

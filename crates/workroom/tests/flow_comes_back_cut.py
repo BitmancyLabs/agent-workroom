@@ -1,7 +1,7 @@
 """The flow check's `comes_back_cut` part: `flow.py WORKROOM --only comes_back_cut` runs it alone."""
 from flow_agent_pause import notes, WORKS
 from flow_agent_pause_waits import Ahead
-from flowlib import check, idle, record_of, says, step_yaml, until
+from flowlib import check, idle, record_of, rested, says, step_yaml, until
 
 
 # fits: crates/workroom/src/engine/writer.rs
@@ -24,7 +24,8 @@ def comes_back_cut(base, others):
     h.kill(); w.later(4000); h.start()
     for t, n, how in ((one, 3, ["after_pause", "after_restart"]), (two, 2, ["after_pause"])):
         running(t, n); h.go(t)
-        v, sent = h.wait(t, lambda v: len(v["turns"]) == n and idle(v)), record_of(h, t, "prompt.send")
+        # At rest for a moment only: the item goes to its last step and is closed.
+        v, sent = h.wait(t, lambda v: len(v["turns"]) == n and rested(v)), record_of(h, t, "prompt.send")
         check(not sent[0]["resumes"] and sent[1]["resumes"] and {s["resumes"] for s in sent[1:]} == {sent[1]["resumes"]}
               and all(s.get(k) is True for s, k in zip(sent[1:], how)) and not any("A new conversation" in x for x in notes(v)),
               f"more than an hour later a cut turn goes on in its conversation ({', '.join(how)})", str(sent)[:900])

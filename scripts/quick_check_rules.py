@@ -568,6 +568,7 @@ RULES = [
     ("docs/changes/*", "checks:changelog"),
     ("CHANGELOG.md", "checks:changelog checks:version"),
     ("docs/record.md", "unit:workroom"),
+    ("docs/troubleshooting.md", "unit:workroom"),
     ("docs/settings.md", "unit:settings"),
     ("docs/remote.md", "unit:signin"),
     ("docs/assets/*", "none"),

@@ -30,7 +30,7 @@ use std::process::{Command, Stdio};
 use std::time::Instant;
 
 use super::*;
-use crate::runtimes::is_of;
+use crate::runtimes::{of_any, outside_of};
 
 mod lists;
 
@@ -557,7 +557,7 @@ fn download(
         )
     };
     let root = project.canonicalize().map_err(broken)?;
-    let paths = outside_of(&std::env::var_os("PATH").unwrap_or_default(), projects);
+    let paths = programs_outside(projects);
     let uv = paths.iter().map(|p| p.join("uv")).find(|p| p.is_file());
     let python = Download::python_outside(projects, python, version, &paths)
         .map_err(|why| Failed::plain(why, python.display().to_string()))?;
@@ -732,14 +732,15 @@ impl Engine {
                 json!({"list": list, "packages": packages})
             })
             .collect();
+        let projects = self.project_folders()?;
         let python = crate::runtimes::in_sandbox(
             "Python",
             &agent.tools,
             Path::new(crate::runtimes::SYSTEM_BIN),
-            &dir,
+            &projects,
         )
         .map(|(v, p)| json!({"version": format!("{}.{}.{}", v.0, v.1, v.2), "path": p}));
-        let gap = python_gap(&dir, &agent).map(|g| {
+        let gap = python_gap(&dir, &projects, &agent).map(|g| {
             json!({
                 "words": g.words(),
                 "needs": crate::runtimes::short(g.need.min),
@@ -773,7 +774,8 @@ impl Engine {
             ));
         }
         let agent = self.agent_for(&dir.to_string_lossy());
-        if let Some(gap) = python_gap(&dir, &agent) {
+        let projects = self.project_folders()?;
+        if let Some(gap) = python_gap(&dir, &projects, &agent) {
             let then = match gap.best() {
                 Some((v, d)) => format!(
                     "Python {}.{}.{} is on this computer: show it to agents (add {} to the project's tool folders), \
@@ -800,7 +802,7 @@ impl Engine {
             "Python",
             &agent.tools,
             Path::new(crate::runtimes::SYSTEM_BIN),
-            &dir,
+            &projects,
         ) else {
             return Err(no(
                 409,
@@ -824,7 +826,6 @@ impl Engine {
                 crate::fsutil::private_dir(d).map_err(|e| no(500, e))?;
             }
             let shown = format!("{}.{}", version.0, version.1);
-            let projects = self.project_folders()?;
             let left = download(&dir, &found, &python, &fresh, &scratch, &shown, &projects);
             let _ = std::fs::remove_dir_all(&scratch);
             let left = match left {
@@ -915,12 +916,16 @@ impl Engine {
 }
 
 /// The Python the project at `dir` asks for, when the sandbox `agent` runs in has only an older one, or none.
-fn python_gap(dir: &Path, agent: &AgentEntry) -> Option<crate::runtimes::Gap> {
+fn python_gap(
+    dir: &Path,
+    projects: &[PathBuf],
+    agent: &AgentEntry,
+) -> Option<crate::runtimes::Gap> {
     let home = crate::paths::user_home()?;
     let var = |name: &str| std::env::var(name).ok();
     crate::runtimes::gaps(
         dir,
-        dir,
+        projects,
         &agent.tools,
         Path::new(crate::runtimes::SYSTEM_BIN),
         &home,
@@ -930,22 +935,10 @@ fn python_gap(dir: &Path, agent: &AgentEntry) -> Option<crate::runtimes::Gap> {
     .find(|g| g.need.kind == "Python")
 }
 
-/// Whether `path` is the own of one of `projects`.
-fn of_any(projects: &[PathBuf], path: &Path) -> bool {
-    projects.iter().any(|p| is_of(p, path))
-}
-
-/// The folders of `path` (a PATH) that are no project's own, and hold no project's program of a name started here.
-fn outside_of(path: &std::ffi::OsStr, projects: &[PathBuf]) -> Vec<PathBuf> {
-    std::env::split_paths(path)
-        .filter(|p| p.is_absolute() && !of_any(projects, p))
-        .filter(|p| {
-            !STARTED.iter().any(|name| {
-                let program = p.join(name);
-                program.is_file() && of_any(projects, &program)
-            })
-        })
-        .collect()
+/// The folders of Workroom's own PATH where the programs started here are looked for ([`outside_of`]).
+fn programs_outside(projects: &[PathBuf]) -> Vec<PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    outside_of(&path, projects, &STARTED)
 }
 
 /// A file of settings pip would read for `python` that is the own of one of `projects`: a line there can have pip
@@ -1016,7 +1009,7 @@ mod tests {
         let path =
             std::env::join_paths([Path::new("."), &own[0], &own[1], &linking, &tools]).unwrap();
         assert_eq!(
-            outside_of(&path, std::slice::from_ref(&project)),
+            outside_of(&path, std::slice::from_ref(&project), &STARTED),
             vec![tools]
         );
     }

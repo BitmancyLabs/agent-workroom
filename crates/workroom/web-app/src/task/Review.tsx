@@ -8,7 +8,7 @@ import { api } from "../lib/api";
 import { local } from "../lib/words";
 import { actionWords, useRecordActions } from "../lib/recordWords";
 import { Markdown } from "../lib/Markdown";
-import { useVerified } from "../lib/record";
+import { checkRecord, useVerified } from "../lib/record";
 import { fileIdOf, MarkLines } from "./MarkLines";
 import type { InFile, Mark } from "../lib/marks";
 import { toast } from "../lib/toast";
@@ -164,15 +164,20 @@ function PreviewOrDiff({ raw, setRaw }: { raw: boolean; setRaw: (raw: boolean) =
 /** The task's newest steps in the record, and whether the record as a whole checks out. */
 function RecordOfTask({ id }: { id: number }) {
   useRecordActions();
-  const newest = useQuery<any>({ queryKey: ["task", id, "record6"], queryFn: () => api("GET", `/api/record?task=${id}&limit=6`).catch(() => null) });
-  const verified = useVerified().data;
+  const newest = useQuery<any>({ queryKey: ["task", id, "record6"], queryFn: () => api("GET", `/api/record?task=${id}&limit=6`) });
+  const check = useVerified(), verified = check.data;
   const checksOut = verified ? (verified.ok ? "chain checks out" : "the record does NOT check out") : "";
+  // A read that failed says nothing of the record: what could not be read, and why, stands in its place.
+  const unread = (what: string, e: Error) => <div className="spaced">{`${what} could not be read: ${e.message}`}</div>;
+  const again = () => { if (newest.isError) void newest.refetch(); if (check.isError) void checkRecord(); };
   return (
     <>
       <h4 className="rv-h spaced" id="rv-record-title">Record for this task</h4>
       <div id="rv-record" className="mono small">
-        {(newest.data?.entries ?? []).map((e: any) => <div key={e.seq} data-action={e.action}>{`#${e.seq} ${local(actionWords(e))}`}</div>)}
-        <div className={`spaced ${verified?.ok ? "add" : "del"}`}>{checksOut}</div>
+        {newest.isError ? unread("The newest steps", newest.error)
+          : (newest.data?.entries ?? []).map((e: any) => <div key={e.seq} data-action={e.action}>{`#${e.seq} ${local(actionWords(e))}`}</div>)}
+        {check.isError ? unread("Whether the record checks out", check.error) : <div className={`spaced ${verified?.ok ? "add" : "del"}`}>{checksOut}</div>}
+        {newest.isError || check.isError ? <button className="spaced" type="button" onClick={again}>Try again</button> : null}
       </div>
     </>
   );

@@ -2,7 +2,7 @@
 
 What Workroom needs, the ways to install it, and how to keep it running. The short way is in the
 [README's Quick start](../README.md#quick-start); what happens the first time you run it is in
-[first-run.md](first-run.md).
+[first-run.md](first-run.md). When a step does not work, see [troubleshooting.md](troubleshooting.md).
 
 ## What it needs
 
