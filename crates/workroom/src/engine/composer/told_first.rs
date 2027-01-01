@@ -13,44 +13,42 @@ const SINCE: &str =
 
 impl Engine {
     /// The words that wait to be told, each with the waiting message it is kept with (0 for one that was taken back).
-    fn told_first(&self, task_id: i64) -> Vec<(i64, String)> {
+    fn told_first(&self, task_id: i64) -> R<Vec<(i64, String)>> {
         let sql = "SELECT id, extra FROM queued WHERE task_id = ?1 AND extra LIKE '%\"preface\":\"%' ORDER BY id";
-        let rows = self
-            .db(|c| db::rows(c, sql, params![task_id]))
-            .unwrap_or_default();
+        let rows = self.db(|c| db::rows(c, sql, params![task_id]))?;
         let kept = self.flow_kept(task_id, TAKEN_BACK);
         let taken_back = (0, kept["preface"].as_str().unwrap_or("").to_string());
-        std::iter::once(taken_back)
+        Ok(std::iter::once(taken_back)
             .chain(rows.iter().map(|row| {
                 let id = row["id"].as_i64().unwrap_or(0);
                 (id, Extra::whole_in(row).preface)
             }))
             .filter(|(_, words)| !words.is_empty())
-            .collect()
+            .collect())
     }
 
     /// Put them before what `extra` tells already, for a message that goes now. Gives them, for [`Self::first_was_told`].
     /// Not with what Workroom asks for itself, nor with a command of the agent's (`/compact`), which words before it would
-    /// make a message: they wait for the next one.
+    /// make a message: they wait for the next one. Where they can't be read the message may not go: they would be lost with it.
     pub(in crate::engine) fn with_told_first(
         &self,
         task_id: i64,
         text: &str,
         extra: &mut Extra,
-    ) -> Vec<(i64, String)> {
+    ) -> R<Vec<(i64, String)>> {
         if extra.ask != crate::engine::writer::Ask::Nothing {
-            return Vec::new();
+            return Ok(Vec::new());
         }
-        let mut first = self.told_first(task_id);
+        let mut first = self.told_first(task_id)?;
         if rest::is_agent_command(text) {
             // Nor is it asked to combine files in those words. What is kept with the command itself outlasts it.
             extra.told_combine = Told::Nothing;
             first.retain(|(id, _)| Some(*id) == extra.queued);
-            let fresh = self.kept_with_message(task_id, &std::mem::take(&mut extra.preface));
+            let fresh = self.kept_with_message(task_id, &std::mem::take(&mut extra.preface))?;
             for words in first.into_iter().map(|(_, words)| words).chain([fresh]) {
                 self.told_first_stays(task_id, &words);
             }
-            return Vec::new();
+            return Ok(Vec::new());
         }
         let mut told: Vec<&str> = Vec::new();
         for (_, words) in &first {
@@ -67,7 +65,7 @@ impl Engine {
             told.extend(Some(after.as_str()).filter(|after| !after.is_empty()));
             extra.preface = told.join("\n\n");
         }
-        first
+        Ok(first)
     }
 
     /// The turn `turn` began and its agent was told `first`: no other is. One that waits in line has no number yet.
@@ -98,8 +96,9 @@ impl Engine {
 
     /// The task was finished and its branch starts anew: what was to be told of the time before is no longer so. One that
     /// was discarded goes on from where it was, so that is told still.
-    pub(in crate::engine) fn told_first_is_over(&self, task_id: i64) {
-        self.first_was_told(task_id, 1, &self.told_first(task_id));
+    pub(in crate::engine) fn told_first_is_over(&self, task_id: i64) -> R<()> {
+        self.first_was_told(task_id, 1, &self.told_first(task_id)?);
+        Ok(())
     }
 
     /// A message leaves the task without going to an agent: what it had to tell first waits for the next one, behind what
@@ -115,17 +114,17 @@ impl Engine {
 
     /// What is told before a message, as it is kept with it while it waits: not the words of a choice, which any other turn
     /// may tell first and which join it as it goes ([`Self::choice_with_message`]), nor what another message keeps.
-    pub(in crate::engine) fn kept_with_message(&self, task_id: i64, preface: &str) -> String {
+    pub(in crate::engine) fn kept_with_message(&self, task_id: i64, preface: &str) -> R<String> {
         let own = self.without_choice(task_id, preface);
         let Some(all) = own.strip_prefix(SINCE) else {
-            return own;
+            return Ok(own);
         };
         let without = |left: String, (_, words): &(i64, String)| {
             left.replacen(&format!("\n\n{words}\n\n"), "\n\n", 1)
         };
-        let left = self.told_first(task_id);
+        let left = self.told_first(task_id)?;
         let left = left.iter().fold(format!("{all}\n\n"), without);
-        left.trim().to_string()
+        Ok(left.trim().to_string())
     }
 }
 
@@ -156,7 +155,7 @@ mod tests {
 
     fn told(e: &Engine, turn: i64) -> String {
         let mut extra = Extra::default();
-        let first = e.with_told_first(1, "go on", &mut extra);
+        let first = e.with_told_first(1, "go on", &mut extra).unwrap();
         e.first_was_told(1, turn, &first);
         extra.preface
     }
@@ -170,14 +169,16 @@ mod tests {
             ask: crate::engine::writer::Ask::Combine,
             ..Extra::default()
         };
-        assert!(e.with_told_first(1, "go on", &mut asks).is_empty() && asks.preface.is_empty());
+        assert!(
+            e.with_told_first(1, "go on", &mut asks).unwrap().is_empty() && asks.preface.is_empty()
+        );
         // As its place in the line tells it already.
         let mut there = Extra {
             preface: format!("{MERGED}\n\nThe person chose go."),
             ..Extra::default()
         };
         let was = there.preface.clone();
-        assert_eq!(e.with_told_first(1, "go on", &mut there).len(), 1);
+        assert_eq!(e.with_told_first(1, "go on", &mut there).unwrap().len(), 1);
         assert_eq!(there.preface, was);
         assert!(told(&e, 7).contains(MERGED));
         assert_eq!(told(&e, 8), "");
@@ -210,7 +211,10 @@ mod tests {
                 preface: fresh.into(),
                 ..Extra::default()
             };
-            assert!(e.with_told_first(1, "/compact", &mut extra).is_empty());
+            assert!(e
+                .with_told_first(1, "/compact", &mut extra)
+                .unwrap()
+                .is_empty());
             assert_eq!(extra.text_after("/compact", true), "/compact");
         }
         assert_eq!(told(&e, 7).matches(MERGED).count(), 1);
@@ -220,17 +224,38 @@ mod tests {
             queued: Some(a),
             ..Extra::default()
         };
-        assert!(e.with_told_first(1, "/compact", &mut extra).is_empty());
+        assert!(e
+            .with_told_first(1, "/compact", &mut extra)
+            .unwrap()
+            .is_empty());
         assert_eq!(told(&e, turn_line::IN_LINE).matches(MERGED).count(), 1);
         e.db(|c| take_queued(c, a)).unwrap();
         assert_eq!(told(&e, 7).matches(MERGED).count(), 1);
         assert_eq!(told(&e, 8), "");
     }
 
+    /// What can't be read is not taken for nothing: the message and its words stay for the next look.
+    #[test]
+    fn a_message_whose_first_words_cannot_be_read_stays() {
+        let (_dir, e, a, _) = two_wait("told-first-unread");
+        e.db(|c| db::exec(c, "ALTER TABLE queued RENAME COLUMN extra TO gone", []))
+            .unwrap();
+        assert!(e
+            .with_told_first(1, "go on", &mut Extra::default())
+            .is_err());
+        let next = json!({"id": a, "text": "one more thing", "extra": "{}"});
+        let task = e.row("tasks", 1).unwrap();
+        e.send_now(&task, &next, None);
+        e.db(|c| db::exec(c, "ALTER TABLE queued RENAME COLUMN gone TO extra", []))
+            .unwrap();
+        assert_eq!(e.queued(1).unwrap().len(), 2);
+        assert!(told(&e, 7).contains(MERGED));
+    }
+
     #[test]
     fn a_task_taken_up_once_more_tells_nothing_of_the_time_before() {
         let (_dir, e, _, _) = two_wait("told-first-over");
-        e.told_first_is_over(1);
+        e.told_first_is_over(1).unwrap();
         assert_eq!(told(&e, 7), "");
         assert_eq!(e.queued(1).unwrap().len(), 2);
     }
@@ -245,9 +270,9 @@ mod tests {
             preface: BACK.into(),
             ..Extra::default()
         };
-        e.with_told_first(1, "go on", &mut extra);
+        e.with_told_first(1, "go on", &mut extra).unwrap();
         assert_eq!(extra.preface, format!("{SINCE}\n\n{MERGED}\n\n{BACK}"));
-        assert_eq!(e.kept_with_message(1, &extra.preface), BACK);
+        assert_eq!(e.kept_with_message(1, &extra.preface).unwrap(), BACK);
         let sql = "UPDATE queued SET extra = json_set(extra, '$.preface', ?2) WHERE id = ?1";
         e.db(|c| db::exec(c, sql, params![b, BACK])).unwrap();
         e.queued_drop(1, a).unwrap();
@@ -277,11 +302,11 @@ mod tests {
         };
         let words = e.choice_with_message(1, &mut extra).unwrap();
         assert!(extra.preface.contains(&words) && words.contains("blue"));
-        assert_eq!(e.kept_with_message(1, &extra.preface), MERGED);
-        assert_eq!(e.kept_with_message(1, &words), "");
+        assert_eq!(e.kept_with_message(1, &extra.preface).unwrap(), MERGED);
+        assert_eq!(e.kept_with_message(1, &words).unwrap(), "");
         // Nor with what another message keeps.
         let mut of_others = Extra::default();
-        e.with_told_first(1, "go on", &mut of_others);
-        assert_eq!(e.kept_with_message(1, &of_others.preface), "");
+        e.with_told_first(1, "go on", &mut of_others).unwrap();
+        assert_eq!(e.kept_with_message(1, &of_others.preface).unwrap(), "");
     }
 }

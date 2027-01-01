@@ -830,7 +830,7 @@ impl Engine {
         let own = apart.map_or((w.prompt, w.preface), |a| (a.prompt.as_str(), ""));
         let mut stored = apart.map_or(w.extra, |a| &a.extra).stored_whole();
         if message && apart.is_none() {
-            stored["preface"] = json!(self.kept_with_message(w.task_id, own.1));
+            stored["preface"] = json!(self.kept_with_message(w.task_id, own.1)?);
         }
         let stored = stored.to_string();
         let queued = match w.extra.queued {

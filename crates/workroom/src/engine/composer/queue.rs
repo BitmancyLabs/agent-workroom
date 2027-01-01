@@ -300,7 +300,10 @@ impl Engine {
         if let Some(unread) = self.unread_for_turn(&task, writer::Ask::Nothing) {
             self.say_unread(task_id, &unread);
             if let Some((_, preface)) = from_line {
-                let preface = self.kept_with_message(task_id, preface);
+                // Where that can't be read, the next look asks again.
+                let Ok(preface) = self.kept_with_message(task_id, preface) else {
+                    return;
+                };
                 self.save_once(
                     &format!("that a queued message of task {task_id} waits"),
                     |c| {
@@ -335,7 +338,12 @@ impl Engine {
     }
 
     /// Send this message, that waits in a task at rest, as whoever wrote it.
-    fn send_now(self: &Arc<Self>, task: &Value, next: &Value, from_line: Option<(i64, &str)>) {
+    pub(super) fn send_now(
+        self: &Arc<Self>,
+        task: &Value,
+        next: &Value,
+        from_line: Option<(i64, &str)>,
+    ) {
         let task_id = task["id"].as_i64().unwrap_or(0);
         let id = next["id"].as_i64().unwrap_or(0);
         let mut extra = Extra::whole_in(next);
@@ -373,7 +381,10 @@ impl Engine {
         // What the message was kept with joins it below, with what others that wait were.
         extra.preface = from_line.map_or("", |(_, preface)| preface).to_string();
         extra.from_line = from_line.is_some();
-        let first = self.with_told_first(task_id, &text, &mut extra);
+        // Where that can't be read, the message waits as it is for the next look.
+        let Ok(first) = self.with_told_first(task_id, &text, &mut extra) else {
+            return;
+        };
         let told = self.choice_with_message(task_id, &mut extra);
         let started = self.author_session(task_id).and_then(|s| {
             self.begin_turn_with(s["id"].as_i64().unwrap_or(0), &text, "person", extra)

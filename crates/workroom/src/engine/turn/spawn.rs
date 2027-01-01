@@ -39,7 +39,10 @@ impl Engine {
                 ..Default::default()
             };
             let text = listed["text"].as_str().unwrap_or("");
-            let first = self.with_told_first(ctx.task_id, text, &mut told);
+            let Ok(first) = self.with_told_first(ctx.task_id, text, &mut told) else {
+                // It can't be read, and would be lost with the message, which waits.
+                break;
+            };
             // Taken out of the line first: a message is given to the agent once, whichever asks first. It goes as
             // it is when it leaves the line.
             let Ok(Some(row)) = self.db(|c| composer::take_queued(c, id)) else {

@@ -103,6 +103,10 @@ impl Engine {
         extra: &composer::Extra,
     ) -> R<()> {
         let task_id = claim.task_id;
+        // What an earlier message had still to tell first goes with this one. The step's words stand before it, so it is
+        // no command of the agent's.
+        let mut extra = extra.clone();
+        let first = self.with_told_first(task_id, "", &mut extra)?;
         let mut entry = json!({"step": task["step"], "text": clip_clean(text, 2000), "attachments": extra.shown()});
         extra.count_marks(&mut entry);
         self.rec("person", "task.comment", &subject(task_id), entry)
@@ -110,10 +114,6 @@ impl Engine {
         let mut said = json!({"text": format!("You wrote: {}", clip(text, 2000)), "comment": true, "by": "person"});
         extra.show_marks(&mut said);
         self.emit(task_id, 0, "note", said);
-        // What an earlier message had still to tell first goes with this one. The step's words stand before it, so it is
-        // no command of the agent's.
-        let mut extra = extra.clone();
-        let first = self.with_told_first(task_id, "", &mut extra);
         self.first_was_told(task_id, 1, &first);
         let mut chain = Chain::new(Cause::person("comment"));
         chain.comment = Some((text.to_string(), extra));
