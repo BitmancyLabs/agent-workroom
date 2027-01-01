@@ -112,7 +112,6 @@ crates/workroom/src/engine/recover.rs bring_back_turn 170
 crates/workroom/src/engine/referred.rs task_summary 160
 crates/workroom/src/engine/requests.rs request_ended 120
 crates/workroom/src/engine/rest.rs resume_tick 200
-crates/workroom/src/engine/rooms.rs room_catch_up 120
 crates/workroom/src/engine/rooms.rs room_next 180
 crates/workroom/src/engine/rooms.rs room_say 120
 crates/workroom/src/engine/rooms.rs room_turn_over 120

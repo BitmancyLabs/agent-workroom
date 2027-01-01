@@ -27,7 +27,7 @@ Every agent has four tools for its project's memory, on Workroom's own server:
 |---|---|
 | `memory_list` | Each file's name, size, who last changed it and when, and in quotes its first line (or its front matter's `description`) |
 | `memory_read` | One file, whole, after a line of Workroom's that says where it came from |
-| `memory_write` | Saves a file, made or replaced whole: at most 16 KB a file and 200 files (past 40, a new file reminds the agent to keep one file per subject) |
+| `memory_write` | Saves a file, made or replaced whole: at most 16 KB a file and 200 files (past 40, a new file reminds the agent to keep one file per subject). A call without `text` is refused and changes nothing; an empty `text` empties the file |
 | `memory_delete` | Takes a file away. `MEMORY.md` can be emptied but not taken away |
 
 A file's name is a plain name ending in `.md` (letters, digits, `-`, `_` and `.`): never a path. One turn changes the

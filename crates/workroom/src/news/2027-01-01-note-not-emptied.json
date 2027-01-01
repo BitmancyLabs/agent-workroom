@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "03:02",
+  "kind": "fixed",
+  "title": "An agent's slip no longer empties a project note",
+  "body": "When an agent saved a note of the project's memory but left out the text by mistake, the note was emptied and the agent heard that it was saved. Now nothing changes, and the agent is told what is missing.",
+  "open": "",
+  "moved": []
+}

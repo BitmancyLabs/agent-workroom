@@ -129,7 +129,7 @@ pull request:
 
 | Tool | What it does |
 |---|---|
-| `pull_request_text` | `title` (one line) and `text` (Markdown): kept as a draft, in place of the one before |
+| `pull_request_text` | `title` (one line) and `text` (Markdown): kept as a draft, in place of the one before. Without `text` the call is refused |
 
 Nothing is sent. You see the draft when you press Finish and can change it; what you wrote there no agent replaces. The
 tool names the repository's own template, where it has one, for the agent to follow. It is not given to a step that only
