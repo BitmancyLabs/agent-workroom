@@ -325,7 +325,7 @@ mod tests {
         // It is refused then too, and each time Workroom tries: the person is told of that once, after the last.
         for tries in 1..=8 {
             assert_eq!(waiting().is_empty(), tries <= 6, "{tries}");
-            e.resume_tick(now() + tries * 3600);
+            e.say_not_started(e.resume_tick(now() + tries * 3600));
         }
         assert!(!e.flow_starts(1) && words(&e, BELLS).len() == 1);
         let stopped = |w: &&String| w.contains("waits for you");
@@ -355,7 +355,7 @@ mod tests {
             e.hold_turn(id, &task, "go", "person", &extra).unwrap();
         }
         for tries in 1..=8 {
-            e.resume_tick(now() + tries * 3600);
+            e.say_not_started(e.resume_tick(now() + tries * 3600));
         }
         let bells = words(&e, BELLS);
         for title in ["two: ", "three: "] {

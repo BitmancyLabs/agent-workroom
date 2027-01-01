@@ -216,10 +216,14 @@ impl Engine {
         )
     }
 
-    /// Say in the conversation which turns `resume_tick` has just put off until a later reset. Where the agent is paused
-    /// too, the reset alone starts nothing: both are named, since nothing is said when one of them is over.
-    pub(super) fn say_rests(&self, later: Vec<(i64, i64, i64)>) {
-        for (id, sid, at) in later {
+    /// Say of the turns that `resume_tick` did not start: of each given up, to whoever waits for it, and in the
+    /// conversation which are put off until a later reset. Where the agent is paused too, the reset alone starts nothing:
+    /// both are named, since nothing is said when one of them is over.
+    pub(super) fn say_not_started(&self, turns: rest::NotStarted) {
+        for turn in &turns.given_up {
+            self.say_given_up(turn);
+        }
+        for (id, sid, at) in turns.later {
             let task = self.row("tasks", id).unwrap_or_default();
             let why = match self.pause_on_next(&task) {
                 Some(pause) => format!(
@@ -231,6 +235,18 @@ impl Engine {
             };
             self.tell(id, sid, &why);
         }
+    }
+
+    fn say_given_up(&self, turn: &rest::GivenUp) {
+        let (id, sid, since, why) = (turn.task_id, turn.sid, turn.since, &turn.why);
+        let of_step = format!(
+            "its agent's turn was cut, and could not be started again in {} tries: {why}",
+            rest::MOST_TRIES
+        );
+        if !self.step_is_stuck(id, sid, &of_step) {
+            self.tell_failed(id, sid, &format!("{since}, but the cut turn could not start again: {why}. Workroom has stopped trying: send a message to go on."));
+        }
+        self.notice_not_again(id, turn.cut_turn, why);
     }
 
     /// Say in the conversation what `resume_tick` stops at before it reads the kept turns: "Before you start", or a

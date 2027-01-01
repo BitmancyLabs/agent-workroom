@@ -41,7 +41,7 @@ impl Engine {
                     // A turn that its account's usage limit cut starts again once the limit has reset, unless its item has
                     // left the step it is of.
                     engine.left_go();
-                    engine.say_rests(engine.resume_tick(clock()));
+                    engine.say_not_started(engine.resume_tick(clock()));
                     engine.say_put_off(clock());
                     seen.stamp(now());
                     // Model servers that turns wait for: whether they answer again, on threads of their own.
