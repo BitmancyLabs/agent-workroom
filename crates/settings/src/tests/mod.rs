@@ -27,6 +27,23 @@ fn a_file_is_read_with_its_tables() {
     assert_eq!(s.file_value("agent.program"), None);
 }
 
+#[test]
+fn a_file_closed_to_others_stays_closed_when_a_setting_is_changed() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut s = from("port = 7500\n").unwrap();
+    let file = s.path.clone().unwrap();
+    std::fs::write(&file, "port = 7500\n").unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    s.put("port", Some("7505"));
+    s.save().unwrap();
+    let (mode, text) = (
+        std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+        std::fs::read_to_string(&file).unwrap(),
+    );
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!((mode, text.contains("7505")), (0o600, true), "{mode:o}");
+}
+
 /// Setup's side panel shows the file's lines as the file has them: a number with no quotes, a string in them.
 #[test]
 fn a_value_is_shown_as_the_file_writes_it() {
