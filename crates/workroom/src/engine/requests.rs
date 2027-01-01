@@ -53,6 +53,12 @@ fn cut(text: &str, max: usize) -> String {
     )
 }
 
+/// What the asking task is told where the one that was to answer, `task_id`, is in another organization when it ends. It
+/// says nothing of the work, so it is given across the two.
+pub(super) fn no_answer(task_id: i64) -> String {
+    format!("Your request (task {task_id}) gets no answer: it and this task are in two organizations now.")
+}
+
 impl Engine {
     /// Ask a goal for something, from task `from`: `{"goal": ID, "project_id": N, "title": "...", "prompt": "...",
     /// "wait": true, "start": true}`. The goal must be an active one of the task's organization, the project one of
@@ -223,10 +229,7 @@ impl Engine {
             // Either project may have gone to another organization since it was asked: nothing of the work goes there.
             let apart = at.of_task(from) != at.of_task(task_id);
             let (declined, answer) = if apart {
-                let said = format!(
-                    "Your request (task {task_id}) gets no answer: it and this task are in two organizations now."
-                );
-                (true, said)
+                (true, no_answer(task_id))
             } else {
                 (declined, answer.clone())
             };
