@@ -1,0 +1,1 @@
+- A key you type while you switch an account to another program is kept, and no longer lost.

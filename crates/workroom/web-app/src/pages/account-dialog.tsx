@@ -178,7 +178,7 @@ export function AccountDialog({ account, programs, current, onClose }: { account
     show(end);
   };
 
-  if (done) return <SavedAnswer words={done} inPlace={editing && !done.added} noKey={f.way === "key" && !f.key.trim()} onClose={onClose} />;
+  if (done) return <SavedAnswer words={done} inPlace={editing && !done.added} onClose={onClose} />;
 
   // An empty field's `example` says that it is one, so nobody takes it for a value that is filled in.
   const field = (k: keyof Form, props: { label: string; hint?: React.ReactNode; optional?: boolean; example?: string; placeholder?: string; mono?: boolean; type?: string; inputMode?: "numeric"; autoComplete?: string }) => (
@@ -339,7 +339,7 @@ export function AccountDialog({ account, programs, current, onClose }: { account
 
 /** The answer after saving: that the account is saved (or added in place of one in use), what the server said, its
  *  sign-in command, and a note of its key and of a model it does not list. */
-function SavedAnswer({ words, inPlace, noKey, onClose }: { words: SavedWords; inPlace: boolean; noKey: boolean; onClose: () => void }) {
+function SavedAnswer({ words, inPlace, onClose }: { words: SavedWords; inPlace: boolean; onClose: () => void }) {
   return (
     <FormDialog id="account-form" open onOpenChange={(o) => !o && onClose()} title={inPlace ? "Account saved" : "Account added"} submit="Done" cancel={null} onSubmit={onClose}
       description={inPlace ? <>Saved. Its tasks ask for the model it names from their next turn.</> : <>Saved as <span className="font-mono">{words.id}</span>. {words.offered
@@ -358,7 +358,7 @@ function SavedAnswer({ words, inPlace, noKey, onClose }: { words: SavedWords; in
         </div>
       )}
       {words.keyNote && <p className="text-sm text-muted-foreground">{words.keyNote}</p>}
-      {!words.command && noKey && <p className="text-sm text-muted-foreground">It has no key yet: choose Set key in its row’s menu.</p>}
+      {!words.command && words.noKey && <p className="text-sm text-muted-foreground">It has no key yet: choose Set key in its row’s menu.</p>}
     </FormDialog>
   );
 }

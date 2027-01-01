@@ -1,6 +1,7 @@
 // The rules of an account's form: what the form holds and what it says of itself — what a save sends, what is missing
-// before the server is asked, and what a pick of a model server, "Try it" and a kept key put in it. No React: the
-// dialog (pages/account-dialog.tsx) draws the form and shows what these say.
+// before the server is asked, and what a pick of a model server, "Try it" and a kept key put in it. It keeps no state
+// and draws nothing (the dialog, pages/account-dialog.tsx, draws the form and shows what these say); the one thing it
+// takes from a component file is the sentence `NAME_FIRST`.
 import { NAME_FIRST } from "@/components/app/form";
 import { kindsFor, wayOf, type Account, type ApiFacts, type KindFacts, type Way } from "./accounts";
 import { sameServer, suggestedName } from "./modelServer";
