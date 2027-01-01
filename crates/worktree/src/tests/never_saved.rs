@@ -572,3 +572,39 @@ fn a_cut_undo_is_not_taken_back_into_the_place_of_a_disk_that_is_away() {
         "took {took:?}; written {there:?}; the save then: {saved:?}; the history holds {has:?}"
     );
 }
+
+#[test]
+fn a_clash_is_taken_back_where_the_task_removed_a_linked_repository() {
+    let (_t, dir, wt) = repo("sub");
+    let sub = dir.join("lib");
+    put(&sub, "in.txt", "theirs\n");
+    git(&sub, &["init", "-q", "-b", "main"]).unwrap();
+    commit_all(&sub, "sub", "test").unwrap().unwrap();
+    git(&dir, &["add", "lib"]).unwrap();
+    git(
+        &dir,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "-m",
+            "link",
+        ],
+    )
+    .unwrap();
+    worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+    git(&wt, &["rm", "-q", "--cached", "lib"]).unwrap();
+    let _ = std::fs::remove_dir(wt.join("lib"));
+    put(&wt, "a.txt", "the agent's\n");
+    let work = commit_all(&wt, "task", "agent").unwrap().unwrap();
+    put(&dir, "a.txt", "the person's\n");
+    commit_all(&dir, "mine", "test").unwrap().unwrap();
+    assert_eq!(git(&dir, &["status", "--porcelain"]).unwrap(), "");
+    let why = merge(&dir, "main", "", &work, "Finish")
+        .unwrap_err()
+        .words("the task", "main");
+    assert_eq!(git(&dir, &["status", "--porcelain"]).unwrap(), "", "{why}");
+}

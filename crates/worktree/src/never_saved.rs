@@ -29,10 +29,15 @@ pub(crate) fn never_saved(dir: &Path, writes: &str) -> Result<Vec<String>, Strin
 }
 
 /// What no commit holds and git does not track, each file by itself, where the last commit's files come back when what is
-/// staged is taken back. Git does not do that over a new file, and deletes an ignored one without a word.
+/// staged is taken back. Git does not do that over a new file, and deletes an ignored one without a word. The folder of a
+/// repository that is linked there (a submodule) is in nobody's way: git leaves it as it is.
 pub(crate) fn in_the_way_back(dir: &Path) -> Result<Vec<PathBuf>, String> {
     let mut files = Vec::new();
     for at in untracked_where(dir, &["-R", "--cached", "HEAD"])? {
+        let was = at.to_str().and_then(|f| version_at(dir, "HEAD", f));
+        if was.is_some_and(|v| v.mode() == "160000") && dir.join(&at).is_dir() {
+            continue;
+        }
         let mut list = command(dir, &["ls-files", "--others", "-z", "--"]);
         list.arg(&at);
         files.extend(names_of(list, "ls-files")?.into_iter().map(PathBuf::from));
