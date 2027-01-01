@@ -300,16 +300,17 @@ pub fn make(conn: &Connection, home: &Path, version: i64, now: i64) -> Result<Co
     made
 }
 
-/// Which of the copies, newest first, stay. Two of those made before a change: the newest, and with it the newest that
-/// holds an older version of the database, which is the way back to an earlier Workroom; where there is none, the
-/// newest but one. And the two databases put aside last.
+/// Which of the copies, newest first, stay. Two of those made before a change: the newest, and with it the way back to an
+/// earlier Workroom, of the highest version below the newest's (the newest of those); where there is none, the newest but
+/// one. And the two databases put aside last.
 fn staying(all: &[Copy]) -> Vec<&Copy> {
     let made: Vec<&Copy> = all.iter().filter(|c| !c.aside).collect();
     let mut stay: Vec<&Copy> = made.first().copied().into_iter().collect();
     if let Some(newest) = made.first() {
         stay.extend(
             made.iter()
-                .find(|c| c.version < newest.version)
+                .filter(|c| c.version < newest.version)
+                .min_by_key(|c| std::cmp::Reverse(c.version))
                 .or(made.get(1)),
         );
     }
@@ -317,11 +318,12 @@ fn staying(all: &[Copy]) -> Vec<&Copy> {
     stay
 }
 
-/// The copies that go now. The one `made` just now counts as the newest whatever the times in the others' names say, which
-/// a clock that was ahead may have given them: it is the way back that the person is told of.
+/// The copies that go now. The one `made` just now counts as the newest whatever the times in the others' names say: it is
+/// the way back that the person is told of. A time later than now is from a clock that was ahead, and counts as the oldest.
 pub(super) fn going(home: &Path, made: Option<&str>) -> Vec<String> {
     let mut all = list(home);
-    all.sort_by_key(|c| Some(c.name.as_str()) != made);
+    let now = crate::clock::now();
+    all.sort_by_key(|c| (Some(c.name.as_str()) != made, c.ts > now));
     let stay = staying(&all);
     all.iter()
         .filter(|c| !stay.contains(c))
@@ -384,6 +386,34 @@ mod tests {
         ] {
             assert_eq!(read_name(bad), None, "{bad}");
         }
+    }
+
+    /// Of copies made before one just now, each by its time from now and its version, those that go.
+    fn gone(name: &str, older: &[(i64, i64)]) -> Vec<(i64, i64)> {
+        let t = testdir::TestDir::new("wr-database", name);
+        let (home, now) = (t.path(), crate::clock::now());
+        fs::create_dir_all(folder(home)).unwrap();
+        let names = older.iter().map(|(at, v)| name_of(now + at, *v, false));
+        let all: Vec<String> = names.chain([name_of(now, 12, false)]).collect();
+        for n in &all {
+            fs::write(folder(home).join(n), "x").unwrap();
+        }
+        let goes = going(home, all.last().map(String::as_str));
+        let of = |n: &String| older[all.iter().position(|a| a == n).unwrap()];
+        goes.iter().map(of).collect()
+    }
+
+    #[test]
+    fn a_copy_from_when_the_clock_was_ahead_does_not_drive_out_the_last_updates() {
+        const DAY: i64 = 86_400;
+        let (ahead, yesterday) = (365 * DAY, -DAY);
+        let older = [(ahead, 10), (yesterday, 11)];
+        assert_eq!(gone("ahead-older", &older), [(ahead, 10)]);
+        // Of the same version, the time decides, and one that is yet to come is none.
+        let same = [(ahead, 11), (yesterday, 11)];
+        assert_eq!(gone("ahead-same", &same), [(ahead, 11)]);
+        let none_older = [(ahead, 12), (yesterday, 12)];
+        assert_eq!(gone("ahead-none", &none_older), [(ahead, 12)]);
     }
 
     #[test]
