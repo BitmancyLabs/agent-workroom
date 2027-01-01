@@ -1,28 +1,79 @@
 // "Read it again soon": what the page does after a live event, an action or a change of the state, written once. Many
-// calls in a row run the read once: `debounce` waits until they stop for `ms`; `throttle` runs it at most once every
-// `ms`, the first after `min` (default `ms`) once things were quiet. A lost connection reads again at once (`now`).
+// calls in a row run the read once: `debounce` waits until they stop for `ms`, but no longer than LONGEST_WAIT;
+// `throttle` runs it at most once every `ms`, the first after `min` (default `ms`) once things were quiet.
+// For events one read is under way at a time: what happens meanwhile is read once, after its answer and a rest about as
+// long as the read took, so a busy server is not asked faster than it answers. What a person did, and a lost connection,
+// read at once (`now`), whatever is under way.
 import { useEffect, useMemo, useRef } from "react";
 import type { Query, QueryKey } from "@tanstack/react-query";
 import { live, type LiveEvent } from "../live";
 import { queryClient } from "./query";
 
 type Pace = { ms: number; mode: "debounce" | "throttle"; min?: number };
-export type Later = { soon: () => void; now: () => Promise<void>; cancel: () => void };
+export type Later<T = unknown> = { soon: () => void; now: () => Promise<T>; cancel: () => void };
 
-export function later(run: () => unknown, { ms, mode, min = ms }: Pace): Later {
+const LONGEST_WAIT = 1000; // events that never stop put a read off for no longer
+const LONGEST_REST = 5000; // after a slow read
+const NO_ANSWER = 30_000; // a read with no answer for this long holds up no later one
+
+/** `others`: the reads of the same thing under way that were not begun here (a view that opened, an action), if any. */
+export function later<T>(run: () => T | Promise<T>, { ms, mode, min = ms }: Pace, others: () => Promise<unknown> | null = () => null): Later<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let last = 0;
-  const fire = () => { timer = undefined; last = Date.now(); void run(); };
+  let next: Promise<T> | undefined;
+  const underWay = new Set<Promise<unknown>>();
+  let wanted = false, hung = false; // something happened during a read; the last one was given up
+  let begun = -Infinity, restUntil = -Infinity, since: number | undefined; // since: the first event no read was begun for
+  const follow = (read: Promise<unknown>) => {
+    const from = performance.now();
+    const over = (noAnswer: boolean) => {
+      clearTimeout(limit);
+      if (!underWay.delete(read)) return;
+      hung = noAnswer;
+      const now = performance.now();
+      restUntil = Math.max(restUntil, now + Math.min(now - from, LONGEST_REST));
+      if (wanted && !underWay.size) { wanted = false; plan(); }
+    };
+    const limit = setTimeout(() => over(true), NO_ANSWER);
+    underWay.add(read);
+    read.then(() => over(false), () => over(false));
+  };
+  // What happened during a read stays wanted: a view opened before the answer joins that read, and would show it as new.
+  const cancel = () => { clearTimeout(timer); timer = since = undefined; };
+  const read = () => {
+    cancel();
+    wanted = hung = false; begun = performance.now();
+    const answer = (async () => run())();
+    follow(answer);
+    return answer;
+  };
+  /** Whether a read is under way; then what just happened is read after it. */
+  const waits = () => {
+    const other = underWay.size || hung ? null : others();
+    if (other) follow(other);
+    return underWay.size > 0 && (wanted = true);
+  };
+  const plan = () => {
+    if (timer && mode === "throttle") return;
+    clearTimeout(timer);
+    const now = performance.now();
+    since ??= now;
+    const at = mode === "debounce" ? Math.min(now + ms, since + LONGEST_WAIT) : Math.max(now + min, begun + ms);
+    timer = setTimeout(() => { timer = undefined; if (!waits()) read().catch(() => {}); }, Math.max(at, restUntil) - now);
+  };
   return {
-    soon() {
-      if (mode === "debounce") { clearTimeout(timer); timer = setTimeout(fire, ms); return; }
-      if (timer) return;
-      timer = setTimeout(fire, Math.max(min, ms - (Date.now() - last)));
-    },
-    async now() { clearTimeout(timer); timer = undefined; last = Date.now(); await run(); },
-    cancel() { clearTimeout(timer); timer = undefined; },
+    soon() { if (!waits()) plan(); },
+    // Begun in a moment, not in this one: whoever else asks until then shares it, and it began after both.
+    now() { return next ??= new Promise((done) => setTimeout(() => { next = undefined; done(read()); }, 0)); },
+    cancel,
   };
 }
+
+/** The reads of these parts of the page that are under way, whoever began them; null when there are none. */
+export const readsOf = (keys: QueryKey[]) => () => {
+  const reads = keys.flatMap((queryKey) => queryClient.getQueryCache().findAll({ queryKey, fetchStatus: "fetching" }));
+  return reads.length ? Promise.allSettled(reads.map((q) => q.promise)) : null;
+};
+export const laterReread = (keys: QueryKey[], pace: Pace) => later(reread(keys), pace, readsOf(keys));
 
 /** The parts whose first read is under way and that are read once more after it, however often they change meanwhile. */
 const readAfter = new WeakSet<Query>();
@@ -42,7 +93,7 @@ export const reread = (keys: QueryKey[]) => () => Promise.all(keys.map(async (qu
 /** A live event that `match`es reads `keys` again at the pace given; a lost connection reads them at once. Returns the
  *  way to stop. */
 export function listenReread(keys: QueryKey[], match: (e: LiveEvent) => boolean, pace: Pace): () => void {
-  const r = later(reread(keys), pace);
+  const r = laterReread(keys, pace);
   const off = live.listen({ event: (e) => { if (match(e)) r.soon(); }, gap: () => r.now() });
   return () => { off(); r.cancel(); };
 }

@@ -92,6 +92,40 @@ export async function openBrowser(profileParent, args = []) {
   }
 }
 
+// Where WORKROOM_TEST_PICTURES names a folder, a check that fails leaves a picture there of the page, and a text file
+// beside it. `keepPicture` asks for both at once and gives nothing to wait for; closing a browser and stopping the program
+// wait for them (`picturesKept`). At most five a test, each given up after 5 s. Of several browsers it is the one the test
+// used last (a command, or a look at its errors) of those still open, and the text says which.
+const PICTURES = process.env.WORKROOM_TEST_PICTURES, asked = [], opened = [];
+let uses = 0;
+export const picturesKept = () => Promise.all(asked);
+export function keepPicture(test, number, what, line, printed) {
+  if (!PICTURES || asked.length >= 5) return;
+  const words = `${test} ${String(number).padStart(2, "0")} ${String(what).split(/\s+/).slice(0, 6).join(" ")}`;
+  asked.push(pictureOf(words.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, ""), line, printed));
+}
+async function pictureOf(name, line, printed) {
+  const on = opened.filter((o) => !o.closed).sort((a, z) => z.used - a.used)[0], errors = [...(on?.errors ?? [])];
+  const closed = opened.flatMap((o, i) => (o.closed ? [`number ${i + 1}`] : [])).join(", ") || "none";
+  const which = on && opened.length > 1 ? [`browser: number ${opened.indexOf(on) + 1} of the ${opened.length} the test had opened, the one it used last of those still open; closed by then: ${closed}`] : [];
+  const ask = async (of) => {
+    if (!on) throw new Error("the test had no browser of browser.mjs open");
+    return Promise.race([of(), sleep(5000).then(() => { throw new Error("the browser gave none in 5 s"); })]);
+  };
+  const [at, shot] = await Promise.allSettled([
+    ask(() => on.evaluate("`address: ${location.href}\\nwindow: ${innerWidth} x ${innerHeight}`")),
+    ask(() => on.send("Page.captureScreenshot", { format: "png" })),
+  ]);
+  try {
+    fs.mkdirSync(PICTURES, { recursive: true });
+    fs.writeFileSync(path.join(PICTURES, `${name}.txt`), [line, at.value ?? `address and window: not known, ${at.reason.message}`, ...which,
+      "", "errors of the page:", ...(errors.length ? errors : ["none"]), "", "the last lines Workroom printed:", ...printed.trimEnd().split("\n").slice(-20), ""].join("\n"));
+    if (shot.reason) throw shot.reason;
+    fs.writeFileSync(path.join(PICTURES, `${name}.png`), Buffer.from(shot.value.data, "base64"));
+    console.log(`note   a picture of it: ${name}.png`);
+  } catch (e) { console.log(`note   no picture of ${name}: ${e.message}`); }
+}
+
 async function openBrowserOnce(profileParent, args) {
   fs.mkdirSync(profileParent, { recursive: true });
   const profile = fs.mkdtempSync(path.join(profileParent, "chromium-"));
@@ -121,6 +155,8 @@ async function openBrowserOnce(profileParent, args) {
   let nextId = 1;
   const waiting = new Map();
   const errors = [];
+  // What a picture is made with (pictureOf).
+  const own = { errors, send, evaluate, used: 0, closed: false };
   // Who waits for an event of the browser's own (`next`), by its method.
   const heard = new Set();
   ws.addEventListener("message", (m) => {
@@ -133,6 +169,7 @@ async function openBrowserOnce(profileParent, args) {
     if (msg.method === "Page.javascriptDialogOpening") { errors.push(`the page opened the browser's own ${msg.params.type} dialog: ${msg.params.message}`); void send("Page.handleJavaScriptDialog", { accept: false }); }
   });
   function send(method, params = {}) {
+    own.used = ++uses;
     const id = nextId++;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => { waiting.delete(id); reject(new Error(`the browser did not answer ${method} in 90s`)); }, 90000);
@@ -203,8 +240,10 @@ async function openBrowserOnce(profileParent, args) {
   }
   await send("Page.enable"); await send("Runtime.enable"); await send("Log.enable");
   await send("Page.addScriptToEvaluateOnNewDocument", { source: WATCH });
+  opened.push(own);
   return {
-    errors, evaluate, until, settle,
+    get errors() { own.used = ++uses; return errors; },
+    evaluate, until, settle,
     // A command of the DevTools Protocol, for what the helpers here do not do (answering a file chooser).
     send,
     // Every event of the browser's own, to `h`, until the function this returns is called (answering paused requests).
@@ -320,6 +359,6 @@ async function openBrowserOnce(profileParent, args) {
     // The browser's own time zone, such as "Pacific/Kiritimati"; with none, the machine's again.
     timezone: (id = "") => send("Emulation.setTimezoneOverride", { timezoneId: id }),
     // At most a second for the browser to close by itself; it is killed after.
-    async close() { try { await Promise.race([send("Browser.close"), sleep(1000)]); } catch { /* closing */ } ws.close(); cleanup(); },
+    async close() { await picturesKept(); own.closed = true; try { await Promise.race([send("Browser.close"), sleep(1000)]); } catch { /* closing */ } ws.close(); cleanup(); },
   };
 }

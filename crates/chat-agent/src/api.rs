@@ -55,13 +55,19 @@ fn count(v: &Value) -> Option<u64> {
 }
 
 impl Used {
-    /// `prompt_tokens` has the cached ones in it. How many they are is said in one of two places.
+    /// `prompt_tokens` has the cached ones in it. How many they are is said in one of two places. Some servers leave the
+    /// thinking out of `completion_tokens` and have it in `total_tokens` alone: what that has more was written too.
     fn openai(u: &Value) -> Used {
         let details = &u["prompt_tokens_details"];
+        let (sent, said) = (count(&u["prompt_tokens"]), count(&u["completion_tokens"]));
+        let beside_sent = count(&u["total_tokens"])
+            .zip(sent)
+            .map(|(total, sent)| total.saturating_sub(sent))
+            .filter(|written| *written > said.unwrap_or(0));
         Used {
-            sent: count(&u["prompt_tokens"]),
+            sent,
             input: None,
-            output: count(&u["completion_tokens"]),
+            output: beside_sent.or(said),
             cache_read: count(&details["cached_tokens"]).or(count(&u["prompt_cache_hit_tokens"])),
             cache_write: count(&details["cache_write_tokens"]),
         }
@@ -116,12 +122,14 @@ pub(super) enum Part {
     Thought(String),
     /// What the request used, as far as the server said.
     Usage(Used),
-    /// A piece of a tool call: which call of the answer (`index`), and what this piece adds to it.
+    /// A piece of a tool call: which call of the answer (`index`, when the server says it), and what this piece adds to
+    /// it. `extra` is the server's own part of the call ([`EXTRA`]).
     Call {
-        index: usize,
+        index: Option<u64>,
         id: Option<String>,
         name: Option<String>,
         args: String,
+        extra: Option<Value>,
     },
     /// The answer ended: why (`end_turn`, `max_tokens`), or an error in words. See [`Failed`].
     Done(Result<&'static str, Failed>),
@@ -135,13 +143,14 @@ pub(super) enum Failed {
     Said(String),
 }
 
-/// Does a server's refusal say it takes no tools?
+/// Does a server's refusal say it takes no tools? One that misses a signature with a call does take them.
 pub(super) fn refuses_tools(why: &str) -> bool {
     let w = why.to_ascii_lowercase();
-    (w.contains("answered 400")
-        || w.contains("answered 422")
-        || w.contains("answered 500")
-        || w.contains("answered 501"))
+    !w.contains("signature")
+        && (w.contains("answered 400")
+            || w.contains("answered 422")
+            || w.contains("answered 500")
+            || w.contains("answered 501"))
         && (w.contains("tool") || w.contains("jinja") || w.contains("function"))
 }
 
@@ -224,9 +233,16 @@ pub(super) fn request_body(
     }
 }
 
-/// The pieces of tool calls in an answer's `tool_calls` (a streamed delta's, or a whole message's): each with the
-/// call it belongs to, by `index` (by its place when a whole message has none).
-fn call_parts(calls: &Value) -> Vec<Part> {
+/// Where a server puts a part of its own beside a tool call's `id` and `function`, a signature for one. Some refuse
+/// the conversation when a call comes back without it, so it is kept and sent back as it came, unread.
+pub(super) const EXTRA: &str = "extra_content";
+/// The longest such part of one call that is kept, in bytes of JSON.
+const MOST_EXTRA: usize = 64 * 1024;
+
+/// The pieces of tool calls in an answer's `tool_calls` (a streamed delta's, or a `whole` message's): each with the
+/// call it belongs to, by `index` (by its place when a whole message has none). Too long a part of the server's own
+/// ends the answer.
+fn call_parts(calls: &Value, whole: bool) -> Vec<Part> {
     calls
         .as_array()
         .into_iter()
@@ -238,11 +254,19 @@ fn call_parts(calls: &Value) -> Vec<Part> {
                 Value::Null => String::new(),
                 other => other.to_string(),
             };
+            let extra = c.get(EXTRA).filter(|e| !e.is_null()).cloned();
+            if extra.as_ref().is_some_and(|e| e.to_string().len() > MOST_EXTRA) {
+                return Part::Done(Err(Failed::Said(format!(
+                    "the model server sent more than {} KB of its own beside a tool call (`{EXTRA}`), too much to keep, so the turn ends here",
+                    MOST_EXTRA / 1024
+                ))));
+            }
             Part::Call {
-                index: c["index"].as_u64().map_or(i, |n| n as usize),
+                index: c["index"].as_u64().or(whole.then_some(i as u64)),
                 id: c["id"].as_str().map(str::to_string),
                 name: c["function"]["name"].as_str().map(str::to_string),
                 args,
+                extra,
             }
         })
         .collect()
@@ -274,7 +298,7 @@ pub(super) fn event_parts(style: Style, v: &Value) -> (Vec<Part>, Option<&'stati
                 if let Some(t) = d["content"].as_str().filter(|t| !t.is_empty()) {
                     parts.push(Part::Text(t.to_string()));
                 }
-                parts.extend(call_parts(&d["tool_calls"]));
+                parts.extend(call_parts(&d["tool_calls"], false));
                 stop = match c["finish_reason"].as_str() {
                     Some("length") => Some("max_tokens"),
                     Some(_) => Some("end_turn"),
@@ -342,7 +366,7 @@ pub(super) fn whole_answer(style: Style, v: &Value) -> (Vec<Part>, &'static str)
             if let Some(t) = m["content"].as_str().filter(|t| !t.is_empty()) {
                 parts.push(Part::Text(t.to_string()));
             }
-            parts.extend(call_parts(&m["tool_calls"]));
+            parts.extend(call_parts(&m["tool_calls"], true));
             if v["usage"].is_object() {
                 parts.push(Part::Usage(Used::openai(&v["usage"])));
             }
@@ -383,6 +407,71 @@ pub(super) fn whole_answer(style: Style, v: &Value) -> (Vec<Part>, &'static str)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_the_total_has_beside_the_two_counts_was_written_too() {
+        let out = |usage: Value| Used::openai(&usage).output;
+        let thinking = json!({"prompt_tokens": 40, "completion_tokens": 5, "total_tokens": 60,
+            "prompt_tokens_details": {"cached_tokens": 30}});
+        let used = Used::openai(&thinking);
+        assert_eq!((used.input, used.output), (Some(10), Some(20)));
+        assert_eq!(used.in_all(), 60);
+        // An answer that is all thinking has no count of its own.
+        assert_eq!(
+            out(json!({"prompt_tokens": 40, "total_tokens": 60})),
+            Some(20)
+        );
+        // Absent, equal or smaller: the server's own count, and nothing made up where it has none.
+        for total in [json!(null), json!(45), json!(44), json!(3)] {
+            let usage = json!({"prompt_tokens": 40, "completion_tokens": 5, "total_tokens": total});
+            assert_eq!(out(usage), Some(5), "{total}");
+        }
+        assert_eq!(out(json!({"prompt_tokens": 40, "total_tokens": 40})), None);
+        // What was sent is not taken for written where the server does not say how much that was.
+        assert_eq!(
+            out(json!({"completion_tokens": 5, "total_tokens": 60})),
+            Some(5)
+        );
+        // A count that has the thinking in it says so beside it, and is not added to.
+        let has_it = json!({"prompt_tokens": 40, "completion_tokens": 20, "total_tokens": 60,
+            "completion_tokens_details": {"reasoning_tokens": 15}});
+        assert_eq!(out(has_it), Some(20));
+    }
+
+    #[test]
+    fn a_refusal_that_speaks_of_a_signature_is_not_one_of_tools() {
+        for why in [
+            "the model server answered 400: tools param requires --jinja flag",
+            "the model server answered 422: this model has no function calling",
+            "the model server answered 500: tool use is not supported",
+        ] {
+            assert!(refuses_tools(why), "{why}");
+        }
+        for why in [
+            "the model server answered 400: Function call is missing a thought_signature in functionCall parts. This is required for tools to work correctly",
+            "the model server answered 400: Signature of a tool call is not valid",
+            "the model server answered 401: no tools for you",
+        ] {
+            assert!(!refuses_tools(why), "{why}");
+        }
+    }
+
+    #[test]
+    fn a_whole_answers_calls_go_by_their_place_and_a_streamed_piece_has_only_the_number_it_says() {
+        let calls = json!([{"id": "a"}, {"id": "b", "index": 7, "extra_content": null}]);
+        let numbers = |whole| -> Vec<Option<u64>> {
+            let number = |p| match p {
+                Part::Call { index, extra, .. } => {
+                    assert_eq!(extra, None);
+                    index
+                }
+                other => panic!("{other:?}"),
+            };
+            call_parts(&calls, whole).into_iter().map(number).collect()
+        };
+        assert_eq!(numbers(true), [Some(0), Some(7)]);
+        assert_eq!(numbers(false), [None, Some(7)]);
+    }
 
     #[test]
     fn openai_and_anthropic_events_give_text_thinking_usage_and_the_stop() {

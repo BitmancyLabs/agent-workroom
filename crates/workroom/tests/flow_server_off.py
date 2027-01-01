@@ -114,12 +114,17 @@ def server_off(base, others):
         # A server that says nothing: it is asked for some seconds after the turn failed, and the turn runs until then for
         # everybody else. A stop is a stop, a message waits its turn, and a start of Workroom finds a turn that was cut.
         def hanging(title):
-            t = started("say begin\nsleep 1\nmodelorfail go on", title)
+            t = started("say begin\nwaitfor go\nmodelorfail go on", title)
             h.wait(t, lambda v: "begin" in says(v))
             asked = server.met
             server.goes_on.clear(); server.hangs.set()
+            h.go(t)
             until(lambda: server.met > asked + 1, "the server to be asked after the turn failed")
             return t
+        def goes_on(t):
+            """The turn that was started again says "begin" and waits once more."""
+            h.wait(t, lambda v: says(v).count("begin") == 2, secs=60)
+            h.go(t)
         def answers():
             server.hangs.clear(); server.goes_on.set()
         f = hanging("Stopped while the server is asked")
@@ -132,7 +137,7 @@ def server_off(base, others):
               f"{status} {said} {[t['state'] for t in v['turns']]}")
         f = hanging("Written to while the server is asked")
         h.ok("POST", f"/api/tasks/{f}/prompt", {"text": "say after the cut"})
-        server.down(); answers(); waits(f); server.up(); look()
+        server.down(); answers(); waits(f); server.up(); look(); goes_on(f)
         v = h.wait(f, lambda v: idle(v) and "after the cut" in says(v))
         check(says(v).index("after the cut") > next(i for i, x in enumerate(says(v)) if x.startswith("model said: pong")),
               "a message written meanwhile comes after the cut request", str(says(v)))
@@ -143,20 +148,21 @@ def server_off(base, others):
         until(lambda: server.met > asked, "the server to be asked for the turn that waits")
         waits(f)
         check([t["state"] for t in h.task(f)["turns"]] == ["failed"], "a cut turn does not start on a server that still says nothing", str(line(f)))
-        answers(); look()
+        answers(); look(); goes_on(f)
         v = h.wait(f, lambda v: idle(v) and len(v["turns"]) == 2)
         check(v["turns"][-1]["state"] == "done", "and starts once it answers", str([t["outcome"] for t in v["turns"]]))
         f = hanging("Workroom ends while the server is asked")
-        h.kill(signal.SIGKILL); answers(); h.start()
+        h.kill(signal.SIGKILL); answers(); h.start(); goes_on(f)
         v = h.wait(f, lambda v: idle(v) and len(v["turns"]) == 2, secs=60)
         check(v["turns"][-1]["state"] == "done" and says(v)[-1].startswith("model said: pong"), "a Workroom that ended meanwhile starts the turn again", str([t["state"] for t in v["turns"]]))
 
         # Work that was done but could not be committed is the person's to look at: it is not done a second time.
-        f = started("say begin\nwritenow late.txt before\nsleep 2\nsay finished", "Could not be kept")
+        f = started("say begin\nwritenow late.txt before\nwaitfor go\nsay finished", "Could not be kept")
         v = h.wait(f, lambda v: "begin" in says(v))
         tree = h.task(f)["task"]["worktree"]
         lock = pathlib.Path(git(tree, "rev-parse", "--absolute-git-dir").strip()) / "index.lock"
         lock.write_text(""); server.down()
+        h.go(f)
         v = h.wait(f, lambda v: idle(v) and v["turns"][-1]["state"] == "failed")
         time.sleep(1)
         v = h.task(f)

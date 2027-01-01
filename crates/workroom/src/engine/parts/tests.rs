@@ -307,7 +307,8 @@ fn what_bash_s_err_trap_tells_of_is_not_always_a_failure() {
         "((0)); echo b",
         "let n=0; echo b",
         "read x </dev/null; echo b",
-        "kill 999999; echo b",
+        // More than the highest number Linux gives a process.
+        "kill 4194305; echo b",
         // Once it has begun: killed in its first moment, it may end with 0 for bash.
         "sleep 5 & sleep 0.3; kill $!; wait $!; echo b",
         "(grep -q x /dev/null); echo b",

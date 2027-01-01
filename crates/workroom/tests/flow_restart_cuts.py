@@ -1,6 +1,6 @@
 """The flow check's `restart_cuts` part, in a Workroom of its own: `flow.py WORKROOM --only restart_cuts` runs it alone.
 What the parts share is in flowlib.py."""
-import http.client, pathlib, shutil, signal, subprocess, time
+import http.client, pathlib, shutil, signal, subprocess
 from flowlib import at_gate, check, CONSENT, FAKE_ACP, GATE, idle, new_repo, open_gate, says, until, Workroom, WORKROOM
 
 # Seconds each minute of the settings lasts in this part's Workroom, and the minutes a restart waits for commands.
@@ -86,7 +86,7 @@ def restart_cuts(base, others):
             (there / f"{name}.new").rename(there / name)
         h.ok("POST", f"/api/projects/{p}/check-command", {"command": f"{GATE}; echo checked"})
         new = h.new_task(p, "writenow new.txt x\nsay started meanwhile", title="New", mode="accept-edits", start=True)
-        v = h.wait(new, lambda v: idle(v) and v["turns"], secs=10)
+        v = h.wait(new, lambda v: idle(v) and v["turns"])
         until(lambda: (h.task(new)["check"] or {}).get("state") == "running", "the check to run after the turn", 60, 0.05)
         gate = f"c{h.task(new)['check']['id']}"
         at_gate(h, gate)
@@ -161,11 +161,14 @@ def restart_cuts(base, others):
         # An agent's own check ended, and Workroom restarted before the agent asked for the result. The line of runs is
         # gone with the restart; `wait_for` still gives the result, from what the conversation kept of it.
         h.ok("POST", f"/api/projects/{p}/check-command", {"command": "echo checked"})
-        reads = h.new_task(p, 'say on it\nwrs [["run_check", {"command": "echo kept-result"}]]\nwaitfor go\nsay never', title="Reads later", start=True)
+        reads = h.new_task(p, 'say on it\nwrs [["run_check", {"command": "echo kept-result"}]]\nsay made', title="Reads later", start=True)
         ended = lambda v: [e["data"]["check_try"] for e in v["events"] if e["kind"] == "note" and e["data"].get("check_try") in ("passed", "failed", "unsure", "error")]
-        h.wait(reads, ended)
+        h.wait(reads, lambda v: idle(v) and ended(v))
+        # The turn that the restart cuts is one of its own: started again, it must not make a run 1 of its own.
+        h.prompt(reads, "waitfor go\nsay never")
+        h.wait(reads, lambda v: len(v["turns"]) == 2 and v["turns"][-1]["state"] == "running")
         again({"now": True})
-        h.wait(reads, lambda v: len(v["turns"]) == 2)
+        h.wait(reads, lambda v: len(v["turns"]) == 3)
         h.ok("POST", f"/api/tasks/{reads}/stop"); h.wait(reads, idle)
         h.prompt(reads, 'wrs [["wait_for", {"run": 1, "seconds": 5}]]\nsay read it')
         v = h.wait(reads, lambda v: "read it" in says(v))

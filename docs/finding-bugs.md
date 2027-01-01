@@ -108,7 +108,8 @@ and commands the agent runs are asked about, not allowed by default. The check i
 GitHub, not on the machine: the project's check setting *Run it in the project's CI on GitHub* (`check_ci` is
 `github`; `in_ci` in `POST /api/projects/N/check-command`) pushes each commit to check as `workroom-check/tN`, and
 sends a failure back to the agent; for that, `ci.yml` must run on pushes to `workroom-check/**` and give those runs
-no secret (the agent's code runs there). The agent's own runs of the tests it is fixing (`run_check`) stay on the
+no secret (the agent's code runs there). Two such checks run at once; the others wait in a line of their own, so that
+the merge queue finds free runners. The agent's own runs of the tests it is fixing (`run_check`) stay on the
 machine.
 
 **A test does without a network.** Where Workroom runs a task's tests there is no network but the computer's own
@@ -134,6 +135,12 @@ step, an event numbered outside its lock).
   hold up everybody's changes. One that passed only then is named in a warning on the run's page, and goes on the list too.
   A flow check whose words were read and are not about the sandbox, sign-in or permissions stands in
   `scripts/second_go_read.txt`.
+- A flow part or page test whose own file a change adds or alters runs up to ten times on its pull request, many at once,
+  and fails it when it fails even once (`make test-fresh`, `scripts/fresh_tests.py`). Find what it waits for too short or
+  reads too early before you change it. The first walk is not tried so, and tests for which there is no time are named on the run's page.
+- When a page test fails its job in CI, the pictures of the page it left, with a text file beside each, are at the bottom
+  of the run's page on GitHub for 7 days, under `page-pictures-N` or `fresh-pictures` (`phone-pictures` has text files
+  alone). To get them on your own machine, set `WORKROOM_TEST_PICTURES` to a folder when you run the test.
 - Take a check off the list in the pull request that fixes it.
 
 Flaky checks with no cause found yet:

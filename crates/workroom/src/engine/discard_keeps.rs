@@ -63,7 +63,7 @@ fn steady(why: &str) -> String {
 }
 
 /// Why a copy could not be saved, in words for the person, and whether that is a refusal each time ([`Failed`]).
-fn why_not(e: &str, free: Option<u64>) -> (String, bool) {
+pub(super) fn why_not(e: &str, free: Option<u64>) -> (String, bool) {
     if e.contains("Disk quota exceeded") {
         return ("the disk quota is used up".to_string(), true);
     }
@@ -213,13 +213,20 @@ impl Engine {
     }
 
     /// Where the last Discard set the task's folder aside (`Engine::set_copy_aside`). One set aside before the task was
-    /// last taken up again, or its keep undone, says nothing of what that Discard saved.
-    pub(super) fn lies_aside(&self, task_id: i64) -> Option<String> {
-        let sql = "SELECT json_extract(data, '$.set_aside') AS at FROM events WHERE task_id = ?1 AND kind = 'note' \
+    /// last taken up again, or its keep undone, says nothing of what that Discard saved; nor does one that a new copy took
+    /// the place of (`new_copy.rs`). With `copy` only that copy's: the task's own, or a part's.
+    pub(super) fn lies_aside(&self, task_id: i64, copy: Option<i64>) -> Option<String> {
+        let sql = "SELECT json_extract(e.data, '$.set_aside') AS at FROM events e WHERE task_id = ?1 AND kind = 'note' \
                    AND json_valid(data) AND json_extract(data, '$.set_aside') IS NOT NULL \
                    AND id > (SELECT COALESCE(MAX(id), 0) FROM events WHERE task_id = ?1 AND kind = 'note' AND json_valid(data) \
-                   AND (json_extract(data, '$.reopened') = 1 OR json_extract(data, '$.unkept') = 1)) ORDER BY id DESC LIMIT 1";
-        let row = self.db(|c| db::one(c, sql, params![task_id])).ok()??;
+                   AND (json_extract(data, '$.reopened') = 1 OR json_extract(data, '$.unkept') = 1)) \
+                   AND (?2 IS NULL OR instr(json_extract(e.data, '$.set_aside'), 'unreadable-copies/t' || ?2 || '-') > 0) \
+                   AND NOT EXISTS (SELECT 1 FROM events m WHERE m.task_id = ?1 AND m.kind = 'note' AND m.id > e.id \
+                   AND json_valid(m.data) AND instr(json_extract(e.data, '$.set_aside'), \
+                   'unreadable-copies/t' || json_extract(m.data, '$.new_copy_made') || '-') > 0) ORDER BY id DESC LIMIT 1";
+        let row = self
+            .db(|c| db::one(c, sql, params![task_id, copy]))
+            .ok()??;
         row["at"].as_str().map(str::to_string)
     }
 

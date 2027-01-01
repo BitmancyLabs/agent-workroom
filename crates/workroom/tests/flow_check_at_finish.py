@@ -1,6 +1,6 @@
 """The flow check's `check_at_finish` part, in a Workroom of its own: `flow.py WORKROOM --only check_at_finish` runs it
 alone. What the parts share is in flowlib.py."""
-import json, pathlib, subprocess
+import contextlib, json, pathlib, subprocess
 from flowlib import at_gate, check, GATE, idle, new_repo, open_gate, open_gates_until, until, Workroom, WORKROOM
 
 # The check of all the work, at a gate: it fails where a file says so.
@@ -55,7 +55,8 @@ def check_at_finish(base, others):
     def both_in():
         """Open each gate a check of the two stands at, in whatever order they come."""
         for gate in (pathlib.Path(h.home) / "checks").glob("c*/work/at-gate"):
-            (gate.parent / "go").write_text("")
+            with contextlib.suppress(OSError):  # the folder of a run that ended was taken away meanwhile
+                (gate.parent / "go").write_text("")
         return state(a) == state(b) == "merged"
 
     until(both_in, "both to be in", 60)

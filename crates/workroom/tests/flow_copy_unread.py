@@ -36,8 +36,8 @@ def sentence(how, copy, repo, refused=False):
     """`refused`: where what was asked for does not wait, so nothing of it goes on by itself."""
     if how is away:
         return f"The project's folder can't be read. It was at {repo}. Put it back, " + ("then try again" if refused else "and what waits here goes on by itself")
-    return (f"This task's folder can't be read as a git copy any more: {copy}. Nothing in it was changed. Discard sets it aside whole; "
-            "then write again, and the task goes on from its last saved work in a new copy")
+    return (f"This task's folder can't be read as a git copy any more: {copy}. Nothing in it was changed. \"Go on in a new copy\", "
+            "in this task's conversation on Workroom's page, sets it aside whole, and the task goes on from its last saved work")
 
 
 def of_git(v):
@@ -115,7 +115,7 @@ def copy_unread(base, others):
         shutil.rmtree(copy)
         h.prompt(t, "say m-one")
         v = w.stays(t, 1, "a folder that is not there")
-        said = [n for n in notes(v) if f"This task's folder is not there any more: {copy}. Discard the task; then write again" in n]
+        said = [n for n in notes(v) if f"This task's folder is not there any more: {copy}. \"Go on in a new copy\", in this task's conversation on Workroom's page, makes it again" in n]
         check(len(said) == 1 and len(v["queued"]) == 1, "a folder that is not there: it is said once, and the message waits", json.dumps(notes(v)[-3:]))
         status, why = w.discard(t)
         h.prompt(t, "say m-two")
@@ -213,7 +213,7 @@ def copy_unread_cut(base, others):
 # seconds: 50
 def copy_unread_steps(base, others):
     """The same in a workflow: a step's start is refused and the item needs the person, a cut turn of a step goes on by
-    itself, and a message to a step with a `comment` list waits. A step that only reads starts as before."""
+    itself, and a message to a step with a `comment` list waits. So is a step that only reads, but not a message to its agent."""
     w = Told(base, others, "cw")
     h = w.h
     w.flow("reads", step_yaml("in", "In", "backlog"), step_yaml("first", "First", "active", agent="quick", prompt="prompts/told.md", on=WORKS, outcomes={"done": "in"}),
@@ -287,20 +287,20 @@ def copy_unread_steps(base, others):
         h.move(t, "first")
         v = h.wait(t, lambda v: rested(v) and v["task"]["step"] == "in" and len(v["turns"]) == 1)
         copy = pathlib.Path(v["task"]["worktree"])
+        h.move(t, "desk")
+        h.wait(t, lambda v: rested(v) and len(v["turns"]) == 2)
         with unread(broken, copy, w.repo_of(t)):
-            h.move(t, "look")
-            # Its outcome is not taken, as ever where the commit its agent looked at can't be asked for: the item waits.
-            v = h.wait(t, lambda v: rested(v) and len(v["turns"]) == 2)
-            check(v["turns"][-1]["state"] == "done" and not any("can't be read" in n for n in notes(v)), "a step that only reads starts as before", json.dumps([v["turns"][-1], notes(v)[-2:]])[:900])
-            h.move(t, "desk")
-            h.wait(t, lambda v: rested(v) and len(v["turns"]) == 3)
             h.prompt(t, "say read-one\nwaitfor go")
             h.wait(t, lambda v: "read-one" in says(v))
             h.prompt(t, "say read-two")  # this one waits for that turn, and is sent from the line
             h.go(t)
-            v = h.wait(t, lambda v: rested(v) and len(v["turns"]) == 5)
+            v = h.wait(t, lambda v: rested(v) and len(v["turns"]) == 4)
             check([x for x in says(v) if x.startswith("read-")] == ["read-one", "read-two"] and not v["queued"] and not any("can't be read" in n for n in notes(v)),
                   "a message to an agent that only reads goes at once, and so does one that waited for its turn", json.dumps([says(v), v["queued"], notes(v)[-3:]])[:900])
+            h.move(t, "look")
+            # Its outcome could not be taken: the commit its agent looked at can't be asked for.
+            v = asks(t)
+            check(len(v["turns"]) == 4 and sentence(broken, copy, None) in v["workflow"]["why"], "a step that only reads does not start, and says the sentence", json.dumps([v["workflow"]["why"], notes(v)[-2:]])[:900])
     piece("a step that only reads", reads)
     h.kill(signal.SIGTERM)
 

@@ -1,7 +1,7 @@
 """The flow check's `whose_move` part, in a Workroom of its own: `flow.py WORKROOM --only whose_move` runs it alone.
 What the parts share is in flowlib.py."""
 import json, pathlib, sqlite3, subprocess
-from flowlib import answer_all, check, git, idle, new_repo, says, step_yaml, until, workflow_yaml, Workroom, WORKROOM
+from flowlib import answer_all, check, GATE, open_gates_until, git, idle, new_repo, says, step_yaml, until, workflow_yaml, Workroom, WORKROOM
 
 
 # fits: crates/workroom/src/engine/whose_move.rs crates/workroom/src/engine/maker.rs crates/workroom/src/engine/done.rs crates/workroom/src/engine/at_once.rs crates/workroom/src/engine/actions/closing.rs crates/workroom/src/engine/leads.rs crates/workroom/src/task_cli/said.rs
@@ -123,7 +123,7 @@ def whose_move(base, others):
     scripts, persons = (start(f"writenow {f} 1", title, driver="review-script") for f, title in (("s.txt", "By script"), ("p.txt", "By person")))
     for tid in (scripts, persons):
         h.wait(tid, lambda v: idle(v) and v["turns"])
-    h.ok("POST", f"/api/projects/{pid}/check-command", {"command": "sleep 8; exit 1", "fix_rounds": 0})
+    h.ok("POST", f"/api/projects/{pid}/check-command", {"command": f"{GATE}; exit 1", "fix_rounds": 0})
     for tid in (scripts, persons):
         h.ok("POST", f"/api/tasks/{tid}/check")
         until(lambda: (h.task(tid)["check"] or {}).get("state") == "running", "the check to run")
@@ -138,8 +138,8 @@ def whose_move(base, others):
           "Finish closes a task that changed nothing at once, with others in the line: it takes no place there, and nothing is merged", err + json.dumps([stood, after])[:600])
     check([p and p["state"] for p in places] == ["waits", "waits", None] and not {scripts, persons} & {*needs["tasks"], *needs["others"]},
           "those in the line keep their places, and wait for nobody while they go by themselves", json.dumps([places, needs]))
-    for tid in (scripts, persons):
-        h.wait(tid, lambda v: (v["task"]["finish_line"] or {}).get("state") == "left")
+    gone = lambda tid: (h.task(tid)["task"]["finish_line"] or {}).get("state") == "left"
+    open_gates_until(h, lambda: gone(scripts) and gone(persons), "both checks to fail")
     needs, moves = until(lambda: (lambda s: s if persons in s[0]["tasks"] and scripts in s[0]["others"] else None)(state()), "both sent back")
     check(moves[scripts]["words"] == "waiting for review-script" and moves[persons]["who"] == "you",
           "one that is sent back out of the line is for whoever finished it: the script's its own, the person's theirs", json.dumps([moves[scripts], moves[persons]]))

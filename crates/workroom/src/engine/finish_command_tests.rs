@@ -201,6 +201,8 @@ fn a_restart_keeps_the_line_waiting_and_an_end_it_missed_is_no_good_end() {
     p.opens("go");
     p.e.finish_go_on(two, &Value::Null).unwrap();
     p.wait("the second is in", || p.state(two) == "merged");
+    // Its own command waits for a file of this test's folder: left behind, it would look for it for hours.
+    p.over("the second's own command ended", two);
     drop((old, older));
 }
 
@@ -228,6 +230,8 @@ fn an_end_that_was_being_said_at_a_stop_is_said_after_it() {
         if goes_on {
             assert!(said.contains("ended well (0)"), "{said}");
             p.wait("the second is in", || p.state(two) == "merged");
+            // Not left behind, looking for a file of a folder that is gone.
+            p.over("the second's own command ended", two);
         } else {
             assert!(
                 said.contains("failed after") && said.contains("(exit code 3)"),

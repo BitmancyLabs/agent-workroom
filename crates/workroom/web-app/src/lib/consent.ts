@@ -34,8 +34,5 @@ export async function openConsent() {
   await loadConsent(false);
   showConsent();
 }
-export function showConsent() {
-  show("consent");
-  // The button is at the end of what is to be read: focusing it must not scroll the reading away.
-  setTimeout(() => byId("consent-accept")?.focus({ preventScroll: true }));
-}
+/** The focus goes to its title (lib/windowKeys.ts), not to the button that accepts it: it is to be read first. */
+export function showConsent() { show("consent"); }

@@ -24,8 +24,8 @@ const running = (secs) => spawnSync("pgrep", ["-f", `^sleep ${secs}$`]).stdout.t
 
 try {
   for (const [name, says, secs, what] of [
-    ["kit-silent", "", 7341, "a program that never says where it is"],
-    ["kit-refused", "Workroom is at http://127.0.0.1:9/", 7342, "a program whose first call is refused"],
+    [`kit-silent-${process.pid}`, "", `7341.${process.pid}`, "a program that never says where it is"],
+    [`kit-refused-${process.pid}`, "Workroom is at http://127.0.0.1:9/", `7342.${process.pid}`, "a program whose first call is refused"],
   ]) {
     const program = standIn(name, says, secs);
     const before = left(name);

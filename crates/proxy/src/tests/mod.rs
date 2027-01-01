@@ -418,8 +418,9 @@ fn a_request_that_is_too_long_and_a_tunnel_too_many_are_refused_and_counted() {
     let proxy = Proxy::start(&sock, Vec::new()).unwrap();
     let (status, _) = ask(&sock, &"x".repeat(MAX_HEAD));
     assert_eq!(status, "HTTP/1.1 431 Request Header Fields Too Large");
-    // The slot of the request above is given back just after its answer.
-    std::thread::sleep(Duration::from_millis(200));
+    // The slot of the request above is given back just after its answer. It can't be seen from outside, and asking for it
+    // would count as one more request below, so this is a time that is long enough.
+    std::thread::sleep(Duration::from_secs(2));
 
     let held: Vec<_> = (0..MAX_TUNNELS)
         .map(|_| UnixStream::connect(&sock).unwrap())
@@ -433,8 +434,20 @@ fn a_request_that_is_too_long_and_a_tunnel_too_many_are_refused_and_counted() {
     assert_eq!(counts[TOO_MANY], (0, 1));
 
     drop(held);
-    std::thread::sleep(Duration::from_millis(200));
-    let (status, _) = ask(&sock, "CONNECT example.com:443 HTTP/1.1\r\n\r\n");
+    // Each slot is given back by its own thread, just after its connection ended.
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    let status = loop {
+        // Where all are still taken it may hang up before it is asked.
+        let mut conn = UnixStream::connect(&sock).unwrap();
+        let _ = conn.write_all(b"CONNECT example.com:443 HTTP/1.1\r\n\r\n");
+        let mut status = String::new();
+        let _ = BufReader::new(conn).read_line(&mut status);
+        let status = status.trim().to_string();
+        if !(status.is_empty() || status.contains(" 503 ")) || std::time::Instant::now() > until {
+            break status;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
     assert_eq!(status, "HTTP/1.1 403 Forbidden", "the slots are free again");
 }
 

@@ -157,7 +157,7 @@ export function Shell() {
     return () => window.removeEventListener("keydown", esc, true);
   }, []);
 
-  usePageKeys(here);
+  usePageKeys(here, toast);
 
   // One view at a time: the address says which. Until the state is read the first time, the Overview's place shows.
   const shows = (v: View) => (isReady ? route.view === v : v === "overview");

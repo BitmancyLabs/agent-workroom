@@ -57,6 +57,8 @@ export type Block =
   // The task's copy of the project is too big for a sandbox: what is big in it and in no commit, each with a button that
   // deletes it (until it went, or a sandbox was made after all).
   | { t: "tooBig"; key: string; text: string; ways: string[]; more?: string; task: number; done: boolean; items: { path: string; shown: string; size: string; kind: string; inFolder: boolean; gone: boolean }[] }
+  // The task's folder can't be read or is gone: the press to go on in a new copy, until a turn begins or it is over else.
+  | { t: "newCopy"; key: string; text: string; more?: string; task: number; done: boolean }
   // What Workroom cleared from a task's copy that had grown too big, with a button for each build folder it only moved
   // out of it, which puts that back (until it was, or its day is over).
   | { t: "setAside"; key: string; text: string; task: number; ts: number; items: { id: string; shown: string; size: string; gone: boolean }[] }
@@ -288,7 +290,7 @@ class Building {
     return b?.t === "afterEnd" ? b.check : b;
   }
   /** What these blocks offer or ask is over: their buttons go. */
-  over(...kinds: ("behind" | "askVersions" | "tooBig")[]) {
+  over(...kinds: ("behind" | "askVersions" | "tooBig" | "newCopy")[]) {
     for (const b of this.blocks) if ("done" in b && (kinds as string[]).includes(b.t)) b.done = true;
   }
 
@@ -356,6 +358,7 @@ const notRun = (s: Step) => setState(s, "stopped", "not run after your no");
 type Show = (c: Building, e: Ev, d: any) => void;
 
 function showPrompt(c: Building, e: Ev, d: any) {
+  c.over("newCopy");
   if (typeof d.agent === "string" && d.agent.trim()) c.answering = d.agent;
   if (d.role === "reviewer") return c.line(e, "An earlier version of Workroom asked a second agent to review this change (the full request is in the record).");
   if (d.by === "person") {
@@ -732,9 +735,14 @@ const NOTES: { is: (d: any, where?: Where) => unknown; show: Show }[] = [
   { is: (d) => typeof d.set_aside === "string", show: (c, e, d) => c.line(e, d.text ?? "") },
   { is: (d) => d.after_no || d.combine || d.made === "wrote", show: showStartedOrCombined },
   { is: (d) => d.always_allowed?.project, show: (c, e, d) => c.alone({ t: "alwaysAllowed", key: `e${e.id}`, text: d.text ?? "", project: Number(d.always_allowed.project) }) },
+  // That files which were not saved are only in the old folder: not folded away either.
+  { is: (d) => d.new_copy_made, show: (c, e, d) => c.line(e, d.text ?? "") },
+  { is: (d, where) => where?.task && d.new_copy, show: (c, e, d) => c.alone({ t: "newCopy", key: `e${e.id}`, text: d.text ?? "", more: outputOf(d), task: c.where!.task, done: false }) },
 ];
 
 function showNote(c: Building, e: Ev, d: any) {
+  // Only the newest line about the folder offers the press, and none once there is a new copy or the task is discarded.
+  if (d.unread || d.new_copy_made || /^Task discarded\b/.test(d.text ?? "")) c.over("newCopy");
   // A message to a step of a workflow that replies to marked places shows as any other message that does.
   if (d.comment && d.marks?.length) {
     c.message("you", e).items.push({ t: "you", key: `e${e.id}`, text: String(d.text ?? "").replace(/^You wrote: /, ""), attachments: [], marks: d.marks, mentions: [], steered: false });

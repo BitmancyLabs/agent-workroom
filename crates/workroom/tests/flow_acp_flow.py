@@ -646,7 +646,7 @@ def acp_flow(base, others):
         said = "\n".join(says(w.wait(t, idle)))
         check("ask_user said: The person did not answer: The person did not answer the question." in said, "a declined question is said to the agent", said[-400:])
         # A program that gives up on the call: the card is taken away, and an answer after that is refused.
-        w.ok("POST", f"/api/tasks/{t}/prompt", {"text": 'wrgive 3 ask_user {"question": "Still there?"}\nsay after'})
+        w.ok("POST", f"/api/tasks/{t}/prompt", {"text": 'wrgive 10 ask_user {"question": "Still there?"}\nsay after'})
         q = w.wait(t, lambda v: v["permissions"])["permissions"][0]
         # The turn may end before Workroom's next look at the call: the word of why comes either way.
         v = w.wait(t, lambda v: idle(v) and any(e["kind"] == "answer" and e["data"].get("permission_id") == q["id"] for e in v["events"]))
@@ -656,10 +656,10 @@ def acp_flow(base, others):
               "a question whose call the program gave up on is taken off the page, says why, and takes no answer", f"{status} {gone}")
         # A program that gives up on the call and ends its turn at once: the turn's end takes the card away first,
         # and the person is still told why, once.
-        w.ok("POST", f"/api/tasks/{t}/prompt", {"text": 'wrgive 3 ask_user {"question": "Gone already?"}'})
+        w.ok("POST", f"/api/tasks/{t}/prompt", {"text": 'wrgive 10 ask_user {"question": "Gone already?"}'})
         q = w.wait(t, lambda v: v["permissions"])["permissions"][0]
         try:
-            v = w.wait(t, lambda v: idle(v) and any(e["kind"] == "answer" and e["data"].get("permission_id") == q["id"] for e in v["events"]), secs=15)
+            v = w.wait(t, lambda v: idle(v) and any(e["kind"] == "answer" and e["data"].get("permission_id") == q["id"] for e in v["events"]))
         except AssertionError:
             v = w.task(t)
         gone = [e["data"] for e in v["events"] if e["kind"] == "answer" and e["data"].get("permission_id") == q["id"]]

@@ -86,9 +86,9 @@ def memory_watch(base, others):
     quiet = lambda minutes: h.ok("POST", "/api/settings", {"key": "agent.quiet_minutes", "value": minutes})
 
     # Two agents, each with a command from its shell. The younger command is paused, its agent is not.
-    old = asks("older", 14, "Older"); allow(old); older = up("older")
+    old = asks("older", 18, "Older"); allow(old); older = up("older")
     quiet("1")  # 10 s here, for the turns that start from now on
-    new = asks("younger", 4, "Younger"); allow(new); younger = up("younger")
+    new = asks("younger", 6, "Younger"); allow(new); younger = up("younger")
     time.sleep(1.5)
     check(runs(older) and runs(younger) and not notes(old) and not notes(new), "with memory free nothing is paused")
     free(3)
@@ -120,12 +120,12 @@ def memory_watch_own(base, others):
         w.h, w.home, w.env, w.p, w.free, w.up, w.runs, w.held, w.notes, w.said, w.asks, w.allow, w.eats)
 
     # Workroom's own commands: paused before an agent's, though that is younger; a pause is no part of their time.
-    limit = 6
+    limit = 15
     h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml(
-        "eats", "one", step_yaml("one", "One", "active", on={"enter": [f"run_command: {{ run: {json.dumps(['/bin/sh', '-c', eats('flow', 2)])}, timeout: {limit} }}"]},
+        "eats", "one", step_yaml("one", "One", "active", on={"enter": [f"run_command: {{ run: {json.dumps(['/bin/sh', '-c', eats('flow', 5)])}, timeout: {limit} }}"]},
                                  outcomes={"ok": "end", "failed": "end"}),
         step_yaml("end", "End", "done"))})
-    old = asks("first", 60, "First"); allow(old); first = up("first")
+    old = asks("first", 120, "First"); allow(old); first = up("first")
     t = h.new_task(p, "nothing", title="Flow", workflow="eats")
     flow = up("flow")
     free(3)

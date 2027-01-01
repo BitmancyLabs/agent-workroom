@@ -20,22 +20,38 @@ fn mode(path: &Path) -> u32 {
     std::fs::metadata(path).unwrap().permissions().mode() & 0o777
 }
 
+/// A clock that stands at the noon of one day.
+#[derive(Debug)]
+struct At(jiff::civil::Date);
+
+impl rustls::time_provider::TimeProvider for At {
+    fn current_time(&self) -> Option<rustls::pki_types::UnixTime> {
+        let noon = jiff::tz::TimeZone::UTC.to_timestamp(self.0.at(12, 0, 0, 0));
+        let secs = u64::try_from(noon.ok()?.as_second()).ok()?;
+        Some(rustls::pki_types::UnixTime::since_unix_epoch(
+            std::time::Duration::from_secs(secs),
+        ))
+    }
+}
+
 /// Shake hands, in memory, between a client that trusts `authority` alone and asks for `name`, and `server`.
 #[allow(deprecated)]
 fn handshake(
     server: &Arc<rustls::ServerConfig>,
     authority: &[u8],
     name: &str,
+    on: jiff::civil::Date,
 ) -> Result<(), rustls::Error> {
     let mut roots = rustls::RootCertStore::empty();
     roots.add(CertificateDer::from(authority.to_vec())).unwrap();
-    let client = rustls::ClientConfig::builder_with_provider(Arc::new(
+    let mut client = rustls::ClientConfig::builder_with_provider(Arc::new(
         rustls::crypto::ring::default_provider(),
     ))
     .with_safe_default_protocol_versions()
     .unwrap()
     .with_root_certificates(roots)
     .with_no_client_auth();
+    client.time_provider = Arc::new(At(on));
     let name = rustls::pki_types::ServerName::try_from(name.to_string()).unwrap();
     let mut c = rustls::ClientConnection::new(Arc::new(client), name)?;
     let mut s = rustls::ServerConnection::new(server.clone())?;
@@ -135,15 +151,22 @@ fn the_local_authority_is_made_once_kept_private_and_signs_for_the_names() {
 
     let config = server_config(chain.clone(), key).unwrap();
     for name in ["localhost", "box.local", "127.0.0.1", "192.0.2.7"] {
-        handshake(&config, authority, name).unwrap_or_else(|e| panic!("{name}: {e}"));
+        handshake(&config, authority, name, day("2026-12-18"))
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
     }
-    let err = handshake(&config, authority, "elsewhere.example").unwrap_err();
+    let err = handshake(&config, authority, "elsewhere.example", day("2026-12-18")).unwrap_err();
     assert!(err.to_string().contains("not valid for name"), "{err}");
 
     // A device that trusts some other authority does not trust this one.
     let other = temp("authority-other");
     let (other_chain, _, _) = local(&other.join("https"), &names, &day("2026-12-18")).unwrap();
-    assert!(handshake(&config, other_chain[1].as_ref(), "localhost").is_err());
+    assert!(handshake(
+        &config,
+        other_chain[1].as_ref(),
+        "localhost",
+        day("2026-12-18")
+    )
+    .is_err());
 
     // The next start, the same names, a day later: the same authority and the same certificate.
     let server_before = std::fs::read(folder.join("server.crt")).unwrap();
@@ -177,6 +200,7 @@ fn a_new_name_or_an_ending_certificate_is_signed_again_by_the_same_authority() {
         &server_config(chain.clone(), key).unwrap(),
         &authority,
         "workroom.lan",
+        day("2026-12-18"),
     )
     .unwrap();
 
@@ -206,6 +230,7 @@ fn an_authority_made_again_signs_this_machine_again() {
         &server_config(chain, key).unwrap(),
         names_of(&source).0,
         "localhost",
+        day("2026-12-18"),
     )
     .unwrap();
 }
@@ -231,7 +256,13 @@ fn the_persons_own_certificate_is_served_as_it_is() {
     );
     let served = load(&s, IpAddr::V4(Ipv4Addr::LOCALHOST)).unwrap().unwrap();
     assert!(matches!(&served.source, Source::Own { cert: c } if c == &cert));
-    handshake(&served.config, names_of(&source).0, "own.example").unwrap();
+    handshake(
+        &served.config,
+        names_of(&source).0,
+        "own.example",
+        day("2026-12-18"),
+    )
+    .unwrap();
     assert!(!dir.join("https").exists(), "no local authority is made");
     let _ = chain;
 
@@ -290,7 +321,7 @@ fn the_local_authority_lives_beside_the_settings_file() {
                     && names.contains(&"192.0.2.9".to_string()),
                 "{names:?}"
             );
-            handshake(&served.config, authority, "192.0.2.9").unwrap();
+            handshake(&served.config, authority, "192.0.2.9", today()).unwrap();
         }
         Source::Own { .. } => panic!("expected the local authority"),
     }

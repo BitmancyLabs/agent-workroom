@@ -262,7 +262,7 @@ def a_restart(d):
     t = d.behind(p, parts("docx", docx), [put("report.docx", docx(*edited())), "onversions " + put("chapter-3.docx", docx(*FIXED)), "onversions helper sleep 120"])
     d.h.ok("POST", f"/api/tasks/{t}/update")
     d.h.wait(t, lambda v: sum(e["kind"] == "tool_result" for e in v["events"]) >= 2)
-    d.h.kill(); d.up()
+    d.h.kill(); d.up(cut_waits=True)
     v = d.h.wait(t, idle)
     status, said = d.h.finish(t)
     check(status == 409 and said["api"].get("both_changed") == ["report.docx"] and said["api"]["agent"] and not (folder / "report.docx").exists(),
