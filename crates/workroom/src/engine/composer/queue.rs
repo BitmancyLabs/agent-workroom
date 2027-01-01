@@ -71,17 +71,17 @@ impl Engine {
 
     /// Take a waiting message back: it is not sent. Its words are given back, for the page to put in the box.
     pub fn queued_drop(&self, task_id: i64, id: i64) -> R<Value> {
+        // Where a turn took it just now, that turn has its words too: nothing of it is given back.
         let row = self.db(|c| {
-            db::one(
-                c,
-                "SELECT text, extra FROM queued WHERE id = ?1 AND task_id = ?2",
-                params![id, task_id],
-            )
+            let sql = "SELECT id FROM queued WHERE id = ?1 AND task_id = ?2";
+            match db::one(c, sql, params![id, task_id])? {
+                Some(_) => take_queued(c, id),
+                None => Ok(None),
+            }
         })?;
         let Some(row) = row else {
             return Err(no(404, "that message is not waiting any more"));
         };
-        self.db(|c| db::exec(c, "DELETE FROM queued WHERE id = ?1", params![id]))?;
         self.told_first_stays(task_id, &Extra::whole_in(&row));
         self.line_message_dropped(task_id)?;
         self.happened(

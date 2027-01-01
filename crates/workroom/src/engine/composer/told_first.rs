@@ -158,10 +158,17 @@ mod tests {
 
     #[test]
     fn a_message_that_is_taken_back_leaves_what_it_had_to_tell_to_the_next() {
-        let (_dir, e, a, _) = two_wait("told-first-back");
+        let (_dir, e, a, b) = two_wait("told-first-back");
         e.queued_drop(1, a).unwrap();
         assert!(told(&e, 7).contains(MERGED));
         assert_eq!(told(&e, 8), "");
+        // One that is gone already, or is another task's, leaves nothing.
+        assert_eq!(e.queued_drop(1, a).unwrap_err().status, 404);
+        assert_eq!(e.queued_drop(2, b).unwrap_err().status, 404);
+        assert_eq!(
+            (told(&e, 9), e.queued(1).unwrap().len()),
+            (String::new(), 1)
+        );
     }
 
     #[test]
