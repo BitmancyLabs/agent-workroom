@@ -326,12 +326,20 @@ pub fn end_tree(root: u32, wait: Duration) {
 /// passes it on to what it starts, so this finds also what a program that has ended left running. One that was started
 /// with an environment of its own making is not found.
 pub fn end_marked(mark: &str) {
+    end_found(|| marked(mark));
+}
+
+/// End what `look` finds, until two looks in a row find nothing. One is not enough: the environment of a process that
+/// is just changing into another program reads as empty, and so does not show the mark for a moment.
+fn end_found(mut look: impl FnMut() -> Vec<Id>) {
+    let mut none_before = false;
     // Again while there are any: one may have started another before it was ended.
     for _ in 0..MARKED_LOOKS {
-        let there = marked(mark);
-        if there.is_empty() {
+        let there = look();
+        if there.is_empty() && none_before {
             return;
         }
+        none_before = there.is_empty();
         end(&there);
         std::thread::sleep(LOOK_EVERY);
     }
@@ -535,24 +543,43 @@ mod tests {
         end_tree(root.id(), Duration::from_millis(50));
     }
 
+    /// A program with `mark` in its environment, left running by the one that started it.
+    fn left_running(mark: &str) -> Id {
+        let (name, value) = mark.split_once('=').unwrap();
+        let out = std::process::Command::new("/bin/sh")
+            .args(["-c", "setsid sleep 60 >/dev/null 2>&1 & echo $!"])
+            .env(name, value)
+            .output()
+            .unwrap();
+        let pid = String::from_utf8(out.stdout).unwrap();
+        Id::of(pid.trim().parse().unwrap()).unwrap()
+    }
+
     #[test]
     fn what_a_program_that_has_ended_left_running_is_ended() {
         let mark = format!("WORKROOM_SESSION=test-{}", std::process::id());
-        let started = |mark: &str| {
-            let (name, value) = mark.split_once('=').unwrap();
-            let out = std::process::Command::new("/bin/sh")
-                .args(["-c", "setsid sleep 60 >/dev/null 2>&1 & echo $!"])
-                .env(name, value)
-                .output()
-                .unwrap();
-            let pid = String::from_utf8(out.stdout).unwrap();
-            Id::of(pid.trim().parse().unwrap()).unwrap()
-        };
-        let (left, others) = (started(&mark), started(&format!("{mark}0")));
+        let (left, others) = (left_running(&mark), left_running(&format!("{mark}0")));
         end_marked(&mark);
         let now = Processes::now();
         assert!(!now.lives(left) && now.lives(others));
         end(&[others]);
+    }
+
+    /// A process that changes into another program in the moment of a look is missed by it: here by the first one, and
+    /// by one after another was ended.
+    #[test]
+    fn what_one_look_missed_is_ended_by_the_next() {
+        let mark = format!("WORKROOM_SESSION=missed-{}", std::process::id());
+        let (first, second) = (left_running(&mark), left_running(&mark));
+        let finds = [vec![], vec![first], vec![], vec![second], vec![]];
+        let mut looks = 0;
+        end_found(|| {
+            looks += 1;
+            finds.get(looks - 1).cloned().unwrap_or_default()
+        });
+        let now = Processes::now();
+        assert!(!now.lives(first) && !now.lives(second));
+        assert_eq!(looks, 6, "done after two looks in a row that find none");
     }
 
     #[test]
