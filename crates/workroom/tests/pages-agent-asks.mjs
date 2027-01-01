@@ -13,8 +13,7 @@ const step = (id, name, more) => `  - id: ${id}\n    name: ${name}\n    category
 const flow = (id, name, steps) => post("/api/orgs/default/workflows", { text: `schema: 1\nid: ${id}\nname: ${name}\nstart: make\nsteps:\n${steps}  - id: end\n    name: Finished\n    category: done\n` });
 const make = async (title, prompt, workflow = "letters") => (await post("/api/tasks", { project_id: pid, title, prompt, workflow })).id;
 const asked = (id) => waitFor(async () => (await get(`/api/tasks/${id}`)).permissions.length === 1, `the agent of item ${id} to ask`);
-const CLOCK = "[title='How long it has been running']";
-const card = (id) => b.evaluate(`(() => { const c = document.querySelector('[data-card="${id}"]'); return { words: c?.innerText ?? "", live: !!c?.querySelector(".wb-live"), clock: !!c?.querySelector(${JSON.stringify(CLOCK)}) }; })()`);
+const card = (id) => b.evaluate(`(() => { const c = document.querySelector('[data-card="${id}"]'); return { words: c?.innerText ?? "", live: !!c?.querySelector(".wb-live"), clock: !!c?.querySelector("[title='How long it has been running']") }; })()`);
 const cardSays = (id, words) => b.until(`document.querySelector('[data-card="${id}"]')?.innerText.includes(${JSON.stringify(words)})`, `the card of item ${id} to say ${words}`, 10000).then(() => true, () => false);
 const line = () => b.evaluate("({ words: document.querySelector('#t-flow-why')?.innerText.trim() ?? '', live: !!document.querySelector('#t-flow-why .wb-live') })");
 const lineSays = (words) => b.until(`document.querySelector('#t-flow-why')?.innerText.trim() === ${JSON.stringify(words)}`, words, 10000).then(() => true, () => false);
