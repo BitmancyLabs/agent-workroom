@@ -140,6 +140,7 @@ warn_at = 80
 A turn belongs to the period it started in. A file with a budget that cannot be read (a limit that is not a
 number, a scope that is none of these) is refused as a whole, as with any other setting: a typo is not read as
 no limit. A running Workroom that finds its file in that state keeps the budgets it had and says so.
+A file caught half saved, blank for a moment, is no lifted limit either: the budgets go when it stays so for two seconds.
 
 **A workspace's budget counts its projects as they are now**, as the Usage page does when it shows one workspace: a
 project you put in brings what it has used in this period, and one you take out takes it along. A project's coordinator

@@ -131,6 +131,7 @@ mod glance;
 mod goals;
 mod going_round;
 mod guidance;
+mod half_saved;
 mod health;
 mod holds;
 mod how_runs;
@@ -1276,6 +1277,7 @@ pub struct Engine {
     agents: Mutex<(Seen, Arc<crate::settings::Agents>, Option<String>)>,
     /// Held while what a changed settings file no longer allows is taken back ([`Engine::agents`]).
     taking_back: taking_back::TakingBack,
+    half_saved: half_saved::HalfSaved,
     /// Tasks whose workflow is acting now (`actions/`): one chain of actions at a time for each.
     flowing: Mutex<HashSet<i64>>,
     /// How often a task was put into `flowing` or taken out of it, counted while `flowing` is held: a read that

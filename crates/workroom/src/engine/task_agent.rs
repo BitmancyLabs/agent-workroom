@@ -87,11 +87,18 @@ impl Engine {
                 break (now, taking);
             }
         };
+        let seen = Seen::of(&file);
         if now.0 == seen {
             return now.1.clone();
         }
+        let read = crate::settings::Settings::load();
+        // Caught while it is being saved: nothing of it is taken, and the next call reads it again.
+        let blank = read.as_ref().is_ok_and(|s| s.is_blank());
+        if Seen::of(&file) != seen || self.half_saved.waits(blank) {
+            return now.1.clone();
+        }
         let user_home = crate::paths::user_home();
-        let read = crate::settings::Settings::load().and_then(|s| {
+        let read = read.and_then(|s| {
             crate::settings::check_all(&s, None)?;
             let agents = crate::settings::Agents::of(&s, user_home.as_deref(), &self.home)?;
             // The projects this Workroom knows, besides the file's own: no login folder is in one.

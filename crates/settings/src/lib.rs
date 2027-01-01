@@ -127,6 +127,9 @@ mod entries;
 mod named;
 mod projects;
 
+/// What a saved file holds where nothing is set. A blank one is what an editor leaves for a moment while it saves.
+const NOTHING_SET: &str = "# Nothing is set here: Workroom uses its defaults.\n";
+
 /// What new work runs as when nobody chooses ([`Agents::default_word`]): the agent every project runs, or one that
 /// `agent.kinds` offers. It widens nothing (each one it may name is offered already, and "Before you start" lists
 /// them), so it does not ask again; it only says which of them a task gets when its form, webhook or schedule names
@@ -481,6 +484,11 @@ impl Settings {
         Ok(Settings { path, doc })
     }
 
+    /// Whether the file is not there or has nothing in it, not even a comment: as it is for a moment while an editor saves.
+    pub fn is_blank(&self) -> bool {
+        self.doc.to_string().trim().is_empty()
+    }
+
     /// A value from the file alone.
     pub fn file_value(&self, key: &str) -> Option<String> {
         item_at(&self.doc, key).and_then(plain)
@@ -785,7 +793,7 @@ impl Settings {
         }
     }
 
-    /// Write the file in one step: a new file beside it, then a rename.
+    /// Write the file in one step: a new file beside it, then a rename. One with nothing set says so, and is not blank.
     pub fn save(&self) -> Result<PathBuf, String> {
         let path = self
             .path
@@ -797,12 +805,12 @@ impl Settings {
             std::fs::create_dir_all(dir)
                 .map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
         }
-        basics::fsutil::write_atomic(
-            &path,
-            self.doc.to_string().as_bytes(),
-            basics::fsutil::WriteOpts::PLAIN,
-        )
-        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+        let text = match self.is_blank() {
+            true => NOTHING_SET.to_string(),
+            false => self.doc.to_string(),
+        };
+        basics::fsutil::write_atomic(&path, text.as_bytes(), basics::fsutil::WriteOpts::PLAIN)
+            .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
         Ok(path)
     }
 }
