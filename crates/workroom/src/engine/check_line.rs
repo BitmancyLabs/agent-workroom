@@ -132,6 +132,9 @@ fn cut_of(cut: &Cut, task: i64, what: &str) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct End {
     pub text: String,
+    /// The same with a short end of the output, for a run that passed and printed much (`check_fix::short_answer`): told
+    /// unless the agent asks for the long one.
+    pub short: Option<String>,
     pub state: &'static str,
 }
 
@@ -676,6 +679,7 @@ impl Lines {
                 if never {
                     r.stage = Stage::Ended(End {
                         text: format!("Run {n} was not made: it is not needed any more."),
+                        short: None,
                         state: "dropped",
                     });
                 }
@@ -1179,6 +1183,7 @@ impl Lines {
                 ) {
                     r.stage = Stage::Ended(End {
                         text: format!("Run {} (`{}`) was not made: your turn ended before it was its turn. Ask for it again if you still need it.", r.n, r.command),
+                        short: None,
                         state: "dropped",
                     });
                     dropped.push((r.n, r.command.clone()));
@@ -2254,6 +2259,7 @@ mod tests {
     fn passed(text: &str) -> End {
         End {
             text: text.into(),
+            short: None,
             state: "passed",
         }
     }
@@ -2407,7 +2413,11 @@ mod tests {
 
     fn ended(state: &'static str) -> End {
         let text = state.into();
-        End { text, state }
+        End {
+            text,
+            short: None,
+            state,
+        }
     }
 
     const LONG: Duration = Duration::from_secs(60);

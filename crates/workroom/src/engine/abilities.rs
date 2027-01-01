@@ -398,7 +398,7 @@ mod tests {
             skills: Some(suggestions::May::Others),
             pull_text: Some(String::new()),
             services: false,
-            wait_most: 300,
+            wait_most: messages::MAX_WAIT,
         }
     }
 

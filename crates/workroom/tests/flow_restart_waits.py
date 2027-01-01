@@ -159,7 +159,7 @@ def restart_waits(base, others):
             step_yaml("end", "End", "done"))})
         h.ok("POST", f"/api/projects/{p}/check-command", {"command": f"{GATE}; echo checked"})
         checked, gate = check_at_gate("While it waits")
-        own = h.new_task(p, 'say at work\nwaitfor go\nwrs [["run_check", {"command": "touch one.txt"}]]\nwrs [["run_check", {"command": "touch two.txt"}]]\nwrs [["wait_for", {"run": 1, "seconds": 300}]]\nwrs [["wait_for", {"run": 2, "seconds": 300}]]\nsay had its checks',
+        own = h.new_task(p, 'say at work\nwaitfor go\nwrs [["run_check", {"command": "touch one.txt"}]]\nwrs [["run_check", {"command": "touch two.txt"}]]\nwrs [["wait_for", {"run": 1}]]\nwrs [["wait_for", {"run": 2}]]\nsay had its checks',
                          title="Asks for a check", start=True)
         steps = h.new_task(p, "say at work\nwaitfor go\nsay a step ended", title="Runs a command", workflow="commands")
         working(own); working(steps)

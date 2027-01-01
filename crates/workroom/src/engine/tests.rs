@@ -972,6 +972,7 @@ fn what_waits_behind_a_quick_check_does_not_begin_when_a_stop_ends_it() {
     assert!(eng.check_line.stop_of(7, quick).load(Ordering::SeqCst));
     let end = |state| End {
         text: String::new(),
+        short: None,
         state,
     };
     eng.check_line.end(7, quick, end("error"));
@@ -1023,6 +1024,7 @@ fn a_quick_check_that_waits_to_begin_again_ends_with_the_turn() {
         assert_eq!((came, runs), (None, 1), "{waits_first}");
         let end = check_line::End {
             text: String::new(),
+            short: None,
             state: "error",
         };
         eng.check_line.end(7, n, end);
