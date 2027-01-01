@@ -1,5 +1,6 @@
 """The flow check's `budget_changed` part: a budget that was changed warns by its new limit, and turns allowed past what it
 counted before are none past what it counts now. `flow.py WORKROOM --only budget_changed` runs it alone."""
+# fits: crates/workroom/src/budgets/held.rs crates/workroom/src/budgets/mod.rs crates/workroom/src/engine/budgets.rs
 import signal
 from flowlib import check, idle, new_repo, until, Workroom
 
