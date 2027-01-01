@@ -15,7 +15,7 @@ import { useAppState } from "../lib/appState";
 import { placeName } from "../lib/chats";
 import { taskTitle, useHere } from "../lib/here";
 import { queryClient } from "../lib/query";
-import { later, reread, useLiveReread, type Later } from "../lib/soon";
+import { laterReread, useLiveReread, type Later } from "../lib/soon";
 import { ago, clockTime } from "../lib/time";
 import { Markdown } from "../lib/Markdown";
 import { AlwaysWhere } from "./AlwaysWhere";
@@ -48,7 +48,7 @@ const messagesKey = (id: number) => ["messages", id];
 // Several events in a row read an item's messages once (main.tsx calls this for each message event).
 const soon = new Map<number, Later>();
 export function messagesChanged(id: number) {
-  if (!soon.has(id)) soon.set(id, later(reread([messagesKey(id)]), { ms: 120, mode: "debounce" }));
+  if (!soon.has(id)) soon.set(id, laterReread([messagesKey(id)], { ms: 120, mode: "debounce" }));
   soon.get(id)!.soon();
 }
 export function useMessages(id: number, on = true) {

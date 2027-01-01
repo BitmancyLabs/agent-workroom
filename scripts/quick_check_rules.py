@@ -376,7 +376,7 @@ RULES = [
     (APP + "lib/here.ts", "page:page-beside-later"),
     (APP + "lib/commandWrites.ts", "web-lib.mjs"),
     (APP + "lib/newest.ts", "web-lib.mjs page:live page:setup"),
-    (APP + "lib/appState.ts", "page:live"),
+    *[(APP + "lib/" + name, "web-lib.mjs page:live") for name in ("appState.ts", "soon.ts")],
     (APP + "lib/acc*", "page:accounts page:local-models"),
     (APP + "lib/openSettings.ts", "page:settings-search page:tools"),
     (APP + "lib/setting*", "page:settings-search"),

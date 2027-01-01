@@ -1546,7 +1546,9 @@ The engine's work shares one database connection, one user at a time, so while o
 another program, everybody else waits behind it. What an open page shows (`GET /api/state` and `GET /api/tasks/N`) is
 therefore read on a second connection that cannot write (`page_reads.rs`): in the database's write-ahead mode a reader
 waits for no writer. Each call of it reads as of one moment. With the database held for 30 seconds these answers took up
-to 30 seconds before and 0.05 now. Changes, and the page's other answers, still wait.
+to 30 seconds before and 0.05 now. Changes, and the page's other answers, still wait. For live events a page asks for
+each of the two once at a time (a read with no answer for 30 seconds is waited for no longer), and after a slow answer
+rests about as long as it took, at most 5 seconds (`web-app/src/lib/soon.ts`); what the person does is read at once.
 
 **Finding what was said** (`engine/find_said.rs`) is one search, for the person's Ctrl K (`GET /api/find?q=WORDS`) and
 for the agents' `search_sessions` ([messages.md](messages.md#reading-other-sessions)). The two differ only in what
