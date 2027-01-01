@@ -638,7 +638,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    where that is so. Tasks merged earlier are looked at the same way after a
    start and once a day (`workroom.tidy`). The diff of a task whose worktree is gone is read in the project folder; a
    message to it makes worktree and branch again from the base branch. A discarded task's worktree is removed and its
-   branch kept, since its work is nowhere else.
+   branch kept, since its work is nowhere else. Where somebody deleted that branch, a message to the task begins it anew from
+   the base branch too; the person and the agent are told so, for each project, and the change is counted from there
+   (`engine/branch_gone.rs`).
    A Discard lets nothing go before what lies in the task's copies is saved (`engine/discard_keeps.rs`): on the
    branch, or, while two versions of a file are not combined, as one commit beside it on a branch `kept/...`, which
    the conversation, the record and the reopening name. Where that fails the Discard is refused, and names the folder,

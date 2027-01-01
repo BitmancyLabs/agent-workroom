@@ -1347,7 +1347,8 @@ impl Engine {
 
     /// Take a finished or discarded task up again, for a message the person sends it. A finished task's branch starts
     /// again from the tip of the base branch, which holds its earlier work, so what comes now is a new change on top
-    /// of it; a discarded task gets its worktree back, on its branch, with the work it had. The agent's conversation
+    /// of it; a discarded task gets its worktree back, on its branch, with the work it had, or is told that the branch was
+    /// deleted (`branch_gone.rs`). The agent's conversation
     /// goes on where it ended. An item of a workflow of the person's own that stands in a final step goes back to the
     /// step where its work is done (`reopen_in_workflow`), so the steps after that one run on the new change.
     /// `message` is what the person wrote: a merged task's later commits are named after it, as the new work it is.
@@ -1386,16 +1387,13 @@ impl Engine {
         self.make_way(&task)?;
         // Sandboxes made before this hold the files as they were.
         self.drop_task_lives(task_id);
-        self.parts_back(task_id)?;
-        let brought_back = !wt.is_dir();
-        if brought_back {
-            worktree::worktree_readd(&repo, &wt, &branch, &base).map_err(|e| {
-                no(
-                    409,
-                    format!("the task's worktree could not be made again: {e}"),
-                )
-            })?;
-        }
+        let (brought_back, gone) = self.copy_again(&task, &project).map_err(|e| {
+            no(
+                409,
+                format!("the task's worktree could not be made again: {e}"),
+            )
+        })?;
+        let parts_gone = self.parts_back(task_id)?;
         let short = |s: &str| s[..s.len().min(10)].to_string();
         // One ended with nothing to bring in starts again from the newest base too: it had no work of its own.
         let was_merged = state == TaskState::Merged;
@@ -1453,27 +1451,8 @@ impl Engine {
                 conflicts,
             )
         } else {
-            let base_sha = task["base_sha"].as_str().unwrap_or("").to_string();
-            let (person, agent) = self.lies_beside(task_id)?.unwrap_or_else(|| {
-                let with = ", with the work it had";
-                match self.lies_aside(task_id) {
-                    // Not all of it was saved on the branch.
-                    Some(at) => (
-                        format!("{with} saved there. Its folder from before is at {at}."),
-                        format!("{with} saved there; files that were not saved are not in it."),
-                    ),
-                    None => (
-                        format!("{with} when the task was discarded."),
-                        format!("{with} then."),
-                    ),
-                }
-            });
-            (
-                format!("Reopened. The worktree is back on {branch}{person}"),
-                format!("This task was discarded and is now taken up again: its working folder is back on its branch{agent}"),
-                base_sha,
-                Vec::new(),
-            )
+            let back = self.returned(&task, gone.as_ref(), &parts_gone)?;
+            (back.person, back.agent, back.base_sha, Vec::new())
         };
         let head = worktree::head(&wt).map_err(|e| no(500, e))?;
         self.db(|c| {

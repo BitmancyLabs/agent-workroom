@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "03:30",
+  "kind": "fixed",
+  "title": "A discarded task says when its work is gone",
+  "body": "You can write to a discarded task to take it up again. If you deleted its branch in the meantime, its work is gone. The task said all the same that its work was back, to you and to the agent. Now it says what is true, and that it starts again from the project as it is.",
+  "open": "",
+  "moved": []
+}

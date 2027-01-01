@@ -35,7 +35,7 @@ const READS_ALL: [(&str, usize, &str); 16] = [
         "which organization a row is in, and the rules that go with a project",
     ),
     (
-        "engine/parts_worktrees.rs",
+        "engine/branch_gone.rs",
         1,
         "the parts of one task that was discarded with them",
     ),

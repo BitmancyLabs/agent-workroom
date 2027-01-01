@@ -84,6 +84,7 @@ mod base_remote;
 mod before_start;
 mod begun_from;
 mod big_copy;
+mod branch_gone;
 mod budgets;
 mod cargos;
 mod chat_files;

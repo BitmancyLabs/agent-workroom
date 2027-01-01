@@ -115,40 +115,4 @@ impl Engine {
         }
         Ok(())
     }
-
-    /// A discarded task is taken up again: so are its parts, each back on its branch with the work it had. Those of a
-    /// task that was not discarded are there already, or are made again with its turn ([`Engine::parts_again`]).
-    pub(super) fn parts_back(&self, task_id: i64) -> R<()> {
-        let gone = self.db(|c| {
-            db::rows(
-                c,
-                "SELECT * FROM tasks WHERE part_of = ?1 AND state = 'discarded' ORDER BY project_id",
-                params![task_id],
-            )
-        })?;
-        for part in gone {
-            let text = |key: &str| part[key].as_str().unwrap_or("");
-            self.make_way(&part)?;
-            // One of a task that was discarded before it started has no work, and gets its worktree at the start.
-            if !text("branch").is_empty() && !has_worktree(&part) {
-                let project = self.row("projects", part["project_id"].as_i64().unwrap_or(0))?;
-                worktree::worktree_readd(
-                    Path::new(project.folder()),
-                    Path::new(text("worktree")),
-                    text("branch"),
-                    project.base_branch(),
-                )
-                .map_err(|e| {
-                    let name = project["name"].as_str().unwrap_or("");
-                    no(
-                        409,
-                        format!("the task's copy of {name} could not be made again: {e}"),
-                    )
-                })?;
-            }
-            let id = part["id"].as_i64().unwrap_or(0);
-            self.db(|c| task_state(c, id, TaskState::New, ""))?;
-        }
-        Ok(())
-    }
 }
