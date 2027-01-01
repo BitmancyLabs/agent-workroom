@@ -46,16 +46,17 @@ impl Again {
             && self.failed.iter().all(|n| checks.iter().any(|r| &r.1 == n))
     }
 
-    /// "1 check did not pass (flow)", for what failed the first time.
+    /// "1 check did not pass (flow)", for what failed the first time; without the names where they were taken out
+    /// (`pull_follow::without_names`).
     pub(in crate::engine) fn first_time(&self) -> String {
-        format!(
-            "{} did not pass ({})",
-            match self.failed.len() {
-                1 => "1 check".to_string(),
-                n => format!("{n} checks"),
-            },
-            self.failed.join(", ")
-        )
+        let checks = match self.failed.len() {
+            1 => "1 check".to_string(),
+            n => format!("{n} checks"),
+        };
+        if self.failed.iter().all(String::is_empty) {
+            return format!("{checks} did not pass");
+        }
+        format!("{checks} did not pass ({})", self.failed.join(", "))
     }
 }
 

@@ -720,6 +720,7 @@ pub const ACTIONS: &[Action] = &[
     // A project's coordinator (engine/leads.rs).
     a("lead.set", "set the coordinator of project {name}"),
     a("lead.wake", "gave the coordinator news of project {project}"),
+    a("lead.wait", "news waits for the coordinator: {why}"),
     a("lead.skip", "kept news from the coordinator: nothing changed"),
     a("lead.capped", "kept news for the coordinator's next turn: {wakes} a day"),
     a("lead.restart", "started a task of the coordinator's again: {text}"),

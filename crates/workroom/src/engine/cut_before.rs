@@ -54,8 +54,9 @@ pub(super) fn messages_back_in(c: &Connection, turn: i64, woken: &[i64]) -> Resu
         // as nothing new (`leads.rs`).
         let sql = "UPDATE projects SET lead_seen = '' WHERE lead_task = (SELECT s.task_id FROM turns u \
                    JOIN sessions s ON s.id = u.session_id WHERE u.id = ?1) AND EXISTS (SELECT 1 FROM messages m \
-                   WHERE m.to_task = lead_task AND m.state = 'waiting' AND m.from_actor IN (?2, ?3))";
-        db::exec(c, sql, params![turn, leads::NEWS, leads::NEWS_WAITS])?;
+                   WHERE m.to_task = lead_task AND m.state = 'waiting' AND m.from_actor IN (?2, ?3, ?4))";
+        let news = [leads::NEWS, leads::NEWS_WAITS, leads::NEWS_KEPT];
+        db::exec(c, sql, params![turn, news[0], news[1], news[2]])?;
     }
     let sql = "UPDATE crossings SET told_turn = 0 WHERE told_turn = ?1";
     db::exec(c, sql, params![turn]).map(|_| ())

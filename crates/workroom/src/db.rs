@@ -914,6 +914,8 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         ("projects", "lead_on", "INTEGER NOT NULL DEFAULT 0"),
         ("projects", "lead_task", "INTEGER NOT NULL DEFAULT 0"),
         ("projects", "lead_wakes", "INTEGER NOT NULL DEFAULT 24"),
+        // when it last read where all tasks stand (`project_status`); 0 for never
+        ("projects", "lead_read_ts", "INTEGER NOT NULL DEFAULT 0"),
         // when the person paused the project, and when they archived it (`engine/project_controls.rs`); 0 when not
         ("projects", "paused_ts", "INTEGER NOT NULL DEFAULT 0"),
         ("projects", "archived_ts", "INTEGER NOT NULL DEFAULT 0"),

@@ -53,7 +53,7 @@ both are finished. That is easier when the agents know of it while they work, so
   ([messages.md](messages.md)). No turn starts for it, and nothing is held up. In a step whose agent only reads the work,
   the word waits for the next turn that may change it. An agent that reads conversations finds the line only where it may
   read the other task too.
-- The project's coordinator is told when it made or messaged one of the two.
+- The project's coordinator is told, with its next turn, when it made or messaged one of the two.
 
 Whoever makes a task can say beforehand which files or folders it is to change (`changes`, at most 10). The task's
 Details show them, `list_peers` and `project_status` give them to the agents, and a coordinator that makes a task hears

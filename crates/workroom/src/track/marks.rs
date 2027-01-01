@@ -102,6 +102,11 @@ fn last(before: &[Before], f: impl Fn(&Before) -> bool) -> Option<i64> {
     found.map(|b| b.turn)
 }
 
+/// Whether the way from one step to another of a workflow, as it was read, leads back into work.
+pub fn leads_back(parsed: &Value, from: &str, to: &str) -> bool {
+    Steps::of(parsed).back(from, to)
+}
+
 /// The steps of a workflow: how far each is from its end, and what an outcome leads to.
 struct Steps {
     order: Vec<String>,

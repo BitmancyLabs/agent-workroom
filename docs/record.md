@@ -355,6 +355,7 @@ prints it as it is. Another document that names an action names one of these.
 | `file.remove` | took {name} out of the files of project {project} | Workroom |
 | `lead.set` | set the coordinator of project {name} | Workroom |
 | `lead.wake` | gave the coordinator news of project {project} | Workroom |
+| `lead.wait` | news waits for the coordinator: {why} | Workroom |
 | `lead.skip` | kept news from the coordinator: nothing changed | Workroom |
 | `lead.capped` | kept news for the coordinator's next turn: {wakes} a day | Workroom |
 | `lead.restart` | started a task of the coordinator's again: {text} | Workroom |
