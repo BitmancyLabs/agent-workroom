@@ -82,14 +82,15 @@ struct Timer {
     next: Option<i64>,
     /// The last time that was let pass, when one was.
     missed: Option<i64>,
-    /// What the clock said at the last look, and the newest time that was due then or before: it fires no more.
+    /// What the clock said at the last look, and the time that fired last: it fires no more.
     seen: i64,
     done: Option<i64>,
 }
 
 impl Timer {
-    /// The clock was put back: the next time is worked out from what it says now. A time that was done is not done
-    /// again when only a little was taken back; after more, the clock was wrong when it was done.
+    /// The clock was put back: the next time is worked out from what it says now. A time that fired does not fire
+    /// again when only a little was taken back; after more, the clock was wrong when it fired. One that was only let
+    /// pass is still to come.
     fn clock_went_back(&mut self, now: i64, next_after: impl Fn(i64) -> Option<i64>) {
         self.done = self.done.filter(|done| done - now <= GRACE);
         self.next = next_after(self.done.map_or(now, |done| done.max(now)));
@@ -134,7 +135,6 @@ fn look(
     let newest = std::iter::successors(later(&at.max(now - GRACE - 1)), later)
         .last()
         .unwrap_or(at);
-    t.done = Some(newest);
     t.next = next_after(now);
     if newest > at || now - at > GRACE {
         t.missed = Some(at);
@@ -142,6 +142,7 @@ fn look(
     if now - newest > GRACE {
         Due::Missed(at)
     } else {
+        t.done = Some(newest);
         Due::Fire(newest)
     }
 }
@@ -1052,6 +1053,21 @@ mod tests {
         assert_eq!(look(&mut timer, "a", nine - 1740, next), Due::No);
         assert_eq!(timer.as_ref().unwrap().next, Some(nine));
         assert_eq!(timer.as_ref().unwrap().missed, None);
+        assert_eq!(look(&mut timer, "a", nine + 3, next), Due::Fire(nine));
+    }
+
+    /// The same where it is put right to a few minutes before the time, which did not fire and so is not done.
+    #[test]
+    fn a_time_let_pass_by_a_wrong_clock_fires_also_when_it_is_put_right_shortly_before() {
+        let line = Cron::parse("0 9 * * *").unwrap();
+        let next = |t: i64| line.next_after(t, &jiff::tz::TimeZone::UTC);
+        let nine = cron::utc(2026, 3, 9, 9, 0);
+        let mut timer = None;
+        assert_eq!(look(&mut timer, "a", nine - 300, next), Due::No);
+        assert_eq!(look(&mut timer, "a", nine + 3600, next), Due::Missed(nine));
+        assert_eq!(look(&mut timer, "a", nine - 200, next), Due::No);
+        let t = timer.clone().unwrap();
+        assert_eq!((t.next, t.missed), (Some(nine), None), "still to come");
         assert_eq!(look(&mut timer, "a", nine + 3, next), Due::Fire(nine));
     }
 
