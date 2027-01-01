@@ -17,6 +17,7 @@ one changes nothing else.
 | Interrupted | Workroom was stopped (or killed) while an item's turn ran, the third turn of its conversation in a row that a stop cut. Its work so far is kept; a follow-up goes on. A turn cut once or twice goes on by itself and tells nothing. | The item |
 | Held for you | A message between agents is held for you, or one to another project waits for your yes ([messages.md](messages.md)). The notification says whether it still waits. | The item it was sent to; for one to another project, the item that asks |
 | Budget | A budget passed its warning mark (once per budget and period, [budgets.md](budgets.md)). | The item whose turn passed it |
+| Sign-in | The sign-in of an account that tasks can run as ends in 3 days or less, and once more when it ends in 24 hours or less: two for one end at most, and only the second where Workroom first sees it that late. Only where the account's program says when its sign-in ends. In an organization that may use the account. | The Accounts page |
 | New item | A schedule or a webhook made an item ([intake.md](intake.md)). | The item |
 | What's new | Workroom was updated and has changes you will notice (see below). | The What's new window |
 | Team chat | A team chat's round ended by itself: settled, stopped at its limit of answers, or an agent could not answer ([team-chats.md](team-chats.md)). Its agents' own chats tell nothing of their own. | The team chat |
@@ -31,7 +32,8 @@ An item you put aside (below) tells you nothing until it is back. When its time 
 Each is written once, where it happens, so a restart tells nothing again. One that tells of what is settled since
 counts as read by itself: an ask answered, or cancelled when its turn was stopped or cut, a choice between two
 versions of a file once it is made, and an item told ready, failed, interrupted or made that has since been merged,
-discarded or set to work again. A turn you stopped yourself tells you nothing. A notification about what you have open in front of you (the item's page, the team chat) counts as read
+discarded or set to work again. So does one about a sign-in once the program names a later end (it is asked every hour
+while the end is near), or once no task can run as the account, also where its program was not found as the settings were read. What was told is not told again for the same end. A turn you stopped yourself tells you nothing. A notification about what you have open in front of you (the item's page, the team chat) counts as read
 at once. Workroom keeps the newest 500.
 
 ## Put aside until later

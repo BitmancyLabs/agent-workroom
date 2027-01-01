@@ -141,7 +141,7 @@ def one_version_first(base, others):
                   f"{what}: once {how} made one of the two, the check runs on that commit", json.dumps([last, d.head(t), d.why(t)])[:1200])
 
 
-# fits: crates/workroom/src/engine/tasks.rs crates/workroom/src/engine/quick_after.rs crates/workroom/src/engine/check.rs
+# fits: crates/workroom/src/engine/tasks.rs crates/workroom/src/engine/updating.rs crates/workroom/src/engine/quick_after.rs crates/workroom/src/engine/check.rs
 # seconds: 15
 def one_version_first_update(base, others):
     """Update pressed while the quick check runs, which reads the folder that has the marks now: it is ended, and its note

@@ -211,7 +211,7 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
       <SettingsSearch id="settings-find" label="Search settings" value={typed} onChange={setTyped} found={total} />
       <RestartBar id="settings-restart" waiting={waiting.length} />
       <ConsentNote id="settings-consent" needed={!!v.consent_needed} before={closeSettings} />
-      <div id="settings-levels-note" className="dim small" hidden={finding}>
+      <div id="settings-levels-note" className="dim small settings-scope" hidden={finding}>
         <p>{"These are this computer's settings, for every project. A project's own settings, and each value's level, are in that project's settings."}</p>
         <details><summary className="cursor-pointer">How levels work</summary><div className="mt-2"><LevelsPicture here="computer" id="settings-levels-picture" /></div></details>
       </div>

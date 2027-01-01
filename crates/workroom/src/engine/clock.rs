@@ -103,6 +103,8 @@ impl Engine {
                     seen.stamp(now());
                     // "Always allow" answers for a project whose days are over.
                     engine.lapse_tick(clock());
+                    // Accounts whose sign-in ends soon, asked on a thread of its own.
+                    engine.sign_ins_tick(clock());
                     seen.stamp(now());
                     // Tasks whose maker has looked and left them, or has gone quiet: they are the person's now.
                     engine.moves_tick();

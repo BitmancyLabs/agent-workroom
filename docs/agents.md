@@ -282,7 +282,8 @@ same login. It need not be there yet: the program makes it when you sign in.
 Workroom's (below); or run the command it shows, with the account's folder in it, in your own terminal on the machine
 Workroom runs on. Workroom never copies, collects or passes on a sign-in, for an account as for the default login. Whether an account is signed in is asked as the Agents page asks it (below), with the account's
 variable set for that one command: `claude auth status` for Claude Code, and for Copilot CLI the shape of the
-account's own `config.json` (below).
+account's own `config.json` (below). Where the program says when a sign-in ends, the bell tells of it 3 days and a day
+before ([notices.md](notices.md)).
 
 **A task runs as one account or not at all.** Name the account in `agent.kinds` and the New task form offers it by
 its label; "Before you start" asks again first, naming the account and its sign-in file. The task's sandbox is shown
