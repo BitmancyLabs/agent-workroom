@@ -39,8 +39,9 @@ env:
 # even digit and one of the others; the rest wait in a line of their own, where they take no runner. GitHub gives an
 # account a fixed number of runners and the merge queue no right of way: eight such checks at a time once kept a group
 # of the queue, whose every test had passed, waiting for a runner until its hour was over. `queue: max` keeps up to 100
-# runs waiting, in the order they came; without it a newer run cancels the one that waits. GitHub takes it only where
-# a run does not cancel the one in progress, so the jobs of a check nobody waits for end by scripts/ci_still_wanted.sh.
+# runs waiting, mostly in the order they came; without it a newer run cancels the one that waits. GitHub takes it only
+# where a run does not cancel the one in progress, so the jobs of a check nobody waits for end by
+# scripts/ci_still_wanted.sh.
 concurrency:
   group: >-
     ${{ !startsWith(github.ref, 'refs/heads/workroom-check/') && format('ci-{0}', github.ref)
