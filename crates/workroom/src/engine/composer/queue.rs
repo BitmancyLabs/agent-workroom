@@ -82,7 +82,7 @@ impl Engine {
         let Some(row) = row else {
             return Err(no(404, "that message is not waiting any more"));
         };
-        self.told_first_stays(task_id, &Extra::whole_in(&row));
+        self.told_first_stays(task_id, &Extra::whole_in(&row).preface);
         self.line_message_dropped(task_id)?;
         self.happened(
             "person",
@@ -326,7 +326,7 @@ impl Engine {
 
     /// A waiting message could not go: the page puts its words, and the places it replies to, back in the box.
     fn message_back(&self, task_id: i64, why: &str, text: &str, extra: &Extra) {
-        self.told_first_stays(task_id, extra);
+        self.told_first_stays(task_id, &extra.preface);
         let mut note = json!({"text": format!("A waiting message could not be sent: {why}. It is back in the box."), "error": true, "text_back": text});
         if !extra.marks.is_empty() {
             note["marks_back"] = extra.marks_stored();
@@ -373,7 +373,7 @@ impl Engine {
         // What the message was kept with joins it below, with what others that wait were.
         extra.preface = from_line.map_or("", |(_, preface)| preface).to_string();
         extra.from_line = from_line.is_some();
-        let first = self.with_told_first(task_id, &mut extra);
+        let first = self.with_told_first(task_id, &text, &mut extra);
         let told = self.choice_with_message(task_id, &mut extra);
         let started = self.author_session(task_id).and_then(|s| {
             self.begin_turn_with(s["id"].as_i64().unwrap_or(0), &text, "person", extra)

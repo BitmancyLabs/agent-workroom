@@ -30,17 +30,35 @@ impl Engine {
     }
 
     /// Put them before what `extra` tells already, for a message that goes now. Gives them, for [`Self::first_was_told`].
-    /// Not with what Workroom asks for itself.
-    pub(super) fn with_told_first(&self, task_id: i64, extra: &mut Extra) -> Vec<(i64, String)> {
+    /// Not with what Workroom asks for itself, nor with a command of the agent's (`/compact`), which words before it would
+    /// make a message: they wait for the next one.
+    pub(super) fn with_told_first(
+        &self,
+        task_id: i64,
+        text: &str,
+        extra: &mut Extra,
+    ) -> Vec<(i64, String)> {
         if extra.ask != crate::engine::writer::Ask::Nothing {
             return Vec::new();
         }
-        let first = self.told_first(task_id);
+        let mut first = self.told_first(task_id);
+        if rest::is_agent_command(text) {
+            // Nor is it asked to combine files in those words. What is kept with the command itself outlasts it.
+            extra.told_combine = Told::Nothing;
+            first.retain(|(id, _)| Some(*id) == extra.queued);
+            let fresh = self.kept_with_message(task_id, &std::mem::take(&mut extra.preface));
+            for words in first.into_iter().map(|(_, words)| words).chain([fresh]) {
+                self.told_first_stays(task_id, &words);
+            }
+            return Vec::new();
+        }
+        // Once, also where a command left them for the next message and waits still.
+        let mut seen = HashSet::new();
         // They stand there already where the turn waited in line since.
         let mut told: Vec<&str> = first
             .iter()
             .map(|(_, words)| words.as_str())
-            .filter(|words| !has_paragraphs(&extra.preface, words))
+            .filter(|words| seen.insert(*words) && !has_paragraphs(&extra.preface, words))
             .collect();
         if !told.is_empty() {
             told.insert(0, SINCE);
@@ -86,9 +104,9 @@ impl Engine {
     }
 
     /// A message leaves the task without going to an agent: what it had to tell first waits for the next one.
-    pub(super) fn told_first_stays(&self, task_id: i64, extra: &Extra) {
-        if !extra.preface.is_empty() {
-            self.flow_keep(task_id, TAKEN_BACK, &json!({"preface": extra.preface}));
+    pub(super) fn told_first_stays(&self, task_id: i64, words: &str) {
+        if !words.is_empty() {
+            self.flow_keep(task_id, TAKEN_BACK, &json!({"preface": words}));
         }
     }
 
@@ -129,7 +147,7 @@ mod tests {
 
     fn told(e: &Engine, turn: i64) -> String {
         let mut extra = Extra::default();
-        let first = e.with_told_first(1, &mut extra);
+        let first = e.with_told_first(1, "go on", &mut extra);
         e.first_was_told(1, turn, &first);
         extra.preface
     }
@@ -143,14 +161,14 @@ mod tests {
             ask: crate::engine::writer::Ask::Combine,
             ..Extra::default()
         };
-        assert!(e.with_told_first(1, &mut asks).is_empty() && asks.preface.is_empty());
+        assert!(e.with_told_first(1, "go on", &mut asks).is_empty() && asks.preface.is_empty());
         // As its place in the line tells it already.
         let mut there = Extra {
             preface: format!("{MERGED}\n\nThe person chose go."),
             ..Extra::default()
         };
         let was = there.preface.clone();
-        assert_eq!(e.with_told_first(1, &mut there).len(), 1);
+        assert_eq!(e.with_told_first(1, "go on", &mut there).len(), 1);
         assert_eq!(there.preface, was);
         assert!(told(&e, 7).contains(MERGED));
         assert_eq!(told(&e, 8), "");
@@ -169,6 +187,35 @@ mod tests {
             (told(&e, 9), e.queued(1).unwrap().len()),
             (String::new(), 1)
         );
+    }
+
+    /// Words before it would make a command of the agent's a message: it goes bare, and the next message tells them.
+    #[test]
+    fn a_command_of_the_agent_stays_one_and_leaves_what_is_told_first_to_the_next_message() {
+        let (_dir, e, a, _) = two_wait("told-first-command");
+        let words = e.queued_drop(1, a).map(|_| told(&e, turn_line::IN_LINE));
+        assert!(words.unwrap().contains(MERGED));
+        // Written now, with the words of a reopening of its own or none; and sent from among those that wait.
+        for fresh in ["", MERGED] {
+            let mut extra = Extra {
+                preface: fresh.into(),
+                ..Extra::default()
+            };
+            assert!(e.with_told_first(1, "/compact", &mut extra).is_empty());
+            assert_eq!(extra.text_after("/compact", true), "/compact");
+        }
+        assert_eq!(told(&e, 7).matches(MERGED).count(), 1);
+        assert_eq!(told(&e, 8), "");
+        let (_dir, e, a, _) = two_wait("told-first-command-waits");
+        let mut extra = Extra {
+            queued: Some(a),
+            ..Extra::default()
+        };
+        assert!(e.with_told_first(1, "/compact", &mut extra).is_empty());
+        assert_eq!(told(&e, turn_line::IN_LINE).matches(MERGED).count(), 1);
+        e.db(|c| take_queued(c, a)).unwrap();
+        assert_eq!(told(&e, 7).matches(MERGED).count(), 1);
+        assert_eq!(told(&e, 8), "");
     }
 
     #[test]
@@ -196,7 +243,7 @@ mod tests {
         assert_eq!(e.kept_with_message(1, &words), "");
         // Nor with what another message keeps.
         let mut of_others = Extra::default();
-        e.with_told_first(1, &mut of_others);
+        e.with_told_first(1, "go on", &mut of_others);
         assert_eq!(e.kept_with_message(1, &of_others.preface), "");
     }
 }
