@@ -286,8 +286,9 @@ pub fn meter_cut_in(tx: &Connection, turn_id: i64, state: &str, now: i64) -> Res
     Ok(())
 }
 
-/// The turns that were running when the last Workroom ended.
+/// The turns that were running when the last Workroom ended, and the searches.
 pub fn meter_recover(conn: &Connection, now: i64) -> Result<(), String> {
+    searches_cut(conn, now)?;
     for row in db::rows(
         conn,
         "SELECT turn_id FROM meter WHERE state = 'running'",
