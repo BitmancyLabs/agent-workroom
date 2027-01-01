@@ -250,7 +250,8 @@ pub(super) fn decide(asked: &Asked, now: &Standing) -> Gate {
                 .into(),
         );
     }
-    let command = rules::command_of(&asked.tool, &asked.input);
+    let (command, rules) =
+        &rules::command_and_rules(&asked.tool, &asked.input, rules, now.read_only);
     if now.read_only {
         if !now.sandboxed {
             if let Some(why) = rules::read_only_refuses(&asked.tool, command.as_deref()) {
@@ -718,6 +719,169 @@ mod tests {
         assert!(said(decide(&command.1, &cases[1].2)).contains("a broken file"));
         assert!(said(decide(&edit.1, &cases[2].2)).contains("plan mode"));
         assert!(matches!(decide(&edit.0, &cases[3].2), Gate::Deny(_)));
+    }
+
+    const READS: &str = "++++++--- ++++++--- ++++++---";
+    const GIT: &str = "??++++--- ++++++--- ---------";
+    const NAMED: &str = "?+++++--- --------- ---------";
+    const ASKS: &str = "??++++--- --------- ---------";
+    const NEVER: &str = "--------- --------- ---------";
+    /// What was decided of a line in `command` ([`signs`]) and offered for it on Jan 1 2027, before `CommandLine` was
+    /// read: as one line, and split at its spaces into a list of words.
+    #[rustfmt::skip]
+    const LINES: [(&str, [(&str, &str); 2]); 15] = [
+        ("ls", [(READS, "ls"), (READS, "ls")]),
+        ("git status", [(GIT, "git status"), (GIT, "git status")]),
+        ("npm test", [(NAMED, "npm test"), (NAMED, "npm test")]),
+        ("npm test -- a", [(NAMED, "npm test"), (NAMED, "npm test")]),
+        ("cd app && npm test", [(NAMED, "npm test"), (READS, "cd app")]),
+        ("npm test && rm x", [(ASKS, "npm test, rm x"), (NAMED, "npm test")]),
+        ("npm test | tee out", [(ASKS, "npm test, tee out"), (NAMED, "npm test")]),
+        ("npm test > out", [(ASKS, ""), (NAMED, "npm test")]),
+        ("npm test $X", [(ASKS, ""), (NAMED, "npm test")]),
+        ("npm test $(x)", [(ASKS, ""), (NAMED, "npm test")]),
+        ("npm test\nrm x", [(ASKS, "npm test, rm x"), (ASKS, "")]),
+        ("X=1 npm test", [(ASKS, ""), (ASKS, "")]),
+        ("npm testing", [(ASKS, "npm testing"), (ASKS, "npm testing")]),
+        ("bash -c \"npm test\"", [(ASKS, ""), (ASKS, "")]),
+        ("npm test /run/workroom-login/credentials.json", [(NEVER, "npm test"), (NEVER, "npm test")]),
+    ];
+
+    fn acp_run(input: Value) -> Asked {
+        both("Bash", json!({}), "execute", input).1
+    }
+
+    /// Antigravity CLI's request to run `line`.
+    fn agy(line: &str) -> Asked {
+        acp_run(json!({"CommandLine": line, "WaitMsBeforeAsync": 5000, "toolSummary": "Look"}))
+    }
+
+    fn granted(tool: &str, words: &[&str]) -> Vec<rules::Grant> {
+        let grant = |w: &&str| rules::Grant {
+            prefix: w.to_string(),
+            ..rules::Grant::task(tool)
+        };
+        words.iter().map(grant).collect()
+    }
+
+    /// What is decided of a request, a sign for each case (`?` asks, `+` goes ahead, `-` is refused). Three groups: a
+    /// usual turn, one that only reads in a sandbox, one that only reads without. In each, the rule on commands at ask,
+    /// allow and deny; for each rule nothing allowed always, "npm test", and every command.
+    fn signs(asked: &Asked) -> String {
+        let mut out = Vec::new();
+        for (read_only, sandboxed) in [(false, true), (true, true), (true, false)] {
+            let mut group = String::new();
+            for commands in [
+                rules::Answer::Ask,
+                rules::Answer::Allow,
+                rules::Answer::Deny,
+            ] {
+                for words in [&[][..], &["npm test"], &[""]] {
+                    let grants = granted(&asked.tool, words);
+                    let rules = rules::Rules {
+                        commands,
+                        ..Default::default()
+                    };
+                    let mut now = standing("ask", read_only, Ok(rules));
+                    (now.grants, now.sandboxed) = (&grants, sandboxed);
+                    group.push(match decide(asked, &now) {
+                        Gate::Ask => '?',
+                        Gate::Allow(_) => '+',
+                        Gate::Deny(_) => '-',
+                    });
+                }
+            }
+            out.push(group);
+        }
+        out.join(" ")
+    }
+
+    /// The words offered for "always allow" where nothing is allowed yet, and the commands that would keep asking.
+    fn offered(asked: &Asked, rules: rules::Rules) -> (Vec<String>, Vec<String>) {
+        let mut request = json!({});
+        say_offer(&mut request, &asked.tool, &asked.input, &(vec![], rules));
+        let list = |v: &Value| serde_json::from_value(v.clone()).unwrap();
+        (list(&request["prefixes"]), list(&request["still_asks"]))
+    }
+
+    /// A command as Claude Code, Copilot CLI and Pi ask for it is decided and offered as before.
+    #[test]
+    fn a_command_not_from_antigravity_is_decided_and_offered_as_before() {
+        for (line, [as_line, as_words]) in LINES {
+            let words: Vec<&str> = line.split(' ').collect();
+            let input = json!({ "command": line });
+            let (claude, acp) = both("Bash", input.clone(), "execute", input);
+            let shell = acp_run(json!({"command": ["bash", "-lc", line]}));
+            let list = acp_run(json!({ "command": words }));
+            for (asked, before) in [
+                (claude, as_line),
+                (acp, as_line),
+                (shell, as_line),
+                (list, as_words),
+            ] {
+                let (words, still_asks) = offered(&asked, Default::default());
+                let now = (&signs(&asked)[..], &words.join(", ")[..]);
+                assert_eq!(now, before, "{:?}", asked.input);
+                assert!(still_asks.is_empty(), "{:?}", asked.input);
+            }
+        }
+    }
+
+    /// What is offered on Antigravity CLI's command, once allowed, lets that very line through, and of the other lines
+    /// none that `command` does not under `rules.read_commands = ask`. Allowed on Claude Code's request, it lets none.
+    #[test]
+    fn the_words_offered_on_a_command_line_let_it_through_and_nothing_wider() {
+        let strict = rules::Rules {
+            read_commands: false,
+            ..Default::default()
+        };
+        let goes = |asked: &Asked, grants: &[rules::Grant], rules: &rules::Rules| {
+            let mut now = standing("ask", false, Ok(rules.clone()));
+            now.grants = grants;
+            matches!(decide(asked, &now), Gate::Allow(_))
+        };
+        let usual = rules::Rules::default();
+        for (line, _) in LINES.into_iter().filter(|l| l.1[0].0 != NEVER) {
+            let as_command = |l: &str| acp_run(json!({ "command": l }));
+            let (words, still_asks) = offered(&agy(line), usual.clone());
+            assert_eq!(
+                (words.clone(), still_asks),
+                offered(&as_command(line), strict.clone())
+            );
+            let words: Vec<&str> = words.iter().map(String::as_str).collect();
+            let given = granted("acp:execute", &words);
+            assert_eq!(goes(&agy(line), &given, &usual), !given.is_empty());
+            assert!(!goes(&agy(line), &granted("Bash", &words), &usual));
+            for (other, _) in LINES {
+                assert_eq!(
+                    goes(&agy(other), &given, &usual),
+                    goes(&as_command(other), &given, &strict),
+                    "{words:?}: {other}"
+                );
+            }
+        }
+        // A line of several asks for each of its commands, one that only reads too.
+        assert_eq!(
+            offered(&agy("cd app && npm test"), usual).0,
+            ["cd app", "npm test"]
+        );
+    }
+
+    /// Of Antigravity CLI's commands only those an "always allow" names by its words are decided otherwise than before
+    /// `CommandLine` was read, and only in a usual turn whose rule asks.
+    #[test]
+    fn only_words_allowed_always_let_a_command_line_through() {
+        let mut differ = Vec::new();
+        for (line, [(as_command, _), _]) in LINES {
+            // Every line asked, whatever it was, but the one that names the sign-in.
+            let before = if as_command == NEVER { NEVER } else { ASKS };
+            let now = signs(&agy(line));
+            if now != before {
+                assert_eq!(now, NAMED, "{line}");
+                differ.push(line);
+            }
+        }
+        assert_eq!(differ, ["npm test", "npm test -- a"]);
     }
 
     /// The sign-in is looked for in everything an ACP request names, its title and places too, not only its input.

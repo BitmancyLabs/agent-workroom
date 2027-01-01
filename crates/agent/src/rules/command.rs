@@ -22,10 +22,15 @@ pub fn command_tool(protocol: crate::kinds::Protocol) -> &'static str {
 /// run as they are: it becomes the line that runs exactly those words, each quoted where the shell would read more
 /// into it (`quote_word`). So a `;` or `|` given as a word of its own is a word, never the end of a command, and the
 /// rules judge the one program the list runs (`["find", ".", ";", "ls", "-delete"]` is `find . ';' ls -delete`).
-/// Where `args` stands beside `command`, they are its words, as far as they are plain.
+/// Where `args` stands beside `command`, they are its words, as far as they are plain. Antigravity CLI's `CommandLine`
+/// is read too ([`antigravity_line`]); what may let such a line through is for [`command_and_rules`] to say.
 pub fn command_of(tool: &str, input: &serde_json::Value) -> Option<String> {
     if !runs_command(tool) {
         return None;
+    }
+    // Beside a `command` too: which of the two would run is not known, so neither is read.
+    if tool == "acp:execute" && input.get("CommandLine").is_some() {
+        return antigravity_line(tool, input).map(str::to_string);
     }
     use serde_json::Value;
     match (&input["command"], &input["args"]) {
@@ -60,6 +65,42 @@ pub fn command_of(tool: &str, input: &serde_json::Value) -> Option<String> {
             .map(|w| w.join(" ")),
         _ => None,
     }
+}
+
+/// The line of a request as Antigravity CLI sends it, when it holds nothing but the fields known of it, each of its
+/// kind: any other field (a folder, a shell) could change what runs, so then no command is read and it asks.
+/// Version 1.6.7 on Linux was seen to run it as `bash -c LINE` whatever `$SHELL` says, and bash reads it as the rules
+/// do. Not seen: macOS, a computer without bash, other versions. So only words a person allowed let it through.
+fn antigravity_line<'a>(tool: &str, input: &'a serde_json::Value) -> Option<&'a str> {
+    let known = |(key, value): (&String, &serde_json::Value)| match key.as_str() {
+        "CommandLine" | "toolSummary" => value.is_string(),
+        "WaitMsBeforeAsync" | "NotificationTimeoutSeconds" => value.is_number(),
+        _ => false,
+    };
+    if tool != "acp:execute" || !input.as_object()?.iter().all(known) {
+        return None;
+    }
+    input["CommandLine"]
+        .as_str()
+        .filter(|line| !line.trim().is_empty())
+}
+
+/// What a request to use `tool` is decided by, and what its "always allow" words are offered by: its command, and the
+/// rules that hold for it. They are `rules`, but for a line of Antigravity CLI's ([`antigravity_line`]): that it only
+/// reads lets none through, as with `rules.read_commands = ask`, and a turn that may only read the work (`read_only`)
+/// is given no command, which it refuses.
+pub fn command_and_rules(
+    tool: &str,
+    input: &serde_json::Value,
+    rules: &Rules,
+    read_only: bool,
+) -> (Option<String>, Rules) {
+    let (command, mut rules) = (command_of(tool, input), rules.clone());
+    if antigravity_line(tool, input).is_none() {
+        return (command, rules);
+    }
+    rules.read_commands = false;
+    (command.filter(|_| !read_only), rules)
 }
 
 /// The line a list hands a shell to run, when the list is exactly a POSIX shell, `-c` or `-lc`, and that line (as
