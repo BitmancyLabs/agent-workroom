@@ -3,8 +3,8 @@
 //! servers over HTTP to those that say they take them; so an agent that does not is given this one, and has the same
 //! tools as every other.
 //!
-//! Inside a task's sandbox this program is shown at [`agent::mcp::WORKROOM_BRIDGE`] (`session.rs`), and the agent
-//! program starts it. It speaks MCP on its standard input and output, one JSON message a line, and hands each request
+//! Inside a task's sandbox this program is shown at [`agent::mcp::WORKROOM_BRIDGE`] (`engine/session/shown.rs`), and
+//! the agent program starts it. It speaks MCP on its standard input and output, one JSON message a line, and hands each request
 //! to Workroom's own server as an HTTP client would: a POST to Workroom's own path (`proxy::LOCAL_PATH`) through the
 //! sandbox's relay socket ([`fence::bwrap::SANDBOX_EGRESS_SOCK`]), which the session's proxy answers as that session's
 //! agent and passes nowhere. It keeps nothing, decides nothing and reaches no other place; outside a task's sandbox
