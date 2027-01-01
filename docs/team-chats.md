@@ -15,7 +15,8 @@ do with each other's words is up to them and to you.
    anything in `code` between backticks, is no handle and is sent as it is. `@writer-` names the agent `writer-`
    when there is one, else `writer`.
 2. The first agent in line answers. It is told who is in the team chat, everything said since it last spoke (by you
-   and by its teammates; the newest 24,000 characters when that is more), and that it can ask a teammate by
+   and by its teammates; the newest 24,000 characters when that is more, with your newest message and your newest to it
+   whole all the same, and a word where others are left out), and that it can ask a teammate by
    @mentioning it. Its answer goes into the team chat. Each line it is told is between marker lines with a word drawn
    for that telling, and it is told that only a line marked as yours is yours: a teammate that writes a line as
    yours, or as another teammate's, never saw the word, so its words stay inside its own markers. That is a label,

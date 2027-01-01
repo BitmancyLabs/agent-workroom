@@ -22,6 +22,10 @@ use super::*;
 /// an agent, and a message that a move or an outcome takes along. It is of the item's present round ([`drop_said`]).
 pub(super) const SAID: &str = "said_before";
 
+/// The kind under which is kept what a message that took a finished task up again had to tell first, once it is taken back
+/// (`actions/reopened_words.rs`). While the message waits it is kept with that.
+pub(super) const REOPENED: &str = "told_first";
+
 /// The kind under which is kept what the first turn in a new copy of the task's folder is `told` (`new_copy.rs`), and the
 /// `turn` that was.
 pub(super) const NEW_COPY: &str = "new_copy";
@@ -121,6 +125,16 @@ pub(super) fn drop_said(c: &Connection, task_id: i64) -> Result<(), String> {
         params![task_id],
     )
     .map(|_| ())
+}
+
+/// The task was finished and its branch starts anew: what was to be told first of the time before is no longer so. One that
+/// was discarded goes on from where it was, so that is told still.
+pub(super) fn drop_reopened(c: &Connection, task_id: i64) -> Result<(), String> {
+    let sql = "DELETE FROM workflow_kept WHERE task_id = ?1 AND kind = ?2";
+    db::exec(c, sql, params![task_id, REOPENED])?;
+    let sql = "UPDATE queued SET extra = json_set(extra, '$.preface', '') WHERE task_id = ?1 AND json_valid(extra) \
+         AND extra LIKE '%\"preface\":\"%'";
+    db::exec(c, sql, params![task_id]).map(|_| ())
 }
 
 thread_local! {

@@ -25,7 +25,7 @@ try {
   // The built-in organization is there, says why it cannot be removed, and has no Remove.
   await w.open("orgs");
   await b.wait("[data-org=default]", 10000);
-  ok(!(await b.evaluate("!!document.querySelector('[data-org=default] .org-remove')")) && /settings folder itself/.test(await b.text("[data-org=default]")),
+  ok(!(await b.evaluate("!!document.querySelector('[data-org=default] .org-remove')")) && /Built in, so it can’t be removed/.test(await b.text("[data-org=default]")),
     "the built-in organization has no Remove, and says why it stays", await b.text("[data-org=default]"));
   ok(/what it is for|research desk/.test(await b.text("#view-orgs")), "the page says in plain words what an organization is for");
 

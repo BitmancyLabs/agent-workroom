@@ -56,8 +56,10 @@ pub(super) struct Pull {
     /// GitHub merges it by itself once its rules are met; and where that stopped, the reason it gave last.
     pub by_itself: bool,
     pub stopped: String,
-    /// GitHub itself took it out of its merge queue last, as checks failed there; no person did, and no other program.
+    /// GitHub itself took it out of its merge queue last, as checks failed there or did not end in time (`late`); no
+    /// person did, and no other program.
     pub thrown_out: bool,
+    pub late: bool,
     /// Its checks have not all ended; somebody has to look at it first.
     pub checks_run: bool,
     pub asks_review: bool,
@@ -122,6 +124,11 @@ const BY_ITSELF: &str = "id autoMergeRequest { enabledAt } \
     stopped: timelineItems(last: 1, itemTypes: [AUTO_MERGE_DISABLED_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { \
     ... on AutoMergeDisabledEvent { reason } ... on RemovedFromMergeQueueEvent { reason actor { __typename login } } } }";
 
+/// The reason GitHub gives where the checks in its merge queue did not end in the time that the queue allows. Its
+/// documentation lists no reasons for this event: the word is from what others publish of GitHub's answers (the event for
+/// webhooks says `CI_TIMEOUT`), and was not seen here.
+const TIME_WAS_UP: &str = "checks_timed_out";
+
 /// The question about several, by number. `more` asks for what a sign-in with few rights may not see.
 fn question(repo: &Repo, numbers: &[i64], more: bool, rules: bool) -> String {
     let rules = if rules { BY_ITSELF } else { "" };
@@ -166,6 +173,8 @@ fn of_answer(p: &Value) -> Option<Pull> {
         Is::Open if stands == "BEHIND" => "behind",
         _ => "",
     };
+    let stopped = word(&p["stopped"]["nodes"][0]["reason"]);
+    let late = stopped.eq_ignore_ascii_case(TIME_WAS_UP);
     Some(Pull {
         number,
         url: shown_link(p["url"].as_str().unwrap_or("")),
@@ -181,13 +190,14 @@ fn of_answer(p: &Value) -> Option<Pull> {
         queued: is == Is::Open && p["isInMergeQueue"] == true,
         id: word(&p["id"]),
         by_itself: is == Is::Open && p["autoMergeRequest"].is_object(),
-        stopped: word(&p["stopped"]["nodes"][0]["reason"]),
         thrown_out: {
             let last = &p["stopped"]["nodes"][0];
             last["actor"]["__typename"] == "Bot"
                 && word(&last["actor"]["login"]).starts_with("github-merge-queue")
-                && word(&last["reason"]).eq_ignore_ascii_case("failed_checks")
+                && (late || stopped.eq_ignore_ascii_case("failed_checks"))
         },
+        late,
+        stopped,
         checks_run: ["PENDING", "EXPECTED"].contains(&checks.as_str().unwrap_or("")),
         asks_review: ["REVIEW_REQUIRED", "CHANGES_REQUESTED"]
             .contains(&p["reviewDecision"].as_str().unwrap_or("")),

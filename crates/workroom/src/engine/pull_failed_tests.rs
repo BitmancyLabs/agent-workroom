@@ -811,7 +811,7 @@ fn a_look_that_a_whole_finish_overtook_writes_nothing() {
     o.p.set(sql, t);
     let look = |row: &Value| {
         o.p.e
-            .look_at_failed(&project, &repo, row, &Value::Null, false)
+            .look_at_failed(&project, &repo, row, &Value::Null, None)
     };
     assert!(look(&before).is_null());
     assert!(kept(&o.row(t)).is_null());
@@ -1036,6 +1036,296 @@ fn what_failed_in_the_line_with_others_work_or_cannot_be_told_is_the_persons() {
     assert_eq!((way(&o, t), o.p.notices("pull-")), (String::new(), 0));
     o.look();
     is_the_persons(&o, t, "could not be read");
+}
+
+/// The same as `in_line_again`, in a project that has what failed run once more.
+fn in_line_once(name: &str) -> (Online, i64) {
+    let (o, t) = in_line_again(name);
+    once_more(&o);
+    (o, t)
+}
+
+/// A run of the line `on` with these jobs, whose time is up there, and the looks at that.
+fn out_late(o: &Online, on: &str, jobs: &Value) {
+    o.there(&["line", "7", on, &jobs.to_string()]);
+    o.there(&["out", "7", "checks_timed_out"]);
+    let sql = "UPDATE pull_requests SET rules_at = rules_at - 60, since = since - 60 WHERE project_id = ?1";
+    o.p.set(sql, o.p.project);
+    o.look();
+    o.look();
+}
+
+/// It is in the line again, in nobody's hands, and that was said so often.
+fn joined(o: &Online, t: i64, again: i64, said: usize) {
+    o.look();
+    goes(o, t);
+    let place = o.p.view(t);
+    assert_eq!((way(o, t), sent(o, t)), (String::new(), 0), "{place}");
+    assert_eq!(row_int(o, t, "again"), again, "{}", o.row(t));
+    assert_eq!(o.pulls()[0]["auto"], "squash");
+    assert_eq!(o.p.e.standing_word(t), "online");
+    assert!(o.p.e.online_failure(t).is_none());
+    assert_eq!((joins(o, t).len(), o.p.notices("pull-")), (said, 0));
+}
+
+/// The notes that it joins once more.
+fn joins(o: &Online, t: i64) -> Vec<Value> {
+    let sql = "SELECT data FROM events WHERE task_id = ?1 AND kind = 'note' AND data LIKE '%has it join the line once more%'";
+    let notes = o.p.e.db(|c| db::rows(c, sql, params![t])).unwrap();
+    let read = |n: &Value| serde_json::from_str(text(n, "data")).unwrap();
+    notes.iter().map(read).collect()
+}
+
+#[test]
+fn thrown_out_twice_by_what_names_no_changed_file_it_joins_once_more_and_is_merged() {
+    let (o, t) = in_line_once("pf-line-joins");
+    out_again(&o, "main", &links());
+    joined(&o, t, 2, 1);
+    let note = &joins(&o, t)[0];
+    for says in ["a second time", "Links of @ann", "No line of that names"] {
+        assert!(text(note, "text").contains(says), "{note}");
+        assert!(text(&o.p.view(t), "why").contains(says), "{}", o.p.view(t));
+    }
+    // The page shows Details only of a note that is a line of its own.
+    assert_eq!(note["warn"], true);
+    let lines = text(note, "output");
+    assert!(lines.contains("broken link: prices.html"), "{note}");
+    assert!(!o.row(t).to_string().contains("broken link"));
+    o.there(&["met", "7"]);
+    o.look();
+    assert_eq!((o.p.state(t), joins(&o, t).len()), ("merged".into(), 1));
+}
+
+#[test]
+fn thrown_out_a_third_time_its_agent_gets_it_once_and_it_joins_no_more() {
+    let (mut o, t) = in_line_once("pf-line-third");
+    out_again(&o, "main", &links());
+    joined(&o, t, 2, 1);
+    let other = json!([["Prices", "failure", "the third time's own line"]]);
+    out_again(&o, "main", &other);
+    assert_eq!((way(&o, t), row_int(&o, t, "again")), (GOES_BACK.into(), 2));
+    let check = o.p.e.online_failure(t).unwrap();
+    assert!(text(&check, "output").contains("the third time's own line"));
+    assert!(!text(&check, "output").contains("broken link"), "{check}");
+    assert!(
+        o.said(t).contains("That was the third time"),
+        "{}",
+        o.said(t)
+    );
+    let _room = one_at_a_time(&mut o);
+    goes(&o, t);
+    o.look();
+    goes(&o, t);
+    assert_eq!((sent(&o, t), joins(&o, t).len()), (1, 1));
+
+    // Out a third time with no run of its own: what the second wrote is not taken for it.
+    let (o, t) = in_line_once("pf-line-third-none");
+    out_again(&o, "main", &links());
+    joined(&o, t, 2, 1);
+    // The first time's run began more than a minute before the second's, as it does there.
+    let mut there = o.pulls();
+    there[0]["line"][0]["made"] = json!(1);
+    std::fs::write(o.p.dir.join("pulls.json"), json!(there).to_string()).unwrap();
+    out(&o);
+    o.look();
+    goes(&o, t);
+    let why = text(&o.p.view(t), "why").to_string();
+    assert!(
+        why.contains("twice more by itself") && why.contains("a third time"),
+        "{why}"
+    );
+    assert!(why.contains("can't tell for sure what was tested"), "{why}");
+    // Their press begins the count anew.
+    o.p.e.pull_rules_again(t).unwrap();
+    o.look();
+    joined_anew(&o, t);
+}
+
+fn joined_anew(o: &Online, t: i64) {
+    assert_eq!((row_int(o, t, "again"), way(o, t)), (0, String::new()));
+    assert_eq!(o.pulls()[0]["auto"], "squash");
+    assert!(kept(&o.row(t)).is_null());
+}
+
+#[test]
+fn what_names_a_changed_file_or_cannot_be_read_goes_its_way_the_second_time() {
+    let named = json!([
+        ["links", "failure", LOG],
+        ["texts", "failure", "a.txt:1: two words"]
+    ]);
+    // Read, and with no changed file named, it joins; else it is as without the setting.
+    let (o, t) = in_line_once("pf-line-unnamed");
+    out_again(&o, "main", &links());
+    joined(&o, t, 2, 1);
+
+    let (o, t) = in_line_once("pf-line-named");
+    out_again(&o, "main", &named);
+    let at = (way(&o, t), row_int(&o, t, "again"), joins(&o, t).len());
+    assert_eq!(at, (GOES_BACK.into(), 1, 0));
+
+    let (o, t) = in_line_once("pf-line-unreadable");
+    out_again(&o, "main", &json!([["links", "failure", null]]));
+    o.look();
+    o.look();
+    is_the_persons(&o, t, "could not be read");
+
+    let (o, t) = in_line_again("pf-line-off");
+    out_again(&o, "main", &links());
+    let at = (way(&o, t), row_int(&o, t, "again"), joins(&o, t).len());
+    assert_eq!(at, (GOES_BACK.into(), 1, 0));
+}
+
+#[test]
+fn with_others_work_in_the_run_it_joins_too_and_no_agent_gets_the_lines() {
+    let (o, t) = in_line_once("pf-line-with-others");
+    // The others' checks still run there: that is waited for.
+    o.there(&["line", "7", "others", &json!([["x", "", ""]]).to_string()]);
+    out(&o);
+    o.look();
+    assert_eq!((way(&o, t), row_int(&o, t, "again")), (String::new(), 1));
+    out_again(&o, "others", &links());
+    joined(&o, t, 2, 1);
+    assert!(text(&joins(&o, t)[0], "output").contains("broken link"));
+    // The third time it is the person's, and no agent's.
+    out_again(&o, "others", &links());
+    goes(&o, t);
+    let why = text(&o.p.view(t), "why").to_string();
+    assert!(
+        why.contains("twice more") && why.contains("others' work"),
+        "{why}"
+    );
+    assert!(sent(&o, t) == 0 && o.p.e.online_failure(t).is_none());
+
+    let (o, t) = in_line_once("pf-line-others-named");
+    let named = json!([["texts", "failure", "a.txt:1: two words"]]);
+    out_again(&o, "others", &named);
+    is_the_persons(&o, t, "others' work was tested together with it");
+}
+
+#[test]
+fn paused_or_stopped_before_github_was_told_it_joins_once_and_says_so_once() {
+    let (o, t) = in_line_once("pf-line-joins-paused");
+    pause(&o, 5);
+    out_again(&o, "main", &links());
+    let held = |o: &Online| {
+        assert_eq!(
+            (kept(&o.row(t))["joins"] == true, o.p.notices("pull-")),
+            (true, 0)
+        );
+        assert_eq!((row_int(o, t, "again"), joins(o, t).len()), (1, 0));
+        assert_eq!((&o.pulls()[0]["auto"], sent(o, t)), (&Value::Null, 0));
+        let why = text(&o.p.view(t), "why").to_string();
+        assert!(why.contains("as soon as it can"), "{why}");
+    };
+    held(&o);
+    // Workroom stops with that in the row, and the next one goes by it.
+    let o = again(o);
+    o.look();
+    held(&o);
+    let asked = line_asks(&o);
+    pause(&o, 0);
+    // GitHub is told, and no answer comes: Workroom stops there.
+    let down = o.p.dir.join("down");
+    std::fs::write(&down, "HTTP 502\tpr merge\n").unwrap();
+    o.look();
+    o.look();
+    let row = o.row(t);
+    assert_eq!((text(&row, "armed"), row_int(&o, t, "again")), ("asked", 2));
+    std::fs::remove_file(down).unwrap();
+    let o = again(o);
+    o.look();
+    joined(&o, t, 2, 1);
+    assert_eq!(line_asks(&o), asked, "the lines are read once");
+}
+
+#[test]
+fn written_to_before_it_joins_once_more_it_does_not() {
+    let (o, t) = in_line_once("pf-line-joins-held");
+    pause(&o, 5);
+    out_again(&o, "main", &links());
+    assert_eq!(kept(&o.row(t))["joins"], true);
+    o.p.e.pull_hold(t, pull_rules::WROTE);
+    pause(&o, 0);
+    o.look();
+    o.look();
+    assert_eq!((row_int(&o, t, "again"), joins(&o, t).len()), (1, 0));
+    assert_eq!(o.pulls()[0]["auto"], Value::Null);
+}
+
+#[test]
+fn checks_that_do_not_end_in_time_there_have_it_join_again_and_then_are_the_persons() {
+    // The last job still waits for a machine.
+    let waits = json!([["texts", "success", ""], ["links", "", ""]]);
+    let (o, t) = in_line_once("pf-line-late");
+    out_late(&o, "main", &waits);
+    joined(&o, t, 2, 1);
+    let note = &joins(&o, t)[0];
+    let says = "its checks there did not end in time, and none of them had failed";
+    assert!(text(note, "text").contains(says), "{note}");
+    assert!(!note.to_string().contains("Details"), "{note}");
+    assert!(text(&o.p.view(t), "why").contains(says));
+    out_late(&o, "main", &waits);
+    goes(&o, t);
+    let place = o.p.view(t);
+    assert_eq!((text(&place, "kind"), sent(&o, t)), ("off", 0), "{place}");
+    let why = text(&place, "why");
+    assert!(
+        why.contains("twice more") && why.contains("did not end in time"),
+        "{why}"
+    );
+    assert!(!why.contains("failed"), "{why}");
+
+    // Without the setting it is the person's the second time.
+    let (o, t) = in_line_again("pf-line-late-off");
+    out_late(&o, "main", &waits);
+    is_the_persons(&o, t, "did not end in time");
+
+    // A check of another service's had failed: that is no run in which none had.
+    let (o, t) = in_line_once("pf-line-late-service");
+    let service = json!([["links", "", ""], ["scan", "failure", "", "elsewhere"]]);
+    out_late(&o, "main", &service);
+    is_the_persons(&o, t, "did not end in time");
+    assert!(joins(&o, t).is_empty());
+}
+
+#[test]
+fn a_job_that_had_failed_when_time_was_up_goes_back_while_another_still_waits() {
+    let jobs = |log: &str| json!([["texts", "failure", log], ["links", "", ""]]);
+    let (o, t) = in_line_once("pf-line-late-named");
+    out_late(&o, "main", &jobs("a.txt:1: two words"));
+    assert_eq!((way(&o, t), joins(&o, t).len()), (GOES_BACK.into(), 0));
+    // The third time, whatever it names.
+    let (o, t) = in_line_once("pf-line-late-third");
+    out_late(&o, "main", &jobs("prices.html:1: two words"));
+    joined(&o, t, 2, 1);
+    out_late(&o, "main", &jobs("prices.html:1: two words"));
+    assert_eq!((way(&o, t), joins(&o, t).len()), (GOES_BACK.into(), 1));
+}
+
+#[test]
+fn one_call_to_github_that_fails_is_tried_again_before_it_is_decided_who_has_it() {
+    for on in ["main", "others"] {
+        let (o, t) = in_line_once(&format!("pf-line-blip-{on}"));
+        o.there(&["line", "7", on, &links().to_string()]);
+        out(&o);
+        // The first of the calls that read that run fails, and no other.
+        let (gh, real) = (o.p.dir.join("gh"), o.p.dir.join("gh-real"));
+        std::fs::rename(&gh, &real).unwrap();
+        let (real, blip) = (real.display(), o.p.dir.join("blip"));
+        let blip = blip.display();
+        let words = format!(
+            "case \"$*\" in *check-runs*) [ -e '{blip}' ] || {{ touch '{blip}'; echo 'HTTP 502' >&2; exit 1; }};; esac\n\
+             exec '{real}' \"$@\""
+        );
+        crate::test_script::script(&gh, &words);
+        o.look();
+        assert!(o.p.dir.join("blip").exists());
+        goes(&o, t);
+        let at = (way(&o, t), sent(&o, t), o.p.notices("pull-"));
+        assert_eq!(at, (String::new(), 0, 0), "{on}: {}", o.row(t));
+        o.look();
+        joined(&o, t, 2, 1);
+    }
 }
 
 #[test]

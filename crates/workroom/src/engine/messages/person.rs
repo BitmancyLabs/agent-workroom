@@ -53,10 +53,14 @@ impl Engine {
         more
     }
 
-    /// What became of message `m` to item `to`, on both items' pages.
+    /// What became of message `m` to item `to`, on both items' pages. One that was held waits for the person no more, so
+    /// what the bell told of it is read.
     pub(super) fn tell_state(&self, to: i64, m: &Value, state: Value) {
         for item in [to, m["from_task"].as_i64().unwrap_or(0)] {
             self.emit(item, 0, "message_state", state.clone());
+        }
+        if m["state"] == "held" {
+            self.read_settled_notices(to);
         }
     }
 

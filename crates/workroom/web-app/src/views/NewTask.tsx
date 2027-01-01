@@ -11,7 +11,7 @@ import { byId, hide, useOpen } from "../lib/overlay";
 import { Camera, FolderGit2, MessageSquare, Paperclip, ShieldCheck, Target, Users } from "lucide-react";
 import { Choose, type Option } from "../lib/Choose";
 import { go } from "../lib/route";
-import { titleFrom } from "../lib/words";
+import { A_TASK, titleFrom } from "../lib/words";
 import { startMade } from "../lib/startTask";
 import { useAllGoals } from "../lib/goals";
 import { useHere } from "../lib/here";
@@ -292,7 +292,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
       <div className="row"><h2 className="text-balance" id="task-dialog-title">{from ? "New task from an earlier message" : carry ? "Make a task from this chat" : chat ? "New quick chat" : "New task"}</h2></div>
       <p id="task-dialog-help" className="dim small">{from ? "The message is below as you sent it. Change it as you like, then start the task." : carry ? `Pick the project. The prompt holds what was said in the chat: say what to do now at its end.${carry.files?.length ? " The files made in the chat are attached." : ""}${notAlong(carry.left ?? [])}`
         : chat ? "Ask an agent anything, with no project. It works in a scratch folder of its own, in the sandbox. A chat that turns into work can become a task on a project later."
-        : "A task is a prompt plus a project. You watch it, answer what it asks, then read the change."}</p>
+        : A_TASK}</p>
       {from ? <FromLines from={from} left={carry?.left ?? []} runs={runs} /> : null}
       <div id="task-form" className="stack" onDragOver={held.onDragOver} onDrop={held.onDrop}>
         <label className="field">{chat ? "What do you want to ask?" : "What should the agent do?"}<textarea id="task-prompt" rows={carry && !from ? 9 : undefined} placeholder={chat ? "Ask or describe anything" : "Describe the work"} value={prompt}

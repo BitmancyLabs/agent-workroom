@@ -129,7 +129,7 @@ pull request:
 
 | Tool | What it does |
 |---|---|
-| `pull_request_text` | `title` (one line) and `text` (Markdown): kept as a draft, in place of the one before |
+| `pull_request_text` | `title` (one line) and `text` (Markdown): kept as a draft, in place of the one before. Without `text` the call is refused |
 
 Nothing is sent. You see the draft when you press Finish and can change it; what you wrote there no agent replaces. The
 tool names the repository's own template, where it has one, for the agent to follow. It is not given to a step that only
@@ -343,7 +343,8 @@ A [named agent's file](agents.md#named-agents) can narrow what its agent does wi
 It can only narrow what `messages.reach` allows. A task keeps the word its named agent had when the task was made, or
 when a workflow's step put that agent on it. When a step puts an agent that is not messaged (`send` or `off`) on an item, the messages
 that wait for the item are kept, not given to that agent: they are given once an agent that is messaged is on the
-item again, or dropped when the item ends, or by you. A call that waits for an answer from that item stops waiting,
+item again, or dropped when the item ends, or by you. The answer to a [request](requests.md) of the item's own is no such
+message: it is given to every agent. A call that waits for an answer from that item stops waiting,
 and says why. An agent with no message tools that reaches them all the same is told its own reason: the machine's
 setting, a quick chat, or its file.
 

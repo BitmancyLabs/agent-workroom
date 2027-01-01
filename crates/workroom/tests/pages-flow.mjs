@@ -143,6 +143,19 @@ try {
   ok(await b.evaluate(`(() => { const d = ${group}; return d.classList.contains('bad') && d.querySelector('.setup-sum').innerText.startsWith('The workflow stopped'); })()`),
     "the workflow's stop stays the marked line of its group after the person writes", await b.evaluate(`${group}?.outerHTML.slice(0, 600)`));
 
+  // The same for words written with a choice: they stand as the person's own message, and the move no longer says them.
+  await post(`/api/tasks/${stopped}/outcome`, { word: "done", message: "Shorter, please." });
+  const withWords = "[...document.querySelectorAll('.msg.you')].find((d) => d.textContent.includes('Shorter, please.'))";
+  await b.until(`(() => !!${withWords})()`, "the words of the choice in the conversation", 20000);
+  ok(await b.evaluate(`(() => { const d = ${group}; return !!d && !d.classList.contains('bad'); })()`),
+    "the stop's group is no longer marked once the person's choice goes on", await b.evaluate(`${group}?.outerHTML.slice(0, 600)`));
+  await b.evaluate(`(() => { const d = ${group}; d.open = true; })()`);
+  const everyRow = `(() => { const rows = [...(${group}).querySelectorAll('.setup-list .step')]; return rows.length > 0 && rows.every((r) => /\\d/.test(r.querySelector('.dim')?.textContent ?? "")); })()`;
+  await b.until(everyRow, "every line of the opened group to show a time", 20000);
+  ok(await b.evaluate(everyRow),
+    "each line of the opened group shows its time", await b.evaluate(`${group}?.querySelector('.setup-list')?.innerText.slice(0, 400)`));
+  await w.shot?.("flow-group-times.png");
+
   // A command a step of the workflow ran is how the work was tested: Review & finish says it, its result and its output,
   // and not that nothing tested it, though the project has no check command of its own.
   await post("/api/orgs/default/workflows", { text: `schema: 1

@@ -85,7 +85,9 @@ export default function TeamPage() {
   // A team chat opened by its address is drawn once it is known whose it is, and that organization is open (`useOrgOfPlace`).
   const row = open === null ? undefined : rooms.data?.rooms.find((r) => r.id === open);
   const known = !!here && (rooms.isError || (!!rooms.data && (!row || here.holdsOrg(row.org))));
-  const showList = !phone || open === null;
+  // With none made and none open, the empty page says so, and no list beside it says it again.
+  const none = open === null && rooms.isSuccess && list.length === 0;
+  const showList = !none && (!phone || open === null);
   // On a phone, and in a place as narrow as one, an open room is the whole view, as a task is: it fills the frame (`full`,
   // shell/PlaceView.tsx), its own head says where it is and leads back, and only what was said scrolls, so the box stays
   // in view.
@@ -101,7 +103,7 @@ export default function TeamPage() {
       purpose="Talk with several agents at once. @mention one to ask it, or write to all of them; they answer one at a time, and an agent can ask a teammate by @mentioning it.">
       {/* With a room open in a wider place the page fills the frame (`room`, shell/PlaceView.tsx): the list and the room
           take the height left, each scrolling on its own, so the room's box stays docked at the bottom. */}
-      <div className={whole ? "contents" : cn("grid min-h-0 gap-4",!phone && "grid-cols-[15rem_minmax(0,1fr)]", !phone && open !== null && "flex-1 grid-rows-[minmax(0,1fr)]")}>
+      <div className={whole ? "contents" : cn("grid min-h-0 gap-4", !phone && !none && "grid-cols-[15rem_minmax(0,1fr)]", !phone && open !== null && "flex-1 grid-rows-[minmax(0,1fr)]")}>
         {showList && (
           <nav aria-label="Team chats" className="flex min-h-0 flex-col gap-1 overflow-y-auto">
             {rooms.isError ? (
