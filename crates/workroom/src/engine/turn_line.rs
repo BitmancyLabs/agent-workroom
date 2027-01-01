@@ -5,10 +5,12 @@
 //! memory stays free (`machine.free_memory`). A turn that one of them has no room for waits in line, and starts by
 //! itself once there is room:
 //!
-//! - **One line**, kept in the database (`turn_line`), oldest first. A turn passes one that waits for another limit;
-//!   those that wait for the same limit keep their order. A turn that comes new is behind all that wait already, so
-//!   it never takes the place one of them waits for. Only a turn that was under way and goes on (after a restart, or
-//!   started again by Workroom) is put at the front.
+//! - **One line**, kept in the database (`turn_line`). At its front stands what was put there: a turn that was under way
+//!   and goes on (after a restart, or started again by Workroom), and what the person let go first. Of the rest, work
+//!   that is under way ([`UNDER_WAY`]) goes before work that has not begun, whose turns count as having come
+//!   [`NEW_WAITS`] later than they did ([`in_order`]); each of the two keeps the order it came in. A turn passes one
+//!   that waits for another limit; those that wait for the same limit go in the line's order. A turn that comes asks at
+//!   the place it would have in the line, so it never takes what one before it there waits for.
 //! - **Every start asks here** (`Engine::place`), from `begin_turn_with`, under the start lock and before the task's
 //!   files are copied. The place is taken there and kept until the turn is written or its start fails, so two starts
 //!   never get the same one. A start that has to wait is no error: it gives [`IN_LINE`] for the turn's id.
@@ -49,6 +51,45 @@ pub(super) const GB: u64 = 1 << 30;
 /// Whether a turn that no step made was cut and is to start again. Not one that a restart held back before it began
 /// (`turn_behind::cut_began`).
 const OWN_CUT: &str = "SELECT 1 FROM resume_after_limit WHERE task_id = ?1 AND by NOT LIKE 'workflow:%' AND (held = 0 OR chain != 0)";
+/// How much later than it did a turn of a task that has not begun counts as having come, in seconds.
+const NEW_WAITS: i64 = 2 * 60 * 60;
+/// Whether the task of a row `l` is under way, by its own sessions and turns: it was in a step twice, has work that could
+/// not be kept yet, kept a commit, or a turn of it that could write ended well.
+const UNDER_WAY: &str =
+    "(EXISTS (SELECT 1 FROM tasks k WHERE k.id = l.task_id AND EXISTS (SELECT 1 \
+       FROM json_each(CASE WHEN json_valid(k.visits) THEN k.visits ELSE '{}' END) v \
+       WHERE v.type = 'integer' AND v.value > 1)) \
+     OR EXISTS (SELECT 1 FROM sessions s WHERE s.task_id = l.task_id AND (s.work_pending <> '' \
+       OR EXISTS (SELECT 1 FROM turns t WHERE t.session_id = s.id \
+         AND (t.commit_sha <> '' OR t.state = 'done' AND t.read_only = 0)))))";
+
+/// What a turn's place in the line goes by.
+#[derive(Clone, Copy)]
+struct Stands {
+    /// It was put at the front (`turn_behind::FRONT`).
+    front: bool,
+    under_way: bool,
+    since: i64,
+}
+
+/// The order of the line, as places in `line`, which is by `pos`: what stands at the front, then the two groups, each in
+/// its own order. Merged and not sorted: `since` need not grow with `pos`.
+fn in_order(line: &[Stands]) -> Vec<usize> {
+    let (mut order, rest): (Vec<usize>, Vec<usize>) = (0..line.len()).partition(|&i| line[i].front);
+    let (under_way, new): (Vec<usize>, Vec<usize>) =
+        rest.into_iter().partition(|&i| line[i].under_way);
+    let (mut under_way, mut new) = (under_way.into_iter().peekable(), new.into_iter().peekable());
+    while let (Some(&u), Some(&n)) = (under_way.peek(), new.peek()) {
+        let new_first = line[n].since + NEW_WAITS <= line[u].since;
+        order.extend(if new_first {
+            new.next()
+        } else {
+            under_way.next()
+        });
+    }
+    order.extend(under_way.chain(new));
+    order
+}
 
 /// A turn that takes room: on an account, and on the machine too unless it builds nothing (it only reads, or talks).
 #[derive(Clone, Debug, PartialEq)]
@@ -102,7 +143,7 @@ enum Verdict {
     Waits(Short, usize),
 }
 
-/// Who of the line has room now, oldest first, beside the turns that run.
+/// Who of the line has room now, in its order, beside the turns that run.
 fn walk(limits: &Limits, running: &[Use], line: &[Want]) -> Vec<Verdict> {
     let mut on: HashMap<&str, u64> = HashMap::new();
     let mut machine = 0;
@@ -241,12 +282,21 @@ struct Entry {
     behind: bool,
     /// The look along the line found where it goes on: `account` is that one, and its row's is its own still.
     goes_on: bool,
+    stands: Stands,
+    /// As the table has it: what a look read is held against it later (`Engine::stands_so`).
     row: Value,
 }
 
 impl Entry {
-    fn of(row: Value) -> Entry {
+    /// Of a row of the line, with `under_way` beside its columns.
+    fn of(mut row: Value) -> Entry {
+        let under_way = row.as_object_mut().and_then(|r| r.remove("under_way"));
         Entry {
+            stands: Stands {
+                front: row["pos"].as_i64().unwrap_or(1) <= 0,
+                under_way: under_way == Some(json!(1)),
+                since: row["since"].as_i64().unwrap_or(0),
+            },
             task_id: row["task_id"].as_i64().unwrap_or(0),
             account: row["account"].as_str().unwrap_or("").to_string(),
             access: Access::of_row(&row),
@@ -446,17 +496,28 @@ impl Engine {
     }
 
     fn line_entries(&self) -> R<Vec<Entry>> {
-        let rows = self.db(|c| db::rows(c, "SELECT * FROM turn_line ORDER BY pos, task_id", []))?;
-        Ok(rows.into_iter().map(Entry::of).collect())
+        let sql = format!(
+            "SELECT l.*, {UNDER_WAY} AS under_way FROM turn_line l ORDER BY l.pos, l.task_id"
+        );
+        let rows = self.db(|c| db::rows(c, &sql, []))?;
+        let mut line: Vec<_> = rows.into_iter().map(|r| Some(Entry::of(r))).collect();
+        let stands: Vec<Stands> = line.iter().flatten().map(|e| e.stands).collect();
+        let order = in_order(&stands).into_iter();
+        Ok(order.filter_map(|i| line[i].take()).collect())
+    }
+
+    /// The rows of the line in its order, each with its task.
+    pub(super) fn line_rows(&self) -> Vec<(i64, Value)> {
+        let line = self.line_entries().unwrap_or_default();
+        line.into_iter().map(|e| (e.task_id, e.row)).collect()
     }
 
     fn line_entry(&self, task_id: i64) -> Option<Entry> {
         self.db(|c| {
-            db::one(
-                c,
-                "SELECT * FROM turn_line WHERE task_id = ?1",
-                params![task_id],
-            )
+            let sql = format!(
+                "SELECT l.*, {UNDER_WAY} AS under_way FROM turn_line l WHERE l.task_id = ?1"
+            );
+            db::one(c, &sql, params![task_id])
         })
         .ok()
         .flatten()
@@ -473,7 +534,9 @@ impl Engine {
         let behind = self.turns_behind(ask.task_id);
         let mut row = behind.into_iter().find(turn_behind::is_steps_start)?;
         row["task_id"] = json!(ask.task_id);
-        row["since"] = ask.row["since"].clone();
+        for its in ["pos", "since"] {
+            row[its] = ask.row[its].clone();
+        }
         // Its agent as the file is now, as where it comes up (`come_up_in`): what held it may have been its pause.
         row["anew"] = json!(1);
         if ask.let_go {
@@ -481,6 +544,7 @@ impl Engine {
         }
         let start = Entry {
             behind: true,
+            stands: ask.stands,
             ..Entry::of(row)
         };
         let command = rest::is_agent_command(start.text("prompt"));
@@ -670,12 +734,12 @@ impl Engine {
         self.plans_tick(holding.map(|(account, _)| account).collect());
     }
 
-    /// The line, walked. A `coming` turn is walked with it, behind it or in front of it, and its verdict is given
-    /// apart; the entries of tasks whose start has its place already are not in it.
+    /// The line, walked. A `coming` turn is walked with it, where it would stand as the last to come, or in front of it,
+    /// and its verdict is given apart; the entries of tasks whose start has its place already are not in it.
     fn look_along(
         &self,
         room: &Room,
-        coming: Option<(i64, Use, bool)>,
+        coming: Option<(i64, Use, Stands)>,
     ) -> R<(Look, Option<Verdict>)> {
         // Each question of each turn reads its task and its project for itself.
         reading_once(|| self.looked_along(room, coming))
@@ -684,7 +748,7 @@ impl Engine {
     fn looked_along(
         &self,
         room: &Room,
-        coming: Option<(i64, Use, bool)>,
+        coming: Option<(i64, Use, Stands)>,
     ) -> R<(Look, Option<Verdict>)> {
         let limits = self.room_limits(room);
         let agents = self.agents();
@@ -716,9 +780,12 @@ impl Engine {
             now: e.now || self.never_waits(e.task_id),
             held,
         };
+        let stands: Vec<Stands> = entries.iter().map(|(e, _)| e.stands).collect();
         let walked = |mut wants: Vec<Want>| {
-            let at = coming.clone().map(|(_, takes, front)| {
-                let at = if front { 0 } else { wants.len() };
+            let at = coming.clone().map(|(_, takes, its)| {
+                let all = [stands.as_slice(), &[its]].concat();
+                let last = in_order(&all).iter().position(|&i| i == stands.len());
+                let at = last.filter(|_| !its.front).unwrap_or(0);
                 wants.insert(
                     at,
                     Want {
@@ -797,7 +864,14 @@ impl Engine {
             } else if self.room_limits(&room).none() {
                 true
             } else {
-                let coming = Some((task_id, takes.clone(), extra.front));
+                let sql = format!("SELECT {UNDER_WAY} AS yes FROM (SELECT ?1 AS task_id) l");
+                let of = self.db(|c| db::one(c, &sql, params![task_id]))?;
+                let stands = Stands {
+                    front: extra.front,
+                    under_way: of.is_some_and(|r| r["yes"] == json!(1)),
+                    since: now(),
+                };
+                let coming = Some((task_id, takes.clone(), stands));
                 self.look_along(&room, coming)?.1 == Some(Verdict::Goes)
             };
             if !goes {
@@ -923,21 +997,24 @@ impl Engine {
             };
             let principal = acting::acting_for().unwrap_or_default();
             let person = self.person_for(w.by, &principal, w.task_id);
+            let pos = if w.extra.front {
+                turn_behind::FRONT
+            } else {
+                turn_behind::BACK
+            };
             let write = |c: &Connection| {
                 db::exec(
                     c,
-                    "INSERT INTO turn_line (task_id, session_id, pos, since, how, account, read_only, queued, prompt, \
+                    &format!("INSERT INTO turn_line (task_id, session_id, pos, since, how, account, read_only, queued, prompt, \
                        preface, request, by, principal, extra, again, chain, hop, person_id, tries) \
-                     VALUES (?1, ?2, CASE WHEN ?3 THEN (SELECT COALESCE(MIN(pos), 1) - 1 FROM turn_line) \
-                       ELSE (SELECT COALESCE(MAX(pos), 0) + 1 FROM turn_line) END, \
-                       ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19) \
+                     VALUES (?1, ?2, {pos}, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18) \
                      ON CONFLICT (task_id) DO UPDATE SET how = excluded.how, account = excluded.account, \
                        read_only = excluded.read_only, tries = excluded.tries, queued = excluded.queued, prompt = excluded.prompt, \
                        preface = excluded.preface, request = excluded.request, by = excluded.by, \
                        principal = excluded.principal, extra = excluded.extra, again = excluded.again, \
-                       chain = excluded.chain, hop = excluded.hop, person_id = excluded.person_id",
+                       chain = excluded.chain, hop = excluded.hop, person_id = excluded.person_id"),
                     params![
-                        w.task_id, w.sid, w.extra.front, now(), how, w.account, w.access.keeps_nothing(), queued,
+                        w.task_id, w.sid, now(), how, w.account, w.access.keeps_nothing(), queued,
                         if how == "turn" { own.0 } else { "" }, own.1, w.extra.request, w.by,
                         principal, stored, again, cut.chain, cut.hop, person, w.access.tries()
                     ],
@@ -1433,13 +1510,7 @@ impl Engine {
             return self.task_view(task_id);
         }
         self.waits_or_not_found(task_id)?;
-        self.db(|c| {
-            db::exec(
-                c,
-                "UPDATE turn_line SET pos = (SELECT MIN(pos) - 1 FROM turn_line) WHERE task_id = ?1",
-                params![task_id],
-            )
-        })?;
+        self.db(|c| turn_behind::to_the_front_in(c, task_id))?;
         self.happened("person", "turn.line.first", &subject(task_id), json!({}));
         self.line_acted(task_id)
     }
@@ -1538,7 +1609,8 @@ impl Engine {
         let agents = self.agents();
         look.line
             .iter()
-            .map(|(e, held, v)| {
+            .enumerate()
+            .map(|(i, (e, held, v))| {
                 let (what, ahead, why) = match v {
                     Verdict::Goes => ("", 0, "there is room, and it is starting".to_string()),
                     Verdict::Held => held.as_ref().map_or_else(
@@ -1551,7 +1623,11 @@ impl Engine {
                             Short::Turns => "turns",
                             Short::Memory | Short::Settling => "memory",
                         };
-                        (what, *ahead, self.short_words(*short, e, &look.limits, &agents))
+                        let mut why = self.short_words(*short, e, &look.limits, &agents);
+                        if look.line.iter().take(i).any(|(b, _, v)| Self::passed(e, *short, b, *v, &agents)) {
+                            why.push_str("; work that is under way goes first");
+                        }
+                        (what, *ahead, why)
                     }
                 };
                 let words = match v {
@@ -1568,6 +1644,32 @@ impl Engine {
                 (e.task_id, view)
             })
             .collect()
+    }
+
+    /// Whether the new task's turn `e`, which is `short` of room, waits behind `b` only because that is under way: `b`
+    /// came after it, and by its verdict `v` has the room `e` needs now or waits for it too.
+    fn passed(
+        e: &Entry,
+        short: Short,
+        b: &Entry,
+        v: Verdict,
+        agents: &crate::settings::Agents,
+    ) -> bool {
+        let grouped = |x: &Entry| !x.stands.front && !x.now;
+        let pos = |x: &Entry| x.row["pos"].as_i64();
+        let on = |x: &Entry| Self::room_of_account(agents, &x.account);
+        let same = match (short, v) {
+            (_, Verdict::Held) => false,
+            (Short::Account, Verdict::Goes | Verdict::Waits(Short::Account, _)) => on(b) == on(e),
+            (Short::Account, _) | (_, Verdict::Waits(Short::Account, _)) => false,
+            (_, Verdict::Waits(..)) => true,
+            (_, Verdict::Goes) => !b.access.read_only(),
+        };
+        same && grouped(e)
+            && grouped(b)
+            && b.stands.under_way
+            && !e.stands.under_way
+            && pos(b) > pos(e)
     }
 
     fn short_words(
@@ -2883,5 +2985,227 @@ mod tests {
         assert!(e.consent_again());
         e.line_start_refused(t.0, &e.line_entry(t.0).unwrap(), &why);
         assert!(!e.in_line(t.0) && e.consent_again());
+    }
+
+    // ------------------------------------------------------------------ work that is under way before new work
+
+    /// The order of a line: `n` a new task's turn, `u` one under way, `f` one put at the front, each with its `since`.
+    fn ordered(line: &[(char, i64)]) -> Vec<usize> {
+        let stands = |&(what, since): &(char, i64)| Stands {
+            front: what == 'f',
+            under_way: what == 'u',
+            since,
+        };
+        in_order(&line.iter().map(stands).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn work_under_way_goes_before_new_work_that_came_less_than_two_hours_before_it() {
+        const H: i64 = 60 * 60;
+        // Only new tasks, or only work under way: as they came, whatever their times say.
+        assert_eq!(ordered(&[('n', 5), ('n', 1), ('n', 9 * H)]), [0, 1, 2]);
+        assert_eq!(ordered(&[('u', 9 * H), ('u', 1), ('u', 5)]), [0, 1, 2]);
+        assert!(ordered(&[]).is_empty());
+        assert_eq!(
+            ordered(&[('n', 0), ('n', 1), ('u', 2), ('u', 3)]),
+            [2, 3, 0, 1]
+        );
+        // Two hours exactly is enough, and a second less is not.
+        for (came, first) in [(2 * H - 1, 1), (2 * H, 0), (2 * H + 1, 0)] {
+            assert_eq!(ordered(&[('n', 0), ('u', came)])[0], first, "{came}");
+        }
+        // What was put at the front stays there, in its own order.
+        assert_eq!(
+            ordered(&[('f', 9 * H), ('f', 0), ('n', 0), ('u', 1)]),
+            [0, 1, 3, 2]
+        );
+        // New tasks held for three hours go before a mend that comes then, and newer ones after it.
+        assert_eq!(
+            ordered(&[('n', 0), ('n', 1), ('n', 2 * H), ('u', 3 * H)]),
+            [0, 1, 3, 2]
+        );
+        // The times need not grow along the line: each group keeps its order, and each turn is there once.
+        assert_eq!(
+            ordered(&[('n', 9 * H), ('u', 8 * H), ('n', 0), ('u', 1), ('n', 5)]),
+            [1, 3, 0, 2, 4]
+        );
+    }
+
+    fn sql_on(e: &Engine, (task_id, _): (i64, i64), text: &str) {
+        e.db(|c| db::exec(c, text, params![task_id])).unwrap();
+    }
+
+    const DONE: &str = "INSERT INTO turns (session_id, prompt, state, started_ts) \
+                        SELECT id, 'p', 'done', 1 FROM sessions WHERE task_id = ?1";
+
+    /// Each of the four signs, and what is none.
+    #[test]
+    fn a_task_is_under_way_by_its_own_turns_steps_and_work() {
+        let (_dir, e) = engine("line-under-way", "[machine]\nturns = \"1\"\n");
+        let turn = |set: &str| {
+            format!(
+                "INSERT INTO turns (session_id, prompt, started_ts, state, read_only, commit_sha) \
+                 SELECT id, 'p', 1, {set} FROM sessions WHERE task_id = ?1"
+            )
+        };
+        let begun = "INSERT INTO begun_from (task_id, from_task, message, turn_id, before, commit_sha) VALUES (?1, 1, 1, 1, 0, 'c0')";
+        let visits = |v: &str| format!("UPDATE tasks SET visits = '{v}' WHERE id = ?1");
+        let signs = [
+            (turn("'done', 1, ''"), false),
+            (turn("'failed', 0, ''"), false),
+            (begun.to_string(), false),
+            (visits(""), false),
+            (visits("{\"plan\":1,\"build\":1}"), false),
+            (visits("{\"plan\":1,\"build\":2}"), true),
+            (turn("'interrupted', 0, 'c1'"), true),
+            (turn("'done', 0, ''"), true),
+            (
+                "UPDATE sessions SET work_pending = 'x' WHERE task_id = ?1".to_string(),
+                true,
+            ),
+        ];
+        for (sign, under_way) in signs {
+            let t = task(&e);
+            sql_on(&e, t, &sign);
+            line_up(&e, t, "p", "workflow:o/w", composer::Extra::default());
+            let entry = e.line_entry(t.0).unwrap();
+            assert_eq!(entry.stands.under_way, under_way, "{sign}");
+            assert!(entry.row.get("under_way").is_none());
+            e.leave_line(t.0);
+        }
+    }
+
+    /// The line of an older version, or one whose first have gone, begins at any number.
+    #[test]
+    fn what_is_put_at_the_front_stays_there_in_a_line_that_begins_later() {
+        let (_dir, e) = engine("line-front-57", "[machine]\nturns = \"1\"\n");
+        let plain = composer::Extra::default;
+        let (new, other, first, cut) = (task(&e), task(&e), task(&e), task(&e));
+        for t in [new, other, first] {
+            line_up(&e, t, "p", "workflow:o/w", plain());
+        }
+        sql_on(
+            &e,
+            other,
+            "UPDATE turn_line SET pos = pos + 56 WHERE ?1 > 0",
+        );
+        sql_on(&e, other, DONE);
+        assert_eq!(order(&e), [other.0, new.0, first.0]);
+        e.line_first(first.0).unwrap();
+        assert_eq!(order(&e), [first.0, other.0, new.0]);
+        let restarted = composer::Extra {
+            after_restart: Some(rest::AfterLimit { chain: 3, hop: 1 }),
+            front: true,
+            ..plain()
+        };
+        line_up(&e, cut, "go on", "person", restarted);
+        assert_eq!(order(&e), [cut.0, first.0, other.0, new.0]);
+        // Where only such turns are left, the next to come is not one of them.
+        e.leave_line(other.0);
+        e.leave_line(new.0);
+        line_up(&e, new, "p", "workflow:o/w", plain());
+        let stands = |t: (i64, i64)| e.line_entry(t.0).unwrap().stands.front;
+        assert!(!stands(new) && stands(cut) && stands(first));
+    }
+
+    #[test]
+    fn a_coming_mend_gets_the_free_place_that_new_tasks_wait_for_and_a_new_task_does_not() {
+        let (_dir, e) = engine("line-coming", "[machine]\nturns = \"1\"\n");
+        e.accept_consent(&crate::consent::hash(&e.facts())).unwrap();
+        let plain = composer::Extra::default;
+        let (waits, new, mend) = (task(&e), task(&e), task(&e));
+        sql_on(&e, mend, DONE);
+        line_up(&e, waits, "p", "workflow:o/w", plain());
+        assert!(e.place(new.0, "claude", true, &plain()).unwrap().is_none());
+        drop(
+            e.place(mend.0, "claude", true, &plain())
+                .unwrap()
+                .expect("the mend has the place"),
+        );
+        // One that has waited for two hours goes before it.
+        sql_on(
+            &e,
+            waits,
+            "UPDATE turn_line SET since = since - 7200 WHERE task_id = ?1",
+        );
+        assert!(e.place(mend.0, "claude", true, &plain()).unwrap().is_none());
+        // In the line, the mend starts from it: its row is as the look read it.
+        sql_on(
+            &e,
+            waits,
+            "UPDATE turn_line SET since = since + 7200 WHERE task_id = ?1",
+        );
+        line_up(&e, mend, "mend", "workflow:o/w", plain());
+        let (go, _) = e.line_next();
+        assert_eq!(go.iter().map(|e| e.task_id).collect::<Vec<_>>(), [mend.0]);
+    }
+
+    #[test]
+    fn a_start_in_place_of_a_request_stands_where_the_request_stood() {
+        let (_dir, e) = engine("line-instead-group", "[machine]\nturns = \"1\"\n");
+        e.accept_consent(&crate::consent::hash(&e.facts())).unwrap();
+        let plain = composer::Extra::default;
+        let (new, mend) = (task(&e), task(&e));
+        sql_on(&e, mend, DONE);
+        line_up(&e, new, "p", "workflow:o/w", plain());
+        line_up(&e, mend, "step", "workflow:o/w", plain());
+        let ask = composer::Extra {
+            ask: writer::Ask::Combine,
+            ..plain()
+        };
+        line_up(&e, mend, "combine", "workroom", ask);
+        let why = e.line_as_shown()[&new.0]["why"].clone();
+        assert!(why.as_str().unwrap().ends_with("goes first"), "{why}");
+        let (go, _) = e.line_next();
+        assert!(go.len() == 1 && go[0].behind && go[0].text("prompt") == "step");
+        assert!(go[0].stands.under_way);
+    }
+
+    /// Said only where the one that came later is the reason: not of one put first, held, or waiting for another limit.
+    #[test]
+    fn a_new_task_that_was_passed_says_why_and_no_other() {
+        let limits = "turns_at_once = \"one=1\"\n[machine]\nturns = \"1\"\n";
+        let (_dir, e) = engine("line-passed", limits);
+        let plain = composer::Extra::default;
+        let (new, mend) = (task(&e), task(&e));
+        sql_on(&e, mend, DONE);
+        line_up(&e, new, "p", "workflow:o/w", plain());
+        line_up(&e, mend, "mend", "workflow:o/w", plain());
+        let on = |t, account: &str| {
+            let set = format!("UPDATE turn_line SET account = '{account}' WHERE task_id = ?1");
+            sql_on(&e, t, &set);
+        };
+        let why = |t: (i64, i64)| {
+            let said = e.line_as_shown().remove(&t.0).unwrap();
+            said["why"].as_str().unwrap().to_string()
+        };
+        let machine = "this machine runs 1 turn at once";
+        let passed = format!("{machine}; work that is under way goes first");
+        assert_eq!((why(new), order(&e)), (passed.clone(), vec![mend.0, new.0]));
+        assert!(!why(mend).contains("goes first"));
+        // It waits for an account of its own, and the new task's turn on another goes past it.
+        let running = task(&e).0;
+        lock(&e.room).taking.insert(running, reads("one"));
+        on(mend, "one");
+        assert!(why(mend).contains("takes 1 turn at once"), "{}", why(mend));
+        assert_eq!(why(new), "there is room, and it is starting");
+        lock(&e.room)
+            .taking
+            .insert(running, super::tests::on("one"));
+        assert_eq!(
+            why(new),
+            machine,
+            "it waits for the machine, the mend does not"
+        );
+        // Both wait for the machine, the mend put first by the person.
+        on(mend, "claude");
+        assert_eq!(why(new), passed);
+        e.line_first(mend.0).unwrap();
+        assert_eq!(why(new), machine);
+        // One that is held.
+        sql_on(&e, mend, "UPDATE turn_line SET pos = 9 WHERE task_id = ?1");
+        let project = "UPDATE projects SET paused_ts = 1 WHERE id = (SELECT project_id FROM tasks WHERE id = ?1)";
+        sql_on(&e, mend, project);
+        assert_eq!((why(new), order(&e)[0]), (machine.to_string(), mend.0));
     }
 }
