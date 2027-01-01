@@ -2550,6 +2550,9 @@ with tools, also the working folder and how its tools work there. Nothing about 
 with it. When the account sets `context_tokens`, the oldest messages are left out of a request that would not fit
 (counted at about three characters a token, with a quarter of the size, at most 8192 tokens, kept for the answer),
 and the reply's thinking says how many; they stay in the file. A server's refusal is shown in its own words.
+What a server puts beside a tool call as a part of its own (`extra_content`, up to 64 KB for a call; a longer one ends
+the turn, which says so) is kept in that file unread and goes back with the call, to the same API path only, because
+some providers (Google, for Gemini 3 and newer) sign their calls there and refuse the conversation without it.
 
 ## How a turn goes
 
