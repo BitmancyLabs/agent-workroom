@@ -1,7 +1,7 @@
 // What saving an account's form does: the requests in their order, and the one value that says how it ended. The
 // requests go through the functions the dialog gives (lib/api's `send`, and one call to the account in place), so a
-// check can stand in for the server. No key or password is in any value here: a key is sent to the server and kept by
-// it, and never held by the save.
+// check can stand in for the server. No key or password is in any value that comes back: a key is sent to the server
+// and kept by it, and never held by the save.
 import { bodyOf, changedOf, type Form } from "./accountForm";
 import { modelNotListed, type Account, type ApiFacts, type KindFacts } from "./accounts";
 
@@ -25,7 +25,7 @@ export type SaveCalls = {
 
 /** What the answer after saving shows: the account's id and sign-in command, what the server said, and a note of its
  *  key and of a model it does not list. `added`: it was added as a new account in place of one in use. */
-export type SavedWords = { id: string; command: string | null; said: string; keyNote: string | null; modelNote: string | null; offered: boolean; added: boolean };
+export type SavedWords = { id: string; command: string | null; said: string; keyNote: string | null; modelNote: string | null; offered: boolean; added: boolean; noKey: boolean };
 /** How the save ended. `saved`: nothing for the dialog to show, and it closes. */
 export type SaveEnd =
   | { how: "nothing-changed" }
@@ -59,6 +59,20 @@ async function inPlace(id: string, changed: Record<string, unknown>, calls: Save
 /** The account saved, with what the answer after saving shows. */
 const said = (words: SavedWords): SaveEnd => ({ how: "saved-with-words", words });
 
+/** A saved account's server key, typed in the form: sent to the account the server named (never to another one, and
+ *  never with no id of its own), and what the server then says of the key and of its model are the save's words.
+ *  `kept`: Workroom has a key of it, whether or not the server takes it — the key is kept before the server is asked. */
+async function keyWords(saved: Saved, id: string, password: string, model: string, calls: SaveCalls): Promise<{ keyNote: string | null; modelNote: string | null; kept: boolean }> {
+  if (!password) return { keyNote: null, modelNote: saved.model_check ? checkWords(saved.model_check) : null, kept: false };
+  if (!id) return { keyNote: null, kept: false, modelNote: "The account is saved, but its key was not kept: Workroom did not say which account was saved." };
+  const k = await calls.send<PasswordKept>(`/api/accounts/${encodeURIComponent(id)}/key`, { key: password }, KEYS, unlessRefused);
+  if (!k.r) return { keyNote: null, kept: false, modelNote: `The account is saved, but its key was not kept: ${k.error ?? ""}` };
+  // The server does not take it: Workroom keeps the key still, and says what it answered, as Save does.
+  if (k.r.usage?.password === "refused") return { keyNote: null, kept: true, modelNote: k.r.said ?? "The server didn’t accept the key." };
+  // The server was asked again with the key: what it says now is what counts.
+  return { keyNote: k.r.said ?? null, kept: true, modelNote: k.r.usage?.ok && k.r.usage.model_listed === false ? modelNotListed(model, k.r.usage.models) : null };
+}
+
 export async function saveAccount(asks: SaveAsks): Promise<SaveEnd> {
   const { form: f, kinds, apis, start, calls } = asks;
   const editing = asks.account !== null;
@@ -73,7 +87,8 @@ export async function saveAccount(asks: SaveAsks): Promise<SaveEnd> {
     const changed = changedOf(body, bodyOf(start, kinds, apis));
     const { r, error } = await inPlace(account.id, { ...changed, fresh: true }, calls);
     if (!r) return { how: "refused", words: error ?? "" };
-    return said({ id: account.id, command: r.account?.sign_in_command ?? null, said: r.said ?? "", keyNote: null, modelNote: null, offered: true, added: false });
+    const { keyNote, modelNote } = await keyWords(r, r.account?.id ?? "", password, f.model.trim(), calls);
+    return said({ id: account.id, command: r.account?.sign_in_command ?? null, said: r.said ?? "", keyNote, modelNote, noKey: false, offered: true, added: false });
   }
   if (asks.chosen.kind === "add-instead") {
     const account = asks.account!;
@@ -81,7 +96,11 @@ export async function saveAccount(asks: SaveAsks): Promise<SaveEnd> {
     const fresh = Object.fromEntries(Object.entries(body).filter(([, v]) => v !== ""));
     const { r, error } = await calls.send<Saved>("/api/accounts", { ...fresh, label: `${f.label.trim() || account.label} (${program})`, offer: true }, KEYS, null);
     if (!r) return { how: "refused", words: error ?? "" };
-    return said({ id: r.account?.id ?? "", command: r.account?.sign_in_command ?? null, said: r.said ?? "", keyNote: null, modelNote: null, offered: true, added: true });
+    const { keyNote, modelNote, kept } = await keyWords(r, r.account?.id ?? "", password, f.model.trim(), calls);
+    // The new account has no key of its own (none typed, or the request for the one typed failed): a server that asks
+    // for one is said to have none yet. The key of the account that was there stays with it, and is never copied here.
+    const noKey = !kept && (f.keepPassword || !!password);
+    return said({ id: r.account?.id ?? "", command: r.account?.sign_in_command ?? null, said: r.said ?? "", keyNote, modelNote, noKey, offered: true, added: true });
   }
 
   let r: Saved | null = null, error: string | null = null;
@@ -108,15 +127,8 @@ export async function saveAccount(asks: SaveAsks): Promise<SaveEnd> {
     keyNote = k.r ? "Its key is kept outside every sandbox." : `The account is saved, but its key was not kept: ${k.error ?? ""}`;
   }
   // The server was asked for its models: a model it does not list is said, and the account is kept as typed.
-  let modelNote = r.model_check && !password ? checkWords(r.model_check) : null;
-  if (password) {
-    const k = await calls.send<PasswordKept>(`/api/accounts/${encodeURIComponent(id)}/key`, { key: password }, KEYS, unlessRefused);
-    keyNote = k.r ? k.r.said ?? null : null;
-    // The server was asked again with it: what it says now is what counts.
-    if (!k.r) modelNote = `The account is saved, but its key was not kept: ${k.error ?? ""}`;
-    else if (k.r.usage?.password === "refused") { modelNote = k.r.said ?? "The server didn’t accept the key."; keyNote = null; }
-    else if (k.r.usage?.ok && k.r.usage.model_listed === false) modelNote = modelNotListed(f.model.trim(), k.r.usage.models);
-  }
-  if (editing && !modelNote) return { how: "saved" };
-  return said({ id, command: r.account?.sign_in_command ?? null, said: r.said ?? "", keyNote, modelNote, offered: asks.chosen.offer, added: false });
+  const server = await keyWords(r, id, password, f.model.trim(), calls);
+  keyNote ??= server.keyNote;
+  if (editing && !server.modelNote) return { how: "saved" };
+  return said({ id, command: r.account?.sign_in_command ?? null, said: r.said ?? "", keyNote, modelNote: server.modelNote, noKey: f.way === "key" && !f.key.trim(), offered: asks.chosen.offer, added: false });
 }

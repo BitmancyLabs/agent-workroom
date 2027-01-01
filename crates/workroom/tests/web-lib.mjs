@@ -1687,8 +1687,8 @@ try {
     assert.deepEqual(log.map((l) => l[1]), ["/api/accounts", "/api/accounts/n1/key"]);
     assert.equal(log[0][2].offer, true);
     assert.equal(log[0][2].default, false);
-    // The key goes to its own request, not with the account.
-    assert.equal(log[0][2].key, undefined);
+    // The key goes to its own request, and is nowhere in the account's.
+    assert.equal(JSON.stringify(log[0][2]).includes("sk-test"), false);
     assert.equal(log[1][2].key, "sk-test");
   });
   await scene("an account saved with no change says nothing and closes; one changed sends only what differs", async () => {
@@ -1708,6 +1708,12 @@ try {
     const { calls } = fake([{ throw: { status: 409, message: "Items use this account.", api: { switch: { to: "Codex" } } } }]);
     const end = await saveRules.saveAccount({ ...asks, calls, form: f, chosen: { kind: "save", offer: false, useIt: false } });
     assert.deepEqual(end, { how: "in-use", words: "Items use this account.", to: "Codex" });
+    // A server's key typed in the same form is not sent before the question is answered: the account's request alone went.
+    const { calls: ck, log: lk } = fake([{ throw: { status: 409, message: "Items use this account.", api: { switch: { to: "Codex" } } } }]);
+    const asked = await saveRules.saveAccount({ ...asks, calls: ck, form: { ...f, password: "sk-typed" }, chosen: { kind: "save", offer: false, useIt: false } });
+    assert.equal(asked.how, "in-use");
+    assert.deepEqual(lk.map((l) => l[1]), ["/api/accounts/s1"]);
+    assert.equal(JSON.stringify(lk[0][2]).includes("sk-typed"), false);
     // Switch anyway: the account in place, as a fresh one.
     const { calls: c2, log } = fake([{ r: { said: "Switched.", account: { id: "s1", sign_in_command: null } } }]);
     const sw = await saveRules.saveAccount({ ...asks, calls: c2, form: f, chosen: { kind: "switch-anyway" } });
@@ -1725,24 +1731,92 @@ try {
     assert.equal(l3[0][2].label, "Mine (Codex)");
     assert.equal(l3[0][2].offer, true);
   });
-  // What the two of the question send when a server's key was typed in the same form: each sends the account's request
-  // alone, and the key goes with neither. This is what the code does today, said here so a change to it is seen.
-  await scene("a typed key with an account in use: each of the two sends the account's request alone, and the key is not sent", async () => {
+  // A server's key typed in the form of an account in use goes to the account that was saved, after it: the used one's
+  // own id for "Switch", the new account's for "Add", and never the one that was there.
+  await scene("a typed key with an account in use: each of the two saves the account, then sends the key to it alone", async () => {
     const start = formRules.formOf(serverAccount);
     const asks = { account: serverAccount, kinds, apis, start };
     const f = { ...start, model: "llama-4", password: "sk-typed" };
-    const { calls: c1, log: l1 } = fake([{ r: { said: "Switched.", account: { id: "s1", sign_in_command: null } } }]);
+    const { calls: c1, log: l1 } = fake([
+      { r: { said: "Switched.", account: { id: "s1", sign_in_command: null } } },
+      { r: { said: "Key kept.", usage: { ok: true } } },
+    ]);
     const sw = await saveRules.saveAccount({ ...asks, calls: c1, form: f, chosen: { kind: "switch-anyway" } });
     assert.equal(sw.how, "saved-with-words");
-    assert.deepEqual(l1.map((l) => l[1]), ["/api/accounts/s1"]);
-    assert.equal("key" in l1[0][2], false);
+    assert.deepEqual(l1.map((l) => l[1]), ["/api/accounts/s1", "/api/accounts/s1/key"]);
+    assert.equal(JSON.stringify(l1[0][2]).includes("sk-typed"), false);
     assert.equal(l1[0][2].model, "llama-4");
-    const { calls: c2, log: l2 } = fake([{ r: { said: "Added.", account: { id: "n2", sign_in_command: null } } }]);
+    assert.equal(l1[1][2].key, "sk-typed");
+    assert.equal(sw.words.keyNote, "Key kept.");
+    // Add instead: the key goes to the new account alone, not to the one that was there.
+    const { calls: c2, log: l2 } = fake([
+      { r: { said: "Added.", account: { id: "n2", sign_in_command: null } } },
+      { r: { said: "Key kept.", usage: { ok: true } } },
+    ]);
     const add = await saveRules.saveAccount({ ...asks, calls: c2, form: f, chosen: { kind: "add-instead" } });
     assert.equal(add.how, "saved-with-words");
-    assert.deepEqual(l2.map((l) => l[1]), ["/api/accounts"]);
-    assert.equal("key" in l2[0][2], false);
+    assert.deepEqual(l2.map((l) => l[1]), ["/api/accounts", "/api/accounts/n2/key"]);
+    assert.equal(JSON.stringify(l2[0][2]).includes("sk-typed"), false);
     assert.equal(l2[0][2].label, "My server (Model only)");
+    assert.equal(add.words.noKey, false);
+  });
+  await scene("a key the server refuses after an account in use was switched anyway is said, and the account is saved", async () => {
+    const start = formRules.formOf(serverAccount);
+    const asks = { account: serverAccount, kinds, apis, start, form: { ...start, model: "llama-4", password: "sk-bad" }, chosen: { kind: "switch-anyway" } };
+    const { calls, log } = fake([
+      { r: { said: "Switched.", account: { id: "s1", sign_in_command: null } } },
+      { r: { said: "The server didn’t take it.", usage: { password: "refused" } } },
+    ]);
+    const end = await saveRules.saveAccount({ ...asks, calls });
+    assert.equal(end.how, "saved-with-words");
+    assert.equal(end.words.modelNote, "The server didn’t take it.");
+    assert.equal(end.words.keyNote, null);
+    assert.deepEqual(log.map((l) => l[1]), ["/api/accounts/s1", "/api/accounts/s1/key"]);
+    // The same refusal with "Add": Workroom has the key still, so no "It has no key yet".
+    const added = await saveRules.saveAccount({ ...asks, chosen: { kind: "add-instead" }, calls: fake([{ r: { said: "Added.", account: { id: "n2", sign_in_command: null } } }, { r: { said: "The server didn’t take it.", usage: { password: "refused" } } }]).calls });
+    assert.equal(added.words.modelNote, "The server didn’t take it.");
+    assert.equal(added.words.noKey, false);
+    // The request for the key fails: nothing of it is kept, and the new account is said to have none yet.
+    const none = await saveRules.saveAccount({ ...asks, chosen: { kind: "add-instead" },
+      calls: fake([{ r: { said: "Added.", account: { id: "n3", sign_in_command: null } } }, { error: "not for this organization" }]).calls });
+    assert.equal(none.words.modelNote, "The account is saved, but its key was not kept: not for this organization");
+    assert.equal(none.words.noKey, true);
+  });
+  // An answer with no account of its own: no key is sent, and none is made up on the page.
+  await scene("a saved account the server names no id of keeps no key", async () => {
+    const start = formRules.formOf(serverAccount);
+    const { calls, log } = fake([{ r: { said: "Added." } }]);
+    const end = await saveRules.saveAccount({ account: serverAccount, kinds, apis, start, form: { ...start, password: "sk-typed" }, chosen: { kind: "add-instead" }, calls });
+    assert.deepEqual(log.map((l) => l[1]), ["/api/accounts"]);
+    assert.equal(end.words.modelNote, "The account is saved, but its key was not kept: Workroom did not say which account was saved.");
+    assert.equal(end.words.noKey, true);
+  });
+  // "Add" with a kept key and none typed: the account is added with no request of its own for a key, and the answer says
+  // it has none yet (the kept one stays with the account that was there).
+  await scene("an added account with no key typed says it has no key yet, with one request only", async () => {
+    const start = formRules.formOf(serverAccount);
+    const f = { ...start, model: "llama-4", keepPassword: true, password: "" };
+    const { calls, log } = fake([{ r: { said: "Added.", account: { id: "n2", sign_in_command: null } } }]);
+    const end = await saveRules.saveAccount({ account: serverAccount, kinds, apis, start, calls, form: f, chosen: { kind: "add-instead" } });
+    assert.equal(end.how, "saved-with-words");
+    assert.deepEqual(log.map((l) => l[1]), ["/api/accounts"]);
+    assert.equal(end.words.noKey, true);
+    assert.equal(end.words.keyNote, null);
+    assert.equal(end.words.modelNote, null);
+    // A server that asks for no key is not said to have none yet.
+    const none = await saveRules.saveAccount({ account: serverAccount, kinds, apis, start, form: { ...f, keepPassword: false }, chosen: { kind: "add-instead" }, calls: fake([{ r: { said: "Added.", account: { id: "n3", sign_in_command: null } } }]).calls });
+    assert.equal(none.words.noKey, false);
+  });
+  await scene("a model the server does not list is said by what the key's request answers", async () => {
+    const start = formRules.formOf(serverAccount);
+    const f = { ...start, model: "llama-9", password: "sk-typed" };
+    const { calls } = fake([
+      { r: { said: "", account: { id: "s1", sign_in_command: null } } },
+      { r: { said: "Key kept.", usage: { ok: true, model_listed: false, models: ["a"] } } },
+    ]);
+    const end = await saveRules.saveAccount({ form: f, account: serverAccount, kinds, apis, start, calls, chosen: { kind: "save", offer: false, useIt: false } });
+    assert.equal(end.how, "saved-with-words");
+    assert.match(end.words.modelNote, /does not list llama-9; it offers a\./);
   });
   await scene("a server's key the server refuses is said as the note, and nothing of keeping it", async () => {
     const start = formRules.formOf(serverAccount);
