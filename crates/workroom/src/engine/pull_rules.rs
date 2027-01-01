@@ -543,7 +543,7 @@ impl Engine {
                 }
             }
             // What failed in GitHub's line before this press is of an earlier time.
-            let line = pull_failed::kept(&row)["line"] == true;
+            let line = pull_stands::kept(&row)["line"] == true;
             self.db(|c| {
                 db::exec(
                     c,

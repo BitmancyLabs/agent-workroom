@@ -4,7 +4,7 @@
 //! task's copy does (`tidy.rs`): it is taken away, with its branch, where the project has all that is in it, and else it
 //! is set aside whole, and the conversation says where.
 //!
-//! Area: Turns.
+//! Area: Finish.
 
 use super::part_copies::has_worktree;
 use super::*;

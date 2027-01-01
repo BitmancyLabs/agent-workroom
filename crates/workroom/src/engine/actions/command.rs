@@ -242,27 +242,6 @@ impl Engine {
         }
     }
 
-    /// The items whose workflow's command runs now. Not one whose command waits for its place, nor the command that
-    /// writes a project's made files. One that has its place and is about to begin is waited for, as it may still wait on.
-    pub(in crate::engine) fn commands_that_run(&self) -> Vec<i64> {
-        let here: Vec<i64> = lock(&self.commands).keys().copied().collect();
-        let until = std::time::Instant::now() + Duration::from_secs(1);
-        let runs = |id: i64| loop {
-            let Ok(task) = self.row("tasks", id) else {
-                return false;
-            };
-            let flow = Flow::of(&task);
-            if !flow.waits_for_command() {
-                return flow.0["running"]["action"] == "run_command";
-            }
-            if !lock(&self.commands).contains_key(&id) || std::time::Instant::now() > until {
-                return false;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        };
-        here.into_iter().filter(|id| runs(*id)).collect()
-    }
-
     /// A workflow's command in its sandbox, or with none (`command_once`). The build output kept from the item's earlier commands grows
     /// with each of them, until the copy is more than a sandbox is handed and the item would stop for it: it goes, and the
     /// command runs once more on the commit alone, as the project's check does (`check.rs`).

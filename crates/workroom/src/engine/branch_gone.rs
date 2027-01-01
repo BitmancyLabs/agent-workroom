@@ -2,7 +2,7 @@
 //! branch is made anew from the project's base branch: what the task had changed is not in it, unless the base branch has
 //! it by then. The person and the agent are told which, for each project, and the change is counted from there.
 //!
-//! Area: Turns.
+//! Area: Finish.
 
 use super::*;
 

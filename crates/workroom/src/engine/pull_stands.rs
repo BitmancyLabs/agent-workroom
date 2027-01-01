@@ -93,6 +93,15 @@ pub(super) fn stands(row: &Value) -> Stands {
     }
 }
 
+/// What the row keeps of a check that failed there (`pull_failed.rs`); null where nothing is known of the commit that was sent last.
+pub(super) fn kept(row: &Value) -> Value {
+    let failed: Value = serde_json::from_str(text(row, "failed")).unwrap_or_default();
+    match failed["of"] == row["sent"] {
+        true => failed,
+        false => Value::Null,
+    }
+}
+
 /// Whether the task's work is on its way in through it, whoever it waits for there, so that its workflow leaves the task
 /// where it is. Not one with a check that failed there and goes back to the task's agent, or is with it. And only in the
 /// step it was sent from: what the person, or a check that failed, moved the task to since begins there as ever
@@ -103,7 +112,7 @@ pub(super) fn holds(row: &Value) -> bool {
     }
     match text(row, "state") {
         "open" => {
-            let failed = pull_failed::kept(row);
+            let failed = kept(row);
             !moved_on(row) && !(failed["output"].is_string() && failed["given"] != false)
         }
         "merged" => !over(row),
