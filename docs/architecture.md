@@ -475,7 +475,7 @@ copy of your files. What it wrote comes back through one checked path, and you r
    first turn, or its tests would try what was built before a change (`flow_ready_build.py`, the tests in
    `engine/ready/settle.rs`). In a task with no ready-made build the runs that go on from each other are given their files by the
    same list, so a file put back with its old time, or written while the run before went, is new to the next.
-   A project can have its check run in its own CI on GitHub instead (`engine/check_ci.rs`, `check_ci`), when you turn
+   A project can have its check run in its own CI on GitHub instead (`engine/check_ci.rs` and `engine/check_ci/`, `check_ci`), when you turn
    it on: Workroom makes a commit of the task commit's files by your git identity, pushes it as you, with your git
    hooks, to `workroom-check/tN` on the project's GitHub remote (made new each time, deleted once read), waits
    for that commit's checks and check suites (`gh api` on the repository the push went to, as long as a check may take, `machine.command_minutes`, and
@@ -810,7 +810,7 @@ copy of your files. What it wrote comes back through one checked path, and you r
    rule (`failure_goes_back` in `engine/actions/project_check.rs`): to the workflow's step for `failed`, or to the task's agent,
    within the same rounds and by the same setting. That waits until all that was started there for the commit has ended,
    two hours after it was sent at most. The agent is given the failed jobs' own lines, as of a check in the project's CI
-   (`ci_look`, `engine/check_ci.rs`), and no name, title, comment or review from there; GitHub is told not to merge
+   (`ci_look`, `engine/check_ci/look.rs`), and no name, title, comment or review from there; GitHub is told not to merge
    by itself meanwhile. It is done once for each commit; for GitHub's merge queue, below, once for each time the work was
    sent there, as the same commit may join it again and is tested with a newer version then.
    In a project that has its CI run what failed once more (`check_ci_again` is `once`, with the check in its CI, as said
