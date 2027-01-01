@@ -42,7 +42,7 @@ pub(super) fn goes_on(row: &Value) -> bool {
     int(row, "stopped") != 0 || !row["again"].as_str().unwrap_or("").is_empty()
 }
 
-fn by_step(row: &Value) -> bool {
+pub(super) fn by_step(row: &Value) -> bool {
     row["by"].as_str().unwrap_or("").starts_with("workflow:")
 }
 
@@ -536,7 +536,10 @@ impl Engine {
         } else {
             "the item has left the step it was of"
         };
-        let said = went(&|t| composer::Extra::stored_in(t).said.flatten().is_some());
+        let said = went(&|t| {
+            let kept = composer::Extra::stored_in(t);
+            kept.said.flatten().is_some() || by_step(t) && !kept.heard.is_empty()
+        });
         let said = said && to["final"] != json!(true);
         let words = said.then(|| format!(" {}.", actions::GOES_ALONG));
         let words = words.unwrap_or_default();

@@ -65,7 +65,9 @@ mod closing;
 mod combined;
 mod command;
 mod command_wait;
-pub(super) use command_wait::{in_order, keep_said, said_goes_back, take_said_before, GOES_ALONG};
+pub(super) use command_wait::{
+    comment_of, in_order, keep_said, said_goes_back, take_said_before, GOES_ALONG, READ,
+};
 mod finished;
 mod limits;
 mod outcomes;

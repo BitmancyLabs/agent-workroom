@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "19:36",
+  "kind": "fixed",
+  "title": "What you say while an agent works is kept",
+  "body": "When a limit, a pause or a restart cuts a turn and its item moves on, the next agent now also gets what you said during that turn: a message you sent into it, your answer to a question, and your words with a no.",
+  "open": "",
+  "moved": []
+}

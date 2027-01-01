@@ -912,8 +912,9 @@ impl Engine {
                     extra.said = Some(all.reduce(actions::said_since).map(Box::new));
                 }
                 let ids = (asked.task_id, begun.turn_id);
-                if extra.said.as_ref().is_some_and(Option::is_some) {
-                    let said = json!({"said": extra.stored_whole()["said"]});
+                if extra.said.as_ref().is_some_and(Option::is_some) || !extra.heard.is_empty() {
+                    let all = extra.stored_whole();
+                    let said = json!({"said": all["said"], "heard": all["heard"]});
                     cut_before::keep_in(&tx, ids, cut_before::TOLD, &[], said)?;
                 }
                 if goes_on_from(&chosen.session).conversation.is_empty() {
@@ -952,6 +953,8 @@ impl Engine {
     /// what was put together for it as the turn was written ([`put_together`]).
     fn tell_first(&self, asked: Asked, chosen: &Chosen, live: &Live, extra: &mut composer::Extra) {
         let task_id = asked.task_id;
+        let conversation = goes_on_from(&chosen.session).conversation;
+        said_in_turn::tell_again(extra, asked.text, &conversation);
         // The item's files from earlier messages are put back first, so that each has the name it had.
         let there = self.files_back(task_id, asked.sid, live);
         // Attached files that are neither text nor pictures go into the work copy the agent sees, now that the turn
@@ -963,7 +966,6 @@ impl Engine {
             extra.folders = String::new();
             return;
         }
-        let conversation = goes_on_from(&chosen.session).conversation;
         let cut = extra.after_limit.is_some() || extra.after_restart.is_some();
         extra.folders = [
             self.folders_told(&chosen.task, &live.shares),

@@ -724,6 +724,7 @@ impl Engine {
         composer::Extra {
             after_limit: Some(AfterLimit { chain, hop }),
             request: asked(ctx).to_string(),
+            heard: ctx.extra.heard.clone(),
             ..composer::Extra::whole_in(&row.unwrap_or_default())
         }
     }

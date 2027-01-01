@@ -148,7 +148,7 @@ impl Engine {
                 )
             }
             (None, None) => {
-                let ask = self.ask_of(task_id, turn_id).stored_ask();
+                let ask = self.ask_and_heard(task_id, turn_id).stored_ask();
                 let written =
                     not_kept::written_so_far(self.not_brought_back(task_id).is_some(), false);
                 (

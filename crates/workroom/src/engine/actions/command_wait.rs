@@ -28,7 +28,7 @@ fn comment_kept((text, extra): &Comment) -> Value {
     json!({"text": text, "extra": extra.stored_whole().to_string()})
 }
 
-fn comment_of(kept: &Value) -> Option<Comment> {
+pub(in crate::engine) fn comment_of(kept: &Value) -> Option<Comment> {
     let text = kept["text"].as_str()?.to_string();
     Some((text, composer::Extra::whole_in(kept)))
 }
@@ -104,26 +104,31 @@ pub(in crate::engine) fn in_order(chose: Option<String>, said: Option<Comment>) 
 }
 
 /// What the next agent is told before words that a cut turn had read.
-const READ: &str = "An agent before you may have read what the person wrote here, and its turn was cut. Look at what is there \
+pub(in crate::engine) const READ: &str = "An agent before you may have read what the person wrote here, and its turn was cut. Look at what is there \
                     first: some of it may be done.";
 
 /// A turn that is kept as `row` is dropped: what the person said that it carried is with the item again, before all that
-/// they said since. Where its agent had begun, the next one is told that, once.
+/// they said since. Where its agent had begun, the next one is told that, once. What they said while it ran
+/// (`Extra::heard`) goes back of a step's turn alone: their own is dropped only where nobody is to be told.
 pub(in crate::engine) fn said_goes_back(
     c: &Connection,
     id: i64,
     row: &Value,
 ) -> Result<(), String> {
     let kept = composer::Extra::stored_in(row);
-    let Some(Some(mut said)) = kept.said else {
+    let heard = kept.heard.iter().filter(|_| turn_behind::by_step(row));
+    let read = !kept.whole || !kept.heard.is_empty();
+    let all = kept.said.flatten().map(|said| *said).into_iter();
+    let all = all.chain(heard.filter_map(comment_of));
+    let Some(mut said) = all.reduce(said_since) else {
         return Ok(());
     };
     let told = &mut said.1.preface;
-    if turn_behind::goes_on(row) && !kept.whole && !told.contains(READ) {
+    if turn_behind::goes_on(row) && read && !told.contains(READ) {
         *told = format!("{READ}\n\n{told}").trim_end().to_string();
     }
     let since = take_said_before(c, id)?.into_iter();
-    flow_keep_in(c, id, SAID, &comment_kept(&since.fold(*said, said_since)))
+    flow_keep_in(c, id, SAID, &comment_kept(&since.fold(said, said_since)))
 }
 
 /// Keep that behind what was kept before; the words of an outcome or a move stay as they are.
