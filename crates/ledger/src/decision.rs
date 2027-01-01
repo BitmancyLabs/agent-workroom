@@ -396,6 +396,26 @@ mod tests {
     }
 
     #[test]
+    fn civil_finds_the_dates_known_from_elsewhere() {
+        // Days since 1970-01-01, among them the ends of a year and of a month, and the ends of February in
+        // 2000, 1900 (divisible by 100 but not by 400, so no February 29) and 2024.
+        let cases = [
+            (0i64, (1970, 1, 1)),
+            (-1, (1969, 12, 31)),
+            (11016, (2000, 2, 29)),
+            (11017, (2000, 3, 1)),
+            (-25509, (1900, 2, 28)),
+            (-25508, (1900, 3, 1)),
+            (19782, (2024, 2, 29)),
+            (20088, (2024, 12, 31)),
+            (20089, (2025, 1, 1)),
+        ];
+        for (days, want) in cases {
+            assert_eq!(civil(days), want, "for day {days}");
+        }
+    }
+
+    #[test]
     fn a_damaged_decision_is_an_error_not_a_gap() {
         let e = weekly(r#"{"action":"decision","detail":{"tier":1},"seq":1,"ts":1}"#).unwrap_err();
         assert!(e.contains("decision entry 1: no area"), "{e}");

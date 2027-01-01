@@ -787,6 +787,10 @@ mod tests {
             format!("one\n{long}\n").into_bytes(),
             format!("{long}\n{long}").into_bytes(),
             format!("{long}\nshort\n").into_bytes(),
+            // A last line exactly one block long, or one byte more: the reading crosses blocks there.
+            "x".repeat(64 * 1024).into_bytes(),
+            format!("{}\n", "x".repeat(64 * 1024)).into_bytes(),
+            format!("one\n{}\n", "x".repeat(64 * 1024 + 1)).into_bytes(),
             "a\n\u{e9}\u{e9}\n".as_bytes().to_vec(),
         ];
         for bytes in cases {
@@ -1073,5 +1077,243 @@ mod tests {
             last_line(&gone).unwrap_err().kind(),
             std::io::ErrorKind::NotFound
         );
+    }
+
+    #[test]
+    fn a_missing_record_is_forgotten_but_an_unreadable_one_keeps_its_intent() {
+        use std::os::unix::fs::symlink;
+        // A link that points to itself cannot be opened, for everyone, root included.
+        let p = Place::new("unreadable-link");
+        symlink(p.file(), p.file()).unwrap();
+        let mut a = Mem {
+            intent: Some(Intent {
+                seq: 1,
+                hash: "ab".repeat(32),
+                line: r#"{"seq":1}"#.into(),
+            }),
+            ..Default::default()
+        };
+        let e = p.record().recover(&mut a).unwrap_err();
+        assert!(
+            e.starts_with("repair failed: cannot read the record"),
+            "{e}"
+        );
+        assert!(a.intent.is_some(), "the intent is kept for another try");
+        // The record not there at all is another answer: nothing to repair, and the intent is ended.
+        fs::remove_file(p.file()).unwrap();
+        assert_eq!(p.record().recover(&mut a), Ok(None));
+        assert_eq!(a.intent, None);
+    }
+
+    #[test]
+    fn an_unreadable_record_is_an_error_wherever_it_is_read() {
+        use std::os::unix::fs::symlink;
+        // A link that points to itself: a record that is there and cannot be read is an error, never an empty
+        // one.
+        let p = Place::new("each-unreadable");
+        symlink(p.file(), p.file()).unwrap();
+        assert!(each_line(&p.file(), &mut |_| {}).is_err());
+        // Where the entry continues from (head): the error says the record could not be read, and nothing is
+        // anchored.
+        let r = Place::new("head-unreadable");
+        symlink(r.file(), r.file()).unwrap();
+        let mut a = Mem::default();
+        let e = r.record().append(entry("one"), &mut a).unwrap_err();
+        assert!(e.contains("cannot read"), "{e}");
+        assert_eq!(a.rows.len(), 0);
+        assert_eq!(a.intent, None);
+    }
+
+    fn held(p: &Place) -> File {
+        let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(p.0.join("ledger.ndjson.lock"))
+            .unwrap();
+        flock(&lock, FlockOperation::LockExclusive).unwrap();
+        lock
+    }
+
+    #[test]
+    fn an_append_waits_for_the_record_to_be_free_and_refuses_when_it_stays_taken() {
+        let p = Place::new("lock-wait");
+        let lock = held(&p);
+        let given = Duration::from_millis(60);
+        let started = Instant::now();
+        let e = p
+            .record()
+            .append_until(
+                entry("one"),
+                1000,
+                Some(Instant::now() + given),
+                &mut Mem::default(),
+            )
+            .unwrap_err();
+        assert!(
+            e.why.contains("the record is in use by another program"),
+            "{}",
+            e.why
+        );
+        assert!(
+            started.elapsed() >= given,
+            "refused before the time given: {:?}",
+            started.elapsed()
+        );
+        // Let go: the next append takes the lock.
+        flock(&lock, FlockOperation::Unlock).unwrap();
+        let mut a = Mem::default();
+        p.record().append(entry("two"), &mut a).unwrap();
+        assert_eq!(actions(&p.file()), ["two"]);
+    }
+
+    #[test]
+    fn an_append_that_is_waiting_takes_the_lock_when_it_is_let_go_in_between() {
+        let p = Place::new("lock-let-go");
+        let lock = held(&p);
+        let file = p.file();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let started = Instant::now();
+            // Say so before going on, so the wait below begins once the thread is at its place, not before.
+            ready_tx.send(()).unwrap();
+            let r = Record::new(file)
+                .append_until(
+                    entry("one"),
+                    1000,
+                    Some(Instant::now() + Duration::from_secs(30)),
+                    &mut Mem::default(),
+                )
+                .map(|_| started.elapsed());
+            tx.send(r).unwrap();
+        });
+        ready_rx.recv().unwrap();
+        // Let go while the append is waiting: it goes on with its entry.
+        std::thread::sleep(Duration::from_millis(60));
+        flock(&lock, FlockOperation::Unlock).unwrap();
+        let r = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        let waited = r.unwrap();
+        assert!(
+            waited >= Duration::from_millis(30),
+            "it never waited: {waited:?}"
+        );
+    }
+
+    #[test]
+    fn a_reader_waits_while_the_record_is_held() {
+        let p = Place::new("read-lock-waits");
+        let lock = held(&p);
+        let file = p.file();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tx.send(read_lock(&file)).unwrap());
+        // What must not happen: the reader is given the record while another holds the lock for writing.
+        assert!(
+            rx.recv_timeout(Duration::from_millis(150)).is_err(),
+            "the reader went on while the record was held"
+        );
+        flock(&lock, FlockOperation::Unlock).unwrap();
+        assert!(rx.recv_timeout(Duration::from_secs(10)).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_cut_piece_that_cannot_be_made_stops_the_repair_whole() {
+        // The record's name is long enough that the file to keep the cut bytes in cannot be named: the lock
+        // file's ".lock" still fits in 255 bytes, but the cut file's name does not. That is an error other than
+        // "is there already". It holds for root too, who may write in any folder, where a read-only folder
+        // would not stop it.
+        let dir = std::env::temp_dir().join(format!("ledger-cut-long-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        // 250 bytes: ".lock" makes 255, which fits; ".cut-1" makes 256, which does not.
+        let record = dir.join(format!("{}.ndjson", "r".repeat(243)));
+        let line = r#"{"seq":1,"hash":"x"}"#;
+        let torn = &line.as_bytes()[..7];
+        fs::write(&record, torn).unwrap();
+        let mut a = Mem {
+            intent: Some(Intent {
+                seq: 1,
+                hash: "x".repeat(64),
+                line: line.into(),
+            }),
+            ..Default::default()
+        };
+        let e = Record::new(&record).recover(&mut a).unwrap_err();
+        assert!(e.contains("cannot keep the cut bytes"), "{e}");
+        assert!(a.intent.is_some(), "the intent is not ended");
+        assert_eq!(fs::read(&record).unwrap(), torn, "the record is not cut");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_whole_intended_line_left_without_its_newline_is_finished_by_recovering() {
+        // The whole line reached the file but its newline did not, and the same with zero bytes after.
+        // Recovering anchors the entry and finishes the line, so the file is byte for byte what it was with
+        // the newline. This is the one that notices `end_line_at` doing nothing: an append would hide it,
+        // because the next entry's line is made to fit a record that ends without a newline.
+        for zeros in [0usize, 300] {
+            let p = Place::new(&format!("end-line-{zeros}"));
+            let (mut a, i) = stopped_while_writing_three(&p);
+            let terminated = fs::read(p.file()).unwrap();
+            // The file as the stop left it: the whole line without its newline, perhaps with zero bytes after.
+            let mut left = terminated[..terminated.len() - 1].to_vec();
+            left.extend_from_slice(&vec![0u8; zeros]);
+            fs::write(p.file(), &left).unwrap();
+            let d = p.record().recover(&mut a).unwrap().unwrap();
+            assert_eq!(d.get("entry"), Some(&Value::Int("3".into())));
+            assert_eq!(
+                a.rows.get(&3),
+                Some(&i.hash),
+                "the intent's hash is anchored"
+            );
+            assert_eq!(a.intent, None, "the intent is ended");
+            assert_eq!(
+                fs::read(p.file()).unwrap(),
+                terminated,
+                "the line is finished"
+            );
+        }
+    }
+
+    #[test]
+    fn a_first_entry_torn_at_the_start_is_cut_and_kept() {
+        // The very first entry was being written when Workroom stopped: the file holds the start of its line and
+        // nothing before it, so there is no line for it to chain to. Entry 1 chains to the beginning, so the torn
+        // start is cut from the record and kept beside it, and the entry is not made.
+        let seed = Place::new("first-seed");
+        let mut sa = Mem::default();
+        seed.record().append(entry("one"), &mut sa).unwrap();
+        let line = fs::read_to_string(seed.file())
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap()
+            .to_string();
+        let hash = sa.rows.get(&1).unwrap().clone();
+        let p = Place::new("first-torn");
+        let mut a = Mem {
+            intent: Some(Intent {
+                seq: 1,
+                hash,
+                line: line.clone(),
+            }),
+            ..Default::default()
+        };
+        let torn = &line.as_bytes()[..line.len() / 2];
+        fs::write(p.file(), torn).unwrap();
+        let d = p.record().recover(&mut a).unwrap().unwrap();
+        assert_eq!(d.get("entry"), Some(&Value::Int("1".into())));
+        assert_eq!(a.intent, None, "the intent is ended");
+        assert_eq!(fs::read(p.0.join("ledger.ndjson.cut-1")).unwrap(), torn);
+        assert_eq!(
+            fs::read(p.file()).unwrap(),
+            b"",
+            "the torn start is cut from the record"
+        );
+        // The record is empty again, and the next entry is number 1.
+        p.record().append(entry("two"), &mut a).unwrap();
+        assert_eq!(actions(&p.file()), ["two"]);
+        assert!(check(&p, &a).ok);
     }
 }
