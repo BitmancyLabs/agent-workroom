@@ -17,6 +17,10 @@
                 cancelled meanwhile, or while the file `gone` is there, has ended and has no check either. While the
                 file `refuse-runs` is there, the question which runs the commit has is refused; while `refuse-cancel`
                 is, the ask to cancel its run, for lack of permission
+  line          "page" has the status that the file `status` in the state folder holds (`queued`, `in_progress`), and has
+                passed where there is none; while it holds `none`, the run goes on and "page" is not in the list yet.
+                While it holds `unbegun`, there is no check at all.
+                While the file `lint-fails` is there, "lint" has failed. The run can be cancelled, as that of `waits`
   norun         the project's CI does not run on the pushed branch: no check, no check suite and no run
 The second time it fails in another test than the first time.
 After the ask it goes as on GitHub, one step at each look at the commit's checks: first nothing has changed (the old
@@ -70,6 +74,17 @@ if m and args[3:4] == ["--jq"]:
         else:
             print("completed")
         sys.exit(0)
+    if calc == "line":
+        status = open(os.path.join(state, "status")).read() if there("status") else "completed"
+        if status == "unbegun":
+            sys.exit(0)
+        if what == "suites":
+            print("completed" if status == "completed" else "queued")
+            sys.exit(0)
+        print(f"{i + 1}\tlint\tcompleted\t{'failure' if there('lint-fails') else 'success'}\t{page(i + 1)}\t100\t160\t5")
+        if status != "none":
+            print(f"{i + 2}\tpage\t{status}\t" + ("success\t" if status == "completed" else "\t") + f"{page(i + 2)}\t100\t{160 if status == 'completed' else 0}\t5")
+        sys.exit(0)
     if calc == "held":
         going = os.path.exists(os.path.join(state, "hold"))
         if what == "runs":
@@ -94,19 +109,19 @@ if m and args[3:4] == ["--jq"]:
         print("completed")
     sys.exit(0)
 m = re.match(r"repos/acme/widget/actions/runs\?head_sha=([0-9a-f]+)&per_page=100$", path)
-if m and run_of(m.group(1))["calc"] in ("waits", "norun"):
+if m and run_of(m.group(1))["calc"] in ("waits", "line", "norun"):
     # The commit's workflow runs, as Workroom's own filter prints them: a number and how far the run is.
     run = run_of(m.group(1))
     there = lambda name: os.path.exists(os.path.join(state, name))
     if there("refuse-runs"):
         sys.stderr.write("gh: Server Error (HTTP 502)\n")
         sys.exit(1)
-    if run["calc"] == "waits":
-        going = there("wait") and not there("gone") and not kept("cancelled-%d" % run["id"])
+    if run["calc"] != "norun":
+        going = there("wait" if run["calc"] == "waits" else "status") and not there("gone") and not kept("cancelled-%d" % run["id"])
         print("%d\t%s" % (run["id"], "pending" if going else "completed"))
     sys.exit(0)
 m = re.match(r"repos/acme/widget/actions/runs/(\d+)/cancel$", path)
-if m and post and run_of(kept("run-" + m.group(1)))["calc"] == "waits":
+if m and post and run_of(kept("run-" + m.group(1)))["calc"] in ("waits", "line"):
     if os.path.exists(os.path.join(state, "refuse-cancel")):
         sys.stderr.write("gh: Resource not accessible by personal access token (HTTP 403)\n")
         sys.exit(1)

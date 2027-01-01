@@ -37,6 +37,9 @@
     box-sizing: border-box; margin: 0; padding: 0; border: 0 solid; border-color: var(--border);
     outline-color: color-mix(in oklab, var(--ring) 50%, transparent);
   }
+  /* A kit part's own parts inside an island: of all this only the frames' colour, which would be the text's there. Their
+     lists, margins and bare elements are as page.css and the browser have them, and each says what it wants. */
+  :where(.legacy .kit *) { border-color: var(--border); }
   :where(button, input, select, textarea):where(.kit, .kit :not(.legacy, .legacy *), [data-slot]) {
     font: inherit; color: inherit; letter-spacing: inherit; background-color: transparent; border-radius: 0; opacity: 1;
   }

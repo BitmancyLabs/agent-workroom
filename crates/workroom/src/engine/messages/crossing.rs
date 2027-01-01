@@ -13,7 +13,6 @@
 //! Area: Team.
 
 use super::*;
-use crate::agent_files::notes;
 use crate::settings::MESSAGES_REACH;
 
 /// How many messages to other projects one turn may ask to send, and how many of one task's may wait for the person.
@@ -131,35 +130,23 @@ impl Engine {
         self.kept_by_a_limit(task_id)
     }
 
-    /// The limit that keeps a task's messages inside its project, if one does: of everything that holds the task, and of
-    /// what holds the project it is in now, which may have gone to another organization since the task was made. The
+    /// The limit that keeps a task's messages inside its project, if one does, of everything that holds the task. The
     /// setting's own word `project` is none: past it a message may go with the person's yes. What cannot be read keeps
     /// them in.
     pub(super) fn kept_by_a_limit(&self, task_id: i64) -> Option<&'static str> {
-        let held = self.task(task_id).and_then(|task| {
-            let project = match task.lead_of {
-                0 => task.project_id,
-                led => led,
-            };
-            let project = self.project(project)?;
-            let now = self.holds_project(&self.agents(), project.folder());
-            Ok([self.holds_task(&task)?, now])
-        });
-        let Ok(held) = held else {
+        let Ok(held) = self.task(task_id).and_then(|task| self.holds_task(&task)) else {
             return Some("what its agent may do could not be read");
         };
-        if held
-            .iter()
-            .all(|h| h.reach(MESSAGES_REACH, "goal") == "goal")
-        {
+        if held.reach(MESSAGES_REACH, "goal") == "goal" {
             return None;
         }
-        let by_org = |h: &holds::Holds| h.org.limit(MESSAGES_REACH).is_some_and(|w| w != "goal");
-        Some(if held.iter().any(by_org) {
-            "its organization keeps its agents' messages inside their project"
-        } else {
-            "its workspace keeps its agents' messages inside their project"
-        })
+        Some(
+            if held.org.limit(MESSAGES_REACH).is_some_and(|w| w != "goal") {
+                "its organization keeps its agents' messages inside their project"
+            } else {
+                "its workspace keeps its agents' messages inside their project"
+            },
+        )
     }
 
     /// May the agent at work on a task ask to message another project at all?
@@ -230,7 +217,7 @@ impl Engine {
         let me = caller.task_id;
         let reply_to = args["reply_to"].as_i64().unwrap_or(0);
         // What the person reads is what is kept and given: nothing in it that they would not see.
-        let text = notes::written_out(text);
+        let text = crate::unseen::written_out(text);
         if text.chars().count() > MAX_CHARS {
             return Err(no(
                 400,
@@ -238,7 +225,7 @@ impl Engine {
             ));
         }
         let named = match reply_to {
-            0 => redact(&notes::written_out(&plain_line(&args["project"]))).into_owned(),
+            0 => redact(&crate::unseen::written_out(&plain_line(&args["project"]))).into_owned(),
             _ => String::new(),
         };
         if named.chars().count() > MAX_NAMED {

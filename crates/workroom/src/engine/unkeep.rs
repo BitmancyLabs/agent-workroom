@@ -48,6 +48,8 @@ impl Engine {
         // The task gets its copy back below. One that is there and can't be read makes way first: where it can't, nothing
         // in the folder has changed yet.
         self.make_way(&task)?;
+        // Before the work goes, so that a stop in between leaves nothing built of it. Refused, a check builds it again.
+        self.built_counts_no_more(task["project_id"].as_i64().unwrap_or(0))?;
         let undone = worktree::undo_keep(
             &folder,
             &keep,
@@ -56,7 +58,7 @@ impl Engine {
         .map_err(|e| {
             no(
                 409,
-                format!("Not undone: {e}. Nothing in your folder changed."),
+                format!("Not undone: {e}.{}", kept::as_it_was(project.folder())),
             )
         })?;
         // The task gets its own copy back, with its work, as it was before the keep.

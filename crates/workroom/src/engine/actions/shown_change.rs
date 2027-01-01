@@ -98,14 +98,6 @@ fn without(
     told
 }
 
-/// The tool an agent asks to run a command with. An "always allow" is for one tool, by its name here.
-fn command_tool(protocol: Protocol) -> &'static str {
-    match protocol {
-        Protocol::ClaudeStream => "Bash",
-        Protocol::Acp => "acp:execute",
-    }
-}
-
 impl Engine {
     /// Keep where the `changes` stand in what a turn of `task` is `told`, and each as a file in the task's folder. With
     /// none, what an earlier turn left of these goes. A file that could not be written is not named later (`file_of`).
@@ -173,7 +165,7 @@ impl Engine {
             self.git_look_refusal(None, Some(&check_work), other)
         };
         let works = |base: &str, head: &str, command: &str| {
-            let tool = command_tool(agent.protocol());
+            let tool = rules::command_tool(agent.protocol());
             let allowed = if access.read_only() && sandboxed {
                 matches!(
                     rules::decide_read_only_command(
@@ -280,7 +272,7 @@ mod tests {
         assert_eq!(without(&told, &kept, |_, _, _| false), told, "not readable");
         assert_eq!(without(&told, &Value::Null, |_, _, _| true), told, "none");
         // `git diff` allowed for one program's command tool does not let another's through.
-        let (acp, asks) = (command_tool(Protocol::Acp), Default::default());
+        let (acp, asks) = (rules::command_tool(Protocol::Acp), Default::default());
         for (tool, short) in [("Bash", false), ("acp:execute", true)] {
             let mut grants = [rules::Grant::task(tool)];
             grants[0].prefix = "git diff".into();

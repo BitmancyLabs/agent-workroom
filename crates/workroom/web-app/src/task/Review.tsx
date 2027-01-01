@@ -8,12 +8,13 @@ import { api } from "../lib/api";
 import { local } from "../lib/words";
 import { actionWords, useRecordActions } from "../lib/recordWords";
 import { Markdown } from "../lib/Markdown";
-import { useVerified } from "../lib/record";
+import { checkRecord, useVerified } from "../lib/record";
 import { fileIdOf, MarkLines } from "./MarkLines";
 import type { InFile, Mark } from "../lib/marks";
 import { toast } from "../lib/toast";
 import { countOfWork, Diff, filesWord, partsOf, shownPath, type DiffFile, type Size } from "./Diff";
 import { FilePreview, previewOf } from "./Preview";
+import { writtenOut } from "../lib/unseen";
 import { saveWhole } from "./ChatFiles";
 import { FinishBar, stillThere, type Offered } from "./FinishBar";
 import { HowTested } from "./Tested";
@@ -108,7 +109,7 @@ function FileList({ own, files, count, file, setFile }: { own: string; files: Di
             {/* Of a task that changes several projects: whose files come now. */}
             {files.some((x) => x.of) && (!i || files[i - 1].of?.id !== f.of?.id) ? <div className="rv-of dim small" data-project={f.of?.id ?? "own"}>{f.of?.name ?? own}</div> : null}
             <button className={`rf ${file === f.id ? "on" : ""}`} type="button" title={shownPath(f)} data-file={f.id} onClick={() => setFile(f.id)}>
-              <span className="p">{f.path}</span>{f.binary ? null : <Lines add={f.add} del={f.del} />}
+              <span className="p">{writtenOut(f.path, true)}</span>{f.binary ? null : <Lines add={f.add} del={f.del} />}
             </button>
           </Fragment>
         ))}
@@ -164,15 +165,20 @@ function PreviewOrDiff({ raw, setRaw }: { raw: boolean; setRaw: (raw: boolean) =
 /** The task's newest steps in the record, and whether the record as a whole checks out. */
 function RecordOfTask({ id }: { id: number }) {
   useRecordActions();
-  const newest = useQuery<any>({ queryKey: ["task", id, "record6"], queryFn: () => api("GET", `/api/record?task=${id}&limit=6`).catch(() => null) });
-  const verified = useVerified().data;
+  const newest = useQuery<any>({ queryKey: ["task", id, "record6"], queryFn: () => api("GET", `/api/record?task=${id}&limit=6`) });
+  const check = useVerified(), verified = check.data;
   const checksOut = verified ? (verified.ok ? "chain checks out" : "the record does NOT check out") : "";
+  // A read that failed says nothing of the record: what could not be read, and why, stands in its place.
+  const unread = (what: string, e: Error) => <div className="spaced">{`${what} could not be read: ${e.message}`}</div>;
+  const again = () => { if (newest.isError) void newest.refetch(); if (check.isError) void checkRecord(); };
   return (
     <>
       <h4 className="rv-h spaced" id="rv-record-title">Record for this task</h4>
       <div id="rv-record" className="mono small">
-        {(newest.data?.entries ?? []).map((e: any) => <div key={e.seq} data-action={e.action}>{`#${e.seq} ${local(actionWords(e))}`}</div>)}
-        <div className={`spaced ${verified?.ok ? "add" : "del"}`}>{checksOut}</div>
+        {newest.isError ? unread("The newest steps", newest.error)
+          : (newest.data?.entries ?? []).map((e: any) => <div key={e.seq} data-action={e.action}>{`#${e.seq} ${local(actionWords(e))}`}</div>)}
+        {check.isError ? unread("Whether the record checks out", check.error) : <div className={`spaced ${verified?.ok ? "add" : "del"}`}>{checksOut}</div>}
+        {newest.isError || check.isError ? <button className="spaced" type="button" onClick={again}>Try again</button> : null}
       </div>
     </>
   );

@@ -615,6 +615,12 @@ fn data_of(row: &Value) -> Value {
         .unwrap_or(Value::Null)
 }
 
+/// What the agent calls a request of no kind Workroom knows, where it gave it a title, and all it holds.
+fn unnamed(tool: &str, stored: &Value) -> Option<String> {
+    let name = called(tool, stored).map(|name| format!("The agent calls it: {name}\n"));
+    (tool == rules::UNNAMED_TOOL).then(|| name.unwrap_or_default() + &stored["input"].to_string())
+}
+
 /// One request of an agent's as a program reads it. What would run or change is told whole, never cut short: whoever
 /// allows it must be able to see all of it.
 fn asked_for(row: &Value) -> Value {
@@ -647,6 +653,7 @@ fn asked_for(row: &Value) -> Value {
             .filter(|p| !p.is_empty())
             .map(str::to_string)
             .or_else(|| rules::command_of(tool, &input))
+            .or_else(|| unnamed(tool, &input))
             .unwrap_or_else(|| summarize(tool, &input)));
         out["input"] = input;
     }

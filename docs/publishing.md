@@ -128,7 +128,8 @@ These cannot be set from a file, so a maintainer sets them once:
 - Import `.github/rulesets/main.json` under Settings, Rules, Rulesets. It asks for GitHub's merge queue, which is only
   offered to a repository owned by an organization: each pull request is tested together with the ones queued ahead
   of it (CI runs on `merge_group`), so branches need not be brought up to date by hand. The queue's run is the one
-  that tests a change in full; a pull request's own run is the quick part of CI. A copy owned by a personal
+  that tests a change in full; a pull request's own run is the quick part of CI, with the tests it
+  adds or alters several times each. A copy owned by a personal
   account drops the `merge_queue` rule and sets `strict_required_status_checks_policy` back to true, and, having no
   queue to run the long checks, adds the Actions variable `CI_PULL_REQUESTS` with the value `full` (Settings, Secrets
   and variables, Actions, Variables): its pull requests then run every job, and so does the lint job on

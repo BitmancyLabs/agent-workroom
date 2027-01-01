@@ -60,6 +60,7 @@ impl Engine {
             (a, b) => a.or(b),
         };
         let own_person = people::own(&conn)?;
+        on_its_way::number_further_on(&conn)?;
         let reads = Reads::open(&crate::paths::db_file(&home))?;
         let store = Store::open(&crate::paths::db_file(&home))?;
         let recorder = Recorder::open(crate::paths::record_file(&home), store, Waits::default())?;
@@ -91,6 +92,7 @@ impl Engine {
             restarting: Mutex::new(restart::Restarting::default()),
             servers_off: own_servers::ServersOff::default(),
             plan_looks: Mutex::default(),
+            sign_in_looks: Mutex::default(),
             paused_looks: Mutex::default(),
             retried: Mutex::new(HashSet::new()),
             refusal_told: Mutex::new(HashSet::new()),
@@ -176,7 +178,7 @@ impl Engine {
         engine.close_open_runs();
         // And before anything asks for a place: those the restart wrote down stand in the line again.
         engine.places_kept();
-        engine.drop_base_check_leftovers();
+        engine.drop_old_check_copies();
         engine.load_same_work();
         // The page does not wait for the work of turns the last stop cut: those tasks are left out of what follows
         // here, and each has it done once its own work is back (`recover.rs`).
@@ -184,6 +186,8 @@ impl Engine {
         engine.drop_cut_copies();
         engine.finish_after_restart(&left.finishes);
         engine.drop_cut_making();
+        // After that one: it compares in the same place.
+        engine.finish_halves_at_start();
         engine.start_track();
         // A project may have moved to another organization while Workroom was stopped.
         engine.directions_at_start();

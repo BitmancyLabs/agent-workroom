@@ -368,9 +368,7 @@ impl Engine {
         };
         // Before the organization is there: one that could use every account for a moment is not made. Should it not
         // be made after this, each account is still for all the organizations it was for.
-        if let Some(picked) = &picked {
-            self.accounts_of_new_org(&root, &id, picked)?;
-        }
+        self.accounts_of_new_org(&root, &id, picked.as_deref())?;
         let file = orgs::save(&root, &org).map_err(|why| no(500, why))?;
         let mut detail = org.json();
         detail["org"] = json!(id);
@@ -401,11 +399,15 @@ impl Engine {
 
     /// The new organization `id` may use the accounts `picked` and no other of the settings file's: an account that
     /// every organization may use, and is not picked, is for the ones there are now. One that is picked and is for
-    /// some only is for the new one too. The computer's own logins are in no table and stay everyone's.
-    fn accounts_of_new_org(&self, root: &Path, id: &str, picked: &[String]) -> R<()> {
+    /// some only is for the new one too. The computer's own logins are in no table and stay everyone's. With none said
+    /// each account stays everyone's or some's; only one that is still for one of this name that was removed is not this
+    /// one's.
+    fn accounts_of_new_org(&self, root: &Path, id: &str, picked: Option<&[String]>) -> R<()> {
         let _one = lock(&settings_page::SAVING_SETTINGS);
         let before = crate::settings::Settings::load().map_err(unusable)?;
         let there = before.account_ids();
+        let said = picked.is_some();
+        let picked = picked.unwrap_or_default();
         if let Some(gone) = picked.iter().find(|a| !there.contains(a)) {
             return Err(no(400, format!("there is no account {gone:?}")));
         }
@@ -413,14 +415,14 @@ impl Engine {
         others.retain(|o| o != id && o != DEFAULT);
         others.insert(0, DEFAULT.to_string());
         let mut after = before.clone();
-        let mut changed = false;
+        let mut changed = Vec::new();
         for account in there {
             let Some(mut text) = before.account_text(&account) else {
                 continue;
             };
             let mut only = text.org_ids();
             match (picked.contains(&account), only.is_empty()) {
-                (false, true) => only.clone_from(&others),
+                (false, true) if said => only.clone_from(&others),
                 (true, false) if !only.iter().any(|o| o == id) => only.push(id.to_string()),
                 // Still for one of this name that was removed.
                 (false, false) if only.iter().any(|o| o == id) => {
@@ -441,17 +443,22 @@ impl Engine {
             }
             text.orgs = only.join(",");
             after.put_account(&account, Some(&text));
-            changed = true;
+            changed.push(account);
         }
-        if changed {
+        if !changed.is_empty() {
+            let accounts = if said { picked } else { &changed };
+            let action = match said {
+                true => "org.accounts",
+                false => "org.accounts_not_its",
+            };
             self.save_settings(
                 &before,
                 &after,
                 settings_page::SettingsChange {
                     check_key: None,
-                    action: "org.accounts",
+                    action,
                     subject: &format!("org/{id}"),
-                    detail: json!({"org": id, "accounts": picked}),
+                    detail: json!({"org": id, "accounts": accounts}),
                 },
             )?;
         }

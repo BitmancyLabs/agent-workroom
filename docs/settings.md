@@ -33,7 +33,7 @@ where it comes from. An environment variable of the same meaning wins over the f
 | `machine.free_memory` | `WORKROOM_MACHINE_FREE_MEMORY` | How many GB of this machine's memory must be free for a turn to start while another runs; while less is free, turns wait in line, and they start one after another. One alone always starts. Turns that only read, quick chats and coordinators do not wait for it (default 0: no limit) | |
 | `machine.commands` | `WORKROOM_MACHINE_COMMANDS` | How many big commands may go at once on this machine: a project's check, its setup and the command that writes files again, a check an agent runs with run_check, and a workflow's command; more wait in line, oldest first. A setup that took little the last times is not counted: as many of those go beside them (default 0: no limit) | |
 | `machine.command_memory` | `WORKROOM_MACHINE_COMMAND_MEMORY` | How many GB of this machine's memory must be free for a heavy command to start while another goes; one alone always starts (default: a quarter of the machine's memory, at most 8; 0: no limit) | |
-| `machine.command_minutes` | `WORKROOM_MACHINE_COMMAND_MINUTES` | How many minutes a project's check, its setup, the command that writes files again and a check an agent runs with run_check may take before Workroom ends them; for a check in the project's CI, how long Workroom waits for it (default 60; 0: as long as it takes) | |
+| `machine.command_minutes` | `WORKROOM_MACHINE_COMMAND_MINUTES` | How many minutes a project's check, its setup, the command that writes files again and a check an agent runs with run_check may take before Workroom ends them; for a check in the project's CI, how long its jobs may run: waiting for a free machine, or for other runs to go first, does not count, and is given up after six hours (default 60; 0: as long as it takes) | |
 | `machine.sandbox_memory` | `WORKROOM_MACHINE_SANDBOX_MEMORY` | How many GB of this machine's memory one sandbox may hold: an agent with its commands, a check, a setup or a workflow's command; what takes more is ended by the system (default: half of the machine's memory, at least 4, and 8 where the project's check may start sandboxes or browsers; 0: no limit) | |
 | `machine.pause_below` | `WORKROOM_MACHINE_PAUSE_BELOW` | Below how many GB of free memory Workroom pauses commands that agents and it itself run, the newest first, until there is room again; none is ended, and the oldest always goes on (default: a twentieth of the machine's memory, at least 1 and at most 4; 0: never) | |
 | `machine.copy_size` | `WORKROOM_MACHINE_COPY_SIZE` | How many GB a task's copy of its project may hold, with what is built in it; an agent cannot start in a bigger one, and old builds are cleared from it first (default: the project's own size and 4 more, and at most a tenth of the disk with Workroom's data, but at least 4; 0: no limit) | |
@@ -93,9 +93,14 @@ such as `-c` or `-lc`, and one that only starts another (`sudo`, `env`, `nohup`,
 runners `uv run`, `npm exec`, `pnpm dlx`, `poetry run`) is looked through to the one it starts (`timeout 10 cargo
 test`, but not `sudo bash`). Such words that an earlier version took are taken out at the next start, each with an
 entry in the record and a note in the task it was given in. A program allowed by its name alone (`make`, offered for
-`make` with nothing after it) does not cover an option before what it runs (`make -f other.mk`, `git -c ...`), and one
+`make` with nothing after it) does not cover an option before what it runs (`make -f other.mk`, `git -c ...`), nor, for `make`, a variable set
+beside it (`make test CC=clang`), and one
 that reads with some options and writes with others (`find`, `sort`, `sed`) covers only the uses that read. A rule that refuses a kind of request wins over "always
-allow" given in a task. One given for a whole project holds until you take it back, or, with
+allow" given in a task. A command of its own that an agent hands to Workroom's `run_check` is one of its commands too:
+where you refuse them all it is refused, and the project's own check still runs. In the sandbox it is not asked about,
+as it runs on a copy; where a project's agents run [with no sandbox](agents.md#without-a-sandbox), it is asked about like the others,
+with the same "always allow"; a card nobody answers within nine minutes is taken away, and the agent goes on without
+that command. One given for a whole project holds until you take it back, or, with
 `rules.project_allow_days`, for that many days: then it lapses (`project.rule_lapsed` in the record) and the next
 such request asks you again. The days count from when you gave it, and one given before the setting keeps no end. One thing is not a rule
 and does not change: a question an agent puts to you is yours to answer. An agent

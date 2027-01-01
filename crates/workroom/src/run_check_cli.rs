@@ -1,6 +1,6 @@
 //! `run-check`: Workroom's `run_check` tool as a command, for an agent program that takes no remote tools (MCP servers
 //! over HTTP), such as Pi through its ACP adapter. Inside a task's sandbox this program is shown at
-//! [`FENCED_RUN_CHECK`], first on the PATH (`session.rs`), and the agent runs it from its shell:
+//! [`FENCED_RUN_CHECK`], first on the PATH (`engine/session/shown.rs`), and the agent runs it from its shell:
 //!
 //! ```text
 //! run-check [COMMAND...]        COMMAND's words joined by spaces; none runs the project's whole check

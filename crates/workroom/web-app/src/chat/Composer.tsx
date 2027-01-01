@@ -13,7 +13,7 @@ import { $isDirectiveNode, LexicalComposerInput } from "@assistant-ui/react-lexi
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import { $dfs } from "@lexical/utils";
 import { $getRoot } from "lexical";
-import { Bot, Brain, Camera, Check, ListTodo, Star } from "lucide-react";
+import { Bot, Brain, Camera, Check, Cpu, ListTodo, Star } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import { newId } from "@/components/workbench/id";
@@ -21,6 +21,7 @@ import { StatePill } from "../task/pills";
 import { takenOut } from "../lib/keyNotice";
 import { chipLetters, filesIn, mended, readAttachment, wireOf, type Picked } from "./attach";
 import { Thumb } from "./AttachChips";
+import { useBarFit } from "./barFit";
 import { canCapture, pasteKeys, shortcutWords, takeScreenshot } from "./screenshot";
 import { MarkChip } from "./MarkChip";
 import { fileOf, markOf, marksIn, mendedMark, setMark, useMarks } from "./marks";
@@ -322,7 +323,8 @@ function Box({ v, bridge }: { v: View; bridge: Bridge }) {
   const held = useAuiState((s) => s.composer.attachments);
   const back = useRef({ words: false, files: false });
   const [used, setUsed] = useState(false);
-  const root = useRef<HTMLFormElement>(null);
+  const root = useRef<HTMLFormElement>(null), bar = useRef<HTMLDivElement>(null);
+  useBarFit(bar);
   useEffect(() => { if (back.current.words) keepWords(task, text); }, [task, text]);
   useEffect(() => { if (back.current.files) keepFiles(task, held.flatMap((a) => (a.file ? [a.file] : []))); }, [task, held]);
   useEffect(() => {
@@ -510,7 +512,7 @@ function Box({ v, bridge }: { v: View; bridge: Bridge }) {
             </Pop>
           </ComposerPrimitive.TriggerPopover>
         </ComposerPrimitive.TriggerPopoverRoot>
-        <div className="cm-bar">
+        <div className="cm-bar" ref={bar}>
           <Menu kind="plus" open={open} setOpen={setOpen} trigger={
             <DropdownMenuTrigger id="cm-plus" className="cm-tb round" disabled={v.plusDisabled} aria-label="Attach a file or image, or point at a file" title="Attach or point at a file">+</DropdownMenuTrigger>}>
             <Head>Add to the message</Head>
@@ -528,7 +530,7 @@ function Box({ v, bridge }: { v: View; bridge: Bridge }) {
             <Foot>You can also paste a screenshot ({pasteKeys()}) or drop files into the box.</Foot>
           </Menu>
           <Menu kind="mode" open={open} setOpen={setOpen} trigger={
-            <DropdownMenuTrigger id="cm-mode" className={`cm-tb ${v.mode.cls}${v.mode.short ? " has-short" : ""}`} disabled={v.closed} title={v.mode.title}><Label ico={v.mode.ico} main={v.mode.words} short={v.mode.short} /></DropdownMenuTrigger>}>
+            <DropdownMenuTrigger id="cm-mode" className={`cm-tb ${v.mode.cls}${v.mode.short ? " has-short" : ""}`} disabled={v.closed} title={v.mode.title} aria-label={`Mode: ${v.mode.words}`}><Label ico={v.mode.ico} main={v.mode.words} short={v.mode.short} /></DropdownMenuTrigger>}>
             <Head>{v.modeMenu.head}</Head>
             {v.modeMenu.items.map((c) => <Opt key={c.value} c={c} attr={{ "data-mode": c.value }} onClick={() => bridge.config({ mode: c.value }, `${c.name}, ${v.when}.`)} />)}
           </Menu>
@@ -553,7 +555,7 @@ function Box({ v, bridge }: { v: View; bridge: Bridge }) {
             <Opt c={{ value: "accounts", ico: "+", name: "More agents and accounts…", sub: "Add one, or turn one on, on Accounts" }} attr={{ "data-accounts": "" }} onClick={() => bridge.accounts()} />
           </Menu>
           <Menu kind="model" right open={open} setOpen={setOpen} trigger={
-            <DropdownMenuTrigger id="cm-model" className={`cm-tb${v.model.short ? " has-short" : ""}`} disabled={v.closed} title={v.model.title}><Label main={v.model.main} sub={v.model.sub} short={v.model.short} /></DropdownMenuTrigger>}>
+            <DropdownMenuTrigger id="cm-model" className={`cm-tb${v.model.short ? " has-short" : ""}`} disabled={v.closed} title={v.model.title} aria-label={`Model: ${v.model.main} ${v.model.sub}`.trim()}><Cpu className="pic size-3.5 shrink-0" aria-hidden="true" /><Label main={v.model.main} sub={v.model.sub} short={v.model.short} /></DropdownMenuTrigger>}>
             <Head>{v.modelMenu.head}</Head>
             {models.map((c) => <Opt key={c.value || "default"} c={c} attr={{ "data-model": c.value }}
               star={c.value ? <FavStar name={c.name} on={favs.includes(c.value)} toggle={() => toggleFav(c.value)} /> : undefined}

@@ -546,4 +546,23 @@ mod tests {
         }
         assert!(parse(&"[".repeat(300)).is_err());
     }
+
+    #[test]
+    fn as_deep_as_allowed_is_read_and_one_deeper_is_refused() {
+        // MAX_DEPTH is 256: 256 nested lists and objects are read; one more of either is refused.
+        assert!(parse(&format!("{}{}", "[".repeat(256), "]".repeat(256))).is_ok());
+        let too_deep = parse(&format!("{}{}", "[".repeat(257), "]".repeat(257))).unwrap_err();
+        assert!(too_deep.contains("nested too deep"), "{too_deep}");
+        // Objects, each holding the next under its one key, the innermost an empty object.
+        let open = r#"{"a":"#.repeat(255);
+        assert!(parse(&(open.clone() + "{}" + &"}".repeat(255))).is_ok());
+        let too_deep = parse(&(r#"{"a":"#.repeat(256) + "{}" + &"}".repeat(256))).unwrap_err();
+        assert!(too_deep.contains("nested too deep"), "{too_deep}");
+        // Many lists and objects one after another, each closed, and empty ones: not nested, however many.
+        assert!(parse(&format!("[{}]", "[],".repeat(299) + "[]")).is_ok());
+        assert!(parse(&format!("[{}]", "{},".repeat(299) + "{}")).is_ok());
+        // The same with filled ones, which only pass if the depth is counted down after closing.
+        assert!(parse(&format!("[{}]", "[1],".repeat(299) + "[1]")).is_ok());
+        assert!(parse(&format!("[{}]", r#"{"a":1},"#.repeat(299) + r#"{"a":1}"#)).is_ok());
+    }
 }

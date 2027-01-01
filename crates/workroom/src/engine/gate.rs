@@ -302,7 +302,9 @@ impl Engine {
         let tool = asked.tool.clone();
         let auto = |allowed: bool, why: &str| {
             answer(allowed, why);
-            if !allowed && tool.starts_with("acp:") {
+            // A call of one of Workroom's own tools gets the reason with its answer.
+            let told = matches!(asked.pending, Pending::Workroom { .. });
+            if !allowed && !told && tool.starts_with("acp:") {
                 lock(&live.refused).push((asked.what.clone(), why.to_string()));
             }
             let decision = if allowed { "allow" } else { "deny" };
@@ -382,7 +384,20 @@ impl Engine {
         }
         let (task_id, sid, tool) = (ctx.task_id, ctx.sid, asked.tool.clone());
         let shown = clip_value(&asked.input, asked.shown_max);
-        let stored = shown.to_string();
+        let mut recorded = json!({"session": sid, "tool": tool, "what": asked.what});
+        if super::is_cut(&shown) {
+            let whole =
+                rules::command_of(&tool, &asked.input).unwrap_or_else(|| asked.input.to_string());
+            recorded["bytes"] = json!(whole.len());
+            recorded["sha256"] = json!(ledger::hex::sha256_hex(&whole));
+        }
+        // A request of no kind Workroom knows is shown with the name the agent gives it, apart from what it holds.
+        let stored = if tool == rules::UNNAMED_TOOL {
+            let called = clip(asked.description.as_str().unwrap_or(""), 300);
+            json!({"called": called, "input": shown}).to_string()
+        } else {
+            shown.to_string()
+        };
         let perm_id = self
             .db(|c| {
                 db::insert(
@@ -412,12 +427,9 @@ impl Engine {
             json!({"permission_id": perm_id, "tool": tool, "input": shown, "description": asked.description,
                 "question": asked.question, "call": asked.call}),
         );
-        self.note(
-            task_id,
-            &self.agent_actor(task_id),
-            "permission.ask",
-            json!({"session": sid, "permission": perm_id, "tool": tool, "what": asked.what}),
-        );
+        recorded["permission"] = json!(perm_id);
+        let who = self.agent_actor(task_id);
+        self.note(task_id, &who, "permission.ask", recorded);
         self.notice_ask(task_id, perm_id, &tool, &asked.what);
         Some(perm_id)
     }

@@ -5,6 +5,7 @@ import { useLayoutEffect, useRef, useState, type ComponentProps, type ComponentT
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { ago } from "../lib/time";
+import { WRITTEN_OUT, writtenOut } from "../lib/unseen";
 
 /** amber: an agent is paused until you answer; red: a failed turn; green: work to finish; blue: a suggested task;
  *  grey: an agent replied. */
@@ -39,7 +40,8 @@ export function WaitCard({ tone, icon: Icon, kind, project, ts, title, from, chi
           {ts ? <span className="age wb-num flex-none text-xs leading-5 text-muted-foreground">{`${ago(ts)} ago`}</span> : null}
         </div>
         <div className="flex min-w-0 flex-col gap-1">
-          <h3 className="m-0 text-balance font-display text-base font-semibold leading-snug tracking-tight wrap-anywhere">{title}</h3>
+          <h3 className="m-0 text-balance font-display text-base font-semibold leading-snug tracking-tight wrap-anywhere">{typeof title === "string" ? writtenOut(title) : title}</h3>
+          {typeof title === "string" ? <SaysOut of={title} /> : null}
           {from ? <div className="text-xs text-muted-foreground wrap-anywhere">{from}</div> : null}
         </div>
         {children}
@@ -51,7 +53,7 @@ export function WaitCard({ tone, icon: Icon, kind, project, ts, title, from, chi
 
 /** Where a card came from: "From the agent on usage data", the task's name a link to it. */
 export function FromTask({ who = "the agent", id, title, className }: { who?: string; id: number; title?: string; className?: string }) {
-  return <>{`From ${who} on `}<a data-slot="from" href={`#task-${id}`} className={cn("rounded-sm font-medium text-foreground underline decoration-border underline-offset-2 hover:decoration-current focus-visible:outline-2 focus-visible:outline-ring", className)}>{title || `item ${id}`}</a></>;
+  return <>{`From ${who} on `}<a data-slot="from" href={`#task-${id}`} className={cn("rounded-sm font-medium text-foreground underline decoration-border underline-offset-2 hover:decoration-current focus-visible:outline-2 focus-visible:outline-ring", className)}>{title ? writtenOut(title) : `item ${id}`}</a></>;
 }
 
 /** A button of the card's bottom row. The main one is filled; words too long for the card wrap, so none is cut. */
@@ -96,14 +98,27 @@ export function Fold({ children, className, tall = false }: { children: ReactNod
   );
 }
 
-/** What an agent asks to run, or the file it asks for: exactly as it is, in a well, folded when long. */
-export function Exactly({ text, tall }: { text: string; tall?: boolean }) {
-  return (
+/** What a card shows of a request: `hidden`, it held characters that don't show, and `text` has them written out. */
+export type Shown = { text: string; hidden: boolean };
+/** A line of Workroom's own under what it shows, never folded away with it. */
+export const Says = ({ children, ...props }: ComponentProps<"p">) => <p {...props} className="mt-1.5 mb-0 text-xs font-medium text-foreground wrap-anywhere">{children}</p>;
+
+/** Under words shown with `writtenOut`: that something in them, `of`, is written out; nothing where nothing is. */
+export const SaysOut = ({ of }: { of: string }) =>
+  writtenOut(of) === of ? null : <Says data-written-out>{WRITTEN_OUT}</Says>;
+
+/** What an agent asks to run, or the file it asks for: exactly as it is, in a well, folded when long. `cut`: the request
+ *  was longer than Workroom keeps to show. */
+export function Exactly({ text, hidden, cut, tall }: Shown & { cut?: boolean; tall?: boolean }) {
+  return <>
     <div className="min-w-0 rounded-lg border border-solid border-border bg-muted/50 px-3 py-2">
       <Fold tall={tall}><pre data-slot="exactly" className="m-0 whitespace-pre-wrap font-mono text-xs leading-5 wrap-anywhere">{text}</pre></Fold>
     </div>
-  );
+    {hidden ? <Says data-written-out>{WRITTEN_OUT}</Says> : null}
+    {cut ? <Says data-cut>{CUT}</Says> : null}
+  </>;
 }
+export const CUT = "This request is too long to show whole: part of it is not shown here. Deny it and ask for smaller parts if you want to read all of it.";
 
 /** Classes for Markdown in a card: code and tables wrap to the card's width instead of scrolling in a box of their own,
  *  a heading is no larger than the card's title, and lists keep their marks. */

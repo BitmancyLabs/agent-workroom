@@ -282,7 +282,8 @@ same login. It need not be there yet: the program makes it when you sign in.
 Workroom's (below); or run the command it shows, with the account's folder in it, in your own terminal on the machine
 Workroom runs on. Workroom never copies, collects or passes on a sign-in, for an account as for the default login. Whether an account is signed in is asked as the Agents page asks it (below), with the account's
 variable set for that one command: `claude auth status` for Claude Code, and for Copilot CLI the shape of the
-account's own `config.json` (below).
+account's own `config.json` (below). Where the program says when a sign-in ends, the bell tells of it 3 days and a day
+before ([notices.md](notices.md)).
 
 **A task runs as one account or not at all.** Name the account in `agent.kinds` and the New task form offers it by
 its label; "Before you start" asks again first, naming the account and its sign-in file. The task's sandbox is shown
@@ -471,7 +472,8 @@ filled into the field if that is empty; an account you edit keeps what it has, w
   either. A plain HTTP server is reached through the sandbox's own address, which the proxy outside joins to your
   server; the agent is never told the server's address. The proxy reads each request to it and passes on only those
   for the account's own model: one that names another model, or that asks the server to load, fetch or drop one, is
-  refused (403), so an agent does not fill your server's memory with a second model beside the one you chose. An HTTPS server is the one place on the task's network list,
+  refused (403), so an agent does not fill your server's memory with a second model beside the one you chose. A
+  task's long requests share 64 MB of room while they are on their way: one that finds none waits. An HTTPS server is the one place on the task's network list,
   and its certificate must be one Claude Code accepts (it carries its own list of authorities, so a self-signed
   certificate does not pass). A server on this machine is named by its address (`127.0.0.1`) or `localhost`:
   another name that resolves to this machine is not joined to it.
@@ -758,7 +760,8 @@ Two limits hold for one command. Both follow your machine and your projects, and
 
 - **Time**, `machine.command_minutes`: how long a project's check, its setup, the command that writes files again or a
   check an agent runs with `run_check` may take before Workroom ends it. An hour when you set nothing; 0 for as long as
-  it takes. A check in the project's CI is waited for as long. Time in line, and time paused, does not count. An agent's own
+  it takes. A check in the project's CI may run as long: its wait for a free machine, or for other runs to go first,
+  does not count, and is given up after six hours. Time in line, and time paused, does not count. An agent's own
   run is also ended when it has written nothing for 10 minutes, since nobody watches it. A workflow's command has a time of its
   own, in the workflow ([workflows.md](workflows.md)).
 - **Memory**, `machine.sandbox_memory`: how many GB one sandbox may hold, that is an agent with the commands it runs, or
@@ -1332,7 +1335,9 @@ another's. A quick chat has no project of yours, so it is in the built-in organi
 starts it names one (`"org": "newsroom"`). It may run as every account its organization may use, one that is for that
 organization alone among them, and a project's coordinator, which talks in a quick chat, as those of the project's
 organization. A task keeps the organization it was made in: putting its project in
-another one later changes the next task, not this one.
+another one later changes the agents and notes of the next task, not of this one. The limits are the exception: a task is
+held to those of both, and to those of the other projects it changes, the stricter of each, from its next step on, and "Why it works this way" on the task says which
+holds a value back. A quick chat of an organization that was removed is held to the built-in one's.
 
 A project that goes to another organization leaves behind what you allowed for good in the one it was in. Its "always
 allow" answers and those of its tasks are taken out, so each is asked again; a folder shared between it and a project of
@@ -2346,8 +2351,8 @@ organization that requires it. A limit decides what may start without a sandbox,
 "Before you start" says so and is asked again before the first such agent starts. It is not asked
 again when you turn the sandbox back on.
 
-**What stays.** Each task still works on its own copy of the project, its program still asks as your rules say, and the
-record still says what it did. Such a task says "no sandbox" in its head, and its details claim no wall.
+**What stays.** Each task still works on its own copy of the project, its program still asks as your rules say, also for a
+command it hands to `run_check`, and the record still says what it did. Such a task says "no sandbox" in its head, and its details claim no wall.
 
 **What does not start.** A step of a workflow that tries things in a copy and keeps nothing
 ([`access: try`](workflows.md#a-step-that-tries-things)): only the sandbox keeps what it tries to that copy. The task
@@ -2600,7 +2605,9 @@ Each turn is one run of the program behind the session's fence, as with Claude C
    command as a list of words is one program run with those words, and is judged so: a `;` or `|` among them is a
    word the program gets, never the start of another command. The one exception is a list of exactly a shell (`bash`,
    `sh`, `zsh`, `dash`), `-c` or `-lc`, and a line, which is how most ACP agents send every command: that shell runs
-   the line, so the line is judged as Claude Code's commands are, part by part.
+   the line, so the line is judged as Claude Code's commands are, part by part. A call of no kind Workroom knows is
+   asked about with the title the agent gave it, said to be the agent's; "Always allow" on it covers every such call,
+   and the card says so.
 7. When the prompt ends, Workroom closes the program's input, brings the work back and commits it.
 
 Workroom's note says where the agent runs and how its work comes back. It does not ask an agent to report its

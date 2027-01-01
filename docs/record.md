@@ -58,6 +58,12 @@ long. A line in it that cannot be read is never guessed at: the file is kept as 
 says so (`record.waiting_damaged`). A version of Workroom from before this ignores the file; the next one that knows it
 writes the steps down.
 
+## A request too long to show
+
+`permission.ask` holds one line of what was asked, in `what`, at most 300 bytes. The person is shown up to 6,000 bytes of
+each text of a request, and 60,000 of a plan. Of one that is longer, and so not shown whole, the entry also holds
+`bytes` and `sha256`, the length and the checksum of the whole command, or of the whole request where it is no command.
+
 ## The actions
 
 The list is one table in the program, `crates/workroom/src/record_actions.rs`. The page reads it from
@@ -365,6 +371,7 @@ prints it as it is. Another document that names an action names one of these.
 | `room.turn` | an agent answered in the team chat | Workroom |
 | `org.add` | added the organization {org} | Workroom |
 | `org.accounts` | picked the accounts the new organization {org} may use: {accounts} | Workroom |
+| `org.accounts_not_its` | kept accounts for a removed organization from the new one of the same id, {org}: {accounts} | Workroom |
 | `org.change` | changed the organization {org} | Workroom |
 | `org.remove` | removed the organization {org} | Workroom |
 | `workspace.add` | added the workspace {name} | Workroom |

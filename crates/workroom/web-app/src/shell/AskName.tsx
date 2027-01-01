@@ -10,22 +10,9 @@ import { useAppState } from "../lib/appState";
 import { neverAccepted, useConsent } from "../lib/consent";
 import { ASK_NAME, nameLater, sayName, useMe } from "../lib/me";
 import { firstRun } from "../lib/openSetup";
-import { byId, useOpen } from "../lib/overlay";
+import { byId, focusPage, useOpen } from "../lib/overlay";
 import { toast } from "../lib/toast";
 import { capital } from "../lib/words";
-
-// Where somebody who uses only the keyboard goes on once the line is gone: the page's main part, or the page that lies
-// over it. The next Tab goes to the first thing in it. It takes the focus this once, not whenever it is clicked.
-function focusPage() {
-  const main = byId("main");
-  const to = main?.closest("[inert]") ? byId("beside") : main;
-  if (!to) return;
-  if (!to.hasAttribute("tabindex")) {
-    to.tabIndex = -1;
-    to.addEventListener("blur", () => to.removeAttribute("tabindex"), { once: true });
-  }
-  to.focus({ preventScroll: true });
-}
 
 export function AskName() {
   const st = useAppState();

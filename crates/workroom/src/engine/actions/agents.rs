@@ -3,6 +3,9 @@
 use super::*;
 use crate::engine::combining::Told;
 
+/// How it is said that a step's turn began and did not end well.
+pub(super) const NOT_FINISHED: &str = "the agent's turn did not finish";
+
 impl Engine {
     /// Put on the item the agent of the step it is in: the step's `agent`, one of the organization's named agents
     /// as its file is now, or, for a step that names none, the agent the item was made to run as. It is asked
@@ -481,13 +484,12 @@ impl Engine {
             // The check beside it had settled where the item goes, and the end of the hold on the item follows that.
             self.beside_cut(task_id, &ran);
         } else if listens && state != "done" {
-            self.flow_stuck(
-                task_id,
-                &format!(
-                    "the agent's turn did not finish ({}), so what the step says follows a turn was not carried out",
-                    clip_ends(turn.as_ref().map(|t| t.outcome.as_str()).filter(|o| !o.is_empty()).unwrap_or(state), 300)
-                ),
+            let outcome = turn.as_ref().map(|t| t.outcome.as_str());
+            let how = clip_ends(outcome.filter(|o| !o.is_empty()).unwrap_or(state), 300);
+            let why = format!(
+                "{NOT_FINISHED} ({how}), so what the step says follows a turn was not carried out"
             );
+            self.flow_stuck(task_id, &why);
             self.stopped_by_itself(task_id);
         } else if listens {
             let mut chain = Chain::new(Cause::event(format!("turn:{turn_id}"), "turn_end"));

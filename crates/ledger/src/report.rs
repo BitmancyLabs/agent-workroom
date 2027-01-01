@@ -590,3 +590,58 @@ pub fn json_text(r: &Report, waiting: &Found) -> String {
     }
     out + "}\n"
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    /// A folder of its own, gone by the end of the test.
+    struct Place(PathBuf);
+
+    impl Drop for Place {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    impl Place {
+        fn new(name: &str) -> Place {
+            let dir =
+                std::env::temp_dir().join(format!("ledger-report-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Place(dir)
+        }
+        fn file(&self) -> PathBuf {
+            self.0.join("ledger.ndjson")
+        }
+    }
+
+    #[test]
+    fn an_entry_number_is_a_whole_number_a_double_holds() {
+        // An integer, and a double with no fraction: both are entry numbers.
+        assert_eq!(seq_of(Some(&Value::Int("7".into()))), Some(7));
+        assert_eq!(seq_of(Some(&Value::Float(3.0))), Some(3));
+        // A number with a fraction, and one past 9e15, are no entry numbers.
+        assert_eq!(seq_of(Some(&Value::Float(2.5))), None);
+        assert_eq!(seq_of(Some(&Value::Float(9e15))), None);
+        assert_eq!(seq_of(Some(&Value::Float(-(9e15)))), None);
+        // Anything else is no entry number.
+        assert_eq!(seq_of(Some(&Value::Str("7".into()))), None);
+        assert_eq!(seq_of(None), None);
+    }
+
+    #[test]
+    fn a_record_that_cannot_be_read_is_an_error_not_an_empty_one() {
+        use std::os::unix::fs::symlink;
+        let p = Place::new("unreadable");
+        // A link that points to itself: the record is there and cannot be read.
+        symlink(p.file(), p.file()).unwrap();
+        let e = verify(&p.file(), None).unwrap_err();
+        assert!(e.starts_with("cannot read the record file"), "{e}");
+        // A record that is not there is an empty one, and intact.
+        let r = verify(&p.0.join("no-such-file.ndjson"), None).unwrap();
+        assert!(r.ok && r.entries == 0 && r.anchored == 0);
+    }
+}

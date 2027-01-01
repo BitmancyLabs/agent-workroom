@@ -208,7 +208,7 @@ API key on the page.
 
 To keep it running in the background, use `workroom service install`
 ([more](docs/install.md#run-it-as-a-service)). Other ways to install, updating and removing are in
-[docs/install.md](docs/install.md).
+[docs/install.md](docs/install.md). If something does not work, see [docs/troubleshooting.md](docs/troubleshooting.md).
 
 ## Works with
 

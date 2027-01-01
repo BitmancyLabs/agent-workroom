@@ -550,10 +550,22 @@ fn run_of(row: &Value, still: Vec<(i64, i64)>, said: Value, downs: &[Down], now:
     }
 }
 
+/// What a line of the record holds one of, if it can bear on the task's times ([`Engine::record_marked`]): the task as
+/// its subject, with both quotes, so that task 1 is not task 12; or an action of Workroom's own or of a named agent's.
+fn marks(task_id: i64) -> [String; 3] {
+    let subject = format!("\"{}\"", subject(task_id));
+    [subject, "\"workroom.".into(), "\"agent.".into()]
+}
+
 impl Engine {
     /// `GET /api/tasks/N/times`: the lines, oldest first, and the sums. Of an attempt whose doer is hidden, neither who
     /// did a turn nor what it used is in it.
     pub fn task_times(&self, task_id: i64) -> R<Value> {
+        self.times_marked(task_id, &marks(task_id))
+    }
+
+    /// [`Engine::task_times`], from the lines of the record that hold one of `marks`.
+    fn times_marked(&self, task_id: i64, marks: &[String]) -> R<Value> {
         let task = self.row("tasks", task_id)?;
         let (turns, asked, checks, over) = self.db(|c| {
             Ok((
@@ -606,9 +618,10 @@ impl Engine {
         let closed = TaskState::is_closed(&task);
         let ended = over.and_then(|e| e["ts"].as_i64()).filter(|_| closed);
         let to = ended.unwrap_or_else(now).max(from);
+        // What is asked for here has one of `marks` in its line: a new action needs its own there.
         let of_all = ["workroom.start", "workroom.restart", "workroom.restart_off"];
         let subject = subject(task_id);
-        let (_, mut entries) = self.record_last(usize::MAX, &mut |e| {
+        let mut entries = self.record_marked(marks, &mut |e| {
             let action = e["action"].as_str().unwrap_or("");
             (from..=to).contains(&int(e, "ts"))
                 && (e["subject"] == json!(subject)
@@ -1520,6 +1533,148 @@ mod tests {
             .unwrap()
             .iter()
             .all(|l| l["open"] == false));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Entries (time, action, subject, detail) put into `e`'s record by the record's own writer.
+    fn write(e: &Engine, entries: &[(u64, &str, &str, Value)]) {
+        let mut store = store::Store::open(&crate::paths::db_file(&e.home)).unwrap();
+        let record = ledger::Record::new(crate::paths::record_file(&e.home));
+        for (ts, action, subject, detail) in entries {
+            let ledger::json::Value::Object(detail) = crate::record_entry::to_ledger(detail) else {
+                panic!("{detail}");
+            };
+            let entry = ledger::NewEntry {
+                org: "local",
+                actor: "person",
+                action,
+                subject,
+                detail,
+            };
+            record.append_at(entry, *ts, &mut store).unwrap();
+        }
+    }
+
+    /// The times of the entries that a look for `task` reads as JSON, and of those among them with it as their subject.
+    fn looked_at(e: &Engine, task: i64) -> (Vec<i64>, Vec<i64>) {
+        let (mut seen, subject) = (Vec::new(), subject(task));
+        let kept = e.record_marked(&marks(task), &mut |x| {
+            seen.push(int(x, "ts"));
+            x["subject"] == json!(subject)
+        });
+        // Without the entry of the engine's own start, which has the clock's time.
+        seen.retain(|ts| *ts < 100);
+        (seen, kept.unwrap().iter().map(|x| int(x, "ts")).collect())
+    }
+
+    #[test]
+    fn a_line_that_names_the_task_elsewhere_is_looked_at_and_refused() {
+        let (dir, e, _) = made("times-elsewhere", "'done', 110, 150, 0, ''");
+        let rows = [
+            (1, "task.update", "task/7", json!({"from": "task/12"})),
+            (2, "task.update", "task/7", json!({"why": "as \"task/12\""})),
+            (3, "task.update", "task/12", json!({})),
+        ];
+        write(&e, &rows);
+        assert_eq!(looked_at(&e, 12), (vec![1, 3], vec![3]));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_task_whose_number_begins_anothers_is_told_from_it() {
+        let (dir, e, _) = made("times-numbers", "'done', 110, 150, 0, ''");
+        let of = |ts, subject| (ts, "task.update", subject, json!({}));
+        write(&e, &[of(1, "task/1"), of(2, "task/12"), of(3, "task/1")]);
+        assert_eq!(looked_at(&e, 1), (vec![1, 3], vec![1, 3]));
+        assert_eq!(looked_at(&e, 12), (vec![2], vec![2]));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn whatever_the_records_writer_writes_of_the_task_is_looked_at() {
+        let (dir, e, _) = made("times-spelled", "'done', 110, 150, 0, ''");
+        let odd = json!({"title": "caf\u{e9} \u{2615} a/b \\ \"c\"\n", "n": 1.5});
+        let rows = [
+            (1, "task.update", "task/12", odd.clone()),
+            (2, "workroom.start", "workroom", odd.clone()),
+            (3, "workroom.restart", "workroom", odd.clone()),
+            (4, "workroom.restart_off", "workroom", odd.clone()),
+            (5, "settings.set", "settings", odd.clone()),
+            (6, "agent.pause", "agent/3", odd.clone()),
+            (7, "agent.resume", "agent/3", odd.clone()),
+            (8, "task.update", "task/3", odd),
+        ];
+        write(&e, &rows);
+        assert_eq!(looked_at(&e, 12), (vec![1, 2, 3, 4, 6, 7], vec![1]));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_line_that_is_no_entry_and_bytes_that_are_no_text_do_as_before() {
+        let (dir, e, id) = made("times-odd", "'done', 110, 150, 0, ''");
+        let file = crate::paths::record_file(&e.home);
+        let add = |bytes: &[u8]| {
+            let mut all = std::fs::read(&file).unwrap();
+            all.extend_from_slice(bytes);
+            std::fs::write(&file, all).unwrap();
+        };
+        write(&e, &[(1, "task.update", "task/1", json!({}))]);
+        add(b"{\"ts\":2,\"subject\":\"task/1\"\n\nwords \"task/1\"\n{\"ts\":3,\"subject\":\"task/1\"}\n");
+        assert_eq!(looked_at(&e, 1), (vec![1, 3], vec![1, 3]));
+        // Not text, in a line that no look asks for.
+        add(b"{\"ts\":4,\"subject\":\"settings\xff\"}\n");
+        let was = e.record_last(usize::MAX, &mut |_| true).unwrap_err();
+        let now = e.task_times(id).unwrap_err();
+        assert_eq!((now.status, now.text), (was.status, was.text));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_answer_is_the_same_as_when_every_line_is_read() {
+        let (dir, e, first) = made("times-same", "'interrupted', 110, 480, 0, ''");
+        e.db(|c| {
+            for n in 2..=12 {
+                db::exec(c, "INSERT INTO tasks (project_id, title, prompt, state, created_ts) VALUES (1, 't', 'p', 'idle', ?1)", params![100 + n])?;
+            }
+            // All have ended, so that the answer does not move with the clock.
+            db::exec(c, "INSERT INTO events (ts, task_id, session_id, kind, data) SELECT 900, id, 0, 'state', '{\"state\": \"discarded\"}' FROM tasks", [])?;
+            db::exec(c, "UPDATE tasks SET state = 'discarded'", [])
+        })
+        .unwrap();
+        let rows = [
+            (50, "workroom.start", "workroom", json!({})),
+            (120, "task.start", "task/1", json!({})),
+            (130, "task.start", "task/12", json!({})),
+            (200, "workflow.flag", "task/12", json!({"from": "task/1"})),
+            (300, "workroom.restart", "workroom", json!({})),
+            (310, "workroom.restart_off", "workroom", json!({})),
+            (400, "workroom.restart", "workroom", json!({})),
+            (480, "workroom.start", "workroom", json!({})),
+            (500, "finish.line", "task/2", json!({"about": "task/12"})),
+            (600, "agent.pause", "agent/3", json!({"stopped": [12]})),
+            (700, "agent.resume", "agent/3", json!({"went_on": [12]})),
+            (950, "task.start", "task/2", json!({})),
+        ];
+        write(&e, &rows);
+        let file = crate::paths::record_file(&e.home);
+        let text = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(&file, text + "no entry \"task/1\"\n\n{\"ts\":1\n").unwrap();
+        // Every line holds the empty mark.
+        let every = [String::new()];
+        for id in first..=12 {
+            let whole = e.times_marked(id, &every).unwrap();
+            assert_eq!(e.task_times(id).unwrap(), whole, "task {id}");
+        }
+        // And it is an answer that the entries of each kind had a part in.
+        let waits = |id| {
+            let of = e.task_times(id).unwrap()["lines"].clone();
+            of.to_string()
+        };
+        assert!(waits(1).contains("\"restart\""), "{}", waits(1));
+        assert!(waits(2).contains("\"finish_line\""), "{}", waits(2));
+        for why in ["\"choice\"", "\"pause\""] {
+            assert!(waits(12).contains(why), "{}", waits(12));
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 

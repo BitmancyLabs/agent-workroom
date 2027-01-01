@@ -35,7 +35,7 @@ export function TaskHead({ v, offers, actions, projectName, heldN, phone, detail
   return (
     <div className="task-head">
       <div className="crumbs"><button className="link" data-view="overview" type="button" aria-label="Overview" onClick={() => go("overview")}><span className="l-wide">Overview</span><span className="l-phone" aria-hidden="true">‹</span></button><span className="l-wide"> / </span><span id="t-key" data-id={task.id}>{projectName}</span></div>
-      <h2 className="text-balance max-sm:text-nowrap" id="t-title">{task.title}</h2>
+      <h2 className="text-balance" id="t-title">{task.title}</h2>
       <TaskStatePill id="t-state" task={{ ...task, chat, line, finish_line: place, pending: permissions.length }} base={project.base_branch} />
       {v.no_sandbox ? <button id="t-open" className="pill warn flex-none before:hidden" type="button" aria-label="No sandbox" title="The sandbox is off for this project: this agent runs as you, and can reach whatever you can on this computer" onClick={() => void (v.chat ? openSettings("rules") : openProjectSettings(project.id, undefined, "agent.sandbox"))}><ShieldOff className="size-3.5" aria-hidden /><span className="max-sm:hidden">no sandbox</span></button> : null}
       {heldN ? <button id="t-held" className="pill warn" type="button" title="A message between agents waits for you: release or drop it" onClick={onHeld}>{heldN === 1 ? "message held" : `${heldN} messages held`}</button> : null}
@@ -43,7 +43,7 @@ export function TaskHead({ v, offers, actions, projectName, heldN, phone, detail
       <div className="head-end ml-auto flex flex-none items-center gap-2">
         {chat || ["new", "discarded"].includes(task.state) ? null : <AskAside task={task.id} />}
         {phone ? null : <NextButton next={offers.next} actions={actions} />}
-        <Button id="t-panel" variant="ghost" size="icon" className="text-muted-foreground" aria-controls="details" aria-expanded={details.shown}
+        <Button id="t-panel" variant="ghost" size="icon" className="text-muted-foreground max-[640px]:size-10" aria-controls="details" aria-expanded={details.shown}
           aria-label={does} title={does} onClick={(e) => { e.stopPropagation(); details.toggle(); }}>
           {details.shown ? <PanelRightClose /> : <PanelRightOpen />}
         </Button>
@@ -75,6 +75,6 @@ export function TaskLines({ id, v, asRead, st, diff, offers, actions, projectNam
       <CheckPill c={check} finished={task.state === "merged"} waits={checkWaits({ command_waits: heavy })} title={`${check.command} on ${short(check.head).slice(0, 7)}`} />{check.state === "running" ? "" : ` · ${seconds(check.duration_ms)}`}{check.why ? `: ${plainWhy(check.why).head}` : ""}</>}</div>
     {/* Which of the project's two checks the work has had, in words and with no pill: it is not the check. */}
     {!chat && v.quick_check ? <div id="t-quick" className="dim small">{capital(v.quick_check.words)}</div> : null}
-    {chat ? null : <FlowBar id={id} task={task} flow={v.workflow} finish={offers.toFinish && show.merge ? { words: offers.words.merge, run: () => void actions.merge() } : undefined} />}
+    {chat ? null : <FlowBar id={id} task={task} flow={v.workflow} asks={v.permissions.length > 0} finish={offers.toFinish && show.merge ? { words: offers.words.merge, run: () => void actions.merge() } : undefined} />}
   </>);
 }

@@ -1469,7 +1469,7 @@ impl Engine {
             }
             worktree::KeepRefused::Other(e) => no(
                 409,
-                format!("Not kept: {e}. Nothing in your folder changed."),
+                format!("Not kept: {e}.{}", kept::as_it_was(project.folder())),
             ),
         }
     }

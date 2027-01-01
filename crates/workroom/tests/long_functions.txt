@@ -58,8 +58,6 @@ crates/workroom/src/engine/check.rs check_once 240
 crates/workroom/src/engine/check.rs run_fenced 120
 crates/workroom/src/engine/check.rs run_in_fence 230
 crates/workroom/src/engine/check.rs set_check_command 150
-crates/workroom/src/engine/check_ci.rs check_noting 240
-crates/workroom/src/engine/check_ci.rs ci_read 380
 crates/workroom/src/engine/check_fix.rs after_failed_check 240
 crates/workroom/src/engine/check_fix.rs check_call 110
 crates/workroom/src/engine/check_fix.rs make_try 110
@@ -77,7 +75,6 @@ crates/workroom/src/engine/intake.rs hook_receive 160
 crates/workroom/src/engine/leads.rs lead_start 140
 crates/workroom/src/engine/leads.rs project_status 160
 crates/workroom/src/engine/leads.rs set_coordinator 130
-crates/workroom/src/engine/levels.rs project_levels 110
 crates/workroom/src/engine/links.rs add_link 110
 crates/workroom/src/engine/made.rs made_after_turn 110
 crates/workroom/src/engine/made.rs made_at_finish 160
@@ -121,11 +118,10 @@ crates/workroom/src/engine/session.rs answer_as 270
 crates/workroom/src/engine/setup.rs work_note 220
 crates/workroom/src/engine/standing.rs word_for 180
 crates/workroom/src/engine/suggestions.rs suggest 110
-crates/workroom/src/engine/task_times.rs task_times 130
+crates/workroom/src/engine/task_times.rs times_marked 130
 crates/workroom/src/engine/task_times.rs waits_said 110
 crates/workroom/src/engine/tasks.rs add_project 110
 crates/workroom/src/engine/tasks.rs reopen 180
-crates/workroom/src/engine/tasks.rs update_now 350
 crates/workroom/src/engine/tasks.rs went_in 140
 crates/workroom/src/engine/turn/begin.rs begin_turn_steps 230
 crates/workroom/src/engine/turn/finish.rs finish_turn 270

@@ -94,18 +94,22 @@ fn why_again(restart: bool) -> &'static str {
     }
 }
 
+/// How it is told that its work is there: to another agent, and to the same one. In a new copy it may not be
+/// (`new_copy.rs`).
+pub(super) const NOTHING_LOST: [&str; 2] = [
+    "Nothing of the work is lost: go on from where it is.",
+    "Nothing is lost: go on from where you were.",
+];
+
 /// What the agent is told when the turn its account's usage limit cut starts again.
 pub(super) fn again_prompt(request: &str, moved: bool, access: Access) -> String {
     if is_agent_command(request) {
         return request.trim().to_string();
     }
     let (reset, usual) = if moved {
-        ("", "Nothing of the work is lost: go on from where it is.")
+        ("", NOTHING_LOST[0])
     } else {
-        (
-            " It has reset now.",
-            "Nothing is lost: go on from where you were.",
-        )
+        (" It has reset now.", NOTHING_LOST[1])
     };
     let on = access.goes_on(usual);
     format!("Your last turn was cut off because the account reached its usage limit.{reset} {on} The request was:\n\n{request}")
@@ -132,14 +136,19 @@ pub fn limit_of(v: &Value) -> Option<Limit> {
     if info["status"] != "rejected" || info["isUsingOverage"] == true {
         return None;
     }
+    Some(limit_named(info))
+}
+
+/// The limit a `rate_limit_info` of Claude Code speaks of, whether it is reached or not.
+pub fn limit_named(info: &Value) -> Limit {
     // Seconds in what the program writes; a value in milliseconds is read as such.
     let until = info["resetsAt"]
         .as_f64()
         .map(|t| if t > 1e12 { t / 1000.0 } else { t } as i64);
-    Some(Limit {
+    Limit {
         kind: info["rateLimitType"].as_str().unwrap_or("").to_string(),
         until,
-    })
+    }
 }
 
 /// How used a limit of Antigravity CLI's plan must be for a `⚠` line to count as the account's usage limit.

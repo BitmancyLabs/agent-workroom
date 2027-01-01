@@ -1,7 +1,8 @@
 //! The git a task needs: a worktree on a branch of its own, commits of what came back from the sandbox, the diff, and
 //! the merge into the project.
 //!
-//! - Every call runs the same careful way: no global or system settings, no hooks, no file-system monitor, no prompt.
+//! - Every call runs the same careful way: no global or system settings, no hooks, no file-system monitor, no prompt,
+//!   and a merge as none of the repository's own settings for merges says.
 //!   The three exceptions read the person's settings on purpose: their name for a merge, their sign-in for a clone
 //!   they ask for, and the same sign-in for the fetch of the one remote branch a project's base follows, which writes
 //!   only that branch's remote-tracking ref (both still run no hook and ask nothing). The repository's own `.git/config` is read. It belongs to the person, and an agent cannot write it, because git
@@ -49,6 +50,8 @@ fn command(dir: &Path, args: &[&str]) -> Command {
             "-c",
             "commit.gpgsign=false",
             "-c",
+            "rerere.enabled=false",
+            "-c",
             "safe.bareRepository=explicit",
             "-c",
             "advice.detachedHead=false",
@@ -82,16 +85,35 @@ fn command(dir: &Path, args: &[&str]) -> Command {
     if let Some((folder, git_dir)) = kept_for(dir) {
         c.env("GIT_DIR", git_dir).env("GIT_WORK_TREE", folder);
     }
-    // A merge first runs a `git stash` that compares the files, and takes no option for it.
     if verb(args) == "merge" {
-        let links = link_settings(dir);
-        c.env("GIT_CONFIG_COUNT", links.len().to_string());
-        for (i, key) in links.iter().enumerate() {
+        let settings = merge_settings(dir);
+        c.env("GIT_CONFIG_COUNT", settings.len().to_string());
+        for (i, (key, value)) in settings.iter().enumerate() {
             c.env(format!("GIT_CONFIG_KEY_{i}"), key)
-                .env(format!("GIT_CONFIG_VALUE_{i}"), "dirty");
+                .env(format!("GIT_CONFIG_VALUE_{i}"), value);
         }
     }
     c
+}
+
+/// The settings a merge runs with, over those of the repository.
+fn merge_settings(dir: &Path) -> Vec<(OsString, &'static str)> {
+    // It first runs a `git stash` that compares the files, and takes no option for it.
+    let links = link_settings(dir).into_iter().map(|key| (key, "dirty"));
+    // How the person's own merges go is for these. Of ours they would stop some (`merge.ff`, signatures), move the
+    // person's edits into a stash, or write more into the message.
+    let own = [
+        ("merge.ff", "true"),
+        ("merge.autoStash", "false"),
+        ("merge.verifySignatures", "false"),
+        ("merge.log", "false"),
+    ];
+    let mut all: Vec<_> = links.chain(own.map(|(k, v)| (k.into(), v))).collect();
+    // The options of the branch that is checked out may be any, and the last word on them counts alone.
+    if let Ok(branch) = one_line(dir, &["symbolic-ref", "--short", "-q", "HEAD"]) {
+        all.push((format!("branch.{branch}.mergeOptions").into(), "--ff"));
+    }
+    all
 }
 
 /// The setting for all, and each `submodule.NAME.ignore` git goes by in `dir`: of the repository's settings, and of

@@ -182,6 +182,12 @@ def no_sandbox(base, others):
     check(f"{a.home}/open/s{sid}/bin/workroom-tools" in said and '"peers"' in said, "it is given Workroom's tools as a program", said[-900:])
     check("no sign-in at" in said and token.read_text() == "not a real sign-in\n" and list((a.home / "sign-in" / f"s{sid}").iterdir()) == [],
           "its sign-in is there until its conversation is open, and is taken out before the prompt", said[-900:])
+    # The words of a no to a command it gave `run_check` come with the call's answer, and not once more as a message.
+    a.prompt(t, 'wr run_check {"command": "touch made-by-run-check"}')
+    a.wait(t, lambda v: v["permissions"])
+    v = answer_all(a, t, "deny", message="use the quick one")
+    check(sum("use the quick one" in s for s in says(v)) == 1 and len(v["turns"]) == 2 and "I said no" not in json.dumps(v),
+          "the words of a no to its command in run_check reach it once", json.dumps([says(v)[-3:], len(v["turns"])])[:900])
     other = a.new_task(project, "say here", title="Asked too", start=True)
     answer_all(a, other)
     a.prompt(t, f'wr send_message {{"to": {other}, "text": "say woken", "needs_reply": true}}')
@@ -198,6 +204,8 @@ def no_sandbox(base, others):
     c.ok("POST", f"/api/projects/{project}/check-command", {"command": f"cat {outside} && setsid -f sleep 77.7 && echo 1 passed", "fix_rounds": 0})
     checks = lambda v: [e["data"] for e in v["events"] if e["kind"] == "check" and e["data"]["state"] != "running"]
     t = c.new_task(project, f'writenow d.txt one\ncat from-setup.txt\nwr run_check {{"command": "cat {outside}"}}', title="Checked", start=True)
+    # It is a command of the agent's own, asked about as its others are: this one reads a file outside its folder.
+    answer_all(c, t)
     v = c.wait(t, lambda v: idle(v) and checks(v))
     ran = checks(v)[-1]
     check(ran["state"] == "passed" and "a file of the person's" in ran["output"] and ran["no_sandbox"] is True and ran["duration_ms"] < 20000,
@@ -207,6 +215,17 @@ def no_sandbox(base, others):
     check(any(x.startswith("cat from-setup.txt: a file of the person's") for x in said) and any(x.startswith("workroom said: ") and "a file of the person's" in x for x in said),
           "so do the project's setup and what the agent runs with run_check", str(said)[-900:])
     check(record_of(c, t, "check.tried")[-1]["no_sandbox"] is True and record_of(c, t, "check.run")[-1]["no_sandbox"] is True, "the record says so of each")
+    # A command of the agent's own that does more than read is asked about there, as its other commands are.
+    c.prompt(t, 'wr run_check {"command": "touch made-by-run-check; echo ran it"}')
+    v = c.wait(t, lambda v: v["permissions"])
+    card, tried = v["permissions"][0], len(record_of(c, t, "check.tried"))
+    v = answer_all(c, t, "deny")
+    check("touch made-by-run-check" in json.dumps(card) and len(record_of(c, t, "check.tried")) == tried and any("Nothing was run" in x for x in says(v)),
+          "with no sandbox the person is asked about a command of the agent's own in run_check", json.dumps([card, says(v)[-3:]])[:900])
+    c.prompt(t, 'wr run_check {"command": "touch made-by-run-check; echo ran it"}')
+    c.wait(t, lambda v: v["permissions"])
+    v = answer_all(c, t)
+    check(any("ran it" in x for x in says(v)) and record_of(c, t, "check.tried")[-1]["no_sandbox"] is True, "and allowed, it runs", json.dumps(says(v)[-3:])[:900])
     # A workflow's command too.
     c.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("looks", "look",
         step_yaml("look", "Look", "active", on={"enter": ['run_command: { run: ["cat", "%s"], timeout: 30 }' % outside]}, outcomes={"ok": "good", "failed": "bad"}),

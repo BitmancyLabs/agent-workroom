@@ -17,6 +17,7 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
 import { splitHead } from "./frontMatter";
+import { WRITTEN_OUT, writtenOut } from "./unseen";
 
 type Node = {
   type: string; data?: { hName?: string; hProperties?: Record<string, string> }; value?: string; children?: Node[]; url?: string; title?: string | null; alt?: string | null; lang?: string | null; meta?: string | null;
@@ -79,8 +80,9 @@ function lined(before: number) {
 
 // For a card the person answers: Markdown leaves some of what was written out of sight (where a link leads, a note no
 // one refers to, words after a code block's language, cells past a table's last column), and a yes is given to all of it.
-// So those are put beside the words they belong to.
-function nothingHidden() {
+// So those are put beside the words they belong to, and a character that doesn't show is written out. `opens`: where the
+// person can open what a link leads to, its address is not put beside it.
+function nothingHidden(opens?: OpenBeside) {
   const text = (value: string): Node => ({ type: "text", value });
   return (tree: Node, file: { value: unknown }) => {
     const source = String(file.value);
@@ -91,7 +93,7 @@ function nothingHidden() {
       n.children = n.children?.flatMap(seen);
       if (n.type === "link" || n.type === "image") {
         const words = n.type === "image" ? "" : (n.children ?? []).map((c) => c.value ?? "").join("");
-        const plain = !n.title && (words === n.url || `mailto:${words}` === n.url || `http://${words}` === n.url);
+        const plain = !n.title && (opens?.(n.url ?? "") || words === n.url || `mailto:${words}` === n.url || `http://${words}` === n.url);
         return plain ? [n] : [n, text(` (${n.url}${n.title ? ` "${n.title}"` : ""})`)];
       }
       if (n.type === "code" && (n.meta || !/^[\w+#.-]{0,12}$/.test(n.lang ?? ""))) return [{ type: "paragraph", children: [text([n.lang, n.meta].filter(Boolean).join(" "))] }, n];
@@ -102,6 +104,15 @@ function nothingHidden() {
       return [n];
     };
     tree.children = tree.children?.flatMap(seen);
+    let hidden = false;
+    const out = (text: string) => { const written = writtenOut(text); hidden ||= written !== text; return written; };
+    const write = (n: Node) => {
+      if (n.value) n.value = out(n.value);
+      if (n.alt) n.alt = out(n.alt);
+      n.children?.forEach(write);
+    };
+    write(tree);
+    if (hidden) tree.children?.unshift({ type: "paragraph", data: { hProperties: { "data-written-out": "" } }, children: [text(WRITTEN_OUT)] });
   };
 }
 
@@ -136,31 +147,36 @@ const parts: Components = {
 const keep = (url: string) => url;
 
 const PLUGINS = [remarkGfm, remarkBreaks, htmlAsText];
-const ALL_SEEN = [remarkGfm, remarkBreaks, htmlAsText, nothingHidden];
+const ALL_SEEN = [remarkGfm, remarkBreaks, htmlAsText, () => nothingHidden()];
 const OF_A_FILE = [remarkGfm, wrapped, remarkBreaks, htmlAsText];
 
 /** `answered`: the text is on a card that waits for the person's answer, so nothing of it may be out of sight.
  *  `file`: it stands in a file, whose lines may be kept to a width. `before`: each piece says its lines in that file, which
- *  has so many above this text. */
+ *  has so many above this text. Both `answered` and `file`: a file that is read before a yes. */
 export const Markdown = memo(function Markdown({ text, className, id, answered, file, before }: { text: string; className?: string; id?: string; answered?: boolean; file?: boolean; before?: number }) {
-  const ofFile = useMemo(() => (before === undefined ? OF_A_FILE : [...OF_A_FILE, () => lined(before)]), [before]);
+  const open = useContext(Beside);
+  const ofFile = useMemo(() => (answered ? [...OF_A_FILE, () => nothingHidden(open)] : before === undefined ? OF_A_FILE : [...OF_A_FILE, () => lined(before)]), [before, answered, open]);
   return (
     <div className={`md${className ? ` ${className}` : ""}`} id={id}>
-      <ReactMarkdown remarkPlugins={answered ? ALL_SEEN : file ? ofFile : PLUGINS} components={parts} urlTransform={keep}>{text}</ReactMarkdown>
+      <ReactMarkdown remarkPlugins={file ? ofFile : answered ? ALL_SEEN : PLUGINS} components={parts} urlTransform={keep}>{text}</ReactMarkdown>
     </div>
   );
 });
 
 /** A Markdown file read whole: the names and values it begins with, when it has such a head, as a quiet list, then its
  *  text. `open` is what a link to a file beside it does; `typed` says that it is no file but text typed into a box, whose
- *  every line break shows; `lines`, that each piece says which lines of the file it stands on. */
-export function MarkdownFile({ text, className, id, open, typed, lines }: { text: string; className?: string; id?: string; open?: OpenBeside; typed?: boolean; lines?: boolean }) {
+ *  every line break shows; `lines`, that each piece says which lines of the file it stands on; `answered`, that the person
+ *  reads it before they say yes to it, so nothing of it may be out of sight. */
+export function MarkdownFile({ text, className, id, open, typed, lines, answered }: { text: string; className?: string; id?: string; open?: OpenBeside; typed?: boolean; lines?: boolean; answered?: boolean }) {
   const { head, body } = splitHead(text);
+  const shown = (words: string) => (answered ? writtenOut(words) : words);
+  const hides = answered && head.some((h) => writtenOut(h.join("\n")) !== h.join("\n"));
   const above = lines ? text.slice(0, text.length - body.length).split("\n").length - 1 : undefined;
   return (
     <div id={id} className={className}>
-      {head.length ? <dl className="md-head" data-lines={above ? `1-${above}` : undefined}>{head.map(([name, value], i) => <div key={i}>{name ? <dt>{name}</dt> : null}<dd>{value}</dd></div>)}</dl> : null}
-      <Beside value={open}><Markdown text={body} file={!typed} before={above} /></Beside>
+      {head.length ? <dl className="md-head" data-lines={above ? `1-${above}` : undefined}>{head.map(([name, value], i) => <div key={i}>{name ? <dt>{shown(name)}</dt> : null}<dd>{shown(value)}</dd></div>)}</dl> : null}
+      {hides ? <p data-written-out="">{WRITTEN_OUT}</p> : null}
+      <Beside value={open}><Markdown text={body} file={!typed} before={above} answered={answered} /></Beside>
     </div>
   );
 }

@@ -141,6 +141,7 @@ mod kept;
 mod kept_for_me;
 mod kept_lines;
 mod kept_places;
+mod kept_save;
 mod key_sent;
 mod lapses;
 mod later;
@@ -161,6 +162,7 @@ mod messages;
 mod model_server;
 mod moved;
 mod named_files;
+mod new_copy;
 mod new_task;
 mod news;
 mod no_sandbox;
@@ -172,6 +174,7 @@ mod offers;
 mod office;
 mod office_files;
 mod office_read;
+mod on_its_way;
 mod opening;
 mod org_examples;
 mod org_files;
@@ -230,6 +233,9 @@ mod same_files;
 mod sandbox_room;
 mod saved;
 mod scratch;
+// Only its tests use it, until a program is started that it reads.
+#[cfg_attr(not(test), expect(dead_code))]
+mod searcher;
 mod server_off;
 mod services;
 mod serving;
@@ -240,6 +246,7 @@ mod setup;
 mod shared_answer;
 mod shares;
 mod shell;
+mod sign_in_ends;
 mod space;
 mod standing;
 mod starting;
@@ -271,6 +278,7 @@ mod turn_line;
 mod under_way;
 mod unkeep;
 mod update_waits;
+mod updating;
 mod verdict;
 mod versions;
 mod wait_for;
@@ -287,6 +295,7 @@ mod workspaces;
 mod writer;
 pub use accounts::Afresh;
 use proxy::Proxy;
+pub(crate) use tasks::stopped;
 
 /// The longest line taken from the agent. A longer one ends the turn.
 const MAX_LINE: usize = 16 << 20;
@@ -536,6 +545,8 @@ fn task_state(c: &Connection, task_id: i64, state: TaskState, note: &str) -> Res
             params![task_id],
         )?;
         words_kept::drop_said(c, task_id)?;
+        let new_copy = "DELETE FROM workflow_kept WHERE task_id = ?1 AND kind = ?2";
+        db::exec(c, new_copy, params![task_id, words_kept::NEW_COPY])?;
         // The files attached to its messages were kept for its turns (`composer/item_files.rs`).
         db::exec(
             c,
@@ -585,6 +596,16 @@ fn each_text(v: &Value, f: &dyn Fn(&str) -> String) -> Value {
     }
 }
 
+/// Whether a text in `v`, at any depth, was cut for length ([`clip_value`]).
+fn is_cut(v: &Value) -> bool {
+    match v {
+        Value::String(s) => s.ends_with(crate::words::CLIPPED),
+        Value::Array(a) => a.iter().any(is_cut),
+        Value::Object(o) => o.values().any(is_cut),
+        _ => false,
+    }
+}
+
 /// One line that says what a tool call is about, for the record.
 /// The "always allow" rows of a project or a task, as the page shows them: what each covers, in words.
 fn allowed_rows(rows: Vec<Value>) -> Value {
@@ -604,7 +625,8 @@ fn allowed_rows(rows: Vec<Value>) -> Value {
 /// Put on a request, as the page shows it, the words offered for "always allow" when it runs a command, under the
 /// task's grants and its agent's rules (`rules::suggest_prefixes`): `prefix`, the one that would let the command
 /// through alone; `prefixes`, every one offered, which would do it together; and `still_asks`, the commands of the line
-/// that keep asking whatever is allowed.
+/// that keep asking whatever is allowed. Words that hold a character nobody sees are not offered. `cut`: part of what it
+/// asks is not shown.
 fn say_offer(
     request: &mut Value,
     tool: &str,
@@ -613,14 +635,28 @@ fn say_offer(
 ) {
     let offer = rules::command_of(tool, input)
         .map(|c| rules::suggest_prefixes(tool, &c, grants, rules))
+        .filter(|o| {
+            o.words
+                .iter()
+                .all(|w| crate::unseen::written_out_exactly(w) == *w)
+        })
         .unwrap_or_default();
     let alone = match (&offer.words[..], &offer.still_asks[..]) {
         ([one], []) => Some(one),
         _ => None,
     };
+    request["cut"] = json!(is_cut(input));
     request["prefix"] = json!(alone);
     request["prefixes"] = json!(offer.words);
     request["still_asks"] = offer.still_asks.iter().map(|c| clip(c, 120)).collect();
+}
+
+/// What the agent calls a request of no kind Workroom knows, on one line, as it is stored (`ask_person`, gate.rs).
+fn called(tool: &str, stored: &Value) -> Option<String> {
+    let called = stored["called"]
+        .as_str()
+        .filter(|_| tool == rules::UNNAMED_TOOL)?;
+    Some(crate::marks::in_header(called, "")).filter(|c| !c.is_empty())
 }
 
 fn summarize(tool: &str, input: &Value) -> String {
@@ -1177,7 +1213,7 @@ struct TurnEnd {
 ///   acquire `starting` and all below, and nobody waits for a mark.
 /// - `db`, `live`, `retried`, `refusal_told`, `cut_off_told`, `consent_word`, `agents`, `commands`, `making`, `intake`,
 ///   `backup_next`, `changed_files`, `clash_counts`, `restarting`, `servers_off`, `tidied`, `lead_settling`, `room_goes`,
-///   `lead_refused`, `paused_looks`, `not_saved`, those in `disk_room` and in `moves`, and the marks in `starting` are leaf locks.
+///   `lead_refused`, `paused_looks`, `sign_in_looks`, `not_saved`, those in `disk_room` and in `moves`, and the marks in `starting` are leaf locks.
 /// - `plan_looks` acquires `db` and nothing else. The line takes it under `room` (`kept_found`).
 /// - `recorder` has locks of its own (`recorder.rs`), which are leaves too: it calls nothing of `Engine` under them.
 /// - Outside `Engine`, `SAVING_ORG_FILES` is always acquired before `SAVING_SETTINGS`. The lock of a press of Pause or Start
@@ -1222,6 +1258,8 @@ pub struct Engine {
     servers_off: own_servers::ServersOff,
     /// When the accounts were asked how much of their plan is used, for the turns that wait for it (`kept_for_me.rs`).
     plan_looks: Mutex<kept_for_me::Looks>,
+    /// When the accounts were asked until when they are signed in (`sign_in_ends.rs`).
+    sign_in_looks: Mutex<sign_in_ends::Looks>,
     /// The pause that the line found last to hold each task's turn (`agent_pause.rs`).
     paused_looks: Mutex<HashMap<i64, agent_pause::Pause>>,
     /// The order in which finished work goes into its project (`finish_line.rs`).
@@ -1588,29 +1626,32 @@ impl Engine {
         // already), so an event that one thread numbered first and another overtook on the way would be lost to every
         // page that is open, until it reads the task again.
         let mut hub = lock(&self.hub);
-        let id = self
-            .db(|c| {
-                crate::said_index::write(&self.said_index, c, words.as_deref(), |c| {
-                    c.execute(
+        let on_its_way = on_its_way::KINDS.contains(&kind);
+        let write = |c: &Connection| {
+            crate::said_index::write(&self.said_index, c, words.as_deref(), |c| {
+                c.execute(
                         "INSERT INTO events (ts, task_id, session_id, kind, data) VALUES (?1, ?2, ?3, ?4, ?5)",
                         params![ts, task_id, session_id, kind, text],
                     )?;
-                    Ok(c.last_insert_rowid())
-                })
+                Ok(c.last_insert_rowid())
             })
-            .unwrap_or_else(|e| {
-                let what = format!("a line of the conversation of task {task_id}");
-                self.unsaved.lost(&what, &e.text);
-                0
-            });
+        };
+        let wrote = match on_its_way {
+            true => self.db_on_its_way(write),
+            false => self.db(write),
+        };
+        let id = wrote.unwrap_or_else(|e| {
+            let what = format!("a line of the conversation of task {task_id}");
+            self.unsaved.lost(&what, &e.text);
+            0
+        });
         let line = json!({"id": id, "ts": ts, "task_id": task_id, "session_id": session_id, "kind": kind, "data": data})
             .to_string();
         // A page that has fallen this far behind is let go: it connects again and is sent what it missed.
         hub.retain(|tx| tx.try_send((id, line.clone())).is_ok());
         drop(hub);
         // What an agent says and does on its way changes nothing of where its task stands.
-        const ON_ITS_WAY: &[&str] = &["tool", "tool_result", "say", "think", "status", "raw"];
-        if !ON_ITS_WAY.contains(&kind) {
+        if !on_its_way {
             self.stirred.stir(task_id);
         }
         // An ask answered or cancelled, an item that moved on: what the bell told of it is settled, and read.
@@ -1753,13 +1794,20 @@ impl Engine {
             None => kept_lines::kept(dir, &body),
         };
         let body = clip(&body, 1 << 20);
-        let _ = self.db(|c| {
+        let wrote = self.db_on_its_way(|c| {
             db::exec(
                 c,
                 "INSERT INTO frames (ts, session_id, turn_id, dir, body) VALUES (?1, ?2, ?3, ?4, ?5)",
                 params![now(), ctx.sid, ctx.turn_id, dir, body],
             )
         });
+        if let Err(e) = wrote {
+            let task = ctx.task_id;
+            eprintln!(
+                "workroom: a raw line of task {task} could not be saved (may be lost): {}",
+                e.text
+            );
+        }
     }
 }
 

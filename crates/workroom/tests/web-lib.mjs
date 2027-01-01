@@ -36,6 +36,102 @@ function check(what, fn) {
   try { fn(); console.log(`ok     ${what}`); } catch (e) { failed.push(what); console.log(`FAILED ${what}\n${e.message}`); }
 }
 
+// "Read it again soon" (soon.ts, appState.ts), with the clock in the test's hand: `pass(ms)` lets time go by, each timer
+// in its turn. `reads` has when each read began, and answers it.
+async function theReads(soon, state, asked, openOrg) {
+  const real = { setTimeout, clearTimeout, now: performance.now };
+  let start = Math.ceil(performance.now()), now = start, n = 0;
+  const timers = new Map();
+  const pass = async (ms) => {
+    for (const end = now + ms; ;) {
+      await new Promise((r) => setImmediate(r));
+      const [id, t] = [...timers].filter(([, x]) => x.at <= end).sort(([a, x], [b, y]) => x.at - y.at || a - b)[0] ?? [];
+      if (!t) { now = end; return; }
+      timers.delete(id); now = Math.max(now, t.at); t.fn();
+    }
+  };
+  const begin = () => {
+    const reads = [], run = () => new Promise((done, failed) => reads.push({ at: now - start, done, failed }));
+    return { reads, began: () => reads.map((r) => r.at), ...soon.later(run, { ms: 120, mode: "debounce" }) };
+  };
+  const scene = async (what, fn) => { start = now; let wrong; try { await fn(); } catch (e) { wrong = e; } check(what, () => { if (wrong) throw wrong; }); };
+  globalThis.setTimeout = (fn, ms = 0) => { timers.set(++n, { at: now + Math.max(0, ms), fn }); return n; };
+  globalThis.clearTimeout = (id) => timers.delete(id);
+  performance.now = () => now;
+  try {
+    await scene("many events during one slow read give one more, begun after the last of them and a rest as long as the read", async () => {
+      const r = begin();
+      r.soon(); await pass(120);
+      for (let i = 0; i < 20; i++) { r.soon(); await pass(100); }
+      r.reads[0].done(); await pass(1999);
+      assert.deepEqual(r.began(), [120]);
+      await pass(1); r.reads[1].done(); await pass(20000);
+      assert.deepEqual(r.began(), [120, 4120]);
+    });
+    await scene("after a read of 20 s events wait 5 s, and after a quick one no longer than ever", async () => {
+      const r = begin();
+      r.soon(); await pass(120); await pass(20000); r.soon(); r.reads[0].done(); await pass(6000);
+      assert.deepEqual(r.began(), [120, 25120]);
+      await pass(50); r.reads[1].done(); await pass(10000); // at 36170
+      r.soon(); await pass(150); r.reads[2].done(); await pass(0); // it took 30 ms
+      r.soon(); await pass(200);
+      assert.deepEqual(r.began().slice(2), [36290, 36440]);
+    });
+    await scene("events without end still give reads, one a second when the server is quick", async () => {
+      const r = begin();
+      for (let i = 0; i < 100; i++) { r.soon(); await pass(50); r.reads.at(-1)?.done(); }
+      assert.ok(r.reads.length >= 4 && r.reads.length <= 5, r.began().join());
+    });
+    await scene("what the person did is read at once during a slow read, and two who ask at once share that read", async () => {
+      const r = begin(), got = [];
+      r.soon(); await pass(500); r.soon();
+      const both = [r.now(), r.now()].map((p) => p.then((v) => got.push(v)));
+      await pass(0);
+      assert.deepEqual(r.began(), [120, 500]);
+      r.reads[0].done("before"); await pass(10);
+      assert.deepEqual(got, []);
+      r.reads[1].done("after"); await Promise.all(both); await pass(10000);
+      assert.deepEqual([got, r.reads.length], [["after", "after"], 2]); // no third: the event was before that read
+    });
+    await scene("a read that failed, or has no answer for 30 s, holds up no later one", async () => {
+      const r = begin();
+      r.soon(); await pass(200); r.reads[0].failed(new Error("no answer")); await pass(1000);
+      r.soon(); await pass(120); r.soon(); await pass(29999);
+      assert.equal(r.reads.length, 2); await pass(5001);
+      assert.equal(r.reads.length, 3);
+    });
+    await scene("another organization is read at once during a slow read, and the late answer does not take its place", async () => {
+      state.reloadSoon(); await pass(6000);
+      const opened = state.goToState("b", () => openOrg("b")); await pass(0);
+      assert.deepEqual(asked.map((a) => a.path), ["/api/state?org=a", "/api/state?org=b"]);
+      asked[1].done({ of: "b" }); assert.equal(await opened, true);
+      asked[0].done({ of: "a" }); await pass(0);
+      assert.deepEqual(state.getAppState(), { of: "b" });
+      openOrg("a");
+    });
+    const { QueryObserver } = await import(pathToFileURL(packages.resolve("@tanstack/react-query")).href);
+    const { queryClient } = await import(pathToFileURL(join(out, "query.mjs")).href);
+    for (const had of ["had", undefined]) await scene(`events during a part's ${had ? "later" : "first"} read are read once after it, also when its view closed and opened again before the answer`, async () => {
+      const reads = [], key = ["task", 1];
+      queryClient.clear(); globalThis.webLibHears.clear(); if (had) queryClient.setQueryData(key, had);
+      const open = () => { // a view of it, as useQuery and useLiveReread open one
+        const unwatch = new QueryObserver(queryClient, { queryKey: key, queryFn: () => new Promise((done) => reads.push(done)) }).subscribe(() => {});
+        soon.rereadKept([key]);
+        const stop = soon.listenReread([key], () => true, { ms: 100, mode: "debounce" });
+        return () => { stop(); unwatch(); };
+      };
+      const close = open(); await pass(0);
+      for (let i = 0; i < 10; i++) { for (const h of globalThis.webLibHears) h.event({}); await pass(150); }
+      close(); open(); await pass(0);
+      assert.equal(reads.length, 1);
+      reads[0]("new"); await pass(5000);
+      assert.equal(reads.length, 2);
+      reads[1]("newer"); await pass(20000);
+      assert.equal(reads.length, 2);
+    });
+  } finally { Object.assign(globalThis, { setTimeout: real.setTimeout, clearTimeout: real.clearTimeout }); performance.now = real.now; }
+}
+
 try {
   const { ownToolWords, withoutMarks } = await load("ownTools");
   check("a call of Workroom's own tools is said in plain words, whichever agent makes it", () => {
@@ -271,6 +367,189 @@ try {
   await load("workflowEdits", { "./workflowLines": 'export * from "./workflowLines.mjs";', "./workflowModel": 'export * from "./workflowModel.mjs";' });
   const time = await load("time");
   await load("attempts");
+  // The New task form's rules (lib/newTaskRuns.ts): what the form stands on, and what it shows and sends from it.
+  const { initialRuns, runsNow, itsProblemOf, sayNoneOf, unsettledOf, menusNow, isLetGo, offerGoes } = await load("newTaskRuns");
+  const AG = { id: "a", kind: "first", account: "second", model: "m2" };
+  check("an agent asked for stands on the form once its file has been read, and a chat's only where the tasks can run it", () => {
+    const agents = [AG, { id: "b", kind: "second", model: "m3" }];
+    let r = initialRuns({ kind: "claude", model: "m1" });
+    r = runsNow(r, { what: "open", fresh: true, carry: null, agent: "a", prompt: "", title: "" });
+    assert.equal([r.named, r.pending, r.said].join(), ",a,true", "asked for, and waited for while its file is read");
+    assert.equal(runsNow(r, { what: "asked", agents, reading: true, carried: "", runIt: true }), r);
+    r = runsNow(r, { what: "asked", agents, reading: false, carried: "", runIt: true });
+    // The agent menu shows what it runs as: its account where it names one, else its program's own login.
+    assert.equal([r.named, r.pending, r.kind, r.model].join(), "a,,second,m2");
+    assert.deepEqual(r.before, { kind: "claude", model: "m1" }, "what the menus stood on before is kept");
+    const keep = initialRuns({ kind: "claude", model: "m1" });
+    assert.equal(runsNow(keep, { what: "open", fresh: true, carry: null, agent: "a", prompt: "", title: "" }).named, "");
+  });
+  check("the agent that new tasks of the project get stands in the form as if it were picked, until the person says", () => {
+    const agents = [AG, { id: "b", kind: "second", model: "m3" }];
+    let r = initialRuns({ kind: "claude", model: "m1" });
+    r = runsNow(r, { what: "its", agents, getsId: "a", itsThere: true });
+    assert.equal([r.named, r.given, r.kind, r.model].join(), "a,true,second,m2");
+    assert.deepEqual(r.before, { kind: "claude", model: "m1" });
+    // Asking again while it stands in the form does nothing.
+    assert.equal(runsNow(r, { what: "its", agents, getsId: "a", itsThere: true }), r);
+    // None: the menus are what they were before it was picked, and said is yes.
+    r = runsNow(r, { what: "sayAs", id: "", agents });
+    assert.equal([r.named, r.said, r.kind, r.model].join(), ",true,claude,m1");
+    // What the person said stands instead: what the project gets no longer stands in the form.
+    r = runsNow(r, { what: "sayAs", id: "b", agents });
+    assert.equal([r.named, r.kind, r.model].join(), "b,second,m3");
+    assert.equal(runsNow(r, { what: "its", agents, getsId: "a", itsThere: true }).named, "b");
+  });
+  check("the project's own agent changes while the form stands on it: the old is dropped, and the new is picked on the next arrival", () => {
+    const agents = [AG, { id: "b", kind: "second", model: "m3" }];
+    let r = initialRuns({ kind: "claude", model: "m1" });
+    r = runsNow(r, { what: "its", agents, getsId: "a", itsThere: true });
+    assert.equal([r.named, r.given, r.kind, r.model].join(), "a,true,second,m2");
+    // The project's tasks now get another agent: the old is dropped first, going back to what was before.
+    r = runsNow(r, { what: "its", agents, getsId: "b", itsThere: true });
+    assert.equal([r.named, r.given, r.kind, r.model].join(), ",false,claude,m1", "the old agent is dropped: the menus are what they were before");
+    // The next arrival picks the new one.
+    r = runsNow(r, { what: "its", agents, getsId: "b", itsThere: true });
+    assert.equal([r.named, r.given, r.kind, r.model].join(), "b,true,second,m3", "the new agent is picked on the next arrival");
+    // The project's tasks now get no agent: the form goes back to what it was.
+    r = runsNow(initialRuns({ kind: "claude", model: "m1" }), { what: "its", agents, getsId: "a", itsThere: true });
+    r = runsNow(r, { what: "its", agents, getsId: "", itsThere: false });
+    assert.equal([r.named, r.given, r.said, r.kind, r.model].join(), ",false,false,claude,m1", "none: the menus are what they were before");
+  });
+  check("picking an agent by hand, then none, leaves the menus as picking it put them; opened afresh, they are back", () => {
+    let r = initialRuns({ kind: "claude", model: "m1" });
+    r = runsNow(r, { what: "edits", mode: "auto" });
+    assert.equal(r.mode, "auto", "the person chose file edits");
+    r = runsNow(r, { what: "sayAs", id: "a", agents: [AG] });
+    assert.equal([r.named, r.kind, r.model, r.mode].join(), "a,second,m2,", "picking an agent by hand sets file edits back to not chosen");
+    r = runsNow(r, { what: "sayAs", id: "", agents: [AG] });
+    assert.equal([r.named, r.kind, r.model, r.said].join(), ",second,m2,true", "none by the person's hand keeps what picking put in");
+    r = runsNow(r, { what: "open", fresh: true, carry: null, prompt: "", title: "" });
+    assert.equal([r.named, r.said, r.kind, r.model].join(), ",false,claude,m1", "their own words are back the next time the form opens");
+  });
+  check("a model the person picked is theirs: an agent picked for them later leaves it", () => {
+    let r = initialRuns({ kind: "claude", model: "m1" });
+    r = runsNow(r, { what: "model", model: "m3", program: (k) => k });
+    assert.equal([r.model, r.mine].join(), "m3,true");
+    r = runsNow(r, { what: "its", agents: [AG], getsId: "a", itsThere: true });
+    assert.equal([r.named, r.kind, r.model].join(), "a,second,m3");
+  });
+  check("while the project's own agent stands, the person picks a model, then none: the model is theirs and stays", () => {
+    let r = initialRuns({ kind: "claude", model: "m1" });
+    r = runsNow(r, { what: "its", agents: [AG], getsId: "a", itsThere: true });
+    assert.equal([r.named, r.given, r.kind, r.model].join(), "a,true,second,m2");
+    r = runsNow(r, { what: "model", model: "m3", program: (k) => k });
+    assert.equal([r.model, r.mine].join(), "m3,true", "a model the person picked is theirs");
+    r = runsNow(r, { what: "sayAs", id: "", agents: [AG] });
+    assert.equal([r.named, r.said, r.kind, r.model].join(), ",true,claude,m3", "what stood before is back, and the model the person picked stays");
+  });
+  check("an agent the person picked that another project may not use is let go, and the menus are what they were", () => {
+    let r = initialRuns({ kind: "claude", model: "m1" });
+    r = runsNow(r, { what: "sayAs", id: "a", agents: [AG] });
+    assert.ok(isLetGo(r, null, false, true), "the agent is not among those read");
+    assert.ok(!isLetGo(r, null, true, true) && !isLetGo(r, AG, false, true) && !isLetGo(r, null, false, false), "not while its file is read, while it is among them, or where nothing is given");
+    r = runsNow(r, { what: "gone" });
+    assert.equal([r.named, r.said, r.kind, r.model].join(), ",false,claude,m1");
+  });
+  check("a chat's agent is picked anew in another project, with all it brings", () => {
+    const carry = { from: true, before: false, agent: "a", prompt: "p", title: "t", kind: "second", model: "m2" };
+    let r = initialRuns({ kind: "claude", model: "m1" });
+    r = runsNow(r, { what: "open", fresh: true, carry, prompt: "", title: "" });
+    assert.equal([r.named, r.pending, r.said, r.kind].join(), ",a,true,second", "the chat's agent is the one the form stands on");
+    r = runsNow(r, { what: "asked", agents: [AG], reading: false, carried: "a", runIt: true });
+    assert.equal(r.named, "a");
+    r = runsNow(r, { what: "project", picked: "9", carryAgent: "a" });
+    assert.equal([r.named, r.pending, r.kind, r.model, r.said].join(), ",a,second,m1,true", "let go with all it brings: the program it ran as and the model the person had written are there again");
+    // Where the project's tasks cannot run what it runs as, the form keeps what the project offers.
+    // The agent must be in the list for the asked case to reach the runIt check.
+    assert.equal(runsNow(r, { what: "asked", agents: [AG, { id: "b", kind: "second", model: "m3" }], reading: false, carried: "a", runIt: false }).named, "");
+  });
+  check("picking a program the named agent does not run as lets the agent go; the one it runs as does not", () => {
+    let r = runsNow(initialRuns({ kind: "claude", model: "m1" }), { what: "sayAs", id: "a", agents: [AG] });
+    r = runsNow(r, { what: "program", kind: "claude", namedWord: "second" });
+    assert.equal([r.named, r.kind, r.said].join(), ",claude,true");
+    r = runsNow(r, { what: "sayAs", id: "a", agents: [AG] });
+    r = runsNow(r, { what: "program", kind: "second", namedWord: "second" });
+    assert.equal(r.named, "a", "the program it runs as is no change of agent");
+  });
+  check("back to one agent with the same, the form is as it was before", () => {
+    const one = { named: "", kind: "claude", model: "m1", effort: "" };
+    let r = runsNow(initialRuns({ kind: "claude", model: "m1" }), { what: "beginSeveral", one });
+    r = runsNow(r, { what: "sayAs", id: "a", agents: [AG] });
+    const begun = { named: "a", kind: "second", model: "m2", effort: "" };
+    r = runsNow(r, { what: "beginSeveral", one: begun });
+    const back = runsNow(r, { what: "several", list: [begun], one: begun });
+    assert.equal([back.named, back.kind, back.model].join("|"), "a|second|m2");
+    assert.equal(back.begun, null, "nobody chose anything by it");
+    // A different one: the form stands on what the first line says.
+    const other = runsNow(r, { what: "several", list: [{ named: "a", kind: "first", model: "m9", effort: "" }], one: begun });
+    assert.equal([other.named, other.kind, other.model, other.mine, other.said].join(), "a,first,m9,true,true");
+  });
+  check("a chat's agent was the chat's: the next task starts from what the person had chosen themselves", () => {
+    const carry = { from: true, before: false, agent: "a", prompt: "p", title: "t", kind: "second", model: "m2" };
+    let r = runsNow(initialRuns({ kind: "claude", model: "m1" }), { what: "open", fresh: true, carry, prompt: "", title: "" });
+    assert.equal(r.kind, "second", "the chat's agent runs as the chat ran as");
+    r = runsNow(r, { what: "made", keep: true });
+    assert.equal([r.kind, r.model].join(), "claude,m1", "the next task starts from what the person had chosen themselves");
+  });
+  check("a task Workroom offers fills the form and stands in it, also when it brings no agent", () => {
+    const offer = { title: "t", prompt: "p" };
+    let r = runsNow(initialRuns({ kind: "claude", model: "m1" }), { what: "open", fresh: true, carry: offer, prompt: "", title: "" });
+    assert.equal([r.said, r.pending].join(), "false,", "nothing is said: the offer brings no agent");
+    assert.deepEqual(r.offer, { chat: false, prompt: "p", title: "t", was: { prompt: "", title: "", kind: "claude", model: "m1" } });
+    assert.equal(r.kind, "", "the menus stand on what the offer runs as: none, so the project's own");
+    // One that brings an agent is waited for, and said.
+    const withAgent = runsNow(r, { what: "open", fresh: true, carry: { title: "t", prompt: "p", agent: "a" }, prompt: "", title: "" });
+    assert.equal([withAgent.said, withAgent.pending].join(), "true,a");
+    // What an offer put back is what the next offer stands on: a chat's is put back whatever was written in it.
+    const chat = { from: true, title: "ct", prompt: "cp", kind: "second", model: "m2", agent: "a" };
+    r = runsNow(initialRuns({ kind: "claude", model: "m1" }), { what: "open", fresh: true, carry: chat, prompt: "mine", title: "mt" });
+    assert.equal([r.kind, r.model].join(), "second,m1", "the chat's agent is the one the form stands on, and the model is the form's own: a chat brings none");
+    const again = runsNow(r, { what: "open", fresh: true, carry: offer, prompt: "typed", title: "tt" });
+    assert.deepEqual(again.offer, { chat: false, prompt: "p", title: "t", was: { prompt: "mine", title: "mt", kind: "claude", model: "m1" } });
+    assert.equal([again.kind, again.model].join(), ",m1", "the chat's offer is put back, and the offer's own word on the program stands over it: none, so the project's own");
+  });
+  check("an offer the person left as it is, opened again with the same words, is put back; one they wrote in stays", () => {
+    const offer = { title: "t", prompt: "p" };
+    // Offer untouched: the form opens, the person closes it without changing anything, and opens it again with the same offer.
+    let r = runsNow(initialRuns({ kind: "claude", model: "m1" }), { what: "open", fresh: true, carry: offer, prompt: "", title: "" });
+    assert.deepEqual(r.offer, { chat: false, prompt: "p", title: "t", was: { prompt: "", title: "", kind: "claude", model: "m1" } });
+    // The person typed nothing: the offer's words are the same as what was in the form. Pass the offer's words as ev.prompt/title.
+    const again = runsNow(r, { what: "open", fresh: true, carry: offer, prompt: "p", title: "t" });
+    assert.deepEqual(again.offer, { chat: false, prompt: "p", title: "t", was: { prompt: "", title: "", kind: "claude", model: "m1" } });
+    // The person wrote in different words: their words stay, the offer is not put back.
+    const edited = runsNow(r, { what: "open", fresh: true, carry: offer, prompt: "my words", title: "my title" });
+    assert.deepEqual(edited.offer, { chat: false, prompt: "p", title: "t", was: { prompt: "my words", title: "my title", kind: "", model: "m1" } });
+    assert.equal([edited.kind, edited.model].join(), ",m1", "the person's written words are what the form stands on, not the offer's put-back");
+  });
+  check("an offer goes back when it is a chat's, or left as it was: not when the person changed its words", () => {
+    const offer = { chat: false, prompt: "p", title: "t", was: { prompt: "", title: "", kind: "claude", model: "m1" } };
+    assert.equal(offerGoes(null, "p", "t"), false, "no offer: nothing goes back");
+    assert.equal(offerGoes({ ...offer, chat: true }, "p", "t"), true, "a chat's offer goes back");
+    assert.equal(offerGoes({ ...offer, chat: true }, "mine", "mine"), true, "a chat's, also when the person wrote in it");
+    assert.equal(offerGoes(offer, "p", "t"), true, "an offer left as it was goes back");
+    assert.equal(offerGoes(offer, "changed", "t"), false, "an offer with changed words does not");
+    assert.equal(offerGoes(offer, "p", "changed"), false, "one with a changed title does not");
+  });
+  check("what the menus show and what is sent when the agent new tasks get cannot be used", () => {
+    let r = initialRuns({ kind: "claude", model: "m1" });
+    const its = { id: "x", name: "The one", problem: "its files cannot be read" };
+    const problem = itsProblemOf(r, its, true, false);
+    assert.equal(problem, "its files cannot be read");
+    assert.ok(unsettledOf(r, false, problem), "where what it gets cannot be used, the menus are unset");
+    assert.ok(!unsettledOf(r, false, ""), "nothing said and nothing wrong is settled");
+    assert.ok(unsettledOf(r, true, ""), "a failed read of what it gets is unsettled too");
+    assert.equal([menusNow(r, true).kind, menusNow(r, true).model].join(","), ",", "the project's own, and a model kept is not this task's either");
+    assert.ok(!sayNoneOf(r, true, its, problem), "where it cannot be used, nothing is said: the server gives the workspace's, or refuses");
+    // The person said another: nothing is unsettled, and the menus show what they chose.
+    const said = runsNow(r, { what: "sayAs", id: "a", agents: [AG] });
+    assert.equal(itsProblemOf(said, its, true, false), "", "the person said: what it gets has no say here");
+    assert.ok(!unsettledOf(said, false, ""), "the person said: nothing is unsettled");
+    assert.ok(sayNoneOf(said, true, its, ""), "and none is said in so many words");
+    assert.deepEqual(menusNow(said, false), { kind: "second", model: "m2" });
+    // A model picked since the form opened is the person's word, and goes along even when the menus are unset.
+    const hand = runsNow(r, { what: "model", model: "m3", program: (k) => k });
+    assert.deepEqual(menusNow(hand, true), { kind: "", model: "m3" });
+  });
   const attempts = 'export * from "./attempts.mjs";';
   await load("move", { "./time": 'export * from "./time.mjs";', "./attempts": attempts });
   const words = await load("words", { "./appState": "export const getAppState = () => (globalThis.__testHome ? { home: globalThis.__testHome } : null);", "./time": "export const restEnds = () => '';", "./move": 'export * from "./move.mjs";', "./attempts": attempts });
@@ -1094,23 +1373,32 @@ try {
     const kept = globalThis.webLibKept = {};
     const query = "export const queryClient = { invalidateQueries() {}, setQueryData: ([key], value) => { globalThis.webLibKept[key] = value; } };";
     const settled = () => new Promise((r) => setTimeout(r, 0));
-    const state = await load("appState", { "./call": calls, "./query": query, "./soon": "export const later = (run) => ({ soon: run });",
+    await load("query");
+    globalThis.webLibHears = new Set();
+    const soon = await load("soon", { "./query": 'export * from "./query.mjs";', "../live": "export const live = { listen: (h) => { globalThis.webLibHears.add(h); return () => globalThis.webLibHears.delete(h); } };" });
+    const state = await load("appState", { "./call": calls, "./query": query, "./soon": 'export * from "./soon.mjs";',
       "./consent": "export const getConsent = () => null; export const loadConsent = async () => {};", "./newest": readFileSync(join(app, "src/lib/newest.ts"), "utf8").replace(/<T>|: \(\) => Promise<T>|: \(answer: T\) => void|: Promise<boolean>/g, "") });
-    const paths = () => asked.splice(0).map((a) => a.path);
+    const stubOpen = (await import(pathToFileURL(join(out, "appState-stub-call.mjs")).href)).callsFrom;
+    const open = []; // the reads no check answers: answered before the next ones
+    const paths = () => { const were = asked.splice(0); open.push(...were); return were.map((a) => a.path); };
     const going = state.goToState("b", () => assert.fail("opened")).then((opened) => ({ opened }));
+    await settled();
     const first = asked[0];
-    void state.loadState();
+    void state.loadState(); await settled();
     const during = paths();
-    state.stay();
+    state.stay(); await settled();
     const after = [...asked];
     first.done({ of: "b" }); after[0]?.done({ of: "a" });
     const left = await going; await settled();
     const shown = state.getAppState();
     asked.length = 0;
     const unread = state.goToState("b", () => assert.fail("opened")).then(() => "", (e) => e.message);
+    await settled();
     asked[0].failed(new Error("no answer"));
     const why = await unread; await settled();
     const again = paths();
+    for (const a of open) a.done({ of: "a" }); await settled();
+    await theReads(soon, state, asked, stubOpen);
     check("an organization that is not opened after all, or can't be read, has the open one read again: what was read meanwhile was the other's", () => {
       assert.deepEqual(during, ["/api/state?org=b", "/api/state?org=b"]);
       assert.deepEqual([left, after.map((a) => a.path), shown], [{ opened: false }, ["/api/state?org=a"], { of: "a" }]);
@@ -1674,8 +1962,8 @@ try {
   check("the reply box: the rules for edits win over the mode, but not over Plan first", () => {
     const mode = (edits, task) => { const { ico, words, short, cls } = box({ edits, mode: task }).mode; return [ico, words, short, cls].join("|"); };
     assert.equal(mode("ask", "accept-edits"), "●|Edits go ahead|Edits go|edits");
-    assert.equal(mode("deny", "accept-edits"), "◐|No edits||");
-    assert.equal(mode("allow", "ask"), "◐|Edits go ahead|Edits go|edits");
+    assert.equal(mode("deny", "accept-edits"), "⊘|No edits||");
+    assert.equal(mode("allow", "ask"), "●|Edits go ahead|Edits go|edits");
     for (const edits of ["ask", "allow", "deny"]) assert.equal(mode(edits, "plan"), "◇|Plan first|Plan|plan");
     const { items } = box({ edits: "deny", mode: "accept-edits" }).modeMenu;
     assert.deepEqual(items.map((m) => [m.value, m.on, m.disabled]), [["ask", false, false], ["accept-edits", true, true], ["plan", false, false]]);

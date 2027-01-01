@@ -449,6 +449,11 @@ impl Engine {
                     true
                 }
                 Taken::NotNow => false,
+                // Another wait has taken over, and the Stop was told that the item's command is ended.
+                Taken::Over if stop.load(Ordering::SeqCst) && self.waits_for_command(task_id) => {
+                    self.command_wait_stopped(task_id);
+                    true
+                }
                 _ => true,
             };
             self.flow_done(claim);
@@ -578,8 +583,8 @@ impl Engine {
         })
     }
 
-    /// The person stops the wait of the item's command. False when it does not wait.
-    pub(super) fn stop_command_wait(&self, task_id: i64) -> R<bool> {
+    /// The person stops the wait of the item's command. Nothing when it does not wait.
+    pub(super) fn stop_command_wait(&self, task_id: i64) -> R<Option<&'static str>> {
         let until = std::time::Instant::now() + PRESS_WAIT;
         let _claim = loop {
             // The row first: a command that gets its place is in `commands` before its row says that it waits no more.
@@ -589,7 +594,7 @@ impl Engine {
                 return self.stop_command(task_id);
             }
             if !waits {
-                return Ok(false);
+                return Ok(None);
             }
             match self.flow_claim(task_id) {
                 Ok(claim) => break claim,
@@ -598,7 +603,7 @@ impl Engine {
             }
         };
         if !self.waits_for_command(task_id) {
-            return Ok(false);
+            return Ok(None);
         }
         self.rec(
             "person",
@@ -608,7 +613,7 @@ impl Engine {
         )
         .map_err(|e| no(500, e))?;
         self.command_wait_stopped(task_id);
-        Ok(true)
+        Ok(Some(stopped::COMMAND_WAIT))
     }
 
     /// The wait was stopped by the person, who has the item now.
@@ -1268,7 +1273,7 @@ mod tests {
     fn pressed_while_held(
         (e, task): (&Arc<Engine>, i64),
         then: impl FnOnce(Claim) -> Option<Claim>,
-    ) -> (R<bool>, Vec<bool>, i64) {
+    ) -> (R<Option<&'static str>>, Vec<bool>, i64) {
         let held = e.flow_claim(task).ok().unwrap();
         let (at_its_place, pressed) = std::sync::mpsc::channel();
         let (me, began) = (e.clone(), std::time::Instant::now());
@@ -1302,7 +1307,7 @@ mod tests {
             drop(held);
             None
         });
-        assert!(answer.unwrap());
+        assert_eq!(answer.unwrap(), Some(stopped::COMMAND_WAIT));
         assert_eq!((stops, lines), (vec![true], 1));
         assert_eq!(flow(&e, task)["why"], STOPPED);
     }
@@ -1319,8 +1324,95 @@ mod tests {
             e.command_taken(task, 4);
             Some(held)
         });
-        assert!(answer.unwrap() && stop.load(Ordering::SeqCst));
+        assert_eq!(answer.unwrap(), Some(stopped::COMMAND));
+        assert!(stop.load(Ordering::SeqCst));
         assert_eq!((stops, lines), (vec![false], 1));
+    }
+
+    /// A command that could not begin is taken out of the list, and only then asks whether it was to stop: each Stop
+    /// that was told "yes" has to be there by then, however close the two come.
+    #[test]
+    fn a_stop_that_is_answered_is_seen_by_the_command_that_could_not_begin() {
+        let dir = testdir::TestDir::new("wr", "command-stop-seen");
+        let (e, task) = waiting(&dir, go());
+        let both = std::sync::Barrier::new(2);
+        for _ in 0..20_000 {
+            let stop = Arc::new(AtomicBool::new(false));
+            lock(&e.commands).insert(task, stop.clone());
+            let (answered, seen) = std::thread::scope(|s| {
+                let press = s.spawn(|| {
+                    both.wait();
+                    e.command_told_to_stop(task)
+                });
+                both.wait();
+                lock(&e.commands).remove(&task);
+                let seen = stop.load(Ordering::SeqCst);
+                (press.join().unwrap(), seen)
+            });
+            assert_eq!(answered, seen, "a Stop was answered and not seen");
+        }
+    }
+
+    #[test]
+    fn a_stop_after_the_program_has_ended_still_ends_the_list() {
+        let dir = testdir::TestDir::new("wr", "command-stop-late");
+        let (e, task) = waiting(&dir, go());
+        for pressed in [true, false] {
+            let stop = Arc::new(AtomicBool::new(false));
+            lock(&e.commands).insert(task, stop.clone());
+            assert!(!pressed || e.command_told_to_stop(task));
+            let ran = e.command_leaves(
+                task,
+                &stop,
+                Fenced {
+                    end: FencedEnd::Ended(Outcome::Program(0)),
+                    output: "built".into(),
+                    said: Vec::new(),
+                },
+            );
+            assert_eq!(matches!(ran.end, FencedEnd::Stopped), pressed);
+            assert_eq!(ran.output, "built");
+            assert!(!e.command_told_to_stop(task), "it takes no Stop any more");
+        }
+    }
+
+    /// An old wait looks at the item for a moment although another has taken over: a Stop in that moment finds the old
+    /// one's flag, and is for the command that waits now.
+    #[test]
+    fn a_stop_told_to_an_old_wait_ends_the_one_that_took_over() {
+        let dir = testdir::TestDir::new("wr", "command-stop-old-wait");
+        let (e, task) = waiting(&dir, go());
+        let never = || false;
+        let another = flow(&e, task)["running"].clone();
+        let mut met = false;
+        for _ in 0..500 {
+            e.flow_put(task, |f| {
+                *f = json!({ "running": another });
+                f["running"]["n"] = json!(5);
+            });
+            let place = e.heavy_place(task, "The workflow's command", &never, &|| {});
+            let over = AtomicBool::new(false);
+            met = std::thread::scope(|s| {
+                let press = s.spawn(|| {
+                    while !over.load(Ordering::SeqCst) {
+                        if e.command_told_to_stop(task) {
+                            return true;
+                        }
+                    }
+                    false
+                });
+                assert!(e.command_begins(task, 4, place.unwrap()));
+                over.store(true, Ordering::SeqCst);
+                press.join().unwrap()
+            });
+            let waits = e.waits_for_command(task);
+            assert_eq!(waits, !met, "a Stop was answered and the command waits on");
+            if met {
+                break;
+            }
+        }
+        assert!(met, "the two never met");
+        assert_eq!(flow(&e, task)["why"], STOPPED);
     }
 
     #[test]
@@ -1331,7 +1423,7 @@ mod tests {
             e.flow_put(task, |f| f["running"] = Value::Null);
             Some(held)
         });
-        assert!(!answer.unwrap());
+        assert_eq!(answer.unwrap(), None);
         assert_eq!((stops, lines), (vec![], 0));
     }
 
@@ -1401,13 +1493,14 @@ mod tests {
         assert!(e.discard(task).unwrap_err().text.contains("or stop it"));
         assert_eq!(e.row("tasks", task).unwrap()["state"], "idle");
         assert!(e.goes_on_by_itself(task));
-        assert!(e.stop_command(task).unwrap(), "a Stop ends the wait");
+        let answer = e.stop(task).unwrap();
+        assert_eq!(answer["stopped"], json!(["command_wait"]));
         assert!(flow(&e, task)["why"]
             .as_str()
             .unwrap()
             .contains("you stopped its wait"));
         assert!(e.row_at_rest(task).is_ok() && !e.goes_on_by_itself(task));
-        assert!(!e.stop_command(task).unwrap());
+        assert_eq!(e.stop(task).unwrap_err().status, 409);
         e.stall_tick(200_000);
         assert_eq!(at(), "late", "from then on the time limit counts");
     }

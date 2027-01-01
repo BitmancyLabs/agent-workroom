@@ -2275,8 +2275,8 @@ mod tests {
             from_line: true,
             ..Default::default()
         };
-        assert!(e.out_of_line(a.0).unwrap());
-        assert!(!e.out_of_line(a.0).unwrap());
+        assert_eq!(e.stop(a.0).unwrap()["stopped"], json!(["turn_line"]));
+        assert_eq!(e.stop(a.0).unwrap_err().status, 409);
         // A start that was on its way from the line gets no place any more.
         assert!(e.place(a.0, "claude", true, &from_line).is_err());
         assert_eq!(e.queued(a.0).unwrap()[0]["held"], 1);
