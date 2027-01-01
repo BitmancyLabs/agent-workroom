@@ -12,6 +12,7 @@ import { ErrorState, LoadingRows } from "@/components/workbench/load-state";
 import { Picker } from "@/components/workbench/picker";
 import { useConfirm } from "@/components/workbench/confirm";
 import { logAction } from "@/components/workbench/log";
+import { FoldOut } from "@/components/app/fold-out";
 import { Pill, type Tone } from "@/components/app/pill";
 import { Field, FormDialog, NAME_FIRST, TextInput } from "@/components/app/form";
 import { cn } from "@/lib/utils";
@@ -207,7 +208,7 @@ export default function GoalsPage() {
           ))}
         </div>
       )}
-      {q.data?.folder ? <p className="font-mono text-xs text-muted-foreground">Each goal is a file in <span className="break-all">{q.data.folder}</span>. You can edit it by hand; a change made there is not in the record.</p> : null}
+      {q.data?.folder ? <FoldOut id="goal-files" label="Details: where goals are kept"><p>Each goal is a file in <span className="break-all font-mono">{q.data.folder}</span>. You can edit it by hand; a change made there is not in the record.</p></FoldOut> : null}
       <GoalDialog org={org} orgName={orgName} draft={draft} onClose={() => setDraft(null)} />
       {confirmDialog}
     </Page>

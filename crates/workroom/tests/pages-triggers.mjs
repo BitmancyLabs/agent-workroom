@@ -37,6 +37,7 @@ try {
   ok((await b.text("#view-triggers")).startsWith("Schedules and webhooks"), "the page opens with its title");
   await b.wait(`#schedule-list li[data-schedule="${SCHED}"]`, 20000);
   ok(await b.evaluate("document.querySelector('#schedules-state')?.dataset.on === 'false'"), "with schedules off the page says they are off");
+  await b.tap("#schedules-terminal > summary");
   ok(/intake\.schedules/.test(await b.text("#schedules-state")) && !!(await b.evaluate("!!document.querySelector('#schedules-settings')")),
     "it names the setting and offers Settings to turn them on", await b.text("#schedules-state"));
   const row = await b.text(`#schedule-list li[data-schedule="${SCHED}"]`);

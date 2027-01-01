@@ -3,6 +3,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { openProjectDialog } from "./AddProject";
 import { FolderGit2 } from "lucide-react";
+import { FoldOut } from "@/components/app/fold-out";
 import { NothingYet } from "@/components/app/nothing-yet";
 import { NothingThere } from "@/components/app/workspace-choice";
 import { openProjectSettings } from "../lib/openSettings";
@@ -30,6 +31,16 @@ function CheckSummary({ p }: { p: any }) {
   );
 }
 
+/** What the table's checks are, above it; how one runs folds out. */
+export const AboutChecks = () => (
+  <>
+    <p className="dim small">A check is a command that Workroom runs itself on an agent's work, to see whether it is fine. You can set one for each project; without one there is no check.</p>
+    <FoldOut id="about-checks" label="Details">
+      <p className="m-0 max-w-prose">Any command that ends with 0 when the work is fine: tests, a linter, a build. It runs on a copy of the task's work, in a sandbox with no network, after each turn of the agent that changed something, unless the project's settings say otherwise.</p>
+    </FoldOut>
+  </>
+);
+
 export function ProjectTable({ look }: { look: LookedAt }) {
   const { go } = useNav();
   const { here } = look;
@@ -38,14 +49,14 @@ export function ProjectTable({ look }: { look: LookedAt }) {
   if (!here.projects.length) return <NothingYet icon={FolderGit2} title={noProjectYet(here)} body={`A project is a folder agents work in, on copies of their own.${addedHere(here)}`} label="Add a project" run={openProjectDialog} />;
   return (
     <table className="projects">
-      <thead><tr>{["project", "folder", "base", "check command", "its own settings"].map((x) => <th key={x}>{x}</th>)}</tr></thead>
+      <thead><tr>{["project", "folder", "base", "check command", "settings"].map((x) => <th key={x}>{x}</th>)}</tr></thead>
       <tbody>{here.projects.map((p: any) => (
         <tr data-project={p.id} key={p.id}>
           <td className="p-name"><button type="button" className="project-page-open link" title="The project's page" onClick={() => go(place("project", [String(p.id)]))}>{p.name}</button>
             {p.archived_ts > 0 ? <span className="p-held dim small"> archived</span> : p.paused_ts > 0 ? <span className="p-held dim small"> paused</span> : null}</td><td className="mono dim p-path">{p.path}</td>{p.history ? <td className="dim small p-base" data-label="base" title="Workroom keeps this folder's history itself">kept by Workroom</td> : <td className="mono p-base" data-label="base">{p.base_branch}</td>}
           <td className="p-check" data-label="check command"><CheckSummary p={p} /></td>
-          <td className="p-own"><button className="project-settings-open" type="button" title="What this project's agents may reach and do, in place of what every project has" onClick={() => void openProjectSettings(p.id)}>
-            {p.own_settings?.length ? `${p.own_settings.length} of its own` : "as every project"}</button></td>
+          <td className="p-own"><button className="project-settings-open" type="button" title="What this project's agents may reach and do, in place of what every project has" onClick={() => void openProjectSettings(p.id)}>Open its settings</button>
+            <div className="dim small">{p.own_settings?.length ? `${p.own_settings.length} of its own` : "the same as every project"}</div></td>
         </tr>
       ))}</tbody>
     </table>

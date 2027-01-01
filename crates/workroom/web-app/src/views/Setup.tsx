@@ -19,6 +19,7 @@ import { go } from "../lib/route";
 import type { Check } from "../lib/queries";
 import { CHOICE_WORDS, RULE_WORDS } from "../lib/settingWords";
 import { carry, toast } from "../lib/toast";
+import { A_TASK } from "../lib/words";
 import { addChecked, checkFolder, ChecksTable, pickFrom, Picker } from "./AddProject";
 import { ConsentBody } from "./Consent";
 import { AgentModel } from "./agentChoice";
@@ -359,7 +360,7 @@ export function Setup() {
           </section>
           <section data-step="task" hidden={key !== "task"}>
             <h1 className="text-balance">Start your first task</h1>
-            <p className="dim">A task is a prompt plus a project. You watch it, answer what it asks, then read the change.</p>
+            <p className="dim">{A_TASK}</p>
             <TaskStep form={form} setForm={setForm} />
           </section>
           <div className="row su-nav">

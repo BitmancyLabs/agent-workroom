@@ -473,7 +473,9 @@ machine or in the project's CI), so the command stands in one place:
   over, the failure goes to the item's agent, as often as the project allows. Where it cannot be given to an agent
   (another service said so, a check was only cancelled there, somebody added to the pull request, what it wrote cannot be read, the step it leads to has
   had all its tries), the item waits for you. A check that fails in GitHub's merge queue goes back the same way once
-  GitHub took the work out of the queue a second time, where nobody else's work was tested together with it.
+  GitHub took the work out of the queue a second time, where nobody else's work was tested together with it. In a project
+  with **Run what failed in CI once more** on, that is the third time where nothing that failed the second time names a
+  file the work changes: it then joins the queue once more by itself first.
 - <a id="combined-at-finish"></a>**Work that is combined at Finish** can go back to its reader. The approval was for the
   work before, and what is made of it and newer work of the project that changed the same lines has been read by nobody.
   Where the step the item is in when you press Finish names an outcome `combined`, the item goes where that leads:
