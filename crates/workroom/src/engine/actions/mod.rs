@@ -64,6 +64,7 @@ mod combined;
 mod command;
 mod command_wait;
 pub(super) use command_wait::{in_order, keep_said, said_goes_back, take_said_before, GOES_ALONG};
+mod finished;
 mod limits;
 mod outcomes;
 pub(super) use super::words_kept::is_choice_told;

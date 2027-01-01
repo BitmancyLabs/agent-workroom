@@ -192,6 +192,7 @@ impl Engine {
         !blockers.is_empty()
             && blockers.iter().all(|b| b["ended"] == json!(true))
             && Flow::of(&task).0["unblocked"] != json!(Self::blocker_set(&blockers))
+            && !self.finish_comes_first(task_id)
     }
 
     /// Carry out `unblocked` on a task when it is due: once for each set of blockers that have all ended.

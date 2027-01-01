@@ -281,14 +281,6 @@ impl Engine {
             .unwrap_or(Value::Null)
     }
 
-    /// The person finished the item, and its work waits to go into the project or goes in now, or waits online for
-    /// somebody to merge it. Not what a check that failed there sends back.
-    fn is_finishing(&self, task_id: i64) -> bool {
-        self.in_finish_line(task_id)
-            || self.finish_combining(task_id)
-            || (self.pull_waits(task_id) && self.online_failure(task_id).is_none())
-    }
-
     /// Does anything of the item go on now, or by itself soon: a turn, a wait for one, its workflow, its check, its
     /// Finish?
     fn is_busy_now(&self, task: &Value) -> bool {

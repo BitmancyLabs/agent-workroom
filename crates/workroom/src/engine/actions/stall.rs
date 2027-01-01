@@ -101,6 +101,10 @@ impl Engine {
         if flow.0["stall_tried"] == json!(since) || now - since < secs {
             return None;
         }
+        // The person finished it: it goes nowhere else while its work is on its way in. The next look asks again.
+        if self.is_finishing(task_id) {
+            return None;
+        }
         Some((step, since))
     }
 
@@ -108,7 +112,11 @@ impl Engine {
     /// it, so nothing is asked for each.
     pub(in crate::engine) fn moves_on_at(&self, task: &Value, rows: &AtOnce) -> Option<i64> {
         let id = task["id"].as_i64()?;
-        if !Self::on_own_workflow(task) || rows.is_busy(id) || rows.is_paused(task) {
+        let finishing = ["waits", "going", "combines"]
+            .iter()
+            .any(|s| rows.finish(id)["state"] == *s)
+            || rows.online(id) == pull_stands::Stands::Waits;
+        if !Self::on_own_workflow(task) || rows.is_busy(id) || rows.is_paused(task) || finishing {
             return None;
         }
         let sha = task["workflow_sha"].as_str().unwrap_or("").to_string();

@@ -186,7 +186,15 @@ impl Engine {
         {
             return Look::Rest;
         }
-        self.check_says(&task, waits)
+        let says = self.check_says(&task, waits);
+        // What a failure at Finish or online leads to is the Finish's own, and goes on.
+        if waits["by"].is_null()
+            && !self.fails_finish(task_id, &says)
+            && self.finish_comes_first(task_id)
+        {
+            return Look::Rest;
+        }
+        says
     }
 
     /// What the project's check says of the item's work as it is now, for a wait that keeps which checks are an answer

@@ -78,6 +78,8 @@ pub(super) struct Line {
     compared: Mutex<HashMap<i64, (String, Vec<String>)>>,
     /// The tasks whose agent this Workroom asked to combine them (`finish_combine.rs`). True: it is being asked.
     pub(super) combining: Mutex<HashMap<i64, bool>>,
+    /// The tasks whose workflow has something to do once their Finish has ended without their work (`actions/finished.rs`).
+    pub(super) held_up: Mutex<HashSet<i64>>,
     /// Where a test ends the finish half way.
     #[cfg(test)]
     pub(super) cut: Mutex<&'static str>,
