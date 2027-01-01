@@ -41,8 +41,8 @@ def bench(base, others, name, one=True):
             h.move(t, go)
         return t
 
-    def hold(title="Holds the place"):
-        t = new(title, "hold")
+    def hold(title="Holds the place", project=None):
+        t = new(title, "hold", project=project)
         at_gate(h, f"t{t}", "commands")
         return t
 

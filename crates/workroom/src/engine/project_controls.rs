@@ -144,14 +144,16 @@ impl Engine {
     /// Stop what runs in the project now (its tasks' turns and workflow commands, those of other projects' tasks that
     /// change it too, and its coordinator's turn), and give the tasks that were stopped. The project is held first, so nothing it stops starts again.
     fn stop_project(&self, project_id: i64) -> Vec<i64> {
+        let commands = json!(self.commands_that_run()).to_string();
         let ids = self
             .db(|c| {
                 db::rows(
                     c,
                     "SELECT t.id FROM tasks t WHERE (t.project_id = ?1 OR t.lead_of = ?1 \
                      OR t.id IN (SELECT part_of FROM tasks WHERE project_id = ?1 AND part_of != 0 AND state != 'discarded')) AND (t.state = 'working' \
-                     OR EXISTS (SELECT 1 FROM sessions s WHERE s.task_id = t.id AND s.state = 'running')) ORDER BY t.id",
-                    params![project_id],
+                     OR EXISTS (SELECT 1 FROM sessions s WHERE s.task_id = t.id AND s.state = 'running') \
+                     OR t.id IN (SELECT value FROM json_each(?2))) ORDER BY t.id",
+                    params![project_id, commands],
                 )
             })
             .unwrap_or_default();
