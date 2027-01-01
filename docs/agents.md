@@ -1197,6 +1197,19 @@ counted in `tasks_without_all_costs`. Attempts that were not kept and trials are
 three tasks (the costliest by seconds); a task whose project moved to another organization keeps its id alone.
 `workroom look-back` defaults to 14 days and only reads the database (`counting: true` when events are still unread).
 
+Of the same turns, `waits` says what agents waited for: `seconds` in which at least one tool ran, `share_seconds` of all
+working seconds, `turns_not_known` (the conversation keeps nothing of them) and `kinds`, the eight costliest. A kind is
+a tool, or a command by its name: the file of a script without its folder ("build.sh"), or else the program and, where a
+plain word follows, that word ("cargo test"), or the module of `python3 -m`. The plain word can be an argument ("tree
+src"); one with a `/`, a `.` or a variable in it is left out. A line with several commands counts for each of them, as
+only the line's time is known; `alone_seconds` are those of lines with no other named command. "looking at files" is a
+line in which no command is named, mostly as it only reads, moves files, changes folder or sleeps; a command inside
+`$( )` is not seen, so `OUT=$(cargo test)` is there too. "a command" is a line of which no command could be named for sure.
+The waits for a run of the project's check count once, with the call that began it in the same turn, by the run's
+command. Calls side by side in a turn count once, and a wait for a person's answer is left out, as in `workroom task
+times`; where two turns of a task ran at the same time, both count here, while there each moment counts once. The
+command prints the list from a minute of waiting on.
+
 ## Organizations
 
 An organization is a set of your agents with standing notes they all work by: a software studio, a newsroom, a
