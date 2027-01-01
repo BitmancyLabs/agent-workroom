@@ -122,7 +122,7 @@ crates/workroom/src/engine/tasks.rs add_project 110
 crates/workroom/src/engine/tasks.rs reopen 160
 crates/workroom/src/engine/tasks.rs went_in 140
 crates/workroom/src/engine/turn/begin.rs begin_turn_steps 230
-crates/workroom/src/engine/turn/finish.rs finish_turn 270
+crates/workroom/src/engine/turn/finish.rs finish_turn 260
 crates/workroom/src/engine/turn/keep_parts.rs keep_part 140
 crates/workroom/src/engine/turn/keep_work.rs keep_work 170
 crates/workroom/src/engine/turn/spawn.rs claude_argv 130

@@ -18,8 +18,8 @@ class Rests(Moved):
     """One with a workflow `rests`: `first` runs on the second account and its outcome leads to `two`, whose agent is on the
     first, as those of `three` and `talk` (which a message starts) are; `plain` names no agent. The turn of `cuts` is cut once
     by its limit, and `words` takes the person's messages."""
-    def __init__(self, base, others, name):
-        super().__init__(base, others, name, "say one-ran\noutcome done")
+    def __init__(self, base, others, name, holds=()):
+        super().__init__(base, others, name, "say one-ran\noutcome done", holds)
         for file, text in (("first", "say first-ran\noutcome done"), ("work", "say work-ran\noutcome done"), ("talk", "say talk-ran\noutcome done"),
                            ("cuts", "say cut-begun\nwaitfor go\nlimit 1800\nsay cut-ran\noutcome done"), ("words", "say words-ran")):
             self.says_at(file, text)
@@ -330,4 +330,44 @@ def step_rests_room(base, others):
     w.goes_at(at)
     w.ran(wrote, "wrote-ran", 60)
     check(w.began(wrote, 2) >= at + MARGIN and w.quiet(started, wrote) == [0, 2], "15 seconds after the reset the message goes, once, and what was taken out does not start")
+    h.kill(signal.SIGTERM)
+
+
+# fits: crates/workroom/src/engine/turn/finish.rs crates/workroom/src/engine/rest.rs
+# seconds: 15
+def step_rests_gap(base, others):
+    """The moment in which a turn that its account's limit cut is saved as ended, held: the account rests already, so the
+    next turn of the line does not start on it, and a Workroom that is killed then still knows it."""
+    w = Rests(base, others, "sg", ("ENDED_HOLD",))
+    h = w.h
+    w.cfg.write_text(w.cfg.read_text() + '[machine]\nturns = "1"\n')
+    new = lambda prompt, title, agent=None: w.new(prompt, title, agent=agent, workflow="simple")
+    rest = lambda account: w.rows("SELECT until FROM account_rest WHERE account = ?", account)
+    # The program says no time, so the rest is counted from when the limit is known: a second count would be a later one.
+    runs = new("say begun\nwaitfor go\nlimit none", "Runs")
+    w.ran(runs, "begun")
+    behind = new("say behind-ran", "Behind")
+    until(lambda: w.line(behind).get("for") == "turns", "the second task to wait for room")
+    w.hold["ENDED_HOLD"].write_text("")
+    h.go(runs)
+    w.held_at("ENDED_HOLD")
+    kept, turns, line = rest("claude"), w.quiet(behind), w.line(behind)
+    check(len(kept) == 1 and turns == [0] and line.get("for") == "held" and "rests until" in line["why"],
+          "a turn that the limit cut has just ended: its account rests, and the next task stays in the line", json.dumps([kept, turns, line]))
+    w.let("ENDED_HOLD")
+    v = w.limited(runs)
+    said, at = record_of(h, runs, "account.rest"), time.strftime("%Y-%m-%d %H:%M", time.localtime(kept[0][0]))
+    words = [n for n in notes(v) if "reached its usage limit" in n]
+    check([x["until"] for x in said] == [kept[0][0]] and rest("claude") == kept and len(words) == 1 and f"It rests until {at}" in words[0],
+          "the record, the account and the words say one time, each once", json.dumps([said, kept, rest("claude"), words, at]))
+
+    w.hold["ENDED_HOLD"].write_text("")
+    new("limit 1800", "Killed", agent="free")
+    w.held_at("ENDED_HOLD")
+    kept = rest("b")
+    h.kill()
+    w.let("ENDED_HOLD")
+    h.start()
+    row = [a["resting_until"] for a in h.ok("GET", "/api/accounts")["accounts"] if a["id"] == "b"]
+    check(len(kept) == 1 and rest("b") == kept and row == [kept[0][0]], "Workroom killed in that moment: after its start the account rests still", json.dumps([kept, rest("b"), row]))
     h.kill(signal.SIGTERM)
