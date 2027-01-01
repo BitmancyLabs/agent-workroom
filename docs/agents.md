@@ -764,6 +764,22 @@ takes counts, so the next command of the line waits for it when another goes; an
 for anything heavy whose result it needs and not its files. When such commands fill the memory all the same, they are
 paused, as the next part says.
 
+### The time an agent counts in
+
+An agent's program is started with `TZ` set to the name of the time zone Workroom counts in, such as `Europe/Berlin`:
+the one in Workroom's own `TZ`, or else the computer's. So "today" and "tomorrow" are your days. After a change of the
+computer's zone this holds from the next turn, a few minutes after the change. Where the zone has no name, or
+`/usr/share/zoneinfo` has no file for it, nothing is set, and an agent in a sandbox counts in UTC.
+
+An agent's own commands use your zone: `date`, `ls -l`, times in logs, and the offset of a commit it makes itself. In
+a sandbox, the project's check, the quick check, the setup and a workflow's commands count in UTC, so that a check gives
+the same result on every computer. A test that counts on one zone without saying so can therefore pass for the agent and
+fail in the check, or the other way round: the check is what decides, and `TZ=UTC` in front of a command gives the
+check's clock. [Without a sandbox](#without-a-sandbox) a check sees the computer's clock.
+
+The zone's name says roughly where you live, and what an agent sees can reach the maker of its model: to keep it back,
+start Workroom with `TZ=UTC` (an agent without a sandbox can still read it from the computer).
+
 ### How long a command may take, and how much memory
 
 Two limits hold for one command. Both follow your machine and your projects, and both can be changed or switched off:
@@ -2666,7 +2682,8 @@ the setting.
 A kept program is ended, and the next turn starts one afresh, when:
 
 - the next turn would start it differently: another model, thinking level or mode, other rules, another account or
-  agent, other settings for its sandbox, network or tools, or a conversation it does not hold;
+  agent, other settings for its sandbox, network or tools, another [time zone](#the-time-an-agent-counts-in), or a
+  conversation it does not hold;
 - the task's branch moved by anything but the agent's own commit (`Update from main`, a commit by hand), or the task
   is finished, discarded or reopened;
 - the turn that kept it failed after all (its work could not be brought out or committed), or the agent wrote a
