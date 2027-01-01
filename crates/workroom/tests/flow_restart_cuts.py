@@ -166,7 +166,8 @@ def restart_cuts(base, others):
         h.prompt(reads, 'wrs [["wait_for", {"run": 1, "seconds": 5}]]\nsay read it')
         v = h.wait(reads, lambda v: "read it" in says(v))
         told = [s for s in says(v) if "Run 1 ended a while ago, or before Workroom was started again" in s]
-        check(ended(v) == ["passed"] and told and "kept-result" in told[-1] and "there is no run 1" not in str(says(v)),
+        # The turn started again may have run the command once more before it was stopped.
+        check(ended(v)[0] == "passed" and told and "kept-result" in told[-1] and "there is no run 1" not in str(says(v)),
               "a check of the agent's that ended before a restart still gives its result to wait_for afterwards", str(says(v))[-900:])
         h.ok("POST", f"/api/projects/{p}/check-command", {"command": ""})
 
