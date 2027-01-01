@@ -1579,6 +1579,17 @@ ask at the same time (`engine/shared_answer.rs`): each gets an answer begun afte
 that turns start under, so that reading holds up no start; what decides who starts still looks under that lock.
 `engine/reading_cost_tests.rs` holds how much these answers read.
 
+**What waits for the disk** (`engine/on_its_way.rs`). What decides something is committed with `synchronous = FULL`: it is on
+the disk before anything goes on. The upkeep of the database does not wait (the index for finding words, the clearing of
+repeated lines), nor do two things that six agents write some seventy of a second: the lines an agent writes on its way (what it says and thinks, its tool calls and what they gave), and the raw
+lines to and from its program (`frames`). They are in the database at once, and on the disk with the next change that
+waits or within a few megabytes. So if Workroom ends, however hard, nothing is lost. If the computer loses its power, the
+last of these lines may be gone: usually a few seconds of them, more where one command has run for long and nothing else
+was saved meanwhile. The database stays whole. States, questions, answers,
+settings, turns and what they used wait for the disk as before, and so does the record, a file of its own. After a start
+of the computer the numbers of a conversation's lines go on a million further up, so that an open page never takes a new
+line for a lost one that it had seen.
+
 **Finding what was said** (`engine/find_said.rs`) is one search, for the person's Ctrl K (`GET /api/find?q=WORDS`) and
 for the agents' `search_sessions` ([messages.md](messages.md#reading-other-sessions)). The two differ only in what
 they may see. The person's looks through what they wrote, what agents said and asked, and the answers they picked, in
