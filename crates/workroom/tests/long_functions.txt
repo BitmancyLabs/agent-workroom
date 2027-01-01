@@ -117,11 +117,10 @@ crates/workroom/src/engine/session.rs answer_as 270
 crates/workroom/src/engine/setup.rs work_note 220
 crates/workroom/src/engine/standing.rs word_for 180
 crates/workroom/src/engine/suggestions.rs suggest 110
-crates/workroom/src/engine/task_times.rs task_times 130
+crates/workroom/src/engine/task_times.rs times_marked 130
 crates/workroom/src/engine/task_times.rs waits_said 110
 crates/workroom/src/engine/tasks.rs add_project 110
 crates/workroom/src/engine/tasks.rs reopen 160
-crates/workroom/src/engine/tasks.rs update_now 350
 crates/workroom/src/engine/tasks.rs went_in 140
 crates/workroom/src/engine/turn/begin.rs begin_turn_steps 230
 crates/workroom/src/engine/turn/finish.rs finish_turn 270

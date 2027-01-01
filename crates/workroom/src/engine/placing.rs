@@ -21,6 +21,15 @@ pub(super) fn project_told_of(notice: &Value) -> Option<i64> {
     rest.split('-').next()?.parse().ok()
 }
 
+/// How the keys begin of the notices about an account's sign-in; the account comes next, up to a `/`.
+pub(super) const OF_ACCOUNT: &str = "sign-in/";
+
+/// The account that a notice is about.
+pub(super) fn account_told_of(notice: &Value) -> Option<&str> {
+    let rest = notice["key"].as_str()?.strip_prefix(OF_ACCOUNT)?;
+    rest.split('/').next()
+}
+
 pub(crate) struct Placing {
     known: HashSet<String>,
     projects: HashMap<i64, String>,
@@ -133,8 +142,13 @@ impl Placing {
         self.rooms.get(&id).map(String::as_str)
     }
 
-    /// Where a notice is: at its task, its team chat or its project. One about none (a new version) is this computer's.
+    /// Where a notice is: at its task, its team chat or its project. One about none (a new version) is this computer's,
+    /// and so is one about an account, but not for an organization that may not use the account.
     pub(super) fn of_notice(&self, notice: &Value, org: &str) -> Place {
+        let only = account_told_of(notice).and_then(|a| self.only.get(&format!("account/{a}")));
+        if only.is_some_and(|orgs| !orgs.is_empty() && !orgs.iter().any(|o| o == org)) {
+            return Place::Elsewhere;
+        }
         let id = |key: &str| notice[key].as_i64().filter(|n| *n != 0);
         let at = match (id("room_id"), id("task_id")) {
             (Some(room), _) => self.rooms.get(&room).map(String::as_str),
@@ -705,6 +719,16 @@ mod tests {
         assert_eq!(of("project-2-99"), Place::Elsewhere);
         // A task that is not there any more cannot be placed, so it is not shown as this organization's.
         assert_eq!(at(99, 0), Place::Elsewhere);
+    }
+
+    #[test]
+    fn a_notice_of_an_account_is_where_the_account_may_be_used() {
+        let p = placing();
+        let key = |account: &str| json!({"key": format!("{OF_ACCOUNT}{account}/day/2027-01-02")});
+        let at = |account: &str, org: &str| p.of_notice(&key(account), org);
+        assert_eq!(at("press-login", "press"), Place::Computer);
+        assert_eq!(at("press-login", "default"), Place::Elsewhere);
+        assert_eq!(at("claude", "default"), Place::Computer);
     }
 
     #[test]

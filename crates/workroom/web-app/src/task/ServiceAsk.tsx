@@ -2,7 +2,8 @@
 // what the service says of its tool, and, when that changed since they last had a say, the old words beside the new.
 // The server gives it with the request (`service`, engine/services/table.rs). On the task's card and on Needs you alike.
 import { CircleAlert } from "lucide-react";
-import { Fold } from "./WaitCard";
+import { writtenOut } from "../lib/unseen";
+import { Fold, SaysOut } from "./WaitCard";
 
 type Said = { description: string; takes: string[] };
 export type Service = Said & { to: string; place: string; was?: Said };
@@ -10,7 +11,8 @@ export type Service = Said & { to: string; place: string; was?: Said };
 const same = (a: Said, b: Said) => a.description === b.description && a.takes.join("\n") === b.takes.join("\n");
 const Words = ({ label, s }: { label: string; s: Said }) => (
   <div className="whitespace-pre-line wrap-anywhere">
-    <span className="font-semibold">{label} </span>{s.description || "nothing."}{s.takes.length > 0 && <span className="block">It asks for: {s.takes.join(", ")}</span>}
+    <span className="font-semibold">{label} </span>{writtenOut(s.description) || "nothing."}{s.takes.length > 0 && <span className="block">It asks for: {writtenOut(s.takes.join(", "))}</span>}
+    <SaysOut of={`${s.description}\n${s.takes.join(", ")}`} />
   </div>
 );
 

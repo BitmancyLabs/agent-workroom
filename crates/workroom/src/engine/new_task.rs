@@ -1,6 +1,6 @@
 //! Making a task: what was asked for is read ([`Asked`]), checked ([`Engine::check_new_task`], which gives a
 //! [`NewTask`]) and written down (its row, its entry in the record), and then the task enters the first step of its
-//! workflow. Its later life (start, stop, finish, update, reopen, discard) is in `tasks.rs`.
+//! workflow. Its later life (start, stop, finish, reopen, discard) is in `tasks.rs`, its update in `updating.rs`.
 //!
 //! The checks run in a fixed order, and the first thing that is wrong is what the maker is told.
 

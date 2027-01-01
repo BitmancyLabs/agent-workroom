@@ -31,12 +31,11 @@ pub fn clip(text: &str, max: usize) -> String {
     while at > 0 && !text.is_char_boundary(at) {
         at -= 1;
     }
-    format!(
-        "{}… ({} more bytes not shown)",
-        &text[..at],
-        text.len() - at
-    )
+    format!("{}… ({}{CLIPPED}", &text[..at], text.len() - at)
 }
+
+/// How a text that was cut for length ends ([`clip`]).
+pub const CLIPPED: &str = " more bytes not shown)";
 
 /// Cut a text for showing by its middle, keeping its start and its end, on character boundaries. For what a
 /// program said when it failed: the start says what failed, and the end often says why (a model server's error

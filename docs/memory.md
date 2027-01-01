@@ -16,6 +16,10 @@ project's tasks is told, after the project's instructions:
 - who last wrote the index and the other files, in a few words each, before the notes' text, and that what an agent
   wrote is that agent's account, not your decision (at most about 600 characters in all, on top of the 6000).
 
+The index stands between two lines with a word that belongs to the conversation (`[Start of MEMORY.md WORD: ...]` and
+`[End of MEMORY.md WORD]`); the word is taken out of the index, so nothing in it reads as what Workroom or you say after
+it. It stays the same from turn to turn, so the model's cache of the conversation holds.
+
 The project's coordinator ([coordinator.md](coordinator.md)) is told the same memory, and keeps it too. A quick chat
 has none.
 
@@ -26,7 +30,7 @@ Every agent has four tools for its project's memory, on Workroom's own server:
 | Tool | What it does |
 |---|---|
 | `memory_list` | Each file's name, size, who last changed it and when, and in quotes its first line (or its front matter's `description`) |
-| `memory_read` | One file, whole, after a line of Workroom's that says where it came from |
+| `memory_read` | One file, whole, after a line of Workroom's that says where it came from, between two lines that say where it begins and ends |
 | `memory_write` | Saves a file, made or replaced whole: at most 16 KB a file and 200 files (past 40, a new file reminds the agent to keep one file per subject). A call without `text` is refused and changes nothing; an empty `text` empties the file |
 | `memory_delete` | Takes a file away. `MEMORY.md` can be emptied but not taken away |
 

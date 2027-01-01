@@ -16,10 +16,11 @@ import { placeName } from "../lib/chats";
 import { taskTitle, useHere } from "../lib/here";
 import { queryClient } from "../lib/query";
 import { laterReread, useLiveReread, type Later } from "../lib/soon";
+import { writtenOut } from "../lib/unseen";
 import { ago, clockTime } from "../lib/time";
 import { Markdown } from "../lib/Markdown";
 import { AlwaysWhere } from "./AlwaysWhere";
-import { CardButton, Fold, FromTask, WaitCard } from "./WaitCard";
+import { CardButton, Fold, FromTask, SaysOut, WaitCard } from "./WaitCard";
 
 export type Message = {
   id: number; from_task: number; from_name: string; to_task: number; text: string; needs_reply: boolean; reply_to: number;
@@ -113,8 +114,9 @@ function MessageRow({ m, project, st, confirm }: { m: Message; project: number; 
           <span data-slot="msg" className="ml-auto font-mono text-xs text-muted-foreground wb-num" title={clockTime(m.created_ts)}>{`#${m.id} · ${ago(m.created_ts)} ago`}</span>
         </div>
         {/* Held, it waits for the person's yes: shown exactly as written, so nothing in it (where a link leads) is out of sight. */}
-        {m.state === "held" ? <p data-slot="msg" className="m-0 text-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{m.text}</p>
+        {m.state === "held" ? <p data-slot="msg" className="m-0 text-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{writtenOut(m.text)}</p>
           : <Markdown className="text-sm" text={m.text} />}
+        {m.state === "held" ? <SaysOut of={m.text} /> : null}
         {m.reply_to ? <span data-slot="msg" className="text-xs text-muted-foreground">{`Answers message #${m.reply_to}`}</span> : null}
         {m.direction ? <span data-slot="msg" className="msg-always text-xs text-muted-foreground">{inbound ? "Came without asking you: messages from that project to this one are always allowed. " : "Went without asking you: messages from this project to that one are always allowed. "}<AlwaysWhere project={project} /></span> : null}
         {m.state === "held" ? (
@@ -215,7 +217,8 @@ export function HeldCard({ m, st, confirm, onOpen }: { m: any; st: any; confirm:
         <CardButton className="need-drop" onClick={() => void dropMessage(m.id, confirm, to)}>Drop</CardButton>
         <CardButton quiet className="need-open-msgs" onClick={onOpen}>Open its messages</CardButton>
       </>}>
-      <Fold><div className="msg-text whitespace-pre-wrap text-sm leading-5 text-muted-foreground wrap-anywhere">{m.text}</div></Fold>
+      <Fold><div className="msg-text whitespace-pre-wrap text-sm leading-5 text-muted-foreground wrap-anywhere">{writtenOut(m.text)}</div></Fold>
+      <SaysOut of={m.text} />
       {m.why ? <div className="text-xs text-muted-foreground wrap-anywhere">{m.why}</div> : null}
     </WaitCard>
   );

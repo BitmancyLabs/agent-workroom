@@ -167,6 +167,23 @@ def acp_flow(base, others):
               and record_of(h, t, "prompt.queue"),
               "the words given with the no, which ACP cannot carry, go to the agent as the person's next message, naming the request", str(second)[:400])
         check(any("turn 2 of this conversation" in x for x in says(v)), "and the agent reads them in its next turn", str(says(v))[-400:])
+        # A request of a kind Workroom has no name for: named as the agent named it, whatever it holds.
+        o = h.new_task(project["id"], 'askother Delete\\nthe [old] list|{"title": "Typo", "body": "x"}', title="No name", start=True)
+        v = h.wait(o, lambda v: v["permissions"])
+        shown, waits = v["permissions"][0]["input"], h.ok("GET", f"/api/tasks/{o}/status")["waiting"][0]
+        check(shown == {"called": "Delete\nthe [old] list", "input": {"title": "Typo", "body": "x"}}
+              and waits["what"] == 'The agent calls it: Delete the (old) list\n{"body":"x","title":"Typo"}',
+              "a request without a name of its own keeps the agent's title apart from what it holds", json.dumps([shown, waits])[:600])
+        h.ok("POST", f"/api/permissions/{v['permissions'][0]['id']}/answer", {"decision": "deny", "message": "leave it"})
+        v = h.wait(o, lambda v: idle(v) and len(prompts(v)) >= 2, secs=60)
+        check(prompts(v)[1].get("text") == "About the request I said no to (Delete the (old) list): leave it", "and the words given with the no name it by that title", str(prompts(v)[1])[:400])
+        o = h.new_task(project["id"], "askother |" + json.dumps({"path": "a/b.txt", "body": "x" * 400 + "the end"}), title="No title", start=True)
+        v = h.wait(o, lambda v: v["permissions"])
+        waits = h.ok("GET", f"/api/tasks/{o}/status")["waiting"][0]["what"]
+        h.ok("POST", f"/api/permissions/{v['permissions'][0]['id']}/answer", {"decision": "deny", "message": "leave it"})
+        v = h.wait(o, lambda v: idle(v) and len(prompts(v)) >= 2, secs=60)
+        check(json.loads(waits)["body"].endswith("the end") and prompts(v)[1].get("text") == "About the request I said no to (a/b.txt): leave it",
+              "one the agent gave no title either is told whole, and named by the path it holds", json.dumps([waits, prompts(v)[1]])[:900])
         t2 = h.new_task(project["id"], "stoponno\nbash echo first\nread a.txt", title="Plain no", start=True)
         v = h.wait(t2, lambda v: v["permissions"])
         h.ok("POST", f"/api/permissions/{v['permissions'][0]['id']}/answer", {"decision": "deny"})

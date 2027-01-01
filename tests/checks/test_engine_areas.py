@@ -188,8 +188,6 @@ task_agent Engine::packages_bind
 task_agent Engine::shared_binds
 task_agent Engine::tools_changed_by_hand
 task_agent Engine::versions_bind
-tasks Engine::after_making
-tasks Engine::ask_writer
 tasks Engine::begin_turn_with
 tasks Engine::flow_keep
 tasks Engine::not_while_flowing
@@ -207,6 +205,8 @@ tasks composer::Extra::stored_in
 tasks warm::end_kept
 track orgs::usable
 update_waits Engine::row_at_rest
+updating Engine::after_making
+updating/ask Engine::ask_writer
 versions Engine::not_while_flowing
 web Engine::running_turn
 who_runs Engine::forget_writers_conversation

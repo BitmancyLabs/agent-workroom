@@ -3,6 +3,7 @@
 
 use serde_json::Value;
 
+use crate::unseen;
 use crate::workflows::RUN_QUICK_CHECK;
 
 /// What a wait, and nothing else, ends with besides 0 and 1.
@@ -215,23 +216,36 @@ pub fn text<'a>(v: &'a Value, key: &str) -> &'a str {
     v[key].as_str().unwrap_or("")
 }
 
-/// Text of an agent's or a program's for a terminal: without the characters that move the cursor, hide words or set
-/// colours. A request to run a command must read as what it is.
+/// Text of an agent's for a terminal: a character that moves the cursor, hides words or turns their order is written out
+/// by name, as on the page. A request to run a command must read as what it is.
 pub fn plain(text: &str) -> String {
-    text.chars()
-        .filter_map(|c| match c {
-            '\n' | '\t' => Some(c),
-            c if c.is_control() => None,
-            // Marks that change the order letters are shown in.
-            '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => None,
-            c => Some(c),
-        })
+    unseen::written_out(text)
+}
+
+/// What a program printed, for a terminal: without such characters, which programs use to draw with.
+fn output(text: &str) -> String {
+    unseen::each(text, false)
+        .filter_map(|(c, hidden)| (!hidden).then_some(c))
         .collect()
 }
 
 fn indented(text: &str, by: &str) -> String {
-    plain(text)
-        .trim_end()
+    each_line(&plain(text), by)
+}
+
+/// A command or a path, or what else an agent asks to do, to its last character; and where something in it doesn't show,
+/// that it is written out.
+fn asked_exactly(text: &str) -> String {
+    let out = unseen::written_out_exactly(text);
+    let says = if out == text { "" } else { WRITTEN_OUT };
+    each_line(&out, "  ") + says
+}
+
+/// The page says the same (web-app/src/lib/unseen.ts).
+const WRITTEN_OUT: &str = "  (This holds characters that don't show; they are written out here.)\n";
+
+fn each_line(text: &str, by: &str) -> String {
+    text.trim_end()
         .lines()
         .map(|l| format!("{by}{l}\n"))
         .collect()
@@ -239,7 +253,7 @@ fn indented(text: &str, by: &str) -> String {
 
 /// What git and the person's push check printed where the push of a Finish failed, of its `place`; else nothing.
 pub fn printed(place: &Value) -> String {
-    indented(text(place, "printed"), "  | ")
+    each_line(&output(text(place, "printed")), "  | ")
 }
 
 /// `Task 5 (Fix the login page): working.`
@@ -507,7 +521,11 @@ pub fn waiting(status: &Value, page: &str) -> String {
                 } else {
                     format!("It wants to use {}:\n", plain(text(w, "tool")))
                 });
-                out.push_str(&indented(text(w, "what"), "  "));
+                out.push_str(&if kind == "plan" {
+                    indented(text(w, "what"), "  ")
+                } else {
+                    asked_exactly(text(w, "what"))
+                });
                 out.push_str(&format!(
                     "  Answer: workroom task answer {id}{which} --allow   (or --deny)\n"
                 ));
@@ -922,7 +940,7 @@ fn check_words(check: &Value, finished: bool) -> String {
         plain(text(check, "command")).replace('\n', " ")
     );
     out.push_str(&indented(text(check, "why"), "  "));
-    out.push_str(&indented(text(check, "output"), "  | "));
+    out.push_str(&each_line(&output(text(check, "output")), "  | "));
     out
 }
 
@@ -1215,7 +1233,7 @@ fn quick_words(quick: &Value) -> String {
         plain(text(quick, "command")).replace('\n', " ")
     );
     out.push_str(&indented(text(quick, "why"), "  "));
-    out.push_str(&indented(text(quick, "output"), "  | "));
+    out.push_str(&each_line(&output(text(quick, "output")), "  | "));
     out
 }
 
@@ -1515,7 +1533,7 @@ mod tests {
         assert!(said(true, 0, &[], true).starts_with("  Clashes: not known: "));
         assert_eq!(
             said(true, 1, &["a\u{1b}.txt"], false),
-            "  Clashes: 1 file with the project's newest version: a.txt\n"
+            "  Clashes: 1 file with the project's newest version: a<U+001B>.txt\n"
         );
         assert_eq!(
             said(true, 30, &["a.txt", "b.txt"], true),
@@ -1787,12 +1805,17 @@ mod tests {
     #[test]
     fn an_agents_words_cannot_change_what_the_terminal_shows() {
         let sly = "rm -rf /\x1b[2K\rls \u{202e}fdp\x07";
-        assert_eq!(plain(sly), "rm -rf /[2Kls fdp");
+        assert_eq!(
+            plain(sly),
+            "rm -rf /<U+001B>[2K<U+000D>ls <U+202E>fdp<U+0007>"
+        );
+        assert_eq!(output(sly), "rm -rf /[2Kls fdp");
         let said = waiting(
             &json!({"id": 5, "waiting": [{"request": 9, "kind": "permission", "tool": "Bash", "what": sly}]}),
             "PAGE",
         );
-        assert!(!said.contains(['\x1b', '\r']) && said.contains("rm -rf /"));
+        assert!(!said.contains(['\x1b', '\r']) && said.contains("rm -rf /<U+001B>"));
+        assert!(said.contains("written out here"), "{said}");
         assert!(
             said.contains("workroom task answer 5 --request 9 --allow"),
             "{said}"
@@ -1814,7 +1837,7 @@ mod tests {
         let said = |one: &Value, body: Value| answered(5, one, &body);
         assert_eq!(
             said(&bash, json!({"decision": "allow"})),
-            "Allowed for task 5, Bash:\n  ls[2K\n  rm x\n"
+            "Allowed for task 5, Bash:\n  ls<U+001B>[2K\n  rm x\n"
         );
         assert!(said(&bash, json!({"decision": "deny"})).starts_with("Refused for task 5, Bash:"));
         let plan = json!({"request": 9, "kind": "plan", "what": "First this"});

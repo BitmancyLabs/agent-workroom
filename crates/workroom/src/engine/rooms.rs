@@ -785,7 +785,7 @@ impl Engine {
         let handle = |m: &Value| format!("@{}", m["agent"].as_str().unwrap_or(""));
         // A word drawn for this telling marks whose each line is. An agent writes its own line's text and cannot know
         // the word, so it cannot end its words early and go on as the person, or as a teammate.
-        let mark = super::messages::fresh_mark();
+        let mark = crate::marks::fresh_mark();
         // The person's files, from the lines that were for this agent; the newest are kept when there are more than
         // one message takes.
         let mut extra = composer::Extra::default();
@@ -1250,11 +1250,11 @@ fn said_in_short(said: &[String], asked: &[usize]) -> String {
 /// One line of a team chat as an agent is told it, between marker lines with this telling's word in them. The word is
 /// taken out of the text, should it be there.
 fn room_told(agent: Option<&str>, text: &str, mark: &str) -> String {
-    let text = super::messages::without_mark(text, mark);
+    let text = crate::marks::without_mark(text, mark);
     match agent {
         None => format!("[The person, {mark}]\n{text}\n[End of the person's words, {mark}]"),
         Some(who) => {
-            let who = super::messages::in_header(who, mark);
+            let who = crate::marks::in_header(who, mark);
             format!("[{who}, another agent, {mark}]\n{text}\n[End of {who}'s words, {mark}]")
         }
     }
