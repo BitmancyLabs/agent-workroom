@@ -226,6 +226,9 @@ impl Engine {
         task_id: i64,
         asked: i64,
     ) -> R<Option<String>> {
+        // A change of the file that nothing has read yet counts too: it is taken up first.
+        self.agents();
+        self.taking_back.known()?;
         let row = if let Some(rest) = tool.strip_prefix("mcp__") {
             let id = rest.split("__").next().unwrap_or("").to_string();
             self.db(|c| {
@@ -251,29 +254,24 @@ impl Engine {
     }
 
     /// The tools changed, taken out or given to every agent in the settings file by something other than this page (a
-    /// text editor, `workroom config`), seen when the file is read again, each with whether it is or was every
+    /// text editor, `workroom config`), seen when the file is read again or at a start, each with whether it is or was every
     /// agent's: their "always allow" answers go as a change here takes them, and the record says how many. A change
     /// made here has taken them already, and is not said twice.
-    pub(crate) fn tools_changed_by_hand(&self, changed: &[(String, bool)]) {
+    pub(crate) fn tools_changed_by_hand(&self, changed: &[(String, bool)], why: &str) -> R<()> {
         for (id, every) in changed {
-            match self.drop_tool_grants(id, *every) {
-                Ok(0) => {}
-                Ok(n) => {
+            match self.drop_tool_grants(id, *every)? {
+                0 => {}
+                n => {
                     self.happened(
                         "workroom",
                         "settings.mcp.grants_dropped",
                         "settings",
-                        json!({"id": id, "grants_dropped": n,
-                            "why": "the tool was changed, taken out or given to every agent in the settings file outside this page"}),
+                        json!({"id": id, "grants_dropped": n, "why": why}),
                     );
                 }
-                Err(e) => eprintln!(
-                    "workroom: the tool {id} changed in the settings file, but its \"always allow\" answers could \
-                     not be taken out: {}",
-                    e.text
-                ),
             }
         }
+        Ok(())
     }
 
     /// The tool `id` as the file `s` has it, read and checked: what the record and the answer show.

@@ -505,6 +505,8 @@ pub fn kept_places(accounts: &[Account], every: &dyn Fn(&str) -> Option<String>)
 /// next turn of an agent without a restart.
 #[derive(Debug, Clone)]
 pub struct Agents {
+    /// The settings file they are of was blank ([`Settings::is_blank`]).
+    pub of_blank: bool,
     pub every: AgentEntry,
     pub projects: BTreeMap<String, AgentEntry>,
     pub own: BTreeMap<String, Vec<(&'static str, String)>>,
@@ -643,6 +645,7 @@ impl Agents {
             })
             .collect();
         Ok(Agents {
+            of_blank: settings.is_blank(),
             default,
             account_orgs,
             account_computers,

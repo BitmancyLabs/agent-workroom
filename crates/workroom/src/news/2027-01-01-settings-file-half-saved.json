@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "03:15",
+  "kind": "fixed",
+  "title": "Saving the settings file in an editor is safe",
+  "body": "Spending limits, accounts and what you always allowed stay in force while your editor saves the settings file. Before, Workroom could read it in the moment it was empty and take all of them for gone.",
+  "open": "",
+  "moved": []
+}

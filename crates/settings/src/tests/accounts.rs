@@ -91,6 +91,7 @@ fn a_task_on_an_account_gets_that_accounts_sign_in_and_never_another() {
     // Choosing: by the account's id, or by the kind's word for the default login; a name that is not offered
     // gives no agent, never another login of the same kind.
     let agents = Agents {
+        of_blank: false,
         every: agent::entry::agent_from_lookup(Some(&me), &data, &every, &[]).unwrap(),
         projects: BTreeMap::new(),
         own: BTreeMap::new(),

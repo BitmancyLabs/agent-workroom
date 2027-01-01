@@ -96,6 +96,13 @@ class ArchiveInstallScriptTest(unittest.TestCase):
         self.assertIn("su - newcomer -c", self.calls.read_text())
         self.assert_removed_container()
 
+    def test_the_container_is_started_with_what_docker_args_says(self):
+        args = re.search(r"^          DOCKER_ARGS: (.*)$", NIGHTLY.read_text(), re.M).group(1)
+        self.assertEqual(args, " ".join(f"--security-opt {what}=unconfined" for what in ("seccomp", "apparmor", "systempaths")))
+        self.assertEqual(self.run_script(DOCKER_ARGS=args).returncode, 0)
+        started = next(c for c in self.calls.read_text().splitlines() if c.startswith("run "))
+        self.assertIn(f" {args} ", started)
+
     def test_narrow_fix_script_stops_before_broad_fix(self):
         fix = ["The narrow fix:", "  sudo tee /etc/apparmor.d/bwrap > /dev/null <<'EOF'", "  ", "    userns,", "  EOF",
                "  sudo systemctl reload apparmor", "The broad fix:", "  sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0"]
@@ -113,8 +120,11 @@ class NightlyWorkflowTest(unittest.TestCase):
         for need in ('cron: "23 7 * * *"', "workflow_dispatch:"):
             self.assertIn(need, self.text)
         paths = next(line for line in self.text.splitlines() if line.strip().startswith("paths:"))
-        for need in (".github/workflows/nightly.yml", "tests/install/archive_install.sh", "tests/install/narrow_apparmor_fix.py", "tests/install/service_live.py", "tests/install/quick_start.sh", "scripts/install.sh"):
-            self.assertIn(need, paths)
+        for need in (".github/workflows/nightly.yml", "tests/install/archive_install.sh", "tests/install/narrow_apparmor_fix.py", "tests/install/service_live.py", "tests/install/quick_start.sh", "scripts/install.sh",
+                     "scripts/ci_install_sandbox.sh", "scripts/build_page.sh", "tests/install/install_newest_agents.sh", "tests/install/newest_agents.py",
+                     "tests/install/update_rehearsal.py", "tests/install/older_builds.txt", "scripts/given_up.py",
+                     "scripts/given_up_allowed.json", "deny.toml"):
+            self.assertIn(f'"{need}"', paths)
 
     def test_no_secrets_or_caches_and_pinned_actions(self):
         for bad in ("secrets.", "rust-cache", "actions/cache"):
@@ -134,8 +144,8 @@ class NightlyWorkflowTest(unittest.TestCase):
             else:
                 self.assertNotIn(": write", job, name)
         self.assertIn("retention-days: 3", self.jobs["build"])
-        for need in ("DOCKER_ARGS: --privileged", "kernel.apparmor_restrict_unprivileged_userns=0"):
-            self.assertIn(need, self.jobs["clean"])
+        self.assertIn("kernel.apparmor_restrict_unprivileged_userns=0", self.jobs["clean"])
+        self.assertNotIn("--privileged", self.text)
         self.assertIn("kernel.apparmor_restrict_unprivileged_userns=1", self.jobs["service"])
         self.assertIn("WORKROOM_SERVICE_TEST: required", self.jobs["service"])
 
@@ -144,6 +154,12 @@ class NightlyWorkflowTest(unittest.TestCase):
         self.assertIn("run: bash tests/install/quick_start.sh --published", job)
         self.assertIn("run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0", job)
         self.assertIn("\n    runs-on: ubuntu-24.04\n    timeout-minutes: 30\n", job)
+        self.assertNotRegex(job, r"(?m)^    (needs|if):")
+
+    def test_the_tests_run_on_an_arm64_machine(self):
+        job = self.jobs["tests-arm64"]
+        self.assertIn("\n    runs-on: ubuntu-24.04-arm\n    timeout-minutes: 75\n", job)
+        self.assertIn("\n        run: make -k rust test-fence test-install test-flow", job)
         self.assertNotRegex(job, r"(?m)^    (needs|if):")
 
     def test_tell_hears_of_every_job(self):

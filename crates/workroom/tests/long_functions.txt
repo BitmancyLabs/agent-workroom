@@ -118,7 +118,6 @@ crates/workroom/src/engine/rooms.rs room_turn_over 120
 crates/workroom/src/engine/runs_as.rs set_runs_as 170
 crates/workroom/src/engine/services/key.rs set_tool_key 110
 crates/workroom/src/engine/session.rs answer_as 270
-crates/workroom/src/engine/session.rs live_for 1010
 crates/workroom/src/engine/setup.rs work_note 220
 crates/workroom/src/engine/standing.rs word_for 180
 crates/workroom/src/engine/suggestions.rs suggest 110

@@ -124,7 +124,7 @@ fn parse(args: &[String]) -> Result<(Option<String>, Option<String>), String> {
 fn run(args: &[String]) -> Result<bool, String> {
     let (accept, home) = parse(args)?;
     let talk = std::io::stdin().is_terminal();
-    let mut settings = Settings::load()?;
+    let mut settings = Settings::load_to_change()?;
 
     println!("1. This machine\n");
     let checks = doctor::all(&settings, home.as_deref().map(Path::new), None)?;

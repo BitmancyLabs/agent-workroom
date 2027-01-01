@@ -31,7 +31,7 @@ NAMED_ALLOWED = {
     "crates/fence/src/env.rs": "what a sandbox is given",
     "crates/settings/src/table.rs": "the list of settings",
     "crates/workroom/src/engine/after_finish.rs": "what a command after Finish is given",
-    "crates/workroom/src/engine/session.rs": "the folder an agent program is given",
+    "crates/workroom/src/engine/session/env.rs": "the folder an agent program is given",
     "crates/workroom/src/service.rs": "what the service file holds",
     "crates/worktree/src/clone.rs": "what git is given, for its own settings",
     "crates/worktree/src/merge.rs": "what git is given, for its own settings",

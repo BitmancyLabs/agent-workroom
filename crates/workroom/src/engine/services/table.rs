@@ -204,7 +204,7 @@ impl Engine {
         else {
             return false;
         };
-        self.db(|c| {
+        self.taking_back.holds() && self.db(|c| {
             db::one(
                 c,
                 "SELECT 1 AS yes FROM service_tools WHERE server = ?1 AND tool = ?2 AND choice = 'allow' AND gone = 0",

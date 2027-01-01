@@ -64,7 +64,7 @@ def trials_refused(base, others):
     a.dismiss(late)
 
     # A budget that lets one start: the other says why, and the first goes on.
-    used = h.ok("GET", "/api/usage?by=org")["usage"][0]["turns"]
+    used = h.ok("GET", "/api/usage?by=org&since=2020-01-01")["usage"][0]["turns"]
     h.ok("POST", "/api/budgets", {"id": "one-more", "scope": "org:default", "measure": "turns", "limit": used + 1, "period": "total"})
     made, t = a.start(s, stepped)
     a.h.wait(t[0], lambda v: v["turns"] and v["task"]["state"] == "idle")

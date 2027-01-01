@@ -49,7 +49,7 @@ def budgets(base, others):
         rows = meter()
         check(len(rows) == 2 and abs(rows[1]["cost_usd"] - 0.25) < 1e-9 and rows[1]["step"] == "doing",
               "a resumed conversation reports its total, and the meter keeps the turn's own share", str(rows[-1]))
-        u = h.ok("GET", "/api/usage?by=account")
+        u = h.ok("GET", "/api/usage?by=account&since=2020-01-01")
         a = u["usage"][0] if u["usage"] else {}
         check(u["by"] == "account" and len(u["usage"]) == 1 and a["account"] == "claude" and a["turns"] == 2 and abs(a["cost_usd"] - 0.251) < 1e-9
               and a["input_tokens"] == 24 and a["output_tokens"] == 600 and a["cache_read_tokens"] == 4376 and a["turns_without_cost"] == 0,
@@ -60,7 +60,7 @@ def budgets(base, others):
         check([x["org"] for x in by["org"]] == ["default"] and [(x["item"], x["title"], x["turns"]) for x in by["item"]] == [(t, "Metered", 2)]
               and sorted(x["day"] for x in by["day"]) == days(timezone.utc) and sum(x["turns"] for x in by["day"]) == 2,
               "and by organization, by item and by day", str(by)[:500])
-        status, said = h.call("GET", "/api/usage?by=model")
+        status, said = h.call("GET", "/api/usage?by=model&since=2020-01-01")
         check(status == 200 and [(x["model"], x["turns"]) for x in said.get("usage", [])] == [("stand-in-model", 2)],
               "and by the model each turn ran on", str(said))
         status, said = h.call("GET", "/api/usage?by=folder")
@@ -277,7 +277,7 @@ def budgets(base, others):
               and end["cost_usd"] is None and end["no_cost"] == b["unmeasured"][0]["why"],
               "the budget lists the turns it could not measure and why, and still has no number", str(b))
         ob = budget("org-usd")
-        usage = {x["account"]: x for x in h.ok("GET", "/api/usage?by=account")["usage"]}
+        usage = {x["account"]: x for x in h.ok("GET", "/api/usage?by=account&since=2020-01-01")["usage"]}
         check(ob["spent"] > 1 and [(u["account"], u["turns"]) for u in ob["unmeasured"]] == [("other", 2)]
               and usage["other"]["cost_usd"] is None and usage["other"]["turns_without_cost"] == 2 and usage["other"]["turns_without_tokens"] == 2
               and usage["other"]["input_tokens"] is None and usage["claude"]["turns_without_cost"] == 0,
