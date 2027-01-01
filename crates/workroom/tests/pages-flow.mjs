@@ -129,15 +129,17 @@ try {
   ok((await b.text("#t-state")) === "in the project" &&!(await b.evaluate("!!document.querySelector('#t-flow-finish')")), "once merged, its head says the work is in the project, and nothing is left to finish", await b.text("#t-state"));
 
   // A stop of the workflow stays marked in the conversation when the person writes to the item afterwards: their
-  // message does not make it go on, so the group's line still says the stop, as a failure.
+  // message stands as a message of their own, and the stop's group still says the stop, as a failure.
   const stopped = (await post("/api/tasks", { project_id: pid, title: "Stops then hears", prompt: "say hi", workflow: "make-and-look" })).id;
   await waitFor(async () => (await flowOf(stopped)).needs_person, "the second item's workflow to stop");
   await waitFor(async () => !(await flowOf(stopped)).busy, "the workflow to let go of the second item");
   await post(`/api/tasks/${stopped}/prompt`, { text: "Have another look." });
   await waitFor(async () => (await get(`/api/tasks/${stopped}`)).events.some((e) => e.kind === "note" && /^You wrote/.test(e.data?.text ?? "")), "the message in the item");
   await b.goto(`${w.url}#task-${stopped}`);
+  const said = "[...document.querySelectorAll('.msg.you')].find((d) => d.textContent.includes('Have another look.'))";
+  await b.until(`(() => !!${said})()`, "the person's message in the conversation", 20000);
   const group = "[...document.querySelectorAll('details.setup')].find((d) => d.textContent.includes('The workflow stopped'))";
-  await b.until(`(() => { const d = ${group}; return !!d && d.textContent.includes('You wrote'); })()`, "the stop and the message in one group", 20000);
+  await b.until(`(() => { const d = ${group}; return !!d && d.classList.contains('bad'); })()`, "the stop's group still marked", 20000);
   ok(await b.evaluate(`(() => { const d = ${group}; return d.classList.contains('bad') && d.querySelector('.setup-sum').innerText.startsWith('The workflow stopped'); })()`),
     "the workflow's stop stays the marked line of its group after the person writes", await b.evaluate(`${group}?.outerHTML.slice(0, 600)`));
 
