@@ -119,7 +119,7 @@ def tries_shown(base, others):
           "the others are where discarded tasks are, and say what they were and which was kept", run("list", "--all"))
 
     # ---------------------------------------------------------------------- a budget that stops one, and none kept
-    used = h.ok("GET", "/api/usage?by=org")["usage"][0]["turns"]
+    used = h.ok("GET", "/api/usage?by=org&since=2020-01-01")["usage"][0]["turns"]
     n, t = give("Same work", "say hi", 2)
     h.ok("POST", "/api/budgets", {"id": "one-more", "scope": "org:default", "measure": "turns", "limit": used + 1, "period": "total"})
     h.ok("POST", f"/api/projects/{p}/tries/{n}/start")
