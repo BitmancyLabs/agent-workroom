@@ -94,12 +94,11 @@ def kept_message_discarded(base, others):
     t = taken_out(w, "gone")
     h.ok("POST", f"/api/tasks/{t}/discard")
     h.prompt(t, "told")
-    heard = says(h.wait(t, at_rest(2)))[-1]
-    check(heard.count(MERGED) == 1 and heard.count("This task was discarded and is now taken up again") == 1,
-          "its agent is told that its work was merged, and that the task was discarded since", heard[:900])
-    h.prompt(t, "told")
-    heard = says(h.wait(t, at_rest(3)))[-1]
-    check(MERGED not in heard, "the next message tells it no more", heard[:900])
+    # The one that was kept goes by itself after that turn.
+    heard = [x for x in says(h.wait(t, at_rest(3))) if x.startswith("told: ")]
+    check(heard[0].count(MERGED) == 1 and heard[0].count("This task was discarded and is now taken up again") == 1,
+          "its agent is told that its work was merged, and that the task was discarded since", heard[0][:900])
+    check(len(heard) == 2 and MERGED not in heard[1], "the next message, which was kept till then, tells it no more", json.dumps(heard)[:1500])
     h.kill(signal.SIGTERM)
 
 
