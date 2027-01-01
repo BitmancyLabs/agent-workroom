@@ -291,7 +291,7 @@ prints it as it is. Another document that names an action names one of these.
 | `wall.unsure` | the wall may be weaker: the account's own settings outrank it | Workroom |
 | `agent.acp` | started {agent} over the Agent Client Protocol | Workroom |
 | `agent.mode_refused` | stopped the turn: the agent changed its own mode to {mode} | Workroom |
-| `agent.goes_round` | told the agent that {times} calls in a row asked only for this, with the same answers each time: {what} | Workroom |
+| `agent.goes_round` | told the agent that it asked {times} times for this and got the same answer each time: {what} | Workroom |
 | `agent.reply_error` | the agent's reply was an error: {text} | Workroom |
 | `agent.no_reply` | the agent ended its turn without a reply | Workroom |
 | `agent.step_limit` | the agent stopped at the most steps it takes in one turn | Workroom |
