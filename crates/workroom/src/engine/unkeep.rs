@@ -58,7 +58,7 @@ impl Engine {
         .map_err(|e| {
             no(
                 409,
-                format!("Not undone: {e}. Nothing in your folder changed."),
+                format!("Not undone: {e}.{}", kept::as_it_was(project.folder())),
             )
         })?;
         // The task gets its own copy back, with its work, as it was before the keep.

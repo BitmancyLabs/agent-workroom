@@ -124,6 +124,7 @@ RULES = [
     (ENGINE + "push_refused.rs", "page:plain-words"),
     (ENGINE + "tidy.rs", "flow:harder flow:disk_room"),
     (ENGINE + "kept.rs", "page:folders"),
+    (ENGINE + "kept_save.rs", "unit:workroom flow:finish_line flow:kept"),
     (ENGINE + "unkeep.rs", "flow:kept flow:own_words flow:start_from_undone page:folders"),
     (ENGINE + "adding.rs", "flow:walk flow:kept page:folders"),
     # Agent programs, accounts and models.

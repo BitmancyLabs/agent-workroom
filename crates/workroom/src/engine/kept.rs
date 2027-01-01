@@ -158,30 +158,13 @@ impl Engine {
             _ => gone(),
         })
     }
+}
 
-    /// Save a kept project's folder as it is now, before `why` ("task 4 started"). Nothing for a git project of the
-    /// person's own, and nothing when no file changed since the last save.
-    pub(super) fn save_kept(&self, project: &Value, why: &str) -> R<()> {
-        if !is_kept(project) {
-            return Ok(());
-        }
-        let dir = Path::new(project.folder());
-        let saved = worktree::save_folder(dir, &format!("{YOUR_OWN}{why}"))
-            .map_err(|e| {
-                no(
-                    409,
-                    format!("Workroom could not save your folder's newest files first, so nothing was done: {e}"),
-                )
-            })?;
-        if let Some(commit) = saved {
-            self.happened(
-                "workroom",
-                "folder.save",
-                &format!("project/{}", project["id"].as_i64().unwrap_or(0)),
-                json!({"path": dir.to_string_lossy(), "commit": commit, "before": why}),
-            );
-        }
-        Ok(())
+/// What is said after a keep or an undo that did not go through, where that is so: nothing of it is left in the folder.
+pub(super) fn as_it_was(folder: &str) -> &'static str {
+    match worktree::in_progress(Path::new(folder)) {
+        None => " Nothing in your folder changed.",
+        Some(_) => "",
     }
 }
 
