@@ -83,6 +83,7 @@ fn the_lists_the_table_makes_are_the_ones_it_replaced() {
         empty,
         [
             "agent.default",
+            "agent.kept_goes_on",
             "agent.kind",
             "agent.program",
             "agent.quiet_minutes",
@@ -154,6 +155,7 @@ fn the_lists_the_table_makes_are_the_ones_it_replaced() {
                 "agent.kind",
                 vec!["claude", "antigravity", "copilot", "acp"]
             ),
+            (KEPT_GOES_ON, vec!["off", "on"]),
             ("base.check_remote", vec!["on", "update", "off"]),
             ("rules.edits", vec!["allow", "ask", "deny"]),
             ("rules.commands", vec!["allow", "ask", "deny"]),

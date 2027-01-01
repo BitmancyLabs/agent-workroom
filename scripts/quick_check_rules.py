@@ -37,6 +37,7 @@ RULES = [
     (ENGINE + "own_servers.rs", "flow:server_off flow:account_fallback"),
     (ENGINE + "server_off.rs", "flow:server_off flow:turn_line flow:account_fallback page:server-off"),
     (ENGINE + "turn/begin.rs", "flow:starts flow:turn_line flow:budgets flow:account_fallback flow:agent_switch"),
+    (ENGINE + "turn/moving.rs", "flow:kept_goes_on flow:kept_goes_on_refused flow:kept_goes_on_not_its_own flow:kept_goes_on_cut flow:kept_goes_on_rest"),
     (ENGINE + "turn/after.rs", "flow:account_limits flow:check_fix flow:messages flow:workflow_actions"),
     (ENGINE + "turn/count.rs", "flow:cut_use flow:budgets"),
     (ENGINE + "mod.rs", "flow:walk flow:live_stream flow:harder"),

@@ -307,6 +307,42 @@ impl Engine {
         })
     }
 
+    /// Where such a turn goes on when the kept part of a plan would hold it: one answer for the line, a step and the start.
+    pub(super) fn goes_on_next(
+        &self,
+        task_id: i64,
+        extra: &composer::Extra,
+        anew: bool,
+    ) -> Option<rest::Moved> {
+        let (own, model) = self.agent_next(task_id, extra, anew)?;
+        self.kept_goes_on(task_id, &own, &model)
+    }
+
+    /// Ask how much is used of its account's plan and, where that holds it, of the next ones' up to a free one. No lock is held.
+    pub(super) fn plans_before(&self, task_id: i64, extra: &composer::Extra, anew: bool) {
+        let Some((account, model)) = self.runs_next(task_id, extra, anew) else {
+            return;
+        };
+        self.look_at_plan(&account, &model);
+        let past = self.agents().kept_goes_on && self.kept_back(&account, &model).is_some();
+        let others = past.then(|| self.fallbacks(&account, task_id, |a| self.can_run(a)));
+        let _ = others.flatten().into_iter().flatten().find(|next| {
+            self.look_at_plan(next, "");
+            self.kept_back(next, "").is_none()
+        });
+    }
+
+    /// Whether the turn that a step is about to start goes on so, in a new conversation: its agent is told more then.
+    pub(super) fn step_goes_on(&self, task_id: i64, by: &str) -> bool {
+        let on = self.agents().kept_goes_on;
+        if !on || kept_for_me::asked_by_person(by, &acting::acting_for().unwrap_or_default()) {
+            return false;
+        }
+        let extra = composer::Extra::default();
+        self.plans_before(task_id, &extra, false);
+        self.goes_on_next(task_id, &extra, false).is_some()
+    }
+
     fn agent_next(
         &self,
         task_id: i64,

@@ -55,10 +55,15 @@ pub struct AfterLimit {
 
 /// The move of an item to another account of `agent.fallback`, and until when the one it leaves rests: not known where
 /// that one's model server is off.
+#[derive(Default)]
 pub(super) struct Moved {
     pub from: String,
     pub to: String,
     pub until: Option<i64>,
+    /// The kept part of its plan is why, and not a rest or a server that is off.
+    pub kept: Option<kept_for_me::KeptBack>,
+    /// The agent goes on there in the conversation it wrote the work in.
+    pub back: bool,
 }
 
 /// What a turn asked: its prompt, or, for a turn that started a cut one again with words around it, what was asked
@@ -365,7 +370,12 @@ impl Engine {
             return None;
         }
         let to = self.fallback_from(&from, task_id)?;
-        Some(Moved { from, to, until })
+        Some(Moved {
+            from,
+            to,
+            until,
+            ..Moved::default()
+        })
     }
 
     /// Whether an account can run a turn now: it does not rest after its usage limit, and its model server is not off.
@@ -436,31 +446,42 @@ impl Engine {
     }
 
     /// What the agent of an item that moved to another account is told first.
-    pub(super) fn fallback_told(Moved { from, to, until }: &Moved) -> String {
-        let why = match until {
-            Some(_) => "which reached its usage limit",
-            None => "whose model server doesn't answer",
+    pub(super) fn fallback_told(moved: &Moved) -> String {
+        let (from, to) = (&moved.from, &moved.to);
+        let why = match (&moved.kept, moved.until) {
+            (Some(k), _) => &format!(
+                "whose last {}% the person keeps for themselves and whose “{}” is {}% used",
+                k.keep, k.limit, k.used
+            ),
+            (_, Some(_)) => "which reached its usage limit",
+            (_, None) => "whose model server doesn't answer",
         };
+        let which = if moved.back { "your earlier" } else { "a new" };
         format!(
-            "This item was moved from the account {from}, {why}, to {to}. The conversation so far stayed with {from}: this is a new one, in the same work. Look at what is there before you go on."
+            "This item was moved from the account {from}, {why}, to {to}. The conversation so far stayed with {from}: this is {which} one, in the same work. Look at what is there before you go on."
         )
     }
 
     /// The move of an item to another account (`fall_back`), said once its turn has begun: in the record
-    /// (`task.account_fallback`) and on the item.
-    pub(super) fn fallback_said(
-        &self,
-        task_id: i64,
-        sid: i64,
-        Moved { from, to, until }: &Moved,
-        other_kind: bool,
-    ) {
-        self.note(
-            task_id,
-            "workroom",
-            "task.account_fallback",
-            json!({"from": from, "to": to, "from_rests_until": until, "session": sid, "model_reset": other_kind}),
-        );
+    /// (`task.account_fallback`, which says that the account rests, or `task.runs_as`) and on the item.
+    pub(super) fn fallback_said(&self, task_id: i64, sid: i64, moved: &Moved, other_kind: bool) {
+        let (from, to, until) = (&moved.from, &moved.to, moved.until);
+        let action = if moved.kept.is_some() {
+            "task.runs_as"
+        } else {
+            "task.account_fallback"
+        };
+        let detail = match &moved.kept {
+            Some(k) => {
+                json!({"from": from, "to": to, "session": sid, "model_reset": other_kind, "why": "kept for the person",
+                    "limit": k.limit, "used_percent": k.used, "kept_percent": k.keep})
+            }
+            None => {
+                json!({"from": from, "to": to, "from_rests_until": until, "session": sid, "model_reset": other_kind})
+            }
+        };
+        self.note(task_id, "workroom", action, detail);
+        let which = if moved.back { "its earlier" } else { "a new" };
         let reset = if other_kind {
             " It is another kind of agent, so the item's model and thinking level are its own defaults."
         } else {
@@ -470,10 +491,11 @@ impl Engine {
             task_id,
             sid,
             "note",
-            json!({"text": format!("{}, so this item goes on as {} (agent.fallback), in a new conversation in the same work.{reset}",
-                    match until {
-                        Some(until) => format!("The account {} rests until {} after its usage limit", self.account_name(from), when(*until)),
-                        None => format!("The model server of {} doesn't answer", self.account_name(from)),
+            json!({"text": format!("{}, so this item goes on as {} (agent.fallback), in {which} conversation in the same work.{reset}",
+                    match (&moved.kept, until) {
+                        (Some(kept), _) => format!("You {}", kept.past(&self.account_name(from))),
+                        (_, Some(until)) => format!("The account {} rests until {} after its usage limit", self.account_name(from), when(until)),
+                        (_, None) => format!("The model server of {} doesn't answer", self.account_name(from)),
                     },
                     self.account_name(to)),
                 "fallback": {"from": from, "to": to}}),

@@ -154,12 +154,7 @@ impl Engine {
         });
         let _ = engine.me.set(Arc::downgrade(&engine));
         let left = engine.left_by_stop()?; // Before the first write: what follows changes these rows.
-        let me = Arc::downgrade(&engine);
-        engine.recorder.when_changed(move || {
-            if let Some(engine) = me.upgrade() {
-                engine.emit_passing(0, "record_waiting", engine.record_waiting());
-            }
-        });
+        engine.say_what_the_record_waits_for();
         engine.clear_old_scratch();
         engine.rec(
             "workroom",
@@ -181,6 +176,7 @@ impl Engine {
         engine.places_kept();
         engine.drop_old_check_copies();
         engine.load_same_work();
+        engine.undo_half_moves();
         // The page does not wait for the work of turns the last stop cut: those tasks are left out of what follows
         // here, and each has it done once its own work is back (`recover.rs`).
         let cut_turns = engine.cut_turns(&left);
@@ -214,6 +210,16 @@ impl Engine {
         engine.bring_back(cut_turns, theirs);
         warm_accounts(&engine);
         Ok(engine)
+    }
+
+    /// The open pages hear each time what waits to be written to the record changes.
+    fn say_what_the_record_waits_for(self: &Arc<Self>) {
+        let me = Arc::downgrade(self);
+        self.recorder.when_changed(move || {
+            if let Some(engine) = me.upgrade() {
+                engine.emit_passing(0, "record_waiting", engine.record_waiting());
+            }
+        });
     }
 
     /// What was done to the database before this start opened the record: a change with its copy, a copy put back.
