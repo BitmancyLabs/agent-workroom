@@ -402,7 +402,7 @@ def local_models(base, others):
         # that is gone before a turn starts holds the turn back: `flow_server_off.py`.)
         h.ok("POST", f"/api/tasks/{tl}/prompt", {"text": "waitfor go\nmodel again"})
         h.wait(tl, lambda v: len(v["turns"]) == 2 and v["turns"][1]["state"] == "running")
-        server.close()
+        server.down()
         h.go(tl)
         vl = h.wait(tl, lambda v: idle(v) and len(v["turns"]) == 2)
         net = turn_end(h, tl)["network"]
