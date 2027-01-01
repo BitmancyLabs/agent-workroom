@@ -162,8 +162,8 @@ export function Jump({ st, here, projectName }: { st: any; here: Here | null; pr
     <div className="relative min-w-36 max-w-[420px] flex-1 max-[640px]:hidden">
       <label className="flex h-9 items-center gap-2 rounded-full border bg-card px-3.5 text-muted-foreground transition-colors duration-(--wb-dur-micro) focus-within:border-ring">
         <Search className="size-4 flex-none" />
-        <input id="jump" ref={input} type="search" placeholder="Find tasks, pages, what was said" autoComplete="off" spellCheck={false} aria-label="Find tasks, pages and what was said"
-          className="min-w-0 flex-1 text-sm text-foreground focus-visible:outline-none placeholder:text-muted-foreground"
+        <input id="jump" ref={input} type="search" placeholder="Find anything" autoComplete="off" spellCheck={false} aria-label="Find tasks, pages and what was said"
+          className="min-w-0 flex-1 text-ellipsis text-sm text-foreground focus-visible:outline-none placeholder:text-muted-foreground"
           role="combobox" aria-expanded={open} aria-controls="jump-list" aria-autocomplete="list" aria-activedescendant={open && items.length ? `jump-${on}` : undefined}
           value={text} onFocus={() => setOpen(true)} onInput={() => { setAt(0); setOpen(true); }} onBlur={() => setOpen(false)} onChange={(e) => { setText(e.target.value); setAt(0); setOpen(true); }} onKeyDown={keys} />
         {jumpKeys ? <kbd className={cn(KBD, "@max-xl/top:hidden")}>{jumpKeys}</kbd> : null}
