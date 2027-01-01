@@ -69,7 +69,7 @@ def leads(base, others):
     told = " ".join(turn(lead, "argv"))
     status = wr(lead, "project_status")
     check("You are the coordinator of the project" in told and "Nothing you say approves anything" in told
-          and "My own task" in status and "Open tasks (1)" in status and "Its agent said last: mine" in status,
+          and "My own task" in status and "Open tasks (1)" in status and "Its agent said last: “mine”" in status,
           "the coordinator is told what it may and may not do, and project_status lists the tasks in short",
           json.dumps([told[-600:], status])[:1200])
     summary = wr(lead, "task_summary", {"task": mine})
