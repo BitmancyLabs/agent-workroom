@@ -24,6 +24,7 @@ import { dateTime, rel, useNow } from "@/lib/time";
 import { whole } from "@/lib/figures";
 import { Pill } from "@/components/app/pill";
 import { CopyText } from "@/components/app/copy";
+import { FoldOut } from "@/components/app/fold-out";
 import { ChangeThere, type Change } from "@/components/app/change-there";
 import { ForOthers } from "@/components/app/who-can-use";
 import { Field, FormDialog, Refusal, TextInput } from "@/components/app/form";
@@ -182,8 +183,8 @@ function ScheduleList({ q, projects, now, showOrg, orgName, onRun, onOpen, onGiv
             <ScheduleSwitch s={q.data} />
             {q.data.schedules.length === 0 ? (
               <EmptyState icon={<AlarmClock className="size-5" />} title="No schedule yet"
-                body={<>A workflow file says when it gets a new item by itself, under <span className="font-mono">schedules:</span>, with a time written like a cron line. Write one in a workflow and it shows here.</>}
-                action={<Button variant="outline" className="h-10 rounded-full" onClick={() => go("workflows")}><WorkflowIcon className="size-4" /> Open workflows</Button>} />
+                body="A schedule makes a new task at the times you choose, such as every weekday at nine. You write it in a workflow, and it shows here."
+                action={<><Button variant="outline" className="h-10 rounded-full" onClick={() => go("workflows")}><WorkflowIcon className="size-4" /> Open workflows</Button><HowWritten /></>} />
             ) : (
               <ul className="divide-y border-t">
                 {q.data.schedules.map((s) => {
@@ -251,6 +252,13 @@ function OnPill({ on }: { on: boolean }) {
   return <Pill tone={on ? "green" : "amber"} icon={on ? CircleCheck : CircleAlert}>{on ? "On on this machine" : "Off on this machine"}</Pill>;
 }
 
+/** With no schedule yet: where in a workflow's file one is written. */
+const HowWritten = () => (
+  <FoldOut id="schedule-written" label="Details: how it is written" className="max-w-sm">
+    <p>In the workflow’s file, under <span className="font-mono">schedules:</span>, with its times as a cron line: <span className="font-mono">0 9 * * 1-5</span> is every weekday at nine, in UTC unless the schedule names a time zone.</p>
+  </FoldOut>
+);
+
 /** Whether schedules fire here, and when they do not, how to turn them on: in Settings, or in a terminal. */
 function ScheduleSwitch({ s }: { s: Schedules }) {
   if (s.on) {
@@ -265,19 +273,20 @@ function ScheduleSwitch({ s }: { s: Schedules }) {
       <div className="flex items-start gap-3">
         <AlarmClock className="mt-0.5 size-4 shrink-0 text-wb-s-amber" />
         <div className="grid gap-1">
-          <p className="font-semibold">Schedules are off on this machine, so none makes an item, at its time or by Run now.</p>
+          <p className="font-semibold">Schedules are off: none starts anything at its time, and Run now does not either.</p>
           <p className="text-muted-foreground">
-            Turn them on with the setting <span className="font-mono text-foreground">{s.setting}</span> in Settings, under General.
-            “Before you start” then asks you again, since work can start with nobody at the page.
+            You turn them on in Settings. “Before you start” then asks you again, because work can start with nobody at the page.
           </p>
         </div>
       </div>
-      <div className="flex flex-wrap items-center gap-2 pl-7">
+      <div className="grid justify-items-start gap-1 pl-7">
         <Button id="schedules-settings" variant="outline" className="wb-press h-10 rounded-full px-4" onClick={() => void openSettings("general")}>
           <SettingsIcon className="size-4" /> Open Settings
         </Button>
-        <span className="text-xs text-muted-foreground">or in a terminal:</span>
-        <CopyText text={`workroom config set ${s.setting} on`} className="min-w-0 max-w-full flex-1 @min-[36rem]/main:max-w-sm" />
+        <FoldOut id="schedules-terminal" label="For the terminal" className="w-full max-w-md">
+          <p>The setting is <span className="font-mono text-foreground">{s.setting}</span>, under General. This command turns it on too:</p>
+          <CopyText text={`workroom config set ${s.setting} on`} />
+        </FoldOut>
       </div>
     </div>
   );

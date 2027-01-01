@@ -79,7 +79,8 @@ export default function AttemptsPage() {
   const picked = attempts.some((a) => String(a.place) === query.attempt) ? Number(query.attempt) : first.current;
 
   if (!work) {
-    return <div id="attempts" ref={setEl}>{!project || !id ? <EmptyState icon={<SquareSplitHorizontal className="size-5" />} title="Several attempts at one task" body="Open one from the list of tasks." />
+    return <div id="attempts" ref={setEl}>{!project || !id ? <EmptyState icon={<SquareSplitHorizontal className="size-5" />} title="Several attempts at one task" body="Open one from the list of tasks."
+      action={<Button variant="outline" className="wb-press h-10 rounded-full px-5" onClick={() => nav.go("tasks")}>Open Tasks</Button>} />
       : q.error ? <ErrorState name="attempts" title="This work can’t be shown" body={(q.error as Error).message} onRetry={() => void q.refetch()} />
       : <LoadingRows rows={4} label="Reading the attempts" />}</div>;
   }
