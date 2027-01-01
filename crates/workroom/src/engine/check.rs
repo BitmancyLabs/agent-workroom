@@ -778,7 +778,7 @@ impl Engine {
                 "this project has no check command; set one beside the project",
             ));
         }
-        self.needs_its_copies(&task)?;
+        self.needs_its_copies(&task, by)?;
         let worktree = PathBuf::from(task["worktree"].as_str().unwrap_or(""));
         if !worktree.is_dir() {
             return Err(no(

@@ -22,6 +22,10 @@ use super::*;
 /// an agent, and a message that a move or an outcome takes along. It is of the item's present round ([`drop_said`]).
 pub(super) const SAID: &str = "said_before";
 
+/// The kind under which is kept what the first turn in a new copy of the task's folder is `told` (`new_copy.rs`), and the
+/// `turn` that was.
+pub(super) const NEW_COPY: &str = "new_copy";
+
 /// What the person said and no agent was told: what [`drop_said`] dropped, with the newest event it can be in, and what
 /// waits now (for room: only in the wait it was kept for), with `i64::MAX`. An empty line joins several ([`take_whole`]).
 pub(super) fn untold(c: &Connection, task_id: i64) -> Result<Vec<(i64, String)>, String> {

@@ -442,7 +442,7 @@ impl Engine {
             return TurnAfter::Again {
                 prompt: format!(
                     "Your last turn was cut off when the sign-in was renewed. {} The request was:\n\n{}",
-                    ctx.access.goes_on("Nothing is lost: go on from where you were."),
+                    ctx.access.goes_on(super::super::rest::NOTHING_LOST[1]),
                     ctx.prompt
                 ),
                 by: "workroom".into(),

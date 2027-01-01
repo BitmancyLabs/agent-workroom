@@ -687,15 +687,31 @@ copy of your files. What it wrote comes back through one checked path, and you r
    projects (`engine/copy_unread.rs`, asked in `begin_turn_steps`, `engine/turn/begin.rs`, which every run of an agent
    passes). After a first no it asks once more a moment later. If git still can't, no turn starts, and the conversation
    says once for each reason what can't be read, where it is and what helps, with git's words, at most 500 characters,
-   under Details. A turn that only reads starts as ever. A message waits in the task's line of messages, over a restart
+   under Details. The start of a workflow's step is asked about whatever that step lets its agent do. A message to an
+   agent that only reads starts a turn as ever, until the conversation has said that the folder can't be read. Any other
+   message waits in the task's line of messages, over a restart
    too, and each look asks again before it lets one go. A turn that a restart cut is kept, with no try counted, and goes
    on first; a workflow's item needs the person meanwhile, with that sentence as the reason, and so does one whose step
-   could not start its agent. Update, a check by hand and Finish are refused with the same sentence. Where
-   something is refused, as a step's start is too, it ends with what to do before trying again, as nothing of that goes
-   on by itself. A Discard that a pull request holds back in any case (`pull_may_go`) says that first. Discard sets the
-   broken folder aside, and nothing that waits starts after it until the person writes: that message takes the task up
-   again in a new folder with its last saved work, and what waited goes too. A folder is missed only where one should
+   could not start its agent. Start, Update, a check by hand and Finish are refused with the same sentence. A copy that
+   was made once and is gone is never made anew from the project's newest files (`worktree_and_session`): the task would
+   go on without its earlier work. A folder is missed only where one should
    be: a finished or discarded task has none on purpose. Where git itself can't be started, that is what is said.
+   Where the project is well and only the task's folder is not, the sentence names the button beside it, "Go on in a new
+   copy" (`engine/new_copy.rs`; the request is `{"new_copy": true}` to the task's `prompt`, and no agent's tool sends it).
+   Each copy of the task that can't be read or is gone, and no other, is set aside whole in `unreadable-copies/` and made
+   again on its branch from the last saved work. The conversation says where the folder from before is: what was not saved
+   is only in there, and the first turn in the new copy is told so. The task is not closed on the way. A step whose first
+   actions were refused for the folder runs again, a first turn that never began starts, and a cut turn and messages go
+   with the next look of the clock, a few seconds later. With none of these nothing starts. Two versions that lay half
+   combined in the old folder are not in the new copy: no agent is asked to combine them any more, and the conversation
+   says to press Update again. It is refused, with nothing
+   moved, while a turn, a check, an action of the workflow or a Finish of the task is at work, where a branch is gone or
+   is checked out in another folder, and where the project is paused or can't be read. Where git can't make a copy after
+   the old folder was moved, or Workroom is stopped in between, the next press goes on from there. A step refused in
+   another list than the one it begins with waits for the person to run it again.
+   A Discard that a pull request holds back in any case (`pull_may_go`) says that first. Discard sets the
+   broken folder aside too, and nothing that waits starts after it until the person writes: that message takes the task up
+   again in a new folder with its last saved work, and what waited goes too.
    For a project whose remote takes work by pull request, Review & finish also offers Push branch and Open draft PR
    (`engine/publish.rs`): `git push REMOTE COMMIT:refs/heads/BRANCH`, and for the second `gh pr create --draft` after
    it. The commit is one for the whole work, in the person's name (`worktree::one_commit`), with each agent named by its

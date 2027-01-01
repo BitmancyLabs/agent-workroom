@@ -161,6 +161,7 @@ mod messages;
 mod model_server;
 mod moved;
 mod named_files;
+mod new_copy;
 mod new_task;
 mod news;
 mod no_sandbox;
@@ -536,6 +537,8 @@ fn task_state(c: &Connection, task_id: i64, state: TaskState, note: &str) -> Res
             params![task_id],
         )?;
         words_kept::drop_said(c, task_id)?;
+        let new_copy = "DELETE FROM workflow_kept WHERE task_id = ?1 AND kind = ?2";
+        db::exec(c, new_copy, params![task_id, words_kept::NEW_COPY])?;
         // The files attached to its messages were kept for its turns (`composer/item_files.rs`).
         db::exec(
             c,
