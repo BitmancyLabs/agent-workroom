@@ -39,6 +39,8 @@ pub(super) const STOPPED: &str = "a person stopped it";
 /// (`stop_rest_on`), and why it was. It says nothing of the work: for whoever asks later, no check has run.
 pub(super) const NOT_NEEDED: &str = "stopped";
 const WHY_NOT_NEEDED: &str = "the step's agent had already said where the item goes";
+/// Of one project in a check of several that was stopped before: nobody looked at its work, so the whole has not passed.
+const NOT_BEGUN: &str = "the check was stopped before this began";
 
 /// How a check ended, by its state, in words that follow "its check".
 pub(super) fn ended(state: &str) -> &'static str {
@@ -922,11 +924,13 @@ impl Engine {
         let stop = Stop::default();
         lock(&self.check_stops).insert(task_id, stop.clone());
         let gone = || {
-            if stop.asked() {
-                why_gone.set(stop.end().1);
-            } else if !was_closed {
-                why_gone.set(why_no_check(&self.row("tasks", task_id)));
-            }
+            // What ends the task stops its check too, and is the reason then.
+            let ended = match was_closed {
+                true => "",
+                false => why_no_check(&self.row("tasks", task_id)),
+            };
+            let stopped = ended.is_empty() && stop.asked();
+            why_gone.set(if stopped { stop.end().1 } else { ended });
             !why_gone.get().is_empty()
         };
         let place = here
@@ -1008,18 +1012,21 @@ impl Engine {
             Ok(_) => {
                 let mut ends = Vec::new();
                 for one in &checks {
-                    if stop.asked() {
-                        break;
-                    }
-                    let end = self.check_commit(
-                        (cid, &one.key, &stop.asked),
-                        &one.project,
-                        &one.worktree,
-                        &one.head,
-                        open.as_ref(),
-                        &told,
-                    );
+                    let end = if stop.asked() {
+                        not_run(NOT_BEGUN.into())
+                    } else {
+                        self.check_commit(
+                            (cid, &one.key, &stop.asked),
+                            &one.project,
+                            &one.worktree,
+                            &one.head,
+                            open.as_ref(),
+                            &told,
+                        )
+                    };
                     ends.push((one.name.clone(), end));
+                    // For a test: one project's is over, and the next one's has not begun.
+                    crate::test_hooks::wait(test_hook!("WORKROOM_TEST_CHECK_NEXT_HOLD"));
                 }
                 each = whole_check::for_the_record(&checks, &ends);
                 whole_check::one_end(ends)
@@ -1027,8 +1034,9 @@ impl Engine {
             Err(refused) => not_run(refused.text),
         };
         lock(&self.check_stops).remove(&task_id);
-        // One that ended by itself as it was stopped keeps its end.
-        let stopped = end.state == "error" && stop.asked();
+        // One that ended by itself as it was stopped keeps its end, and so does one whose task ended while it waited.
+        let stopped =
+            end.state == "error" && stop.asked() && (!given_up || why_gone.get() == stop.end().1);
         let end = match stopped.then(|| stop.end()) {
             Some((state, why)) => CheckEnd {
                 state,
@@ -1897,6 +1905,13 @@ impl Engine {
         }
         let _ = std::fs::remove_dir(&copy);
         let _ = std::fs::remove_file(&index);
+    }
+
+    /// The task was discarded: nobody waits for its check any more, which would hold its place on this machine to its end.
+    pub(super) fn end_check_of_discarded(&self, task_id: i64) {
+        if let Some(stop) = lock(&self.check_stops).get(&task_id) {
+            stop.by_a_person();
+        }
     }
 
     /// The task's last check; `current`, whether it ran on the work as its copy has it now.

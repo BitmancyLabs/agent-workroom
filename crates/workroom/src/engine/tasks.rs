@@ -1655,6 +1655,8 @@ impl Engine {
         }
         self.emit(task_id, 0, "note", note);
         self.set_task(task_id, TaskState::Discarded, "discarded");
+        // Only now: a check that still waits for room says that the task ended.
+        self.end_check_of_discarded(task_id);
         lock(&self.not_saved).remove(&task_id);
         Ok(json!({"ok": true}))
     }
