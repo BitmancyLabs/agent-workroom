@@ -386,10 +386,11 @@ copy of your files. What it wrote comes back through one checked path, and you r
    workflow does where the step it is in names an outcome `failed`.
    No check follows a turn of a task with no change of its own (it would be a check of the base), nor a turn that an
    update from the base follows at once: the check is then of what the update made.
-   A check that fails after a turn goes back to the agent (`engine/check_fix.rs`): Workroom names the tests it failed
-   on, read from the words test programs print (cargo, pytest, Go, Jest and Vitest, TAP, RSpec, or a compiler's
-   errors), and starts a turn of its own (by `workroom` in the record) that sends the agent the command, those tests
-   and the end of the output, so it fixes the work and the check runs again on its next commit. It does so up to the
+   A check that fails after a turn goes back to the agent (`engine/check_fix.rs` and `engine/check_fix/`): Workroom
+   names the tests it failed on, read from the words test programs print (cargo, pytest, Go, Jest and Vitest, TAP,
+   RSpec, or a compiler's errors), and starts a turn of its own (by `workroom` in the record) that sends the agent
+   the command, those tests and the end of the output, so it fixes the work and the check runs again on its next
+   commit. It does so up to the
    project's number of times in a row (2 when it says nothing, 0 never); a message of yours starts the count again,
    and a failed check that was not sent has a button that sends it as your message. Where the task's workflow waits for
    the check in its step (`run_check`), Workroom sends nothing: the workflow decides
@@ -406,7 +407,7 @@ copy of your files. What it wrote comes back through one checked path, and you r
    A run goes on by itself (`engine/check_line.rs`): the call that asked for it comes back once the work copy was read
    and 3 more seconds passed, with the result or with the run's number, and the agent gets the result with `wait_for`.
    The result has the end of the output: at most the last 12,000 bytes, and only the last 2,000 when the run passed, names
-   no failure and did more than read (`check_fix::short_answer`), as what an agent is told stays in its conversation. With
+   no failure and did more than read (`check_fix/words.rs`, `short_answer`), as what an agent is told stays in its conversation. With
    `"output": "long"` in the call it has the 12,000 then too; `run-check`, below, always asks so.
    A wait for a run also comes back when another run that the agent asked for in the same turn has ended without passing
    and no answer has told it so yet, and names that run: Claude Code gives the answers of a step only when the last is back.
