@@ -57,8 +57,8 @@ fn one_answer_looks_along_the_line_once_however_many_wait_there() {
     e.state().unwrap();
     let (_, many, _) = cost(&e, || e.state().unwrap());
     let each = (many - few) / 4;
-    // Twenty-nine today. Looked along twice, as it once was, it would be more than fifty.
-    assert!(each <= 30, "{each} statements for each turn in line");
+    // Nine today: what a look reads of a task and its project it reads once (`read_once.rs`). It was twenty-nine.
+    assert!(each <= 10, "{each} statements for each turn in line");
 }
 
 #[test]
