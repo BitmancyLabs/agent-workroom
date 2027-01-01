@@ -42,7 +42,7 @@ try {
   await b.click("#task-create");
   await b.until("/^#task-\\d+$/.test(location.hash)", "the new task's page");
   let mine = await tasksIn();
-  ok(mine.length === 1 && mine[0].title === "Pages" && mine[0].goal_name === "Launch the shop" && mine[0].goal_notes === "Prices are in euros.",
+  ok(mine.length === 1 && mine[0].title === "Pages" && mine[0].goal_name === "Launch the shop" && (await get(`/api/tasks/${mine[0].id}`)).task.goal_notes === "Prices are in euros.",
     "the task made is in the goal, with its name and notes as they are now", JSON.stringify(mine.map((t) => [t.title, t.goal, t.goal_name])));
 
   // New task from the side column: the Goal menu lists the active goal, none chosen at first.

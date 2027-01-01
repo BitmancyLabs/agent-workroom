@@ -32,7 +32,8 @@ pub(super) fn answer(
                 call.id = format!("call_{}_{i}", chat.messages.len());
             }
         }
-        chat.messages.extend(message_of(&asked));
+        chat.messages
+            .extend(message_of(&asked, setup.chat_path.as_deref()));
         if asked.calls.is_empty() {
             return Ok(asked.stop);
         }
@@ -54,14 +55,15 @@ pub(super) fn answer(
     Ok("max_turn_requests")
 }
 
-/// What the model said as the conversation keeps it; None when it said nothing.
-fn message_of(asked: &Asked) -> Option<Value> {
+/// What the model at `chat_path` said as the conversation keeps it; None when it said nothing.
+fn message_of(asked: &Asked, chat_path: Option<&str>) -> Option<Value> {
     if asked.calls.is_empty() {
         return (!asked.text.is_empty())
             .then(|| json!({"role": "assistant", "content": asked.text}));
     }
     let text = Some(&asked.text).filter(|t| !t.is_empty());
-    let calls: Vec<Value> = asked.calls.iter().map(tools::Call::to_json).collect();
+    let calls = asked.calls.iter().map(|c| c.to_json(chat_path));
+    let calls: Vec<Value> = calls.collect();
     Some(json!({"role": "assistant", "content": text, "tool_calls": calls}))
 }
 
@@ -262,6 +264,46 @@ mod tests {
         let (stop, messages) = answered(&setup, &Workroom::of(lines));
         assert_eq!(stop, CANCELLED);
         assert_eq!(messages, [json!({"role": "user", "content": "go"})]);
+    }
+
+    #[test]
+    fn a_servers_own_part_of_a_call_is_kept_whole_or_ends_the_turn() {
+        let (most, line) = (64 * 1024, 1 << 20);
+        // The arguments of a call before it in the same piece, its own length (as long as its JSON is: the quotes count
+        // too), and what is said when the turn ends. The last two pieces are longer than a line that is read.
+        for (before, length, said) in [
+            (0, most - 2, None),
+            (0, most - 1, Some("`extra_content`")),
+            (line, 10, Some("1 MB or more")),
+            (0, 2 * line, Some("1 MB or more")),
+        ] {
+            let part = json!("s".repeat(length));
+            let first = json!({"name": "no_such_tool", "arguments": "x".repeat(before)});
+            let calls = json!([{"id": "a", "function": first}, {"id": "b", "extra_content": part,
+                "function": {"name": "no_such_tool", "arguments": "{}"}}]);
+            let done = vec![json!({"choices": [{"delta": {"content": "done"}}]})];
+            let setup = server(vec![asks_for(calls), done]);
+            let mut chat = Chat {
+                cwd: Some("/nowhere".into()),
+                messages: vec![json!({"role": "user", "content": "go"})],
+                ..Chat::default()
+            };
+            let (_input, lines) = mpsc::channel();
+            let session = Workroom::of(lines);
+            let session = session.session("s");
+            let ended = answer(&setup, &mut chat, &mut Servers::default(), &session);
+            if let Some(said) = said {
+                let why = ended.unwrap_err();
+                assert!(why.contains(said), "{why}");
+                assert!(why.contains("the turn ends here"), "{why}");
+                assert_eq!(chat.messages.len(), 1);
+                assert!(!chat.no_tools);
+            } else {
+                assert_eq!(ended, Ok("end_turn"));
+                let call = &chat.messages[1]["tool_calls"][1];
+                assert!(call["extra_content"] == part, "not as it came");
+            }
+        }
     }
 
     #[test]

@@ -1,19 +1,22 @@
 //! A conversation and its file, and which of its messages fit in a request.
 
-use crate::api::Style;
+use crate::api::{Style, EXTRA};
 use serde_json::{json, Value};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// The most an answer may be asked to hold, in tokens, when the API needs a number (Anthropic's `max_tokens`).
 const MOST_ANSWER: u64 = 8192;
+/// Beside a kept call's [`EXTRA`]: the setup's `chat_path` it came from, null for a server with none of its own.
+pub(super) const EXTRA_FROM: &str = "extra_from";
 
 /// One conversation, as its file keeps it.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Chat {
     pub(super) style: Option<Style>,
     /// `{"role": "user" | "assistant", "content": TEXT}`, oldest first; with tools, also an assistant's
-    /// `tool_calls` and each call's `{"role": "tool", "tool_call_id": ID, "content": TEXT}`.
+    /// `tool_calls` and each call's `{"role": "tool", "tool_call_id": ID, "content": TEXT}`. What a server put
+    /// beside a call is kept with it: a request takes them from [`Chat::messages_for`].
     pub(super) messages: Vec<Value>,
     /// The working folder the session was started in (`session/new`'s `cwd`): where the tools work.
     pub(super) cwd: Option<String>,
@@ -36,6 +39,21 @@ impl Chat {
             few_tools: v["few_tools"].as_bool().unwrap_or(false),
         }
     }
+    /// The messages as a request to the API at `chat_path` holds them: a server's own part of a call goes back only to
+    /// the path it came from, and no request says which that was.
+    pub(super) fn messages_for(&self, chat_path: Option<&str>) -> Vec<Value> {
+        let mut messages = self.messages.clone();
+        let calls = messages
+            .iter_mut()
+            .filter_map(|m| m.get_mut("tool_calls")?.as_array_mut());
+        for call in calls.flatten().filter_map(Value::as_object_mut) {
+            if call.remove(EXTRA_FROM) != Some(json!(chat_path)) {
+                call.remove(EXTRA);
+            }
+        }
+        messages
+    }
+
     /// Is the model given tools? They work in the session's folder, so not without one.
     pub(super) fn has_tools(&self) -> bool {
         self.cwd.is_some() && !self.no_tools
@@ -148,6 +166,60 @@ mod tests {
         let two = [m("user", 6000), m("user", 30)];
         assert_eq!(fitting(&two, Some(4096), 0).1, 0);
         assert_eq!(fitting(&two, Some(4096), 2000).1, 1);
+    }
+
+    #[test]
+    fn a_servers_own_part_of_a_call_goes_back_only_to_the_path_it_came_from() {
+        let call = |extra: Option<Value>, path| {
+            let (id, name, args) = ("c1".into(), "read_file".into(), "{}".into());
+            crate::tools::Call {
+                id,
+                name,
+                args,
+                extra,
+            }
+            .to_json(path)
+        };
+        let asks =
+            |call: Value| json!({"role": "assistant", "content": null, "tool_calls": [call]});
+        let (own, other) = (
+            Some("/v1beta/openai/chat/completions"),
+            Some("/v1/chat/completions"),
+        );
+        let extra = json!({"any": {"signature": "s".repeat(3000)}});
+        for from in [own, None] {
+            let chat = Chat {
+                messages: vec![
+                    json!({"role": "user", "content": "go"}),
+                    asks(call(Some(extra.clone()), from)),
+                    json!({"role": "tool", "tool_call_id": "c1", "content": "x"}),
+                ],
+                ..Chat::default()
+            };
+            // As the file gives it back.
+            let chat = Chat::of_json(&chat.to_json());
+            let bare = call(None, None);
+            let mut with = bare.clone();
+            with["extra_content"] = extra.clone();
+            assert_eq!(chat.messages_for(from)[1], asks(with));
+            for elsewhere in [own, None, other].into_iter().filter(|p| *p != from) {
+                let sent = chat.messages_for(elsewhere);
+                assert_eq!(sent[1], asks(bare.clone()));
+                // What is not sent takes no room either.
+                assert_eq!(fitting(&sent, Some(1024), 0).1, 0);
+            }
+            assert!(fitting(&chat.messages_for(from), Some(1024), 0).1 > 0);
+        }
+        // A conversation from before, or with a server that sends no such part, goes as it is kept.
+        let before = Chat {
+            messages: vec![asks(call(None, own))],
+            ..Chat::default()
+        };
+        assert_eq!(before.messages_for(own), before.messages);
+        assert_eq!(
+            before.messages[0]["tool_calls"][0].to_string(),
+            r#"{"function":{"arguments":"{}","name":"read_file"},"id":"c1","type":"function"}"#
+        );
     }
 
     #[test]

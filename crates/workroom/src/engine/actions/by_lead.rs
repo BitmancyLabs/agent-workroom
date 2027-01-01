@@ -431,7 +431,7 @@ impl Engine {
         let now = self.row("tasks", id).unwrap_or(Value::Null);
         let stands = if let Err(why) = began {
             format!("But {why}. It stands in that step now and waits for the person: tell them. Your words are kept for its agent.")
-        } else if let Some(line) = self.waits_view().remove(&id) {
+        } else if let Some(line) = self.waits_view(&waits::HoldsAll::default()).remove(&id) {
             format!(
                 "It has not begun yet: {}. That is no error: it starts by itself, so do not start it again.",
                 line["words"].as_str().unwrap_or("it waits in line")

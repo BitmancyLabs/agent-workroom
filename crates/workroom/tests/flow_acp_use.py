@@ -76,7 +76,7 @@ def acp_use(base, others):
     def too_large():
         """numbers no sum can hold: the turn is counted, and the pages and the next turn go on"""
         most = 2**63 - 1
-        h.ok("POST", "/api/budgets", {"id": "many", "scope": "account:mine", "measure": "tokens", "limit": 10**15, "period": "day"})
+        h.ok("POST", "/api/budgets", {"id": "many", "scope": "account:mine", "measure": "tokens", "limit": 10**15, "period": "total"})
         t = turns("mine", [f"used turn {most} {most} {most}\nsay one", f"used turn {most} {most} {most}\nsay two"])
         states = [turn["state"] for turn in h.task(t)["turns"]]
         budget = next(b for b in h.ok("GET", "/api/budgets")["budgets"] if b["id"] == "many")

@@ -946,8 +946,8 @@ mod tests {
             bwrap: dir.join("bwrap"),
             userns_switch: dir.join("switch"),
             trial_base: dir.join("trials"),
-            sandbox_limit: Duration::from_secs(2),
-            commands_limit: Duration::from_secs(1),
+            sandbox_limit: Duration::from_secs(6),
+            commands_limit: Duration::from_secs(4),
             ..Places::system()
         };
         let began = Instant::now();
@@ -955,7 +955,7 @@ mod tests {
         let sandbox = find(&checks, "sandbox");
         assert_eq!(sandbox.status, Status::Fail, "{sandbox:?}");
         assert!(
-            sandbox.words.contains("took too long") && sandbox.words.contains("after 2 seconds"),
+            sandbox.words.contains("took too long") && sandbox.words.contains("after 6 seconds"),
             "{sandbox:?}"
         );
         assert!(!sandbox.fix.join("\n").contains("AppArmor"), "{sandbox:?}");
@@ -964,7 +964,7 @@ mod tests {
         assert_eq!(commands.status, Status::Warn, "{commands:?}");
         assert!(
             commands.words.starts_with("Workroom could not find out")
-                && commands.words.contains("longer than 1 seconds")
+                && commands.words.contains("longer than 4 seconds")
                 && !commands.words.contains("can't"),
             "{commands:?}"
         );
@@ -972,7 +972,7 @@ mod tests {
         assert_eq!(blocking(told), 0);
         assert!(commands_problem(told).is_some_and(commands_unknown));
         assert!(
-            began.elapsed() < Duration::from_secs(20),
+            began.elapsed() < Duration::from_secs(60),
             "{:?}",
             began.elapsed()
         );

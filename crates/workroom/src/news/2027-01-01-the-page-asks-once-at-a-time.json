@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "02:55",
+  "kind": "fixed",
+  "title": "The page no longer holds itself up while many agents work",
+  "body": "On a busy computer the page asked for its lists again and again before the last answer was there, and what you pressed waited behind that. For what agents do it now asks once at a time.",
+  "open": "",
+  "moved": []
+}

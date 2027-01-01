@@ -1,7 +1,7 @@
 """The flow check's `ready_ahead` part, in a Workroom of its own: `flow.py WORKROOM --only ready_ahead` runs it alone.
 What the parts share is in flowlib.py."""
 import json, os, pathlib, subprocess, time
-from flowlib import check, git, idle, new_repo, says, until, Workroom
+from flowlib import check, git, idle, new_repo, said_of_ready, says, until, Workroom
 
 # As in flow_ready_build.py: texts that are put together by the files' times. `out/big*` make the build large enough that
 # it is copied in several pieces (4 MB each), and are as new as the build says they are.
@@ -78,7 +78,7 @@ def ready_ahead(base, others):
         return says(v)[-1]
 
     def of_ready(t):
-        return [e["data"]["text"] for e in h.task(t)["events"] if e["kind"] == "note" and "ready-made build" in e["data"].get("text", "")]
+        return said_of_ready(h, t)
 
     h.ok("POST", f"/api/projects/{p}/check-command", {"command": "", "quick": "true", "ready": "make"})
     made("the first build")
@@ -136,7 +136,7 @@ def ready_ahead(base, others):
           "a run that waits for its copy has no place on the machine, and its agent goes on", json.dumps([waits, still, says(v)[-1]]))
     # Both the slow copy and the run stand still here: only the run's goes on.
     rest.unlink()
-    told, notes = ended(two), of_ready(two)
+    told, notes = ended(two), said_of_ready(h, two, waiting=True)
     check("built" not in told and "first a\\nfirst b\\n" in told and len(notes) == 2 and "waits for this task's copy" in notes[0]
           and "copied while the agent worked; this run waited" in notes[1] and slow.exists(),
           "and goes on from where the slow one was, and the conversation says both", json.dumps([told, notes]))

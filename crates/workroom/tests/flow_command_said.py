@@ -14,8 +14,24 @@ def command_said(base, others):
     """What the person said before a workflow's command that waits is not lost when they stop the wait or move the item:
     the next agent is told it once, with what was attached, and the one after it is not."""
     w = bench(base, others, "cs")
-    h, p, flow, new, hold, let_go, stands, began, notes, piece, restart = (
-        w.h, w.p, w.flow, w.new, w.hold, w.let_go, w.stands, w.began, w.notes, w.piece, w.restart)
+    h, p, flow, new, stands, began, notes, restart = (
+        w.h, w.p, w.flow, w.new, w.stands, w.began, w.notes, w.restart)
+    held = []
+
+    def hold():
+        held.append(w.hold())
+        return held[-1]
+
+    def let_go(t):
+        held.remove(t)
+        w.let_go(t)
+
+    def piece(what, do):
+        """One that breaks off lets go of the command it holds, so that the next ones have their place."""
+        w.piece(what, do)
+        while held:
+            w.piece(f"{what}: the place is let go", lambda: let_go(held[-1]))
+
     run = lambda word: f'run_command: {{ run: ["echo", "{word}"], timeout: 60 }}'
     test, on = [run("tested"), "start_agent"], {"failed": "bad", "on": "next"}
     ask = step_yaml("ask", "Asks", "waiting", on={"enter": ["wait_for_person"]}, outcomes={"changes": "go"})

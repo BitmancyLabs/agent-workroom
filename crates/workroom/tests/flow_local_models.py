@@ -372,14 +372,16 @@ def local_models(base, others):
         row = {a["id"]: a for a in h.ok("GET", "/api/accounts")["accounts"]}["shared"]
         check(row["usage"].get("at_once") == 1 and row["usage"].get("room") == 8192,
               "Accounts says how many agents a model server answers at once, and the most one conversation may have", json.dumps(row["usage"])[:400])
-        first = h.new_task(project, "sleep 6", title="Long survey", kind="shared", start=True)
+        first = h.new_task(project, "waitfor go", title="Long survey", kind="shared", start=True)
         h.wait(first, lambda v: any(t["state"] == "running" for t in v["turns"]))
         h.ok("POST", "/api/orgs", {"id": "press", "name": "Press"})
         away = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-local-press")), "org": "press"})["id"]
-        third = h.new_task(away, "sleep 6", title="Secret plan", kind="shared", start=True)
+        third = h.new_task(away, "waitfor go", title="Secret plan", kind="shared", start=True)
         h.wait(third, lambda v: any(t["state"] == "running" for t in v["turns"]))
         second = h.new_task(project, "argv", title="Quick fix", kind="shared", start=True)
-        v2, v3 = h.wait(second, idle), h.wait(third, idle)
+        v2 = h.wait(second, idle)
+        h.go(third)
+        v3 = h.wait(third, idle)
         told = ([x for x in says(v2) if x.startswith("args: ")] or [""])[-1]
         busy, away_busy = ([e["data"]["text"] for e in v["events"] if e["kind"] == "note" and e["data"].get("server_busy")] for v in (v2, v3))
         check("answers one request at a time" in told and "does not make it faster" in told,
@@ -389,6 +391,7 @@ def local_models(base, others):
               "a task that starts while another task uses the server's one place tells its person it will be slower, and why", json.dumps(busy))
         check(len(away_busy) == 1 and "1 other task uses it now (one in another organization)" in away_busy[0] and f"#{first}" not in away_busy[0],
               "a task that waits for a task of another organization is told only that there is one", json.dumps(away_busy))
+        h.go(first)
         v1 = h.wait(first, idle)
         check(not [e for e in v1["events"] if e["kind"] == "note" and e["data"].get("server_busy")]
               and all("autoload=false" in a for a in shared.props_asked if "model=" in a),
@@ -397,9 +400,10 @@ def local_models(base, others):
 
         # A server that goes while a turn runs: the turn says so, and the request is counted as one that did not pass. (One
         # that is gone before a turn starts holds the turn back: `flow_server_off.py`.)
-        h.ok("POST", f"/api/tasks/{tl}/prompt", {"text": "sleep 3\nmodel again"})
+        h.ok("POST", f"/api/tasks/{tl}/prompt", {"text": "waitfor go\nmodel again"})
         h.wait(tl, lambda v: len(v["turns"]) == 2 and v["turns"][1]["state"] == "running")
-        server.close()
+        server.down()
+        h.go(tl)
         vl = h.wait(tl, lambda v: idle(v) and len(v["turns"]) == 2)
         net = turn_end(h, tl)["network"]
         check(any(x.startswith("model server not reached") for x in says(vl)) and net.get(f"127.0.0.1:{server.port}", {}).get("refused_or_failed", 0) >= 1,

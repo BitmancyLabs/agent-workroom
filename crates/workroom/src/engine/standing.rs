@@ -14,8 +14,10 @@ use super::*;
 
 /// The longest one request waits. A client that waits longer asks again, so a connection is never held for hours.
 const LONGEST_WAIT: u64 = 50;
-/// How often a wait looks. Each look is a few reads of one task's rows.
-const LOOK_EVERY: Duration = Duration::from_millis(250);
+/// A wait looks when something happened to its task (`stirred.rs`), and this often without news, for what nobody tells of.
+const LOOK_EVERY: Duration = Duration::from_secs(2);
+/// The least time between two looks at a task that goes on: what happens in one go is one look.
+const LOOK_PAUSE: Duration = Duration::from_millis(50);
 /// How much of a failed check's output is told.
 const CHECK_END: usize = 4000;
 
@@ -103,10 +105,17 @@ impl Engine {
     /// waited by the second, while the row of the first still says that nothing runs, and so for all that goes from one
     /// place to another: together they read as a task at rest, and whoever waits for it would stop. So a task is at rest
     /// when two looks in a row say so, the second begun once the first has ended.
-    fn task_status_when(&self, task_id: i64, wait: u64, row_read: impl Fn()) -> R<Value> {
+    pub(super) fn task_status_when(
+        &self,
+        task_id: i64,
+        wait: u64,
+        row_read: impl Fn(),
+    ) -> R<Value> {
         let until = Instant::now() + Duration::from_secs(wait.min(LONGEST_WAIT));
         let (mut before, mut choice) = ("", Vec::new());
+        let mut news = self.stirred.watch(task_id);
         loop {
+            news.looks();
             let all = waits::HoldsAll::default();
             let (task, standing, own) = self.standing_when(task_id, &all, &row_read)?;
             // Of one that goes on by itself this is asked when its word is new, not at every look: it may run git.
@@ -121,7 +130,9 @@ impl Engine {
             }
             before = standing;
             if !at_rest {
-                std::thread::sleep(LOOK_EVERY);
+                std::thread::sleep(LOOK_PAUSE);
+                let left = until.saturating_duration_since(Instant::now());
+                news.wait(LOOK_EVERY.min(left));
             }
         }
     }
@@ -300,7 +311,7 @@ impl Engine {
             return Ok("waits_for_tasks");
         }
         if !said && task["state"] == TaskState::New && self.waits_for_tasks(task_id) {
-            task["line"] = self.waits_view().remove(&task_id).unwrap_or(Value::Null);
+            task["line"] = self.waits_view(all).remove(&task_id).unwrap_or(Value::Null);
             return Ok("waits_for_tasks");
         }
         if !flow.waiting_for_person().is_empty() {

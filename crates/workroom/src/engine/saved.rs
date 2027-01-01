@@ -730,9 +730,9 @@ mod tests {
             .count()
     }
 
-    /// Count ignored `self.db(` calls in `text`, including when `self.db(` stands on the next line.
+    /// Count ignored `self.db(` and `self.db_on_its_way(` calls in `text`, also when the call stands on the next line.
     fn count_silent_db(text: &str) -> usize {
-        let code = code_only(text);
+        let code = code_only(text).replace("db_on_its_way(", "db(");
         let needle = ["self", ".db("].concat();
         let needle = needle.as_bytes();
         let bytes = code.as_bytes();
@@ -780,12 +780,12 @@ mod tests {
         // `session.rs` and `turn/spawn.rs` stay here because a person merges those files.
         const LEFT: &[(&str, usize)] = &[
             ("acp.rs", 3),
-            ("actions/agents.rs", 1),
             ("actions/closing.rs", 1),
             ("actions/combined.rs", 1),
             ("actions/command_wait.rs", 5),
             ("actions/mod.rs", 2),
             ("actions/room.rs", 1),
+            ("actions/told_first.rs", 1),
             ("asking.rs", 1),
             ("composer/item_files.rs", 2),
             ("cut_runs.rs", 1),
@@ -804,7 +804,6 @@ mod tests {
             ("messages/always.rs", 3),
             ("messages/crossing.rs", 1),
             ("messages/send.rs", 1),
-            ("mod.rs", 1),
             ("new_task.rs", 1),
             ("news.rs", 1),
             ("notices.rs", 2),
@@ -835,6 +834,7 @@ mod tests {
             count_silent_db("let _ =\n    self.db(|c| Ok(()));\n// let _ = self.db(x)"),
             1
         );
+        assert_eq!(count_silent_db("let _ =\nself.db_on_its_way(f);"), 1);
         only_falls(
             LEFT,
             count_silent_db,

@@ -1,7 +1,7 @@
 """The flow check's `harder` part, in a Workroom of its own: `flow.py WORKROOM --only harder` runs it alone.
 What the parts share is in flowlib.py."""
 import json, pathlib, signal, sqlite3, subprocess, tempfile, time
-from flowlib import (answer_all, check, CONSENT, git, idle, new_repo, own_address, processes_of, record_of, says, turn_end, until, Workroom,
+from flowlib import (answer_all, check, CONSENT, first_line, git, idle, new_repo, own_address, processes_of, record_of, says, turn_end, until, Workroom,
     WORKROOM)
 
 
@@ -829,27 +829,34 @@ true
         h.ok("POST", f"/api/tasks/{t6}/check")
         v = h.wait(t6, lambda v: len(record_of(h, t6, "check.run")) == 1 and v["check"]["state"] != "running" and ended(v))
         check(v["check"]["state"] == "passed" and v["check"]["by"] == "person", "and Run the check still runs it", str(v["check"]))
-        # A new task's first check starts from the build output of the project's last merged task: that task's check
-        # copy is kept at its merge as the project's seed, and a new copy is given its ignored files (not what the
-        # check carries in) as second names. What a later check writes does not reach the seed.
+        # A new task's first check starts from the build output of a merged task whose check copy was made for the commit
+        # that went in and no other: it is kept at the merge as the project's seed, and a new copy is given its ignored
+        # files as second names. What a later check writes does not reach the seed. A check that carried in folders of the
+        # task's own leaves none (the rest of this is in flow_check_builds.py).
         (repo24 / ".gitignore").write_text("deps/\nout/\n"); git(repo24, "add", "-A"); git(repo24, "commit", "-q", "-m", "ignore out")
         stamp = "if [ -f out/stamp ]; then echo seeded-from-$(cat out/stamp); fi; mkdir -p out && cat who.txt > out/stamp"
         h.ok("POST", f"/api/projects/{p22['id']}/check-command", {"command": stamp, "prepare": "", "when": "turn", "carry": "deps"})
-        ta = new("Seed", "writenow who.txt A\nwritenow deps/pkg.txt A's package", proj=p22)
+        tc = new("Carries", "writenow who.txt C\nwritenow deps/pkg.txt C's package", proj=p22)
+        h.ok("POST", f"/api/tasks/{tc}/start"); v = h.wait(tc, done)
+        seed = home / "check-copies" / f"k{p22['id']}"
+        status, d = h.finish(tc)
+        check(status == 200 and v["check"]["state"] == "passed" and "carried in deps" in v["check"]["output"] and not seed.exists()
+              and not (home / "check-copies" / f"t{tc}").exists(), "a check copy that folders were carried into is not kept as a seed", f"{status} {v['check']}")
+        h.ok("POST", f"/api/projects/{p22['id']}/check-command", {"command": stamp, "carry": ""})
+        ta = new("Seed", "writenow who.txt A", proj=p22)
         h.ok("POST", f"/api/tasks/{ta}/start"); v = h.wait(ta, done)
-        check(v["check"]["state"] == "passed" and "seeded-from" not in v["check"]["output"] and "carried in deps" in v["check"]["output"],
+        check(v["check"]["state"] == "passed" and "seeded-from" not in v["check"]["output"],
               "a project's first check starts from nothing", str(v["check"]))
         status, d = h.finish(ta)
-        seed = home / "check-copies" / f"s{p22['id']}"
-        check(status == 200 and (seed / "out" / "stamp").read_text() == "A\n" and (seed / "deps" / "pkg.txt").is_file()
+        check(status == 200 and (seed / "out" / "stamp").read_text() == "A\n"
               and not (home / "check-copies" / f"t{ta}").exists(),
               "a merged task's check copy is kept as its project's seed", f"{status} {sorted(x.name for x in (home / 'check-copies').iterdir())}")
-        h.ok("POST", f"/api/projects/{p22['id']}/check-command", {"command": "test ! -e deps/pkg.txt; " + stamp})
+        h.ok("POST", f"/api/projects/{p22['id']}/check-command", {"command": "true; " + stamp, "carry": "deps"})
         tb = new("Seeded", "writenow who.txt B", proj=p22)
         h.ok("POST", f"/api/tasks/{tb}/start"); v = h.wait(tb, done)
         check(v["check"]["state"] == "passed" and "seeded-from-A" in v["check"]["output"] and (seed / "out" / "stamp").read_text() == "A\n"
               and (home / "check-copies" / f"t{tb}" / "out" / "stamp").read_text() == "B\n",
-              "a new task's first check starts from the seed's build output, without what was carried in, and its own build does not change the seed",
+              "a new task's first check starts from the seed's build output, and its own build does not change the seed",
               f"{v['check']} {(seed / 'out' / 'stamp').read_text()!r}")
         h.ok("POST", f"/api/projects/{p22['id']}/check-command", {"command": "cat deps/lib.txt", "prepare": "", "when": "turn", "carry": ""})
         h.ok("POST", f"/api/projects/{p22['id']}/check-command", {"command": ""})
@@ -907,7 +914,7 @@ true
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         w.proc = s
         others.append(w)
-        lines = [s.stdout.readline() for _ in range(5)]
+        lines = [first_line(s, "h27")] + [s.stdout.readline() for _ in range(4)]
         link = next((l.strip() for l in lines if "/#setup=" in l), "")
         check("is at http://127.0.0.1:" in lines[0] and "no page password yet" in "".join(lines) and link.startswith("http://"),
               "without a password, another address starts and prints a one-time setup link", "".join(lines))
@@ -949,7 +956,7 @@ true
               "`password set` keeps a hash beside the settings file, readable by its owner alone", r.stdout + r.stderr)
         w.proc = subprocess.Popen([WORKROOM, "start", "--home", str(home27), "--host", "0.0.0.0", "--port", "0"], env=w.env,
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        first, second, third = w.proc.stdout.readline(), w.proc.stdout.readline(), w.proc.stdout.readline()
+        first, second, third = first_line(w.proc, "h27"), w.proc.stdout.readline(), w.proc.stdout.readline()
         check("is at http://127.0.0.1:" in first and "open to other machines on 0.0.0.0:" in second and "setup" not in third,
               "with a password, it listens on every address and says so, with no setup link", first + second + third)
         w.url = first.split(" is at ")[1].strip().rstrip("/")
@@ -993,7 +1000,7 @@ true
         con.close()
         w.proc = subprocess.Popen([WORKROOM, "start", "--home", str(home27), "--host", "0.0.0.0", "--port", "0"], env=w.env,
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        first = w.proc.stdout.readline()
+        first = first_line(w.proc, "h27")
         w.proc.stdout.readline(), w.proc.stdout.readline()
         w.url = first.split(" is at ")[1].strip().rstrip("/")
         port = int(w.url.rsplit(":", 1)[1])

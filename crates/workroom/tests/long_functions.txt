@@ -38,7 +38,6 @@ crates/workroom/src/engine/accounts.rs remove_account 120
 crates/workroom/src/engine/acp.rs on_acp_response 340
 crates/workroom/src/engine/acp.rs on_acp_update 150
 crates/workroom/src/engine/actions/agents.rs flow_turn_end 150
-crates/workroom/src/engine/actions/agents.rs start_step_agent 360
 crates/workroom/src/engine/actions/children.rs act_create_items 160
 crates/workroom/src/engine/actions/command.rs command_runs 170
 crates/workroom/src/engine/actions/mod.rs flow_act 170
@@ -59,8 +58,6 @@ crates/workroom/src/engine/check.rs check_once 240
 crates/workroom/src/engine/check.rs run_fenced 120
 crates/workroom/src/engine/check.rs run_in_fence 230
 crates/workroom/src/engine/check.rs set_check_command 150
-crates/workroom/src/engine/check_ci.rs check_noting 240
-crates/workroom/src/engine/check_ci.rs ci_read 380
 crates/workroom/src/engine/check_fix.rs after_failed_check 240
 crates/workroom/src/engine/check_fix.rs check_call 110
 crates/workroom/src/engine/check_fix.rs make_try 110

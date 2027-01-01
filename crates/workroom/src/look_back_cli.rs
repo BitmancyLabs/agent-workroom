@@ -1,4 +1,4 @@
-//! `workroom look-back`: what work that came back cost, read from the database without writing to it.
+//! `workroom look-back`: what work that came back cost and what agents waited for, read from the database without writing to it.
 
 use std::process::ExitCode;
 
@@ -224,13 +224,65 @@ pub(crate) fn format_text(
     if counting {
         out.push_str(&format!("{}\n", up_to()));
     }
+    out.push_str(&waited_for(ans));
     out
+}
+
+/// What agents waited for; nothing where that is less than a minute.
+fn waited_for(ans: &Value) -> String {
+    let waits = &ans["waits"];
+    let secs = |v: &Value, key: &str| v[key].as_i64().unwrap_or(0);
+    let time = |v: &Value, key: &str| worked_time(secs(v, key));
+    if secs(waits, "seconds") < 60 {
+        return String::new();
+    }
+    let (waited, worked) = (time(waits, "seconds"), time(ans, "seconds"));
+    let mut out = format!("What agents waited for: {waited} of the {worked}\n");
+    for k in waits["kinds"].as_array().into_iter().flatten() {
+        let share = k["share_seconds"].as_f64().unwrap_or(0.0) * 100.0;
+        let mut line = format!(
+            "  {:<23} {:>11}  {:>11}  {share:>3.0} %",
+            k["kind"].as_str().unwrap_or(""),
+            plural(k["calls"].as_u64().unwrap_or(0), "time ", "times"),
+            time(k, "seconds"),
+        );
+        // Where all of it was alone, the seconds say it already.
+        if k["alone_seconds"] != k["seconds"] {
+            line.push_str(&format!("   alone {}", time(k, "alone_seconds")));
+        }
+        out.push_str(&format!("{line}\n"));
+    }
+    out + "A line with several commands counts for each of them, so this can add up to more than the whole.\n"
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn what_agents_waited_for_is_told_from_a_minute_on() {
+        let kind = |name: &str, calls: i64, seconds: i64, alone: i64| {
+            json!({"kind": name, "calls": calls,
+            "seconds": seconds, "share_seconds": seconds as f64 / 72_000.0, "alone_seconds": alone})
+        };
+        let kinds = [
+            kind("cargo test", 210, 32_400, 18_000),
+            kind("build.sh", 1, 14_400, 0),
+            kind("looking at files", 900, 3600, 3600),
+        ];
+        let mut ans = json!({"seconds": 108_000, "waits": {"seconds": 72_000, "kinds": kinds}});
+        let want = "\
+What agents waited for: 20 h of the 30 h
+  cargo test                210 times          9 h   45 %   alone 5 h
+  build.sh                    1 time           4 h   20 %   alone 0 s
+  looking at files          900 times          1 h    5 %
+A line with several commands counts for each of them, so this can add up to more than the whole.
+";
+        assert_eq!(waited_for(&ans), want);
+        ans["waits"]["seconds"] = json!(59);
+        assert_eq!(waited_for(&ans), "");
+    }
 
     #[test]
     fn formats_empty_and_summary() {

@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "01:25",
+  "kind": "fixed",
+  "title": "Model only can keep working on files with a Gemini key",
+  "body": "With newer Gemini models, Model only could stop reading and changing files after its first step. Now it carries on. The tokens shown also include the model's thinking. A task that already lost its tools stays that way: start a new one.",
+  "open": "",
+  "moved": []
+}

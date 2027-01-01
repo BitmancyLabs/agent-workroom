@@ -26,7 +26,7 @@ pub(super) struct HoldsAll {
     consent: OnceCell<bool>,
     /// Whether any agent is paused.
     pauses: OnceCell<bool>,
-    /// The whole line for room, as `line_view` tells it.
+    /// The whole line for room, as `line_as_shown` tells it.
     line: OnceCell<HashMap<i64, Value>>,
 }
 
@@ -46,10 +46,14 @@ impl HoldsAll {
         *self.pauses.get_or_init(|| !e.agents_paused().is_empty())
     }
 
+    /// The line for room, as a task of it shows it.
+    fn line(&self, e: &Engine) -> &HashMap<i64, Value> {
+        self.line.get_or_init(|| e.line_as_shown())
+    }
+
     /// The task's place in the line for room, or null.
     pub(super) fn line_of(&self, e: &Engine, task_id: i64) -> Value {
-        let line = self.line.get_or_init(|| e.line_view());
-        line.get(&task_id).cloned().unwrap_or(Value::Null)
+        self.line(e).get(&task_id).cloned().unwrap_or(Value::Null)
     }
 }
 
@@ -136,6 +140,11 @@ fn refused(reason: &str, at: i64) -> Value {
 }
 
 impl Engine {
+    /// The line for room as one reading has it: looked along once, whoever of it asks ([`Engine::line_as_shown`]).
+    pub(super) fn line_view<'a>(&self, all: &'a HoldsAll) -> &'a HashMap<i64, Value> {
+        all.line(self)
+    }
+
     /// What the task's next turn waits for, from its row of [`reading::to_start`]; null when none starts by itself, or
     /// the task is in the line for room.
     pub(super) fn waits_for(&self, task: &Value, row: Option<&Value>, all: &HoldsAll) -> Value {
@@ -168,9 +177,13 @@ impl Engine {
             return restarting(update);
         }
         // Git could not read the task's folder at the last look (`copy_unread.rs`).
-        let unread = self.unread_told(id);
+        let (unread, new_copy) = self.unread_told(id);
         if !unread.is_empty() {
-            let why = format!("{unread}. This task goes on by itself once git can read it.");
+            let press = "\"Go on in a new copy\", in its conversation, lets it go on";
+            let why = match new_copy {
+                true => format!("{unread}. {press}, and so does git being able to read it again."),
+                false => format!("{unread}. This task goes on by itself once git can read it."),
+            };
             return waits("refused", "waits for its folder", why, None);
         }
         let Some(at) = turn_at else {
@@ -268,7 +281,7 @@ impl Engine {
         }
     }
 
-    /// A task's place in the line as it is told (`line_view`'s, or null). Nothing of the line starts while "Before you
+    /// A task's place in the line as it is told (`line_as_shown`'s, or null). Nothing of the line starts while "Before you
     /// start" is not accepted or a restart waits, whatever room there is; what holds this task alone is said first.
     ///
     /// One that waits for room in its workflow (`actions/room.rs`) says that, but where a turn of it is asked for already

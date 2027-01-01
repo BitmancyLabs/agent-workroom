@@ -9,19 +9,20 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
-# Runs only what is asked through `timeout` or as apt-get; `rm` and `sysctl` are written down and not done.
-SUDO = """#!/bin/sh
-case "$1" in timeout | apt-get) exec "$@" ;; esac
-echo "sudo $*" >> "$CALLS"
-"""
-# Stands still in the first calls of the kind HANGS names: "update:2" is the first two updates.
-APT = """#!/bin/bash
-echo "apt-get $*" >> "$CALLS"
-kind=$1; case "$*" in *--download-only*) kind=download ;; *--no-download*) kind=install ;; esac
+# Runs only what is asked through `timeout` or as apt-get; `rm` and `sysctl` are written down and not done. It writes
+# down each call of apt-get before the time limit begins, and has only those stand still that HANGS names: "update:2" is
+# the first two updates. The others run without the limit, which a busy machine would reach before they have begun.
+SUDO = """#!/bin/bash
+case "$1" in timeout | apt-get) ;; *) echo "sudo $*" >> "$CALLS"; exit 0 ;; esac
+limit=(); while [ "$1" != apt-get ]; do limit+=("$1"); shift; done
+echo "$*" >> "$CALLS"
+kind=$2; case "$*" in *--download-only*) kind=download ;; *--no-download*) kind=install ;; esac
 n=$(grep -c "^$kind$" "$CALLS.kinds" 2>/dev/null || true)
 echo "$kind" >> "$CALLS.kinds"
-if [ "$kind" = "${HANGS%%:*}" ] && [ "${n:-0}" -lt "${HANGS##*:}" ]; then sleep 60; fi
-exit 0
+if [ "$kind" = "${HANGS%%:*}" ] && [ "${n:-0}" -lt "${HANGS##*:}" ]; then exec "${limit[@]}" "$@"; fi
+"""
+APT = """#!/bin/sh
+exec sleep 60
 """
 
 

@@ -334,7 +334,8 @@ fn answer(
                     .map_err(|_| no(400, "wait is a number of seconds"))?,
                 None => 0,
             };
-            engine.task_status(id_of(id)?, wait)
+            let id = id_of(id)?;
+            reading(|| engine.task_status(id, wait))
         }
         // Where its time and money went, only read (`engine::task_times`).
         ("GET", ["api", "tasks", id, "times"]) => engine.task_times(id_of(id)?),

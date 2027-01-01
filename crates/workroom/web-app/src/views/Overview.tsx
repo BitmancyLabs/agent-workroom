@@ -7,7 +7,7 @@ import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
-import { later, reread } from "../lib/soon";
+import { laterReread } from "../lib/soon";
 import { place, useNav } from "../lib/route";
 import { rollUp, tasksOfGoal, useAllGoals, useGoalsLive } from "../lib/goals";
 // A row or card that opens its task: a link to the pointer and to the keyboard (Enter), as the task's own link would be.
@@ -257,7 +257,7 @@ const isAbout = (here: Here | null, e: any) => !!taskIn(here?.st, taskSubject(e)
 function useHappened(st: any, { word, here, whole }: LookedAt): { entries?: any[]; all: boolean } {
   const org = here?.id, limit = word ? LOOKED_THROUGH : HAPPENED;
   const q = useQuery({ queryKey: ["happened", org, limit], enabled: org !== undefined, queryFn: () => api("GET", `/api/record?limit=${limit}&org=${encodeURIComponent(org!)}`) });
-  const [again] = useState(() => later(reread([["happened"]]), { ms: 3000, min: 300, mode: "throttle" }));
+  const [again] = useState(() => laterReread([["happened"]], { ms: 3000, min: 300, mode: "throttle" }));
   useEffect(() => { if (st) again.soon(); }, [st, again]);
   useEffect(() => again.cancel, [again]);
   const entries = q.data?.entries as any[] | undefined;
