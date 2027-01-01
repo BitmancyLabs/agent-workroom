@@ -20,8 +20,6 @@ shell/Shell.tsx Shell 130
 task/Details.tsx Details 160
 task/FlowBar.tsx FlowBar 130
 task/MarkCells.tsx MarkCells 160
-task/TaskView.tsx SessionPane 140
-task/TaskView.tsx TaskView 420
 views/AddProject.tsx Picker 160
 views/NewTask.tsx NewTask 290
 views/Overview.tsx Overview 110
