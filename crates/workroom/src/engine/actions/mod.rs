@@ -42,7 +42,7 @@
 
 use super::acting::{acting_for, with_principal};
 use super::check::{tail, Fenced, FencedEnd};
-use super::pull_stands::ENTERS_STEP;
+use super::pull_stands::IN_STEP_SINCE;
 pub(super) use super::task_facts::starts_on_enter;
 use super::task_facts::step_of;
 use super::workflows::visits_of;
@@ -1561,7 +1561,7 @@ impl Engine {
             let both = db::write_tx(c)?;
             db::exec(
                 &both,
-                &format!("UPDATE tasks SET {ENTERS_STEP}, step = ?1, visits = ?2, flow = ?3 WHERE id = ?4"),
+                &format!("UPDATE tasks SET step_ts = {IN_STEP_SINCE}, step = ?1, visits = ?2, flow = ?3 WHERE id = ?4"),
                 params![to, visits.to_string(), flow.text(), at.task_id],
             )?;
             // One or the other: a start finds the item moved, or still to be moved.

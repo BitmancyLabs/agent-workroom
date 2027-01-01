@@ -25,10 +25,10 @@ pub(super) enum Stands {
     MovedOn,
 }
 
-/// For an UPDATE of `tasks`: the task comes into a step now. Always later than its work was sent online, also within the
+/// For an UPDATE of `tasks`, the `step_ts` of a task that comes into a step now. Always later than its work was sent online, also within the
 /// same second and where the clock was set back, as [`holds`] goes by which came first. One that comes into its step and
 /// is sent in the same second has the same time in both.
-pub(super) const ENTERS_STEP: &str = "step_ts = MAX(CAST(strftime('%s', 'now') AS INTEGER), \
+pub(super) const IN_STEP_SINCE: &str = "MAX(CAST(strftime('%s', 'now') AS INTEGER), \
     COALESCE((SELECT since + 1 FROM pull_requests WHERE task_id = tasks.id), 0))";
 
 /// What is in the `way` of one that was merged, and whose work is not in the branch it was sent for: it went into another
@@ -96,7 +96,7 @@ pub(super) fn stands(row: &Value) -> Stands {
 /// Whether the task's work is on its way in through it, whoever it waits for there, so that its workflow leaves the task
 /// where it is. Not one with a check that failed there and goes back to the task's agent, or is with it. And only in the
 /// step it was sent from: what the person, or a check that failed, moved the task to since begins there as ever
-/// ([`ENTERS_STEP`]).
+/// ([`IN_STEP_SINCE`]).
 pub(super) fn holds(row: &Value) -> bool {
     if row["step_ts"].as_i64() > row["since"].as_i64() {
         return false;

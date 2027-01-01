@@ -17,7 +17,7 @@ use super::agents_page::SAVING_ORG_FILES;
 use super::for_project::{At, Gets, Put, SaidBy};
 use super::given::{Giving, What};
 use super::orgs::{root, usable};
-use super::pull_stands::ENTERS_STEP;
+use super::pull_stands::IN_STEP_SINCE;
 use super::task_facts::step_of;
 use super::*;
 use crate::agent_files;
@@ -148,7 +148,9 @@ pub(super) fn follow_builtin(c: &Connection, task_id: i64, state: TaskState) -> 
     visits[to] = json!(visits[to].as_i64().unwrap_or(0) + 1);
     db::exec(
         c,
-        &format!("UPDATE tasks SET {ENTERS_STEP}, step = ?1, visits = ?2 WHERE id = ?3"),
+        &format!(
+            "UPDATE tasks SET step_ts = {IN_STEP_SINCE}, step = ?1, visits = ?2 WHERE id = ?3"
+        ),
         params![to, visits.to_string(), task_id],
     )
     .map(|_| ())
@@ -1258,7 +1260,7 @@ impl Engine {
         self.db(|c| {
             db::exec(
                 c,
-                &format!("UPDATE tasks SET {ENTERS_STEP}, step = ?1, visits = ?2, flow = ?3 WHERE id = ?4"),
+                &format!("UPDATE tasks SET step_ts = {IN_STEP_SINCE}, step = ?1, visits = ?2, flow = ?3 WHERE id = ?4"),
                 params![to, visits.to_string(), flow, task_id],
             )
         })?;
@@ -1480,7 +1482,7 @@ impl Engine {
         self.db(|c| {
             db::exec(
                 c,
-                &format!("UPDATE tasks SET {ENTERS_STEP}, step = ?1, visits = ?2, flow = ?3 WHERE id = ?4"),
+                &format!("UPDATE tasks SET step_ts = {IN_STEP_SINCE}, step = ?1, visits = ?2, flow = ?3 WHERE id = ?4"),
                 params![to, visits.to_string(), flow, task_id],
             )
         })?;
@@ -1539,7 +1541,7 @@ impl Engine {
         self.db(|c| {
             db::exec(
                 c,
-                &format!("UPDATE tasks SET {ENTERS_STEP}, step = ?1, visits = ?2 WHERE id = ?3"),
+                &format!("UPDATE tasks SET step_ts = {IN_STEP_SINCE}, step = ?1, visits = ?2 WHERE id = ?3"),
                 params![to, visits.to_string(), task_id],
             )
         })?;
