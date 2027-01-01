@@ -1,5 +1,5 @@
 // seconds: 25
-// fits: crates/workroom/web-app/src/views/SeveralAgents.tsx crates/workroom/web-app/src/views/NewTask.tsx
+// fits: crates/workroom/web-app/src/views/SeveralAgents.tsx crates/workroom/web-app/src/views/NewTask.tsx crates/workroom/web-app/src/lib/newTaskRuns.ts
 // Giving one task to several agents from the New task form: "Try with more than one agent" puts two lines in the agent
 // menu's place, with a third and back to one; the same pick may stand twice, one takes another model, and what stands
 // there is there again after a load of the page. Where it can't be used the form says why: a quick chat, and a project

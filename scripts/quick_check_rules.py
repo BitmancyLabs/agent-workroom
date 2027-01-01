@@ -407,6 +407,7 @@ RULES = [
     (APP + "lib/runsAs.ts", "page:switch-agent"),
     (APP + "lib/workflow*", "page:workflows page:workflow-edits page:workflow-motion page:flow"),
     (APP + "lib/attempts.ts", "web-lib.mjs page:tries-shown"),
+    (APP + "lib/newTaskRuns.ts", "web-lib.mjs"),
     (APP + "lib/attemptUse.ts", "page:trials page:tries-work"),
     (APP + "task/TaskOrAsk.tsx", "page:tries-hidden"),
     (APP + "task/ranAs.ts", "page:tries-hidden page:trials"),
