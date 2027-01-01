@@ -453,7 +453,7 @@ fn notes(e: &Engine, id: i64) -> Vec<String> {
 /// What each look at the clock does with the kept turns, a few times over.
 fn looks(e: &Arc<Engine>, at: i64) {
     for look in 0..4 {
-        e.say_rests(e.resume_tick(at + look * 5));
+        e.say_not_started(e.resume_tick(at + look * 5));
         e.say_put_off(at + look * 5);
     }
 }

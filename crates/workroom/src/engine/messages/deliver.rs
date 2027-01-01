@@ -2,6 +2,12 @@
 
 use super::*;
 
+/// Whether a message is the answer to a request between goals (`requests.rs`): what its own item asked for, which no agent
+/// can send. An agent's messages name it as `agent:ID`.
+fn is_request(m: &Value) -> bool {
+    matches!(m["from_actor"].as_str(), Some("request" | "request:wait"))
+}
+
 impl Engine {
     /// Give a waiting message to its recipient where it can be given now: into a Claude Code turn that is running,
     /// or by starting the recipient's agent when it is idle and the message wakes it. Otherwise it waits. Says what
@@ -27,7 +33,7 @@ impl Engine {
         if self.row("tasks", to).is_err() {
             return "the item is gone".into();
         }
-        if !self.receives(to) {
+        if !self.receives(to) && !is_request(&m) {
             return format!("item {to}'s agent takes no messages now; your message waits for an agent there that does");
         }
         if let Ok(Some(s)) = self.running_session(to) {
@@ -132,12 +138,12 @@ impl Engine {
         if task_facts::waits_for_room(&task) {
             return Err(format!("item {task_id} waits for room in its workflow"));
         }
-        if !self.receives(task_id) {
-            return Err(format!("item {task_id}'s agent takes no messages now"));
-        }
         // Where its project stands as news starts a coordinator, also one that waited in line: read before the news is.
         let look = self.lead_look(task_id);
-        let waiting = self.waiting_for(task_id);
+        let waiting = self.given_now(task_id);
+        if waiting.is_empty() && !self.receives(task_id) {
+            return Err(format!("item {task_id}'s agent takes no messages now"));
+        }
         if !waiting.iter().any(|m| self.wakes(m)) {
             return Err("nothing that wakes it waits".into());
         }
@@ -224,7 +230,8 @@ impl Engine {
     }
 
     /// The messages that wait for an item, oldest first. One from another project waits on, given to nobody, while its two
-    /// ends are not in one organization: a project may have moved since the person allowed it.
+    /// ends are not in one organization: a project may have moved since the person allowed it, or asked for an answer. That
+    /// no answer comes is said all the same.
     pub(in crate::engine) fn waiting_for(&self, task_id: i64) -> Vec<Value> {
         let mut waiting = self
             .db(|c| {
@@ -236,17 +243,26 @@ impl Engine {
             })
             .unwrap_or_default();
         waiting.retain(|m| {
-            m["crossing"] == json!(0)
-                || self
-                    .same_org(m["from_task"].as_i64().unwrap_or(0), task_id)
-                    .unwrap_or(false)
+            let from = m["from_task"].as_i64().unwrap_or(0);
+            let answers = is_request(m) && m["text"] != json!(requests::no_answer(from));
+            m["crossing"] == json!(0) && !answers || self.same_org(from, task_id).unwrap_or(false)
         });
+        waiting
+    }
+
+    /// Of the messages that wait for an item, those its agent is given: all where it is messaged, else only the answers
+    /// to its own requests, whatever it says about other agents' messages.
+    fn given_now(&self, task_id: i64) -> Vec<Value> {
+        let mut waiting = self.waiting_for(task_id);
+        if !self.receives(task_id) {
+            waiting.retain(is_request);
+        }
         waiting
     }
 
     /// Whether a message that waits for the item starts its agent, once nothing keeps it (`wake`).
     pub(in crate::engine) fn message_wakes(&self, task_id: i64) -> bool {
-        self.receives(task_id) && self.waiting_for(task_id).iter().any(|m| self.wakes(m))
+        self.given_now(task_id).iter().any(|m| self.wakes(m))
     }
 
     /// Several messages as one text for an agent.
@@ -412,13 +428,13 @@ impl Engine {
             return 0;
         }
         // A turn that is let finish while its agent is paused gets nothing new from another agent.
-        if !self.receives(ctx.task_id) || self.paused_at_work(ctx.task_id).is_some() {
+        if self.paused_at_work(ctx.task_id).is_some() {
             return 0;
         }
         // An answer a call of this turn waits for goes to that call, not into the turn.
         let waiting: Vec<Value> = {
             let awaiting = lock(&self.awaiting);
-            self.waiting_for(ctx.task_id)
+            self.given_now(ctx.task_id)
                 .into_iter()
                 .filter(|m| until.is_none_or(|ts| m["created_ts"].as_i64() <= Some(ts)))
                 .filter(|m| !awaiting.awaits(ctx.task_id, m["reply_to"].as_i64().unwrap_or(0)))
@@ -454,10 +470,7 @@ impl Engine {
     /// At the start of any turn: the messages that wait for the item are taken, to be told to its agent before
     /// what started the turn. Gives the text to put first and the messages, when there are any.
     fn messages_at_turn_start(&self, task_id: i64) -> Option<(String, Vec<Value>)> {
-        if !self.receives(task_id) {
-            return None;
-        }
-        let waiting = self.waiting_for(task_id);
+        let waiting = self.given_now(task_id);
         let given = self.take_all(&waiting);
         if given.is_empty() {
             return None;
@@ -482,13 +495,13 @@ impl Engine {
 
     /// `read_messages`: every message that waits for the caller's item, given now.
     pub(super) fn read_messages(&self, caller: &Caller) -> R<String> {
-        if !self.receives(caller.task_id) {
+        let waiting = self.given_now(caller.task_id);
+        if waiting.is_empty() && !self.receives(caller.task_id) {
             return Ok(
                 "No agent messages yours (its file says messages: send); none are given to it."
                     .into(),
             );
         }
-        let waiting = self.waiting_for(caller.task_id);
         let mut given = Vec::new();
         let mut failed = None;
         for m in &waiting {
@@ -522,9 +535,8 @@ impl Engine {
             // News kept as new across a restart while messaging is off must be held, or `leads_tick` never sees it
             // once messaging comes back.
             self.lead_hold_waiting(task_id);
-            return;
         }
-        let waiting = self.waiting_for(task_id);
+        let waiting = self.given_now(task_id);
         // News for a project's coordinator goes through its own look first (`leads.rs`): the check that something
         // changed since it last looked, and the day's limit. Any other message that wakes it takes the news along.
         if waiting

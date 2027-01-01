@@ -29,8 +29,9 @@ have been quiet for too long. An ask always reaches you.
 An item you put aside (below) tells you nothing until it is back. When its time has come, one notification says so.
 
 Each is written once, where it happens, so a restart tells nothing again. One that tells of what is settled since
-counts as read by itself: an ask answered, or cancelled when its turn was stopped or cut, a choice between two
-versions of a file once it is made, and an item told ready, failed, interrupted or made that has since been merged,
+counts as read by itself: an ask answered, or cancelled when its turn was stopped or cut, a held message once you
+let it go or dropped it, or its item ended, one to another project once you decided it, a choice between two versions of a
+file once it is made, and an item told ready, failed, interrupted or made that has since been merged,
 discarded or set to work again. A turn you stopped yourself tells you nothing. A notification about what you have open in front of you (the item's page, the team chat) counts as read
 at once. Workroom keeps the newest 500.
 

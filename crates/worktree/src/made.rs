@@ -324,7 +324,7 @@ pub fn amend(dir: &Path) -> Result<String, String> {
 }
 
 /// Move the task's worktree, and its branch, from `from` to `to`, a commit made from it. What is not committed there
-/// stays, and the move is refused where it would write over that.
+/// stays, and the move is refused where it would write over that, also over a file that an ignore rule leaves out.
 pub fn forward(worktree: &Path, from: &str, to: &str) -> Result<(), String> {
     if let Some(what) = in_progress(worktree) {
         return Err(format!("the task's worktree has {what} in progress"));
@@ -335,6 +335,7 @@ pub fn forward(worktree: &Path, from: &str, to: &str) -> Result<(), String> {
     if from == to {
         return Ok(());
     }
+    move_keeps_the_copys(worktree, to)?;
     git(worktree, &["reset", "--keep", "--quiet", to]).map(|_| ())
 }
 

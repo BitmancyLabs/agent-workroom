@@ -101,7 +101,8 @@ terminal. Workroom's commits are not signed.
 **Finish: add to main** (the button names your base branch) is a local `git merge` into the branch that is checked out
 in your project folder. Workroom does not take it back; git can revert it. Afterwards the task's worktree is removed and
 its branch deleted, since the base branch holds the work. A worktree with anything in it that is not committed stays;
-build output such as `__pycache__` does not count. A discarded task's branch stays.
+build output such as `__pycache__` does not count. A discarded task's branch stays. If you
+delete it, work that is not in the base branch is gone; a message to the task says so and starts it again from there.
 
 **Update from main** brings newer work of the base branch into the task before you finish.
 

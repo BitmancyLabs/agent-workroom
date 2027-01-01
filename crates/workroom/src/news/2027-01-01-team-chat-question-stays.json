@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "03:02",
+  "kind": "fixed",
+  "title": "The last agent of a team chat knows what you asked",
+  "body": "When several agents answered you at length, the last one in line was no longer told your question and answered its teammates instead. Now your newest message is always passed on whole.",
+  "open": "",
+  "moved": []
+}

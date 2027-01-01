@@ -2,7 +2,7 @@
 What the parts share is in flowlib.py, and what this shares with the other checks of a workflow's command is in
 flow_command_waits.py."""
 import json
-from flowlib import check, idle, rested, says, step_yaml
+from flowlib import check, idle, new_repo, rested, says, step_yaml
 from flow_command_waits import bench
 
 BLUE, FIRST, FILE = "make the title blue", "the first words", "words of the first file"
@@ -160,7 +160,8 @@ def command_said(base, others):
     piece("the order in which words were said", in_order)
 
     def refused_and_restarted():
-        holder = hold()
+        # In a project of its own: a pause stops the commands that run in the paused one.
+        holder = hold(project=h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-cs-holder"))})["id"])
         t, closed, later = written("Refused"), written("Closed meanwhile"), blue("Closed, with words")
         for x in (t, closed, later):
             stop(x)

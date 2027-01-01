@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "03:02",
+  "kind": "fixed",
+  "title": "A check you stopped never counts as passed",
+  "body": "In a task that changes several projects, a check stopped between two of them was shown as passed, though one was never looked at. Now it says that it was stopped. Discarding a task also ends its check, so others need not wait for it.",
+  "open": "",
+  "moved": []
+}

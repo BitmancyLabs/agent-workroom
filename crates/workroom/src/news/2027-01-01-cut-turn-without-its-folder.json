@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "02:55",
+  "kind": "fixed",
+  "title": "A project folder that is away holds up nobody else",
+  "body": "With a limit on how many turns run at once, a turn that a restart cut kept its place while its project's folder was away, such as on a drive that is not connected, and other projects waited. Now they go on, and that turn does too once the folder is back.",
+  "open": "",
+  "moved": []
+}

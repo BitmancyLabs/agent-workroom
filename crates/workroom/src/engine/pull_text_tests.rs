@@ -168,6 +168,13 @@ fn what_the_person_pressed_finish_on_is_what_is_sent() {
     // The draft changed after it was shown: nothing is sent.
     let shown = json!({"draft": ask["draft"]});
     o.drafts(t, "Count thrice", "Why: once was wrong.").unwrap();
+    // A call that gives no text, or gives it under another name, leaves the draft as it is.
+    let unnamed = json!({"title": "Count", "body": "New"});
+    let turn = o.turn(t, "running", "");
+    let said = o.p.e.pull_text_call(t, turn, &unnamed).unwrap_err();
+    assert!(said.text.starts_with("text:"), "{}", said.text);
+    let over = "UPDATE turns SET state = 'done' WHERE id = ?1";
+    o.p.e.db(|c| db::exec(c, over, params![turn])).unwrap();
     let no = o.finish_with(t, shown).unwrap_err();
     assert_eq!((no.status, o.pulls().len()), (409, 0));
     let shown = json!({"draft": o.asks(t)["draft"]});

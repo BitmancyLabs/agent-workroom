@@ -84,6 +84,7 @@ mod base_remote;
 mod before_start;
 mod begun_from;
 mod big_copy;
+mod branch_gone;
 mod budgets;
 mod cargos;
 mod chat_files;
@@ -107,6 +108,7 @@ mod copilot_login;
 mod copy_unread;
 mod cut_before;
 mod cut_runs;
+mod cut_start;
 pub mod cuts;
 mod discard_keeps;
 mod disk_room;
@@ -141,6 +143,7 @@ mod kept;
 mod kept_for_me;
 mod kept_lines;
 mod kept_places;
+mod kept_save;
 mod key_sent;
 mod lapses;
 mod later;
@@ -233,6 +236,9 @@ mod same_files;
 mod sandbox_room;
 mod saved;
 mod scratch;
+// Only its tests use it, until a program is started that it reads.
+#[cfg_attr(not(test), expect(dead_code))]
+mod searcher;
 mod server_off;
 mod services;
 mod serving;
@@ -290,6 +296,7 @@ mod workspaces;
 mod writer;
 pub use accounts::Afresh;
 use proxy::Proxy;
+pub(crate) use tasks::stopped;
 
 /// The longest line taken from the agent. A longer one ends the turn.
 const MAX_LINE: usize = 16 << 20;
@@ -1254,6 +1261,8 @@ pub struct Engine {
     checking: Mutex<HashMap<i64, Option<check::AskedBy>>>,
     /// The checks a person can end now, by their task: set, the check ends (`Engine::stop_check`).
     check_stops: Mutex<HashMap<i64, check::Stop>>,
+    /// The tasks whose copies are being made, and by how many at once (`cut_start.rs`).
+    copies_made: Mutex<HashMap<i64, usize>>,
     /// Tasks whose quick check Workroom runs after a turn now (`quick_after.rs`). Never in `checking`: it is no check.
     quick_after: Mutex<HashMap<i64, quick_after::Runs>>,
     /// Held while one of these is looked for and begun, so that one work never gets two.

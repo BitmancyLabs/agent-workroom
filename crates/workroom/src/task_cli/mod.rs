@@ -17,6 +17,7 @@ use crate::engine::whose_move::{self, Driver};
 pub(crate) mod client;
 mod keep;
 pub(crate) mod said;
+mod stop;
 mod words;
 
 use client::{Client, Refused};
@@ -155,6 +156,13 @@ const COMMANDS: &[Command] = &[
         valued: &[],
         switches: &["--stop"],
         run: check,
+    },
+    Command {
+        name: "stop",
+        usage: "TASK",
+        valued: &[],
+        switches: &[],
+        run: stop::stop,
     },
     Command {
         name: "finish",

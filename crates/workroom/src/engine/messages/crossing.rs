@@ -131,35 +131,23 @@ impl Engine {
         self.kept_by_a_limit(task_id)
     }
 
-    /// The limit that keeps a task's messages inside its project, if one does: of everything that holds the task, and of
-    /// what holds the project it is in now, which may have gone to another organization since the task was made. The
+    /// The limit that keeps a task's messages inside its project, if one does, of everything that holds the task. The
     /// setting's own word `project` is none: past it a message may go with the person's yes. What cannot be read keeps
     /// them in.
     pub(super) fn kept_by_a_limit(&self, task_id: i64) -> Option<&'static str> {
-        let held = self.task(task_id).and_then(|task| {
-            let project = match task.lead_of {
-                0 => task.project_id,
-                led => led,
-            };
-            let project = self.project(project)?;
-            let now = self.holds_project(&self.agents(), project.folder());
-            Ok([self.holds_task(&task)?, now])
-        });
-        let Ok(held) = held else {
+        let Ok(held) = self.task(task_id).and_then(|task| self.holds_task(&task)) else {
             return Some("what its agent may do could not be read");
         };
-        if held
-            .iter()
-            .all(|h| h.reach(MESSAGES_REACH, "goal") == "goal")
-        {
+        if held.reach(MESSAGES_REACH, "goal") == "goal" {
             return None;
         }
-        let by_org = |h: &holds::Holds| h.org.limit(MESSAGES_REACH).is_some_and(|w| w != "goal");
-        Some(if held.iter().any(by_org) {
-            "its organization keeps its agents' messages inside their project"
-        } else {
-            "its workspace keeps its agents' messages inside their project"
-        })
+        Some(
+            if held.org.limit(MESSAGES_REACH).is_some_and(|w| w != "goal") {
+                "its organization keeps its agents' messages inside their project"
+            } else {
+                "its workspace keeps its agents' messages inside their project"
+            },
+        )
     }
 
     /// May the agent at work on a task ask to message another project at all?

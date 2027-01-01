@@ -1,5 +1,6 @@
 //! A person's word to a task on a workflow: a comment that sets the step's actions off, and a chosen outcome.
 
+use super::super::pull_stands::IN_STEP_SINCE;
 use super::*;
 pub(super) use crate::engine::words_kept::choice_told;
 
@@ -16,7 +17,7 @@ fn without_ahead(preface: &str, ahead: &str) -> String {
 }
 
 /// Whether these words stand in the text as whole paragraphs.
-fn has_paragraphs(text: &str, words: &str) -> bool {
+pub(in crate::engine) fn has_paragraphs(text: &str, words: &str) -> bool {
     format!("\n\n{}\n\n", text.trim()).contains(&format!("\n\n{}\n\n", words.trim()))
 }
 
@@ -103,6 +104,10 @@ impl Engine {
         extra: &composer::Extra,
     ) -> R<()> {
         let task_id = claim.task_id;
+        // What an earlier message had still to tell first goes with this one. The step's words stand before it, so it is
+        // no command of the agent's.
+        let mut extra = extra.clone();
+        let first = self.with_told_first(task_id, "", &mut extra)?;
         let mut entry = json!({"step": task["step"], "text": clip_clean(text, 2000), "attachments": extra.shown()});
         extra.count_marks(&mut entry);
         self.rec("person", "task.comment", &subject(task_id), entry)
@@ -110,25 +115,28 @@ impl Engine {
         let mut said = json!({"text": format!("You wrote: {}", clip(text, 2000)), "comment": true, "by": "person"});
         extra.show_marks(&mut said);
         self.emit(task_id, 0, "note", said);
+        self.first_was_told(task_id, 1, &first);
         let mut chain = Chain::new(Cause::person("comment"));
-        chain.comment = Some((text.to_string(), extra.clone()));
+        chain.comment = Some((text.to_string(), extra));
         self.flow_go_with(claim, "comment", chain);
         Ok(())
     }
 
     /// What the person said with an outcome or a move, and no agent was told, goes with the turn of their next message,
     /// ahead of it. Gives those words, for [`Self::choice_went`]. Not with what Workroom asks for itself: that turn is
-    /// told nothing of what the person said for the next one.
+    /// told nothing of what the person said for the next one. Nor with a command of the agent's (`/compact`), which words
+    /// before it would make a message.
     pub(in crate::engine) fn choice_with_message(
         &self,
         task_id: i64,
+        text: &str,
         extra: &mut composer::Extra,
     ) -> Option<String> {
         // A message older than they are is told between them and what came before it (`begin_in`), which is told there alone.
         if let Some(ahead) = extra.ahead.as_ref().filter(|a| !a.is_empty()) {
             extra.preface = without_ahead(&extra.preface, ahead);
         }
-        if extra.ask != crate::engine::writer::Ask::Nothing {
+        if extra.ask != crate::engine::writer::Ask::Nothing || rest::is_agent_command(text) {
             return None;
         }
         let told = choice_told(&self.flow_kept(task_id, "choice"))?;
@@ -143,6 +151,14 @@ impl Engine {
                 .join("\n\n");
         }
         Some(told)
+    }
+
+    /// The words told ahead of a message, without those of a choice that [`Self::choice_with_message`] put there.
+    pub(in crate::engine) fn without_choice(&self, task_id: i64, preface: &str) -> String {
+        match choice_told(&self.flow_kept(task_id, "choice")) {
+            Some(told) => without_ahead(preface, &told),
+            None => preface.to_string(),
+        }
     }
 
     /// The turn `turn` of that message began: its agent was told `told`, and the next one is not told it again. What the
@@ -236,7 +252,7 @@ impl Engine {
             self.db(|c| {
                 db::exec(
                     c,
-                    "UPDATE tasks SET step_ts = CAST(strftime('%s', 'now') AS INTEGER), step = ?1, visits = ?2, flow = ?3 WHERE id = ?4",
+                    &format!("UPDATE tasks SET step_ts = {IN_STEP_SINCE}, step = ?1, visits = ?2, flow = ?3 WHERE id = ?4"),
                     params![to, visits.to_string(), flow, task_id],
                 )
             })?;

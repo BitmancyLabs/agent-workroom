@@ -471,7 +471,8 @@ filled into the field if that is empty; an account you edit keeps what it has, w
   either. A plain HTTP server is reached through the sandbox's own address, which the proxy outside joins to your
   server; the agent is never told the server's address. The proxy reads each request to it and passes on only those
   for the account's own model: one that names another model, or that asks the server to load, fetch or drop one, is
-  refused (403), so an agent does not fill your server's memory with a second model beside the one you chose. An HTTPS server is the one place on the task's network list,
+  refused (403), so an agent does not fill your server's memory with a second model beside the one you chose. A
+  task's long requests share 64 MB of room while they are on their way: one that finds none waits. An HTTPS server is the one place on the task's network list,
   and its certificate must be one Claude Code accepts (it carries its own list of authorities, so a self-signed
   certificate does not pass). A server on this machine is named by its address (`127.0.0.1`) or `localhost`:
   another name that resolves to this machine is not joined to it.
@@ -634,11 +635,14 @@ survives a restart, and starts nothing while Workroom waits to restart.
 
 The task, the lists and the board say where it stands ("Waiting for room: 2 ahead of it") and what it waits for. On the
 task or its card you can let it go first, start it now anyway, or take it out of the line; Stop and Discard take it out
-too. A message you take out of the line is kept in the task and not sent. A workflow's step that waits for its
+too. A message you take out of the line is kept in the task and not sent. Of several, the first on the page goes when the
+place comes. What a message that took a finished task up again has to tell its agent (how its branch stands now) goes with
+the first message that is sent after all, once. A workflow's step that waits for its
 account's usage limit says "resting until" and has none of these buttons, nor has a turn that the limit cut. A turn that
 you started and a message you wrote keep them, and the line says until when the account rests. A paused project, [a paused
 agent](#pause-an-agent), or an account that rests after its usage limit, keeps its tasks' places and holds up nobody behind them; nor does a turn that a restart cut while
-its account rests. A turn that waits for your answer still runs, and keeps its room until you answer or stop it. A budget is asked when the task's turn
+its account rests, or while its project's folder can't be read (a drive that is not connected, say): that turn goes on by
+itself once the folder is back and there is room, before newer work. A turn that waits for your answer still runs, and keeps its room until you answer or stop it. A budget is asked when the task's turn
 comes, and refuses it then as it would any start.
 
 Quick chats, team chats and a project's coordinator never wait for room, though they do wait for an agent you paused (a turn of the coordinator's own may wait for [the
@@ -1332,7 +1336,9 @@ another's. A quick chat has no project of yours, so it is in the built-in organi
 starts it names one (`"org": "newsroom"`). It may run as every account its organization may use, one that is for that
 organization alone among them, and a project's coordinator, which talks in a quick chat, as those of the project's
 organization. A task keeps the organization it was made in: putting its project in
-another one later changes the next task, not this one.
+another one later changes the agents and notes of the next task, not of this one. The limits are the exception: a task is
+held to those of both, and to those of the other projects it changes, the stricter of each, from its next step on, and "Why it works this way" on the task says which
+holds a value back. A quick chat of an organization that was removed is held to the built-in one's.
 
 A project that goes to another organization leaves behind what you allowed for good in the one it was in. Its "always
 allow" answers and those of its tasks are taken out, so each is asked again; a folder shared between it and a project of

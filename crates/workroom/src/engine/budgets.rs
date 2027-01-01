@@ -288,6 +288,15 @@ fn allowed_words(left: i64, which: &str, in_period: bool, over: bool, go_on: &st
     )
 }
 
+/// Whether a budget is one of the organization `org`, or of the computer's: it counts neither another one nor an account
+/// only others may use.
+fn counts_in(agents: &settings::Agents, b: &Budget, org: &str) -> bool {
+    match &b.scope {
+        budgets::Scope::Account(id) => agents.may_use(id, org),
+        _ => org_of_budget(agents, b).is_none_or(|of| of == org),
+    }
+}
+
 impl Engine {
     /// How the person goes on once more turns are allowed for `item`, or, with 0, for whatever the budget counts: that names
     /// no item, so where any keeps what they said, the words say what is so for each.
@@ -797,6 +806,18 @@ impl Engine {
 
     // ------------------------------------------------------------------ the API
 
+    /// The machine's checks without those of the budgets of other organizations than `org`.
+    pub(super) fn without_others_budgets(&self, checks: &mut Vec<crate::checks::Check>, org: &str) {
+        let agents = self.agents();
+        let others: Vec<String> = agents
+            .budgets
+            .iter()
+            .filter(|b| !counts_in(&agents, b, org))
+            .map(|b| format!("{}: ", b.id))
+            .collect();
+        checks.retain(|c| c.name != "budget" || !others.iter().any(|b| c.words.starts_with(b)));
+    }
+
     /// `GET /api/budgets`: each budget with how much of it is used in its period now. Asked for one organization, not
     /// those that count another or an account only others may use, which are `elsewhere`, a number.
     pub fn budgets_view(&self, org: Option<&str>) -> R<Value> {
@@ -804,11 +825,7 @@ impl Engine {
         let now = now();
         let mut out = Vec::new();
         let placing = org.map(|org| self.placing(org)).transpose()?;
-        let counts_here = |b: &Budget| match (org, &b.scope) {
-            (None, _) => true,
-            (Some(org), budgets::Scope::Account(id)) => agents.may_use(id, org),
-            (Some(org), _) => org_of_budget(&agents, b).is_none_or(|of| of == org),
-        };
+        let counts_here = |b: &Budget| org.is_none_or(|org| counts_in(&agents, b, org));
         let places = places_of(&agents);
         let names = match agents.budgets.iter().any(|b| asks_where(&b.scope)) {
             true => Some(self.budget_names(&agents)?),

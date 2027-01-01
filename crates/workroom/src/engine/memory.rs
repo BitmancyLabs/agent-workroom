@@ -96,6 +96,10 @@ pub(super) fn file_name(raw: &str) -> Result<String, String> {
     }
 }
 
+/// What a `memory_write` with no `text`, or with it under another name, is told: read as "", it would empty the file.
+const NO_TEXT: &str =
+    "text: say the file's whole new text (\"\" empties the file); nothing was changed";
+
 /// The name an agent gave a memory tool: `name`, or `file` when `name` is not given. Both given and different is refused.
 fn given_name(args: &Value) -> Result<String, String> {
     let field = |key: &str| args.get(key).and_then(Value::as_str);
@@ -465,7 +469,6 @@ impl Engine {
             .memory_project(task_id)
             .filter(|_| self.memory_for(task_id))
             .ok_or_else(|| no(404, format!("there is no tool {tool:?} here")))?;
-        let arg = |key: &str| args[key].as_str().unwrap_or("");
         match tool {
             "memory_list" => {
                 let files = self.memory_list_of(project_id);
@@ -494,6 +497,10 @@ impl Engine {
                 Ok(format!("{head}\n\n{text}"))
             }
             "memory_write" | "memory_delete" => {
+                let text = args["text"].as_str();
+                if tool == "memory_write" && text.is_none() {
+                    return Err(no(400, NO_TEXT));
+                }
                 if !CHANGES.one_more(turn_id) {
                     return Err(no(
                         429,
@@ -506,7 +513,8 @@ impl Engine {
                 let writer = Writer::Agent(task_id, &actor);
                 if tool == "memory_write" {
                     let name = given_name(args).map_err(|e| no(400, e))?;
-                    let made = self.memory_save(project_id, &name, arg("text"), writer)?;
+                    let made =
+                        self.memory_save(project_id, &name, text.unwrap_or_default(), writer)?;
                     let long = match made {
                         Some(count) if count > WARN_FILES => {
                             format!(" The memory now holds {count} files: {ONE_FILE}.")
@@ -714,6 +722,56 @@ mod tests {
             let props = tools[i]["inputSchema"]["properties"].as_object().unwrap();
             assert!(props.contains_key("name") && !props.contains_key("file"));
         }
+    }
+
+    /// A call that gives no text, or gives it under another name, leaves the note as it is.
+    #[test]
+    fn a_write_with_no_text_empties_no_note() {
+        let dir = testdir::TestDir::new("wr", "memory-no-text");
+        let e = crate::engine::tests::engine_in(&dir, "");
+        let (project, task) = e
+            .db(|c| {
+                let p = project_folder::for_a_test(c, "p", "/nonexistent/memory-no-text")?;
+                let t = db::insert(
+                    c,
+                    "INSERT INTO tasks (project_id, title, prompt, state, created_ts) VALUES (?1, 't', 'p', 'idle', 1)",
+                    params![p],
+                )?;
+                Ok((p, t))
+            })
+            .unwrap();
+        e.memory_save(
+            project,
+            "MEMORY.md",
+            "- [Deploy](deploy.md): how we deploy",
+            Writer::Person,
+        )
+        .map_err(|e| e.text)
+        .unwrap();
+        let call = json!({"name": "MEMORY.md", "content": "- [Deploy](deploy.md): how we deploy\n- [Tests](tests.md): how we test"});
+        let said = e.memory_call(task, 1, "memory_write", &call);
+        let kept = e
+            .memory_file(project, "MEMORY.md")
+            .map_err(|e| e.text)
+            .unwrap()
+            .0;
+        assert!(
+            kept.contains("how we deploy"),
+            "the index is now {kept:?}, and the agent was told {:?}",
+            said.as_ref().map_err(|e| &e.text)
+        );
+        assert!(said.unwrap_err().text.starts_with("text:"));
+        // One that says so empties it.
+        e.memory_call(
+            task,
+            1,
+            "memory_write",
+            &json!({"name": "MEMORY.md", "text": ""}),
+        )
+        .map_err(|e| e.text)
+        .unwrap();
+        let kept = e.memory_file(project, "MEMORY.md");
+        assert_eq!(kept.map_err(|e| e.text).unwrap().0, "");
     }
 
     #[test]

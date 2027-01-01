@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "02:52",
+  "kind": "fixed",
+  "title": "The answer to a request always reaches the agent that asked",
+  "body": "A task can ask another goal for work and wait for the answer. An agent set to take no messages from other agents never got that answer, and its task stood still. Now it is given the answer and goes on.",
+  "open": "",
+  "moved": []
+}

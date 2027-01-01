@@ -75,7 +75,6 @@ crates/workroom/src/engine/intake.rs hook_receive 160
 crates/workroom/src/engine/leads.rs lead_start 140
 crates/workroom/src/engine/leads.rs project_status 160
 crates/workroom/src/engine/leads.rs set_coordinator 130
-crates/workroom/src/engine/levels.rs project_levels 110
 crates/workroom/src/engine/links.rs add_link 110
 crates/workroom/src/engine/made.rs made_after_turn 110
 crates/workroom/src/engine/made.rs made_at_finish 160
@@ -109,7 +108,6 @@ crates/workroom/src/engine/recover.rs bring_back_turn 170
 crates/workroom/src/engine/referred.rs task_summary 160
 crates/workroom/src/engine/requests.rs request_ended 120
 crates/workroom/src/engine/rest.rs resume_tick 200
-crates/workroom/src/engine/rooms.rs room_catch_up 120
 crates/workroom/src/engine/rooms.rs room_next 180
 crates/workroom/src/engine/rooms.rs room_say 120
 crates/workroom/src/engine/rooms.rs room_turn_over 120
@@ -122,7 +120,7 @@ crates/workroom/src/engine/suggestions.rs suggest 110
 crates/workroom/src/engine/task_times.rs task_times 130
 crates/workroom/src/engine/task_times.rs waits_said 110
 crates/workroom/src/engine/tasks.rs add_project 110
-crates/workroom/src/engine/tasks.rs reopen 180
+crates/workroom/src/engine/tasks.rs reopen 160
 crates/workroom/src/engine/tasks.rs update_now 350
 crates/workroom/src/engine/tasks.rs went_in 140
 crates/workroom/src/engine/turn/begin.rs begin_turn_steps 230

@@ -380,8 +380,7 @@ impl Engine {
     }
 
     /// The turns that take room now, by task: those that run, those a restart cut and that go on by themselves (they
-    /// keep their place, unless their account rests: they go on at its reset, and hold up nobody until then), and the
-    /// starts under way.
+    /// keep their place, but hold up nobody while they can't: [`Engine::cut_keeps_place`]), and the starts under way.
     fn using(&self, room: &Room) -> R<HashMap<i64, Use>> {
         let back: Vec<i64> = lock(&self.bringing).keys().copied().collect();
         let mut cut = self.db(|c| {
@@ -390,15 +389,12 @@ impl Engine {
                 "SELECT r.task_id, r.extra, '' AS account, \
                  (SELECT t.read_only FROM turns t WHERE t.session_id = r.session_id ORDER BY t.id DESC LIMIT 1) AS read_only, \
                  (SELECT t.tries FROM turns t WHERE t.session_id = r.session_id ORDER BY t.id DESC LIMIT 1) AS tries \
-                 FROM resume_after_limit r WHERE r.why = 'restart' AND r.held = 0 AND r.tries = 0",
+                 FROM resume_after_limit r WHERE r.why = 'restart' AND r.held = 0 AND r.tries = 0 \
+                 AND NOT EXISTS (SELECT 1 FROM turn_line l WHERE l.task_id = r.task_id)",
                 [],
             )
         })?;
-        cut.retain(|r| {
-            let task_id = r["task_id"].as_i64().unwrap_or(0);
-            self.would_rest(task_id, &composer::Extra::stored_in(r))
-                .is_none()
-        });
+        cut.retain(|r| self.cut_keeps_place(r));
         // Read after the cut ones, so that one that starts between the two reads is in this one.
         let rows = self.db(|c| {
             let mut rows = db::rows(c, RUNS_NOW, [])?;
@@ -431,6 +427,18 @@ impl Engine {
         }
         using.extend(room.taking.iter().map(|(t, u)| (*t, u.clone())));
         Ok(using)
+    }
+
+    /// Whether a turn that a restart cut goes on at once, and so keeps its place. One whose start was refused once
+    /// (`tries`) does not, nor one that goes after what stands in the line for its task, which may wait for that very
+    /// place: both are left out by [`Engine::using`]. Nor does one whose account rests, until the reset, or whose
+    /// folder git can't read (`copy_unread.rs`), until that is back. Each asks for room like any other then, from the front.
+    fn cut_keeps_place(&self, row: &Value) -> bool {
+        let task_id = row["task_id"].as_i64().unwrap_or(0);
+        self.unread_told(task_id).0.is_empty()
+            && self
+                .would_rest(task_id, &composer::Extra::stored_in(row))
+                .is_none()
     }
 
     fn line_entries(&self) -> R<Vec<Entry>> {
@@ -842,10 +850,11 @@ impl Engine {
         // What the person said is kept with the item, not with a step's turn that may never begin.
         let apart = w.extra.apart.as_deref();
         let own = apart.map_or((w.prompt, w.preface), |a| (a.prompt.as_str(), ""));
-        let stored = apart
-            .map_or(w.extra, |a| &a.extra)
-            .stored_whole()
-            .to_string();
+        let mut stored = apart.map_or(w.extra, |a| &a.extra).stored_whole();
+        if message && apart.is_none() {
+            stored["preface"] = json!(self.kept_with_message(w.task_id, own.1)?);
+        }
+        let stored = stored.to_string();
         let queued = match w.extra.queued {
             Some(q) => q,
             None if message => {
@@ -2275,13 +2284,52 @@ mod tests {
             from_line: true,
             ..Default::default()
         };
-        assert!(e.out_of_line(a.0).unwrap());
-        assert!(!e.out_of_line(a.0).unwrap());
+        assert_eq!(e.stop(a.0).unwrap()["stopped"], json!(["turn_line"]));
+        assert_eq!(e.stop(a.0).unwrap_err().status, 409);
         // A start that was on its way from the line gets no place any more.
         assert!(e.place(a.0, "claude", true, &from_line).is_err());
         assert_eq!(e.queued(a.0).unwrap()[0]["held"], 1);
         e.send_queued(a.0);
         assert_eq!(e.queued(a.0).unwrap().len(), 1);
+    }
+
+    /// A message that reopened a finished task, whose agent is to be told how its branch stands now: taken out of the line
+    /// and sent later, the agent is told that still.
+    #[test]
+    fn a_message_taken_out_of_the_line_keeps_what_its_agent_is_told_first() {
+        let (_dir, e) = engine("turn-line-out-told", "[machine]\nturns = \"1\"\n");
+        let (task_id, sid) = task(&e);
+        let extra = composer::Extra {
+            message: true,
+            ..Default::default()
+        };
+        // As `take_message` starts it after `reopen`, with no room: `wait_in_line` gives the words apart.
+        e.line_up(&Waiting {
+            sid,
+            task_id,
+            prompt: "one more thing",
+            by: "person",
+            preface: "Your earlier work in this task was merged into main.",
+            extra: &extra,
+            account: "claude",
+            access: Access::Writes,
+        })
+        .unwrap();
+        assert!(e.out_of_line(task_id).unwrap());
+        let row = e
+            .db(|c| {
+                db::one(
+                    c,
+                    "SELECT * FROM queued WHERE task_id = ?1",
+                    params![task_id],
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            composer::Extra::whole_in(&row).preface,
+            "Your earlier work in this task was merged into main."
+        );
     }
 
     #[test]
@@ -2302,6 +2350,106 @@ mod tests {
         assert_eq!(order(&e), [b.0], "nothing of it goes by itself");
         assert_eq!(e.queued(a.0).unwrap()[0]["text"], "the first");
         assert_eq!(e.line_as_shown()[&b.0]["for"], "", "the next one starts");
+    }
+
+    /// Two messages wait with the task's place in the line, and the person puts the second in front: it goes first.
+    #[test]
+    fn a_message_moved_to_the_front_goes_first_when_the_place_in_the_line_comes() {
+        let (_dir, e) = engine("turn-line-moved-message", "[machine]\nturns = \"1\"\n");
+        let a = task(&e);
+        for text in ["first do this", "then that"] {
+            let extra = composer::Extra {
+                message: true,
+                ..Default::default()
+            };
+            line_up(&e, a, text, "person", extra);
+        }
+        let second = e.queued(a.0).unwrap()[1]["id"].as_i64().unwrap();
+        e.queued_move(a.0, second, &json!({"to": 0})).unwrap();
+        assert_eq!(
+            e.queued(a.0).unwrap()[0]["text"],
+            "then that",
+            "as it is shown"
+        );
+        let its = e.line_entry(a.0).unwrap().row["queued"].as_i64().unwrap();
+        let goes = e.next_message(a.0, its, false).unwrap().unwrap();
+        assert_eq!(goes["text"], "then that", "as it goes");
+        // Back behind the other, and a move of one that leaves the first where it is.
+        e.queued_move(a.0, second, &json!({"to": 1})).unwrap();
+        let first = e.queued(a.0).unwrap()[0]["id"].as_i64().unwrap();
+        let its = || e.line_entry(a.0).unwrap().row["queued"].as_i64().unwrap();
+        assert_eq!(its(), first);
+        line_up(
+            &e,
+            a,
+            "and this",
+            "person",
+            composer::Extra {
+                message: true,
+                ..Default::default()
+            },
+        );
+        e.queued_move(a.0, second, &json!({"to": 2})).unwrap();
+        assert_eq!(its(), first);
+    }
+
+    /// A task in the line with three messages: one that a failed turn holds back, then M, which has the place, and N.
+    fn one_held_back(name: &str) -> (testdir::TestDir, Arc<Engine>, (i64, i64), [i64; 3]) {
+        let (dir, e) = engine(name, "[machine]\nturns = \"1\"\n");
+        let a = task(&e);
+        e.db(|c| {
+            db::insert(
+                c,
+                "INSERT INTO turns (session_id, prompt, state, started_ts, ended_ts) VALUES (?1, 'p', 'failed', 1, ?2)",
+                params![a.1, now() - 1],
+            )
+        })
+        .unwrap();
+        let k = e
+            .db(|c| composer::queue_message(c, a.0, "held back", "", false))
+            .unwrap();
+        e.db(|c| db::exec(c, "UPDATE queued SET created_ts = created_ts - 5", []))
+            .unwrap();
+        for text in ["M", "N"] {
+            let extra = composer::Extra {
+                message: true,
+                ..Default::default()
+            };
+            line_up(&e, a, text, "person", extra);
+        }
+        let q = e.queued(a.0).unwrap();
+        let id = |i: usize| q[i]["id"].as_i64().unwrap();
+        assert_eq!(id(0), k);
+        let ids = [k, id(1), id(2)];
+        (dir, e, a, ids)
+    }
+
+    /// The message that goes when the place comes.
+    fn goes(e: &Engine, a: (i64, i64)) -> String {
+        let its = e.line_entry(a.0).unwrap().row["queued"].as_i64().unwrap();
+        let goes = e.next_message(a.0, its, false).unwrap().unwrap();
+        goes["text"].as_str().unwrap().to_string()
+    }
+
+    #[test]
+    fn a_message_moved_up_behind_one_that_is_held_back_goes_first() {
+        let (_d, e, a, [_, _, n]) = one_held_back("turn-line-moved-up");
+        assert_eq!(goes(&e, a), "M");
+        e.queued_move(a.0, n, &json!({"to": 1})).unwrap();
+        assert_eq!(goes(&e, a), "N", "the page shows N before M");
+    }
+
+    #[test]
+    fn a_message_moved_down_sends_none_that_is_held_back() {
+        let (_d, e, a, [_, m, _]) = one_held_back("turn-line-moved-down");
+        assert_eq!(goes(&e, a), "M");
+        e.queued_move(a.0, m, &json!({"to": 2})).unwrap();
+        assert_eq!(goes(&e, a), "N", "the held back one must not go");
+        // Nor one that the person took out of the line, moved to the front.
+        let taken_out = "UPDATE queued SET held = 1 WHERE id = ?1";
+        e.db(|c| db::exec(c, taken_out, params![m])).unwrap();
+        e.queued_move(a.0, m, &json!({"to": 0})).unwrap();
+        assert_eq!(goes(&e, a), "N");
     }
 
     /// One held back by a turn that failed does not take the place of one that was taken back.
@@ -2387,10 +2535,8 @@ mod tests {
         assert!(!said[0]["data"].as_str().unwrap().contains("error"));
     }
 
-    #[test]
-    fn a_cut_turn_whose_account_rests_takes_no_room_until_the_reset() {
-        let (_dir, e) = engine("turn-line-cut-rests", "[machine]\nturns = \"1\"\n");
-        let (cut, b) = (task(&e), task(&e));
+    /// The task's turn, cut by a restart: it is to go on by itself.
+    fn cut_by_restart(e: &Engine, cut: (i64, i64)) {
         e.db(|c| {
             db::exec(
                 c,
@@ -2399,6 +2545,13 @@ mod tests {
             )
         })
         .unwrap();
+    }
+
+    #[test]
+    fn a_cut_turn_whose_account_rests_takes_no_room_until_the_reset() {
+        let (_dir, e) = engine("turn-line-cut-rests", "[machine]\nturns = \"1\"\n");
+        let (cut, b) = (task(&e), task(&e));
+        cut_by_restart(&e, cut);
         let ask = || {
             e.place(b.0, "other", true, &composer::Extra::default())
                 .unwrap()
@@ -2421,6 +2574,54 @@ mod tests {
         assert!(ask(), "it starts no sooner than the reset");
         rests(now() - 1);
         assert!(!ask(), "after it, its place is kept again");
+    }
+
+    /// A cut turn whose task's folder git can't read is kept, and each look tries it again: it may be so for days. It starts
+    /// no sooner than that is over, so it must not keep the others of the line waiting until then.
+    #[test]
+    fn a_cut_turn_whose_folder_cannot_be_read_takes_no_room_while_it_waits() {
+        let (_dir, e) = engine("turn-line-cut-unread", "[machine]\nturns = \"1\"\n");
+        e.accept_consent(&crate::consent::hash(&e.facts())).unwrap();
+        let (cut, b) = (task(&e), task(&e));
+        e.db(|c| {
+            db::exec(
+                c,
+                "UPDATE tasks SET worktree = '/nonexistent/copy' WHERE id = ?1",
+                params![cut.0],
+            )
+        })
+        .unwrap();
+        cut_by_restart(&e, cut);
+        for _ in 0..3 {
+            e.resume_tick(now());
+        }
+        assert!(
+            e.waits_for_reset(cut.1),
+            "it is kept until git can read the folder"
+        );
+        assert!(!e.unread_told(cut.0).0.is_empty(), "and the task says so");
+        line_up(&e, b, "b", "person", composer::Extra::default());
+        let all = waits::HoldsAll::default();
+        let said = &e.line_view(&all)[&b.0];
+        assert_eq!(said["for"], "", "another task waits for it: {said}");
+    }
+
+    /// Workroom asked for something itself (two versions of files to combine) before the cut turn went on: that goes
+    /// first, and the cut turn after it. It must not wait for the place of the one that waits for it.
+    #[test]
+    fn a_cut_turn_keeps_no_place_from_what_goes_before_it_in_its_own_task() {
+        let (_dir, e) = engine("turn-line-cut-after-ask", "[machine]\nturns = \"1\"\n");
+        let cut = task(&e);
+        cut_by_restart(&e, cut);
+        let ask = composer::Extra {
+            ask: writer::Ask::Combine,
+            ..Default::default()
+        };
+        line_up(&e, cut, "Combine these.", "workroom", ask);
+        assert!(e.waits_for_reset(cut.1) && e.asks_now(cut.0));
+        let all = waits::HoldsAll::default();
+        let said = &e.line_view(&all)[&cut.0];
+        assert_eq!(said["for"], "", "it waits for its own task's place: {said}");
     }
 
     /// The look reads the line first, and then what holds each turn: a pause that ends in between is over for a turn whose

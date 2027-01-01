@@ -75,6 +75,10 @@ def prompt_files(base, others):
           and h.call("GET", "/api/orgs/default/prompts?path=..%2Fx.md")[0] == 400
           and h.call("GET", "/api/orgs/nobody/prompts")[0] == 404,
           "a prompt that is not there is not found, and a path no step could name is refused")
+    h.ok("POST", "/api/orgs", {"id": "desk", "name": "Desk"})
+    there, never = (h.call("GET", f"/api/orgs/default/prompts?path=orgs%2F{name}%2Forg.md") for name in ("desk", "never"))
+    check(there == (404, {"error": 'there is no prompt "orgs/desk/org.md"'}) and never == (404, {"error": 'there is no prompt "orgs/never/org.md"'}),
+          "a file of another organization is answered like one that is not there", f"{there} {never}")
     got, said = h.call("POST", "/api/orgs/default/prompts", {"path": "prompts/make.md", "text": "Late.\n", "base_sha": sha("old")})
     check(got == 409 and "changed since you read it" in said.get("error", "") and (root / "prompts" / "make.md").read_text() == "Make it.\n",
           "a change made from an old reading is refused", str(said))

@@ -649,7 +649,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    where that is so. Tasks merged earlier are looked at the same way after a
    start and once a day (`workroom.tidy`). The diff of a task whose worktree is gone is read in the project folder; a
    message to it makes worktree and branch again from the base branch. A discarded task's worktree is removed and its
-   branch kept, since its work is nowhere else.
+   branch kept, since its work is nowhere else. Where somebody deleted that branch, a message to the task begins it anew from
+   the base branch too; the person and the agent are told so, for each project, and the change is counted from there
+   (`engine/branch_gone.rs`).
    A Discard lets nothing go before what lies in the task's copies is saved (`engine/discard_keeps.rs`): on the
    branch, or, while two versions of a file are not combined, as one commit beside it on a branch `kept/...`, which
    the conversation, the record and the reopening name. Where that fails the Discard is refused, and names the folder,
@@ -677,7 +679,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    project can't be read only at the person's second press, as the copy may be well again later, and a task whose project
    is gone could never be discarded otherwise. So it is, too, when a task is taken up again or its keep is undone, which
    make the copy again, and at the look at finished tasks. These three leave the folder as it is while the project itself can't be read, for it is
-   well again once the project is back. A folder with nothing in it is deleted. A removal of Workroom's own renames the
+   well again once the project is back. So it is at a start, with a folder that lies where the task's is to go and that no task
+   has written down (a start that was cut after it made the folder, `engine/cut_start.rs`), where files in it are in no commit, or its last commit is on no branch;
+   else it is taken away. A folder with nothing in it is deleted. A removal of Workroom's own renames the
    folder before it deletes a file (`.tN.removing-...`), and only what has such a name is cleared as its leftover. Where the
    move fails, also because the folder is on another disk, nothing is deleted and the reason is said. Nothing clears
    `unreadable-copies/`, and the look at disk room does not count it: a copy with its build output can take gigabytes.
@@ -768,7 +772,13 @@ copy of your files. What it wrote comes back through one checked path, and you r
    leaves out stops the line like an edit of theirs, in a plain folder too. What a cut finish left staged is kept with
    the project (table `finish_half`), whatever becomes of its task. It is taken back when it is exactly what that
    finish staged (`worktree::half_done`); when that cannot be told from an edit of the person's, nothing is touched,
-   and the line stands still and asks, on whichever task is next. `crates/workroom/tests/flow_finish_line.py` walks it.
+   and the line stands still and asks, on whichever task is next. Where the person then says to take it back, each such
+   file is kept as a copy beside itself, or beside the file that its folder becomes again, and what git does not track
+   there is moved to such a place (`worktree::take_back_beside`). A merge that met a clash is taken back at
+   once (`worktree::take_back`), and where git cannot do that, or would delete a file that is in no commit, it is said. In a plain folder, whose history is
+   Workroom's own, the next Finish, the next start and the next save find what is left of it (`finish_half_found`), and of
+   an undo that was cut (`worktree::take_back_undo`); while the folder's disk is away nothing is put back into its empty
+   place. In a repository it is left to the person, as it cannot be told for sure from a merge they began. `crates/workroom/tests/flow_finish_line.py` walks it.
    A project with a copy on github.com may have its finished work go in through a pull request instead
    (`engine/finish_pull.rs`, `projects.finish_by`, `POST /api/projects/N/finish-by`): off until the person turns it on,
    and refused while the project's branch here has work that is not online, or no sign-in here may open pull requests
@@ -1020,7 +1030,7 @@ message to the finished task gives it a copy of each project again, from what is
 | `crates/store` | A second copy of those hashes in SQLite, so that a shortened or rebuilt record shows |
 | `crates/fence` | The sandbox, files in and out, and the environment an agent starts with. Its program is `workroom-fence` |
 | `crates/proxy` | The one way out to the network: tunnels to listed places, for a local-model account the one model server, for an account with an API key the one place its key is for (over TLS the proxy speaks, with the key's header set), and a count of what passed and what was refused. One path, `/.workroom/`, goes to no place: the proxy answers it with Workroom's own function (messages between agents). Also the requests Workroom makes itself for an agent's web search and page reading (`web.rs`), which go through no session's proxy and are held to the public internet ([below](#web-search-and-web-pages)), and its calls of the services a person added |
-| `crates/worktree` | The git a task needs: its own worktree and branch, commits, the diff, and the merge. Finish puts a task on the base branch as one commit (a squash merge, the person's name on it and each agent in a `Co-Authored-By` line, by its program's name, such as "Claude Code", and never by its account's id; "Agent" for a program of the settings' own or an account that is not known any more): the task's branch holds a commit for each of its agent's turns, and what one turn wrote and a later one removed would otherwise stay in the project's history and go with every push. The task's own commits are kept under `refs/workroom/finished/` (never a branch, so no push takes them), its change still reads from them, and a reopened task starts again at the base's tip. For a plain folder (`history.rs`), a repository in Workroom's data folder (`history/`) keeps its history, and every git call on that folder names it by `GIT_DIR` and `GIT_WORK_TREE`, never by anything in the folder: nothing is written there but the work a person keeps. Its config names no work tree, so a task's linked worktree never takes the person's folder for its own. The folder is saved as it is, with the person's name, before a task starts from it, before its work comes back (Finish), before an update and before a reopen (`engine/kept.rs`, `folder.save` in the record), so a merge never walks over an edit of theirs. Each save, and each commit of a task's work, first looks at what the kept repository's exclude file leaves out (`left_out.rs`): a folder is left out only when what is in it shows that a tool made it (`made_by_a_tool`), never for its name, and also when the history holds a file in it (that file's changes are still saved, nothing else in the folder comes in), and what is left out is named on the project's page. That page only reads: it holds no lock a task's start waits for, stops after a few seconds, and says when it did. A file that an ignore rule leaves out is in no save and no commit, and git writes over one without a word: before anything is written into a project's own folder (Finish, keep, the undo of a keep, Update main), in a git project as well, `never_saved.rs` looks for such files where the work would write, and stops with nothing changed, naming them. A file both changed stops the keep with nothing changed until the person chooses for each such file: theirs, the agent's, or both, the agent's then beside theirs as `NAME (agent's version).EXT` (`keeping.rs`). A keep can be undone (`unkeep`): a revert of its merge, so what the person changed after it stays, and refused with nothing changed where they changed since a file the keep brought; the task gets its branch and copy back |
+| `crates/worktree` | The git a task needs: its own worktree and branch, commits, the diff, and the merge. Finish puts a task on the base branch as one commit (a squash merge, the person's name on it and each agent in a `Co-Authored-By` line, by its program's name, such as "Claude Code", and never by its account's id; "Agent" for a program of the settings' own or an account that is not known any more): the task's branch holds a commit for each of its agent's turns, and what one turn wrote and a later one removed would otherwise stay in the project's history and go with every push. The task's own commits are kept under `refs/workroom/finished/` (never a branch, so no push takes them), its change still reads from them, and a reopened task starts again at the base's tip. For a plain folder (`history.rs`), a repository in Workroom's data folder (`history/`) keeps its history, and every git call on that folder names it by `GIT_DIR` and `GIT_WORK_TREE`, never by anything in the folder: nothing is written there but the work a person keeps. Its config names no work tree, so a task's linked worktree never takes the person's folder for its own. The folder is saved as it is, with the person's name, before a task starts from it, before its work comes back (Finish), before an update and before a reopen (`engine/kept.rs`, `folder.save` in the record), so a merge never walks over an edit of theirs. A folder that holds no file now and did at its last save may be the empty place of a disk that is away: nothing is saved from it, started from it or put into it until there is a file in it again (`is_in_place`). Each save, and each commit of a task's work, first looks at what the kept repository's exclude file leaves out (`left_out.rs`): a folder is left out only when what is in it shows that a tool made it (`made_by_a_tool`), never for its name, and also when the history holds a file in it (that file's changes are still saved, nothing else in the folder comes in), and what is left out is named on the project's page. That page only reads: it holds no lock a task's start waits for, stops after a few seconds, and says when it did. A file that an ignore rule leaves out is in no save and no commit, and git writes over one without a word: before anything is written into a project's own folder (Finish, keep, the undo of a keep, Update main), in a git project as well, and before newer work comes into a task's own copy (Update, a start pressed again, a task taken up again), `never_saved.rs` looks for such files where the work would write, and stops with nothing changed, naming them, also one with the same bytes: git would call it the merge's, and delete it when the merge is taken back or the keep undone. Only where a task's copy moves to a commit in one step is such a file in nobody's way. A file both changed stops the keep with nothing changed until the person chooses for each such file: theirs, the agent's, or both, the agent's then beside theirs as `NAME (agent's version).EXT` (`keeping.rs`). A keep can be undone (`unkeep`): a revert of its merge, so what the person changed after it stays, and refused with nothing changed where they changed since a file the keep brought; the task gets its branch and copy back |
 | `crates/agent` | The agent program: which kinds there are and what each needs, how it is shown in the sandbox, what it may do without asking, and the wall around Claude Code's sign-in |
 | `crates/basics` | Small helpers most of it uses: what a name may be, where the data folder and its files are, lists and long texts in a sentence, files written whole or not at all, random bytes |
 | `crates/signin` | Signing in to the page: the password and how it is stored, the backup code for a forgotten one, the kept sign-ins, the limit on wrong guesses and the first-time setup code. It knows of no request: the page's server (`api/gate.rs`) reads the cookie, asks it, and passes its answers on. Where it differs from Latchwise's rules is said at its top |
@@ -1308,7 +1318,7 @@ a second agent of one name gets `-2` ([agents.md](agents.md#named-agents)).
 
 Who the page answers without its password (`api/mod.rs`, `own`): a program of the user who started Workroom, by the
 kernel's table of sockets, whose request is addressed to `127.0.0.1` or `localhost` at the page's port and carries
-no header a proxy adds (`Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Real-IP`). Every other request signs
+no header a proxy adds (`Forwarded`, `X-Forwarded-...`, `X-Real-IP`, `Via`). Every other request signs
 in with the page password, or is refused when there is none. What holds the door before a request is let in:
 
 - **A large body is for a request let in alone.** A request's body is read before it is answered, so one that is
@@ -1911,8 +1921,9 @@ it was before. What is promised of them:
   (`engine/cuts.rs`): a crash, a kill, a power cut. It may be the turn's own doing, so the third in a row of one
   conversation leaves it to the person, with a notification. A restart that was asked for never does, and neither does a
   stop Workroom is told of (SIGTERM, SIGINT, SIGHUP: its service stopped, a reboot, Ctrl+C), which it writes on the
-  turns that run in the moment before it ends (`engine/stopping.rs`, two seconds at most). A check a restart cuts runs
-  again, for whoever asked for it.
+  turns that run in the moment before it ends (`engine/stopping.rs`, two seconds at most). Such a stop also lets what
+  follows a turn that is over be done first (its start again, its check, the bell), five seconds at most. A kill or a power
+  cut in that moment still loses it. A check a restart cuts runs again, for whoever asked for it.
 - **A restart waits for running commands, not for turns.** A restart asked for (`POST /api/restart`: the page, or
   `workroom service restart`) happens when no command that takes long runs any more (a check, a build or test command
   an agent's turn runs in the heavy line, a workflow's command; `engine/check_line.rs`), or after
@@ -2227,7 +2238,8 @@ every session has that server, for `read_web_page` ([below](#web-search-and-web-
   unread. A test in `crates/workroom/tests/flow_messages.py` holds a chain of two stand-in agents answering each other: it is held at the
   fifth message, held again four after a release, and still after a drop.
 - **An agent file narrows, never widens.** A named agent's `messages` (`send`, `receive`, `off`) takes tools or
-  peers away; with `messages.reach` off no file gives them back. A call that waits for an answer holds only the
+  peers away; with `messages.reach` off no file gives them back. One thing is given all the same, also where messages are off: the
+  answer to the agent's own [request](requests.md), which Workroom passes on. A call that waits for an answer holds only the
   proxy's connection for that call, at most 300 seconds, and a turn of its own is never started by the answer.
 - **A question goes through the one gate.** `ask_user` is a request for the person like Claude Code's
   `AskUserQuestion`: one that names the sign-in is refused by the rule every request meets, and the rest are stored,
@@ -2502,7 +2514,9 @@ What is promised of it:
 - **It is asked for one model.** For a plain HTTP server the proxy reads each request (`proxy/src/server.rs`) and
   passes on, unchanged but for `Connection: close`, one that names the account's model or none. One that names
   another, whose body is not a JSON object, or that manages the server's models (load, unload, pull, delete) is
-  refused with 403, and each connection carries one request, so none passes unread behind another. It is a bound on
+  refused with 403, and each connection carries one request, so none passes unread behind another. `model` and `name`
+  count in any letter case, and a value that is no text is refused without being kept. Requests over 1 MB share the room
+  of 64 MB in a session until the server has them, and one that finds none waits. It is a bound on
   the server's memory, not on what is said to it. An HTTPS server is reached by a tunnel, which is not read, so it
   has no such bound; nor has an account with a key. Tests in `crates/proxy/src/tests/server.rs` hold it.
 - **It is never this page.** A server address on this page's own port, on a loopback address, `localhost`, every
@@ -2634,7 +2648,8 @@ is added. This is the one place where the proxy reads what passes and adds to it
   asked over plain HTTP without the key.
 - **What the program sent as a credential does not pass.** `Authorization`, `X-Api-Key`, `Proxy-Authorization`
   and any header of the key's own name are taken out, `Host` is set to the place, and `Upgrade` is taken out so
-  that every request on a connection passes the rewriting. A request whose framing could be read two ways (two
+  that every request on a connection passes the rewriting. At a place with a key so are `Api-Key`, `X-Goog-Api-Key`,
+  `Cookie`, `Proxy-Connection`, `Connection` but for its `close`, and `key` and `access_token` in the query. A request whose framing could be read two ways (two
   lengths, a length and `chunked`, `chunked` on HTTP/1.0, a folded header, a line feed alone, a header's name with
   `_`, which some servers read as `-`, a chunk's line with a carriage return, a NUL or a space in it, a trailer
   after the last chunk) is refused, and so are `TRACE` and `CONNECT`.

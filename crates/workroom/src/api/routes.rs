@@ -529,7 +529,7 @@ fn answer(
         ("GET", ["api", "restart"]) => Ok(engine.restart_view()),
         ("POST", ["api", "restart"]) => restart::ask(engine, &body),
         ("POST", ["api", "restart", "cancel"]) => engine.restart_call_off(),
-        ("GET", ["api", "doctor"]) => engine.doctor_view(),
+        ("GET", ["api", "doctor"]) => engine.doctor_view(org),
         ("GET", ["api", "agent-programs"]) => {
             let fresh = req.query.get("fresh").is_some_and(|v| v == "1");
             engine.agents_view(fresh, org)

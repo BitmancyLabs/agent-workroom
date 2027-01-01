@@ -725,12 +725,13 @@ It starts a new conversation, and is told the item from the beginning, where
   in the step before. For a step that should judge or write without what came earlier.
 
 <a id="a-step-someone-else-must-do"></a>**A step someone else must do.** With `independent_of: [build]` on a step, the
-agent that would take a turn in it is compared with the one whose turn last ended in `build` on this item. It is
-refused when it is the same named agent (or the item's own agent both times), and when it runs the same model where
-both models are known: the model the named agent is set to, or the one its account fixes (a model server's). One
-agent, or one model, does not check its own work. It holds for every turn that starts in the step, the one
+agent that would take a turn in it is compared with the one whose turn was last done in `build` on this item, and with
+every one whose turn there changed the work, however that turn ended (done, stopped by you, failed or cut), also where
+that work could not be committed yet. It is refused when it is the same named agent (or the item's own agent both
+times), and when it runs the same model where both models are known: the model the named agent is set to, or the one its
+account fixes (a model server's). One agent, or one model, does not check its own work. It holds for every turn that starts in the step, the one
 `start_agent` begins and one your message begins; a refused start leaves the item waiting for you with why, and a
-refused message is answered 409. A step no turn has ended in yet stops nothing, and nothing stops you from moving
+refused message is answered 409. A step that no agent worked in yet stops nothing, and nothing stops you from moving
 the item on yourself. Nothing is checked in a workflow that does not say it. In the picture, a step whose agent only
 reads or tries things says so when the same agent wrote the work in a step before it: it then reads its own work, and
 goes on in the conversation it wrote it in.
@@ -1014,6 +1015,13 @@ is not a try.
 
 An item that you finish while it waits for room stays where it is and shows its place in line to finish instead. If it does
 not go in, it is yours to look at. Its workflow still takes it on once there is room, unless its work has changed.
+
+An item that you finish in any other step stays where it is too, until its work is in: in line to finish, and online as a
+pull request. A check of its step that passes, a time limit that runs out, and the end of what blocked it or of the items it
+made neither move it nor start an agent meanwhile. Where it does not go in (you take it out of the line, it does not fit, its
+pull request is closed), its workflow takes up what came due. A check that fails is followed at once: the one that Finish
+waits for, and any while the work waits online. While that waits, a step you move the item to yourself, or one that such a
+failure leads to, does all it says. A Stop ends its wait for a check as well.
 
 An item that waits for room holds no agent and takes nothing. The wait is kept with the item, so a restart changes
 nothing about it or the order. It asks nothing of you: it is not in Needs you, and `workroom task wait` goes on waiting.

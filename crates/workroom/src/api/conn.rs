@@ -1,10 +1,11 @@
 //! One connection to the page: plain TCP, or TLS over it when Workroom serves HTTPS (`crate::https`). Both are read
 //! and written the same way; the times a request is given are set on the TCP connection under it either way.
 
+use std::cell::Cell;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The first byte of a TLS handshake (a record of type "handshake"). No HTTP request starts with it.
 const TLS_HANDSHAKE: u8 = 0x16;
@@ -12,11 +13,54 @@ const TLS_HANDSHAKE: u8 = 0x16;
 pub(super) struct Conn {
     tcp: TcpStream,
     tls: Option<Box<rustls::ServerConnection>>,
+    /// How long one read may take, whole.
+    wait: Cell<Option<Duration>>,
+    /// A read over TLS took too long. A handshake that is not through by then is given up.
+    late: bool,
+}
+
+/// The TCP connection under TLS while one read or write goes on. That may read it many times (each record comes in
+/// pieces, and the handshake is many), and all of them together take no longer than the one read may.
+struct Until<'a> {
+    tcp: &'a mut TcpStream,
+    end: Option<Instant>,
+    late: &'a mut bool,
+}
+
+impl Read for Until<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if let Some(end) = self.end {
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                *self.late = true;
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            self.tcp.set_read_timeout(Some(left))?;
+        }
+        let got = self.tcp.read(buf);
+        *self.late |= matches!(&got, Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut));
+        got
+    }
+}
+
+impl Write for Until<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.tcp.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.tcp.flush()
+    }
 }
 
 impl Conn {
     pub(super) fn plain(tcp: TcpStream) -> Conn {
-        Conn { tcp, tls: None }
+        Conn {
+            tcp,
+            tls: None,
+            wait: Cell::new(None),
+            late: false,
+        }
     }
 
     /// The connection as the browser speaks on it: TLS when its first byte starts a handshake and HTTPS is served,
@@ -37,6 +81,8 @@ impl Conn {
                     Ok(tls) => Conn {
                         tcp,
                         tls: Some(Box::new(tls)),
+                        wait: Cell::new(Some(wait)),
+                        late: false,
                     },
                     Err(_) => Conn::plain(tcp),
                 }
@@ -50,7 +96,9 @@ impl Conn {
         self.tls.is_some()
     }
 
+    /// How long a read may take from here on, whole, also over TLS.
     pub(super) fn set_read_timeout(&self, t: Option<Duration>) -> io::Result<()> {
+        self.wait.set(t);
         self.tcp.set_read_timeout(t)
     }
 
@@ -96,10 +144,29 @@ impl Conn {
     }
 }
 
+impl Conn {
+    /// Read or write over TLS, where this is TLS.
+    fn over_tls<T>(
+        &mut self,
+        act: impl FnOnce(&mut rustls::Stream<rustls::ServerConnection, Until>) -> io::Result<T>,
+    ) -> Option<io::Result<T>> {
+        let tls = self.tls.as_mut()?;
+        if self.late && tls.is_handshaking() {
+            return Some(Err(io::ErrorKind::TimedOut.into()));
+        }
+        let mut tcp = Until {
+            end: self.wait.get().map(|t| Instant::now() + t),
+            tcp: &mut self.tcp,
+            late: &mut self.late,
+        };
+        Some(act(&mut rustls::Stream::new(tls.as_mut(), &mut tcp)))
+    }
+}
+
 impl Read for Conn {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        match &mut self.tls {
-            Some(tls) => rustls::Stream::new(tls.as_mut(), &mut self.tcp).read(buf),
+        match self.over_tls(|s| s.read(buf)) {
+            Some(got) => got,
             None => self.tcp.read(buf),
         }
     }
@@ -107,15 +174,15 @@ impl Read for Conn {
 
 impl Write for Conn {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        match &mut self.tls {
-            Some(tls) => rustls::Stream::new(tls.as_mut(), &mut self.tcp).write(buf),
+        match self.over_tls(|s| s.write(buf)) {
+            Some(wrote) => wrote,
             None => self.tcp.write(buf),
         }
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        match &mut self.tls {
-            Some(tls) => rustls::Stream::new(tls.as_mut(), &mut self.tcp).flush(),
+        match self.over_tls(|s| s.flush()) {
+            Some(done) => done,
             None => self.tcp.flush(),
         }
     }

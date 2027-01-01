@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "03:16",
+  "kind": "fixed",
+  "title": "Pausing a project stops its commands too",
+  "body": "Pausing or archiving a project now also stops a command that an item's workflow runs in it, such as a build or a deploy script. The item then waits for you. What the command had done by then is not undone.",
+  "open": "",
+  "moved": []
+}

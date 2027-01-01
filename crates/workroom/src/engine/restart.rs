@@ -309,7 +309,7 @@ impl Engine {
             .name("held-turns".into())
             .spawn(move || {
                 me.left_go();
-                me.say_rests(me.resume_tick(crate::clock::clock()));
+                me.say_not_started(me.resume_tick(crate::clock::clock()));
                 me.rooms_in_line();
                 me.flow_recover_waiting(None);
                 me.check_waits_again(None);

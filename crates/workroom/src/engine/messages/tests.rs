@@ -506,3 +506,103 @@ fn messages_read_are_told_even_when_one_of_them_cannot_be_taken() {
         .collect();
     assert_eq!(waits, "held");
 }
+
+/// An agent whose file says that none messages it is given the answer to its own request, once, and nothing of another
+/// agent, whatever that one calls itself: those wait on as before.
+#[test]
+fn an_agent_that_takes_no_messages_is_given_only_the_answer_to_its_request() {
+    for word in ["send", "off"] {
+        let dir = testdir::TestDir::new("messages", "answer-only");
+        let eng = crate::engine::tests::engine_in(dir.path(), "");
+        let other = eng
+            .db(|c| {
+                c.execute_batch(&format!(
+                    "INSERT INTO folders (id, name, path, base_branch) VALUES (1, 'p', '/tmp/no-such-p', 'main');
+                     INSERT INTO projects (id, name, main_folder, created_ts) VALUES (1, 'p', 1, 1);
+                     INSERT INTO tasks (id, project_id, title, prompt, state, agent_messages, created_ts) VALUES
+                       (1, 1, 'sends', '', 'idle', '', 1), (2, 1, 'asks', '', 'idle', '{word}', 1);"
+                ))
+                .map_err(|e| e.to_string())?;
+                let mut m = message_to(2);
+                m["from_name"] = json!("request:wait");
+                write_message(c, &m)
+            })
+            .map(|(id, _)| id)
+            .unwrap();
+        assert!(!eng.message_wakes(2), "another agent's starts nothing");
+        assert!(eng.deliver(other).contains("takes no messages now"));
+        assert!(eng.wake(2, false).unwrap_err().contains("no messages now"));
+        let mut extra = composer::Extra::default();
+        assert!(eng.messages_for_turn(2, 5, &mut extra).is_empty());
+
+        let mut m = message_to(2);
+        m["from_actor"] = json!("request:wait");
+        m["needs_reply"] = json!(0);
+        m["text"] = json!("The answer: blue.");
+        eng.db(|c| write_message(c, &m)).unwrap();
+        assert!(eng.message_wakes(2), "the answer starts it");
+        let handed = eng.messages_for_turn(2, 6, &mut extra);
+        assert_eq!(handed.len(), 1);
+        assert!(extra.messages.contains("The answer: blue.") && !extra.messages.contains("Done?"));
+        assert!(extra.messages.contains("not the person's"));
+        assert!(eng.messages_for_turn(2, 7, &mut extra).is_empty(), "once");
+        let waits = eng.waiting_for(2);
+        assert_eq!(waits.len(), 1);
+        assert_eq!(waits[0]["text"], "Done?");
+    }
+}
+
+/// The bell tells of a held message until the person has decided it, like every other question of theirs.
+#[test]
+fn the_notice_of_a_held_message_is_read_once_the_person_decided_it() {
+    let dir = testdir::TestDir::new("messages", "held-notice");
+    let eng = crate::engine::tests::engine_in(dir.path(), "");
+    let unread = || {
+        eng.db(|c| db::rows(c, "SELECT key FROM notices WHERE read_ts = 0", []))
+            .unwrap()
+            .len()
+    };
+    let held = || {
+        let id = eng
+            .db(|c| {
+                let mut m = message_to(2);
+                m["state"] = json!("held");
+                write_message(c, &m).map(|(id, _)| id)
+            })
+            .unwrap();
+        eng.notice(notices::Notice {
+            key: format!("held-{id}"),
+            kind: "held",
+            task_id: 2,
+            room_id: 0,
+            title: "held".into(),
+            body: String::new(),
+        });
+        id
+    };
+    eng.db(|c| {
+        c.execute_batch(
+                "INSERT INTO folders (id, name, path, base_branch) VALUES (1, 'p', '/tmp/no-such-p', 'main');
+                 INSERT INTO projects (id, name, main_folder, created_ts) VALUES (1, 'p', 1, 1);
+                 INSERT INTO tasks (id, project_id, title, prompt, state, created_ts) VALUES
+                   (1, 1, 'sends', '', 'idle', 1), (2, 1, 'reads', '', 'idle', 1);",
+            )
+        .map_err(|e| e.to_string())
+    })
+    .unwrap();
+
+    let (dropped, let_go) = (held(), held());
+    assert_eq!(unread(), 2);
+    eng.drop_message(dropped).map_err(|e| e.text).unwrap();
+    assert_eq!(unread(), 1, "the bell counts the other one still");
+    eng.release_message(let_go).map_err(|e| e.text).unwrap();
+    assert_eq!(unread(), 0);
+    // One that is closed with its item, as the item's end finds it.
+    held();
+    eng.messages_to_ended(2);
+    assert_eq!(unread(), 1, "its item has not ended");
+    let ends = "UPDATE tasks SET state = 'discarded' WHERE id = 2";
+    eng.db(|c| db::exec(c, ends, [])).unwrap();
+    eng.messages_to_ended(2);
+    assert_eq!(unread(), 0);
+}

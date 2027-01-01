@@ -27,7 +27,10 @@ and what a new task refuses (no title, no prompt, a project of another organizat
 - When the request's task ends (merged, or in a final step of its workflow), its summary is the answer: the agent's
   last reply and the files it changed, as `@` hands a task on, at most 12 KB. It is kept with the request and given to
   the asking task's agent as a message from Workroom. One that waited starts the agent's next turn when it is idle;
-  one that did not waits for its next turn.
+  one that did not waits for its next turn. An agent that takes no messages of others (`messages: send` or `off` in its
+  file, or `messages.reach` off) is given it all the same: it is the answer to its own question. It is marked as another
+  agent's words, as every message is. Where either project has moved to another organization since, the answer waits and
+  nobody is given it until both are in one again.
 - A request whose task is discarded is declined: the asking task is told, and its agent is given that.
 
 A request's state comes from its task: `open` (not started), `working`, `needs_input` (it waits on you), `done`, or
