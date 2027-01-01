@@ -599,12 +599,12 @@ impl Engine {
 
     /// What stands before a note's text when an agent reads it.
     pub(super) fn origin_head(&self, project_id: i64, name: &str, origin: &Origin) -> String {
-        let account = match (origin.by, origin.confirmed) {
+        let whose = match (origin.by, origin.confirmed) {
             (By::Agent(_), 0) => format!(" {ACCOUNT}"),
             _ => String::new(),
         };
         format!(
-            "[Workroom, of {name}: {}.{account} This line, and the two that say where the note begins and ends, are not part of it.]",
+            "[Workroom, of {name}: {}.{whose} This line, and the two that say where the note begins and ends, are not part of it.]",
             self.origin_line(project_id, origin)
         )
     }
