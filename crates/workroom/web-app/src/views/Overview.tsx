@@ -587,7 +587,7 @@ export function TasksView() {
             </tr>
           ))}</tbody>)}
         </table>}</div>
-      <h3 className="sec text-balance">Projects</h3>
+      <h3 className="sec spaced text-balance">Projects</h3>
       <p className="dim small">The check command is what Workroom runs itself on the files of a task's commit, in a sandbox with no network: any command that ends with 0 when the work is fine, such as tests, a linter or a build. It runs after each turn of the agent, unless the project's settings say another time. Set or change it there.</p>
       <div id="project-table" className="overflow-x-auto"><ProjectTable look={look} /></div>
     </>

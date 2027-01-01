@@ -117,7 +117,7 @@ export default function TeamPage() {
                     <a href={`#${place("team", [String(r.id)])}`} data-room={r.id} aria-current={r.id === open ? "page" : undefined}
                       className={cn("wb-press flex min-h-10 items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm text-foreground no-underline transition-colors duration-(--wb-dur-micro) hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                         r.id === open && "bg-muted font-semibold")}>
-                      <span className="flex -space-x-2">
+                      <span className="flex -space-x-0.5">
                         {r.agents.slice(0, 3).map((a) => <AgentAvatar key={a.id} name={a.name} className="size-6 text-[9px] ring-2 ring-background" />)}
                       </span>
                       <span className="min-w-0 flex-1">

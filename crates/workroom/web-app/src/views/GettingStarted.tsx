@@ -39,18 +39,20 @@ export function GettingStarted({ st }: { st: any }) { // eslint-disable-line @ty
         <span className="grow" />
         <Button id="getting-started-hide" type="button" variant="ghost" size="sm" onClick={hide}>Hide</Button>
       </div>
-      <ol className="mt-3 grid gap-2">
+      {/* page.css draws the view this stands in, so the list says itself that it has no indent. On a phone a step's button
+          goes below its words. */}
+      <ol className="m-0 mt-3 grid list-none gap-2 p-0">
         {steps.map((s, i) => (
-          <li key={s.id} data-step={s.id} data-done={s.done ? "yes" : "no"} className="flex items-start gap-3 rounded-xl border px-3 py-2.5">
-            <span className={`mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border text-xs ${s.done ? "bg-primary text-primary-foreground" : ""}`} aria-hidden>
+          <li key={s.id} data-step={s.id} data-done={s.done ? "yes" : "no"} className="flex items-start gap-x-3 gap-y-2 rounded-xl border px-3 py-2.5 max-[640px]:flex-wrap">
+            <span className={`mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border text-xs ${s.done ? "border-primary bg-primary text-primary-foreground" : ""}`} aria-hidden>
               {s.done ? <Check className="size-3.5" /> : i + 1}
             </span>
-            <span className="grid min-w-0 grow gap-0.5">
+            <span className="grid min-w-0 grow gap-0.5 max-[640px]:basis-[calc(100%-2.25rem)]">
               <span className={`text-sm font-medium ${s.done ? "text-muted-foreground line-through" : ""}`}>{s.title}{s.done ? <span className="sr-only"> (done)</span> : null}</span>
               <span className="text-xs text-muted-foreground">{s.about}</span>
               {s.done ? null : <span className="flex items-center gap-1 text-xs text-muted-foreground"><Clock className="size-3" aria-hidden />{s.time}</span>}
             </span>
-            {s.done ? null : <Button type="button" size="sm" variant={s.id === next ? "default" : "outline"} data-run={s.id} onClick={s.run}>{s.label}</Button>}
+            {s.done ? null : <Button type="button" size="sm" className="max-[640px]:ml-9 max-[640px]:h-10" variant={s.id === next ? "default" : "outline"} data-run={s.id} onClick={s.run}>{s.label}</Button>}
           </li>
         ))}
       </ol>

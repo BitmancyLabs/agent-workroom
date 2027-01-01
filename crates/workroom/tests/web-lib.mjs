@@ -1938,8 +1938,8 @@ try {
   check("the reply box: the rules for edits win over the mode, but not over Plan first", () => {
     const mode = (edits, task) => { const { ico, words, short, cls } = box({ edits, mode: task }).mode; return [ico, words, short, cls].join("|"); };
     assert.equal(mode("ask", "accept-edits"), "●|Edits go ahead|Edits go|edits");
-    assert.equal(mode("deny", "accept-edits"), "◐|No edits||");
-    assert.equal(mode("allow", "ask"), "◐|Edits go ahead|Edits go|edits");
+    assert.equal(mode("deny", "accept-edits"), "⊘|No edits||");
+    assert.equal(mode("allow", "ask"), "●|Edits go ahead|Edits go|edits");
     for (const edits of ["ask", "allow", "deny"]) assert.equal(mode(edits, "plan"), "◇|Plan first|Plan|plan");
     const { items } = box({ edits: "deny", mode: "accept-edits" }).modeMenu;
     assert.deepEqual(items.map((m) => [m.value, m.on, m.disabled]), [["ask", false, false], ["accept-edits", true, true], ["plan", false, false]]);
