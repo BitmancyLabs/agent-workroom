@@ -1518,7 +1518,8 @@ fn another_repositorys_pull_request_of_the_same_number_is_not_taken_for_the_task
         o.said(t)
     );
     let said = "Its earlier pull request #7 in acme/widget is not followed any more";
-    assert!(o.said(t).contains(said), "{}", o.said(t));
+    // It is said a moment after the task has left the line.
+    o.p.wait("the earlier one is named", || o.said(t).contains(said));
 }
 
 /// GitHub cannot say whether a repository of another name is the same one: nothing is sent on a guess.
