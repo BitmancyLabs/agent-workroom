@@ -101,7 +101,8 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
 - **`finish` in a project whose finished work goes online** (its setting *How finished work goes in*) sends nothing at
   first: it says which pull request it would open, where and with what title and text, and ends with 3. The command it
   prints, with `--head COMMIT`, `--online REPOSITORY` and `--draft NAME`, sends it with those words, and is refused once
-  they have changed. Words of your own go in with `--title T --text-file F` in place of `--draft`; with neither, the pull
+  they have changed, or where a program was shown the fixed sentence and a person sends it, or the other way round: it
+  says which of the two sent it. Words of your own go in with `--title T --text-file F` in place of `--draft`; with neither, the pull
   request gets the task's title and one fixed sentence. The task is finished once somebody has merged it there: `wait` ends with 0 then,
   and with 3 when it does not go on without you, such as after a check failed there. All of these
   say who merges it: GitHub, somebody, or a person because of a file it changes that the project keeps for one. For such a

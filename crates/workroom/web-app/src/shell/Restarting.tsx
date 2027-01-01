@@ -35,18 +35,18 @@ export function Restarting({ now }: { now: Restart | undefined }) {
       </div>
     );
   }
-  const { until, update, port, at_work: work } = now.waiting;
+  const { until, update, port, at_work: work, turns_unread: unread } = now.waiting;
   const held = waitedFor(now.waiting);
-  // What it does not wait for: cut at the restart, to go on by itself afterwards.
-  const cut = work.length - held.length;
+  // What it does not wait for: cut at the restart, to go on by itself afterwards. Not said where it is not known.
+  const cut = unread ? 0 : work.length - held.length;
   const named = held.filter((w) => here?.holdsTask(w.task)), away = held.filter((w) => !here?.holdsTask(w.task));
   const asks = away.filter((w) => w.asks).length;
-  const turns = work.filter((w) => w.what === "turn").length, commands = held.filter((w) => w.runs).length;
+  const turns = unread ? 0 : work.filter((w) => w.what === "turn").length, commands = held.filter((w) => w.runs).length;
   const stops = [commands ? plural(commands, "command") : "", turns ? plural(turns, "turn") : ""].filter(Boolean).join(" and ");
   const next = movedTo(port);
   const go = async () => {
     logAction("page.restart_now");
-    if (work.length && !(await confirm({ name: "restart-now", title: "Restart now?", yes: "Restart now", no: "Keep waiting", danger: true,
+    if ((work.length || unread) && !(await confirm({ name: "restart-now", title: "Restart now?", yes: "Restart now", no: "Keep waiting", danger: true,
       body: `${stops ? `${stops} still ${commands + turns === 1 ? "runs and is" : "run and are"} cut. ` : ""}What was written so far is kept, and the work goes on by itself after the restart.${held.some((w) => w.again === false) ? ` ${NOT_ALL_AGAIN}` : ""}` }))) return;
     setBusy(true);
     try { if ((await restartWorkroom(true)) === "gone") { toast(GONE_WORDS, true); setBusy(false); } }

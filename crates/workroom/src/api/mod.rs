@@ -26,7 +26,8 @@ use serde_json::{json, Value};
 use signin::address_key;
 
 use crate::checks;
-use crate::engine::{lock, no, now, Afresh, Config, Engine, Refusal, R};
+use crate::engine::whose_move::Sender;
+use crate::engine::{lock, no, now, Afresh, Config, Engine, Refusal, Seen, R};
 use crate::machine_checks;
 use crate::password;
 use crate::people::Standing;
@@ -413,8 +414,14 @@ fn handle(
         if person.is_empty() {
             return not_let_in(&engine, &gate, &req, &mut stream, peer, port);
         }
-        answer(&engine, &gate, &req, &mut stream, by_sign_in);
+        sender_of(&req).asks(|| answer(&engine, &gate, &req, &mut stream, by_sign_in));
     });
+}
+
+/// Whether a person or a program sent a request: a pull request may say it (`engine::pull_text`).
+fn sender_of(req: &Request) -> Sender {
+    let said = req.headers.get("workroom-driver");
+    Sender::of(&percent_decode(said.map_or("", |s| s.trim())))
 }
 
 /// Which person a request is from, for all that is written down of it. The one place that says so. Empty: nobody's, and
@@ -626,6 +633,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
 
 fn start(words: &[String]) -> Result<(), String> {
     let args = parse_args(words)?;
+    let settings_seen = Seen::of_settings();
     let settings = Settings::load()?;
     let flags: Vec<(&'static str, String)> = [
         args.home.clone().map(|h| ("home", h)),
@@ -731,6 +739,7 @@ fn start(words: &[String]) -> Result<(), String> {
             fence_bin,
             program_bin: exe,
             agents,
+            settings_seen,
             flags,
             settings_at_start,
             page_port: Some(port),

@@ -65,7 +65,7 @@ fn shown(v: &str) -> String {
 
 /// `workroom config`.
 pub fn main(args: &[String]) -> ExitCode {
-    let mut settings = match Settings::load() {
+    let mut settings = match Settings::load_to_change() {
         Ok(s) => s,
         Err(why) => return crate::cmdline::failed("config", why),
     };

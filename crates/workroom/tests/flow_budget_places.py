@@ -99,8 +99,9 @@ def budget_places(base, others):
     with cfg.open("a") as f:
         f.write(table("desk", "workspace:default/desk", 3) + table("own", f"project:{desk}/", 3))
     lead = h.ok("POST", f"/api/projects/{third}/coordinator", {"on": True})["task"]; h.wait(lead, idle)
+    # `since` so that the sum still holds the turns the two budgets of the whole counted before this month.
     used = lambda: (listed()["desk"]["spent"], listed()["own"]["spent"],
-                    sum(r["turns"] for r in h.ok("GET", "/api/usage?by=account&org=default&workspace=desk")["usage"]))
+                    sum(r["turns"] for r in h.ok("GET", "/api/usage?by=account&org=default&workspace=desk&since=2020-01-01")["usage"]))
     one = used(); anew = h.ok("POST", f"/api/projects/{third}/coordinator", {"on": True, "new": True})["task"]; h.wait(anew, idle)
     two = used()
     check(anew != lead and one[0] >= 1 and len(set(one)) == 1 and two[0] > one[0] and len(set(two)) == 1,
@@ -122,7 +123,8 @@ def budget_places(base, others):
     # are the whole and what each workspace shows by itself.
     h.wait(side[1]["id"], idle) if "id" in side[1] else None
     chat = h.ok("POST", "/api/chats", {"title": "Small talk", "prompt": "say hi"})["id"]; h.wait(chat, idle)
-    usage = lambda by, more="": h.ok("GET", f"/api/usage?by={by}&org=default{more}")["usage"]
+    # `since` so that a turn made before the first of this month is still in the answer.
+    usage = lambda by, more="": h.ok("GET", f"/api/usage?by={by}&org=default&since=2020-01-01{more}")["usage"]
     turns = lambda rows: sum(r["turns"] for r in rows)
     projects, spaces = {r["name"]: r for r in usage("project")}, {r["name"]: r for r in usage("workspace")}
     check(turns(projects.values()) == turns(spaces.values()) == turns(usage("account")) and projects["Quick chats"]["turns"] == 1, "by project and by workspace the parts add up to the whole", str((projects, spaces))[:900])

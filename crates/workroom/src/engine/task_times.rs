@@ -1448,7 +1448,7 @@ mod tests {
             (&open["lines"][1]["agent"], &open["sums"]["cost_usd"]),
             (&json!("Ada"), &json!(0.25))
         );
-        set("INSERT INTO meter (turn_id, started_ts, task_id, input_tokens) VALUES (1, 110, 1, 98765)");
+        set("INSERT INTO meter (turn_id, started_ts, task_id, input_tokens) VALUES (1, 110, 1, 98765432109876)");
         set("INSERT INTO tries (project_id, title, base_sha, created_ts, hidden) VALUES (1, 'w', 'x', 1, 1)");
         set("INSERT INTO attempts (task_id, try_id, place) VALUES (1, 1, 1)");
         let hidden = e.task_times(id).unwrap();
@@ -1457,7 +1457,8 @@ mod tests {
             "{hidden}"
         );
         assert_eq!(hidden["lines"][1]["tools_seconds"], 30);
-        for secret in ["Ada", "0.25", "98765", "Bash", "Lovelace"] {
+        // A number longer than any time in the answer: the clock held the digits of a short one.
+        for secret in ["Ada", "0.25", "98765432109876", "Bash", "Lovelace"] {
             assert!(!hidden.to_string().contains(secret), "{hidden}");
         }
         assert_eq!(

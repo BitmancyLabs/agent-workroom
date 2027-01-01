@@ -80,7 +80,7 @@ def acp_use(base, others):
         t = turns("mine", [f"used turn {most} {most} {most}\nsay one", f"used turn {most} {most} {most}\nsay two"])
         states = [turn["state"] for turn in h.task(t)["turns"]]
         budget = next(b for b in h.ok("GET", "/api/budgets")["budgets"] if b["id"] == "many")
-        row = next(r for r in h.ok("GET", "/api/usage?by=account")["usage"] if r["account"] == "mine")
+        row = next(r for r in h.ok("GET", "/api/usage?by=account&since=2020-01-01")["usage"] if r["account"] == "mine")
         check(states == ["done", "done"] and 0 < budget["spent"] < 10**14 and row["turns_without_tokens"] == 0,
               "a number too large to add up stops no turn, no budget and no page", f"{states} {budget} {row}"[:900])
         h.ok("POST", "/api/budgets/many/remove", {})

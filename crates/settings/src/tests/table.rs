@@ -478,3 +478,42 @@ fn docs_say_every_setting_as_the_table_does() {
          docs_say writes it"
     );
 }
+
+#[test]
+fn a_file_with_nothing_set_is_not_blank_and_says_so_only_while_it_is() {
+    let mut s = from("port = 7500\n").unwrap();
+    let path =
+        std::env::temp_dir().join(format!("workroom-nothing-set-{}.toml", std::process::id()));
+    s.path = Some(path.clone());
+    s.put("port", None);
+    assert!(s.is_blank());
+    s.save().unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), NOTHING_SET);
+    let mut s = Settings::load_from(Some(path.clone())).unwrap();
+    assert!(!s.is_blank());
+    s.put("port", Some("7500"));
+    s.save().unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "port = 7500\n");
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn a_command_that_finds_the_file_empty_looks_again_before_it_writes() {
+    let path = std::env::temp_dir().join(format!("workroom-to-change-{}.toml", std::process::id()));
+    let load = || Settings::load_to_change_from(Some(path.clone())).unwrap();
+    // Not there: a computer's first, and nothing is waited for.
+    let begun = std::time::Instant::now();
+    assert!(load().is_blank() && begun.elapsed().as_secs() < 2);
+    std::fs::write(&path, "").unwrap();
+    std::thread::scope(|threads| {
+        threads.spawn(|| {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            std::fs::write(&path, "port = 7500\n").unwrap();
+        });
+        assert_eq!(load().file_value("port").as_deref(), Some("7500"));
+    });
+    // Empty on purpose: it goes on.
+    std::fs::write(&path, "").unwrap();
+    assert!(load().is_blank());
+    std::fs::remove_file(path).unwrap();
+}

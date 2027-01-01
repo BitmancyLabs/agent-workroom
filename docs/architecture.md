@@ -764,7 +764,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    says so, and what to choose. What the pull request says (`engine/pull_text.rs`) goes with the press too (`says`: a title
    and a text, or `draft`, the name of the words its caller was shown) and is kept in the line (`finish_line.says`): what
    stood there is what is sent, and a press without words sends the task's title and a fixed sentence, never a draft that
-   nobody was shown. The task's agent only drafts, with its tool `pull_request_text` (table `pull_texts`); names in a
+   nobody was shown. Words that nobody wrote say that a person read the change, or that a program sent it, by who sends
+   the request (`engine/maker.rs`, `Sender`); of a press without words they say neither.
+   The task's agent only drafts, with its tool `pull_request_text` (table `pull_texts`); names in a
    draft are marked as code, as GitHub would tell them, or start a program, with the person's rights; a draft where
    that fails is refused. The person's own words are not replaced by a draft. Refused are what looks like a key,
    characters that change how a text reads, and words in the title that keep GitHub's checks from running. A pull
@@ -2031,6 +2033,10 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
   a `.mcp.json` in the work copy, the program's own lists and a plugin's are not loaded. With no tools there is no
   list and no server. An ACP agent is given the same servers in `session/new`. A tool that is gone from the settings, or whose program is not there, stops the task: it is not run
   with fewer.
+- **A settings file caught while it is being saved is not taken.** Many editors empty the file and then write it, so a
+  blank or missing one is taken only when it is still so two seconds after it was first found, and one that changes while it
+  is read is read again (`engine/half_saved.rs`). Until then the settings from before hold, nothing is taken back, and a save on the page
+  is refused. Workroom writes the file in one step, and one with nothing set holds a comment.
 - **An "always allow" holds for what a tool was.** A change or removal of a tool, on the page or in the file (seen
   when Workroom next reads it), takes out every "always allow" for its tools, and the ACP agents' answers by kind of
   the tasks that have it and of their projects; a request asked before the change is allowed once at most. Each

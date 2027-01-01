@@ -111,7 +111,7 @@ def its_programs_words(h, project):
           "a note before the first message, or in the middle of one, stays out of the model's words, which stay whole", json.dumps([says(v), notes])[:1500])
     # What each request to the model used comes in lines of Workroom's extension: counted, and never shown.
     v, notes = reviewed("Its tokens", "used pi 26 36 675\nused pi 4 5 6\npisay OUTCOME: approve", passed)
-    used = next((x for x in h.ok("GET", "/api/usage?by=item")["usage"] if x["item"] == v["task"]["id"]), {})
+    used = next((x for x in h.ok("GET", "/api/usage?by=item&since=2020-01-01")["usage"] if x["item"] == v["task"]["id"]), {})
     check([used.get(k) for k in ("input_tokens", "output_tokens", "cache_read_tokens", "turns_without_tokens")] == [30, 41, 681, 0]
           and says(v) == ["OUTCOME: approve"] and "the model used" not in json.dumps(v["events"]),
           "what the model used is counted from the lines of Workroom's extension, which nobody sees", json.dumps([used, says(v), notes])[:1500])

@@ -1,5 +1,5 @@
 // seconds: 30
-// fits: crates/workroom/web-app/src/pages/Usage.tsx crates/workroom/web-app/src/lib/budgets.ts crates/workroom/web-app/src/components/app/budgets-of.tsx crates/workroom/web-app/src/views/settings/ProjectBudgets.tsx crates/workroom/web-app/src/pages/org-workspaces.tsx crates/workroom/src/budgets/places.rs crates/workroom/src/engine/budgets.rs
+// fits: crates/workroom/web-app/src/pages/Usage.tsx crates/workroom/web-app/src/pages/budgetRules.ts crates/workroom/web-app/src/lib/budgets.ts crates/workroom/web-app/src/components/app/budgets-of.tsx crates/workroom/web-app/src/views/settings/ProjectBudgets.tsx crates/workroom/web-app/src/pages/org-workspaces.tsx crates/workroom/src/budgets/places.rs crates/workroom/src/engine/budgets.rs
 // A person who runs a tea company gives Marketing a limit and one project another: from a workspace's row on the
 // Organizations page and from the project's settings, each by its name. They see what is used where they look for it,
 // change a limit, are stopped in words that name the thing, and find neither in another organization.

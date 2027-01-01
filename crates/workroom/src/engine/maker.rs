@@ -45,6 +45,47 @@ impl Driver {
     }
 }
 
+/// Who sent the request that this thread answers, as far as others may be told: no name.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Sender {
+    Person,
+    Program,
+    /// No request is answered here, or it does not say so that it can be read.
+    Unknown,
+}
+
+thread_local! {
+    static SENDER: Cell<Sender> = const { Cell::new(Sender::Unknown) };
+}
+
+impl Sender {
+    /// By what a request says of its driver ([`Driver::read`]).
+    pub fn of(said: &str) -> Sender {
+        match Driver::read(said) {
+            Ok(Driver::Person) => Sender::Person,
+            Ok(Driver::Script | Driver::Named(_)) => Sender::Program,
+            Err(_) => Sender::Unknown,
+        }
+    }
+
+    /// Who it is on this thread now.
+    pub(super) fn now() -> Sender {
+        SENDER.get()
+    }
+
+    /// Run `f` as what this sender asked for. Who it was before is put back, also when `f` panics.
+    pub fn asks<T>(self, f: impl FnOnce() -> T) -> T {
+        struct Back(Sender);
+        impl Drop for Back {
+            fn drop(&mut self) {
+                SENDER.set(self.0);
+            }
+        }
+        let _back = Back(SENDER.replace(self));
+        f()
+    }
+}
+
 /// What Workroom calls the person and its own kinds of maker (`maker_said` in `whose_move.rs`), without an article
 /// before it: a driver of such a name would be read as one of them.
 const OWN_WORDS: &[&str] = &[

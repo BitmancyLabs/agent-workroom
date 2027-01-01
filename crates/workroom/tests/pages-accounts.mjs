@@ -686,7 +686,9 @@ esac
   ok((await b.text("#view-usage")).startsWith("Usage and budgets"), "the Usage page opens with its title");
   // The turn cut by the limit above is the one turn metered, and its program reported nothing above 0: the days say
   // that a turn ran, not that there is no usage yet.
-  const metered = (await get("/api/usage?by=day")).usage;
+  // From 2020-01-01: without a `since` the server counts from the first of this month, and a turn made the day before
+  // would be out of the answer while the page's own days still hold it.
+  const metered = (await get("/api/usage?by=day&since=2020-01-01")).usage;
   await b.until("/No usage yet|with nothing to draw/.test(document.querySelector('#view-usage').innerText)", "the days' empty state");
   ok(metered.length === 1 && metered[0].turns === 1 && /1 turn ran in these days/.test(await b.text("#view-usage")) && !/No usage yet/.test(await b.text("#view-usage")),
     "with a turn that reported nothing to draw, the page says the turn ran, not that there is no usage", `${JSON.stringify(metered)} ${await b.text("#view-usage")}`);
