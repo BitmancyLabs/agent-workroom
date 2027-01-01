@@ -176,7 +176,7 @@ impl Engine {
         engine.close_open_runs();
         // And before anything asks for a place: those the restart wrote down stand in the line again.
         engine.places_kept();
-        engine.drop_base_check_leftovers();
+        engine.drop_old_check_copies();
         engine.load_same_work();
         // The page does not wait for the work of turns the last stop cut: those tasks are left out of what follows
         // here, and each has it done once its own work is back (`recover.rs`).

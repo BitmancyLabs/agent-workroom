@@ -280,9 +280,14 @@ copy of your files. What it wrote comes back through one checked path, and you r
    own with no network and no sign-in, and shows you the result (or only when you ask, or when you finish the task, if the project says so). The
    check gets the commit's files, not the worktree: nothing the agent or a tool left there and did not commit, and
    none of the agent's build output. Only the build output of the task's earlier checks is kept beside them, so a
-   build need not start from nothing each time; a task's first check starts from the build output of the check copy
-   of the project's task you merged last (kept at that merge, given as second names of its files, never written
-   through: whatever made it is code you merged, which the new task starts from). Build output that has grown past
+   build need not start from nothing each time; where the check runs at Finish it is that of checks of the same commit
+   alone. A task's first check starts from the build output of the check copy of a merged task, the last one whose check
+   copy was made for the very commit that went in and for no other (`check::Holds`, `keep_as_seed`; kept at that merge,
+   given as second names of its files, never written through). So whatever made it is code that went into the
+   project: not what an earlier commit of a task built and a later one took back, nor what a check built with
+   folders carried in from a worktree. When a keep is undone, that copy goes, and no task's copy from before it is passed on
+   or gone on from at Finish (`built_counts_no_more`); a task that has the undone work in its own commits builds it again.
+   Where there is none, it starts from nothing. Build output that has grown past
    what a sandbox is handed (`machine.copy_size`; when nothing is set, the project's own size and 4 GiB) is removed, with the project's, and the check runs once more on
    the commit alone, saying so in its first line. What the check carries in from a worktree is never passed on. A prepare step that fails, or a program that is not there, means the check could
    not run: that is not a failure.
@@ -392,7 +397,8 @@ copy of your files. What it wrote comes back through one checked path, and you r
    is how the project's work is verified, and not to ask you to run tests or checks.
    The agent can run the check, or one command of its own (only the tests that failed, say), itself with Workroom's
    `run_check` tool: on its work copy as it is then, committed or not, in the check's sandbox with what you let the
-   check use, for as long as the check itself may run, and no longer than 10 minutes with nothing written (it is stuck
+   check use (a command of its own is refused where your rules let agents run no commands, and is asked about like its
+   other commands where its work has no sandbox: `Engine::may_run`), for as long as the check itself may run, and no longer than 10 minutes with nothing written (it is stuck
    then; time it is paused in for want of memory does not count: `check::Limits`). Its work copy is not changed, and the
    folders a run builds that the project ignores (`target/`) are kept for its next run, at the same place
    (`check::built_out`), so a build with nothing new is quick. A folder of its work copy that the project ignores and that

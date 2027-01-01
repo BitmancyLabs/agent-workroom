@@ -1079,6 +1079,11 @@ fn a_stop_at_any_point_of_going_in_puts_the_work_in_once_and_runs_what_follows_o
             })
             .unwrap();
             let (t, next) = (p.task("a.txt", "2\n"), p.task("b.txt", "2\n"));
+            // A check of its built something.
+            let wt = p.dir.join(format!("home/worktrees/t{t}"));
+            let checked = worktree::head(&wt).unwrap();
+            let (key, holds) = (format!("t{t}"), check::Holds::Earlier);
+            p.e.check_copy(&key, &wt, &checked, holds).unwrap();
             stop_at(&mut p, t, at);
             // One more waits behind it.
             p.e.finish_put(
@@ -1100,6 +1105,9 @@ fn a_stop_at_any_point_of_going_in_puts_the_work_in_once_and_runs_what_follows_o
                 p.state(next) == "merged" && p.state(t) == "merged"
             });
             assert_eq!((p.went_in(t), p.went_in(next)), (1, 1), "{at} {kept}");
+            // What it built is there for the next, but not where nobody knows any more what the person chose of it.
+            let seed = p.dir.join(format!("home/check-copies/k{}", p.project));
+            assert_eq!(seed.is_dir(), at != "committed" || !kept, "{at} {kept}");
             assert_eq!(
                 (p.read("a.txt"), p.read("b.txt")),
                 ("2\n".into(), "2\n".into())

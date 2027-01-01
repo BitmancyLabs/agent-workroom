@@ -100,9 +100,22 @@ const TOO_BIG_NOTE: &str = "[Workroom] The build output kept from earlier checks
 handed, so it was removed (with the project's kept build output) and this check built from the commit alone. The next \
 checks keep what this one built.";
 
-/// The name of a project's seed among the check copies.
+/// The name of a project's seed among the check copies. (`sP` was one that an earlier Workroom kept of any merged task:
+/// removed at a start, [`Engine::drop_old_check_copies`].)
 fn seed_key(project: i64) -> String {
-    format!("s{project}")
+    format!("k{project}")
+}
+
+/// What a check copy may still hold of earlier checks.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Holds {
+    /// A new copy is given no seed, and the copy never becomes one. What is in one that is there stays.
+    Nothing,
+    /// What earlier checks of the task built, or for a new copy its project's seed.
+    Earlier,
+    /// What checks of this very commit built, or its project's seed: nothing of the task's other commits. So is a check
+    /// that work goes in by ([`AT_FINISH`]).
+    OfThisCommit,
 }
 
 /// Give `rel` below `to` (a folder this program made, empty there) the entries of `rel` below `from` as second names:
@@ -596,15 +609,7 @@ impl Engine {
                 json!({"project": project_id, "carry": carry}),
             );
             // What an earlier check carried in stays in a task's check copy as ignored files: start those afresh.
-            let tasks = self.db(|c| {
-                db::rows(
-                    c,
-                    "SELECT id FROM seen_tasks WHERE project_id = ?1",
-                    params![project_id],
-                )
-            })?;
-            for t in tasks {
-                let id = t["id"].as_i64().unwrap_or(0);
+            for id in self.tasks_of(project_id)? {
                 self.drop_task_check_copy(id);
             }
             self.emit(0, 0, "state", json!({"project": project_id}));
@@ -1145,7 +1150,11 @@ impl Engine {
             return self.check_in_ci(project, head, key, stop, told);
         }
         // The check runs on the commit, not on the worktree: see `check_copy`.
-        let run = |seeded: bool| match self.check_copy(key, repo, head, seeded) {
+        let holds = match check_when(project) {
+            AT_FINISH => Holds::OfThisCommit,
+            _ => Holds::Earlier,
+        };
+        let run = |holds: Holds| match self.check_copy(key, repo, head, holds) {
             Err(e) => CheckEnd {
                 state: "error",
                 exit_code: None,
@@ -1153,6 +1162,10 @@ impl Engine {
                 why: format!("the commit could not be laid out for the check: {e}"),
             },
             Ok(copy) => {
+                if !carry.is_empty() {
+                    // What is carried in comes from the worktree and not from the commit, and the check runs with it.
+                    self.holds_more(key);
+                }
                 let carried = carry_in(repo, &copy, &carry);
                 let mut end = self.check_in_sandbox(
                     (
@@ -1172,7 +1185,7 @@ impl Engine {
                 end
             }
         };
-        let end = run(true);
+        let end = run(holds);
         if end.state != "error" || !crate::copy_size::too_big(&end.why) {
             return end;
         }
@@ -1183,7 +1196,7 @@ impl Engine {
         if let Some(project_id) = project["id"].as_i64() {
             self.drop_check_copy(&seed_key(project_id));
         }
-        let mut end = run(false);
+        let mut end = run(Holds::Nothing);
         end.output = format!("{TOO_BIG_NOTE}\n{}", end.output);
         end
     }
@@ -1760,35 +1773,68 @@ impl Engine {
     /// a tool left in the worktree and did not commit (an empty folder that breaks a build, say), or build output
     /// the agent made, never reaches it. A copy that cannot be brought to the commit is made again from nothing.
     /// `key` names the copy: `tN` for task N.
+    ///
+    /// Beside a copy stands the commit it was made for (`tN.only`), for as long as it was brought to no other: what
+    /// lies in it was then built from that commit, and from its project's seed, alone.
     pub(super) fn check_copy(
         &self,
         key: &str,
         worktree: &Path,
         head: &str,
-        seeded: bool,
+        holds: Holds,
     ) -> Result<PathBuf, String> {
         if head.is_empty() {
             return Err("the worktree has no commit".into());
         }
         let (copy, index) = self.check_copy_paths(key);
+        let only = self.only_of(key).is_some_and(|of| of == head);
+        if holds == Holds::OfThisCommit && !only {
+            self.drop_check_copy(key);
+        }
         let fresh = std::fs::symlink_metadata(&copy).is_err();
-        crate::fsutil::private_dir(&copy)?;
-        if fresh && seeded {
-            self.seed_check_copy(key, worktree, &copy);
+        if !only {
+            self.holds_more(key);
         }
-        if worktree::check_copy(worktree, head, &copy, &index).is_ok() {
-            return Ok(copy);
-        }
-        self.drop_check_copy(key);
         crate::fsutil::private_dir(&copy)?;
-        worktree::check_copy(worktree, head, &copy, &index)?;
+        // Not written: then nobody counts on it.
+        let only_this = || {
+            if holds != Holds::Nothing {
+                let _ = std::fs::write(self.only_path(key), head);
+            }
+        };
+        if fresh {
+            // Before it gets the seed, so that an undo from here on finds it (`built_counts_no_more`).
+            only_this();
+            if holds != Holds::Nothing {
+                self.seed_check_copy(key, worktree, &copy);
+            }
+        }
+        if worktree::check_copy(worktree, head, &copy, &index).is_err() {
+            self.drop_check_copy(key);
+            crate::fsutil::private_dir(&copy)?;
+            only_this();
+            worktree::check_copy(worktree, head, &copy, &index)?;
+        }
         Ok(copy)
     }
 
-    /// Give a task's new check copy (`tN`, made empty just now) the build output of its project's seed: the check copy
-    /// of the project's task that was merged last, kept at its merge (`sP`). Only what the seed's ignore rules leave
-    /// out is taken (its build output), not what the project carries in from a worktree (installed packages are the
-    /// task's own), each file as a second name of the seed's (a hard link: no byte is copied, and no disk is used).
+    /// The commit that all in a check copy was built from, where it is one.
+    fn only_of(&self, key: &str) -> Option<String> {
+        std::fs::read_to_string(self.only_path(key)).ok()
+    }
+
+    /// A check copy holds, from now on, what was not built from one commit alone.
+    fn holds_more(&self, key: &str) {
+        let _ = std::fs::remove_file(self.only_path(key));
+    }
+
+    fn only_path(&self, key: &str) -> PathBuf {
+        self.home.join("check-copies").join(format!("{key}.only"))
+    }
+
+    /// Give a task's new check copy (`tN`, made empty just now) the build output of its project's seed (`kP`,
+    /// [`Engine::keep_as_seed`]). Only what the seed's ignore rules leave out is taken (its build output), not what the
+    /// project carries in from a worktree (installed packages are the task's own), each file as a second name of the seed's (a hard link: no byte is copied, and no disk is used).
     /// Nothing writes into a check copy's files where they are: a check's results come back as new files moved into
     /// place, and git and the carrying in remove a file before they write it, so a file changed in one copy is a new
     /// file there and the other copy keeps its own. Anything that goes wrong leaves the copy empty, as it was: the
@@ -1831,12 +1877,17 @@ impl Engine {
         }
     }
 
-    /// At a task's merge: its check copy becomes its project's seed ([`Engine::seed_check_copy`]), in place of the
-    /// one before, and its other copies go. A copy whose check runs now is not kept.
-    pub(super) fn keep_as_seed(&self, task_id: i64) {
+    /// At a task's merge, its check copy becomes its project's seed ([`Engine::seed_check_copy`]) in place of the one
+    /// before, and its other copies go. Only a copy that holds what was built from `merged` alone, the commit that went in
+    /// whole (none where it did not): the code that made it is then the project's, and the person had it before them. What an earlier commit of the task built and a later one took back is in nobody's base. Without such a
+    /// copy the seed before stays. A copy whose check runs now is not kept.
+    pub(super) fn keep_as_seed(&self, task_id: i64, merged: Option<&str>) {
         let project = self.task(task_id).map(|t| t.project_id).unwrap_or(0);
-        let (copy, index) = self.check_copy_paths(&format!("t{task_id}"));
+        let key = format!("t{task_id}");
+        let (copy, index) = self.check_copy_paths(&key);
+        let whole = merged.is_some() && self.only_of(&key).as_deref() == merged;
         if project != 0
+            && whole
             && !lock(&self.checking).contains_key(&task_id)
             && copy.is_dir()
             && index.is_file()
@@ -1860,6 +1911,30 @@ impl Engine {
             self.drop_check_copy(&old);
         }
         self.drop_task_copies(task_id);
+    }
+
+    /// Work is about to be taken out of a project again: the project's seed goes, and the check copies of its tasks,
+    /// which may have begun with it, count as holding more than their own. They go on as they are for the checks in
+    /// between; the check at Finish starts afresh, and none of them becomes the seed.
+    pub(super) fn built_counts_no_more(&self, project: i64) -> R<()> {
+        let _held = lock(&self.seeding);
+        self.drop_check_copy(&seed_key(project));
+        for id in self.tasks_of(project)? {
+            self.holds_more(&format!("t{id}"));
+        }
+        Ok(())
+    }
+
+    /// All that has work in a project: its tasks, and the parts there of tasks of other projects.
+    fn tasks_of(&self, project: i64) -> R<Vec<i64>> {
+        let rows = self.db(|c| {
+            db::rows(
+                c,
+                "SELECT id FROM tasks WHERE project_id = ?1",
+                params![project],
+            )
+        })?;
+        Ok(rows.iter().filter_map(|t| t["id"].as_i64()).collect())
     }
 
     fn check_copy_paths(&self, key: &str) -> (PathBuf, PathBuf) {
@@ -1893,6 +1968,7 @@ impl Engine {
     /// Remove a check copy and its index: when it is not to be used again, and when its task ends.
     pub(super) fn drop_check_copy(&self, key: &str) {
         let (copy, index) = self.check_copy_paths(key);
+        self.holds_more(key);
         if let Ok(top) = fence::sys::open_dir_readable(&copy) {
             let _ = fence::remove::empty_dir(&top);
         }
@@ -1964,10 +2040,10 @@ impl Engine {
         json!({"id": check["id"], "state": state, "current": current, "words": words})
     }
 
-    /// Workroom once ran the check on a project's base branch too. What that left is removed at a start: its results
-    /// (task 0) and its check copies (`pN`), which hold build output nothing reads again. The record keeps its
-    /// `check.base` entries, as it keeps every entry.
-    pub(super) fn drop_base_check_leftovers(&self) {
+    /// What earlier versions of Workroom left is removed at a start, as nothing reads it again. Of checks that once ran on
+    /// a project's base branch: their results (task 0) and their check copies (`pN`); the record keeps its `check.base`
+    /// entries, as it keeps every entry. And the seeds kept of any merged task (`sN`).
+    pub(super) fn drop_old_check_copies(&self) {
         self.save_may_lose("leftover base checks", |c| {
             db::exec(c, "DELETE FROM checks WHERE task_id = 0", []).map(|_| ())
         });
@@ -1976,12 +2052,12 @@ impl Engine {
         };
         for entry in copies.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            let number = name.strip_prefix('p').unwrap_or("");
+            let number = name.strip_prefix(['p', 's']).unwrap_or("");
             if !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()) {
                 self.drop_check_copy(&name);
             }
             // A seed a merge was putting in its place when this program ended.
-            if name.starts_with('s') && name.ends_with("-old") {
+            if name.starts_with(['k', 's']) && name.ends_with("-old") {
                 self.drop_check_copy(&name);
             }
         }
@@ -2574,6 +2650,82 @@ mod tests {
         ] {
             assert!(offline_hint(local).is_none(), "{local}");
         }
+    }
+
+    #[test]
+    fn a_check_copy_knows_whether_it_was_made_for_one_commit_alone() {
+        let dir = testdir::TestDir::new("wr", "check-only");
+        let e = crate::engine::tests::engine_in(&dir, "");
+        let repo = dir.join("repo");
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}: {out:?}");
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&["init", "-q", "-b", "main"]);
+        git(&["config", "user.name", "t"]);
+        git(&["config", "user.email", "t@localhost"]);
+        let commit = |file: &str, text: &str| {
+            std::fs::write(repo.join(file), text).unwrap();
+            git(&["add", "-A"]);
+            git(&["commit", "-q", "-m", "c"]);
+            git(&["rev-parse", "HEAD"])
+        };
+        let first = commit(".gitignore", "out/\n");
+        let second = commit("a.txt", "a\n");
+        let built = |copy: &Path| {
+            std::fs::create_dir_all(copy.join("out")).unwrap();
+            std::fs::write(copy.join("out/b"), "built").unwrap();
+        };
+        let of = |head: &str, holds| {
+            let copy = e.check_copy("t7", &repo, head, holds).unwrap();
+            (copy.join("out/b").exists(), e.only_of("t7"), copy)
+        };
+        // New: it is of the commit it was made for, and stays so while it is brought to no other.
+        let (kept, only, copy) = of(&first, Holds::Earlier);
+        assert_eq!((kept, only.as_deref()), (false, Some(&*first)));
+        built(&copy);
+        let (kept, only, _) = of(&first, Holds::OfThisCommit);
+        assert_eq!((kept, only.as_deref()), (true, Some(&*first)));
+        // Brought to another it keeps what was built, and is of neither any more, also back at the first.
+        for head in [&second, &first] {
+            let (kept, only, _) = of(head, Holds::Earlier);
+            assert_eq!((kept, only), (true, None));
+        }
+        // Where nothing of another commit may be in it, it is made anew.
+        let (kept, only, copy) = of(&second, Holds::OfThisCommit);
+        assert_eq!((kept, only.as_deref()), (false, Some(&*second)));
+        built(&copy);
+        // What is carried in is of no commit.
+        e.holds_more("t7");
+        let (kept, only, _) = of(&second, Holds::OfThisCommit);
+        assert_eq!((kept, only.as_deref()), (false, Some(&*second)));
+        e.drop_check_copy("t7");
+        assert_eq!(e.only_of("t7"), None);
+        // Work is to be taken out of the project: no copy counts on its seed, also not that of a part of another
+        // project's task there.
+        let (own, part) = e
+            .db(|c| {
+                let add = "INSERT INTO tasks (project_id, title, prompt, state, created_ts, part_of) VALUES (?1, 'p', '', 'idle', 1, ?2)";
+                Ok((
+                    db::insert(c, add, params![4, 0])?,
+                    db::insert(c, add, params![4, 99])?,
+                ))
+            })
+            .unwrap();
+        let keys = [own, part].map(|t| format!("t{t}"));
+        for key in &keys {
+            e.check_copy(key, &repo, &second, Holds::Earlier).unwrap();
+            assert_eq!(e.only_of(key).as_deref(), Some(&*second));
+        }
+        e.built_counts_no_more(4).unwrap();
+        assert_eq!(keys.map(|key| e.only_of(&key)), [None, None]);
     }
 
     #[test]
