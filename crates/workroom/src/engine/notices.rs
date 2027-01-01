@@ -301,6 +301,22 @@ impl Engine {
         }
     }
 
+    /// The turn `turn_id` was to start again by itself and was refused for good, which is what the bell says of its end.
+    pub(super) fn notice_not_again(&self, task_id: i64, turn_id: i64, why: &str) {
+        let in_room = self.in_a_team(task_id);
+        if in_room || self.is_side(task_id) || self.goes_on_by_itself(task_id) {
+            return;
+        }
+        self.notice(Notice {
+            key: format!("failed-{turn_id}"),
+            kind: "failed",
+            task_id,
+            room_id: 0,
+            title: format!("{}: the turn failed", self.notice_title(task_id)),
+            body: format!("It could not be started again: {why}"),
+        });
+    }
+
     /// The last two times the update that a task at rest is in the middle of asked the person which version to keep,
     /// newest first: the number of each line of the conversation (`id`), and its `files`.
     pub(super) fn choice_asks(&self, task: &Value) -> Vec<Value> {

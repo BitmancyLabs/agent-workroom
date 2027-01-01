@@ -101,10 +101,15 @@ impl Engine {
             return;
         }
         let mut trial_tells = false;
+        let mut refused = None;
         match after {
             TurnAfter::Again { prompt, by, extra } => {
                 self.turn_was_followed(ctx.task_id, ctx.turn_id);
-                self.start_again(ctx, &prompt, &by, *extra);
+                refused = self.start_again(ctx, &prompt, &by, *extra);
+                // It starts at the reset after all, and what follows a turn follows that one.
+                if refused.is_some() && self.waits_for_reset(ctx.sid) {
+                    return;
+                }
             }
             // Cut by the account's usage limit: the turn starts again once the limit resets, and what
             // follows a turn (the check, the workflow, waiting messages) follows that one.
@@ -148,20 +153,22 @@ impl Engine {
         crate::test_hooks::wait(test_hook!("WORKROOM_TEST_NOTICE_HOLD"));
         // When nothing more runs on the item now, the bell says it waits for the person (or failed). Not where they hear
         // that from the trial of the quick check it made.
-        if !trial_tells {
+        if let Some(why) = refused {
+            self.notice_not_again(ctx.task_id, ctx.turn_id, &why);
+        } else if !trial_tells {
             self.notice_after_turn(ctx.task_id, ctx.turn_id, said);
         }
     }
 
     /// Start the turn again at once, for whoever set it off. Where that cannot be, the item and all that waits for its
-    /// turn are told.
+    /// turn are told, and this says why.
     fn start_again(
         self: &Arc<Self>,
         ctx: &TurnCtx,
         prompt: &str,
         by: &str,
         mut extra: composer::Extra,
-    ) {
+    ) -> Option<String> {
         // An agent that took this turn over from another, and never got as far as a
         // conversation to go on in, is told again what it takes over: the retry starts a new one.
         let new_conversation = self
@@ -184,18 +191,17 @@ impl Engine {
             Some(p) => acting::with_principal(p, start),
             None => start(),
         });
-        if let Err(e) = started {
-            self.emit(ctx.task_id, ctx.sid, "note", json!({"text": format!("The turn could not be started again: {}", e.text), "error": true}));
-            self.set_task_for_sure(ctx.task_id, TaskState::Idle, &e.text);
-            // No turn runs now, and none ends to look: the items it made may have ended meanwhile.
-            self.children_soon(ctx.task_id);
-            // A team chat waiting for this agent's answer is told none comes, and goes on.
-            self.room_turn_lost(
-                ctx.task_id,
-                ctx.turn_id,
-                &format!("it could not be started again: {}", e.text),
-            );
+        let why = started.err()?.text;
+        self.set_task_for_sure(ctx.task_id, TaskState::Idle, &why);
+        let text = format!("could not be started again: {why}");
+        if !self.step_is_stuck(ctx.task_id, ctx.sid, &format!("its agent's turn {text}")) {
+            self.tell_failed(ctx.task_id, ctx.sid, &format!("The turn {text}"));
         }
+        // No turn runs now, and none ends to look: the items it made may have ended meanwhile.
+        self.children_soon(ctx.task_id);
+        // A team chat waiting for this agent's answer is told none comes, and goes on.
+        self.room_turn_lost(ctx.task_id, ctx.turn_id, &format!("it {text}"));
+        Some(why)
     }
 }
 
@@ -231,5 +237,93 @@ mod tests {
         for end in others {
             assert!(!ended_unasked(&end), "{:?} {:?}", end.error, end.outcome);
         }
+    }
+
+    /// An item in a step whose agent's turn has just failed, and whose project is paused: no turn of its starts.
+    fn cut_in_a_step(e: &Engine) {
+        e.accept_consent(&crate::consent::hash(&e.facts())).unwrap();
+        let step = json!({"id": "build", "name": "Build", "category": "active",
+            "on": {"enter": ["start_agent"], "turn_end": ["move_to: review"]}});
+        let parsed = json!({ "steps": [step] });
+        let flow = json!({"running": {"action": "start_agent", "step": "build", "since": 1}});
+        e.db(|c| {
+            project_folder::for_a_test(c, "p", "/nonexistent/p")?;
+            c.execute_batch(&format!(
+                "UPDATE projects SET paused_ts = 1;
+                 INSERT INTO workflow_versions (sha, workflow, text, parsed, created_ts) VALUES ('w1', 'w', '', '{parsed}', 1);
+                 INSERT INTO tasks (id, project_id, title, prompt, state, created_ts, workflow, workflow_sha, step, flow)
+                   VALUES (1, 1, 't', 'p', 'working', 1, 'w', 'w1', 'build', '{flow}');
+                 INSERT INTO sessions (id, task_id, role, agent, state, created_ts) VALUES (1, 1, 'author', 'claude', 'idle', 1);
+                 INSERT INTO turns (id, session_id, prompt, state, outcome, started_ts, ended_ts, by) VALUES (1, 1, 'p', 'failed', 'OAuth', 1, 2, 'workflow:default/w');"
+            ))
+            .map_err(|e| e.to_string())
+        })
+        .unwrap();
+    }
+
+    fn words(e: &Engine, sql: &str) -> Vec<String> {
+        let rows = e.db(|c| db::rows(c, sql, [])).unwrap();
+        rows.iter().map(|r| r["w"].to_string()).collect()
+    }
+    const SAID: &str = "SELECT data AS w FROM events WHERE data LIKE '%started again%'";
+    const BELLS: &str = "SELECT title || ' ' || body AS w FROM notices";
+
+    fn started_again(e: &Arc<Engine>) {
+        let ctx = TurnCtx {
+            task_id: 1,
+            sid: 1,
+            turn_id: 1,
+            by: "workflow:default/w".into(),
+            ..TurnCtx::for_tests()
+        };
+        let again = TurnAfter::Again {
+            prompt: "again".into(),
+            by: "workroom".into(),
+            extra: Box::default(),
+        };
+        e.follow_up(&ctx, again, "", crate::workflows::Silence::default());
+        assert_eq!(e.row("tasks", 1).unwrap()["state"], "idle");
+    }
+
+    /// A step's turn is to start again at once (its sign-in was lost, its model server went off), and that start is refused,
+    /// here as its project is paused, as by a budget that is used up. Nothing of the step runs or comes then, so the item
+    /// waits for the person, as after any turn of a step that did not finish.
+    #[test]
+    fn a_steps_turn_that_cannot_start_again_leaves_the_item_waiting_for_the_person() {
+        let dir = testdir::TestDir::new("wr", "again-refused");
+        let e = crate::engine::tests::engine_in(&dir, "");
+        cut_in_a_step(&e);
+        started_again(&e);
+        let task = e.row("tasks", 1).unwrap();
+        let flow = actions::Flow::of(&task);
+        assert_eq!(flow.waiting_for_person(), "flagged", "{}", task["flow"]);
+        assert!(!e.flow_starts(1), "nothing of the step runs any more");
+        assert_eq!(words(&e, SAID).len(), 1, "{:?}", words(&e, SAID));
+        let bells = words(&e, BELLS);
+        assert!(bells.len() == 1 && bells[0].contains("paused"), "{bells:?}");
+    }
+
+    /// Its start again at a limit's reset stands: the step is under way still, and the person is asked for nothing.
+    #[test]
+    fn a_steps_turn_that_starts_at_the_reset_after_all_does_not_wait_for_the_person() {
+        let dir = testdir::TestDir::new("wr", "again-at-reset");
+        let e = crate::engine::tests::engine_in(&dir, "");
+        cut_in_a_step(&e);
+        let waits = "INSERT INTO resume_after_limit (session_id, task_id, at, since, prompt, cut_turn) VALUES (1, 1, ?1, 1, 'p', 1)";
+        e.db(|c| db::exec(c, waits, params![now() - 1])).unwrap();
+        started_again(&e);
+        let waiting = || {
+            let task = e.row("tasks", 1).unwrap();
+            actions::Flow::of(&task).waiting_for_person().to_string()
+        };
+        assert!(e.flow_starts(1) && waiting().is_empty() && words(&e, BELLS).is_empty());
+        // It is refused then too, and each time Workroom tries: the person is told of that once, after the last.
+        for tries in 1..=8 {
+            assert_eq!(waiting().is_empty(), tries <= 6, "{tries}");
+            e.resume_tick(now() + tries * 3600);
+        }
+        assert!(!e.flow_starts(1) && words(&e, BELLS).len() == 1);
+        let stopped = |w: &&String| w.contains("waits for you");
+        assert_eq!(words(&e, SAID).iter().filter(stopped).count(), 1);
     }
 }

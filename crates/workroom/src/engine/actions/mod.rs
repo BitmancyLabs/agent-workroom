@@ -998,6 +998,19 @@ impl Engine {
             .is_ok_and(|t| Flow::of(&t).0["running"]["action"] == "start_agent")
     }
 
+    /// A turn of the session was refused. Where the workflow waited for its end, the item waits for the person, with `why`:
+    /// nothing else tells it that no turn runs. Not where one of the step starts later after all: at a limit's reset, or
+    /// behind another. Says whether the person was told so.
+    pub(in crate::engine) fn step_is_stuck(&self, task_id: i64, sid: i64, why: &str) -> bool {
+        let stuck = self.flow_starts(task_id)
+            && !self.step_waits_behind(task_id)
+            && !self.waits_for_reset(sid);
+        if stuck {
+            self.flow_stuck(task_id, &self.with_goes_along(task_id, why.to_string()));
+        }
+        stuck
+    }
+
     /// A turn that waited in line for room, or for a restart, has begun: when it is the one that asks the agent again for
     /// its outcome ([`Self::flow_ask_again`]), its number is known only now.
     pub(super) fn asked_again_in(&self, task_id: i64, turn: i64) {

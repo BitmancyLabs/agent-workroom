@@ -509,6 +509,17 @@ impl Engine {
         });
     }
 
+    /// The cut turn of the session was refused each time it was to start again: whoever waits for it is told, once.
+    fn cut_turn_given_up(&self, (task_id, sid, turn): (i64, i64, &Value), since: &str, why: &str) {
+        let of_step = format!(
+            "its agent's turn was cut, and could not be started again in {MOST_TRIES} tries: {why}"
+        );
+        if !self.step_is_stuck(task_id, sid, &of_step) {
+            self.tell_failed(task_id, sid, &format!("{since}, but the cut turn could not start again: {why}. Workroom has stopped trying: send a message to go on."));
+        }
+        self.notice_not_again(task_id, turn.as_i64().unwrap_or(0), why);
+    }
+
     /// Before a turn starts: an account that rests refuses it, with until when.
     pub(super) fn rest_gate(&self, task_id: i64, account: &str) -> R<()> {
         let Some((until, kind)) = self.resting(account) else {
@@ -860,7 +871,11 @@ impl Engine {
                             drop_row();
                         }
                         self.does_not_go_on(task_id);
-                        self.tell_failed(task_id, sid, &format!("{}, but the cut turn could not start again: {}. Workroom has stopped trying: send a message to go on.", why_again(restart), e.text));
+                        self.cut_turn_given_up(
+                            (task_id, sid, &r["cut_turn"]),
+                            why_again(restart),
+                            &e.text,
+                        );
                     } else {
                         let _ = self.db(|c| {
                             db::exec(
