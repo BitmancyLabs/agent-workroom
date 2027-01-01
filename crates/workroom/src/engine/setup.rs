@@ -519,7 +519,7 @@ pub(super) fn work_note(project: &Value, tools: bool, newest: bool, ready: bool)
             (false, true) => " (it may use this machine's Playwright browsers)",
             (false, false) => "",
         };
-        // The agent's own sandbox has the browsers too (`session.rs`).
+        // The agent's own sandbox has the browsers too (`session/shown.rs`).
         let own = if needs.contains(&"browsers") {
             " Your own sandbox has the same browsers (PLAYWRIGHT_BROWSERS_PATH, Chromium first on the PATH), so you \
              can run a page test yourself as well."
