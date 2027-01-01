@@ -71,6 +71,18 @@ try {
   // ------------------------------------------------------------------------------------- now
   await b.goto(`${w.url}#task-${long}`); await b.wait("#stream", 20000);
   await post("/api/restart"); await waits();
+  // The server's answer where it could not read the turns: of their tasks only what it knows without them.
+  const whole = await b.onLoad(`(() => { const real = window.fetch.bind(window); window.fetch = async (u, o) => {
+    const r = await real(u, o); if (!String(u).includes("/api/state")) return r;
+    const v = await r.json(), at = v.restart?.waiting; if (at) { at.at_work.forEach((x) => x.what === "turn" && Object.assign(x, { since: 0, asks: false, cuts: 0 })); at.turns_unread = true; }
+    return new Response(JSON.stringify(v), { status: r.status, headers: r.headers }); }; })()`);
+  await b.reload(); await waits();
+  const unread = await b.text(LINE);
+  await b.click("#restart-now"); await b.wait("[data-slot=alert-dialog-content]", 5000);
+  const blind = await b.text("[data-slot=alert-dialog-content]");
+  ok(/Waiting for Checked work \(the project's check runs\)\./.test(unread) && !/does not wait for|Long work/.test(unread) && /1 command still runs and is cut/.test(blind) && !/\d turn/.test(blind), "with the turns unread it names the command it waits for, and no number of turns", unread + blind);
+  await answer("Keep waiting"); await whole(); await b.reload(); await waits();
+
   await b.evaluate("window.__same = 1");
   await b.click("#restart-now"); await b.wait("[data-slot=alert-dialog-content]", 5000);
   const asked = await b.text("[data-slot=alert-dialog-content]");

@@ -1982,17 +1982,9 @@ impl Engine {
         }
     }
 
-    /// A check that was running when this program last ended did not finish.
-    pub(super) fn forget_running_checks(&self) -> Vec<(i64, AskedBy)> {
-        let cut = self
-            .db(|c| {
-                db::rows(
-                    c,
-                    "SELECT DISTINCT task_id, by, person_id FROM checks WHERE state = 'running' ORDER BY task_id",
-                    [],
-                )
-            })
-            .unwrap_or_default();
+    /// A check that was running when this program last ended did not finish. `cut`: whose those were, as the start found
+    /// them (`recover::LeftByStop`).
+    pub(super) fn forget_running_checks(&self, cut: &[Value]) -> Vec<(i64, AskedBy)> {
         self.save_once("checks cut by a stop", |c| {
             db::exec(
                 c,

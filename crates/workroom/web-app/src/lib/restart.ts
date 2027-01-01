@@ -12,7 +12,8 @@ import { openNow } from "./call";
 // task, so this one waits for it past its usual time (`until` of the restart says until when).
 export type AtWork = { task: number; title: string; what: "turn" | "check" | "quick" | "workflow"; since: number; asks: boolean; cuts: number; runs: string; waited: boolean; again?: boolean; cut_before?: boolean };
 // `usual`: when it restarts unless it waits longer for a command with `cut_before`; `until` is then the later time.
-export type Waiting = { since: number; until: number; usual?: number; update: boolean; port: number; at_work: AtWork[] };
+// `turns_unread`: Workroom could not read which turns run, so `at_work` may lack some and no number of them is said.
+export type Waiting = { since: number; until: number; usual?: number; update: boolean; port: number; at_work: AtWork[]; turns_unread?: boolean };
 export type Restart = { run: string; waiting: Waiting | null; failed: string };
 
 /** Why the restart waits longer than usual for a command. */

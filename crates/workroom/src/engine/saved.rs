@@ -640,7 +640,7 @@ mod tests {
         })
         .unwrap();
         locked(&eng, "no_check_stop", "UPDATE OF state ON checks");
-        eng.forget_running_checks();
+        eng.forget_running_checks(&[]);
         eng.db(|c| db::exec(c, "DROP TRIGGER no_check_stop", []))
             .unwrap();
         let said = eng.health()["checks"]["work:saved"][0].clone();
@@ -680,7 +680,7 @@ mod tests {
             .map(|_| ())
         })
         .unwrap();
-        eng.cut_turns();
+        eng.cut_turns(&eng.left_by_stop().unwrap());
         let state = eng
             .db(|c| db::one(c, "SELECT state FROM meter LIMIT 1", []))
             .unwrap()
@@ -703,16 +703,36 @@ mod tests {
         );
     }
 
+    /// `text` without its `//` comments, so prose does not count.
+    fn code_only(text: &str) -> String {
+        text.lines()
+            .map(|l| format!("{}\n", l.split("//").next().unwrap_or("")))
+            .collect()
+    }
+
+    /// Count the `self.db(…)` calls in `text`, its tests left out, that take a failed read for nothing. The brackets in
+    /// a query count as the code's do: they are even.
+    fn count_silent_read(text: &str) -> usize {
+        let text = text.split("mod tests {").next().unwrap_or("");
+        let code: String = code_only(text).split_whitespace().collect();
+        let call = ["self", ".db("].concat();
+        let nothing = [".unwrap_or", "_default()"].concat();
+        code.match_indices(&call)
+            .filter(|(at, _)| {
+                let mut open = 1;
+                let after = code[at + call.len()..].trim_start_matches(|c| {
+                    let inside = open > 0;
+                    open += i32::from(c == '(') - i32::from(c == ')');
+                    inside
+                });
+                after.starts_with(&nothing)
+            })
+            .count()
+    }
+
     /// Count ignored `self.db(` calls in `text`, including when `self.db(` stands on the next line.
     fn count_silent_db(text: &str) -> usize {
-        // Strip `//` line comments so prose does not count.
-        let code: String = text
-            .lines()
-            .map(|l| match l.split_once("//") {
-                Some((before, _)) => format!("{before}\n"),
-                None => format!("{l}\n"),
-            })
-            .collect();
+        let code = code_only(text);
         let needle = ["self", ".db("].concat();
         let needle = needle.as_bytes();
         let bytes = code.as_bytes();
@@ -769,7 +789,6 @@ mod tests {
             ("asking.rs", 1),
             ("composer/item_files.rs", 2),
             ("cut_runs.rs", 1),
-            ("cuts.rs", 1),
             ("finish_command.rs", 1),
             ("finish_parts.rs", 1),
             ("goals.rs", 1),
@@ -815,7 +834,54 @@ mod tests {
             count_silent_db("let _ =\n    self.db(|c| Ok(()));\n// let _ = self.db(x)"),
             1
         );
+        only_falls(
+            LEFT,
+            count_silent_db,
+            "silent db write(s). Use engine/saved.rs instead:\n\
+             - Engine::save: end of something on a thread nobody waits for, holding no lock\n\
+             - Engine::save_once: end or handoff where somebody waits or a lock is held (counted in work:saved)\n\
+             - Engine::save_may_lose: nice-to-have mark/note that may be lost (one log line, not in work:saved)",
+        );
+    }
 
+    #[test]
+    fn no_new_read_in_engine_takes_a_failure_for_nothing() {
+        // Sorted by path. A number may only fall; a file with none left loses its entry.
+        #[rustfmt::skip]
+        const LEFT: &[(&str, usize)] = &[
+            ("actions/between.rs", 1), ("actions/blocked.rs", 3), ("actions/children.rs", 1),
+            ("actions/command_wait.rs", 1), ("actions/mod.rs", 1), ("actions/project_check.rs", 2),
+            ("actions/room.rs", 3), ("actions/stall.rs", 1), ("actions/status.rs", 4), ("agent_pause.rs", 1),
+            ("agent_stop.rs", 1), ("attempts.rs", 1), ("cut_runs.rs", 2), ("cuts.rs", 3), ("disk_room.rs", 2),
+            ("finish_command.rs", 1), ("finish_line.rs", 3), ("gate.rs", 1), ("intake.rs", 1),
+            ("lapses.rs", 1), ("leads.rs", 2), ("links.rs", 1), ("messages/crossing.rs", 1),
+            ("messages/crossing_person.rs", 2), ("messages/deliver.rs", 1), ("messages/person.rs", 1),
+            ("news.rs", 1), ("notices.rs", 2), ("opening.rs", 1), ("own_words/mend.rs", 1), ("probe.rs", 1),
+            ("project_controls.rs", 1), ("project_files.rs", 1), ("proposals.rs", 1), ("pull_follow.rs", 1),
+            ("quick_after.rs", 1), ("reading.rs", 1), ("ready.rs", 2), ("recover.rs", 1), ("requests.rs", 2),
+            ("rest.rs", 1), ("rooms.rs", 3), ("same_files.rs", 2), ("services/mod.rs", 1),
+            ("services/table.rs", 1), ("serving.rs", 1), ("shares.rs", 2), ("starts_after.rs", 1),
+            ("suggestions.rs", 1), ("task_agent.rs", 3), ("task_parts.rs", 1), ("tasks.rs", 1), ("tidy.rs", 1),
+            ("trials_view.rs", 1), ("tries.rs", 1), ("turn/mod.rs", 1), ("turn/spawn.rs", 1),
+            ("turn_behind.rs", 1), ("workflows.rs", 2),
+        ];
+        let read = "self\n .db(|c| f(c, (1, 2))) // )\n .unwrap_or_default()";
+        let handed_on = "self.db(|c| f(c).unwrap_or_default())?";
+        assert_eq!(
+            [read, handed_on, &format!("mod tests {{ {read}")].map(count_silent_read),
+            [1, 0, 0]
+        );
+        only_falls(
+            LEFT,
+            count_silent_read,
+            "read(s) of the database that take a failure for nothing. Hand the failure on (`?`). Where nothing is \
+             lost by it, keep `unwrap_or_default`, say why in a comment, and raise the number here in the same change",
+        );
+    }
+
+    /// Each file of the engine has as many of what `count` counts as `left` says, and a file not in it none.
+    /// `instead`: what a count over its number is told, after the count.
+    fn only_falls(left: &[(&str, usize)], count: fn(&str) -> usize, instead: &str) {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/engine");
         let mut found = BTreeMap::new();
         let mut dirs = vec![root.clone()];
@@ -825,7 +891,7 @@ mod tests {
                 if p.is_dir() {
                     dirs.push(p);
                 } else if p.extension().is_some_and(|e| e == "rs") {
-                    let n = count_silent_db(&std::fs::read_to_string(&p).unwrap());
+                    let n = count(&std::fs::read_to_string(&p).unwrap());
                     if n > 0 {
                         let rel = p
                             .strip_prefix(&root)
@@ -838,21 +904,16 @@ mod tests {
             }
         }
         let allowed: BTreeMap<String, usize> =
-            LEFT.iter().map(|(f, n)| (f.to_string(), *n)).collect();
+            left.iter().map(|(f, n)| (f.to_string(), *n)).collect();
         assert!(
-            LEFT.windows(2).all(|w| w[0].0 < w[1].0),
+            left.windows(2).all(|w| w[0].0 < w[1].0),
             "LEFT in saved.rs must be sorted"
         );
         let mut bad = Vec::new();
         for (file, &n) in &found {
             let was = allowed.get(file).copied().unwrap_or(0);
             if n > was {
-                bad.push(format!(
-                    "{file}: {n} silent db write(s) (allowed {was}). Use engine/saved.rs instead:\n\
-                     - Engine::save: end of something on a thread nobody waits for, holding no lock\n\
-                     - Engine::save_once: end or handoff where somebody waits or a lock is held (counted in work:saved)\n\
-                     - Engine::save_may_lose: nice-to-have mark/note that may be lost (one log line, not in work:saved)"
-                ));
+                bad.push(format!("{file}: {n} (allowed {was}) {instead}"));
             }
         }
         for (file, &was) in &allowed {
