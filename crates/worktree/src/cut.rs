@@ -204,21 +204,6 @@ pub fn take_back_undo(folder: &Path, label: &str) -> Result<Vec<String>, String>
     take_back_beside(folder, &files, label)
 }
 
-/// The commit whose merge was begun in `repo` and is in no commit yet, with files that clash or a merge in progress. Git
-/// names that of a squash only in the message it made ready for it.
-pub fn began_with(repo: &Path) -> Option<String> {
-    if let Some(theirs) = merge_head(repo) {
-        return Some(theirs);
-    }
-    if unmerged(repo).ok()?.is_empty() {
-        return None;
-    }
-    let at = one_line(repo, &["rev-parse", "--git-path", "SQUASH_MSG"]).ok()?;
-    let said = std::fs::read_to_string(repo.join(at)).ok()?;
-    let named = said.lines().find_map(|l| l.strip_prefix("commit "))?;
-    rev_parse(repo, named.trim()).ok()
-}
-
 /// [`take_back`] where the person said to, though it may hold an edit of theirs: each of `files` is first copied beside
 /// itself, with `label` in the copy's name, so nothing they wrote is lost. Gives the copies.
 pub fn take_back_beside(repo: &Path, files: &[String], label: &str) -> Result<Vec<String>, String> {

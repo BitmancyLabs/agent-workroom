@@ -2263,63 +2263,62 @@ fn a_finish_that_clashes_over_a_folder_that_became_a_file_leaves_the_project_as_
     assert_eq!((status.as_str(), others), ("", Ok(())));
 }
 
-/// What a version before this left in a project, where a Finish met a clash that git could not take back.
+/// A folder of the project became one file there, and the work of a task that changed what was in it stands half merged
+/// over that, as a cut finish leaves it, and as versions before this left it after a clash. Gives the task, and another.
+fn half_merged(p: &Place) -> (i64, i64) {
+    let save = |what: &str| match p.kept {
+        true => worktree::save_folder(&p.folder(), what).unwrap(),
+        false => worktree::commit_all(&p.folder(), what, "person").unwrap(),
+    };
+    std::fs::create_dir(p.folder().join("config")).unwrap();
+    std::fs::write(p.folder().join("config/app"), "1\n").unwrap();
+    save("config");
+    let t = p.task("config/app", "1\nthe task's\n");
+    let other = p.task("c.txt", "two\n");
+    std::fs::remove_dir_all(p.folder().join("config")).unwrap();
+    std::fs::write(p.folder().join("config"), "all in one file\n").unwrap();
+    save("one file");
+    let work = git(p, &["rev-parse", &format!("task/t{t}")]);
+    let how = if p.kept { "--no-ff" } else { "--squash" };
+    git(p, &["merge", how, "--no-commit", &work]);
+    assert!(!git(p, &["ls-files", "-u"]).is_empty());
+    if p.kept {
+        // That version settled this name too, and the index did not know the file it wrote.
+        let named = git(p, &["rev-parse", "HEAD:config"]);
+        let whole = format!("100644,{named},config~HEAD");
+        git(
+            p,
+            &["update-index", "--add", "--replace", "--cacheinfo", &whole],
+        );
+    }
+    (t, other)
+}
+
 #[test]
-fn a_project_that_was_left_half_merged_comes_free_and_loses_no_edit() {
+fn a_plain_folder_that_was_left_half_merged_comes_free_and_loses_no_edit() {
     for (edits, starts) in [(false, false), (false, true), (true, false)] {
-        in_both(&format!("fl-left-{edits}-{starts}"), |mut p| {
-            std::fs::create_dir(p.folder().join("config")).unwrap();
-            std::fs::write(p.folder().join("config/app"), "1\n").unwrap();
-            let save = |p: &Place, what: &str| match p.kept {
-                true => worktree::save_folder(&p.folder(), what).map(drop).unwrap(),
-                false => worktree::commit_all(&p.folder(), what, "person")
-                    .map(drop)
-                    .unwrap(),
-            };
-            save(&p, "config");
-            let t = p.task("config/app", "1\nthe task's\n");
-            let other = p.task("c.txt", "two\n");
-            std::fs::remove_dir_all(p.folder().join("config")).unwrap();
-            std::fs::write(p.folder().join("config"), "all in one file\n").unwrap();
-            save(&p, "one file");
-            let work = git(&p, &["rev-parse", &format!("task/t{t}")]);
-            let how = if p.kept { "--no-ff" } else { "--squash" };
-            git(&p, &["merge", how, "--no-commit", &work]);
-            assert!(!git(&p, &["ls-files", "-u"]).is_empty());
-            if p.kept {
-                // That version settled this name too, and the index did not know the file it wrote.
-                let whole = format!(
-                    "100644,{},config~HEAD",
-                    git(&p, &["rev-parse", "HEAD:config"])
-                );
-                git(
-                    &p,
-                    &["update-index", "--add", "--replace", "--cacheinfo", &whole],
-                );
-            }
-            if edits {
-                std::fs::write(p.folder().join("config/app"), "the person's since\n").unwrap();
-            }
-            if starts {
-                p.e = open(&p.dir);
-                p.e.finish_after_restart(&[]);
-                let since = std::time::Instant::now();
-                while !git(&p, &["status", "--porcelain"]).is_empty() {
-                    assert!(since.elapsed() < SOON, "{}", p.now());
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-                p.until_free();
-            }
-            let done = p.finish(other);
-            if edits {
-                assert!(p.state(other) == "idle", "{done:?}");
-                assert_eq!(p.read("config/app"), "the person's since\n");
-                return;
-            }
-            p.wait("it is in", || p.state(other) == "merged");
-            assert_eq!(p.read("config"), "all in one file\n");
-            assert_eq!(git(&p, &["status", "--porcelain"]), "");
-        });
+        let mut p = place(&format!("fl-left-{edits}-{starts}"), true);
+        let (_, other) = half_merged(&p);
+        if edits {
+            std::fs::write(p.folder().join("config/app"), "the person's since\n").unwrap();
+        }
+        if starts {
+            p.e = open(&p.dir);
+            p.e.finish_after_restart(&[]);
+            p.wait("it is as it was", || {
+                git(&p, &["status", "--porcelain"]).is_empty()
+            });
+            p.until_free();
+        }
+        let done = p.finish(other);
+        if edits {
+            assert!(p.state(other) == "idle", "{done:?}");
+            assert_eq!(p.read("config/app"), "the person's since\n");
+            continue;
+        }
+        p.wait("it is in", || p.state(other) == "merged");
+        assert_eq!(p.read("config"), "all in one file\n");
+        assert_eq!(git(&p, &["status", "--porcelain"]), "");
     }
 }
 
@@ -2371,6 +2370,67 @@ fn a_project_with_no_fast_forward_in_its_own_settings_can_be_finished() {
     let t = p.task("a.txt", "two\n");
     let done = p.finish(t).map(drop).map_err(|e| e.text);
     assert_eq!((done, p.state(t).as_str()), (Ok(()), "merged"));
+}
+
+/// Merges the person began at the keyboard, with nothing in them that says who did: a task's branch squashed onto a file
+/// they had removed, and what is online brought in, which a task has joined already, with a clash and without.
+#[test]
+fn a_merge_in_a_repository_that_looks_like_a_cut_finish_is_the_persons() {
+    for how in ["squash", "clash", "clean"] {
+        let mut p = place(&format!("fl-own-{how}"), false);
+        if how == "squash" {
+            let t = p.task("a.txt", "the task's\n");
+            std::fs::remove_file(p.folder().join("a.txt")).unwrap();
+            worktree::commit_all(&p.folder(), "removed", "person").unwrap();
+            git(&p, &["merge", "--squash", &format!("task/t{t}")]);
+        } else {
+            let t = p.task("c.txt", "the task's\n");
+            git(&p, &["branch", "-q", "online"]);
+            let (there, wt) = (
+                p.dir.join("there"),
+                p.dir.join(format!("home/worktrees/t{t}")),
+            );
+            git(
+                &p,
+                &["worktree", "add", "-q", &there.to_string_lossy(), "online"],
+            );
+            std::fs::write(there.join("b.txt"), "online\n").unwrap();
+            worktree::commit_all(&there, "online", "others").unwrap();
+            git(&p, &["update-ref", "refs/remotes/origin/main", "online"]);
+            git(&p, &["remote", "add", "origin", "nowhere"]);
+            git(
+                &p,
+                &["branch", "-q", "--set-upstream-to=origin/main", "main"],
+            );
+            let tip = git(&p, &["rev-parse", "online"]);
+            worktree::merge_online_in(&wt, &tip, "join").unwrap();
+            let mine = if how == "clash" { "b.txt" } else { "a.txt" };
+            std::fs::write(p.folder().join(mine), "the person's\n").unwrap();
+            worktree::commit_all(&p.folder(), "mine", "person").unwrap();
+            git(&p, &["merge", "--no-ff", "--no-commit", "origin/main"]);
+        }
+        let now = |p: &Place| {
+            (
+                git(p, &["status", "--porcelain"]),
+                worktree::merge_head(&p.folder()),
+            )
+        };
+        let before = now(&p);
+        assert!(!before.0.is_empty(), "{how}");
+        p.e = open(&p.dir);
+        p.e.finish_after_restart(&[]);
+        let other = p.task("new.txt", "two\n");
+        let no = p.finish(other).unwrap_err().text;
+        assert!(no.contains("of its own in progress"), "{how}: {no}");
+        // The line asks and says the same, and looks again and again.
+        p.held(|| assert_eq!(p.finish(other).unwrap()["in_line"], true));
+        p.wait("the line says it", || {
+            let row = p.e.finish_row(other).unwrap();
+            text(&row, "still").contains("of its own in progress")
+        });
+        p.until_free();
+        assert_eq!(now(&p), before, "{how}");
+    }
 }
 
 /// A plain folder on a disk that is away: an empty folder stands in its place.

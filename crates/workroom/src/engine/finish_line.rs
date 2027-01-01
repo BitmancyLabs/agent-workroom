@@ -40,8 +40,8 @@
 //!
 //! **What a cut finish left staged** in the project belongs to the project (`finish_half`), whatever becomes of the
 //! task: nobody goes in over it. It is taken back where it is exactly what that finish staged (`worktree::half_done`);
-//! where it is not, nothing is taken back, and the line stands still and asks, on whoever is next. So is what a finish left
-//! that met a clash and could not be taken back (`finish_half_found`), as versions before this left some.
+//! where it is not, nothing is taken back, and the line stands still and asks, on whoever is next. In a plain folder so is
+//! what a finish left that met a clash and could not be taken back (`finish_half_found`), as versions before this left some.
 
 use super::*;
 use std::time::Instant;
@@ -1903,12 +1903,13 @@ impl Engine {
         self.finish_halves_at_start();
     }
 
-    /// A project that was left half merged comes free, also with nobody in its line. Beside the start: a folder may be
-    /// slow to read. An undo of a keep that was cut is taken back first; only Workroom's own history is asked for that.
+    /// A plain folder that was left half merged comes free, also with nobody in its line. Beside the start: a folder may
+    /// be slow to read. An undo of a keep that was cut is taken back first.
     fn finish_halves_at_start(&self) {
         let sql = format!("SELECT * FROM {} p", project_folder::ROWS);
-        let projects = self.db(|c| db::rows(c, &sql, [])).unwrap_or_default();
-        for project in projects.iter().filter(|p| kept::is_kept(p)) {
+        let mut projects = self.db(|c| db::rows(c, &sql, [])).unwrap_or_default();
+        projects.retain(kept::is_kept);
+        for project in &projects {
             if let Err(e) = worktree::take_back_undo(Path::new(project.folder()), COPY) {
                 eprintln!("an undo that was cut could not be taken back: {e}");
             }
@@ -1921,7 +1922,7 @@ impl Engine {
             .spawn(move || {
                 for project in &projects {
                     // The line is held only where there is something: a Finish pressed meanwhile would have to wait.
-                    if worktree::began_with(Path::new(project.folder())).is_some() {
+                    if worktree::merge_head(Path::new(project.folder())).is_some() {
                         let moving = me.finish_begin(int(project, "id"));
                         if moving.is_some() {
                             me.finish_half_left(project);
@@ -2340,12 +2341,15 @@ impl Engine {
         Some(half)
     }
 
-    /// What stands half merged in the project though no finish was cut: one met a clash and could not be taken back. In
-    /// the history Workroom keeps that is a task's work whatever was done since. In a repository it is only where it is
-    /// just what the finish would leave: else the merge is the person's own.
+    /// What stands half merged in a plain folder though no finish was cut: one met a clash and could not be taken back. The
+    /// history is Workroom's own, so the merge is too. In a repository it may be one the person began, which nothing tells
+    /// for sure from Workroom's: there only what was written down of a finish is ever taken back.
     fn finish_half_found(&self, project: &Value) -> Option<Value> {
+        if !kept::is_kept(project) {
+            return None;
+        }
         let (repo, project_id) = (Path::new(project.folder()), int(project, "id"));
-        let seen = worktree::began_with(repo)?;
+        let seen = worktree::merge_head(repo)?;
         let tip = worktree::head(repo).ok()?;
         // Of a part of another project's task too.
         let sql = "SELECT * FROM tasks WHERE project_id = ?1 AND branch != '' ORDER BY id DESC";
@@ -2354,19 +2358,11 @@ impl Engine {
             let branch = format!("refs/heads/{}", text(t, "branch"));
             worktree::is_ancestor(repo, &seen, &branch).unwrap_or(false)
         })?;
-        let task = self.counted(task);
-        let (task_id, was) = (int(&task, "id"), text(&task, "base_sha"));
-        let half = json!({"task_id": task_id, "seen": seen, "was": was, "tip": tip});
-        if !kept::is_kept(project)
-            && self.finish_compare(&half, project) != worktree::HalfDone::Ours
-        {
-            return None;
-        }
         self.db(|c| {
             db::exec(
                 c,
                 "INSERT OR REPLACE INTO finish_half (project_id, task_id, seen, was, tip) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![project_id, task_id, seen, was, tip],
+                params![project_id, int(&task, "id"), seen, text(&task, "base_sha"), tip],
             )
         })
         .ok()?;

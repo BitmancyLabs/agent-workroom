@@ -574,7 +574,7 @@ fn not_merged(repo: &Path, how: How, mine: &[String], why: &str) -> NotMerged {
         if let Err(e) = take_back_but(repo, mine) {
             return NotMerged::Other(format!(
                 "the merge did not go through, and could not be taken back: {e}. Some of it is in the project folder \
-                 still: `git status` there shows what, and `git reset --merge` there takes it back"
+                 still: `git status` there shows what. Put that back there, and the next Finish goes in"
             ));
         }
     }
