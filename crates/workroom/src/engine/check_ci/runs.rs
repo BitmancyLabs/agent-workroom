@@ -36,9 +36,24 @@ pub(super) fn runs_made(lines: &str) -> Vec<(String, bool)> {
         .collect()
 }
 
-/// One check of a commit: its id, name, whether it ended, how, its page, and when it began, when it ended and which
-/// suite (one run of one workflow) it belongs to (0: not known).
-pub(super) type Run = (i64, String, bool, String, String, (i64, i64, i64));
+/// How far a check is, by GitHub's status: any but `completed` and `in_progress` waits. In the order in which one of
+/// them says how all stand (`clocks::stand_of`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Stage {
+    Ended,
+    Waits,
+    Runs,
+}
+
+impl Stage {
+    pub(super) fn ended(self) -> bool {
+        self == Stage::Ended
+    }
+}
+
+/// One check of a commit: its id, name, how far it is, how it ended, its page, and when it began, when it ended and
+/// which suite (one run of one workflow) it belongs to (0: not known).
+pub(super) type Run = (i64, String, Stage, String, String, (i64, i64, i64));
 
 /// The checks of a commit, from gh's lines ([`RUNS_JQ`]), in the order they ended; None when a line is not one. GitHub
 /// gives the newest first: often a job that waits for the others and only says that one of them failed.
@@ -54,7 +69,11 @@ pub(super) fn runs_of(lines: &str) -> Option<Vec<Run>> {
             Some((
                 id.parse().ok()?,
                 name.replace("\\t", " ").replace("\\n", " "),
-                status == "completed",
+                match status {
+                    "completed" => Stage::Ended,
+                    "in_progress" => Stage::Runs,
+                    _ => Stage::Waits,
+                },
                 conclusion.to_string(),
                 page.to_string(),
                 (
@@ -88,7 +107,7 @@ pub(super) fn failed_apart(runs: &[Run]) -> (Vec<&Run>, Vec<&Run>) {
             .iter()
             .filter(|o| o.5 .2 == suite && !failed(o) && !NOTHING.contains(&o.3.as_str()));
         let cancelled = others.clone().any(|o| o.3 == CANCELLED);
-        let over = others.all(|o| o.2 && o.5 .1 > 0 && o.5 .1 <= began);
+        let over = others.all(|o| o.2.ended() && o.5 .1 > 0 && o.5 .1 <= began);
         short && suite > 0 && cancelled && over
     };
     let (echoes, own): (Vec<&Run>, Vec<&Run>) = runs.iter().filter(|r| failed(r)).partition(echo);
@@ -211,7 +230,7 @@ pub(super) fn workflow_runs<'a>(runs: impl Iterator<Item = &'a Run>) -> Vec<Stri
 
 /// The workflow runs of check runs that have not ended: a run of another CI is left as it is.
 pub(super) fn unfinished_runs(runs: &[Run]) -> Vec<String> {
-    workflow_runs(runs.iter().filter(|r| !r.2))
+    workflow_runs(runs.iter().filter(|r| !r.2.ended()))
 }
 
 /// Whether a file's name without its ending is a made-up name (`check_ci`, `pages-task`, `TaskView`, `HTTPServer`,
@@ -290,6 +309,7 @@ mod tests {
         assert_eq!(runs_made("51\tcompleted\n"), made[..1]);
         assert!(runs_made("").is_empty());
         assert_eq!(minutes(CI_START), "4 minutes");
+        assert_eq!(minutes(CI_LINE), "6 hours");
         assert_eq!(minutes(Duration::from_secs(60)), "1 minute");
     }
 
@@ -299,7 +319,7 @@ mod tests {
             (
                 id,
                 format!("job{id}"),
-                done,
+                if done { Stage::Ended } else { Stage::Runs },
                 end.to_string(),
                 page.to_string(),
                 (0, 0, 0),
@@ -338,13 +358,13 @@ mod tests {
             (
                 5,
                 "page (1 of 3)".into(),
-                true,
+                Stage::Ended,
                 "failure".into(),
                 "https://x/5".into(),
                 (1_798_000_000, 1_798_000_060, 9)
             )
         );
-        assert!(!runs[1].2 && runs[1].3.is_empty());
+        assert!(runs[1].2 == Stage::Runs && runs[1].3.is_empty());
         assert_eq!(runs_of("").unwrap(), vec![]);
         // The one that only sums up is named first by GitHub, and ended last.
         let lines = "9\tchecks\tcompleted\tfailure\t\t40\t43\t5\n8\tpage\tin_progress\t\t\t11\t0\t5\n\
@@ -366,7 +386,7 @@ mod tests {
             (
                 1,
                 name.to_string(),
-                true,
+                Stage::Ended,
                 end.to_string(),
                 String::new(),
                 (times.0, times.1, suite),
@@ -495,7 +515,7 @@ mod tests {
             "{said}"
         );
         let mut open = at("lint", "failure", (0, 0));
-        open.2 = false;
+        open.2 = Stage::Runs;
         assert_eq!(
             verdict(&[open, at("page", "success", (100, 700))]).0,
             "failed"
@@ -503,9 +523,9 @@ mod tests {
         // An echo ends no wait for what still runs elsewhere (another workflow, another CI): only a failure of its
         // own does. While a check of its own run of the workflow still runs, a failure is no echo.
         let mut going = of("phone", "", (100, 0), 8);
-        going.2 = false;
+        going.2 = Stage::Runs;
         let mut beside = at("phone", "", (100, 0));
-        beside.2 = false;
+        beside.2 = Stage::Runs;
         assert_eq!(
             failed_apart(&[
                 cancelled.clone(),
@@ -658,7 +678,7 @@ mod tests {
             (
                 id,
                 "job".into(),
-                ended,
+                if ended { Stage::Ended } else { Stage::Waits },
                 String::new(),
                 page.into(),
                 (0, 0, 0),

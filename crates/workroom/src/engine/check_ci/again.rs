@@ -69,15 +69,16 @@ pub(super) struct Rest {
 }
 
 impl Rest {
-    /// The lines for the check's output; nothing when every check had ended.
-    pub(super) fn words(&self, at: (&str, &str)) -> String {
+    /// The lines for the check's output; nothing when every check had ended. `why` the rest is not waited for, and what
+    /// it did until then ("still ran").
+    pub(super) fn words(&self, at: (&str, &str), (why, left): (&str, &str)) -> String {
         if self.stopped.is_empty() && self.goes_on.is_empty() {
             return String::new();
         }
-        let mut said = String::from("A check failed, so Workroom did not wait for the rest");
+        let mut said = format!("{why}, so Workroom did not wait for the rest");
         if !self.stopped.is_empty() {
             said.push_str(&format!(
-                " and stopped what still ran: {}",
+                " and stopped what {left}: {}",
                 self.stopped.join(", ")
             ));
         }
@@ -346,7 +347,7 @@ impl Engine {
                 Err(e) => rest.refused.push(e),
             }
         }
-        for run in runs.iter().filter(|r| !r.2) {
+        for run in runs.iter().filter(|r| !r.2.ended()) {
             if workflow_run(run).is_some_and(|id| taken.iter().any(|t| t == id)) {
                 rest.stopped.push(run.1.clone());
             } else {
@@ -399,7 +400,8 @@ mod tests {
         std::os::unix::fs::symlink("/bin/sh", &gh).unwrap();
         // `gh api ...` runs the file `api` of the folder it is called in.
         let page = "https://github.com/acme/widget/actions/runs/77/job/1".to_string();
-        let run = (1, "page".into(), true, "failure".into(), page, (0, 0, 0));
+        let ended = super::super::runs::Stage::Ended;
+        let run = (1, "page".into(), ended, "failure".into(), page, (0, 0, 0));
         // What the project keeps; null for nothing.
         let refused = || -> Value {
             let row = p.e.row("projects", p.project).unwrap();
@@ -465,22 +467,22 @@ mod tests {
     /// may go on, and the output says so, with the permission the key lacks or else GitHub's own last line.
     #[test]
     fn the_rest_is_called_stopped_only_where_it_was() {
-        let at = ("acme", "widget");
+        let (at, failed) = (("acme", "widget"), ("A check failed", "still ran"));
         let all = Rest {
             stopped: vec!["page".into(), "flow".into()],
             ..Rest::default()
         };
         assert_eq!(
-            all.words(at),
+            all.words(at, failed),
             "A check failed, so Workroom did not wait for the rest and stopped what still ran: page, flow.\n"
         );
-        assert_eq!(Rest::default().words(at), "");
+        assert_eq!(Rest::default().words(at, failed), "");
         let other_ci = Rest {
             goes_on: vec![(7, "deploy preview".into())],
             ..Rest::default()
         };
         assert_eq!(
-            other_ci.words(at),
+            other_ci.words(at, failed),
             "A check failed, so Workroom did not wait for the rest.\nWorkroom could not stop deploy preview. What was \
              not stopped may go on in the project's CI, and Workroom does not read it.\n"
         );
@@ -491,7 +493,7 @@ mod tests {
                 "`gh api` ended with 1: gh: Resource not accessible by personal access token (HTTP 403)".into(),
             ],
         };
-        let words = mixed.words(at);
+        let words = mixed.words(at, failed);
         assert!(
             words.starts_with("A check failed, so Workroom did not wait for the rest and stopped what still ran: flow.\nWorkroom could not stop page. What was not stopped may go on ")
                 && words.ends_with("set in the key's settings on GitHub.\n")
@@ -509,11 +511,11 @@ mod tests {
             ..Rest::default()
         };
         assert!(
-            silent.words(at).ends_with("Workroom does not read it.\n"),
+            silent.words(at, failed).ends_with("does not read it.\n"),
             "{}",
-            silent.words(at)
+            silent.words(at, failed)
         );
-        let words = late.words(at);
+        let words = late.words(at, failed);
         assert!(
             words.ends_with("\nThe ask to stop it ended so: gh: Cannot cancel a workflow run that is completed. (HTTP 409)\n")
                 && !words.contains("Actions: Read and write"),
