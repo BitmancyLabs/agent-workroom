@@ -1,4 +1,4 @@
-chat/Composer.tsx Box 280
+chat/Composer.tsx Box 110
 pages/Accounts.tsx AccountsPage 130
 pages/AgentPanel.tsx AgentPanel 130
 pages/Agents.tsx AgentsPage 120
