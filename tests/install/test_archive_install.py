@@ -156,6 +156,17 @@ class NightlyWorkflowTest(unittest.TestCase):
         self.assertIn("\n    runs-on: ubuntu-24.04\n    timeout-minutes: 30\n", job)
         self.assertNotRegex(job, r"(?m)^    (needs|if):")
 
+    def test_the_published_quick_start_is_tried_on_three_images(self):
+        """The README's Quick start speaks of Debian and of Fedora too, and nothing ran either of them before."""
+        job = self.jobs["quick-start"]
+        self.assertIn("fail-fast: false", job)
+        self.assertIn("image: [ubuntu:24.04, debian:13, fedora:45]", job)
+        # The image comes to the script as its own setting, never written into the command.
+        self.assertIn("QUICK_START_IMAGE: ${{ matrix.image }}", job)
+        self.assertIn("Run the published Quick start on ${{ matrix.image }}", job)
+        # Not in the command: a `run: ... --published ${{ matrix.image }}` would hold none of the image's own words.
+        self.assertIn("run: bash tests/install/quick_start.sh --published\n", job)
+
     def test_the_tests_run_on_an_arm64_machine(self):
         job = self.jobs["tests-arm64"]
         self.assertIn("\n    runs-on: ubuntu-24.04-arm\n    timeout-minutes: 75\n", job)

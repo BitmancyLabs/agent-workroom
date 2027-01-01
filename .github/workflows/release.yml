@@ -62,6 +62,8 @@ jobs:
           OLD_BUBBLEWRAP: "true"
           # As in CI: the flow's parts mostly wait.
           FLOW_JOBS: 8
+          # As in the merge queue (ci.yml says which get one): on a tag nothing counts as altered.
+          SECOND_GO: flow
         run: make rust test-fence test-flow licences
       - name: Build the archive
         id: dist

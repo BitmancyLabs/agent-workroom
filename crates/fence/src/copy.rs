@@ -1784,11 +1784,19 @@ mod tests {
             s
         }
 
+        /// Writes files, each with a time of its own: one written over in the same tick of the clock, with a text as
+        /// long, counts as unchanged (the module's own words say so), and these tests are faster than a tick now and then.
         fn put(&mut self, side: &str, files: &[(&str, &str)]) {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static WRITTEN: AtomicU64 = AtomicU64::new(1_700_000_000);
             for (path, text) in files {
                 let at = self.base.join(side).join(path);
                 std::fs::create_dir_all(at.parent().expect("a folder")).expect("folders");
-                std::fs::write(at, text).expect("a file");
+                std::fs::write(&at, text).expect("a file");
+                let secs = std::time::Duration::from_secs(WRITTEN.fetch_add(1, Ordering::Relaxed));
+                let file = File::options().write(true).open(&at).expect("the file");
+                file.set_modified(std::time::UNIX_EPOCH + secs)
+                    .expect("its time");
             }
         }
 
