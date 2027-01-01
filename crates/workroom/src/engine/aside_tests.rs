@@ -12,7 +12,7 @@ const WORD: &str = "zebrafish";
 
 /// The reads of the table `tasks` that need the rows of side questions too, by file, and why. Everything else reads
 /// `seen_tasks`, one row by its id, or the row another table names.
-const READS_ALL: [(&str, usize, &str); 16] = [
+const READS_ALL: [(&str, usize, &str); 17] = [
     ("db.rs", 1, "the view itself"),
     (
         "db/together.rs",
