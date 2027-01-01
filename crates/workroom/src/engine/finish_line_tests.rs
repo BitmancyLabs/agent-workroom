@@ -2526,3 +2526,29 @@ fn nothing_goes_into_the_empty_place_of_a_plain_folder_whose_disk_is_away() {
     assert_eq!(p.read("new.txt"), "the agent's work\n");
     assert_eq!(p.read("b.txt"), "one\n");
 }
+
+/// Finished work that waits in line goes in by itself once the disk is back, also where an undo was cut in the folder.
+#[test]
+fn finished_work_goes_in_by_itself_once_the_disk_with_a_cut_undo_is_back() {
+    let mut p = place("fl-undo-line", true);
+    let t = p.task("a.txt", "the agent's\n");
+    p.finish_at_once(t);
+    p.until_free();
+    let other = p.task("c.txt", "two\n");
+    git(&p, &["revert", "--no-commit", "-m", "1", "HEAD"]);
+    let (folder, disk) = (p.folder(), p.dir.join("disk"));
+    std::fs::rename(&folder, &disk).unwrap();
+    std::fs::create_dir(&folder).unwrap();
+    p.e = open(&p.dir);
+    p.held(|| drop(p.finish(other).unwrap()));
+    p.wait("it says why it waits", || {
+        text(&p.view(other), "why").contains("is empty now")
+    });
+    assert!(std::fs::read_dir(&folder).unwrap().next().is_none());
+    p.held(|| {
+        std::fs::remove_dir(&folder).unwrap();
+        std::fs::rename(&disk, &folder).unwrap();
+    });
+    p.wait("it is in", || p.state(other) == "merged");
+    assert_eq!(p.read("a.txt"), "the agent's\n");
+}

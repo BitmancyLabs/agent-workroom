@@ -1071,6 +1071,14 @@ impl Engine {
             // past the project's folder.
             let mut beside = Vec::new();
             if !online(&row) {
+                // Not with a finish's own, which is next: that would ask for the line, and this is at it.
+                if let Err(why) = worktree::take_back_undo(Path::new(project.folder()), COPY) {
+                    self.finish_stands_still(
+                        &row,
+                        &format!("An Undo that was cut off could not be taken back: {why}"),
+                    );
+                    break;
+                }
                 if let Some(half) = self.finish_half_left(&project) {
                     self.finish_stands_still(&row, &self.finish_half_words(&half, &row, &project));
                     break;
