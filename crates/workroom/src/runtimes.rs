@@ -10,8 +10,8 @@
 //! shows it (`agent.tools`), read-only, as `sandbox_tools` offers the rest.
 //!
 //! It reads files and folder names, and runs a program only to ask it its version (`node --version`), which its
-//! folder's name does not say when it is the system's. It runs none that lies in the project: that is the project's
-//! own, for the sandbox.
+//! folder's name does not say when it is the system's. It runs none that lies in a project: that is the project's own, for
+//! the sandbox. What it does run is started in the computer's top folder, with no project's folder on its PATH.
 
 use std::path::{Path, PathBuf};
 
@@ -211,9 +211,38 @@ fn version_of_env(exe: &Path) -> Option<Version> {
     })
 }
 
-/// The version of a language's program at `exe`, by asking it unless it is the `project`'s own; Python's minor version from the name it leads to
+/// Whether `path` is the own of one of `projects`.
+pub fn of_any(projects: &[PathBuf], path: &Path) -> bool {
+    projects.iter().any(|p| is_of(p, path))
+}
+
+/// The folders of `path` (a PATH) that are no project's own, and hold no project's program of a name in `started`.
+pub fn outside_of(path: &std::ffi::OsStr, projects: &[PathBuf], started: &[&str]) -> Vec<PathBuf> {
+    std::env::split_paths(path)
+        .filter(|p| p.is_absolute() && !of_any(projects, p))
+        .filter(|p| {
+            !started.iter().any(|name| {
+                let program = p.join(name);
+                program.is_file() && of_any(projects, &program)
+            })
+        })
+        .collect()
+}
+
+/// The version of a language's program at `exe`, by asking it unless it is the own of one of `projects`; Python's minor version from the name it leads to
 /// (`python3` -> `python3.10`), which a shim that answers for another Python cannot change.
-pub fn version_of(kind: &str, exe: &Path, project: &Path) -> Option<Version> {
+pub fn version_of(kind: &str, exe: &Path, projects: &[PathBuf]) -> Option<Version> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    version_on(&path, kind, exe, projects)
+}
+
+/// [`version_of`], where programs are found on `path`.
+fn version_on(
+    path: &std::ffi::OsStr,
+    kind: &str,
+    exe: &Path,
+    projects: &[PathBuf],
+) -> Option<Version> {
     let named = (kind == "Python")
         .then(|| std::fs::canonicalize(exe).ok())
         .flatten()
@@ -223,15 +252,19 @@ pub fn version_of(kind: &str, exe: &Path, project: &Path) -> Option<Version> {
                 .filter(|n| n.starts_with("python3."))
                 .and_then(version_in_name)
         });
-    if is_of(project, exe) {
+    if of_any(projects, exe) {
         return (kind == "Python")
             .then(|| version_of_env(exe))
             .flatten()
             .or(named);
     }
     // The name says the minor version only (`python3.10`): the program says its patch, where it runs and agrees.
+    // It may be a script that looks for the next one (pyenv's), so it finds no project's program either.
+    let paths = outside_of(path, projects, &[program(kind)]);
     let asked = std::process::Command::new(exe)
         .arg("--version")
+        .current_dir("/")
+        .env("PATH", std::env::join_paths(paths).unwrap_or_default())
         .stdin(std::process::Stdio::null())
         .output()
         .ok()
@@ -251,12 +284,12 @@ pub fn version_of(kind: &str, exe: &Path, project: &Path) -> Option<Version> {
 }
 
 /// The program of a language the sandbox would run, and its version: the first of the tool folders that has it, as
-/// the sandbox's PATH puts them first, then the system's. `project` is the project's folder.
+/// the sandbox's PATH puts them first, then the system's. `projects` are the folders of all projects.
 pub fn in_sandbox(
     kind: &str,
     tools: &[PathBuf],
     system: &Path,
-    project: &Path,
+    projects: &[PathBuf],
 ) -> Option<(Version, PathBuf)> {
     let name = program(kind);
     tools
@@ -264,7 +297,7 @@ pub fn in_sandbox(
         .map(|t| agent::entry::programs_of(t).join(name))
         .chain(std::iter::once(system.join(name)))
         .filter(|p| p.is_file())
-        .find_map(|p| version_of(kind, &p, project).map(|v| (v, p)))
+        .find_map(|p| version_of(kind, &p, projects).map(|v| (v, p)))
 }
 
 /// The usual places this machine keeps other versions of a language, each a folder with a `bin`: uv's and pyenv's
@@ -303,11 +336,11 @@ pub fn on_machine(
     out
 }
 
-/// What the project at `dir` (its folder `project`, or a task's copy of it) asks for that the sandbox has only older,
-/// or not at all.
+/// What the project at `dir` (its folder, or a task's copy of it) asks for that the sandbox has only older, or not at
+/// all. `projects` are the folders of all projects.
 pub fn gaps(
     dir: &Path,
-    project: &Path,
+    projects: &[PathBuf],
     tools: &[PathBuf],
     system: &Path,
     home: &Path,
@@ -316,7 +349,7 @@ pub fn gaps(
     needs(dir)
         .into_iter()
         .filter_map(|need| {
-            let have = in_sandbox(need.kind, tools, system, project);
+            let have = in_sandbox(need.kind, tools, system, projects);
             if have.as_ref().is_some_and(|(v, _)| (v.0, v.1) >= need.min) {
                 return None;
             }
@@ -494,7 +527,7 @@ mod tests {
             std::os::unix::fs::symlink(&exe, bin.join("python3")).unwrap();
         }
         let none = |_: &str| None;
-        let g = gaps(&d, &d, &[], &system, &home, &none);
+        let g = gaps(&d, std::slice::from_ref(&d), &[], &system, &home, &none);
         assert_eq!(g.len(), 1);
         assert_eq!(g[0].have.as_ref().map(|h| h.0), Some((3, 10, 0)));
         assert_eq!(g[0].found.len(), 2, "3.9 is too old");
@@ -520,7 +553,15 @@ mod tests {
             && f.contains("cpython-3.12.7")));
         // A tool folder with a new enough one closes the gap: the sandbox runs it first.
         let shown = g[0].best().unwrap().1.clone();
-        assert!(gaps(&d, &d, &[shown], &system, &home, &none).is_empty());
+        assert!(gaps(
+            &d,
+            std::slice::from_ref(&d),
+            &[shown],
+            &system,
+            &home,
+            &none
+        )
+        .is_empty());
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -547,15 +588,39 @@ mod tests {
             "home = /x\nversion = 3.12.4\n",
         )
         .unwrap();
-        let version = |kind: &str, exe: PathBuf| version_of(kind, &exe, &project);
+        let version =
+            |kind: &str, exe: PathBuf| version_of(kind, &exe, std::slice::from_ref(&project));
         assert_eq!(version("Python", bin.join("python3")), Some((3, 12, 4)));
         assert_eq!(version("Python", linked.join("python3")), None);
         for link in [project.join("env"), dir.path().join("through")] {
             assert_eq!(version("Python", link.join("python3")), None);
         }
         assert_eq!(version("Node.js", bin.join("node")), None);
+        // Nor one of another project, which a tool folder may name.
+        let other = [dir.path().join("other"), project.clone()];
+        let tools = [project.join(".venv")];
+        let sandbox = |kind| in_sandbox(kind, &tools, Path::new("/none"), &other);
+        assert_eq!(sandbox("Node.js"), None);
+        assert_eq!(sandbox("Python").map(|(v, _)| v), Some((3, 12, 4)));
         assert!(!ran.exists());
         assert_eq!(version("Python", out.join("python3")), Some((3, 9, 9)));
         assert!(ran.exists());
+        // One that is asked starts in no project's folder.
+        let places = dir.path().join("places");
+        let script = format!(
+            "#!/bin/sh\n{{ pwd; echo \"$PATH\"; }} >'{}'\necho v20.1.0\n",
+            places.display()
+        );
+        std::fs::write(out.join("node"), script).unwrap();
+        std::fs::set_permissions(out.join("node"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Nor is a project's folder on its PATH, or one that leads to a project's program of that name.
+        symlink(bin.join("node"), dir.path().join("node")).unwrap();
+        let path = std::env::join_paths([&bin, &dir.path().to_path_buf(), &out]).unwrap();
+        let node = version_on(&path, "Node.js", &out.join("node"), &other);
+        assert_eq!(node, Some((20, 1, 0)));
+        assert_eq!(
+            std::fs::read_to_string(&places).unwrap(),
+            format!("/\n{}\n", out.display())
+        );
     }
 }

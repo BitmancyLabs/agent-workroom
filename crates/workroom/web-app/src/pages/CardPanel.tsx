@@ -18,7 +18,8 @@ import { readTask } from "../lib/queries";
 import { useNav } from "../lib/route";
 import { ago, hm } from "../lib/time";
 import { agentName, choiceWaits, combinesOf, doneNothingLeft, finishBack, finishLabel, finishLeft, finishPlace, finishTitle, finishWaits, finishWords, goesOnline, isClosed, isResting, lineOf, turnFailed } from "../lib/words";
-import { isMakers, isYours, moveOf } from "../lib/move";
+import { isAside, isMakers, isYours, moveOf } from "../lib/move";
+import { asideWords } from "../lib/putAside";
 import { MakerBadge } from "../task/MoveLine";
 import { cost, NOT_KNOWN, taskCost } from "../lib/figures";
 import { CATEGORY_DOT, awaited, commandAwaited } from "../lib/workflows";
@@ -44,7 +45,8 @@ type PanelCard = {
 // Where a card stands, as its badge says it. `finish`: its workflow ended in a final step of the done kind and its work
 // is not merged; what is left is the person's Finish.
 // `maker`: at rest, and whoever drives it has the next move, not the person.
-export type CardState = RunState | "discarded" | "finish" | "maker";
+// `aside`: its agent waits for the person's answer, which they put aside until later.
+export type CardState = RunState | "discarded" | "finish" | "maker" | "aside";
 type Step = { id: string; name: string; category: string; manual: boolean | null; final: boolean | null };
 type Ev = { id: number; kind: string; ts: number; data: any }; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -56,26 +58,38 @@ export function stateOf(card: Pick<PanelCard, "state" | "status">, app: any): Ca
   const state = app?.state ?? card.state;
   if (state === "discarded") return "discarded";
   if (state === "merged" || state === "done") return "done";
+  // Its agent stands still until the person answers it, also while its step is busy with that agent.
+  if (app?.pending > 0) return isAside(app) ? "aside" : "review";
   // It waits in line for room, also where its workflow waits for the turn's end already.
-  if (lineOf(app) && !(app.pending > 0)) return "queued";
+  if (lineOf(app)) return "queued";
   // Also while its step waits for a check, which is busy too.
   if (app && choiceWaits(app)) return "review";
   // So does a step's start for its account's reset.
-  if (app && isResting(app) && card.status.busy && !(app.pending > 0)) return "queued";
+  if (app && isResting(app) && card.status.busy) return "queued";
   if (card.status.busy || state === "working") return "running";
   // Finished, and in the line of finished work: it goes in by itself, unless the line stands still for the person.
-  if (finishWaits(app) && !(app.pending > 0)) return finishPlace(app)!.still ? "review" : "queued";
+  if (finishWaits(app)) return finishPlace(app)!.still ? "review" : "queued";
   if (app && isMakers(app)) return "maker";
   if (app && turnFailed(app)) return "failed";
   if (app && finishBack(app)) return "review";
   // Its workflow ended in a final step of the done kind with work on its branch: Finish is left. With none, it is done.
-  if (app && !(app.pending > 0) && finishLeft(app)) return "finish";
-  if (app && !(app.pending > 0) && doneNothingLeft(app)) return "done";
+  if (app && finishLeft(app)) return "finish";
+  if (app && doneNothingLeft(app)) return "done";
   // At rest, "needs you" is the server's to say (lib/move.ts); its check may still be at it.
   if (state === "idle" && moveOf(app).why === "working") return "running";
-  if (app?.pending > 0 || card.status.waiting || card.status.needs_person || (state === "idle" && (!app?.move || isYours(app)))) return "review";
+  if (card.status.waiting || card.status.needs_person || (state === "idle" && (!app?.move || isYours(app)))) return "review";
   if (state === "new") return "queued";
   return null;
+}
+
+/** Where a card stands, on the card and in its panel. */
+export function CardBadge({ state, task }: { state: CardState | null; task: any }) { // eslint-disable-line @typescript-eslint/no-explicit-any
+  if (state === "discarded") return <span className="text-xs text-muted-foreground">Discarded</span>;
+  // Until when is the task's to say: nothing before the panel has read it.
+  if (state === "aside") return task ? <span className="min-w-0 text-xs text-muted-foreground">{asideWords(task).replace(/^p/, "P")}</span> : null;
+  if (state === "maker") return <MakerBadge />;
+  if (state === "finish") return <FinishBadge />;
+  return state && <StateBadge state={state} className="px-2 py-0.5" />;
 }
 
 // The item, read again on each of its events that changes what the panel shows (a turn's start and end, a move, an
@@ -149,11 +163,8 @@ export function CardPanel({ card: boardCard, state: boardState, agent, steps, bu
             <header className="flex flex-col gap-3 border-b px-5 pb-4 pt-5 pr-12">
               <div className="flex flex-wrap items-center gap-2">
                 {/* A merged item's step is often called Done too: its badge says merged, so "Done" is not said twice. */}
-                {state === "discarded" ? <span className="text-xs text-muted-foreground">Discarded</span>
-                  : state === "done" ? <span id="cp-ended" className="text-xs text-muted-foreground">{v?.task?.state === "merged" ? `Merged${base ? ` into ${base}` : ""}` : "Nothing to bring in"}</span>
-                  : state === "maker" ? <MakerBadge />
-                  : state === "finish" ? <FinishBadge />
-                  : state && <StateBadge state={state} className="px-2 py-0.5" />}
+                {state === "done" ? <span id="cp-ended" className="text-xs text-muted-foreground">{v?.task?.state === "merged" ? `Merged${base ? ` into ${base}` : ""}` : "Nothing to bring in"}</span>
+                  : <CardBadge state={state} task={v?.task} />}
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium" id="cp-step">
                   <span aria-hidden className={cn("size-2 rounded-full", CATEGORY_DOT[steps.find((s) => s.id === card.step)?.category ?? ""] ?? "bg-muted-foreground")} />
                   {card.status.step.name || card.step}
@@ -262,7 +273,7 @@ function Body({ card, v, agent, steps, builtin }: { card: PanelCard; v: any; age
   const who = agent;
   return (
     <>
-      <Section id="cp-said" title={running ? `${who} is working` : "Said last"}>
+      <Section id="cp-said" title={v.permissions?.length ? `${who} waits for your answer` : running ? `${who} is working` : "Said last"}>
         {said ? (
           <div className="max-h-64 overflow-y-auto overscroll-contain rounded-xl bg-muted/50 px-3 py-2.5 text-sm [&_p+p]:mt-2">
             <Markdown text={said.text} />

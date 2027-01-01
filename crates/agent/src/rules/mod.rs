@@ -228,7 +228,7 @@ impl Grant {
             return false;
         }
         command.is_some_and(|c| {
-            (starts_with(c, &self.prefix) && self.no_option_after(c))
+            (lone_program(&self.prefix).is_none() && starts_with(c, &self.prefix))
                 || (is_simple(&self.prefix)
                     && crate::reading::parts(c)
                         .is_some_and(|parts| parts.len() == 1 && self.covers_words_of(&parts[0])))
@@ -238,22 +238,16 @@ impl Grant {
     /// A program granted alone, with no subcommand (`make`, `git`, `timeout 10 make`), covers a command only when
     /// the word after it is no option (`make test`), or the command only reads (`ls -la`): an option
     /// before what the program runs can change what runs (`make -f`, `git -c alias.x=!sh`), and the program's name
-    /// alone was never offered for those. A program that reads with some words and writes with others (`find`,
-    /// `sort`, `sed`) is covered alone only where it reads (`find -exec`, wherever it comes, is not).
-    fn no_option_after(&self, command: &str) -> bool {
-        lone_program(&self.prefix).is_none_or(|(n, program)| {
-            crate::reading::only_reads(command)
-                || (!crate::reading::reads_with_care(program)
-                    && !command.split_whitespace().nth(n).is_some_and(|w| {
-                        w.starts_with('-') || w.starts_with('+') || w.contains(['*', '?', '['])
-                    }))
-        })
-    }
-
+    /// alone was never offered for those. Nor does `make` alone cover a word that sets a variable.
+    /// The words are looked at as the shell gives them, quotes taken off: a line that
+    /// `reading::parts` does not read through is not covered. A program that reads with some words and writes with
+    /// others (`find`, `sort`, `sed`) is covered alone only where it reads (`find -exec`, wherever it comes, is not).
     fn covers_words_of(&self, part: &crate::reading::Part) -> bool {
         part.starts_with(&self.prefix)
             && lone_program(&self.prefix).is_none_or(|(n, program)| {
-                part.reads() || (!crate::reading::reads_with_care(program) && !part.option_at(n))
+                let sets = || makes(program) && part.sets_a_variable();
+                part.reads()
+                    || (!crate::reading::reads_with_care(program) && !part.option_at(n) && !sets())
             })
     }
 

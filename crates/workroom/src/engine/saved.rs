@@ -777,7 +777,7 @@ mod tests {
     #[test]
     fn no_new_silent_db_write_in_engine() {
         // Sorted by path. A number may only fall; a file with none left loses its line.
-        // `session.rs` and `turn/spawn.rs` stay here because a person merges those files.
+        // `session.rs`, `session/before.rs` and `turn/spawn.rs` stay here because a person merges those files.
         const LEFT: &[(&str, usize)] = &[
             ("acp.rs", 3),
             ("actions/closing.rs", 1),

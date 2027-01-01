@@ -200,16 +200,13 @@ impl Engine {
         else {
             return Vec::new();
         };
-        let Ok(project) = self
-            .task(ctx.task_id)
-            .and_then(|t| self.project(t.project_id))
-        else {
+        let Ok(projects) = self.project_folders() else {
             return Vec::new();
         };
         let var = |name: &str| std::env::var(name).ok();
         crate::runtimes::gaps(
             &ctx.worktree,
-            std::path::Path::new(project.folder()),
+            &projects,
             &agent.tools,
             std::path::Path::new(crate::runtimes::SYSTEM_BIN),
             &home,
