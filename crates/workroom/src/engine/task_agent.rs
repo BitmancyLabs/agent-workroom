@@ -1,5 +1,6 @@
 //! Which agent a task runs as, as the settings say now, and what its rules and grants allow it.
 
+use super::taken_up::Picture;
 use super::*;
 use crate::settings::sandbox_off::{Began, Runs};
 
@@ -113,30 +114,9 @@ impl Engine {
         let read = read.and_then(|s| self.agents_of(&s, &projects));
         now.0 = seen;
         let read_anew = read.is_ok();
-        let mut changed_tools = Vec::new();
-        let mut moved = Vec::new();
         match read {
             Ok((agents, words)) => {
-                // A tool changed or gone: what was answered "always allow" for it goes (`tools_changed_by_hand`).
-                // So does what was allowed always for any tool of an ACP agent, when a tool is every agent's from now
-                // on: none of them had it when that was answered.
-                let was_every = |id: &String| now.1.mcp_every.contains(id);
-                changed_tools = now
-                    .1
-                    .mcp
-                    .iter()
-                    .filter(|was| !agents.mcp.contains(was))
-                    .map(|was| (was.id.clone(), was_every(&was.id)))
-                    .collect();
-                for id in agents.mcp_every.iter().filter(|id| !was_every(id)) {
-                    changed_tools.retain(|(changed, _)| changed != id);
-                    changed_tools.push((id.clone(), true));
-                }
-                moved = projects
-                    .iter()
-                    .map(|dir| dir.to_string_lossy().into_owned())
-                    .filter(|dir| now.1.org_of(dir) != agents.org_of(dir))
-                    .collect();
+                self.taking_back.set(false);
                 now.1 = Arc::new(agents);
                 // A word that is none of its setting's is used as its narrowest, and said.
                 now.2 = words;
@@ -151,15 +131,46 @@ impl Engine {
         // After the agents' lock: the database has a lock of its own.
         drop(now);
         // Done before anyone runs with the changed tool; it takes the database's and the record's lock, no other.
-        page_reads::writing(|| {
-            self.tools_changed_by_hand(&changed_tools);
-            self.projects_moved(&moved);
-        });
+        self.take_back_rest();
         drop(taking);
         if read_anew {
             self.settle_soon();
         }
         agents
+    }
+
+    /// Take back what was allowed for a tool, or in an organization, that is not what it was in the settings of now: when
+    /// they change, and at the start, before anything runs, for a change made before it. What fails is done again at the
+    /// clock's next look, and no answer kept is used until then.
+    pub(super) fn take_back_rest(&self) {
+        // Another thread that does it now leaves nothing, or what the next look finds.
+        let taking = self.taking_back.begin();
+        if taking.is_none() || self.taking_back.holds() {
+            return;
+        }
+        if let Err(e) = page_reads::writing(|| self.take_back_now()) {
+            eprintln!("workroom: a change of the settings file could not be taken up, so nothing always allowed holds until it is: {}", e.text);
+        }
+    }
+
+    fn take_back_now(&self) -> R<()> {
+        let agents = lock(&self.agents).1.clone();
+        let now = Picture::of(&agents, &self.home).map_err(|e| no(500, e))?;
+        if let Some(was) = self.db(Picture::kept)? {
+            let why = if was.key != now.key {
+                "what tells whether the tool was changed is lost (answers.key in the data folder), so it counts as changed"
+            } else {
+                "the tool, or whether every agent has it, was changed in the settings file outside this page"
+            };
+            self.tools_changed_by_hand(&was.changed_tools(&now), why)?;
+            self.projects_moved(&was.moved(&now))?;
+        }
+        // What is called here asks for the agents, and may have taken back for a newer file: that one's picture stays.
+        if Arc::ptr_eq(&agents, &lock(&self.agents).1) {
+            self.db(|c| now.keep(c))?;
+            self.taking_back.set(true);
+        }
+        Ok(())
     }
 
     /// Whether `host:port` is this program's own page: its port, on a name or address of this machine that the page
@@ -472,6 +483,8 @@ impl Engine {
     pub(super) fn drop_tool_grants(&self, id: &str, every: bool) -> R<usize> {
         let prefix = format!("mcp__{id}__");
         self.db(|c| {
+            // All or nothing: what fails is done again, and the record then says all that went.
+            let all = db::write_tx(c)?;
             // Once a change was every task's it stays so: a request may wait since before that one.
             db::exec(
                 c,
@@ -499,6 +512,7 @@ impl Engine {
                  instr(',' || agent_tools || ',', ',' || ?2 || ',') > 0)))",
                 params![prefix, id, every],
             )?;
+            all.commit().map_err(|e| e.to_string())?;
             Ok(tasks + projects)
         })
         .map_err(|e| {
@@ -616,6 +630,9 @@ impl Engine {
     pub(crate) fn grants(&self, task_id: i64) -> Vec<rules::Grant> {
         // A change of the settings file that takes some back is taken up first ([`Engine::projects_moved`]).
         self.agents();
+        if !self.taking_back.holds() {
+            return Vec::new();
+        }
         self.db(|c| {
             db::rows(
                 c,
