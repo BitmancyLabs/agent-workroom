@@ -443,10 +443,11 @@ def said_not_lost_message(base, others):
     w.again()
     h.wait(twice, lambda v: working(v) and TWO in v["turns"][-1]["prompt"]); h.go(twice)
     texts = lambda v: [x["prompt"] for x in v["turns"]]
-    w.once(left, "a message's turn that was stopped, then its step run again with a note", [], [ONE], last="stays")
     h.wait(left, lambda v: says(v).count("begun") == 2, 60)
     h.go(left)
     v = h.wait(left, lambda v: "message-ran" in says(v) and rested(v), 60)
+    # Asked only now: between the step's turn and the message's the item is at rest for a moment only.
+    w.once(left, "a message's turn that was stopped, then its step run again with a note", [], [ONE], last="stays")
     check(len(v["turns"]) == 4 and ONE in v["turns"][2]["prompt"] and "say message-ran" in v["turns"][3]["prompt"], "the message's turn goes on after the step's, once", json.dumps(texts(v))[:900])
     v = h.wait(twice, lambda v: rested(v) and v["task"]["step"] == "rest")
     check([(x.count(ONE), x.count(TWO)) for x in texts(v) if ONE in x or TWO in x] == [(1, 0), (1, 1)],
