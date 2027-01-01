@@ -149,7 +149,8 @@ jobs:
           FLOW_JOBS: 8
           WORKROOM_SERVICE_TEST: required
           SECOND_GO: flow
-        # -k: one target that fails does not keep the next from being tried.
+          CARGO_TEST_FLAGS: --no-fail-fast
+        # -k and --no-fail-fast: one target or package that fails does not keep the next from being tried.
         run: make -k rust test-fence test-install test-flow
 
   agents:
