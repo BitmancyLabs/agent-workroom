@@ -1,3 +1,5 @@
+//! Area: Base.
+//!
 //! What a program prints, read a piece at a time: a piece ends where the read did, in the middle of a letter of more than
 //! one byte too. Turned into text by itself, each half of such a letter would be a mark for bytes that are no text.
 
