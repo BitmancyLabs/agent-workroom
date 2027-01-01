@@ -92,6 +92,7 @@ impl Engine {
             restarting: Mutex::new(restart::Restarting::default()),
             servers_off: own_servers::ServersOff::default(),
             plan_looks: Mutex::default(),
+            sign_in_looks: Mutex::default(),
             paused_looks: Mutex::default(),
             retried: Mutex::new(HashSet::new()),
             refusal_told: Mutex::new(HashSet::new()),
