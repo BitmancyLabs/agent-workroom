@@ -282,7 +282,8 @@ pub(super) fn end_of(text: &str, from: impl Fn(&str) -> usize) -> String {
     while !text.is_char_boundary(at) {
         at += 1;
     }
-    match before + at {
+    // What a program itself prints may begin with the same words and any number.
+    match before.saturating_add(at) {
         0 => text.to_string(),
         all => format!("{CUT}{all}{NOT_SHOWN}{}", &text[at..]),
     }
@@ -2566,6 +2567,13 @@ mod tests {
             t.ends_with(" end") && t.contains("bytes before this not shown"),
             "{t}"
         );
+    }
+
+    #[test]
+    fn output_that_says_itself_how_much_is_not_shown_is_cut_like_any_other() {
+        let own = format!("{CUT}{}{NOT_SHOWN}{}", usize::MAX, "x".repeat(300));
+        let cut = tail(&own, 100);
+        assert!(cut.starts_with(CUT) && cut.ends_with(&"x".repeat(100)));
     }
 
     #[test]
