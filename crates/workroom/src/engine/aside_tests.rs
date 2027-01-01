@@ -232,7 +232,7 @@ fn lists(p: &Place, other: i64) -> Vec<(&'static str, Value)> {
         ("the goals", e.goals_view(org).unwrap()),
         ("the bell", e.notices_view(None).unwrap()),
         ("Ctrl K", e.find(None, WORD, "", 1).unwrap()),
-        ("what a restart would cut", json!(e.still_at_work())),
+        ("what a restart would cut", json!(e.still_at_work().0)),
         ("the peers", json!(e.peers(other).unwrap())),
         (
             "an agent's reach",

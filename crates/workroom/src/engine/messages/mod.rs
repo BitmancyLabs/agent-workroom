@@ -313,6 +313,13 @@ fn told_with(m: &Value, from_title: &str, mark: &str) -> String {
     if let Some(r) = m["reply_to"].as_i64().filter(|r| *r != 0) {
         about.push_str(&format!(", in answer to message {r}"));
     }
+    match m["from_actor"].as_str() {
+        Some(leads::RESTARTS) => {
+            about.push_str(", which starts this task again after its last turn stopped")
+        }
+        Some(leads::SENDS_BACK) => about.push_str(", which sends this task back to be put right"),
+        _ => {}
+    }
     // The marker is in no text the sender wrote: should it be there all the same, it is taken out.
     let body = without_mark(m["text"].as_str().unwrap_or(""), mark);
     // News of the project for its coordinator (`leads.rs`): Workroom's own words about the tasks, whose titles

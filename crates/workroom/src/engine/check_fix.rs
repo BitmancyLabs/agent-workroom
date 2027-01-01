@@ -15,7 +15,7 @@
 //! of its own (tests that start bubblewrap or a container), and `browsers`, the Playwright browsers of this machine,
 //! read-only. The check still has no network and no sign-in.
 
-use super::check_line::{End, Seen, HELD, MOST_WAITING};
+use super::check_line::{End, Others, Seen, HELD, MOST_WAITING};
 use super::*;
 
 /// Rounds in a row Workroom sends a failed check back to the agent when the project says nothing.
@@ -809,6 +809,22 @@ fn run_words(n: i64, seen: Seen, why: &str) -> (String, &'static str) {
     }
 }
 
+/// The other runs of the agent's that ended without having passed, in words for it before those of the run it waits for.
+fn others_words(others: &Others) -> String {
+    let of = |(n, state): &(i64, &str)| {
+        let how = match *state {
+            "failed" => "it failed",
+            "found" => "it found something",
+            "unsure" => "it is not known to have passed",
+            "error" => "it could not run, or was ended before it was over",
+            "dropped" => "it was not made",
+            _ => "it did not pass",
+        };
+        format!("Run {n} has ended: {how}. Its result: wait_for with {{\"run\": {n}}}.\n")
+    };
+    others.iter().map(of).collect()
+}
+
 /// A command that builds nothing: does it need a place on the machine all the same?
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Looks {
@@ -997,6 +1013,7 @@ impl Engine {
             .ok_or_else(|| no(409, "run_check runs in a turn of yours"))?;
         let work = lock(&live.fence).work_copy().to_path_buf();
         let n = self.join_run(task_id, &command, is_quick)?;
+        self.check_line.asked_in(task_id, n, turn_id);
         if matches!(self.check_line.seen(task_id, n), Seen::Waiting { .. }) {
             let note = if is_quick {
                 json!({"text": format!("The agent asked for the project's quick check, `{command}`. It waits until the run before it is done."),
@@ -1169,6 +1186,14 @@ impl Engine {
             Seen::Room | Seen::Waiting { .. } if self.check_line.is_shut() => {
                 check_line::SHUT_WORDS.to_string()
             }
+            Seen::Going(_) if self.check_line.has_yet_to_read(task_id, n) => {
+                let text = format!(
+                    "Run {n} is not over yet: its turn has come, but it has not read all of your work copy yet, so what \
+                     you change now may still be in what it runs on. Do other work if you have any. Its result: \
+                     wait_for with {{\"run\": {n}}}. If your turn ends before it begins, it is not made."
+                );
+                return (text, "running");
+            }
             Seen::Room if self.waits_for_copy(task_id) => {
                 let text = format!(
                     "Run {n} waits until this task has its copy of the project's ready-made build, so that it builds only \
@@ -1188,21 +1213,26 @@ impl Engine {
         run_words(n, seen, &why)
     }
 
-    /// `wait_for` with a run's number: its result, once it ended, or how it stands after `most`.
+    /// `wait_for` with a run's number: its result, once it ended, or how it stands after `most`, or as soon as another
+    /// run that the agent asked for in this turn has ended without having passed: it is named then, and the word for how
+    /// things stand is still that of run `n`.
     pub(super) fn wait_for_run(
         &self,
-        task_id: i64,
+        (task_id, turn_id): (i64, i64),
         n: i64,
         most: Duration,
         caller: &proxy::Caller,
     ) -> R<(String, &'static str)> {
         let start = std::time::Instant::now();
+        let asker = self.check_line.asker(task_id, turn_id);
         let mut looked = false;
         loop {
             let left = most.saturating_sub(start.elapsed());
-            let seen = self.check_line.wait(task_id, n, left, &|| !caller.waits());
+            let gone = || !caller.waits();
+            let (seen, others) = self.check_line.wait((task_id, n), &asker, left, &gone);
             if seen != Seen::Unknown {
-                return Ok(self.run_words(task_id, n, seen));
+                let (text, state) = self.run_words(task_id, n, seen);
+                return Ok((others_words(&others) + &text, state));
             }
             if let Some(kept) = self
                 .run_kept(task_id, n)
@@ -2425,7 +2455,7 @@ mod tests {
     /// What a wait of task 7 for run `n` is told, in a word when it is an answer and in full when it is a refusal.
     fn waited(e: &Engine, n: i64) -> Result<&'static str, String> {
         let most = Duration::from_millis(20);
-        e.wait_for_run(7, n, most, &proxy::Caller::default())
+        e.wait_for_run((7, 1), n, most, &proxy::Caller::default())
             .map(|(_, state)| state)
             .map_err(|e| e.text)
     }
@@ -2520,14 +2550,14 @@ mod tests {
         // Three above newest is refused immediately without waiting.
         let t0 = std::time::Instant::now();
         let far = e
-            .wait_for_run(7, 3, Duration::from_secs(5), &caller)
+            .wait_for_run((7, 1), 3, Duration::from_secs(5), &caller)
             .unwrap_err();
         assert!(far.text.contains("this task has had none"), "{}", far.text);
         assert!(t0.elapsed() < Duration::from_secs(1));
         // Two waits (1 and 2 above newest) meet their runs given out right behind them.
         std::thread::scope(|s| {
-            let w1 = s.spawn(|| e.wait_for_run(7, 1, Duration::from_secs(5), &caller));
-            let w2 = s.spawn(|| e.wait_for_run(7, 2, Duration::from_secs(5), &caller));
+            let w1 = s.spawn(|| e.wait_for_run((7, 1), 1, Duration::from_secs(5), &caller));
+            let w2 = s.spawn(|| e.wait_for_run((7, 1), 2, Duration::from_secs(5), &caller));
             std::thread::sleep(Duration::from_millis(20));
             assert_eq!(e.join_run(7, "one", false).ok(), Some(1));
             e.check_line.end(
@@ -2550,5 +2580,117 @@ mod tests {
             assert_eq!(w1.join().unwrap().unwrap().1, "passed");
             assert_eq!(w2.join().unwrap().unwrap().1, "passed");
         });
+    }
+
+    /// Every end word but the two good ones, in words for the agent; and the state is that of the run it waits for, which
+    /// `run-check` goes by.
+    #[test]
+    fn an_early_answer_names_the_runs_and_keeps_the_state_of_its_own() {
+        let dir = testdir::TestDir::new("wr", "early-answer");
+        let e = crate::engine::tests::engine_in(&dir, "");
+        let ask = || {
+            let n = e.join_run(7, "make", false).ok().unwrap();
+            e.check_line.asked_in(7, n, 1);
+            n
+        };
+        let end = |n, state| {
+            let text = "M's own result".into();
+            e.check_line.end(7, n, End { text, state });
+        };
+        let wait = |n| {
+            let caller = proxy::Caller::default();
+            let most = Duration::from_secs(60);
+            e.wait_for_run((7, 1), n, most, &caller).ok().unwrap()
+        };
+        let ends = [
+            ("failed", "it failed"),
+            ("found", "it found something"),
+            ("unsure", "it is not known to have passed"),
+            ("error", "it could not run, or was ended before it was over"),
+            ("dropped", "it was not made"),
+        ];
+        let mut first = ask();
+        for (state, how) in ends {
+            let (goes, waits) = (ask(), ask());
+            end(first, state);
+            let asker = e.check_line.asker(7, 1);
+            let (text, stands) = wait(goes);
+            let named = format!(
+                "Run {first} has ended: {how}. Its result: wait_for with {{\"run\": {first}}}.\nRun {goes} is not over yet"
+            );
+            assert!(text.starts_with(&named), "{text}");
+            assert!(!text.contains("M's own result"), "{text}");
+            assert_eq!(stands, "running");
+            // It goes since the other ended, and has read nothing of the work: no answer may say that it has.
+            assert!(
+                text.contains("not read all of your work copy yet"),
+                "{text}"
+            );
+            assert!(!text.contains("nothing you do now changes it"), "{text}");
+            // One of the same step, for a run that stands in line.
+            let (seen, others) =
+                e.check_line
+                    .wait((7, waits), &asker, Duration::from_secs(60), &|| false);
+            let (text, stands) = e.run_words(7, waits, seen);
+            assert_eq!(
+                (others, stands),
+                (vec![(first, state)], "waiting"),
+                "{text}"
+            );
+            end(goes, "passed");
+            first = waits;
+        }
+        // Two that ended untold are both in one answer.
+        let (second, last) = (ask(), ask());
+        end(first, "failed");
+        end(second, "unsure");
+        let (text, _) = wait(last);
+        for n in [first, second] {
+            assert!(text.contains(&format!("Run {n} has ended: ")), "{text}");
+        }
+        // Once it has copied the work, it says so.
+        e.check_line.copied(7, last);
+        let (text, _) = e.run_words(7, last, e.check_line.seen(7, last));
+        assert!(text.contains("nothing you do now changes it"), "{text}");
+    }
+
+    /// It stands in the task's line beside the agent's runs, and is a quick check as the agent's own can be.
+    #[test]
+    fn the_quick_check_after_a_turn_brings_no_wait_back() {
+        let dir = testdir::TestDir::new("wr", "quick-beside");
+        let e = Arc::new(crate::engine::tests::engine_in(&dir, ""));
+        let task = e
+            .db(|c| {
+                let p = project_folder::for_a_test(c, "p", "/nonexistent/quick-beside")?;
+                db::insert(
+                    c,
+                    "INSERT INTO tasks (project_id, title, prompt, state, created_ts) VALUES (?1, 't', 'p', 'idle', 1)",
+                    params![p],
+                )
+            })
+            .unwrap();
+        let (row, project) = (e.row("tasks", task).unwrap(), json!({"id": 1}));
+        e.begin_quick((row, project), "head").ok().unwrap();
+        let quick = e.check_line.last(task);
+        // There is nothing it could look at, so it ends by itself. Seen from another turn, which is not told of it in
+        // the name of the one that waits below.
+        let asker = e.check_line.asker(task, 2);
+        let long = Duration::from_secs(60);
+        let (seen, _) = e.check_line.wait((task, quick), &asker, long, &|| false);
+        assert!(
+            matches!(&seen, Seen::Ended(end) if end.state == "error"),
+            "{seen:?}"
+        );
+        let n = e.join_run(task, "make", false).ok().unwrap();
+        e.check_line.asked_in(task, n, 1);
+        let (text, state) = e
+            .wait_for_run((task, 1), n, Duration::ZERO, &proxy::Caller::default())
+            .ok()
+            .unwrap();
+        assert!(
+            text.starts_with(&format!("Run {n} is not over yet")),
+            "{text}"
+        );
+        assert_eq!(state, "running");
     }
 }

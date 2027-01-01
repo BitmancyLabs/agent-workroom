@@ -25,6 +25,10 @@ are in the record, in the `usage` of the turn's `turn.end` entry, and of `workro
 A [side question](agents.md#side-questions) about a task is a turn whose row names that task: every budget that counts the
 task counts it, once. The task's own Cost, in its details, is that of its own conversation without them.
 
+A web search that one account runs for an agent of another is not a turn, and has a place of its own beside the meter: the
+task that asked, and the account that searched. Budgets in `usd` and `tokens` and the usage count its cost and tokens
+with those of the turns; a budget in `turns` does not count it. **Nothing searches this way yet**, so that place is empty.
+
 **Workroom has no price list and works out no price.** A number is in the meter only when the program reported
 it. What a program did not report is stored as unknown, with the reason in words, and is never counted as 0.
 
@@ -110,7 +114,9 @@ turn that said none yet is under an empty name. A turn that still runs is in the
 Each row has `turns`, `cost_usd`, the four token sums, and beside them `turns_without_cost` and `turns_without_tokens`: a sum is of what was reported, and a row where nothing was
 reported has `null`, not 0. A turn whose program never started used nothing, and is in neither count. Beside the rows,
 `not_known` lists why: `what` (`tokens` or `cost`), `account`, `why` in words, and how many `turns`. The page shows it
-under the table as "Not known, and why". `workroom usage [--by ...] [--since DAY] [--json] [--home DIR]` prints the same as a
+under the table as "Not known, and why". Searches are counted apart from the turns: each row has `searches`,
+`searches_without_cost` and `searches_without_tokens`; each entry of `not_known`, and of a budget's `unmeasured` in
+`GET /api/budgets`, has of these only `searches`, beside its `turns`. The page does not show these counts yet. `workroom usage [--by ...] [--since DAY] [--json] [--home DIR]` prints the same as a
 short table, with your budgets under it; it reads the data folder and needs no running Workroom.
 
 ## A budget
