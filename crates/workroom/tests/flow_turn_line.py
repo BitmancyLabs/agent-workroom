@@ -268,6 +268,45 @@ def turn_line(base, others):
         check(False, "the checks of the line for room could not run to their end", f"{type(e).__name__}: {str(e)[:600]}")
 
 
+# fits: crates/workroom/src/engine/turn_line.rs
+# seconds: 12
+def turn_line_under_way(base, others):
+    """Three new tasks wait for room, and then a fourth's reader sends it back: its mend goes first once a place is free,
+    after a restart too."""
+    w = Bench(base, others, "tu")
+    h, a = w.h, w.a
+    (w.cfg.parent / "prompts" / "read.md").write_text("waitfor go\noutcome again\n")
+    works = {"enter": ["start_agent"], "turn_end": ["use_outcome"]}
+    h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("mends", "todo",
+        step_yaml("todo", "To do", "backlog"),
+        step_yaml("build", "Building", "active", agent="builder", prompt="prompts/work.md", on=works, outcomes={"done": "read"}),
+        step_yaml("read", "Being read", "active", agent="builder", prompt="prompts/read.md", access="read", on=works, outcomes={"again": "build", "good": "end"}),
+        step_yaml("end", "End", "done"))})
+    d = h.new_task(w.pa, "Do the work.", title="Sent back", workflow="mends")
+    h.move(d, "build")
+    h.wait(d, lambda v: v["task"]["step"] == "read" and running(v) and len(v["turns"]) == 2)
+    w.limits(turns=1)
+    h.prompt(a, "sleep 300")
+    h.wait(a, running)
+    new = [h.new_task(w.pa, "say new-ran", title=f"New {n}", start=True) for n in range(3)]
+    check(w.ahead(*new) == [0, 1, 2], "new tasks wait in the order they came", str(w.ahead(*new)))
+    h.go(d)
+    until(lambda: w.line(d), "the mend to stand in line")
+    why = w.line(new[0])["why"]
+    check(w.ahead(d, *new) == [0, 1, 2, 3] and why == "this machine runs 1 turn at once; work that is under way goes first",
+          "a mend stands before the new tasks that came earlier, and they say why", json.dumps([w.ahead(d, *new), why]))
+    h.kill(signal.SIGTERM)
+    h.start()
+    h.wait(a, running)
+    check(w.ahead(d, *new) == [0, 1, 2, 3], "a restart gives the same order", str(w.ahead(d, *new)))
+    w.stop(a)
+    for t in new:
+        h.wait(t, said("new-ran"))
+    began = [h.task(d)["turns"][2]["id"], *(h.task(t)["turns"][0]["id"] for t in new)]
+    check(began == sorted(began), "once the place is free the mend goes first, and the new tasks after it in their order", str(began))
+    h.kill(signal.SIGTERM)
+
+
 # fits: crates/workroom/src/engine/turn_line.rs crates/workroom/src/engine/made.rs crates/workroom/src/engine/update_waits.rs
 # seconds: 22
 def turn_line_held(base, others):

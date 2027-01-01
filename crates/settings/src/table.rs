@@ -663,12 +663,12 @@ pub const SETTINGS: [Setting; 50] = [
         TURNS_AT_ONCE,
         "WORKROOM_AGENT_TURNS_AT_ONCE",
         Shape::AccountNumbers(TURNS),
-        "how many turns may run at once on an account or model server, each as ID=N, split at commas (qwen=1,claude=3); more wait in line, oldest first. Accounts on one model server of your own share its smallest number; turns that only read count, quick chats never wait for it (default none: no limit)",
+        "how many turns may run at once on an account or model server, each as ID=N, split at commas (qwen=1,claude=3); more wait in line, as a rule work under way before new work. Accounts on one model server of your own share its smallest number; turns that only read count, quick chats never wait for it (default none: no limit)",
     )
     .page(
         "agent",
         "Turns at once on an account",
-        "How many turns may run at once on an account or model server: its id, =, and the number, such as qwen=1. More wait in line and start by themselves, oldest first. Turns that only read count too; quick chats and coordinators never wait for it. An account not named has no limit.",
+        "How many turns may run at once on an account or model server: its id, =, and the number, such as qwen=1. More wait in line and start by themselves, as a rule work under way before new work. Turns that only read count too; quick chats and coordinators never wait for it. An account not named has no limit.",
     ),
     Setting::new(
         KEEP_FOR_ME,
@@ -702,13 +702,13 @@ pub const SETTINGS: [Setting; 50] = [
             unit: "turns",
             zero: "no limit",
         },
-        "how many turns may run at once on this machine; more wait in line, oldest first. Turns that only read, quick chats and coordinators do not count (default 0: no limit)",
+        "how many turns may run at once on this machine; more wait in line, as a rule work under way before new work. Turns that only read, quick chats and coordinators do not count (default 0: no limit)",
     )
     .default("0")
     .page(
         "agent",
         "Turns at once on this machine",
-        "How many turns may run at once on this machine. More wait in line and start by themselves, oldest first. Turns that only read, quick chats and coordinators do not count. 0: no limit.",
+        "How many turns may run at once on this machine. More wait in line and start by themselves, as a rule work under way before new work. Turns that only read, quick chats and coordinators do not count. 0: no limit.",
     )
     .empty_is_default(),
     Setting::new(
