@@ -4,6 +4,7 @@ import json, os, pathlib
 from flowlib import check, git, idle, new_repo, record_of, says, Workroom
 
 
+# seconds: 65
 def check_fix(base, others):
     """A failed check goes back to the agent by itself, with the tests it named as failed and the end of its output:
     the agent fixes the work, the check runs again on its new commit, and passes, with no step of the person's. It
