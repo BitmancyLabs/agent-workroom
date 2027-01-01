@@ -9,9 +9,10 @@ on:
     # commit that changes .github/. It is tested in full: that run is what the agent learns from.
     branches: [main, "workroom-check/**"]
   # A pull request runs the quick part: the text and secret checks, and lint with the unit tests (about three minutes,
-  # one job). The long checks (flow, page, phone, old git, Quick start) wait for the merge queue, which runs them on
-  # exactly what lands. A pull request was once tested in full on every push, and then again in the queue whenever main had moved:
-  # three full runs and more for one change, which kept every job of every contributor waiting for a free runner.
+  # one job), and the job `fresh`: the flow parts and page tests the change adds or alters, several times each. The long
+  # checks (flow, page, phone, old git, Quick start) wait for the merge queue, which runs them on exactly what lands.
+  # A pull request was once tested in full on every push, and then again in the queue whenever main had moved: three full
+  # runs and more for one change, which kept every job of every contributor waiting for a free runner.
   pull_request:
     types: [opened, edited, synchronize, reopened]
   # The merge queue tests each pull request together with the ones queued ahead of it, on a branch GitHub makes
@@ -34,9 +35,20 @@ env:
   GIT_HTTP_LOW_SPEED_LIMIT: 1000
   GIT_HTTP_LOW_SPEED_TIME: 60
 
+# Of the full checks of Workroom's tasks (workroom-check/) two run at once, one of the tasks whose number ends in an
+# even digit and one of the others; the rest wait in a line of their own, where they take no runner. GitHub gives an
+# account a fixed number of runners and the merge queue no right of way: eight such checks at a time once kept a group
+# of the queue, whose every test had passed, waiting for a runner until its hour was over. `queue: max` keeps up to 100
+# runs waiting, mostly in the order they came; without it a newer run cancels the one that waits. GitHub takes it only
+# where a run does not cancel the one in progress, so the jobs of a check nobody waits for end by
+# scripts/ci_still_wanted.sh.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/workroom-check/') }}
+  group: >-
+    ${{ !startsWith(github.ref, 'refs/heads/workroom-check/') && format('ci-{0}', github.ref)
+    || (endsWith(github.ref, '0') || endsWith(github.ref, '2') || endsWith(github.ref, '4') || endsWith(github.ref, '6')
+    || endsWith(github.ref, '8')) && 'full-check-even' || 'full-check-odd' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  queue: ${{ startsWith(github.ref, 'refs/heads/workroom-check/') && 'max' || 'single' }}
 
 jobs:
   # The private-name list (the secret PRIVATE_NAMES) is used here and in no other job. A change's own code may be an
@@ -219,7 +231,60 @@ jobs:
           PAGE_SHARD: ${{ matrix.share }}/4
           PAGE_JOBS: 2
           SECOND_GO: page
+          WORKROOM_TEST_PICTURES: ${{ runner.temp }}/page-pictures
         run: make test-page
+      # What the page showed when a check failed (docs/finding-bugs.md, 9). Anyone signed in to GitHub can download it: the
+      # tests themselves make everything in it, with a stand-in agent, and this step is given no secret or token.
+      - name: Keep the pictures of a failed page test
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: page-pictures-${{ matrix.share }}
+          path: ${{ runner.temp }}/page-pictures
+          if-no-files-found: ignore
+          retention-days: 7
+
+  fresh:
+    # A test that fails now and then shows it here, on the change that brings it, where nobody waits behind it. So not in
+    # the merge queue, where a tenth try would throw a change out that was tried already; on main there is nothing to compare with.
+    name: new and changed tests, several times
+    if: ${{ github.event_name != 'merge_group' && github.ref != 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Is this run still wanted?
+        run: scripts/ci_still_wanted.sh
+      - name: Is a flow part or page test new or changed?
+        id: look
+        run: |
+          names=$(python3 scripts/fresh_tests.py --list)
+          if [ -z "$names" ]; then echo "none=true" >> "$GITHUB_OUTPUT"; else echo "$names"; fi
+      - name: Install the sandbox and let it make user namespaces
+        if: steps.look.outputs.none != 'true'
+        run: scripts/ci_install_sandbox.sh
+      - name: Read Rust's build output from the cache
+        if: steps.look.outputs.none != 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+        with:
+          shared-key: ci
+          save-if: false
+      - name: make test-fresh
+        if: steps.look.outputs.none != 'true'
+        env:
+          WORKROOM_TEST_PICTURES: ${{ runner.temp }}/page-pictures
+        run: make test-fresh
+      # As in the job `page`. Of several runs of one test that failed alike, the last one's are kept.
+      - name: Keep the pictures of a failed page test
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: fresh-pictures
+          path: ${{ runner.temp }}/page-pictures
+          if-no-files-found: ignore
+          retention-days: 7
 
   phone:
     name: phone
@@ -257,7 +322,18 @@ jobs:
           shared-key: ci
           save-if: false
       - name: make test-phone
+        env:
+          WORKROOM_TEST_PICTURES: ${{ runner.temp }}/page-pictures
         run: make test-phone
+      # As in the job `page`. phone.mjs opens its browsers with Playwright, so it leaves the text files alone, no pictures.
+      - name: Keep what a failed phone test left
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: phone-pictures
+          path: ${{ runner.temp }}/page-pictures
+          if-no-files-found: ignore
+          retention-days: 7
 
   webkit-cache:
     # Fills the cache the phone job reads: Playwright's WebKit and the system packages it installs. Only on a push to
@@ -370,8 +446,8 @@ jobs:
   checks:
     # The check the branch rules require. It passes only when each job the run owes passed: lint always, and the long
     # jobs wherever the run tests in full (the condition they carry). Only where it does not, a long job may have
-    # been left out; in the merge queue none may.
-    needs: [names, lint, flow, page, phone, old-git, quick-start]
+    # been left out; in the merge queue none of them may. `fresh` is owed everywhere but in the queue and on main.
+    needs: [names, lint, flow, page, fresh, phone, old-git, quick-start]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -383,12 +459,14 @@ jobs:
           FULL: ${{ github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/workroom-check/') || (github.event_name == 'pull_request' && vars.CI_PULL_REQUESTS == 'full') }}
           NAMES: ${{ needs.names.result }}
           LINT: ${{ needs.lint.result }}
+          FRESH: ${{ needs.fresh.result }}
           LONG: ${{ needs.flow.result }} ${{ needs.page.result }} ${{ needs.phone.result }} ${{ needs.old-git.result }} ${{ needs.quick-start.result }}
         run: |
-          echo "in full: ${FULL}; private names: ${NAMES}; lint: ${LINT}; flow, page, phone, old-git, quick-start: $LONG"
+          echo "in full: ${FULL}; private names: ${NAMES}; lint: ${LINT}; fresh: ${FRESH}; flow, page, phone, old-git, quick-start: $LONG"
           # "private names" is left out only on a workroom-check/ push, which gets no secret.
           case "$NAMES/$GITHUB_REF" in success/*|skipped/refs/heads/workroom-check/*) ;; *) echo "::error::the private-name check did not pass ($NAMES)"; exit 1;; esac
           if [ "$LINT" != success ]; then echo "::error::lint, unit tests, licences did not pass ($LINT)"; exit 1; fi
+          case "$FRESH/$GITHUB_EVENT_NAME/$GITHUB_REF" in success/*|skipped/merge_group/*|skipped/*/refs/heads/main) ;; *) echo "::error::new and changed tests, several times, did not pass ($FRESH)"; exit 1;; esac
           set -- $LONG
           if [ $# -ne 5 ]; then echo "::error::a long job gave no result ($LONG)"; exit 1; fi
           for r in "$@"; do

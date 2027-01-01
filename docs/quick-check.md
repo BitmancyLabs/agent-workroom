@@ -153,6 +153,12 @@ of the check (`check_when` is `finish`; in a plain folder the button is Keep the
   again while it still stands there does not let it in. Nor does Finish when the check failed while its question was
   open: the page says so, and asks anew when you press it again.
 - **You can ask for the full check at any time**, with Run the check on a task.
+- **It builds on no other version of the work.** What a check builds is kept for the next one, so that it is quicker. With
+  this setting the check never starts from what it built for another version of the task, which could hide what is wrong
+  in this one. With After each turn and Only when asked it does go on from that: a file which an earlier version of the
+  same task left in an ignored folder is still there for its next check. For a check that is to rest on nothing but the
+  work you finish, choose At Finish. Another task's first check starts only from what was built of work that went into the project,
+  with any setting. A check that had passed before you chose At Finish still counts for the version it ran on.
 
 While a task goes through a workflow of your own, that says what comes next, and Workroom sends its agent nothing of
 what either check found; the task says so. For the workflow to act on what the quick check finds, let a step wait for it

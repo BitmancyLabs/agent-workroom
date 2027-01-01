@@ -834,8 +834,10 @@ impl Engine {
         // Nobody waits for what a run of its agent's says any more, and it holds a place on the machine.
         self.stop_runs(task_id);
         self.drop_task_lives(task_id);
-        // Its check copy's build output seeds the first check of the project's next tasks.
-        self.keep_as_seed(task_id);
+        // Its check copy's build output seeds the next tasks' first checks, where the whole commit went in. After a cut
+        // the person's choices, which only a plain folder has, are not known any more.
+        let whole = choices.is_empty() && (again.is_none() || !plain);
+        self.keep_as_seed(task_id, whole.then_some(head));
         let mut tidied = self.tidy_merged(task, folder, base);
         if again.is_some() {
             // Removed by the time before, it is removed.

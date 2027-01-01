@@ -2,7 +2,7 @@
 // accepted, one project; a browser; and the count of checks. Each pages-*.mjs file is one page's checks, run by
 // `make test-page` after page.mjs, so pages built side by side do not edit the same file.
 //   const w = await startWorkroom("accounts"); ... w.ok(cond, "what holds", detail); ... await w.done();
-import { browser, openBrowser, sleep } from "./browser.mjs";
+import { browser, keepPicture, openBrowser, picturesKept, sleep } from "./browser.mjs";
 import { spawn, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
@@ -66,7 +66,12 @@ export async function bootWorkroom(name, { files = {}, accept = true, askName = 
     else if (Date.now() - began > 10000) console.log(`note   ${name}: the program took ${secs()} to start`);
     return at();
   };
-  const ok = (c, what, detail = "") => { checks++; console.log(`${c ? "ok    " : "FAILED"} ${what} ${c ? "" : `[${detail}]`}`); if (!c) bad++; };
+  const ok = (c, what, detail = "") => {
+    checks++;
+    const line = `${c ? "ok    " : "FAILED"} ${what} ${c ? "" : `[${detail}]`}`;
+    console.log(line);
+    if (!c) { bad++; keepPicture(name, checks, what, line, out); }
+  };
   const url = await launch(0);
   if (!url) { console.log(`${name}: the program did not start: ${notUp} ${out}`); leave(); process.exit(1); }
   const call = async (method, p, body) => {
@@ -149,6 +154,7 @@ export async function bootWorkroom(name, { files = {}, accept = true, askName = 
     },
     // Stops the program and removes its folder.
     async stop() {
+      await picturesKept();
       const gone = server.exitCode === null && server.signalCode === null ? new Promise((r) => server.once("exit", r)) : null;
       server.kill("SIGTERM");
       // Its end, or at most 5 s: the folder goes either way.
