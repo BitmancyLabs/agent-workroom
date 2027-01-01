@@ -22,6 +22,9 @@ APP = "crates/workroom/web-app/src/"
 TESTS = "crates/workroom/tests/"
 # Every place of the page at many window widths, a file for each two or three of them (layout-check.mjs).
 LAYOUT = "page:layout-phone page:layout-narrow page:layout-tablet page:layout-small page:layout-laptop page:layout-wide page:layout-beside page:layout-beside-wide"
+# What task/TaskView.tsx puts together: the same tests as its own.
+TASK_PAGE = ("task/offers.ts", "task/SessionPane.tsx", "task/TaskHead.tsx", "task/TaskPanel.tsx", "task/replyBridge.ts", "task/useConversation.ts",
+             "task/useDetails.ts", "task/useEarlyPart.ts", "task/useTask.ts", "task/useTaskActions.ts")
 
 RULES = [
     # The engine: turns, tasks and what they run behind.
@@ -356,7 +359,7 @@ RULES = [
     # The page beside a task's conversation, and what tells a page which of the two places it is in.
     *[(APP + name, "page:page-beside page:beside-small") for name in (
         "lib/route.ts", "lib/beside.ts", "lib/overlay.ts", "hooks/use-narrow.ts", "shell/Shell.tsx", "shell/Beside.tsx",
-        "shell/AsideButton.tsx", "shell/PlaceView.tsx", "shell/Jump.tsx", "task/TaskView.tsx")],
+        "shell/AsideButton.tsx", "shell/PlaceView.tsx", "shell/Jump.tsx", "task/TaskView.tsx", *TASK_PAGE)],
     (APP + "shell/Beside.tsx", "page:layout-beside"),
     # The keys: their one list, what each does, and the place in Settings that changes them.
     (APP + "lib/keys.ts", "page:keys page:keys-settings page:panels checks:page_keys"),
@@ -434,7 +437,9 @@ RULES = [
     (APP + "shell/toast.tsx", "page:menus"),
     (APP + "shell/Updated.tsx", "page:frame"),
     (APP + "task/*", "page:task page:words"),
-    (APP + "task/TaskView.tsx", "page:send page:live page:past-task page:quick-check"),
+    *[(APP + name, "page:send page:live page:past-task page:quick-check") for name in ("task/TaskView.tsx", *TASK_PAGE)],
+    (APP + "task/offers.ts", "web-lib.mjs"),
+    (APP + "task/useDetails.ts", "page:panels"),
     (APP + "task/Conversation.tsx", "page:check-fix page:quick-check page:plain-words"),
     (APP + "task/Newest.tsx", "page:base page:online-clash"),
     (APP + "task/conversation.ts", "page:every-part page:check-fix page:quick-check page:after-finish"),

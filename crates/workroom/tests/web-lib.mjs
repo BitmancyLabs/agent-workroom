@@ -848,6 +848,133 @@ try {
     // With no longer wait, as before.
     assert.match(restart.mayBeCut({ until: 60, usual: 60, at_work }, 10, (ts) => `T${ts}`), /waits until T60 at the latest for what runs here now\./);
   });
+  // What a task's page offers next (task/offers.ts), state by state.
+  const nothing = (...names) => names.map((n) => `export const ${n} = () => null;`).join("\n");
+  await load("archive", { "@/components/workbench/log": nothing("logAction"), "./toast": nothing("toast"), "./api": nothing("act", "api") });
+  const { ownWordsWaits, OWN_COMMAND } = await load("ownWords", { "./words": 'export * from "./words.mjs";' });
+  await load("workflows", { "@tanstack/react-query": nothing("useQuery"), "./api": nothing("api", "at"), "./query": "export const queryClient = {};", "./route": nothing("place"), "./soon": nothing("useLiveReread") });
+  const { offersOf } = await load("offers", { ...Object.fromEntries(["attempts", "archive", "move", "ownWords", "restart", "words", "workflows"].map((n) => [`../lib/${n}`, `export * from "./${n}.mjs";`])),
+    "../lib/time": "export const restEnds = (ts) => `T${ts}`;" }, "src/task");
+  {
+    // A task of a project with a check, whose turn has ended and left a change in one file: what differs is given.
+    const offer = (task = {}, view = {}, know = {}) => offersOf({ id: 7, st: null, changed: 1, detailsShown: false, tab: "session", ...know,
+      v: { project: { base_branch: "main", check_command: "make test" }, ...view, task: { id: 7, project_id: 1, state: "idle", worktree: "w", ...task } } });
+    const buttons = (o) => Object.keys(o.show).filter((k) => o.show[k]).join(" ");
+    const not_begun = { state: "new", worktree: null }, own = { workflow: { step: { id: "draft" } } }, chat = { chat: true };
+    const folder = { project: { base_branch: "main", history: true } }, two = { also: [{}] }, attempt = { state: "open", try: 1, n: 1 };
+    const line = { ahead: 1, words: "1 ahead", why: "" }, move = (why, more) => ({ move: { who: "you", why, ...more } });
+    const limit = { waits: { for: "limit", at: 5 } }, failed = { last_turn: { state: "failed", outcome: "it broke" } }, cut = { last_turn: { state: "stopped" } };
+    const waits = { finish_line: { state: "waits", kind: "" } }, clash = { finish_line: { state: "left", kind: "clash" } }, choice = move("choice", { choice: "Two versions wait" });
+    const rest = "check update discard archive", FINISH = "Finish: add to main";
+    // Each state: its buttons in the details, and the next step where they are out of sight ("": none).
+    const STATES = [
+      ["not begun", [not_begun], "start discard archive", "Start the agent"],
+      ["not begun, its agent off", [not_begun, { agent_off: {} }], "start discard archive", ""],
+      ["not begun, on the person's own workflow", [not_begun, own], "here discard archive", ""],
+      ["the same, held", [not_begun, { workflow: { held: true } }], "discard archive", ""],
+      ["the same, its step's command waiting for its place", [not_begun, { workflow: { running: { action: "run_command", waits: true } } }], "discard archive", ""],
+      ["the same, resting", [{ ...not_begun, ...limit }, own], "discard archive", ""],
+      ["not begun, on the built-in workflow", [not_begun, { workflow: { builtin: true } }], "start discard archive", "Start the agent"],
+      ["not begun, in line", [{ ...not_begun, line }], "discard archive", ""],
+      ["not begun, at its account's limit", [{ ...not_begun, ...limit }], "start discard archive", ""],
+      ["in line for its next turn", [{ line }], `merge ${rest}`, ""],
+      ["at work", [{ state: "working" }], "stop check update archive", ""],
+      ["at work, its check too", [{ state: "working" }, { check: { state: "running" } }], "stop update archive", ""],
+      ["ready with a change", [], `merge ${rest}`, FINISH],
+      ["ready with a change, in a project with no check", [{}, { project: { base_branch: "main" } }], "merge update discard archive", FINISH],
+      ["ready with a change, its agent off", [{}, { agent_off: {} }], `merge ${rest}`, FINISH],
+      ["ready with none", [move("answer"), {}, { changed: 0 }], `done ${rest}`, ""],
+      ["in line for its next turn, with no change", [{ ...move("answer"), line }, {}, { changed: 0 }], rest, ""],
+      ["ready, the change not read yet", [{}, {}, { changed: undefined }], `merge ${rest}`, ""],
+      ["ready on the person's own workflow", [{}, own], `merge ${rest}`, ""],
+      ["its turn failed", [failed], `retry merge ${rest}`, "Retry the turn"],
+      ["its turn failed in a step of the person's workflow", [failed, own], `retry merge ${rest}`, ""],
+      ["its turn failed after that workflow's end", [failed, { workflow: { step: { final: true } } }], `retry merge ${rest}`, "Retry the turn"],
+      ["its turn cut", [cut], `merge ${rest}`, FINISH],
+      ["two versions to choose from", [choice], `merge ${rest}`, ""],
+      ["in the line of finished work", [waits], rest, ""],
+      ["out of that line after a clash", [clash], `merge combine ${rest}`, ""],
+      ["at its account's limit after a turn", [limit], `merge ${rest}`, ""],
+      ["stopped by its account's limit", [{}, { account_stop: {} }], `merge ${rest}`, ""],
+      ["an attempt", [{ attempt }], "check discard archive keep", "Keep this one"],
+      ["an attempt whose turn failed", [{ attempt, ...failed }], "check discard archive keep", "Keep this one"],
+      ["an attempt not begun", [{ ...not_begun, attempt }], "start discard archive", "Start the agent"],
+      ["an attempt of a trial", [{ attempt: { ...attempt, trial: true } }], "check discard archive", ""],
+      ["an attempt that was not kept", [{ state: "discarded", attempt: { ...attempt, state: "kept" } }], "", ""],
+      ["the attempt that was kept", [{ attempt: null }], `merge ${rest}`, FINISH],
+      ["a quick chat", [move("answer"), chat], "discard carry", "Make it a task"],
+      ["a quick chat, its agent off", [{}, { ...chat, agent_off: {} }], "discard carry", "Make it a task"],
+      ["a quick chat not begun", [not_begun, chat], "start discard", "Start the agent"],
+      ["a quick chat at work", [{ state: "working" }, chat], "stop carry", ""],
+      ["a folder of files", [{}, folder], "merge update discard archive", "Keep the work"],
+      ["a folder that has the work", [{ state: "merged", merge_sha: "a" }, folder], "archive unkeep", ""],
+      ["several projects", [two, { check: { state: "passed" }, project: { base_branch: "main" } }], `merge ${rest}`, "Finish: add to its projects"],
+      ["several folders that have the work", [{ state: "merged", merge_sha: "a", ...two }, folder], "archive", ""],
+      ["merged", [{ state: "merged", merge_sha: "a" }], "archive", ""],
+      ["discarded", [{ state: "discarded" }], "", ""],
+    ];
+    check("a task's page: each state has its buttons, and no other", () => {
+      assert.deepEqual(STATES.map(([of, given]) => [of, buttons(offer(...given))]), STATES.map(([of, , has]) => [of, has]));
+    });
+    check("a task's page: the next step stands in the head while the details are shut or on another tab, and nowhere twice", () => {
+      const next = ([task, view, know], where) => offer(task, view, { ...know, ...where }).next?.label ?? "";
+      for (const [of, given, , step] of STATES) {
+        assert.equal(next(given, { detailsShown: false }), step, of);
+        assert.equal(next(given, { detailsShown: false, tab: "changes" }), step, of);
+        assert.equal(next(given, { detailsShown: true }), "", `${of}, with the details open`);
+        assert.equal(next(given, { detailsShown: true, tab: "record" }), step, `${of}, on the record`);
+        assert.equal(next(given, { detailsShown: true, tab: "changes" }), /^(Finish|Keep the work|Make it)/.test(step) ? "" : step, `${of}, on the changes`);
+      }
+    });
+    check("a task's page: work on a quick check in own words has its Finish on the card, until the project uses it", () => {
+      const words = { asked: 7, task: 7, yes: "", sentences: [], shown: { state: "ready", tree: "t" }, used: { tree: "t", task: 7, sentences: [] } };
+      const next = (quick_check, task = 7) => offer({}, {}, { st: { projects: [{ id: 1, quick_check, own_words: JSON.stringify({ ...words, task }) }] } }).next?.label;
+      assert.deepEqual([next(""), next(OWN_COMMAND), next("", 8)], [undefined, FINISH, FINISH]);
+    });
+    check("a task's page: Finish and the next step are the main thing only where nothing comes before them", () => {
+      const main = (...given) => { const o = offer(...given); return [o.buttons.merge.cls ?? "", o.next?.quiet]; };
+      assert.deepEqual([main(), main(cut), main(choice), main(clash)], [["primary", false], ["", true], ["", undefined], ["", undefined]]);
+      assert.deepEqual([main(not_begun)[1], main(failed)[1], main({ attempt })[1], main({}, chat)[1]], [false, false, true, true]);
+    });
+    check("a task's page: a button says what it does here, and its title how", () => {
+      const says = (key, ...given) => { const { label, title } = offer(...given).buttons[key]; return `${label}|${title ?? ""}`; };
+      assert.match(says("merge"), /^Finish: add to main\|Adds the task's work to main in your project folder\./);
+      assert.match(says("merge", {}, { project: { base_branch: "main", finish_by: "pull_request" } }), /^Finish: send online\|Sends the task's work online/);
+      assert.match(says("merge", {}, folder), /^Keep the work\|Puts the agent's work into your folder\./);
+      assert.match(says("merge", two, folder), /^Finish: add to its projects\|Puts the work into each project/);
+      assert.match(says("merge", cut, folder), /^Keep the work\|The last turn did not finish: /);
+      assert.match(says("update"), /^Update from main\|Brings what changed in this project's local main branch .+ the agent is asked to resolve it\.$/);
+      assert.match(says("update", { state: "working" }), /^Update from main after this turn\|When this turn ends, /);
+      assert.match(says("update", { state: "working", update_after: true }), /^Update from main waits for this turn\|/);
+      assert.match(says("update", {}, folder), /^Bring in my newest files\|Gives the task your folder's newest files\./);
+      assert.match(says("update", two, folder), /^Bring in what is new\|Gives the task what is new in each project/);
+      assert.match(says("combine", clash), /^Let the agent combine them\|.+ and its agent brings the two together\./);
+      assert.match(says("combine", clash, { workflow: { combines: { name: "Ann" } } }), /^Let Ann combine them\|.+ and Ann brings the two together\./);
+      assert.match(says("check", {}, { no_sandbox: true }), /^Run the check\|.+ as you: the sandbox is off$/);
+      assert.match(says("check"), /in a sandbox of its own$/);
+      assert.deepEqual([says("archive"), says("archive", { archived_ts: 3 })].map((w) => w.split("|")[0]), ["Archive", "Unarchive"]);
+      assert.deepEqual([offer(not_begun).next.title, offer(cut).next.title, offer(failed).next.title], ["Start the agent on this task's text", offer(cut).buttons.merge.title, offer(failed).buttons.retry.title]);
+    });
+    check("a task's page: the line under the title says what matters most of it, and nothing twice", () => {
+      const note = (...given) => offer(...given).note, done = { ended_in: { name: "Sent", category: "done" } };
+      assert.equal(note({ ...failed, ...choice }), "Two versions wait.");
+      assert.match(note({ ...failed, ...limit }), /^Its account reached its usage limit\./);
+      assert.equal(note({ ...failed, ...done }), "The agent's last turn failed: it broke.");
+      assert.equal(note({ ...cut, ...done }), "Stopped by you: send a follow-up to go on.");
+      assert.equal(note({ ...done, note: "kept" }), "Done in its workflow (Sent): finish it to merge its work into main.");
+      assert.equal(note({ note: "kept" }) + note({ note: "merged" }) + note({ ...limit, line }), "kept");
+      const left = (task, view) => offer({ ...done, ...task }, view).toFinish;
+      assert.deepEqual([left(), left(failed), left(waits), left(choice), left({}, chat)], [true, false, false, false, false]);
+    });
+    check("a task's page: its place in a line is the newest the state has, and a restart says what it means for its turn", () => {
+      const st = { tasks: [{ id: 7, line: { ...line, ahead: 0 }, finish_line: { ...waits.finish_line, ahead: 4 }, command_waits: { ahead: 2 } }] };
+      const placed = (task) => { const o = offer(task, {}, { st }); return [o.line?.ahead, o.place?.ahead, o.heavy?.ahead]; };
+      assert.deepEqual([placed({}), placed({ line, ...waits, command_waits: { ahead: 9 } })], [[undefined, undefined, undefined], [0, 4, 2]]);
+      const again = { state: "working", last_turn: { state: "interrupted", outcome: "Cut once" } };
+      assert.equal(offer(again).restart + offer({ ...again, state: "idle" }).restart, "Cut once.");
+      assert.match(offer(again, {}, { st: { restart: { waiting: { until: 60, at_work: [{ task: 7 }] } } } }).restart, /^Workroom is about to restart, at T60/);
+    });
+  }
   // What comes late, after another organization was opened or the person stayed. Each read waits in `asked` until the
   // test answers it.
   {
@@ -1439,7 +1566,6 @@ try {
     assert.equal(thinks(undefined), "· high||0");
     assert.equal(thinks({ efforts: [], effort_why: "None." }), "· high|Thinking|1", "with a reason, the menu says it and lets the level go");
   });
-  const { ownWordsWaits } = await load("ownWords", { "./words": "export const lineOf = (t) => t.line ?? null, commandWaits = (t) => t.command_waits ?? null, isResting = (t) => !!t.waits, restWhy = (t) => t.waits.why;" });
   check("a quick check in own words: that it is tried is said only while it is, and else what is waited for", () => {
     const state = (task, shown = null, asks = 0) => ownWordsWaits({ sentences: [], asked: 1, task: 1, yes: "", shown }, { id: 1, state: "idle", ...task }, asks)?.state;
     assert.equal(state({ own_words_tries: true }), "tries");
