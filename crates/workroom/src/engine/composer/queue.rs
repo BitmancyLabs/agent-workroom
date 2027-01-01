@@ -420,12 +420,9 @@ impl Engine {
     }
 }
 
-/// The last number given to a waiting message since Workroom started.
-static LAST_GIVEN: AtomicI64 = AtomicI64::new(0);
-
 /// Keep a message of the person at hand as the last that waits in a task. `rest`: it waits for the account's reset
-/// (`rest.rs`). Its number is given to no later one, so a press on a message that has gone reaches no other: it is the
-/// time in milliseconds, or one more than the last given or the highest that waits, where that is later.
+/// (`rest.rs`). Its number is `new_number` in the engine's own file, given to no later one, so a press on a message
+/// that has gone reaches no other.
 pub(in crate::engine) fn queue_message(
     c: &Connection,
     task_id: i64,
@@ -433,15 +430,14 @@ pub(in crate::engine) fn queue_message(
     stored: &str,
     rest: bool,
 ) -> Result<i64, String> {
-    let least = (LAST_GIVEN.load(Ordering::SeqCst) + 1).max(crate::clock::now_ms());
-    let id = db::insert(
+    let id = new_number(c, "queued")?;
+    db::exec(
         c,
         "INSERT INTO queued (id, task_id, text, extra, created_ts, rest, person_id, pos) VALUES \
-         (MAX(?7, (SELECT COALESCE(MAX(id), 0) + 1 FROM queued)), ?1, ?2, ?3, ?4, ?5, ?6, \
-         (SELECT COALESCE(MAX(pos), 0) + 1 FROM queued WHERE task_id = ?1))",
-        params![task_id, text, stored, now(), rest, people::at_hand(), least],
+         (?1, ?2, ?3, ?4, ?5, ?6, ?7, \
+         (SELECT COALESCE(MAX(pos), 0) + 1 FROM queued WHERE task_id = ?2))",
+        params![id, task_id, text, stored, now(), rest, people::at_hand()],
     )?;
-    LAST_GIVEN.fetch_max(id, Ordering::SeqCst);
     Ok(id)
 }
 

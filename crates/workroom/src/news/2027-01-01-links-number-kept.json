@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "21:54",
+  "kind": "fixed",
+  "title": "Removing a link takes only the link you see",
+  "body": "A page that was open for a few seconds, or a second window, could remove a link made between two other tasks in the meantime; now it takes only the link it showed.",
+  "open": "",
+  "moved": []
+}

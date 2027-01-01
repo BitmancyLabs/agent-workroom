@@ -238,8 +238,8 @@ impl Engine {
             )?;
             db::exec(
                 &tx,
-                "INSERT INTO links (from_task, to_task, kind, starts, by, ts, person_id) VALUES (?1, ?2, 'begun', 0, 'person', ?3, ?4)",
-                params![from.task.id, task_id, now(), person],
+                "INSERT INTO links (id, from_task, to_task, kind, starts, by, ts, person_id) VALUES (?1, ?2, ?3, 'begun', 0, 'person', ?4, ?5)",
+                params![new_number(&tx, "links")?, from.task.id, task_id, now(), person],
             )?;
             tx.commit().map_err(|e| format!("database: {e}"))
         })?;

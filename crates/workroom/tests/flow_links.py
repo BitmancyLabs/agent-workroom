@@ -56,13 +56,15 @@ def links(base, others):
         (h.call("POST", f"/api/tasks/{c}/links", {"as": "relates"}), 400, "number of the other task"),
     ]
     d = h.new_task(pb, "say d", title="Loop end", workflow="part")
-    link(c, d, "blocks")
+    # A link's number is given to no other link, so this one is later than those before, not next after them.
+    l3 = link(c, d, "blocks")[1]["id"]
     refused.append((link(a, d, "blocked_by"), 409, "wait on the other"))  # d waits on c, which waits on a
     bad = [(s, said) for (s, said), want, words in refused if s != want or words not in said.get("error", "")]
     check(not bad, "a task linked to itself, a link made twice, a loop through other tasks, a quick chat and a word that is no kind are refused", str(bad))
     check([{k: v for k, v in x["detail"].items() if k not in ("org", "person_id", "uid")} for x in h.entries("link.add")] == [{"link": l1["id"], "from": a, "to": c, "kind": "blocks"},
                                                            {"link": l2["id"], "from": b, "to": c, "kind": "blocks"},
-                                                           {"link": l2["id"] + 1, "from": c, "to": d, "kind": "blocks"}]
+                                                           {"link": l3, "from": c, "to": d, "kind": "blocks"}]
+          and l3 > l2["id"]
           and {e["actor"] for e in h.entries("link.add")} == {"person"},
           "each link made is in the record, by the person, and nothing refused is", str(h.entries("link.add")))
 

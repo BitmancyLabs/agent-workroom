@@ -472,6 +472,28 @@ pub fn no(status: u16, text: impl Into<String>) -> Refusal {
     }
 }
 
+/// The last number given to a row of `queued` or of `links` since Workroom started.
+static NUMBER_GIVEN: AtomicI64 = AtomicI64::new(0);
+
+/// The number for a new row of `table`: the largest of the time in milliseconds, the highest number there plus one,
+/// and the last given plus one. It is given to no row after it while Workroom lives on, so a look at a page that is a
+/// few seconds old reaches no row made since (a link, `links.rs`; a waiting message, `composer/queue.rs`). Two that
+/// ask at once get different numbers. A number taken and not used is no harm.
+pub(in crate::engine) fn new_number(c: &Connection, table: &str) -> Result<i64, String> {
+    let highest = db::one(
+        c,
+        &format!("SELECT COALESCE(MAX(id), 0) AS n FROM {table}"),
+        [],
+    )?
+    .map_or(0, |r| r["n"].as_i64().unwrap_or(0));
+    let least = (highest + 1).max(crate::clock::now_ms());
+    let after = |last: i64| least.max(last + 1);
+    let last = NUMBER_GIVEN
+        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |last| Some(after(last)))
+        .unwrap_or_else(|last| last);
+    Ok(after(last))
+}
+
 /// What is said when a change needs the settings file and the file as it is cannot be read.
 fn unusable(why: String) -> Refusal {
     no(
