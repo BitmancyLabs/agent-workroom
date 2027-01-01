@@ -6,6 +6,27 @@ use super::*;
 use crate::copy_size;
 use std::time::Instant;
 
+/// What a Stop stopped, as its answer names it. What each means for a person is in `task_cli/stop.rs`.
+pub(crate) mod stopped {
+    /// A turn that runs: it is asked to end, and its work is brought back after that.
+    pub const TURN: &str = "turn";
+    /// The same of an agent that only reads or tries things.
+    pub const TURN_KEEPS_NOTHING: &str = "turn_keeps_nothing";
+    pub const STARTING: &str = "starting";
+    pub const COMMAND: &str = "command";
+    pub const COMMAND_WAIT: &str = "command_wait";
+    pub const MADE_FILES: &str = "made_files";
+    pub const TURN_LINE: &str = "turn_line";
+    pub const CHECK_WAIT: &str = "check_wait";
+    pub const QUICK_CHECK_WAIT: &str = "quick_check_wait";
+    pub const CUT_TURN: &str = "cut_turn";
+    pub const FINISH_LINE: &str = "finish_line";
+    /// Combined work left the line that its workflow's reader has not seen, or may not have.
+    pub const FINISH_UNREAD: &str = "finish_unread";
+    /// Finished work left the line that may be in the project already: that cannot be read there.
+    pub const FINISH_NOT_KNOWN: &str = "finish_not_known";
+}
+
 /// The folder a person named for a project, by its real path: as a folder is named when a project is added any other
 /// way (`adding::real_folder`), so a path typed from the home folder (`~/code/app`) is taken here as it is there.
 fn project_folder(body: &Value) -> R<PathBuf> {
@@ -492,37 +513,44 @@ impl Engine {
     }
 
     /// The person's Stop. Finished work that waits to go into the project leaves its line, whether anything runs or not.
+    /// The answer names what was stopped (`stopped`, keys of [`stopped`]).
     pub fn stop(&self, task_id: i64) -> R<Value> {
         let line = self.finish_stopped(task_id);
-        let stopped = self.stop_running(task_id);
+        let ran = self.stop_running(task_id);
         // The project's coordinator does not start what they stopped (`actions/by_lead.rs`), until a turn has begun since.
-        if stopped.is_ok() || matches!(line, Ok(true)) {
+        if ran.is_ok() || matches!(line, Ok(Some(_))) {
             let turn = self.last_turn(task_id).0;
             self.flow_keep(task_id, task_facts::STOPPED, &json!({"turn": turn}));
         }
-        match (stopped, line) {
-            (Ok(done), _) => Ok(done),
-            (Err(e), Ok(true)) if e.status == 409 => Ok(json!({"ok": true})),
+        match (ran, line) {
+            (Ok(ran), Ok(Some(left))) => Ok(json!({"ok": true, "stopped": [ran, left]})),
+            (Ok(ran), _) => Ok(json!({"ok": true, "stopped": [ran]})),
+            (Err(e), Ok(Some(left))) if e.status == 409 => {
+                Ok(json!({"ok": true, "stopped": [left]}))
+            }
             (Err(e), Err(why)) if e.status == 409 => Err(why),
             (Err(e), _) => Err(e),
         }
     }
 
-    /// Stop what runs in the task now.
-    pub(super) fn stop_running(&self, task_id: i64) -> R<Value> {
+    /// Stop what runs in the task now. Returns what that was (a key of [`stopped`]).
+    pub(super) fn stop_running(&self, task_id: i64) -> R<&'static str> {
         let mut running = self.running_session(task_id)?;
         if running.is_none() {
             // A turn whose files are still being copied is stopped too, and so is a command of the task's workflow.
-            if self.stop_starting(task_id)? || self.stop_command(task_id)? {
-                return Ok(json!({"ok": true}));
+            if self.stop_starting(task_id)? {
+                return Ok(stopped::STARTING);
+            }
+            if let Some(what) = self.stop_command(task_id)? {
+                return Ok(what);
             }
             // A turn that waits in line for room does not start.
             if self.out_of_line(task_id)? {
-                return Ok(json!({"ok": true}));
+                return Ok(stopped::TURN_LINE);
             }
             // An item that waits in its step for the project's check waits no more.
-            if self.stop_check_wait(task_id)? {
-                return Ok(json!({"ok": true}));
+            if let Some(what) = self.stop_check_wait(task_id)? {
+                return Ok(what);
             }
             // It may have been written between the two looks.
             running = self.running_session(task_id)?;
@@ -535,9 +563,15 @@ impl Engine {
         let Some(live) = live else {
             // Cut by the last stop, and its work still on the way back: it does not go on by itself then.
             if self.stop_bringing_back(task_id)? {
-                return Ok(json!({"ok": true}));
+                return Ok(stopped::CUT_TURN);
             }
             return Err(no(409, "the session is not running in this Workroom"));
+        };
+        // Asked before it is ended: afterwards no turn may run that says it.
+        let what = if self.access_now(task_id).keeps_nothing() {
+            stopped::TURN_KEEPS_NOTHING
+        } else {
+            stopped::TURN
         };
         self.end_turn(
             (task_id, sid, &live),
@@ -551,7 +585,7 @@ impl Engine {
         if self.turn_kept(sid) {
             self.out_of_line(task_id)?;
         }
-        Ok(json!({"ok": true}))
+        Ok(what)
     }
 
     /// End the turn that runs in a session: for the person, or with the outcome `early` as its step has no need of it any

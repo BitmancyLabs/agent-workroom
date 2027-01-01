@@ -1,7 +1,7 @@
 """The flow check's `org_edges` part, in a Workroom of its own: `flow.py WORKROOM --only org_edges` runs it alone.
 What the parts share is in flowlib.py."""
-import json, subprocess
-from flowlib import check, new_repo, step_yaml, workflow_yaml, Workroom, WORKROOM
+import json, pathlib, subprocess
+from flowlib import check, idle, new_repo, says, step_yaml, workflow_yaml, Workroom, WORKROOM
 
 
 def org_edges(base, others):
@@ -64,6 +64,72 @@ def org_edges(base, others):
               and "linked" not in ids and "plain" not in ids,
               "an organization is not made in a link to a folder elsewhere, nor where a file of its id is: both are refused with 409",
               json.dumps([linked, plain, ids])[:600])
+        held_by_both(h, base)
     except Exception as e:
         import traceback
         check(False, "the organization edge checks could not run to their end", f"{type(e).__name__}: {str(e)[:600]} {traceback.format_exc()[-900:]}")
+
+
+def held_by_both(h, base):
+    """A task is held to the limits of the organization it was made in and to those of the one its project is in now."""
+    h.ok("POST", "/api/orgs", {"id": "strict", "name": "Strict", "limits": {"rules.commands": "deny", "sessions.reach": "off"}})
+    h.ok("POST", "/api/orgs", {"id": "loose", "name": "Loose"})
+    project = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-oe-moves"))})["id"]
+    h.ok("POST", f"/api/projects/{project}/settings", {"key": "rules.commands", "value": "allow"})
+    agree = lambda: h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
+    agree()
+    old = h.new_task(project, "bash touch oe-before", start=True, title="Made before")
+    def ran(task):
+        """Whether its last command ran."""
+        view = h.wait(task, lambda v: v["permissions"] or idle(v))
+        name = view["turns"][-1]["prompt"].split()[-1]
+        return not view["permissions"] and any(pathlib.Path(h.home).rglob(name))
+    def rows(task): return {r["key"]: r for r in h.ok("GET", f"/api/tasks/{task}/levels")["rows"]}
+    def held(task):
+        return [(r["in_use"], r["held"], (r.get("held_by") or {}).get("name")) for r in map(rows(task).get, ("rules.commands", "sessions.reach"))]
+    first, free = ran(old), held(old)
+    h.ok("POST", f"/api/projects/{project}/settings", {"key": "org", "value": "strict"})
+    h.prompt(old, "bash touch oe-after")
+    then, there = ran(old), held(old)
+    check(first and free[0][:2] == ("allow", False) and not then and there == [("deny", True, "Strict"), ("off", True, "Strict")],
+          "a task whose project goes to another organization is held to that one's limits, and its levels say so", f"{first} {free} {then} {there}")
+    new = h.new_task(project, "bash touch oe-inside", start=True, title="Made there")
+    inside = ran(new)
+    h.ok("POST", f"/api/projects/{project}/settings", {"key": "org", "value": "loose"})
+    h.prompt(new, "bash touch oe-outside"); h.prompt(old, "bash touch oe-again")
+    out, again = ran(new), ran(old)
+    check(not inside and not out and again and held(new) == [("deny", True, "Strict"), ("off", True, "Strict")] and held(old)[0][:2] == ("allow", False),
+          "and to those of the one it was made in, wherever its project goes", f"{inside} {out} {again} {held(new)} {held(old)}")
+
+    # A task that changes another project too is held to the limits of that one's organization, wherever it goes.
+    second = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-oe-second")), "org": "loose"})["id"]
+    h.ok("POST", f"/api/projects/{second}/settings", {"key": "rules.commands", "value": "allow"})
+    h.ok("POST", f"/api/projects/{project}/together", {"projects": [second]})
+    agree()
+    both = h.new_task(project, "bash touch oe-both", title="Changes two", also=[second], start=True)
+    alone = ran(both)
+    h.ok("POST", f"/api/projects/{second}/settings", {"key": "org", "value": "strict"})
+    check(alone and held(both)[0] == ("deny", True, "Strict"), "and to those of another project it changes", f"{alone} {held(both)}")
+
+    # A quick chat of an organization that was removed is the built-in one's.
+    h.ok("POST", "/api/orgs/default", {"name": "Default", "limits": {"sessions.reach": "family"}})
+    chat = h.ok("POST", "/api/chats", {"org": "loose", "title": "Hi", "prompt": "say hi"})["id"]
+    h.wait(chat, idle)
+    was = held(chat)[1]
+    h.ok("POST", f"/api/projects/{project}/settings", {"key": "org", "unset": True})
+    h.ok("POST", "/api/orgs/loose/remove")
+    now = held(chat)[1]
+    check(was[0] != "family" and now == ("family", True, "Default"), "a quick chat is held to the built-in organization's limits once its own is removed", f"{was} {now}")
+
+    # An account for one organization alone is not for another one that is made later under its id.
+    h.ok("POST", "/api/orgs", {"id": "guest", "name": "Guest"})
+    for id, orgs in (("lone", ["guest"]), ("shared", ["guest", "strict"])):
+        h.ok("POST", "/api/accounts", {"id": id, "kind": "claude", "label": id.title(), "login_dir": f"~/logins/oe-{id}", "orgs": orgs})
+    orgs_of = lambda: {a["id"]: a["orgs"] for a in h.ok("GET", "/api/accounts")["accounts"] if a["id"] in ("lone", "shared")}
+    h.ok("POST", "/api/orgs/guest/remove")
+    status, said = h.call("POST", "/api/orgs", {"id": "guest", "name": "Another"})
+    kept = orgs_of()
+    h.ok("POST", "/api/accounts/lone", {"orgs": ["strict"]})
+    made = h.ok("POST", "/api/orgs", {"id": "guest", "name": "Another"})
+    check(status == 409 and "Lone" in said.get("error", "") and kept["lone"] == ["guest"] and made["ok"] and orgs_of() == {"lone": ["strict"], "shared": ["strict"]},
+          "an account kept for an organization that was removed is not a later one's of the same id", f"{status} {said} {kept} {orgs_of()}")

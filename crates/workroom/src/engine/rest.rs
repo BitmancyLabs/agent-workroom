@@ -156,14 +156,19 @@ pub fn limit_of(v: &Value) -> Option<Limit> {
     if info["status"] != "rejected" || info["isUsingOverage"] == true {
         return None;
     }
+    Some(limit_named(info))
+}
+
+/// The limit a `rate_limit_info` of Claude Code speaks of, whether it is reached or not.
+pub fn limit_named(info: &Value) -> Limit {
     // Seconds in what the program writes; a value in milliseconds is read as such.
     let until = info["resetsAt"]
         .as_f64()
         .map(|t| if t > 1e12 { t / 1000.0 } else { t } as i64);
-    Some(Limit {
+    Limit {
         kind: info["rateLimitType"].as_str().unwrap_or("").to_string(),
         until,
-    })
+    }
 }
 
 /// How used a limit of Antigravity CLI's plan must be for a `⚠` line to count as the account's usage limit.

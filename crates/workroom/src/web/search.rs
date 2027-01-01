@@ -151,7 +151,7 @@ fn once(
 }
 
 /// A service's list of results as text, the first `most` of them.
-fn listed(list: &[Value], most: usize, date: &str) -> String {
+pub fn listed(list: &[Value], most: usize, date: &str) -> String {
     let one = |r: &Value| {
         let of = |key: &str| r[key].as_str().unwrap_or("").trim().to_string();
         let excerpts: Vec<&str> = r["excerpts"]

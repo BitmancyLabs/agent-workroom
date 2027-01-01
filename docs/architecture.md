@@ -1308,7 +1308,7 @@ a second agent of one name gets `-2` ([agents.md](agents.md#named-agents)).
 
 Who the page answers without its password (`api/mod.rs`, `own`): a program of the user who started Workroom, by the
 kernel's table of sockets, whose request is addressed to `127.0.0.1` or `localhost` at the page's port and carries
-no header a proxy adds (`Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Real-IP`). Every other request signs
+no header a proxy adds (`Forwarded`, `X-Forwarded-...`, `X-Real-IP`, `Via`). Every other request signs
 in with the page password, or is refused when there is none. What holds the door before a request is let in:
 
 - **A large body is for a request let in alone.** A request's body is read before it is answered, so one that is
@@ -2503,7 +2503,9 @@ What is promised of it:
 - **It is asked for one model.** For a plain HTTP server the proxy reads each request (`proxy/src/server.rs`) and
   passes on, unchanged but for `Connection: close`, one that names the account's model or none. One that names
   another, whose body is not a JSON object, or that manages the server's models (load, unload, pull, delete) is
-  refused with 403, and each connection carries one request, so none passes unread behind another. It is a bound on
+  refused with 403, and each connection carries one request, so none passes unread behind another. `model` and `name`
+  count in any letter case, and a value that is no text is refused without being kept. Requests over 1 MB share the room
+  of 64 MB in a session until the server has them, and one that finds none waits. It is a bound on
   the server's memory, not on what is said to it. An HTTPS server is reached by a tunnel, which is not read, so it
   has no such bound; nor has an account with a key. Tests in `crates/proxy/src/tests/server.rs` hold it.
 - **It is never this page.** A server address on this page's own port, on a loopback address, `localhost`, every
@@ -2635,7 +2637,8 @@ is added. This is the one place where the proxy reads what passes and adds to it
   asked over plain HTTP without the key.
 - **What the program sent as a credential does not pass.** `Authorization`, `X-Api-Key`, `Proxy-Authorization`
   and any header of the key's own name are taken out, `Host` is set to the place, and `Upgrade` is taken out so
-  that every request on a connection passes the rewriting. A request whose framing could be read two ways (two
+  that every request on a connection passes the rewriting. At a place with a key so are `Api-Key`, `X-Goog-Api-Key`,
+  `Cookie`, `Proxy-Connection`, `Connection` but for its `close`, and `key` and `access_token` in the query. A request whose framing could be read two ways (two
   lengths, a length and `chunked`, `chunked` on HTTP/1.0, a folded header, a line feed alone, a header's name with
   `_`, which some servers read as `-`, a chunk's line with a carriage return, a NUL or a space in it, a trailer
   after the last chunk) is refused, and so are `TRACE` and `CONNECT`.

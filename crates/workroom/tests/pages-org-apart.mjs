@@ -31,6 +31,7 @@ async function settle(org, word, project) {
   const program = `${w.base}/${word}-agent.py`;
   fs.copyFileSync(path.join(import.meta.dirname, "fake_acp.py"), program); fs.chmodSync(program, 0o755);
   await post("/api/accounts", { id: `${word}-login`, label: `${W} login`, kind: "acp", program, args: "acp", egress: "", offer: true, orgs: [org] });
+  await post("/api/accounts", { id: `${word}-key`, label: `${W} key`, kind: "claude", api: "anthropic", orgs: [org] });
   for (const name of ["scribe", "critic"]) await post(`/api/orgs/${org}/agents`, { name: `${W} ${name}`, kind: "claude", instructions: `${word} rule` });
   await post(`/api/orgs/${org}/agents/${word}-scribe/notes`, { text: `Mind the ${word}.` });
   await post(`/api/orgs/${org}/agents/${word}-scribe/skills`, { name: `${word}-list`, text: `Counts the ${word}.\n\nStep by step.` });
@@ -191,7 +192,7 @@ try {
   await b.click("#task-cancel");
   await b.click("#settings-open"); await b.wait("#settings:not([hidden]) #settings-find", 10000);
   await b.wait("#kinds-garden-login", 10000); await clean("Settings");
-  ok(/1 more account is only for other organizations/.test(await b.text("[data-kinds-elsewhere]")), "which says that another organization has an account of its own", await b.text("[data-kinds-elsewhere]"));
+  ok(/2 more accounts are only for other organizations/.test(await b.text("[data-kinds-elsewhere]")), "which says that another organization has an account of its own", await b.text("[data-kinds-elsewhere]"));
 
   await b.click("#settings [data-section=changes]"); await b.wait("#settings-changes [data-action]", 10000); await b.settle(); await clean("Settings, Changes");
   ok(/garden-login/.test(await b.text("#settings-changes")) && /[1-9]\d* more in other organizations/.test(await b.text("#settings-changes")), "which has its own changes and says how many the others have", (await b.text("#settings-changes")).slice(0, 300));
@@ -300,7 +301,7 @@ try {
   }
   sent.length = 0;
   for (const org of ["default", LAB]) {
-    for (const p of ["state", "tasks", "rooms", "goals", "schedules", "hooks", "mcp", "accounts", `accounts/${OF[org].word}-login/users`, "orgs", "requests", "settings", "agent-programs", "program-runs", "abilities", "track-record", "restart", "notices", "budgets", "usage?by=item", "record?limit=2000"])
+    for (const p of ["state", "tasks", "rooms", "goals", "schedules", "hooks", "mcp", "accounts", `accounts/${OF[org].word}-login/users`, "orgs", "requests", "settings", "agent-programs", "program-runs", "abilities", "track-record", "restart", "doctor", "notices", "budgets", "usage?by=item", "record?limit=2000"])
       sent.push({ what: `/api/${p}`, org, text: JSON.stringify(await get(`/api/${p}${p.includes("?") ? "&" : "?"}org=${org}`)) });
     const found = spilled(org, OF[org].other);
     ok(!found.length, `nor does any list for ${OF[org].name}, asked for by a program`, found.join("\n"));

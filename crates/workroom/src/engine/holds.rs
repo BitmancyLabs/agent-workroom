@@ -52,7 +52,11 @@ impl Within {
 
 /// Everything that holds a project or a task.
 pub(super) struct Holds {
+    /// The organization, with its limits; a task's with those of [`Holds::also`] too.
     pub org: Org,
+    /// The other organizations that hold a task: the one it was made in and those of the other projects it changes, where a
+    /// project went to another one since.
+    pub also: Vec<Org>,
     /// The workspace its project names, if any.
     pub workspace: Option<Within>,
     /// Those of the other projects a task changes too.
@@ -67,9 +71,20 @@ impl Holds {
         let all = within.fold(org.clone(), |all, w| all.with_limits(&w.limits));
         Holds {
             org,
+            also: Vec::new(),
             workspace,
             others,
             all,
+        }
+    }
+
+    /// Held to the limits of these organizations too.
+    fn and_also(self, also: Vec<Org>) -> Holds {
+        let all = |all: Org, org: &Org| all.with_limits(&org.limits);
+        let org = also.iter().fold(self.org, all);
+        Holds {
+            also,
+            ..Holds::of(org, self.workspace, self.others)
         }
     }
 
@@ -90,7 +105,8 @@ fn strictest_of(keys: &[&str]) -> Vec<(String, String)> {
     keys.iter().map(word).collect()
 }
 
-/// The limits of an organization alone, as its `org.md` says now. One that is not there limits nothing.
+/// The limits of an organization alone, as its `org.md` says now. One that is not there is the built-in one, as in the
+/// lists ([`placing::listed`]).
 fn org_limits(root: Option<&Path>, org: &str) -> Org {
     let org = if org.is_empty() { DEFAULT } else { org };
     let read = match root {
@@ -100,8 +116,11 @@ fn org_limits(root: Option<&Path>, org: &str) -> Org {
         None => Err(String::new()),
     };
     match read {
+        Ok(None) if org != DEFAULT => org_limits(root, DEFAULT),
         Ok(found) => found.unwrap_or_else(Org::builtin),
         Err(_) => Org {
+            id: org.to_string(),
+            name: org.to_string(),
             limits: strictest_of(&orgs::LIMIT_KEYS),
             ..Org::builtin()
         },
@@ -115,41 +134,71 @@ fn within(root: Option<&Path>, agents: &Agents, dir: &str) -> Option<Within> {
     Some(Within::of(id, read))
 }
 
+/// The project a task is held as: its own, and a coordinator's the one it coordinates.
+fn held_as(task: &rows::Task) -> i64 {
+    match task.lead_of {
+        0 => task.project_id,
+        led => led,
+    }
+}
+
+/// The organization a task held as the project `own` is in now ([`Engine::org_now`]).
+fn org_in(agents: &Agents, task: &rows::Task, own: &rows::Project) -> String {
+    match own.kind == rows::CHATS {
+        true => placing::listed(&task.org),
+        false => agents.org_of(own.folder()).to_string(),
+    }
+}
+
 impl Engine {
     /// What holds the project in the folder `dir`, now.
     pub(super) fn holds_project(&self, agents: &Agents, dir: &str) -> Holds {
-        let root = orgs::root();
-        let root = root.as_deref();
-        let org = org_limits(root, agents.org_of(dir));
-        Holds::of(org, within(root, agents, dir), Vec::new())
+        self.holds_in(agents, dir, agents.org_of(dir))
     }
 
-    /// What holds a task, now: the organization it was made in, the workspace its project is in, and those of the other
-    /// projects it changes too. A side question is held as the task it is about, and a project's coordinator as that
-    /// project.
+    /// What holds the project in the folder `dir` in the organization `org`. Only the quick chats' own is in more than one.
+    pub(super) fn holds_in(&self, agents: &Agents, dir: &str, org: &str) -> Holds {
+        let root = orgs::root();
+        let root = root.as_deref();
+        Holds::of(org_limits(root, org), within(root, agents, dir), Vec::new())
+    }
+
+    /// The organization a task is in now: its project's, and a quick chat's own, which is the built-in one once that is
+    /// gone.
+    pub(super) fn org_now(&self, task: &rows::Task) -> R<String> {
+        Ok(org_in(&self.agents(), task, &self.project(held_as(task))?))
+    }
+
+    /// What holds a task, now: the organization it is in, the one it was made in, where that is another and still there, the
+    /// workspace its project is in, and both of the other projects it changes too. A side question is held as the task
+    /// it is about, and a project's coordinator as that project.
     pub(super) fn holds_task(&self, task: &rows::Task) -> R<Holds> {
         let about = match task.side_of {
             0 => None,
             of => Some(self.task(of)?),
         };
         let whose = about.as_ref().unwrap_or(task);
-        let project = match whose.lead_of {
-            0 => whose.project_id,
-            led => led,
-        };
         let agents = self.agents();
         let root = orgs::root();
         let root = root.as_deref();
-        let there = |project: i64| R::Ok(within(root, &agents, self.project(project)?.folder()));
+        let own = self.project(held_as(whose))?;
+        let now = org_in(&agents, whose, &own);
+        let mut also = vec![match task.org.as_str() {
+            "" => DEFAULT.to_string(),
+            org => org.to_string(),
+        }];
         let mut others = Vec::new();
         for part in self.parts_of(whose.id)? {
-            others.extend(there(part["project_id"].as_i64().unwrap_or(0))?);
+            let project = self.project(part["project_id"].as_i64().unwrap_or(0))?;
+            others.extend(within(root, &agents, project.folder()));
+            also.push(agents.org_of(project.folder()).to_string());
         }
-        Ok(Holds::of(
-            org_limits(root, &task.org),
-            there(project)?,
-            others,
-        ))
+        also.sort();
+        also.dedup();
+        also.retain(|org| *org != now && placing::is_there(org));
+        let workspace = within(root, &agents, own.folder());
+        let holds = Holds::of(org_limits(root, &now), workspace, others);
+        Ok(holds.and_also(also.iter().map(|org| org_limits(root, org)).collect()))
     }
 
     /// The name and the standing notes of the workspace that the project in `dir` names, for a new task to keep. Both empty

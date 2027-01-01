@@ -428,7 +428,7 @@ fn taken_out_before_its_agent_was_asked_it_is_not_asked() {
     let held = c.p.e.starting.of(c.two);
     c.p.e.finish_combine_begins(c.two);
     std::thread::sleep(Duration::from_millis(300));
-    assert!(c.p.e.finish_stopped(c.two).unwrap());
+    assert!(c.p.e.finish_stopped(c.two).unwrap().is_some());
     assert_eq!(c.row(), Value::Null);
     drop(held);
     std::thread::sleep(Duration::from_secs(4));
@@ -499,6 +499,20 @@ fn on_a_workflow(c: &Clash, parsed: &str) {
 
 const NAMED: &str = r#"{"steps": [{"id": "doing", "outcomes": {"combined": "doing"}}]}"#;
 const UNNAMED: &str = r#"{"steps": [{"id": "doing", "outcomes": {}}]}"#;
+
+#[test]
+fn a_stop_names_combined_work_apart_where_a_reader_is_to_see_it() {
+    for (name, parsed, key) in [
+        ("fb-stop-named", NAMED, "finish_unread"),
+        ("fb-stop-unnamed", UNNAMED, "finish_line"),
+    ] {
+        let c = Clash::new(place(name, false));
+        on_a_workflow(&c, parsed);
+        c.asked();
+        let answer = c.p.e.stop(c.two).unwrap();
+        assert_eq!(answer["stopped"], json!([key]));
+    }
+}
 
 #[test]
 fn combined_work_whose_step_cannot_be_read_stays_out_until_it_can() {
