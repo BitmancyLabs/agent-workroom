@@ -24,6 +24,7 @@
 //! Area: Finish.
 
 use super::check_ci::github_repo;
+use super::maker::Sender;
 use super::pull_files::{self, Merges};
 use super::pull_host::{Is, Pull, Repo};
 use super::pull_key::Key;
@@ -638,7 +639,7 @@ impl Engine {
             Some(_) => Value::Null,
             None => self.pull_words_ask(task),
         };
-        json!({"repo": there.repo.words(), "base": there.base(), "title": pull_text::plain(task).title, "says": says,
+        json!({"repo": there.repo.words(), "base": there.base(), "title": pull_text::plain(task, Sender::Unknown).title, "says": says,
             "goes": pull_rules::goes(&there.repo.words(), rules), "rules": rules, "held": held,
             "number": open.as_ref().map(|r| r["number"].clone()), "url": open.as_ref().map(|r| r["url"].clone())})
     }
@@ -708,7 +709,9 @@ impl Engine {
         })?;
         let before = self.pull_row(task_id);
         let (_, rules) = pull_rules::goes_where(text(row, "goes"));
-        let words = Words::of(text(row, "says")).unwrap_or_else(|| pull_text::plain(&task));
+        // Who sent a Finish without words is not known any more.
+        let words = Words::of(text(row, "says"));
+        let words = words.unwrap_or_else(|| pull_text::plain(&task, Sender::Unknown));
         let who = (rules, row["person_merges"].as_str());
         let sent = self.pull_send(&task, project, &there, seen, who, &words);
         if let Err(e) = &sent {

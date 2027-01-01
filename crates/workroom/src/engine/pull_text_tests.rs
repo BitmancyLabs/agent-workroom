@@ -199,10 +199,62 @@ fn a_finish_without_words_sends_no_draft_that_nobody_was_shown() {
     o.finish(t);
     let pull = &o.pulls()[0];
     assert_eq!(pull["title"], "t");
-    assert_eq!(
-        pull["body"],
-        format!("Finished in Workroom, item T{t}: a person read this change there and sent it.")
-    );
+    assert_eq!(pull["body"], format!("Finished in Workroom, item T{t}."));
+}
+
+#[test]
+fn words_that_nobody_wrote_say_of_who_sent_them_only_what_is_known() {
+    let person = ": a person read this change there and sent it";
+    let program = ": a program sent this change for the person whose Workroom it is";
+    for (said, who) in [
+        ("", person),
+        ("person", person),
+        ("script", program),
+        ("name:ada", program),
+        ("somebody", ""),
+    ] {
+        let text = plain(&json!({"id": 5, "title": "t"}), Sender::of(said)).text;
+        assert_eq!(text, format!("Finished in Workroom, item T5{who}."));
+    }
+}
+
+#[test]
+fn a_program_sends_the_words_it_was_shown_and_they_name_no_reader() {
+    let o = Online::on("pt-program");
+    let t = o.p.task("a.txt", "two\n");
+    let program = Sender::of("name:ada");
+    let shown = program.asks(|| o.asks(t));
+    assert_eq!(Sender::now(), Sender::Unknown, "it is put back");
+    // What a person is shown says something else, so the program's Finish does not go by it.
+    let persons = json!({"draft": Sender::Person.asks(|| o.asks(t))["draft"]});
+    let no = program.asks(|| o.finish_with(t, persons)).unwrap_err();
+    assert_eq!((no.status, o.pulls().len()), (409, 0));
+    let draft = json!({"draft": shown["draft"]});
+    program.asks(|| o.finish_with(t, draft)).unwrap();
+    let pull = &o.pulls()[0];
+    assert_eq!(pull["body"], shown["text"]);
+    let body = text_of(pull, "body");
+    assert!(body.contains("a program sent this change"), "{body}");
+    assert!(!body.contains("a person read"), "{body}");
+    assert!(o.p.e.pull_draft(t).is_none(), "kept as if it wrote them");
+}
+
+#[test]
+fn a_title_of_somebodys_own_does_not_keep_the_sentence_for_the_next_sender() {
+    let o = Online::on("pt-title");
+    let t = o.p.task("a.txt", "two\n");
+    o.there(&["push", "a.txt", "three"]);
+    let text = Sender::Person.asks(|| o.asks(t))["text"].clone();
+    let says = json!({"title": "My title", "text": text});
+    let place = Sender::Person.asks(|| o.finish_with(t, says)).unwrap();
+    assert_eq!(place["state"], "left", "{place}");
+    let sent = Sender::Program.asks(|| {
+        let draft = json!({"says": {"draft": o.asks(t)["draft"]}});
+        Words::of(&o.p.e.pull_words_of(t, &draft).unwrap()).unwrap()
+    });
+    assert_eq!(sent.title, "My title");
+    assert!(sent.text.contains("a program sent this"), "{}", sent.text);
+    assert_eq!(Sender::Person.asks(|| o.asks(t))["text"], text);
 }
 
 #[test]
