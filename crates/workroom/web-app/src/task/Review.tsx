@@ -95,7 +95,7 @@ function Summary({ v, ready }: { v: any; ready: boolean }) {
   return (
     <div className="box rv-summary">
       <div id="rv-by" className="dim small">{ready ? `Worked for ${worked} · written by the agent` : ""}</div>
-      <h4>What the agent said last</h4>
+      <h3>What the agent said last</h3>
       <div id="rv-said" className="say md-say">{!ready ? "" : said ? <Markdown text={said} /> : "(the agent said nothing)"}</div>
     </div>
   );
@@ -126,7 +126,7 @@ function Lines({ add, del, spaced = false }: { add: number; del: number; spaced?
 function FileList({ own, files, count, file, setFile }: { own: string; files: DiffFile[]; count: number; file: string | null; setFile: (path: string | null) => void }) {
   return (
     <div className="box rv-files">
-      <h4 className="sec">Changes · <span id="rv-n">{String(count)}</span></h4>
+      <h3 className="sec">Changes · <span id="rv-n">{String(count)}</span></h3>
       <div id="rv-files">
         <button className={`rf ${file ? "" : "on"}`} type="button" onClick={() => setFile("")}><span className="p">All files</span></button>
         {files.map((f, i) => (
@@ -198,7 +198,7 @@ function RecordOfTask({ id }: { id: number }) {
   const again = () => { if (newest.isError) void newest.refetch(); if (check.isError) void checkRecord(); };
   return (
     <>
-      <h4 className="rv-h spaced" id="rv-record-title">Record for this task</h4>
+      <h3 className="rv-h spaced" id="rv-record-title">Record for this task</h3>
       <div id="rv-record" className="mono small">
         {newest.isError ? unread("The newest steps", newest.error)
           : (newest.data?.entries ?? []).map((e: any) => <div key={e.seq} data-action={e.action}>{`#${e.seq} ${local(actionWords(e))}`}</div>)}

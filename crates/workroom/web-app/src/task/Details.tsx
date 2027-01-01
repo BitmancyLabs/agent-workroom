@@ -41,7 +41,7 @@ function goesAhead(task: any, rules: any, granted?: string[]) {
 function TaskAllowed({ taskId, chat, list }: { taskId: number; chat: boolean; list: any[] }) {
   return (
     <section id="d-allowed" className="d-card" aria-labelledby="d-allowed-h">
-      <h4 id="d-allowed-h" className="d-card-h">{chat ? "Always allowed in this chat" : "Always allowed in this task"}</h4>
+      <h3 id="d-allowed-h" className="d-card-h">{chat ? "Always allowed in this chat" : "Always allowed in this task"}</h3>
       <ul className="m-0 flex list-none flex-col gap-2 p-0">
         {list.map((r) => (
           <li key={r.id} data-rule={r.id} className="flex min-w-0 items-center gap-2">
@@ -128,7 +128,7 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
       </section>
 
       <section className="d-card" aria-labelledby="d-changes-h">
-        <h4 id="d-changes-h" className="d-card-h">{chat ? "Files" : "Changes"}</h4>
+        <h3 id="d-changes-h" className="d-card-h">{chat ? "Files" : "Changes"}</h3>
         <KV id="d-status" className="kv small" pairs={[
           ["Changes", diffPending ? "…" : files.length ? `+${add} −${del} · ${fileCount} file${fileCount === 1 ? "" : "s"}` : "none yet"],
           !chat && ["Check", checkWords, checkTone],
@@ -153,7 +153,7 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
       </section>
 
       <section className="d-card" aria-labelledby="d-agent-h">
-        <h4 id="d-agent-h" className="d-card-h">{chat ? "Chat" : "Task"}</h4>
+        <h3 id="d-agent-h" className="d-card-h">{chat ? "Chat" : "Task"}</h3>
         <KV id="d-facts" className="kv" pairs={[
           // A coordinator's conversation is a quick chat of its own, about one project: that project is named.
           ["Project", task.lead_of ? `${CHAT_WORDS}, coordinator of ${st?.projects?.find((p: any) => p.id === Number(task.lead_of))?.name ?? "a project"}` : chat ? CHAT_WORDS : project.name],
@@ -175,10 +175,10 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
         {spend ? <p id="d-cost-why" className="dim small">{costWords(spend, [...v.turns, ...sessions].map((x: any) => x.no_cost))}</p> : null}
       </section>
 
-      {task.lead_of ? <section className="d-card"><h4 className="d-card-h">Its project's tasks</h4><LeadOverview st={st} projectId={Number(task.lead_of)} /></section> : null}
+      {task.lead_of ? <section className="d-card"><h3 className="d-card-h">Its project's tasks</h3><LeadOverview st={st} projectId={Number(task.lead_of)} /></section> : null}
 
       <section className="d-card" aria-labelledby="d-wall-h">
-        <h4 id="d-wall-h" className="d-card-h">Safety</h4>
+        <h3 id="d-wall-h" className="d-card-h">Safety</h3>
         <KV id="d-wall" className="kv" pairs={[
           ["Sandbox", v.no_sandbox ? "off: its agent runs as you" : a.sandbox ?? "", !v.no_sandbox && a.sandbox ? "ok" : "bad"],
           ["Internet", <span id="d-network">{v.no_sandbox ? "open: it can connect anywhere" : !network ? "not known: the settings no longer offer its account" : network.length
@@ -197,7 +197,7 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
         {/* An attempt is linked, and asks a goal for something, once it was kept. */}
         {chat || isOpenAttempt(task) ? null : <Links taskId={task.id} st={st} />}
         {chat || isOpenAttempt(task) ? null : <Requests task={task} st={st} />}
-        <h4 className="sec">Shared folders</h4>
+        <h3 className="sec">Shared folders</h3>
         <SharedFolders id="d-shares" taskId={task.id} st={st} />
       </section>
 

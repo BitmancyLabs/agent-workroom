@@ -71,7 +71,7 @@ function GoalCard({ g, org, st, delay, onEdit, onRemove }: { g: Goal; org: strin
       <div className="flex min-w-0 items-start gap-3">
         <span className="grid size-10 flex-none place-items-center rounded-xl bg-primary/10 text-primary"><Target className="size-5" /></span>
         <div className="min-w-0 flex-1">
-          <h3 className="goal-name line-clamp-2 break-words text-balance font-display text-lg font-bold tracking-tight" title={g.name}>{g.name}</h3>
+          <h2 className="goal-name line-clamp-2 break-words text-balance font-display text-lg font-bold tracking-tight" title={g.name}>{g.name}</h2>
           <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-muted-foreground">
             <span className="truncate">{g.id}</span>
             <Pill tone={TONE[g.status] ?? "muted"} icon={Ic} className="goal-status" title={about}>{label}</Pill>

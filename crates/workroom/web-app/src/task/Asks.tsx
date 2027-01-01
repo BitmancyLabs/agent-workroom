@@ -204,7 +204,7 @@ export function PermissionCard({ p, projectName, speaker, place }: { p: any; pro
   const where = askWhere(p, place);
   return (
     <div className="ask-card perm" data-perm={p.id}>
-      <div className="head"><h4>{`${agentName("author", speaker)} ${title}`}</h4><span className="wait">{`waiting ${ago(p.asked_ts)}`}</span></div>
+      <div className="head"><h3>{`${agentName("author", speaker)} ${title}`}</h3><span className="wait">{`waiting ${ago(p.asked_ts)}`}</span></div>
       <AskNew p={p} />
       <AskWhy p={p} />
       {where ? <div className="note">{where}</div> : null}
@@ -314,7 +314,7 @@ export function PlanCard({ p, place, reads = false }: { p: any; place: Place; re
   const plan = planOf(p);
   return (
     <div className="ask-card perm plan" data-perm={p.id}>
-      <div className="head"><h4>{`${agentName("author")} wants to start work on this plan`}</h4><span className="wait">{`waiting ${ago(p.asked_ts)}`}</span></div>
+      <div className="head"><h3>{`${agentName("author")} wants to start work on this plan`}</h3><span className="wait">{`waiting ${ago(p.asked_ts)}`}</span></div>
       <AskNew p={p} />
       {p.cut ? <Says data-cut>{CUT}</Says> : null}
       {plan ? <div className="say md-say plan-text"><Markdown answered text={plan} /></div>
@@ -374,7 +374,7 @@ export function QuestionCard({ p }: { p: any }) {
       {questions.map((q, i) => (
         <div key={i} className={i ? "mt-3" : undefined}>
           {questions.length > 1 ? <div className="dim small q-count">{`${i + 1} of ${questions.length}${q.multiSelect ? ": pick all that fit" : ""}`}</div> : null}
-          <div className="q-text" id={`q-${p.id}-${i}`} role="heading" aria-level={4}><Markdown answered text={String(q.question ?? "")} /></div>
+          <div className="q-text" id={`q-${p.id}-${i}`} role="heading" aria-level={3}><Markdown answered text={String(q.question ?? "")} /></div>
           <div className="row">
             {(q.options ?? []).map((o: any) => {
               const on = (chosen[i] ?? []).includes(o.label);

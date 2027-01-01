@@ -86,7 +86,7 @@ export function SidesCard({ task }: { task: number }) {
   if (!sides.length) return null;
   return (
     <section id="d-sides" className="d-card kit" aria-labelledby="d-sides-h">
-      <h4 id="d-sides-h" className="d-card-h">{`Side questions (${sides.length})`}</h4>
+      <h3 id="d-sides-h" className="d-card-h">{`Side questions (${sides.length})`}</h3>
       <ul className="m-0 flex flex-col p-0">
         {sides.map((s) => (
           <li key={s.id}>

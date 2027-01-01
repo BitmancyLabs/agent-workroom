@@ -11,7 +11,7 @@ export function HowTested({ v, head }: { v: any; head?: string }) {
   const command = v.project.check_command;
   return (
     <>
-      <h4 className="rv-h">How it was tested</h4>
+      <h3 className="rv-h">How it was tested</h3>
       <div id="rv-tested" className="small">
         {ran && <WorkflowCommand ran={ran} step={stepName(v.workflow, ran.step)} head={head} />}
         {v.check ? <ProjectCheck c={v.check} head={head} /> : command ? <NotCheckedYet command={command} /> : ran ? null : <NothingTests />}

@@ -306,7 +306,7 @@ function GoalRows({ st: all, look: { word, here } }: { st: any; look: LookedAt }
   if (!active.length) return null;
   return (
     <div id="overview-goals" className="box mt-[22px]">
-      <h4 className="sec">Goals · <span id="goals-n">{String(active.length)}</span></h4>
+      <h2 className="sec">Goals · <span id="goals-n">{String(active.length)}</span></h2>
       <div className="mini-list max-w-none">{active.map((g) => {
         const r = rollUp(tasksOfGoal(st, g.org, g.id));
         const parts = [r.needs ? `${r.needs} need${r.needs === 1 ? "s" : ""} you` : "", r.running ? `${r.running} running` : "", `${r.open} open`, `${r.finished} finished`,
@@ -344,7 +344,7 @@ function Waiting({ st, here }: { st: any; here: Here | null }) {
   const nameOf = (id: number) => here?.nameOf(projectOf(id)) ?? projectNameOf(st, projectOf(id));
   return (
     <div id="overview-waiting" className="box mt-[22px]">
-      <h4 className="sec warn">Waiting on other tasks · <span id="waiting-n">{String(waits.size)}</span></h4>
+      <h2 className="sec warn">Waiting on other tasks · <span id="waiting-n">{String(waits.size)}</span></h2>
       <div className="mini-list max-w-none">{[...waits].map(([id, on]) => (
         <button key={id} type="button" className="mini" data-task={id} onClick={() => go(`task-${id}`)}>
           <span className="dot warn"></span>
@@ -366,7 +366,7 @@ function Requests({ st, here }: { st: any; here: Here | null }) {
   if (!list.length) return null;
   return (
     <div id="overview-requests" className="box mt-[22px]">
-      <h4 className="sec">Requests between goals · <span id="requests-n">{String(list.length)}</span></h4>
+      <h2 className="sec">Requests between goals · <span id="requests-n">{String(list.length)}</span></h2>
       <div className="mini-list max-w-none">{list.map((r) => (
         <button key={r.id} type="button" className="mini" data-request={r.id} data-task={r.to_task} data-status={r.status} onClick={() => go(`task-${r.to_task}`)}>
           <span className={`dot ${REQ_DOT[r.status] ?? ""}`}></span>
@@ -418,9 +418,9 @@ export function Overview({ el }: { el: HTMLElement }) {
     <>
       <div className="view-head">
         <div><h1 className="text-balance">Overview</h1><p id="overview-sum" className="dim">{here ? `${tasks.length} task${tasks.length === 1 ? "" : "s"} across ${projects} project${projects === 1 ? "" : "s"}${look.word ? ` ${look.at}` : ""} · ${running.length} running · ${waiting} need${waiting === 1 ? "s" : ""} you${waitingElsewhere ? ` · ${waitingElsewhere} more in other organizations` : ""}` : ""}</p></div>
-        <div className="seg" id="overview-mode" role="tablist">
-          <button data-mode="summary" className={mode === "summary" ? "on" : ""} type="button" onClick={() => setMode("summary")}>Summary</button>
-          <button data-mode="board" className={mode === "board" ? "on" : ""} type="button" onClick={() => setMode("board")}>Board</button>
+        <div className="seg" id="overview-mode" role="group" aria-label="How the work is shown">
+          <button data-mode="summary" className={mode === "summary" ? "on" : ""} type="button" aria-pressed={mode === "summary"} onClick={() => setMode("summary")}>Summary</button>
+          <button data-mode="board" className={mode === "board" ? "on" : ""} type="button" aria-pressed={mode === "board"} onClick={() => setMode("board")}>Board</button>
         </div>
       </div>
       <WorkspaceChoice look={look} className="mb-4" />
@@ -443,7 +443,7 @@ export function Overview({ el }: { el: HTMLElement }) {
       <div id="overview-summary" hidden={!!st && !hasProjects}>
         <div id="needs-section">
           {confirmDialog}
-          <h4 className="sec warn">Needs you · <span id="needs-n">{String(waiting)}</span></h4>
+          <h2 className="sec warn">Needs you · <span id="needs-n">{String(waiting)}</span></h2>
           <CardGrid id="needs-cards" n={waiting}>{waiting ? <><ShareAskCards st={own} /><ProposalCards st={own} /><SuggestionCards st={own} /><HeldMessages st={own} confirm={confirm} /><CrossingCards st={own} />{needs.map((t) => <NeedCard key={t.id} t={t} st={st} v={asks[t.id]} />)}</> : <Empty text={look.word ? `Nothing ${look.at} waits on you.` : "Nothing waits on you."} />}</CardGrid>
         </div>
         <OtherMoves st={own} id="overview-others" className="mt-[22px]" />
@@ -452,7 +452,7 @@ export function Overview({ el }: { el: HTMLElement }) {
         <Requests st={st} here={here} />
         <div className="split">
           <div className="box">
-            <h4 className="sec info">Running now · <span id="running-n">{String(running.length)}</span></h4>
+            <h2 className="sec info">Running now · <span id="running-n">{String(running.length)}</span></h2>
             <div id="running">{running.length ? running.map((t) => (
               <div key={t.id} className="run" data-task={t.id} {...opens(t)}>
                 <div><div className="t" title={t.title}>{t.title}</div><div className="sub" title={sub(t)}>{sub(t)}</div></div>
@@ -462,16 +462,16 @@ export function Overview({ el }: { el: HTMLElement }) {
             )) : <Empty text={look.word ? `No agent is working ${look.at}.` : "No agent is working."} />}</div>
           </div>
           <div className="box">
-            <h4 className="sec">What just happened</h4>
+            <h2 className="sec">What just happened</h2>
             <Happened st={st} look={look} />
           </div>
         </div>
       </div>
       <div id="board-section" hidden={!!st && !hasProjects}>
-        <h4 className="sec">All work · board view</h4>
+        <h2 className="sec">All work · board view</h2>
         <div id="board" className="board">{BOARD.map(([key, title, cls]) => (
           <div key={key} className="col" data-col={key}>
-            <h5 className={`sec ${cls}`}>{`${title} · ${col[key].length}`}</h5>
+            <h3 className={`sec ${cls}`}>{`${title} · ${col[key].length}`}</h3>
             {col[key].length ? col[key].map((t) => (
               <div key={t.id} className="bcard" data-task={t.id} data-stage={stageOf(t)} title={stageOf(t) === "failed" ? plainWhy(failWords(t.last_turn)).head : undefined} {...opens(t)}>
                 <span className="k">{t.try ? `${name(t.project_id)} · ${tryWords(t)}` : `${name(t.project_id)}${stageOf(t) === "failed" ? " · turn failed" : ""}${t.line ? ` · ${t.line.words}` : ""}${stageOf(t) === "resting" ? ` · ${restWords(t)}` : ""}${t.finish_line ? ` · ${t.finish_line.words}` : ""}${t.messages_held ? " · message held" : ""}${waits.has(t.id) ? " · waits on a task" : ""}${isClosed(t) ? ` · ${STATE_WORDS[t.state as TaskState][0]}` : ""}`}</span>{t.title}
@@ -589,7 +589,7 @@ export function TasksView() {
             </tr>
           ))}</tbody>)}
         </table>}</div>
-      <h3 className="sec spaced text-balance">Projects</h3>
+      <h2 className="sec spaced text-balance">Projects</h2>
       <AboutChecks />
       <div id="project-table" className="overflow-x-auto"><ProjectTable look={look} /></div>
     </>

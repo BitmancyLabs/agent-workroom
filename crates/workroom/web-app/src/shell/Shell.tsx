@@ -370,12 +370,14 @@ function row(where: string, first: () => void) {
 // With a task open, each other row has a small button too that opens it beside: shown on hover and focus, and always
 // where there is no mouse. The row then leaves it (and Archive) room, so no title runs under them.
 const ROOM = "group-hover/menu-item:pr-15! group-focus-within/menu-item:pr-15! [@media(hover:none)]:pr-15! max-[640px]:pr-19!";
+// The kit's small button at a row's end, 24 px instead of its 20, in the same place: what fits the lowest row (28 px).
+const SMALL = "w-6 right-0.5 peer-data-[size=default]/menu-button:top-1 peer-data-[size=sm]/menu-button:top-0.5";
 function OpenBeside({ where, words, className }: { where: string; words: string; className?: string }) {
   const { setOpenMobile } = useSidebar();
   const route = useRoute();
   if (route.view !== "task" || where === `task-${route.task}`) return null;
   return (
-    <SidebarMenuAction showOnHover className={cn("open-beside [@media(hover:none)]:opacity-100", className)} data-beside={where} title={`Open ${words} beside the conversation (Ctrl click)`} aria-label={`Open ${words} beside`}
+    <SidebarMenuAction showOnHover className={cn("open-beside [@media(hover:none)]:opacity-100", SMALL, className)} data-beside={where} title={`Open ${words} beside the conversation (Ctrl click)`} aria-label={`Open ${words} beside`}
       onClick={() => { logAction("beside.open", { where }); setOpenMobile(false); openBeside(where); }}><Columns2 /></SidebarMenuAction>
   );
 }
@@ -391,7 +393,7 @@ function NavItem({ view, now, icon: Ic, words, count, countId, warn }: { view: V
         {...row(view, () => { logAction("nav.open", { id: view }); setOpenMobile(false); })}>
         <Ic className={cn(view === now && "text-primary")} /><span>{words}</span>
       </SidebarMenuButton>
-      <OpenBeside where={view} words={words} className={cn("top-2!", count !== undefined && "right-10")} />
+      <OpenBeside where={view} words={words} className={cn("top-1.5!", count !== undefined && "right-9.5")} />
       {count !== undefined && <SidebarMenuBadge id={countId} hidden={warn && !count}
         className={cn("font-mono text-[11px] wb-num", warn && "rounded-full bg-wb-s-amber-bg px-1.5 text-wb-s-amber")}>{String(count)}</SidebarMenuBadge>}
     </SidebarMenuItem>
@@ -417,11 +419,11 @@ function TaskLink({ t, openId }: { t: Task; openId: number | null }) {
           : <span className="t truncate">{t.title}</span>}
         {t.messages_held ? <span className="held-mark ml-auto flex-none rounded-full bg-wb-s-amber-bg px-1.5 font-mono text-[10px] text-wb-s-amber wb-num" title="Messages between agents held for you">{`${t.messages_held} held`}</span> : null}
       </SidebarMenuButton>
-      <OpenBeside where={placeOfRow(t)} words={t.title} className={t.chat || words ? undefined : "right-8 max-[640px]:right-11"} />
+      <OpenBeside where={placeOfRow(t)} words={t.title} className={t.chat || words ? undefined : "right-7.5 max-[640px]:right-10.5"} />
       {/* Archive, as in Claude Code: shown on hover or focus, it only takes the task out of this list. A quick chat is
           in no project's list, and the server refuses to archive one. Attempts are archived one by one, each on its page:
           here it would put away one of them and leave the row. */}
-      {!t.chat && !words && <SidebarMenuAction showOnHover className="tarchive" data-task={t.id} title={archived ? `Unarchive ${t.title}` : `Archive ${t.title}`}
+      {!t.chat && !words && <SidebarMenuAction showOnHover className={cn("tarchive", SMALL)} data-task={t.id} title={archived ? `Unarchive ${t.title}` : `Archive ${t.title}`}
         aria-label={archived ? `Unarchive ${t.title}` : `Archive ${t.title}`} onClick={() => void setArchived(t.id, !archived)}>
         {archived ? <ArchiveRestore /> : <Archive />}
       </SidebarMenuAction>}
@@ -507,8 +509,9 @@ function Side({ st, here, view, openId }: { st: any; here: Here | null; view: Vi
   const route = useRoute();
   const projectOpen = view === "project" ? Number(route.path[0] ?? 0) : 0;
   return (
-    <Sidebar id="side" aria-label="Workroom" className="border-r-0">
-      <div className="kit flex h-full min-h-0 flex-col">
+    <Sidebar id="side" className="border-r-0">
+      {/* The landmark is in the column, not the column itself: on a phone that is a sheet, a dialog. */}
+      <nav aria-label="Side column" className="kit flex h-full min-h-0 flex-col">
         <SidebarHeader className="px-3 pb-1 pt-4">
           <div className="flex items-center gap-2.5 px-1">
             <span className="wb-glow grid size-8 place-items-center rounded-lg bg-primary text-primary-foreground"><Logo /></span>
@@ -581,7 +584,7 @@ function Side({ st, here, view, openId }: { st: any; here: Here | null; view: Vi
           <BellRow />
           <Corner view={view} />
         </SidebarFooter>
-      </div>
+      </nav>
     </Sidebar>
   );
 }
