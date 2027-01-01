@@ -1907,6 +1907,7 @@ impl Engine {
     /// folder may be slow to read.
     pub(super) fn finish_halves_at_start(&self) {
         let sql = format!("SELECT * FROM {} p", project_folder::ROWS);
+        // Nothing is lost where they cannot be read: the next save in each folder tries it again.
         let projects = self.db(|c| db::rows(c, &sql, [])).unwrap_or_default();
         let Some(me) = self.me.get().and_then(std::sync::Weak::upgrade) else {
             return;
