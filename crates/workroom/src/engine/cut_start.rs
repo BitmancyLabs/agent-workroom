@@ -74,11 +74,17 @@ impl Engine {
             self.set_copy_aside(&copy, Some(&why))
                 .map_err(|e| no(409, e))?;
         }
-        self.tidy_merged(&copy, repo, base);
+        if let Err(e) = worktree::take_as_made(&at) {
+            eprintln!(
+                "workroom: {} was half made, and can't be compared: {e}",
+                at.display()
+            );
+        }
+        let tidied = self.tidy_merged(&copy, repo, base);
         if at.is_dir() {
-            let why =
-                "it was there before this start, with files that no commit of the project has";
-            self.set_copy_aside(&copy, Some(why))
+            let kept = tidied.kept.as_deref().unwrap_or("it is still in use");
+            let why = format!("it was there before this start, and {kept}");
+            self.set_copy_aside(&copy, Some(&why))
                 .map_err(|e| no(409, e))?;
         }
         let Some(branch) = branch else {
@@ -333,5 +339,33 @@ mod tests {
         assert!(ran.unwrap().success());
         p.e.worktree_and_session(other, "person").unwrap();
         assert_eq!(aside(&p).len(), 1);
+    }
+
+    /// git was ended while it wrote the files: what is there is the project's, but for what somebody put there.
+    #[test]
+    fn a_folder_with_half_the_files_goes_and_says_nothing() {
+        for own in [false, true] {
+            let p = place(
+                if own {
+                    "cut-start-half-own"
+                } else {
+                    "cut-start-half-all"
+                },
+                false,
+            );
+            let task = new_task(&p);
+            let left = cut(&p, task, task);
+            let entry = p.dir.join("project/.git/worktrees/t1");
+            std::fs::write(entry.join("locked"), "initializing\n").unwrap();
+            std::fs::rename(entry.join("index"), entry.join("index.lock")).unwrap();
+            std::fs::remove_file(left.join("a.txt")).unwrap();
+            if own {
+                std::fs::write(left.join("mine.txt"), "mine\n").unwrap();
+            }
+            p.e.worktree_and_session(task, "person").unwrap();
+            assert_eq!(aside(&p).len(), usize::from(own), "{}", told(&p, task));
+            let why = "a file in it is not committed";
+            assert_eq!(told(&p, task).contains(why), own, "{}", told(&p, task));
+        }
     }
 }

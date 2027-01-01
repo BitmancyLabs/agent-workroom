@@ -671,7 +671,7 @@ copy of your files. What it wrote comes back through one checked path, and you r
    is gone could never be discarded otherwise. So it is, too, when a task is taken up again or its keep is undone, which
    make the copy again, and at the look at finished tasks. These three leave the folder as it is while the project itself can't be read, for it is
    well again once the project is back. So it is at a start, with a folder that lies where the task's is to go and that no task
-   has written down (a start that was cut after it made the folder, `engine/cut_start.rs`), where files in it are in no commit;
+   has written down (a start that was cut after it made the folder, `engine/cut_start.rs`), where files in it are in no commit, or its last commit is on no branch;
    else it is taken away. A folder with nothing in it is deleted. A removal of Workroom's own renames the
    folder before it deletes a file (`.tN.removing-...`), and only what has such a name is cleared as its leftover. Where the
    move fails, also because the folder is on another disk, nothing is deleted and the reason is said. Nothing clears
