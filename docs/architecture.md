@@ -2222,6 +2222,13 @@ every session has that server, for `read_web_page` ([below](#web-search-and-web-
   work copy, and refuses when any differs; the record names the coordinator, and a message opens the task again. It
   refuses too once the person has written to the task or was given it, and while a message waits for the task.
   `flow_whose_move.py` and `engine/finish_line_tests.rs` hold that it cannot close a task of the person's.
+  It can also have a task it started go on: `restart_task` where the task stopped by itself, `send_back_task` where it is
+  ready (`engine/actions/by_lead.rs`). Before, only the person could. Both are refused while it may only propose, and for
+  a task that a script or a named driver has taken up since. Workroom tells a task that stopped by itself from
+  one that waits for the person by a mark it keeps when a turn fails or gives no outcome, not by the words shown; every
+  wait without it, a task the person stopped, one they finished and one whose work is online are refused. At most 3
+  times a task, both together, and what it says is an agent's message that approves nothing.
+  `crates/workroom/tests/flow_lead_again.py` holds it.
 - **What is put aside is decided in one place.** `tasks.later` keeps until when and what the task waited for then
   (`engine/later.rs`); `engine/whose_move.rs` asks it before it says that a task is the person's move, so the page, the
   counts, the bell and `workroom task` agree without a rule of their own. The look at moves that runs each second brings

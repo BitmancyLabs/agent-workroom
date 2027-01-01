@@ -351,6 +351,8 @@ prints it as it is. Another document that names an action names one of these.
 | `lead.wake` | gave the coordinator news of project {project} | Workroom |
 | `lead.skip` | kept news from the coordinator: nothing changed | Workroom |
 | `lead.capped` | kept news for the coordinator's next turn: {wakes} a day | Workroom |
+| `lead.restart` | started a task of the coordinator's again: {text} | Workroom |
+| `lead.send_back` | sent a task of the coordinator's back: {text} | Workroom |
 | `share.ask` | asked to read a folder: {what} | Workroom |
 | `share.allow` | shared {folder} at {at} | Workroom |
 | `share.decline` | said no to sharing: {what} | Workroom |
