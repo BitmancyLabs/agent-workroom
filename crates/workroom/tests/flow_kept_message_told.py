@@ -63,7 +63,7 @@ def taken_out(w, title, **more):
     return t
 
 
-# fits: crates/workroom/src/engine/composer/told_first.rs crates/workroom/src/engine/turn/spawn.rs
+# fits: crates/workroom/src/engine/actions/reopened_words.rs crates/workroom/src/engine/turn/spawn.rs
 # seconds: 10
 def kept_message_steered(base, others):
     """Such a message sent into a turn that runs, which another agent's question started: what it has to tell first stands
@@ -85,7 +85,7 @@ def kept_message_steered(base, others):
     h.kill(signal.SIGTERM)
 
 
-# fits: crates/workroom/src/engine/composer/told_first.rs crates/workroom/src/engine/tasks.rs
+# fits: crates/workroom/src/engine/actions/reopened_words.rs crates/workroom/src/engine/tasks.rs
 # seconds: 10
 def kept_message_discarded(base, others):
     """Such a task discarded before the message went, and taken up by another: its agent is told both, each once."""
@@ -102,7 +102,7 @@ def kept_message_discarded(base, others):
     h.kill(signal.SIGTERM)
 
 
-# fits: crates/workroom/src/engine/composer/told_first.rs crates/workroom/src/engine/actions/outcomes.rs
+# fits: crates/workroom/src/engine/actions/reopened_words.rs crates/workroom/src/engine/actions/outcomes.rs
 # seconds: 10
 def kept_message_step(base, others):
     """Such a message taken back, and the next one written in a step that says what a message sets off: the agent which that
@@ -128,7 +128,7 @@ def kept_message_step(base, others):
     h.kill(signal.SIGTERM)
 
 
-# fits: crates/workroom/src/engine/composer/mod.rs crates/workroom/src/engine/composer/told_first.rs
+# fits: crates/workroom/src/engine/composer/mod.rs crates/workroom/src/engine/actions/reopened_words.rs
 # seconds: 8
 def kept_message_refused(base, others):
     """A message that reopens a finished task and is refused a turn, by a budget that is used up: it is not kept, and the

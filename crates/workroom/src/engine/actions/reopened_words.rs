@@ -1,12 +1,14 @@
 //! What a message that took a finished task up again has to tell its agent first ([`Extra::preface`]), while it waits: how
 //! the task's branch stands now, and where its workflow put it. It is kept with the message, goes with the person's next
 //! one that an agent is given, whichever that is, and is told once.
+//!
+//! Area: Workflow.
 
 use super::*;
-use crate::engine::actions::has_paragraphs;
+use crate::engine::combining::Told;
+use crate::engine::composer::Extra;
+use crate::engine::words_kept::REOPENED;
 
-/// The kept words of a message that was taken back (`workflow_kept`).
-const TAKEN_BACK: &str = "told_first";
 /// What stands before such words where they are told later than they were written: they say how the files were then.
 const SINCE: &str =
     "What follows was so when this task was taken up again; its files may have changed since.";
@@ -16,7 +18,7 @@ impl Engine {
     fn told_first(&self, task_id: i64) -> R<Vec<(i64, String)>> {
         let sql = "SELECT id, extra FROM queued WHERE task_id = ?1 AND extra LIKE '%\"preface\":\"%' ORDER BY id";
         let rows = self.db(|c| db::rows(c, sql, params![task_id]))?;
-        let kept = self.flow_kept(task_id, TAKEN_BACK);
+        let kept = self.flow_kept(task_id, REOPENED);
         let taken_back = (0, kept["preface"].as_str().unwrap_or("").to_string());
         Ok(std::iter::once(taken_back)
             .chain(rows.iter().map(|row| {
@@ -80,7 +82,7 @@ impl Engine {
         }
         for (id, _) in first {
             if *id == 0 {
-                self.flow_keep(task_id, TAKEN_BACK, &json!({}));
+                self.flow_keep(task_id, REOPENED, &json!({}));
                 continue;
             }
             self.save_once(
@@ -94,21 +96,14 @@ impl Engine {
         }
     }
 
-    /// The task was finished and its branch starts anew: what was to be told of the time before is no longer so. One that
-    /// was discarded goes on from where it was, so that is told still.
-    pub(in crate::engine) fn told_first_is_over(&self, task_id: i64) -> R<()> {
-        self.first_was_told(task_id, 1, &self.told_first(task_id)?);
-        Ok(())
-    }
-
     /// A message leaves the task without going to an agent: what it had to tell first waits for the next one, behind what
     /// another one left.
-    pub(super) fn told_first_stays(&self, task_id: i64, words: &str) {
-        let kept = self.flow_kept(task_id, TAKEN_BACK);
+    pub(in crate::engine) fn told_first_stays(&self, task_id: i64, words: &str) {
+        let kept = self.flow_kept(task_id, REOPENED);
         let kept = kept["preface"].as_str().unwrap_or("");
         if !words.is_empty() && !has_paragraphs(kept, words) {
             let all = format!("{kept}\n\n{words}");
-            self.flow_keep(task_id, TAKEN_BACK, &json!({"preface": all.trim()}));
+            self.flow_keep(task_id, REOPENED, &json!({"preface": all.trim()}));
         }
     }
 
@@ -131,13 +126,14 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::composer::{queue_message, take_queued};
 
     const MERGED: &str = "Your earlier work was merged into main.";
 
     /// A task with two waiting messages, the first of which took it up again.
     fn two_wait(name: &str) -> (testdir::TestDir, Arc<Engine>, i64, i64) {
         let dir = testdir::TestDir::new("wr", name);
-        let e = composer::tests::engine_with_a_task(&dir);
+        let e = composer::engine_with_a_task(&dir);
         let first = Extra {
             preface: MERGED.into(),
             ..Extra::default()
@@ -270,7 +266,7 @@ mod tests {
     #[test]
     fn a_task_taken_up_once_more_tells_nothing_of_the_time_before() {
         let (_dir, e, _, _) = two_wait("told-first-over");
-        e.told_first_is_over(1).unwrap();
+        e.db(|c| words_kept::drop_reopened(c, 1)).unwrap();
         assert_eq!(told(&e, 7), "");
         assert_eq!(e.queued(1).unwrap().len(), 2);
     }

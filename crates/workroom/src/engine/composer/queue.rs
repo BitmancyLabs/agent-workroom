@@ -338,7 +338,7 @@ impl Engine {
     }
 
     /// Send this message, that waits in a task at rest, as whoever wrote it.
-    pub(super) fn send_now(
+    pub(in crate::engine) fn send_now(
         self: &Arc<Self>,
         task: &Value,
         next: &Value,

@@ -8,7 +8,6 @@ mod choices;
 pub(super) mod item_files;
 mod marks;
 mod queue;
-mod told_first;
 
 use super::attached_folder::{saved_dir, SAVED_DIR};
 use super::combining::Told;
@@ -566,6 +565,9 @@ impl Engine {
 }
 
 #[cfg(test)]
+pub(super) use tests::engine_with_a_task;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -700,7 +702,7 @@ mod tests {
     }
 
     /// Task 1 at rest in a project whose folder is not there, so that a start is tried and refused.
-    pub(super) fn engine_with_a_task(dir: &testdir::TestDir) -> Arc<Engine> {
+    pub(in crate::engine) fn engine_with_a_task(dir: &testdir::TestDir) -> Arc<Engine> {
         let e = crate::engine::tests::engine_in(dir, "");
         let facts = crate::consent::Facts::of_agents(&e.agents(), &e.home);
         e.accept_consent(&crate::consent::hash(&facts)).unwrap();

@@ -71,6 +71,7 @@ pub(super) use super::words_kept::is_choice_told;
 pub(super) use outcomes::has_paragraphs;
 mod project_check;
 mod quick_step;
+mod reopened_words;
 mod room;
 mod shown_change;
 mod since_last;
