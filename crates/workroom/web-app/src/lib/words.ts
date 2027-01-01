@@ -295,6 +295,8 @@ export const checkWhen = (p: any): CheckWhen => (p?.check_when === "asked" ? "as
 export const afterTurns = (quick: unknown) => (quick ? "the quick check after each turn" : "and with no quick check nothing after a turn");
 /** The button that finishes a project's work, by its name: the one of a folder whose history Workroom keeps, or Finish. */
 export const finishButton = (p: any) => (p?.history ? "Keep the work" : "Finish");
+/** What a task is, for somebody who has none yet: the empty lists, New task and the setup say it in these words. */
+export const A_TASK = "A task is a piece of work that you give an agent in one of your projects. The agent works on a copy: nothing of it goes into your folder until you finish or keep the work.";
 // The words an "always allow" was given for, from an answer's detail: none when it was for everything the tool does,
 // one, or one for each command of a line (`prefixes`).
 export const allowedWords = (d: { prefix?: string; prefixes?: string[] }): string[] => (d.prefixes?.length ? d.prefixes : d.prefix ? [d.prefix] : []);

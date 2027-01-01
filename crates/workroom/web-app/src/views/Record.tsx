@@ -8,6 +8,7 @@ import { actionWords, detailWords, happenedAt, lateWords, useRecordActions, whoW
 import { showConsent, useConsent } from "../lib/consent";
 import { titleIn } from "../lib/attempts";
 import { openOrgOf, useHere } from "../lib/here";
+import { FoldOut } from "@/components/app/fold-out";
 import { ScopeLine, useScope } from "@/components/app/scope";
 import { ErrorState } from "@/components/workbench/load-state";
 import { CHOICE_WORDS, RULE_WORDS, useSettingWords } from "../lib/settingWords";
@@ -22,7 +23,7 @@ function VerifyBanner({ ver, id }: { ver: any; id: string }) {
       {ver.ok ? `The record checks out: ${ver.entries} entries, each chained to the one before, all ${ver.anchored} matched against the second copy.`
         : `The record does NOT check out: ${(ver.problems ?? []).map((p: any) => p.problem).join("; ")}`}
       {ver.waiting ? <div className="rec-waiting">{ver.waiting.words}</div> : null}
-      <div className="small mono wrap-anywhere">{ver.command ?? ""}</div>
+      {ver.command ? <FoldOut label="For the terminal: check it yourself"><div>This command makes the same check:</div><div className="small mono wrap-anywhere">{ver.command}</div></FoldOut> : null}
     </div>
   );
 }
@@ -86,7 +87,7 @@ export function RecordView() {
   const again = () => void q.refetch();
   return (
     <>
-      <div className="view-head"><div><h1 className="text-balance">Record</h1><p className="dim">Every step, each entry chained to the one before.</p></div></div>
+      <div className="view-head"><div><h1 className="text-balance">Record</h1><p className="dim">What was done here and by whom, step by step. If a line is changed afterwards, this page says so.</p></div></div>
       <div id="record-all-verify"><RecordCheck read={q.data} id="verify-all-banner" again={again} /></div>
       <div className="kit"><ScopeLine id="record-scope" scope={scope} more={scope.all ? undefined : q.data?.rec?.elsewhere ?? 0} /></div>
       <div id="record-all-body"><RecordEntries read={q.data} newestFirst again={again} /></div>

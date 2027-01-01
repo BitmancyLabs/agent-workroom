@@ -16,7 +16,7 @@ const useOpens = () => {
   return (t: Task) => ({ role: "link", tabIndex: 0, onClick: () => go(placeOfRow(t)), onKeyDown: (e: { key: string }) => { if (e.key === "Enter") go(placeOfRow(t)); } });
 };
 import { attemptOf, atWork, canChoose, couldNotStart, hiddenIn, isHidden, isOpenAttempt, placeOfAttempt, placeOfRow, rowsFor, SHOWN_LATER, taskIn, titleIn, tryWords } from "../lib/attempts";
-import { capital, checkWaits, choiceWaits, choiceWords, COMMAND_TOOLS, cutWords, failWords, finishBack, finishCombined, finishLabel, finishPlace, finishWaits, finishWords, flowOf, goesOn, goesOnline, isClosed, lineOf, local, notStarted, restWhy, restWords, STATE_WORDS, type TaskState, stageOf, turnCut, turnFailed } from "../lib/words";
+import { A_TASK, capital, checkWaits, choiceWaits, choiceWords, COMMAND_TOOLS, cutWords, failWords, finishBack, finishCombined, finishLabel, finishPlace, finishWaits, finishWords, flowOf, goesOn, goesOnline, isClosed, lineOf, local, notStarted, restWhy, restWords, STATE_WORDS, type TaskState, stageOf, turnCut, turnFailed } from "../lib/words";
 import { moveOf, othersOf, yoursOf } from "../lib/move";
 import { MoveLine } from "../task/MoveLine";
 import { LaterMenu, PutAside } from "../task/Later";
@@ -53,7 +53,7 @@ import { SuggestionCards } from "../task/Suggestions";
 import { suggestionsOf } from "../lib/agentNotes";
 import { CHAT, newTask } from "../lib/newTask";
 import { OtherOrgs, OtherTasks } from "../pages/OtherOrgs";
-import { addedHere, noProjectYet, ProjectTable } from "./Projects";
+import { AboutChecks, addedHere, noProjectYet, ProjectTable } from "./Projects";
 import { openSetup } from "../lib/openSetup";
 import { GettingStarted } from "./GettingStarted";
 
@@ -438,7 +438,7 @@ export function Overview({ el }: { el: HTMLElement }) {
       </div>
       <div id="no-tasks" className="mb-4 max-w-[860px]" hidden={!projects || tasks.length > 0}>
         {look.word ? <NothingThere icon={ListTodo} look={look} what="tasks" />
-          : <NothingYet icon={ListTodo} title="No tasks yet" body="A task is a prompt plus a project: the agent works on a copy, you decide." label="New task" run={() => newTask()} />}
+          : <NothingYet icon={ListTodo} title="No tasks yet" body={A_TASK} label="New task" run={() => newTask()} />}
       </div>
       <div id="overview-summary" hidden={!!st && !hasProjects}>
         <div id="needs-section">
@@ -576,7 +576,7 @@ export function TasksView() {
       <WorkspaceChoice look={look} className="mb-4" />
       <OtherTasks id="tasks-elsewhere" here={here} />
       {/* Each table scrolls sideways in a box of its own where the page is narrower than it. */}
-      <div id="task-table" className="overflow-x-auto">{!here ? null : !tasks.length ? (look.word ? <NothingThere icon={ListTodo} look={look} what="tasks" /> : here.projects.length ? <NothingYet icon={ListTodo} title="No tasks yet" body="A task is a prompt plus a project: the agent works on a copy, you decide." label="New task" run={() => newTask()} />
+      <div id="task-table" className="overflow-x-auto">{!here ? null : !tasks.length ? (look.word ? <NothingThere icon={ListTodo} look={look} what="tasks" /> : here.projects.length ? <NothingYet icon={ListTodo} title="No tasks yet" body={A_TASK} label="New task" run={() => newTask()} />
         : <NothingYet icon={FolderGit2} title="No tasks yet" body={`A task needs a project first: the folder its agent works in.${addedHere(here)}`} label="Add a project" run={() => openProjectDialog()} />)
         : <table className="tasks">
           <thead><tr>{["task", "project", "state", "model", "check", "since"].map((x) => <th key={x}>{x}</th>)}</tr></thead>
@@ -590,7 +590,7 @@ export function TasksView() {
           ))}</tbody>)}
         </table>}</div>
       <h3 className="sec spaced text-balance">Projects</h3>
-      <p className="dim small">The check command is what Workroom runs itself on the files of a task's commit, in a sandbox with no network: any command that ends with 0 when the work is fine, such as tests, a linter or a build. It runs after each turn of the agent, unless the project's settings say another time. Set or change it there.</p>
+      <AboutChecks />
       <div id="project-table" className="overflow-x-auto"><ProjectTable look={look} /></div>
     </>
   );
