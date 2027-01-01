@@ -123,17 +123,19 @@ impl Engine {
 
     /// What the person said with an outcome or a move, and no agent was told, goes with the turn of their next message,
     /// ahead of it. Gives those words, for [`Self::choice_went`]. Not with what Workroom asks for itself: that turn is
-    /// told nothing of what the person said for the next one.
+    /// told nothing of what the person said for the next one. Nor with a command of the agent's (`/compact`), which words
+    /// before it would make a message.
     pub(in crate::engine) fn choice_with_message(
         &self,
         task_id: i64,
+        text: &str,
         extra: &mut composer::Extra,
     ) -> Option<String> {
         // A message older than they are is told between them and what came before it (`begin_in`), which is told there alone.
         if let Some(ahead) = extra.ahead.as_ref().filter(|a| !a.is_empty()) {
             extra.preface = without_ahead(&extra.preface, ahead);
         }
-        if extra.ask != crate::engine::writer::Ask::Nothing {
+        if extra.ask != crate::engine::writer::Ask::Nothing || rest::is_agent_command(text) {
             return None;
         }
         let told = choice_told(&self.flow_kept(task_id, "choice"))?;

@@ -234,6 +234,21 @@ mod tests {
         assert_eq!(told(&e, 8), "");
     }
 
+    /// Nor do the words of a choice stand before it: they stay with the item for the next message.
+    #[test]
+    fn a_command_of_the_agent_leaves_the_words_of_a_choice_to_the_next_message() {
+        let (_dir, e, _, _) = two_wait("told-first-command-choice");
+        let choice = json!({"word": "go", "message": "blue", "from": "a", "to": "b", "ts": 1});
+        e.flow_keep(1, "choice", &choice);
+        let mut extra = Extra::default();
+        e.with_told_first(1, "/compact", &mut extra).unwrap();
+        let told = e.choice_with_message(1, "/compact", &mut extra);
+        assert_eq!(extra.text_after("/compact", true), "/compact");
+        e.choice_went(1, 7, told);
+        let words = e.choice_with_message(1, "go on", &mut extra).unwrap();
+        assert!(words.contains("blue") && extra.preface.contains(&words));
+    }
+
     /// What can't be read is not taken for nothing: the message and its words stay for the next look.
     #[test]
     fn a_message_whose_first_words_cannot_be_read_stays() {
@@ -300,7 +315,7 @@ mod tests {
             preface: MERGED.into(),
             ..Extra::default()
         };
-        let words = e.choice_with_message(1, &mut extra).unwrap();
+        let words = e.choice_with_message(1, "go on", &mut extra).unwrap();
         assert!(extra.preface.contains(&words) && words.contains("blue"));
         assert_eq!(e.kept_with_message(1, &extra.preface).unwrap(), MERGED);
         assert_eq!(e.kept_with_message(1, &words).unwrap(), "");

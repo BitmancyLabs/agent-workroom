@@ -385,7 +385,7 @@ impl Engine {
         let Ok(first) = self.with_told_first(task_id, &text, &mut extra) else {
             return;
         };
-        let told = self.choice_with_message(task_id, &mut extra);
+        let told = self.choice_with_message(task_id, &text, &mut extra);
         let started = self.author_session(task_id).and_then(|s| {
             self.begin_turn_with(s["id"].as_i64().unwrap_or(0), &text, "person", extra)
         });

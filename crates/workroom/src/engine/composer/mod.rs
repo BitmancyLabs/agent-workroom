@@ -490,7 +490,7 @@ impl Engine {
         // One that waits after all is kept without the words of a choice, which that other turn may tell.
         let mut with = extra.clone();
         let first = self.with_told_first(task_id, text, &mut with)?;
-        let told = self.choice_with_message(task_id, &mut with);
+        let told = self.choice_with_message(task_id, text, &mut with);
         match self.begin_turn_with(sid, text, "person", with) {
             Ok(turn) => {
                 self.first_was_told(task_id, turn, &first);
