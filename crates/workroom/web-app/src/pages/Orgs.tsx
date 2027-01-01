@@ -20,7 +20,7 @@ import { act, api, at, EVERY, type ApiError } from "../lib/api";
 import { useBudgets } from "../lib/queries";
 import { LoginsField, useLogins } from "./org-logins";
 import { brokenWorkspace, OrgWorkspaces } from "./org-workspaces";
-import { reloadSoon, useAppState, useStateOfAll } from "../lib/appState";
+import { loadState, useAppState, useStateOfAll } from "../lib/appState";
 import { isChatProject } from "../lib/chats";
 import { setOrg, useEveryOrg, useOrg, type Org } from "../lib/org";
 import { queryClient } from "../lib/query";
@@ -255,7 +255,7 @@ function MoveDialog({ moving, onClose, onRefused }: { moving: Moving | null; onC
       setBusy(false);
       again();
       againWorkflows();
-      reloadSoon();
+      void loadState().catch(() => {});
     }
   };
   return (
