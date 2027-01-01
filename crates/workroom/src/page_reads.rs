@@ -165,7 +165,7 @@ fn read<T>(
     if let Err(e) = &got {
         // A mistake in the program, never the person's: the call belongs in `writing`, or outside `reading`.
         debug_assert!(
-            !e.contains("readonly database"),
+            !e.contains("readonly database") && !e.contains("Safety level"),
             "a write inside `reading`: {e}"
         );
     }
