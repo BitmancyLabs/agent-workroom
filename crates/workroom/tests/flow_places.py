@@ -117,6 +117,17 @@ def places(base, others):
           "the title of a task that is in another organization by now is not told, on the page or to agents", json.dumps(origin) + heard[:900])
     db.execute("UPDATE tasks SET project_id = ? WHERE id = ?", (pa, writer)); db.commit(); db.close()
 
+    # A proposal is accepted for the project it was made for where the request names none: that one counts too.
+    made = next(p["id"] for p in h.ok("GET", "/api/state")["proposals"] if p["project_id"] == pc)
+    h.ok("POST", f"/api/projects/{pc}/settings", {"key": "org", "value": "press"})
+    before = len(h.ok("GET", "/api/state")["tasks"])
+    status, said = h.call("POST", f"/api/proposals/{made}/accept", {}, {"workroom-org": "default"})
+    check(status == 400 and "choose the project the task belongs in" in said.get("error", "") and len(h.ok("GET", "/api/state")["tasks"]) == before,
+          "a proposal whose project is in another organization by now makes no task there", f"{status} {said}")
+    h.ok("POST", f"/api/projects/{pc}/settings", {"key": "org", "unset": True})
+    status, said = h.call("POST", f"/api/proposals/{made}/accept", {}, {"workroom-org": "default"})
+    check(status == 200 and len(h.ok("GET", "/api/state")["tasks"]) == before + 1, "back in its own it does", f"{status} {said}")
+
     # What a request names beside its path counts too.
     mine = int(asks["default"][0][1].rsplit("/", 1)[1])
     def judged(what, method, path, body, org, fits, query=""):

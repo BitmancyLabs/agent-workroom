@@ -249,6 +249,52 @@ fn finish_says_what_takes_on_a_task_that_waits_online_and_never_names_anyway() {
 }
 
 #[test]
+fn a_stop_says_of_each_thing_it_can_stop_what_became_of_it() {
+    use crate::engine::stopped::*;
+    let unknown = stop::sentence("from a newer Workroom", 5);
+    assert_eq!(unknown, "Stopped it.");
+    let mut seen = vec![unknown];
+    for key in [
+        TURN,
+        TURN_KEEPS_NOTHING,
+        STARTING,
+        COMMAND,
+        COMMAND_WAIT,
+        MADE_FILES,
+        TURN_LINE,
+        CHECK_WAIT,
+        QUICK_CHECK_WAIT,
+        CUT_TURN,
+        FINISH_LINE,
+        FINISH_UNREAD,
+        FINISH_NOT_KNOWN,
+    ] {
+        let said = stop::sentence(key, 5);
+        assert!(!said.is_empty() && !seen.contains(&said), "{key}: {said}");
+        // The commands it names, only where they do what it says: a quick check is not stopped by `check --stop` then.
+        assert_eq!(said.contains("check 5 --stop"), key == CHECK_WAIT, "{key}");
+        let again = [FINISH_LINE, FINISH_NOT_KNOWN].contains(&key);
+        assert_eq!(said.contains("finish 5"), again, "{key}");
+        assert_eq!(said.contains("is not in the project"), key == FINISH_LINE);
+        assert_eq!(said.contains("look there first"), key == FINISH_NOT_KNOWN);
+        // A command that a restart cut waits for its place anew, and has run in part.
+        assert!(!said.contains("did not run"), "{said}");
+        // The message of a turn that was cut is not kept, as the task's conversation says too.
+        assert_eq!(said.contains("send its message again"), key == TURN_LINE);
+        assert_eq!(said.contains("its agent changed"), key == TURN, "{key}");
+        // A turn only ends after this answer: it is asked to stop, and not said to have stopped.
+        let asked = [TURN, TURN_KEEPS_NOTHING, STARTING].contains(&key);
+        assert!(!asked || said.starts_with("Asked the turn"), "{said}");
+        seen.push(said);
+    }
+    let both = stop::sentences(&json!([TURN_LINE, FINISH_LINE]), 5);
+    let each = [TURN_LINE, FINISH_LINE].map(|k| stop::sentence(k, 5) + "\n");
+    assert_eq!(both, each.concat());
+    // An older Workroom does not say it.
+    assert_eq!(stop::sentences(&Value::Null, 5), "Stopped it.\n");
+}
+
+#[test]
 fn every_command_is_in_the_usage_once() {
     let said = usage();
     for c in COMMANDS {

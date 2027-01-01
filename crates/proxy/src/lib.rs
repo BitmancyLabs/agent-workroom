@@ -21,7 +21,8 @@
 //! account's program is pointed at. The fenced program speaks plain HTTP to this proxy, with a placeholder for a
 //! token; this proxy opens the TLS connection to the place itself, checks its certificate against the machine's
 //! certificate authorities ([`tls_config`]), and rewrites the head of each request: `Host` names the place, the
-//! key's header is set, and every header the program sent that could carry a credential is taken out. The key is
+//! key's header is set, and every header the program sent that could carry a credential is taken out, as is a key in the
+//! request's query. The key is
 //! read outside the fence at each connection and never passes into it.
 //!
 //! - Here, and only here, this proxy reads what passes: the head of each request, and as much of a body as says
@@ -74,7 +75,7 @@ use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
 // The parts of the crate, whose items are named as the crate's own.
@@ -340,6 +341,7 @@ fn serve_one(
     local: Option<&Local>,
     checked: Option<&Checked>,
     counts: &Counts,
+    room: &Room,
 ) {
     let _ = conn.set_read_timeout(Some(Duration::from_secs(10)));
     let mut head = Vec::new();
@@ -382,7 +384,7 @@ fn serve_one(
         Ask::Connect(host, port) => (host, port),
         Ask::Other(_) if server.is_some() && asks_this_place(line) => {
             return match server {
-                Some(Way::Plain(server)) => serve_server(conn, &head, server, counts),
+                Some(Way::Plain(server)) => serve_server(conn, &head, server, counts, room),
                 Some(Way::Keyed(keyed)) => serve_keyed(conn, &head, keyed, counts),
                 None => (),
             };
@@ -558,6 +560,7 @@ impl Proxy {
         let stop = Arc::new(AtomicBool::new(false));
         let counts: Counts = Arc::new(Mutex::new(BTreeMap::new()));
         let (stop2, counts2) = (stop.clone(), counts.clone());
+        let room = Arc::new(Room::default());
         let allow = Arc::new(allow);
         let server = Arc::new(server);
         let local = Arc::new(local);
@@ -578,6 +581,7 @@ impl Proxy {
                         }
                         let allow = allow.clone();
                         let (counts, open) = (counts2.clone(), open.clone());
+                        let room = room.clone();
                         let (server, local) = (server.clone(), local.clone());
                         let checked = checked2.clone();
                         open.fetch_add(1, Ordering::Relaxed);
@@ -589,6 +593,7 @@ impl Proxy {
                                 local.as_ref().as_ref(),
                                 checked.as_ref().as_ref(),
                                 &counts,
+                                &room,
                             );
                             open.fetch_sub(1, Ordering::Relaxed);
                         });

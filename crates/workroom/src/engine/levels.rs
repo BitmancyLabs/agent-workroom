@@ -19,14 +19,39 @@ pub const ORDER: [&str; 4] = ["builtin", "computer", "org", "project"];
 /// The same for a project that names a workspace.
 const ORDER_WITHIN: [&str; 5] = ["builtin", "computer", "org", "workspace", "project"];
 
+/// The settings the levels say, in their order: what an agent may do first (the keys an organization can limit), then the
+/// rest a project can set. The computer's switch for no sandbox is no row of its own: what it and every organization let
+/// through is in the project's.
+fn keys_shown() -> Vec<&'static str> {
+    let limited = crate::orgs::LIMIT_KEYS;
+    let rest = PROJECT_KEYS.iter().filter(|k| !limited.contains(k));
+    let first = limited.iter().filter(|k| **k != SANDBOX_OFF);
+    first.chain(rest).copied().collect()
+}
+
+/// Says which organization holds each value back: one of the others that hold a task (`also`), or the one it is in
+/// (`now_in`), which is not always the one it was made in.
+fn name_which(rows: &mut [Value], also: &[crate::orgs::Org], now_in: &str) {
+    for row in rows.iter_mut().filter(|r| r["from"] == "org") {
+        let word = row["in_use"].as_str().unwrap_or("");
+        let key = row["key"].as_str().unwrap_or("");
+        let other = also.iter().find(|org| org.limit(key) == Some(word));
+        row["held_by"] = json!({"name": other.map_or(now_in, |org| &org.name)});
+    }
+}
+
 impl Engine {
     /// The levels of each setting a project can have of its own or its organization can limit: each level's value
     /// (none where that level does not set it), the value in use, the level it comes from, and whether the
     /// organization or the workspace held it back. Also which agent new work on the project runs as, and why.
     pub(super) fn project_levels(&self, project: &Value, s: &Settings) -> Value {
+        self.levels_in(project, s, self.org_of_project(project))
+    }
+
+    /// The same for a project as it is in the organization `org_id`.
+    fn levels_in(&self, project: &Value, s: &Settings, org_id: String) -> Value {
         let dir = project.folder().to_string();
-        let org_id = self.org_of_project(project);
-        let holds = self.holds_project(&self.agents(), &dir);
+        let holds = self.holds_in(&self.agents(), &dir, &org_id);
         let (org, within) = (&holds.org, holds.workspace.as_ref());
         let org_name = if org.name.is_empty() {
             org_id.clone()
@@ -34,16 +59,7 @@ impl Engine {
             org.name.clone()
         };
         let every = s.resolve(&self.cfg.flags);
-        // What an agent may do first (the keys an organization can limit), then the rest a project can set. The computer's
-        // switch for no sandbox is no row of its own: what it and every organization let through is in the project's.
-        let mut keys: Vec<&str> = crate::orgs::LIMIT_KEYS.to_vec();
-        keys.retain(|key| *key != SANDBOX_OFF);
-        keys.extend(
-            PROJECT_KEYS
-                .iter()
-                .filter(|k| !crate::orgs::LIMIT_KEYS.contains(k)),
-        );
-        let rows: Vec<Value> = keys
+        let rows: Vec<Value> = keys_shown()
             .iter()
             .filter_map(|key| settings::setting(key))
             .map(|one| {
@@ -173,12 +189,12 @@ impl Engine {
 impl Engine {
     /// Why a task works as it does: each of its choices and rules with the value in use and the level it comes from.
     /// The task's own choices (its agent, model, thinking and mode) are the nearest level; its rules and network come
-    /// from its project's levels, held to the organization the task was made in. `GET /api/tasks/N/levels`.
+    /// from its project's levels, held to the organization the task was made in too. `GET /api/tasks/N/levels`.
     pub fn task_levels(&self, task_id: i64) -> R<Value> {
         let task = self.task(task_id)?;
         let project = self.row("projects", task.project_id)?;
         let s = Settings::load().map_err(unusable)?;
-        let mut lv = self.project_levels(&project, &s);
+        let mut lv = self.levels_in(&project, &s, self.org_now(&task)?);
         let agent = self.agent_of_task(task_id).ok();
         let agents = self.agents();
         // Who it runs as: a named agent, or a login chosen when it was made (or moved since), or the default login.
@@ -217,6 +233,7 @@ impl Engine {
             let found = all.find(|w| w.limit(key) == Some(word));
             found.filter(|_| holds.org.limit(key) != Some(word))
         };
+        let now_in = lv["org"]["name"].as_str().unwrap_or("").to_string();
         if let (Some(a), Some(rows)) = (&agent, lv["rows"].as_array_mut()) {
             for row in rows.iter_mut() {
                 let key = row["key"].as_str().unwrap_or("").to_string();
@@ -227,14 +244,7 @@ impl Engine {
                     "rules.other_tools" => a.rules.other_tools.word().to_string(),
                     "rules.read_commands" if a.rules.read_commands => "allow".into(),
                     "rules.read_commands" => "ask".into(),
-                    // How far it reaches is said here only where another project's workspace holds it.
-                    "messages.reach" | "sessions.reach" => {
-                        let word = holds.reach(&key, &now);
-                        if by_workspace(&key, &word).is_none() {
-                            continue;
-                        }
-                        word
-                    }
+                    "messages.reach" | "sessions.reach" => holds.reach(&key, &now),
                     _ => continue,
                 };
                 if now == word {
@@ -249,6 +259,7 @@ impl Engine {
                     row["held_by"] = json!({"name": w.name, "problem": w.problem});
                 }
             }
+            name_which(rows, &holds.also, &now_in);
         }
         lv["task"] = json!({
             "id": task_id,

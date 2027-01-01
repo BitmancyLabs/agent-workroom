@@ -347,8 +347,9 @@ impl Engine {
         end
     }
 
-    /// Stop the command a task's workflow runs now, or its wait for a place. Returns whether there was one.
-    pub(in crate::engine) fn stop_command(&self, task_id: i64) -> R<bool> {
+    /// Stop the command a task's workflow runs now, or its wait for a place. Returns which it was (a key of
+    /// [`stopped`]), when there was one.
+    pub(in crate::engine) fn stop_command(&self, task_id: i64) -> R<Option<&'static str>> {
         let Some(stop) = lock(&self.commands).get(&task_id).cloned() else {
             return self.stop_command_wait(task_id);
         };
@@ -359,21 +360,27 @@ impl Engine {
                 f["running"]["again"] = json!(false);
             }
         });
+        // Asked once: it may end now, and all three are to say the same.
+        let (what, kept, said) = if self.is_making(task_id) {
+            (
+                stopped::MADE_FILES,
+                "made_files",
+                "Stop asked by a person. The command that writes files again is ended.",
+            )
+        } else {
+            (
+                stopped::COMMAND,
+                "run_command",
+                "Stop asked by a person. The workflow's command is ended.",
+            )
+        };
         self.happened(
             "person",
             "workflow.stop",
             &subject(task_id),
-            json!({"what": if self.is_making(task_id) { "made_files" } else { "run_command" }}),
+            json!({ "what": kept }),
         );
-        self.tell(
-            task_id,
-            0,
-            if self.is_making(task_id) {
-                "Stop asked by a person. The command that writes files again is ended."
-            } else {
-                "Stop asked by a person. The workflow's command is ended."
-            },
-        );
-        Ok(true)
+        self.tell(task_id, 0, said);
+        Ok(Some(what))
     }
 }

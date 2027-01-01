@@ -390,18 +390,18 @@ impl Engine {
         });
     }
 
-    /// The person stops the wait. The check that runs goes on to its end and moves nothing. False when the item does not
-    /// wait for one.
-    pub(in crate::engine) fn stop_check_wait(&self, task_id: i64) -> R<bool> {
+    /// The person stops the wait. The check that runs goes on to its end and moves nothing. Returns which check it waited
+    /// for (a key of [`stopped`]): `stop_check` reaches a quick one only while a step waits for it.
+    pub(in crate::engine) fn stop_check_wait(&self, task_id: i64) -> R<Option<&'static str>> {
         if !self.waits_for_check(task_id) {
-            return Ok(false);
+            return Ok(None);
         }
         // While the check is being started the item is held, and the page offers Stop already.
         let Some(_claim) = self.flow_claim_within(task_id, PRESS_WAIT) else {
             return Err(no(409, self.busy_words(task_id)));
         };
         if !self.waits_for_check(task_id) {
-            return Ok(false);
+            return Ok(None);
         }
         let waits = Flow::of(&self.row("tasks", task_id)?).0["running"].clone();
         self.rec(
@@ -417,7 +417,11 @@ impl Engine {
             None => why,
         };
         self.flow_stuck(task_id, &self.said_stays(task_id, None, why));
-        Ok(true)
+        Ok(Some(if is_quick(&waits) {
+            stopped::QUICK_CHECK_WAIT
+        } else {
+            stopped::CHECK_WAIT
+        }))
     }
 
     /// The item's check has ended: where it failed at Finish and the item's step says where `failed` leads, the item leaves
@@ -884,12 +888,18 @@ mod tests {
             std::thread::sleep(Duration::from_millis(300));
             drop(held);
         });
-        assert!(e.stop_check_wait(task).ok().unwrap());
+        assert_eq!(e.stop(task).unwrap()["stopped"], json!(["check_wait"]));
         start.join().unwrap();
         let flow = e.waited(task);
         assert!(flow.is_null(), "{flow}");
         // Nothing waits any more: there is nothing to stop.
-        assert!(!e.stop_check_wait(task).ok().unwrap());
+        assert_eq!(e.stop(task).unwrap_err().status, 409);
+        // The quick check is named apart.
+        e.flow_put(task, |f| {
+            f["running"] = json!({"action": "run_quick_check", "step": "check"})
+        });
+        let answer = e.stop(task).unwrap();
+        assert_eq!(answer["stopped"], json!(["quick_check_wait"]));
     }
 
     #[test]

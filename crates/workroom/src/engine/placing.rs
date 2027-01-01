@@ -76,6 +76,8 @@ pub(crate) enum Thing {
     Room(i64),
     Org(String),
     Proposal(i64),
+    /// The project a proposal names, where it is accepted for that one.
+    ProposalsProject(i64),
     Share(i64),
     /// What an agent suggests for an agent's notes or skills.
     Suggestion(i64),
@@ -222,13 +224,13 @@ fn seen_from(org: &str, at: Option<&str>) -> Place {
 }
 
 /// Whether an organization's folder is there. The built-in one always is.
-fn is_there(org: &str) -> bool {
+pub(super) fn is_there(org: &str) -> bool {
     let plain = !org.is_empty() && !org.starts_with('.') && !org.contains(['/', '\\']);
     org == DEFAULT || plain && orgs::root().is_some_and(|root| orgs::folder_of(&root, org).is_dir())
 }
 
 /// An organization as the lists have it, as [`Placing::listed`] says it.
-fn listed(org: &str) -> String {
+pub(super) fn listed(org: &str) -> String {
     if is_there(org) { org } else { DEFAULT }.to_string()
 }
 
@@ -561,6 +563,13 @@ impl Engine {
                 org(row["org"].as_str().unwrap_or(""))
             }
             Thing::Proposal(id) => task(of("proposals", *id, "from_task")?),
+            Thing::ProposalsProject(id) => {
+                match self.row("proposals", *id).ok()?["project_id"].as_i64() {
+                    // It names none: what accepts it says so.
+                    None | Some(0) => Some(At::Computer),
+                    Some(project) => self.at(&Thing::Project(project)),
+                }
+            }
             Thing::Message(id) => task(of("messages", *id, "to_task")?),
             Thing::Crossing(id) => task(of("crossings", *id, "from_task")?),
             Thing::Permission(id) => task(of("permissions", *id, "task_id")?),
@@ -598,6 +607,11 @@ impl Engine {
             // Asked for by [`Engine::is_open_in`]: a link has two ends, a folder may hold several projects.
             Thing::Link(_) | Thing::Folder(_) => None,
         }
+    }
+
+    /// [`Placing::only`] alone.
+    pub(super) fn only_of_some(&self) -> R<HashMap<String, Vec<String>>> {
+        Ok(self.things_of_some(&self.placed()?))
     }
 
     /// What [`Placing::only`] says, by the settings and the agents' files as they are now.

@@ -1685,17 +1685,17 @@ impl Engine {
     // ------------------------------------------------------------------ what the person does
 
     /// The task leaves the line by the person's own hand, or what is kept of its being sent back goes. `why` is said
-    /// in its conversation when it waited. Whether it waited: one that goes in now, or waits to learn whether its work
-    /// is in an unreadable project folder, stays.
-    pub(super) fn finish_let_go(&self, task_id: i64, why: &str) -> bool {
+    /// in its conversation when it waited. What left, when it waited (a key of [`stopped`]): one that goes in now, or
+    /// waits to learn whether its work is in an unreadable project folder, stays.
+    pub(super) fn finish_let_go(&self, task_id: i64, why: &str) -> Option<&'static str> {
         let Some(row) = self.finish_row(task_id) else {
             self.finish_kept_out(task_id, "");
-            return false;
+            return None;
         };
         let unread = text(&row, "state") == "waits" && int(&row, "unread") != 0;
         let allow_unread = unread && self.finish_unread_hold(&row).is_none();
         if unread && !allow_unread {
-            return false;
+            return None;
         }
         let gone = self
             .db(|c| {
@@ -1708,12 +1708,12 @@ impl Engine {
             })
             .is_ok_and(|n| n > 0);
         if !gone {
-            return false;
+            return None;
         }
         self.finish_kept_out(task_id, "");
         lock(&self.finish_line.combining).remove(&task_id);
-        let waited = text(&row, "state") != "left";
-        if waited {
+        let mut left = None;
+        if text(&row, "state") != "left" {
             self.note(
                 task_id,
                 "person",
@@ -1723,16 +1723,21 @@ impl Engine {
             // Work that its workflow's reader is to see, or may be, is not to be finished past them.
             let unread = text(&row, "state") == "combines"
                 && !matches!(self.combined_leads(task_id), Ok(false));
-            let then = if unread {
-                "Nothing of it went in"
+            let (what, then) = if unread {
+                (stopped::FINISH_UNREAD, "Nothing of it went in")
             } else {
-                "Finish it again when you like"
+                (stopped::FINISH_LINE, "Finish it again when you like")
             };
             self.tell(task_id, 0, &format!("Left the line: {why}. {then}."));
+            left = Some(if allow_unread {
+                stopped::FINISH_NOT_KNOWN
+            } else {
+                what
+            });
         }
         self.line_changed();
         self.finish_soon();
-        waited
+        left
     }
 
     /// The person wrote to the task's agent: what they finished is not what they want any more.
@@ -1766,19 +1771,20 @@ impl Engine {
         }
     }
 
-    /// The person's Stop. Whether the task waited in the line. Refused when it waits to learn whether its work is in a
-    /// project whose folder cannot be read.
-    pub(super) fn finish_stopped(&self, task_id: i64) -> R<bool> {
+    /// The person's Stop. What left the line, when the task waited in it. Refused when it waits to learn whether its work
+    /// is in a project whose folder cannot be read.
+    pub(super) fn finish_stopped(&self, task_id: i64) -> R<Option<&'static str>> {
         if !self.in_finish_line(task_id) && !self.finish_combining(task_id) {
-            return Ok(false);
+            return Ok(None);
         }
-        if self.finish_let_go(task_id, "you stopped it") {
-            return Ok(true);
+        let left = self.finish_let_go(task_id, "you stopped it");
+        if left.is_some() {
+            return Ok(left);
         }
         if let Some(why) = self.finish_unread_refusal(task_id) {
             return Err(conflict(why));
         }
-        Ok(false)
+        Ok(None)
     }
 
     pub(super) fn finish_waits_or_not(&self, task_id: i64) -> R<Value> {
@@ -1821,7 +1827,7 @@ impl Engine {
         if !self.finish_combining(task_id) {
             self.finish_waits_or_not(task_id)?;
         }
-        if !self.finish_let_go(task_id, "you took it out") {
+        if self.finish_let_go(task_id, "you took it out").is_none() {
             let why = self
                 .finish_unread_refusal(task_id)
                 .unwrap_or_else(|| "this task's work is going in now".into());

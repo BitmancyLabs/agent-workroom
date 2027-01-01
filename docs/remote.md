@@ -102,7 +102,10 @@ page that listens on `127.0.0.1` alone serves plain HTTP unless `https.serve` is
 machine wants. Behind a proxy:
 
 - Point it at `http://127.0.0.1:7480` and pass the browser's `Host` header on. Every request through it needs a
-  sign-in, even from you: the proxy cannot vouch for who is asking.
+  sign-in, even from you: the proxy cannot vouch for who is asking. Where it names itself as the host instead
+  (`127.0.0.1:7480`), Workroom knows a request that was passed on by the headers a proxy adds (`Forwarded`,
+  `X-Forwarded-...`, `X-Real-IP`, `Via`): one that adds none and does not pass the `Host` on can't be told from a
+  browser of yours on this computer, so don't use such a one.
 - Send `X-Forwarded-Proto: https` when the browser came over HTTPS, so the session cookie is marked `Secure`.
 - Do not buffer `/api/events`, the page's live stream (nginx: `proxy_buffering off`).
 
