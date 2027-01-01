@@ -8,6 +8,9 @@ use crate::settings::sandbox_off::{Began, Runs};
 
 mod before;
 mod env;
+mod for_search;
+#[cfg(test)]
+mod for_search_tests;
 mod making;
 mod programs;
 mod shown;

@@ -229,8 +229,11 @@ impl Engine {
         // A change of the file that nothing has read yet counts too: it is taken up first.
         self.agents();
         self.taking_back.known()?;
-        let row = if let Some(rest) = tool.strip_prefix("mcp__") {
-            let id = rest.split("__").next().unwrap_or("").to_string();
+        let server = tool.strip_prefix("mcp__");
+        let server = server.map(|rest| rest.split("__").next().unwrap_or(""));
+        // A search through an account is kept there by its own name (`taken_up::search_through`).
+        let search = Some(tool).filter(|t| t.starts_with(taken_up::SEARCH_THROUGH));
+        let row = if let Some(id) = server.or(search) {
             self.db(|c| {
                 db::one(
                     c,

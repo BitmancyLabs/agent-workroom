@@ -10,6 +10,8 @@ pub enum Service {
     Parallel,
     /// The person's own server, at this address.
     Searxng(WebAddress),
+    /// The program of this account of the person's, with its own web search.
+    Account(String),
 }
 
 impl Service {
@@ -19,6 +21,7 @@ impl Service {
             Service::Exa => "Exa (mcp.exa.ai)".into(),
             Service::Parallel => "Parallel (mcp.parallel.ai)".into(),
             Service::Searxng(at) => format!("your own SearXNG server ({})", at.authority()),
+            Service::Account(id) => format!("your account {id} (its own web search)"),
         }
     }
 }

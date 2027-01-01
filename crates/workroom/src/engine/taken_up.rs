@@ -9,8 +9,9 @@
 //! Area: Accounts and agents.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use agent::kinds::AgentKind;
 use hmac::{Hmac, KeyInit, Mac};
 use ledger::hex::hex;
 use rusqlite::{params, Connection};
@@ -21,6 +22,27 @@ use crate::settings::Agents;
 
 /// The file of the value the digests are keyed with.
 const KEY: &str = "answers.key";
+
+/// How the name begins that a search through an account is allowed by; the account's id ends it. No tool's id has a space.
+pub(super) const SEARCH_THROUGH: &str = "web search through the account ";
+
+pub(super) fn search_through(account: &str) -> String {
+    format!("{SEARCH_THROUGH}{account}")
+}
+
+/// Where the program's own sign-in is when no setting names another file.
+pub(super) fn usual_sign_in(home: Option<&Path>) -> Option<PathBuf> {
+    Some(home?.join(AgentKind::Claude.sign_in()?))
+}
+
+/// The file of the program's own sign-in, which no project can have another of (`agent.login_file`). One that is not
+/// there, or not given, is the usual one: signing out changes nothing.
+fn own_sign_in(agents: &Agents) -> String {
+    let agent = agents.of_kind("", AgentKind::Claude.word());
+    let file = agent.and_then(|a| a.login_file.clone());
+    let file = file.or_else(|| usual_sign_in(agents.every.user_home.as_deref()));
+    file.unwrap_or_default().to_string_lossy().into_owned()
+}
 
 #[derive(PartialEq)]
 pub(super) struct Picture {
@@ -43,7 +65,15 @@ impl Picture {
             let every = agents.mcp_every.contains(&tool.id);
             (tool.id.clone(), (digest(&tool.json().to_string()), every))
         });
-        let (key, tools, orgs) = (digest(""), tools.collect(), agents.orgs.clone());
+        // An account that is gone, or signs in from another place, is not the one that was allowed to search.
+        let accounts = agents.accounts.iter().map(|a| {
+            let folder = a.login_dir.as_deref().unwrap_or(Path::new(""));
+            (a.id.as_str(), folder.to_string_lossy().into_owned())
+        });
+        let accounts = accounts.chain([(AgentKind::Claude.word(), own_sign_in(agents))]);
+        let accounts = accounts.map(|(id, from)| (search_through(id), (digest(&from), false)));
+        let tools = tools.chain(accounts).collect();
+        let (key, orgs) = (digest(""), agents.orgs.clone());
         Ok(Picture { key, tools, orgs })
     }
 
@@ -195,6 +225,74 @@ mod tests {
         let e = engine_in(&dir, &moved);
         assert_eq!(e.grants(task).len(), 0);
         assert_eq!(said(&e, "project.left_behind"), [1]);
+    }
+
+    /// An engine of these settings, whose person has a home folder.
+    fn with_home(dir: &Path, text: &str) -> Arc<Engine> {
+        let file = dir.join("accounts.toml");
+        std::fs::write(&file, text).unwrap();
+        let settings = crate::settings::Settings::load_from(Some(file)).unwrap();
+        super::super::tests::engine_with(dir, &settings, Some(dir))
+    }
+
+    #[test]
+    fn an_account_that_is_gone_or_is_another_by_the_same_id_is_not_allowed_to_search() {
+        let dir = testdir::TestDir::new("wr", "account");
+        let with = |folder: &str| {
+            let one = |id| format!("[accounts.{id}]\nkind = \"claude\"\nlogin_dir = \"~/{id}");
+            with_home(&dir, &format!("{}{folder}\"\n{}\"\n", one("b"), one("b2")))
+        };
+        let e = with("");
+        let task = allow(&e);
+        let sql = "INSERT INTO rules (task_id, tool, created_ts) VALUES (?1, ?2, 1)";
+        for name in ["b", "b2"].map(search_through) {
+            e.db(|c| db::exec(c, sql, params![task, name])).unwrap();
+        }
+        drop(e);
+        assert_eq!(with("").grants(task).len(), 5);
+        let e = with("-other");
+        let left = e.grants(task);
+        let has = |account: &str| left.iter().any(|g| g.tool == search_through(account));
+        assert!(has("b2") && !has("b") && left.len() == 4);
+        // Nor is one allowed for good by a request from before.
+        let asked_before = e.tool_changed_since(&search_through("b"), task, now() - 60);
+        assert!(asked_before.unwrap().is_some());
+        change(&e, "");
+        e.take_back_rest();
+        assert_eq!(e.grants(task).len(), 3);
+    }
+
+    #[test]
+    fn the_programs_own_sign_in_is_not_allowed_to_search_once_it_is_another_file() {
+        let dir = testdir::TestDir::new("wr", "own");
+        let usual = format!("login_file = {:?}\n", dir.join(".claude/.credentials.json"));
+        let with =
+            |more: &str| with_home(&dir, &format!("[agent]\nprogram = \"/bin/true\"\n{more}"));
+        let e = with("");
+        let (task, own) = (allow(&e), search_through("claude"));
+        // The picture that the version before this one kept does not know it: nothing goes at the first start with this one.
+        let mut old = e.db(Picture::kept).unwrap().unwrap();
+        assert!(old.tools.remove(&own).is_some());
+        e.db(|c| old.keep(c)).unwrap();
+        drop(e);
+        let mut e = with("");
+        assert_eq!(e.grants(task).len(), 3);
+        let answer = "INSERT OR IGNORE INTO rules (task_id, tool, created_ts) VALUES (?1, ?2, 1)";
+        let moved = "login_file = \"/made/up\"\n";
+        // While Workroom is stopped: the usual file by its name is no other one.
+        for (text, left) in [(&*usual, 4), (moved, 3)] {
+            e.db(|c| db::exec(c, answer, params![task, own])).unwrap();
+            drop(e);
+            e = with(text);
+            assert_eq!(e.grants(task).len(), left, "{text}");
+        }
+        // And while it runs.
+        e.db(|c| db::exec(c, answer, params![task, own])).unwrap();
+        for (text, left) in [(moved, 4), ("login_file = \"/made/other\"\n", 3)] {
+            change(&e, text);
+            e.take_back_rest();
+            assert_eq!(e.grants(task).len(), left, "{text}");
+        }
     }
 
     #[test]

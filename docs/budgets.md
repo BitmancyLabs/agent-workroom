@@ -27,7 +27,8 @@ task counts it, once. The task's own Cost, in its details, is that of its own co
 
 A web search that one account runs for an agent of another is not a turn, and has a place of its own beside the meter: the
 task that asked, and the account that searched. Budgets in `usd` and `tokens` and the usage count its cost and tokens
-with those of the turns; a budget in `turns` does not count it. **Nothing searches this way yet**, so that place is empty.
+with those of the turns; a budget in `turns` does not count it. The task's own Cost counts it too. **Nobody can choose
+such a search yet.**
 
 **Workroom has no price list and works out no price.** A number is in the meter only when the program reported
 it. What a program did not report is stored as unknown, with the reason in words, and is never counted as 0.

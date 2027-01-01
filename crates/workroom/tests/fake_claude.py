@@ -595,6 +595,66 @@ MODELS = [{"value": v, "displayName": n, "description": d, "supportsEffort": Tru
 COMMANDS = [{"name": "compact", "description": "Summarise the conversation to free context", "argumentHint": ""},
             {"name": "init", "description": "Write a CLAUDE.md for this project", "argumentHint": ""},
             {"name": "fix-tests", "description": "The project's own command", "argumentHint": "<test name>"}]
+def told_to_search():
+    """What a test says a search is to do: the last word of the sign-in file, the one thing of the test's that is there."""
+    return open(os.path.join(os.environ["CLAUDE_CONFIG_DIR"], ".credentials.json")).read().split()[-1]
+
+def surroundings(prompt):
+    """What a searching program finds around it, for the test that says what must not be there."""
+    folders = {name: os.path.realpath(name) for name in (os.getcwd(), os.environ["CLAUDE_CONFIG_DIR"], os.path.expanduser("~"),
+               "/opt/workroom", "/opt/ref", "/etc/claude-code", "/run/workroom-login")}
+    return json.dumps({"prompt": prompt, "args": args, "env": sorted(os.environ), "writes": [n for n, at in folders.items() if os.access(at, os.W_OK)],
+                       "files": [os.path.join(d, f) for at in folders.values() for d, _, names in os.walk(at) for f in names]})
+
+def search():
+    """One run as a searching program (`--tools WebSearch`, crates/workroom/src/engine/searcher/), in the real program's
+    order (2.1.354): what it has, its plan, its question, the results, and its use once it is interrupted."""
+    case, prompt, calls = told_to_search(), words(read()), []
+    count(0.02, 10, 20, 0, 0)
+    out({"type": "system", "subtype": "init", "tools": ["WebSearch"], "mcp_servers": [{"name": "x", "status": "connected"}] if case == "server" else [],
+         "plugins": [], "model": MODEL_ID, "session_id": sid})
+    full = case in ("extra", "limit")
+    out({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected" if full else "allowed", "resetsAt": int(time.time()) + 7200,
+         "rateLimitType": "five_hour", "overageStatus": "rejected", "isUsingOverage": case == "extra"}, "session_id": sid})
+    def asks(name, given, **leaves_out):
+        calls.append(f"toolu_{len(calls)}")
+        out({"type": "control_request", "request_id": calls[-1], "request": {"subtype": "can_use_tool", "tool_name": name, "input": given,
+             "tool_use_id": calls[-1], **leaves_out}})
+    while case == "much":
+        out({"type": "stream_event", "text": "x" * 60_000})
+    if case == "files":
+        asks("Read", {"file_path": "notes.txt"}); asks("Bash", {"command": "cat notes.txt"})
+    if case == "unknown":
+        out({"type": "control_request", "request_id": "r", "request": {"subtype": "something_new"}})
+    if case != "late":
+        asks("WebSearch", {"query": "the model's own words"}, **({"tool_use_id": None} if case == "unreadable" else {}))
+    if case == "twice":
+        asks("WebSearch", {"query": "more words"})
+    answers, refused = {}, []
+    while (msg := read(0.05)) is not None:
+        if msg == "wait":
+            # Its sign-in is another by now: the search goes on.
+            if case == "holds" and told_to_search() != case and answers:
+                case = "well"
+        elif msg["type"] == "control_request" and case == "late":
+            asks("WebSearch", {"query": "asked once it was told to stop"})
+        elif msg["type"] == "control_request" and case != "never":
+            out({"type": "result", "subtype": "error_during_execution", "is_error": True, "total_cost_usd": total["costUSD"], "session_id": sid,
+                 "modelUsage": {MODEL_ID: {k: total[k] for k in COUNTS}}})
+        elif msg["type"] == "control_response":
+            answers[msg["response"]["request_id"]] = r = msg["response"]["response"]
+            refused += [r["message"]] if r["behavior"] == "deny" else []
+        given = next((r["updatedInput"] for r in answers.values() if r["behavior"] == "allow"), None)
+        if given and len(answers) == len(calls) and case not in ("never", "holds", "said"):
+            summary = surroundings(prompt) if case == "looks" else f"Refused: {refused}. Given: {json.dumps(given)}"
+            out({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": next(c for c in calls if answers[c]["behavior"] == "allow"), "content": "found"}]},
+                 "tool_use_result": {"query": "other words" if case == "others" else given["query"], "results": [
+                     {"content": [{"title": "High water", "url": "https://tides.example/today"}]}, summary]}, "session_id": sid})
+            case = "said"
+
+if opt("--tools") == "WebSearch":
+    search(); sys.exit(0)
+
 # Each prompt this run answers: the first, and any that comes after an answer. RUN names this run (inside the sandbox
 # every program has the same process number).
 RUN = uuid.uuid4().hex[:8]

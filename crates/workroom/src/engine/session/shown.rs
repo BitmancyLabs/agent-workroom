@@ -127,7 +127,7 @@ impl Engine {
         making: &Making,
         start: &mut Start,
     ) -> (Option<entry::SignInShown>, Option<String>) {
-        let (sid, agent) = (making.sid, &making.agent);
+        let agent = &making.agent;
         let (claude, is_open) = (making.claude, making.is_open);
         // The sign-in is shown through a folder of Workroom's (`entry::SignInShown`). An agent other than Claude Code
         // has no wall of its own, so for it the file is there only until its conversation is open. Claude Code's stays
@@ -138,9 +138,9 @@ impl Engine {
         // Claude Code with no sandbox is told where the person's own is kept instead (below).
         let shown_file = agent.login_file.as_ref().filter(|_| !(claude && is_open));
         if let Some(file) = shown_file.filter(|f| f.exists()) {
-            let shown_dir = self.home.join("sign-in").join(format!("s{sid}"));
-            match crate::fsutil::private_dir(&shown_dir)
-                .and_then(|()| entry::SignInShown::try_new(file, &shown_dir))
+            let shown_dir = &making.sign_in;
+            match crate::fsutil::private_dir(shown_dir)
+                .and_then(|()| entry::SignInShown::try_new(file, shown_dir))
             {
                 Ok(shown) => sign_in = Some(shown),
                 Err(why) => not_taken_out = Some(why),

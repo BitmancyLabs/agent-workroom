@@ -12,6 +12,8 @@ fn drop_shown_logins(home: &Path) {
             let _ = std::fs::remove_file(folder.path().join(entry::SHOWN_LOGIN_NAME));
         }
     }
+    // All that a cut search left (`searcher/`), its name for the sign-in with it.
+    check::remove_tree(&home.join("searches"));
 }
 
 impl Engine {

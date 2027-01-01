@@ -103,6 +103,8 @@ fn once(
     times: &Times,
 ) -> Result<String, Failed> {
     match service {
+        // Searched by its own program (`engine/searcher/`), never from here.
+        Service::Account(_) => Err(format!("{} is no service", service.said()).into()),
         Service::Exa => {
             let args = json!({"query": query, "objective": query, "numResults": results});
             let result = call(web, service, EXA, "web_search_exa", args, times)?;

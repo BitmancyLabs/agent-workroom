@@ -56,7 +56,7 @@ RULES = [
     (ENGINE + "on_its_way.rs", "flow:live_stream flow:busy_database unit:workroom"),
     (ENGINE + "warm.rs", "flow:warm_turns"),
     (ENGINE + "rest.rs", "flow:account_limits flow:quiet_turns flow:cut_consent"),
-    (ENGINE + "searcher/*", "unit:workroom"),
+    (ENGINE + "searcher/*", "flow:account_search unit:workroom"),
     (ENGINE + "recover.rs", "flow:cut_work flow:restart_sweeps"),
     (ENGINE + "restart.rs", "flow:restart_waits flow:restart_cuts flow:restart_sweeps"),
     (ENGINE + "update_waits.rs", "flow:combine flow:base_remote"),

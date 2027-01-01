@@ -163,7 +163,8 @@ impl Engine {
             let why = if was.key != now.key {
                 "what tells whether the tool was changed is lost (answers.key in the data folder), so it counts as changed"
             } else {
-                "the tool, or whether every agent has it, was changed in the settings file outside this page"
+                "the tool, or whether every agent has it, was changed in the settings file outside this page, or the \
+                 account that searches was removed or signs in from another place"
             };
             self.tools_changed_by_hand(&was.changed_tools(&now), why)?;
             self.projects_moved(&was.moved(&now))?;
@@ -485,6 +486,8 @@ impl Engine {
     /// before it is not allowed always for what the tool is now ([`Engine::tool_changed_since`]).
     pub(super) fn drop_tool_grants(&self, id: &str, every: bool) -> R<usize> {
         let prefix = format!("mcp__{id}__");
+        // A search through an account is a tool by itself.
+        let whole = Some(id).filter(|id| id.starts_with(taken_up::SEARCH_THROUGH));
         self.db(|c| {
             // All or nothing: what fails is done again, and the record then says all that went.
             let all = db::write_tx(c)?;
@@ -503,17 +506,17 @@ impl Engine {
             )?;
             let tasks = db::exec(
                 c,
-                "DELETE FROM rules WHERE substr(tool, 1, length(?1)) = ?1 OR (substr(tool, 1, 4) = 'acp:' AND \
+                "DELETE FROM rules WHERE tool = ?4 OR substr(tool, 1, length(?1)) = ?1 OR (substr(tool, 1, 4) = 'acp:' AND \
                  (?3 OR task_id IN (SELECT id FROM tasks WHERE \
                  instr(',' || agent_tools || ',', ',' || ?2 || ',') > 0)))",
-                params![prefix, id, every],
+                params![prefix, id, every, whole],
             )?;
             let projects = db::exec(
                 c,
-                "DELETE FROM project_rules WHERE substr(tool, 1, length(?1)) = ?1 OR (substr(tool, 1, 4) = 'acp:' \
+                "DELETE FROM project_rules WHERE tool = ?4 OR substr(tool, 1, length(?1)) = ?1 OR (substr(tool, 1, 4) = 'acp:' \
                  AND (?3 OR project_id IN (SELECT project_id FROM tasks WHERE \
                  instr(',' || agent_tools || ',', ',' || ?2 || ',') > 0)))",
-                params![prefix, id, every],
+                params![prefix, id, every, whole],
             )?;
             all.commit().map_err(|e| e.to_string())?;
             Ok(tasks + projects)

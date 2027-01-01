@@ -2433,6 +2433,15 @@ services and the network it is on. What is promised:
   shape, its words are shown to nobody, for they are an advert; a limit in words Workroom does not know, or in the search's own words, is said as any
   other refusal. An answer that is no error and holds words Workroom does not know is given as a result. "Before you start" names the service, and asks again when it changes. `off` takes `web_search` away; reading a
   page goes to no service, so it stays, and still asks.
+- **A search can go through an account of the person's** (`engine/searcher/`); no setting chooses that yet, only a debug
+  build can. That account's program makes it, in the sandbox of a turn that only reads with less in it: its sign-in, its
+  wall and its way out, and nothing of the person's, the project's or Workroom's tools (`session/for_search.rs`). Its
+  prompt is one fixed sentence. The agent's words go in only where Workroom allows its one search, and it is allowed once
+  the program has shown that it can do nothing else and has said that the account is not on paid extra use. Before that
+  the account must be the program's own sign-in, from the file the program uses by itself, or have a login folder of its own in the
+  settings. It must be allowed for the task, at no limit, and under 97% of each limit that may be this model's, by numbers at most five minutes old. At most two searches run at once for an account, each for 40 seconds
+  at most, and one ends with the turn that asked. It is asked for under a name of its own with the account's id in it, so
+  "always allow" holds for that account alone, until it is removed or signs in from another place.
 - **What comes back is marked as text from the web**, not instructions, between marks that hold a random word made for
   that call, so a page cannot write the closing mark itself. Characters that do not show are taken out.
 - **What this does not hold.** A mark is words: a model may still follow what a page tells it, within its own rules.
