@@ -1016,21 +1016,12 @@ impl Engine {
         out
     }
 
-    /// How often news started the coordinator in the last day. A start more than a day ahead was written while the
-    /// machine's clock was wrong: it is not counted, or it would hold the news until that day comes.
+    /// How often news started the coordinator in the last day.
     fn lead_wakes_used(&self, lead: i64) -> i64 {
-        self.db(|c| {
-            db::one(
-                c,
-                "SELECT COUNT(*) AS n FROM messages WHERE to_task = ?1 AND from_actor = ?2 AND state = 'delivered' \
-                 AND delivered_ts BETWEEN ?3 AND ?4",
-                params![lead, NEWS, now() - 86_400, now() + 86_400],
-            )
-        })
-        .ok()
-        .flatten()
-        .and_then(|r| r["n"].as_i64())
-        .unwrap_or(0)
+        self.db(|c| at_once::lead_wakes_in(c, Some(lead), now()))
+            .ok()
+            .and_then(|m| m.get(&lead).copied())
+            .unwrap_or(0)
     }
 
     /// The look a start by news is: where the project stands now, to be kept as what the coordinator has seen once it
@@ -1633,10 +1624,10 @@ mod tests {
         };
         run(&format!(
             "INSERT INTO sessions (id, task_id, role, agent, state, created_ts) VALUES (7, {lead}, 'author', 'claude', 'idle', 1);
-             INSERT INTO turns (id, session_id, prompt, state, started_ts) VALUES (70, 7, 'p', 'done', 1);
+             INSERT INTO turns (id, session_id, prompt, state, by, principal, started_ts) VALUES (70, 7, 'p', 'done', 'workroom', 'message:1', 1);
              UPDATE projects SET lead_wakes = 1 WHERE id = {project};
-             INSERT INTO messages (from_task, from_turn, from_actor, from_name, to_task, text, state, created_ts, delivered_turn, delivered_ts)
-             VALUES ({lead}, 0, '{NEWS}', 'Workroom', {lead}, 'told', 'delivered', 1, 70, {});",
+             INSERT INTO messages (id, from_task, from_turn, from_actor, from_name, to_task, text, state, created_ts, delivered_turn, delivered_ts)
+             VALUES (1, {lead}, 0, '{NEWS}', 'Workroom', {lead}, 'told', 'delivered', 1, 70, {});",
             now() - 60
         ));
         e.lead_news(task, "ready", "its turn ended");
@@ -1689,6 +1680,57 @@ mod tests {
             run(&over);
             assert!(goes(), "{over}");
         }
+    }
+
+    /// The day's limit counts starts by Workroom for news, once per turn. News given in a turn the person or another
+    /// agent began, or extra news put into a turn that ran already, starts nothing.
+    #[test]
+    fn news_given_in_a_turn_of_the_person_s_is_no_start_of_the_day() {
+        let (_dir, e, project, lead, task) = led("lead-no-start", "");
+        let run = |s: &str| {
+            e.db(|c| c.execute_batch(s).map_err(|e| e.to_string()))
+                .unwrap()
+        };
+        let ts = now();
+        let msg = |id, from, actor, turn| {
+            format!(
+            "INSERT INTO messages (id, from_task, from_turn, from_actor, from_name, to_task, text, state, created_ts, delivered_turn, delivered_ts) \
+             VALUES ({id}, {from}, 0, '{actor}', 'x', {lead}, 't', 'delivered', 1, {turn}, {ts});"
+        )
+        };
+        run(&format!(
+            "INSERT INTO sessions (id, task_id, role, agent, state, created_ts) VALUES (7, {lead}, 'author', 'claude', 'running', 1);
+             INSERT INTO turns (id, session_id, prompt, state, by, started_ts) VALUES (70, 7, 'p', 'running', 'person', 1);
+             UPDATE projects SET lead_wakes = 1 WHERE id = {project};"
+        ));
+        let seen = || {
+            let p = e.row("projects", project).unwrap();
+            let t = e.row("tasks", task).unwrap();
+            let (_, rows) = e.at_once(None, |_| Ok(())).unwrap();
+            let hears = rows.lead_of(&t, 0).unwrap().hears;
+            (e.lead_wakes_used(lead), hears, e.project_status(&p, lead))
+        };
+        e.lead_news(task, "ready", "its turn ended");
+        let mut extra = composer::Extra::default();
+        assert_eq!(e.messages_for_turn(lead, 70, &mut extra).len(), 1);
+        let (used, _, status) = seen();
+        assert_eq!(used, 0, "the person started turn 70");
+        assert!(status.contains("News started you 0 of 1 times"), "{status}");
+        // Another agent's message started turn 71; a person's turn restarted by Workroom has no principal (73).
+        run(&format!(
+            "{}{}{}INSERT INTO turns (id, session_id, prompt, state, by, principal, started_ts) VALUES (71, 7, 'p', 'running', 'workroom', 'message:50', 2), (73, 7, 'p', 'running', 'workroom', '', 2);",
+            msg(50, task, "agent", 71), msg(51, lead, NEWS, 71), msg(52, lead, NEWS, 73)
+        ));
+        e.lead_news(task, "ready", "waiting now");
+        assert_eq!((seen().0, seen().1), (0, true), "none of those turns count");
+        // Two news items in one turn Workroom started for news count as one, reaching the limit of 1.
+        run(&format!(
+            "{}{}INSERT INTO turns (id, session_id, prompt, state, by, principal, started_ts) VALUES (72, 7, 'p', 'done', 'workroom', 'message:60', 3);",
+            msg(60, lead, NEWS, 72), msg(61, lead, NEWS, 72)
+        ));
+        let (used, hears, status) = seen();
+        assert_eq!((used, hears), (1, false), "both news belong to turn 72");
+        assert!(status.contains("News started you 1 of 1 times"), "{status}");
     }
 
     /// News whose start a budget or a resting account refuses is held, with no word that it was given, and tried again by
