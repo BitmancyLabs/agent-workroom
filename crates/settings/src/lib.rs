@@ -466,7 +466,7 @@ impl Settings {
         Settings::load_from(file_path())
     }
 
-    /// As [`Settings::load`], for a command that may write the file: one found empty may be one that another program is
+    /// As [`Settings::load`], for a start of Workroom, and for a command that may write the file: one found empty may be one that another program is
     /// just saving, so it is looked at again for two seconds. One that is not there is a computer's first.
     pub fn load_to_change() -> Result<Settings, String> {
         Settings::load_to_change_from(file_path())
