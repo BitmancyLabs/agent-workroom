@@ -53,6 +53,29 @@ impl Write for Until<'_> {
     }
 }
 
+/// Do `read` on `tcp`, and again when it was interrupted: Linux ends a read that has a time limit so when the program
+/// was stopped for a moment and went on. All of them together take no longer than `wait`, the limit `tcp` has now.
+/// Afterwards `tcp` may have a shorter one: whoever reads a request sets it before each read.
+pub(super) fn uninterrupted<T>(
+    tcp: &TcpStream,
+    wait: Option<Duration>,
+    mut read: impl FnMut() -> io::Result<T>,
+) -> io::Result<T> {
+    let end = wait.map(|t| Instant::now() + t);
+    let mut got = read();
+    while matches!(&got, Err(e) if e.kind() == io::ErrorKind::Interrupted) {
+        if let Some(end) = end {
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            tcp.set_read_timeout(Some(left))?;
+        }
+        got = read();
+    }
+    got
+}
+
 impl Conn {
     pub(super) fn plain(tcp: TcpStream) -> Conn {
         Conn {
@@ -75,7 +98,7 @@ impl Conn {
         };
         let _ = tcp.set_read_timeout(Some(wait));
         let mut first = [0u8; 1];
-        match tcp.peek(&mut first) {
+        match uninterrupted(&tcp, Some(wait), || tcp.peek(&mut first)) {
             Ok(1) if first[0] == TLS_HANDSHAKE => {
                 match rustls::ServerConnection::new(config.clone()) {
                     Ok(tls) => Conn {
@@ -167,7 +190,7 @@ impl Read for Conn {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         match self.over_tls(|s| s.read(buf)) {
             Some(got) => got,
-            None => self.tcp.read(buf),
+            None => uninterrupted(&self.tcp, self.wait.get(), || (&self.tcp).read(buf)),
         }
     }
 }
