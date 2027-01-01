@@ -50,9 +50,10 @@ class Rests(Moved):
             self.h.move(t, step)
         return t
 
-    def rests(self, t, at=None):
-        """The item once its step's start waits for a reset, which is `at`."""
-        v = self.h.wait(t, lambda v: waits(v).get("for") == "limit" and v["task"]["state"] in ("idle", "new"))
+    def rests(self, t, at=None, times=1):
+        """The item once its step's start waits for a reset, which is `at`, and its conversation has said so at least `times`
+        times: it does that a moment after the start has begun to wait."""
+        v = self.h.wait(t, lambda v: waits(v).get("for") == "limit" and v["task"]["state"] in ("idle", "new") and len(told(v)) >= times)
         if at:
             w = waits(v)
             needs = self.h.ok("GET", "/api/state")["needs_you"]["tasks"]
@@ -125,7 +126,7 @@ def step_rests(base, others):
     heard = " ".join(says(h.wait(asks, lambda v: idle(v) and v["turns"])))
     check("or for a usage limit to reset; its agent starts by itself then" in heard, "another agent that writes to such an item is told what it waits for", heard[-500:])
     for name in ("Out and back", "To another step"):
-        w.rests(t[name], at)
+        w.rests(t[name], at, times=2)
     h.kill(signal.SIGTERM)
     h.start()
     for name in ("By an outcome", "By a move", "By a schedule", "Out and back", "A message"):
@@ -263,8 +264,8 @@ def step_rests_meanwhile(base, others):
     w.pause()
     w.held(paused)
     w.goes_at(at)
-    v = h.wait(folder, lambda v: flow_of(v).get("waiting") == "flagged", 60)
     broke = "can't be read as a git copy any more"
+    v = h.wait(folder, lambda v: flow_of(v).get("waiting") == "flagged" and any(broke in n for n in notes(v)), 60)  # the flag comes first
     said = [x for x in notes(v) if broke in x]
     check(len(said) == 1 and broke in flow_of(v)["why"] and w.quiet(folder, paused) == [1, 0] and folder in h.ok("GET", "/api/state")["needs_you"]["tasks"],
           "a folder that breaks meanwhile: at the reset the item says so once, starts no turn and needs the person", json.dumps([said, flow_of(v)])[:1500])
