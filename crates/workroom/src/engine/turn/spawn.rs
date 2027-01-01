@@ -33,6 +33,13 @@ impl Engine {
             if composer::Extra::stored_in(&listed).after_turn {
                 break;
             }
+            // What a reopening has to tell first goes along, as it does with a message that starts a turn.
+            let mut told = composer::Extra {
+                queued: Some(id),
+                ..Default::default()
+            };
+            let text = listed["text"].as_str().unwrap_or("");
+            let first = self.with_told_first(ctx.task_id, text, &mut told);
             // Taken out of the line first: a message is given to the agent once, whichever asks first. It goes as
             // it is when it leaves the line.
             let Ok(Some(row)) = self.db(|c| composer::take_queued(c, id)) else {
@@ -40,13 +47,12 @@ impl Engine {
             };
             let text = row["text"].as_str().unwrap_or("").to_string();
             let mut extra = composer::Extra::stored_in(&row);
-            let first = self.told_first_by(&row);
+            extra.preface = told.preface;
             extra.mentions = composer::mentions_in(&text, &ctx.worktree);
             self.save_attached(ctx.task_id, ctx.sid, live, &mut extra);
             self.marks_now(ctx.task_id, &mut extra);
-            let mut content = vec![
-                json!({"type": "text", "text": ctx.words(&format!("{first}{}", extra.text_after(&text, true)))}),
-            ];
+            let mut content =
+                vec![json!({"type": "text", "text": ctx.words(&extra.text_after(&text, true))})];
             content.extend(extra.images.iter().map(|(kind, data, _)| {
                 json!({"type": "image", "source": {"type": "base64", "media_type": kind, "data": data}})
             }));
@@ -58,6 +64,7 @@ impl Engine {
                 break;
             }
             sent += 1;
+            self.first_was_told(ctx.task_id, ctx.turn_id, &first);
             let attached = extra.shown();
             let mut said = json!({"text": text, "by": "person", "role": ctx.role, "turn": ctx.turn_id, "attachments": attached,
                 "mentions": extra.mentions, "steered": true, "agent": self.speaker(ctx.task_id)});

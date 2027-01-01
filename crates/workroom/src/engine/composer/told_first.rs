@@ -32,7 +32,7 @@ impl Engine {
     /// Put them before what `extra` tells already, for a message that goes now. Gives them, for [`Self::first_was_told`].
     /// Not with what Workroom asks for itself, nor with a command of the agent's (`/compact`), which words before it would
     /// make a message: they wait for the next one.
-    pub(super) fn with_told_first(
+    pub(in crate::engine) fn with_told_first(
         &self,
         task_id: i64,
         text: &str,
@@ -70,7 +70,12 @@ impl Engine {
     }
 
     /// The turn `turn` began and its agent was told `first`: no other is. One that waits in line has no number yet.
-    pub(super) fn first_was_told(&self, task_id: i64, turn: i64, first: &[(i64, String)]) {
+    pub(in crate::engine) fn first_was_told(
+        &self,
+        task_id: i64,
+        turn: i64,
+        first: &[(i64, String)],
+    ) {
         if turn <= 0 {
             return;
         }
@@ -87,14 +92,6 @@ impl Engine {
                     db::exec(c, sql, params![id]).map(|_| ())
                 },
             );
-        }
-    }
-
-    /// What the waiting message `row` has to tell first, as it goes into a turn that runs; empty for nothing.
-    pub(in crate::engine) fn told_first_by(&self, row: &Value) -> String {
-        match Extra::whole_in(row).preface.as_str() {
-            "" => String::new(),
-            words => format!("{SINCE}\n\n{words}\n\n"),
         }
     }
 
