@@ -139,8 +139,8 @@ try {
   const row = `${PANEL} [data-kind=ready]`;
   await b.until(`[...document.querySelectorAll('${row}')].some((e) => /Fix the gate latch/.test(e.innerText))`, "the item's notification", 10000);
   const told = `[...document.querySelectorAll('${row}')].find((e) => /Fix the gate latch/.test(e.innerText))`;
-  ok(await b.evaluate(`${told}.innerText.includes('Done in its workflow') && ${told}.querySelector('[data-now=finish]')?.innerText === 'finish it to merge into main'`),
-    "its notification no longer says only that it is ready: it says Finish is left, into main", await b.evaluate(`${told}.innerText`));
+  ok(await b.evaluate(`${told}.innerText.includes('Done in its workflow') && ${told}.querySelector('[data-now=finish]')?.innerText === 'its work waits for you'`),
+    "its notification no longer says only that it is ready: it says its work waits for you", await b.evaluate(`${told}.innerText`));
   await w.shot?.("bell-finish-left.png");
   await b.key("Escape");
   await b.click(`${card} .need-finish`);

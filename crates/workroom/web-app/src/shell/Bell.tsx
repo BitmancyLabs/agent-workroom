@@ -115,7 +115,7 @@ function NoticeRow({ n, org, onOpen }: { n: Notice; org: string; onOpen: () => v
             <span>{words}</span><span aria-hidden>·</span><span>{ago(n.ts)}</span>
             {n.waiting === true && <span className="rounded-full bg-wb-s-amber-bg px-1.5 font-sans font-semibold text-wb-s-amber">waits for you</span>}
             {n.waiting === false && <span className="font-sans">{n.kind === "asks" ? "answered" : "no longer held"}</span>}
-            {n.now === "finish" && <span data-now="finish" className="rounded-full bg-wb-s-green-bg px-1.5 font-sans font-semibold text-wb-s-green">{`finish it to merge into ${n.into || "the base branch"}`}</span>}
+            {n.now === "finish" && <span data-now="finish" className="rounded-full bg-wb-s-green-bg px-1.5 font-sans font-semibold text-wb-s-green">its work waits for you</span>}
             {n.now && n.now !== "finish" && <span data-now={n.now} className="font-sans">{STATE_WORDS[n.now][0]}</span>}
           </span>
         </span>

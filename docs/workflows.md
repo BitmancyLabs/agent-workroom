@@ -1052,9 +1052,10 @@ merged or discarded. A workflow never merges: finishing a task is still your but
 that coming to a final step should merge the work, and Workroom does not guess it.
 
 **What is left after a final step is said.** An item whose workflow ended in a `done` step with work on its branch
-that is not merged is not "ready for you" as before: its head, the task list and its card read "done: finish to
-merge", Needs you lists it as done in its workflow with Finish beside it, and the bell's notification of it says
-that Finish is left, and into which branch. With no change on its branch there is nothing to finish, and your workflow
+that is not merged is not "ready for you" as before: its head and the task list read "done: finish to merge"
+("done: keep its work" for a task in one plain folder whose history Workroom keeps), its board card reads "Finish to
+merge" ("Keep the work" in such a folder), Needs you lists it as done in its workflow with Finish (or "Keep the work")
+beside it, and the bell's notification of it says "its work waits for you". With no change on its branch there is nothing to finish, and your workflow
 has said that it is done: Workroom closes the item there. It reads "closed, nothing to bring in", its answer stays
 readable, the record has a `task.done` by the workflow, and a follow-up opens it again. A `stopped` step closes
 nothing. `GET /api/state` gives each such item `ended_in`: the step's `step`, `name` and `category`, and
@@ -1481,7 +1482,7 @@ is `step` (a full step) or `start` (nothing new starts now), with `ahead`, `word
 item that has not begun.
 
 The item's page shows the same above its conversation: the step, why it waits, a button for each offered word
-(choosing one asks for an optional reason, which the next agent is told), Run this step again, Move to (the steps
+(choosing one says where the item goes and who works on it next, and takes an optional note, which the next agent is told), Run this step again, Move to (the steps
 that take an item by hand), Let it in for a held item, and Finish once its workflow has ended in a `done` step.
 Each is the request above or the item's own Finish; none adds a step.
 
@@ -1497,7 +1498,7 @@ column reads "2 of 3" where the others say how many cards they have.
 
 On the page, a card opens beside the board: its step, its agent, what the agent said last and what happened to it,
 a box to message the agent (while a turn runs the message waits, and Send now gives it to the running agent), the
-offered words of the step it is in as buttons (each asks for an optional reason, as on the item's page), a move with
+offered words of the step it is in as buttons (each says where the item goes and takes an optional note, as on the item's page), a move with
 a note (its picker starts at the step the item is in), and Finish once its workflow has ended in a `done` step with
 work to merge. Its address keeps where the board is: `#board?project=N&workflow=ID&card=N`.
 

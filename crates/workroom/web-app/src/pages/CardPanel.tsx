@@ -17,7 +17,7 @@ import { useLiveReread } from "../lib/soon";
 import { readTask } from "../lib/queries";
 import { useNav } from "../lib/route";
 import { ago, hm } from "../lib/time";
-import { agentName, choiceWaits, combinesOf, finishLabel, finishPlace, finishTitle, finishWords, goesOnline, isClosed, isResting, lineOf, saysFailed, stageOf } from "../lib/words";
+import { agentName, choiceWaits, combinesOf, finishPlace, finishTitle, finishWords, goesOnline, isClosed, isResting, KEEP_TITLE, lastPress, lineOf, saysFailed, stageOf } from "../lib/words";
 import { asItStands, isAside, isMakers, isYours } from "../lib/move";
 import { asideWords } from "../lib/putAside";
 import { MakerBadge } from "../task/MoveLine";
@@ -86,12 +86,12 @@ export function stateOf(card: Pick<PanelCard, "state" | "status">, app: any): Ca
 }
 
 /** Where a card stands, on the card and in its panel. */
-export function CardBadge({ state, task }: { state: CardState | null; task: any }) { // eslint-disable-line @typescript-eslint/no-explicit-any
+export function CardBadge({ state, task, plain }: { state: CardState | null; task: any; plain?: boolean }) { // eslint-disable-line @typescript-eslint/no-explicit-any
   if (state === "discarded") return <span className="text-xs text-muted-foreground">Discarded</span>;
   // Until when is the task's to say: nothing before the panel has read it.
   if (state === "aside") return task ? <span className="min-w-0 text-xs text-muted-foreground">{asideWords(task).replace(/^p/, "P")}</span> : null;
   if (state === "maker") return <MakerBadge />;
-  if (state === "finish") return <FinishBadge />;
+  if (state === "finish") return <FinishBadge plain={plain} />;
   return state && <StateBadge state={state} className="px-2 py-0.5" />;
 }
 
@@ -150,7 +150,7 @@ export function CardPanel({ card: boardCard, state: boardState, agent, steps, bu
   // An item with no named agent runs as the project's agent program: it is named as the item's page names it.
   agent = agent || v?.task?.agent_name || agentName("author", v?.task?.speaker);
   const [finishDialog, finish] = useFinish();
-  const base: string = v?.project?.base_branch ?? "";
+  const base: string = v?.project?.base_branch ?? "", plain = !!v?.project?.history && !v?.task?.also?.length;
   // The step's words are offered while nothing runs on the item, as on the item's page.
   const idle = v?.task?.state !== "working" && !card?.status.busy && !isClosed(v?.task) && v?.task?.state !== "new";
   const offered = idle && !card?.status.held ? card?.status.offered ?? [] : [];
@@ -167,8 +167,8 @@ export function CardPanel({ card: boardCard, state: boardState, agent, steps, bu
             <header className="flex flex-col gap-3 border-b px-5 pb-4 pt-5 pr-12">
               <div className="flex flex-wrap items-center gap-2">
                 {/* A merged item's step is often called Done too: its badge says merged, so "Done" is not said twice. */}
-                {state === "done" ? <span id="cp-ended" className="text-xs text-muted-foreground">{v?.task?.state === "merged" ? `Merged${base ? ` into ${base}` : ""}` : "Nothing to bring in"}</span>
-                  : <CardBadge state={state} task={v?.task} />}
+                {state === "done" ? <span id="cp-ended" className="text-xs text-muted-foreground">{v?.task?.state === "merged" ? (plain ? "Kept in your folder" : `Merged${base ? ` into ${base}` : ""}`) : "Nothing to bring in"}</span>
+                  : <CardBadge state={state} task={v?.task} plain={plain} />}
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium" id="cp-step">
                   <span aria-hidden className={cn("size-2 rounded-full", CATEGORY_DOT[steps.find((s) => s.id === card.step)?.category ?? ""] ?? "bg-muted-foreground")} />
                   {card.status.step.name || card.step}
@@ -189,21 +189,21 @@ export function CardPanel({ card: boardCard, state: boardState, agent, steps, bu
                 onFinish={idle ? () => void finish(card.id, base).then(() => void q.refetch()) : undefined} />}
               {state === "finish" && (
                 <p role="status" className="rounded-xl bg-wb-s-green-bg px-3 py-2 text-sm" id="cp-finish-why">
-                  {finishWords({ ended_in: v?.task?.ended_in ?? { name: card.status.step.name || card.step } }, base)}
+                  {finishWords({ ended_in: v?.task?.ended_in ?? { name: card.status.step.name || card.step } }, base, plain)}
                 </p>
               )}
               {offered.length > 0 && (
                 <div id="cp-choices" className="flex flex-wrap gap-2" aria-label="Choose an outcome of this step">
-                  <Choices id={card.id} ids="cp-choice" offered={offered} name={stepName} strong={card.status.waiting}
+                  <Choices id={card.id} ids="cp-choice" org={v?.task?.org || "default"} offered={offered} name={stepName} steps={v?.workflow?.steps ?? steps} strong={card.status.waiting}
                     onChosen={(to) => { reread(); if (endsDone(to)) void finishNext(card.id, finish).then((done) => { if (done) reread(); }); }}
                     className="h-9" />
                 </div>
               )}
               <div className="flex flex-wrap gap-2">
                 {v && idle && finishOffered(v) && (
-                  <Button id="cp-finish" className="wb-press wb-glow h-9 rounded-full" title={finishTitle(base, goesOnline(v.project, v.task), !!v.task.also?.length)}
+                  <Button id="cp-finish" className="wb-press wb-glow h-9 rounded-full" title={plain ? KEEP_TITLE : finishTitle(base, goesOnline(v.project, v.task), !!v.task.also?.length)}
                     onClick={() => void finish(card.id, base).then((done) => { if (done) reread(); })}>
-                    <GitMerge />{finishLabel(base, goesOnline(v.project, v.task), !!v.task.also?.length)}
+                    <GitMerge />{lastPress(v.project, v.task, !!v.task.also?.length)}
                   </Button>
                 )}
                 <Button id="cp-open" variant="outline" className="wb-press h-9 rounded-full" onClick={() => { onClose(); go(`task-${card.id}`); }}>

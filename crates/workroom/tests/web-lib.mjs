@@ -1385,6 +1385,8 @@ try {
       assert.equal(note({ ...failed, ...done }), "The agent's last turn failed: it broke.");
       assert.equal(note({ ...cut, ...done }), "Stopped by you: send a follow-up to go on.");
       assert.equal(note({ ...done, note: "kept" }), "Done in its workflow (Sent): finish it to merge its work into main.");
+      assert.equal(note(done, folder), "Done in its workflow (Sent). Press Keep the work to put it in your folder.");
+      assert.equal(note({ ...done, ...two }, folder), "Done in its workflow (Sent): finish it to merge its work into main.");
       assert.equal(note({ note: "kept" }) + note({ note: "merged" }) + note({ ...limit, line }), "kept");
       const left = (task, view) => offer({ ...done, ...task }, view).toFinish;
       assert.deepEqual([left(), left(failed), left(waits), left(choice), left({}, chat)], [true, false, false, false, false]);
