@@ -26,6 +26,8 @@ impl MakesRoom for Engine {
             task_id: 0,
             task: &Value::Null,
             access: Access::Reads,
+            // It counts in UTC: the program that searches is not told where the person lives.
+            zone: None,
             began: Began::ByItself,
             shares: Vec::new(),
             messages: false,

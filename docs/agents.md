@@ -628,10 +628,18 @@ than ten minutes, its task says once how much must be free, how much this comput
 setting is. The number is only what the computer reports: some graphics drivers keep memory until a program asks for it,
 and more is free then than was reported before.
 
-There is one line, oldest first, for everything that starts a turn: your message, another agent's, a workflow's step, a
+There is one line for everything that starts a turn: your message, another agent's, a workflow's step, a
 schedule, a failed check sent back, the coordinator, and a turn a restart cut (which keeps its place, and is put first
-where it must wait). A turn may pass one that waits for another limit; those that wait for the same one keep their
-order. The next starts by itself when a turn ends, when you change a limit, or when memory comes free. The line
+where it must wait). Behind what was put first, work that is under way goes before new work: a turn of a task that has
+not begun counts as having come two hours later than it did. So a small mend after a review does not wait behind tasks
+nobody has started, and a new task is not passed by what comes two hours after it or later. Otherwise the oldest goes
+first. A task is under way once a turn of it kept a commit, or one that could change files ended well, and also when it
+has work that could not be kept yet or has been in a step of its workflow twice. One that was only sorted or planned by
+a step that reads is new, and so is one [begun from an earlier message](#starting-a-new-task-from-an-earlier-message) until
+its own turns say otherwise. The time a turn is held counts too: new tasks that waited for hours, for the reset of a plan
+you keep a part of or in a paused project, go before a mend that comes after that.
+
+A turn may pass one that waits for another limit; those that wait for the same one go in the line's order. The next starts by itself when a turn ends, when you change a limit, or when memory comes free. The line
 survives a restart, and starts nothing while Workroom waits to restart.
 
 The task, the lists and the board say where it stands ("Waiting for room: 2 ahead of it") and what it waits for. On the
@@ -763,6 +771,22 @@ it, as a line of text that does not say whether it is heavy, and many commands a
 takes counts, so the next command of the line waits for it when another goes; and the agent is told to use `run_check`
 for anything heavy whose result it needs and not its files. When such commands fill the memory all the same, they are
 paused, as the next part says.
+
+### The time an agent counts in
+
+An agent's program is started with `TZ` set to the name of the time zone Workroom counts in, such as `Europe/Berlin`:
+the one in Workroom's own `TZ`, or else the computer's. So "today" and "tomorrow" are your days. After a change of the
+computer's zone this holds from the next turn, a few minutes after the change. Where the zone has no name, or
+`/usr/share/zoneinfo` has no file for it, nothing is set, and an agent in a sandbox counts in UTC.
+
+An agent's own commands use your zone: `date`, `ls -l`, times in logs, and the offset of a commit it makes itself. In
+a sandbox, the project's check, the quick check, the setup and a workflow's commands count in UTC, so that a check gives
+the same result on every computer. A test that counts on one zone without saying so can therefore pass for the agent and
+fail in the check, or the other way round: the check is what decides, and `TZ=UTC` in front of a command gives the
+check's clock. [Without a sandbox](#without-a-sandbox) a check sees the computer's clock.
+
+The zone's name says roughly where you live, and what an agent sees can reach the maker of its model: to keep it back,
+start Workroom with `TZ=UTC` (an agent without a sandbox can still read it from the computer).
 
 ### How long a command may take, and how much memory
 
@@ -1743,8 +1767,9 @@ about the agent, not about [commands that wait for memory](#commands-pause-while
   together with newer work, and the task says so. With both paused it waits and keeps its place, and other finished work
   goes in.
 - **Start again** lists the turns that were stopped and what waits. They go on by themselves: first the stopped turns, in
-  their old order and in the same conversation, each told that you had paused it; then the rest, oldest first. Each
-  starts once, as there is [room](#how-many-turns-run-at-once). A step's turn that waits is dropped when its item has left
+  their old order and in the same conversation, each told that you had paused it; then the rest, in the order of the
+  [line for room](#how-many-turns-run-at-once). What has no place there yet is listed last, oldest first; a turn that a
+  usage limit cut joins the line at its front when you press. Each starts once, as there is room. A step's turn that waits is dropped when its item has left
   the step or the step was started anew, and the task says so of one that was under way. What you had written for it
   [goes to the next agent](workflows.md#moving-a-task-by-hand). Your messages stay, and so does a turn that was stopped while it
   worked on one: it goes on after the start of the new step, with the agent the task has then, and at once where that one
@@ -2666,7 +2691,8 @@ the setting.
 A kept program is ended, and the next turn starts one afresh, when:
 
 - the next turn would start it differently: another model, thinking level or mode, other rules, another account or
-  agent, other settings for its sandbox, network or tools, or a conversation it does not hold;
+  agent, other settings for its sandbox, network or tools, another [time zone](#the-time-an-agent-counts-in), or a
+  conversation it does not hold;
 - the task's branch moved by anything but the agent's own commit (`Update from main`, a commit by hand), or the task
   is finished, discarded or reopened;
 - the turn that kept it failed after all (its work could not be brought out or committed), or the agent wrote a

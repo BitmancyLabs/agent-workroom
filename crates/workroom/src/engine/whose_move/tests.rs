@@ -773,6 +773,7 @@ fn a_coordinator_that_cannot_be_started_any_more_holds_no_task() {
     let p = project(&e);
     let lead = coordinator(&e, p);
     let id = at_rest(&e, p, &format!("source = 'lead:{lead}'"));
+    sql(&e, "UPDATE turns SET by = 'workroom' WHERE id = ?1", 1);
     sql(&e, "UPDATE projects SET lead_wakes = 1 WHERE id = ?1", p);
     assert_eq!(who(&e, id), "maker");
     // The one start of the day was yesterday's: it may be started.
@@ -780,12 +781,15 @@ fn a_coordinator_that_cannot_be_started_any_more_holds_no_task() {
         let row = json!({"from_task": lead, "from_turn": 0, "from_actor": leads::NEWS, "from_name": "Workroom",
             "to_task": lead, "text": "old", "needs_reply": 0, "reply_to": 0, "chain": 0, "hop": 0, "state": "delivered", "why": ""});
         let (m, _) = e.db(|c| messages::write_message(c, &row)).unwrap();
+        let at = now() - ago;
         sql(
             &e,
-            &format!(
-                "UPDATE messages SET delivered_turn = 1, delivered_ts = {} WHERE id = ?1",
-                now() - ago
-            ),
+            &format!("UPDATE messages SET delivered_turn = 1, delivered_ts = {at} WHERE id = ?1"),
+            m,
+        );
+        sql(
+            &e,
+            "UPDATE turns SET principal = 'message:' || ?1 WHERE id = 1",
             m,
         );
     };

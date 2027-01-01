@@ -61,9 +61,10 @@ const Field = ({ label, children, note }: { label: string; children: React.React
 );
 
 // `open` counts the openings: each one starts on the tab `from`, and what is found is looked for afresh the first time its
-// tab shows, so a project added meanwhile is marked. Nothing is looked for before that.
+// tab shows, so a project added meanwhile is marked. Nothing is looked for before that. A press of the person's own (a tab,
+// or typing in a box) keeps the tab shown, though `from` changes a moment later.
 export function Picker({ id, className, onPick, open, picked, from }: { id: string; className: string; onPick: (path: string) => void; open: number; picked?: string; from: PickTab }) {
-  // Until a tab is picked it is `from`, which can change once the projects are read.
+  // Until the person picks one (or types in it), it is `from`, which can change once the projects are read.
   const [chosen, setTab] = useState<PickTab | null>(null);
   const tab = chosen ?? from;
   const looked = useRef(0);
@@ -104,18 +105,22 @@ export function Picker({ id, className, onPick, open, picked, from }: { id: stri
     setDir(v);
     if (v.home) setHome(v.home);
   };
-  const choose = (k: PickTab) => {
-    setTab(k);
+  // What a tab shows when it comes up, without pressing it: browsing, or the search of the code projects found.
+  const lookFor = (k: PickTab) => {
     if (k === "browse") void browse();
     // Looked for again where it looked last (the box is not drawn while another tab shows).
     if (k === "found" && looked.current !== open) { looked.current = open; void run(look.current?.value.trim() ?? scan?.root ?? ""); }
   };
+  const choose = (k: PickTab) => { setTab(k); lookFor(k); };
   useEffect(() => {
     if (!open) return;
     // The home folder is known from the first listing; the other tabs start there.
     if (home === null) api("POST", "/api/folders", {}).then((v) => setHome(v.home ?? v.path)).catch(() => {});
-    setFilter(""); choose(from);
+    setTab(null); setFilter(""); lookFor(from);
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The projects are read after the opening, so `from` moves while nothing was picked: the tab shown follows it. While the
+  // picker is not on the page it does nothing: `open` still counts this opening when the dialog has closed.
+  useEffect(() => { if (open && !chosen && document.getElementById(id)?.offsetParent) { setFilter(""); lookFor(from); } }, [open, from, chosen]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const clone = async () => {
     const address = url.current?.value.trim() ?? "";
@@ -212,7 +217,8 @@ export function Picker({ id, className, onPick, open, picked, from }: { id: stri
       <div className="tabs picker-tabs" role="tablist">
         {PICK_TABS.map(([k, label]) => <button key={k} type="button" role="tab" data-pick={k} className={tab === k ? "on" : undefined} aria-selected={tab === k} onClick={() => choose(k)}>{label}</button>)}
       </div>
-      <div className="picker-pane">{pane}</div>
+      {/* Whatever the person presses or types here keeps the tab shown. In capture: a button that opens another tab has the last word. */}
+      <div className="picker-pane" onPointerDownCapture={() => setTab(tab)} onClickCapture={() => setTab(tab)} onInputCapture={() => setTab(tab)}>{pane}</div>
     </div>
   );
 }

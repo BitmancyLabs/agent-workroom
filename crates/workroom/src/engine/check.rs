@@ -2204,10 +2204,21 @@ impl Engine {
             && self.waits_for_one_version(&task, false)
     }
 
-    /// The same for the quick checks that Workroom ran after a turn (`quick_after.rs`), of the tasks `which` says: each
-    /// runs again on the work as it is now, where nothing else will look at it.
-    pub(super) fn quick_checks_after_restart(self: &Arc<Self>, which: &dyn Fn(i64) -> bool) {
-        for (task_id, run) in self.cut_quick_checks() {
+    /// The same for the quick checks that Workroom ran after a turn (`quick_after.rs`): each runs again on the work as it
+    /// is now, where nothing else has looked at it since or will. With `only`, that task's alone, once its cut turn's
+    /// work is back; without, every task's but those whose work is still to come.
+    pub(super) fn quick_checks_after_restart(&self, only: Option<i64>) {
+        let theirs: Vec<i64> = lock(&self.bringing).keys().copied().collect();
+        self.look("the cut quick checks", only.is_some(), move |me, sure| {
+            me.quick_checks_again(sure, &|id| {
+                only.map_or_else(|| !theirs.contains(&id), |t| t == id)
+            })
+        });
+    }
+
+    fn quick_checks_again(self: &Arc<Self>, sure: bool, which: &dyn Fn(i64) -> bool) -> Option<()> {
+        for r in self.cut_quick_checks(sure)? {
+            let (task_id, run) = (r["task_id"].as_i64().unwrap_or(0), &r["run"]);
             if !which(task_id) {
                 continue;
             }
@@ -2221,10 +2232,13 @@ impl Engine {
                 "note",
                 json!({"text": "Workroom was restarted before the quick check had ended.", "check_quick": "dropped", "run": run, "after_turn": true}),
             );
-            if !goes_on && !self.in_line(task_id) {
+            // A turn that runs by now has its work looked at when it ends.
+            let turn_runs = matches!(self.running_session(task_id), Ok(Some(_)));
+            if !goes_on && !self.in_line(task_id) && !turn_runs && r["newer"] != 1 {
                 self.check_after_turn(task_id);
             }
         }
+        Some(())
     }
 }
 

@@ -15,6 +15,7 @@ import { Said } from "@/components/app/said";
 import { act, api, takenOut } from "../lib/api";
 import { checkWaits, commandWaits, isClosed, isResting, quickWaits, restWords, type CommandWaits } from "../lib/words";
 import { awaited, CATEGORY_DOT, commandAwaited, workflowPlace } from "../lib/workflows";
+import { finishNext, useFinish } from "./finish";
 
 type FlowStep = { id: string; name: string; category: string; manual: boolean; final: boolean; agent?: string | null; starts?: boolean };
 
@@ -53,7 +54,7 @@ const placeWords = (w: CommandWaits | null) => (!w ? "a command waits for what c
 // it), then sends `POST /api/tasks/N/outcome`. The item's page and a board card's panel both offer them so.
 export function Choices({ id, ids, offered, name, strong, busy, onChosen, className }: {
   id: number; ids: string; offered: { word: string; to: string }[]; name: (step: string) => string; strong?: boolean; busy?: boolean;
-  onChosen?: () => void; className?: string;
+  onChosen?: (to: string) => void; className?: string;
 }) {
   const [choosing, setChoosing] = useState<{ word: string; to: string } | null>(null);
   const [reason, setReason] = useState("");
@@ -63,7 +64,7 @@ export function Choices({ id, ids, offered, name, strong, busy, onChosen, classN
     setSending(true);
     const r = await act(() => api("POST", `/api/tasks/${id}/outcome`, { word: choosing.word, message: reason.trim() || undefined }), `${choosing.word}: on to ${name(choosing.to)}.`)
       .finally(() => setSending(false));
-    if (r) { setChoosing(null); setReason(""); onChosen?.(); } else setReason(takenOut());
+    if (r) { setChoosing(null); setReason(""); onChosen?.(choosing.to); } else setReason(takenOut());
   };
   return (
     <>
@@ -99,6 +100,7 @@ export function Choices({ id, ids, offered, name, strong, busy, onChosen, classN
 
 export function FlowBar({ id, task, flow, asks, finish }: { id: number; task: any; flow: any; asks: boolean; finish?: { words: string; run: () => void } }) {
   const [busyHere, setBusyHere] = useState(false);
+  const [finishDialog, askFinish] = useFinish();
   if (!flow || flow.builtin) return null;
   // The workflow, at the step the item is in, on the Workflows page of the organization the item was made in: it
   // keeps that one's workflow when its project moves to another (empty: the built-in one, from before there were).
@@ -106,6 +108,7 @@ export function FlowBar({ id, task, flow, asks, finish }: { id: number; task: an
   const there = `#${workflowPlace(org, flow.id, { step: flow.step?.id })}`;
   const steps: FlowStep[] = flow.steps ?? [];
   const name = (sid: string) => steps.find((s) => s.id === sid)?.name || sid;
+  const endsDone = (sid: string) => steps.some((s) => s.id === sid && s.final && s.category === "done");
   const open = !isClosed(task);
   const working = task.state === "working";
   // While it waits for the project's check, or for its command's place, nothing acts on the item: it can be moved, and
@@ -154,6 +157,7 @@ export function FlowBar({ id, task, flow, asks, finish }: { id: number; task: an
 
   return (
     <section id="t-flow" className="kit mt-2 flex flex-col gap-2 rounded-xl border bg-card p-3" aria-label="Where this item is in its workflow">
+      {finishDialog}
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm">
         <WorkflowIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
         <span className="text-muted-foreground">Step</span>
@@ -189,7 +193,8 @@ export function FlowBar({ id, task, flow, asks, finish }: { id: number; task: an
               <GitMerge />{finish.words}
             </Button>
           )}
-          {!flow.held && <Choices id={id} ids="t-flow" offered={offered} name={name} strong={!!asked} busy={busyHere} />}
+          {!flow.held && <Choices id={id} ids="t-flow" offered={offered} name={name} strong={!!asked} busy={busyHere}
+            onChosen={(to) => { if (endsDone(to)) void finishNext(id, askFinish); }} />}
           {!flow.held && !asked && !first && canRunAgain && (
             <Button id="t-flow-again" size="sm" variant={flow.needs_person ? "default" : "outline"} className="wb-press h-8 rounded-full" disabled={busyHere}
               title="Enter this step once more: its prompt, its agent and its actions, as when the item first came in" onClick={() => void again()}>

@@ -687,6 +687,7 @@ impl Engine {
     pub(super) fn ask_of(&self, task_id: i64, turn_id: i64) -> composer::Extra {
         let kept = self.asked_in(task_id, turn_id);
         let turn = self.row("turns", turn_id).unwrap_or(Value::Null);
+        let told = composer::Extra::from_stored(&self.told_of_person(task_id, turn_id));
         composer::Extra {
             ask: Ask::of(text(&kept, "ask")),
             not_writer: kept["not_writer"] == json!(true),
@@ -695,7 +696,8 @@ impl Engine {
             } else {
                 Told::Nothing
             },
-            said: composer::Extra::from_stored(&self.told_of_person(task_id, turn_id)).said,
+            said: told.said,
+            heard: told.heard,
             ..Default::default()
         }
     }

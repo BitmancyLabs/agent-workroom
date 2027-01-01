@@ -193,9 +193,9 @@ impl Engine {
         engine.take_back_rest();
         // The settings may run other programs than when Workroom stopped: before anything starts a turn or reads a list.
         engine.settle_programs(None);
-        engine.flow_recover(None);
+        engine.flow_recover(&left.flows, None);
         engine.flow_recover_waiting(None);
-        engine.rooms_after_restart(None);
+        engine.rooms_after_restart(&left.rooms, None);
         engine.after_finish_resume();
         engine.drop_open_grants();
         engine.news_sync();
@@ -206,10 +206,9 @@ impl Engine {
             .into_iter()
             .partition(|(task_id, _)| engine.bringing_back(*task_id));
         engine.checks_after_restart(others);
-        engine.quick_checks_after_restart(&|task_id| !engine.bringing_back(task_id));
-        engine.finish_failures_again(None);
-        engine.check_waits_again(None);
-        engine.bring_back(cut_turns, theirs);
+        engine.quick_checks_after_restart(None);
+        engine.finish_failures_again(None, left.last_check);
+        engine.bring_back(cut_turns, theirs, left.last_check);
         warm_accounts(&engine);
         Ok(engine)
     }

@@ -119,6 +119,10 @@ pub(super) struct Extra {
     /// Of a turn of a step that began: what the person said that it was told, if anything, which goes back to the item where
     /// the turn is dropped (`actions::said_goes_back`). None for one that a Workroom kept without that.
     pub said: Option<Option<Box<super::actions::Comment>>>,
+    /// What the person said while this turn ran, before it was cut, as it is stored (`said_in_turn.rs`).
+    pub heard: Vec<serde_json::Value>,
+    /// What of that its conversation does not have: made as the turn begins, and kept with none that waits.
+    pub told_again: String,
     /// Of a message that waited while the person said more: what they had said before it and no agent was told. What was
     /// said since stands behind the message.
     pub ahead: Option<String>,
@@ -194,6 +198,7 @@ impl Extra {
             let told = std::mem::take(&mut told);
             format!("[Workroom] {told}\n\n[The person's message]\n\n{prompt}")
         };
+        text.push_str(&self.told_again);
         text.push_str(&self.marks_told());
         let by = if self.by_lead {
             "the project's coordinator"

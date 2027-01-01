@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "20:01",
+  "kind": "improved",
+  "title": "Accepting and keeping finished work go together",
+  "body": "Approving work that ends its workflow now asks right away whether to keep it when Finish is offered; Not yet leaves it there. Work you keep moves on to the finished step its current step leads to, when there is only one. If it stays, its card shows no clock.",
+  "open": "",
+  "moved": []
+}

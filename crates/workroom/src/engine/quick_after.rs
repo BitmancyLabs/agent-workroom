@@ -370,24 +370,15 @@ impl Engine {
         });
     }
 
-    /// The tasks whose quick check the last stop of Workroom cut, each told once: with its number in the task's line.
-    pub(super) fn cut_quick_checks(&self) -> Vec<(i64, i64)> {
-        self.db(|c| {
-            db::rows(
-                c,
-                "SELECT task_id, MAX(run) AS run FROM quick_checks WHERE state = 'cut' GROUP BY task_id ORDER BY task_id",
-                [],
-            )
-        })
-        .unwrap_or_default()
-        .iter()
-        .map(|r| {
-            (
-                r["task_id"].as_i64().unwrap_or(0),
-                r["run"].as_i64().unwrap_or(0),
-            )
-        })
-        .collect()
+    /// The tasks whose quick check the last stop of Workroom cut, each told once: with its number in the task's line,
+    /// and whether a newer one has begun since. None where they can't be read ([`Engine::look`]).
+    pub(super) fn cut_quick_checks(&self, sure: bool) -> Option<Vec<Value>> {
+        self.waiting(
+            sure,
+            "the list of quick checks that were cut",
+            "SELECT task_id, MAX(run) AS run, MAX(id) < (SELECT MAX(n.id) FROM quick_checks n WHERE n.task_id = q.task_id) AS newer \
+             FROM quick_checks q WHERE state = 'cut' GROUP BY task_id ORDER BY task_id",
+        )
     }
 
     pub(super) fn cut_quick_check_told(&self, task_id: i64) {

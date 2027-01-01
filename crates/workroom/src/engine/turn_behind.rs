@@ -27,6 +27,12 @@ use super::*;
 const KEPT: &str = "session_id, pos, since, how, account, read_only, tries, now, still_told, queued, prompt, preface, request, by, \
                     principal, extra, again, chain, hop, person_id, stopped, step, anew";
 
+/// The `pos` that puts a turn in front of all that wait in the line: 0 or less, which is how the line knows what was put
+/// there (`turn_line.rs`).
+pub(super) const FRONT: &str = "(SELECT COALESCE(MIN(MIN(pos), 1) - 1, 0) FROM turn_line)";
+/// The `pos` of any other turn that comes: behind all, and 1 or more.
+pub(super) const BACK: &str = "(SELECT COALESCE(MAX(MAX(pos), 0) + 1, 1) FROM turn_line)";
+
 fn int(row: &Value, key: &str) -> i64 {
     row[key].as_i64().unwrap_or(0)
 }
@@ -36,7 +42,7 @@ pub(super) fn goes_on(row: &Value) -> bool {
     int(row, "stopped") != 0 || !row["again"].as_str().unwrap_or("").is_empty()
 }
 
-fn by_step(row: &Value) -> bool {
+pub(super) fn by_step(row: &Value) -> bool {
     row["by"].as_str().unwrap_or("").starts_with("workflow:")
 }
 
@@ -140,7 +146,7 @@ pub(super) fn put_behind_in(c: &Connection, task_id: i64, row: &Value) -> Result
 pub(super) fn to_the_front_in(c: &Connection, task_id: i64) -> Result<(), String> {
     db::exec(
         c,
-        "UPDATE turn_line SET pos = (SELECT MIN(pos) - 1 FROM turn_line) WHERE task_id = ?1",
+        &format!("UPDATE turn_line SET pos = {FRONT} WHERE task_id = ?1"),
         params![task_id],
     )
     .map(|_| ())
@@ -285,8 +291,9 @@ pub(super) fn come_up_in(c: &Connection, task_id: i64) -> Result<bool, String> {
     put_in_line(c, task_id, next["turn"].as_str().unwrap_or(""))?;
     db::exec(
         c,
-        "UPDATE turn_line SET anew = 1, pos = CASE WHEN stopped = 0 THEN pos \
-           ELSE (SELECT MIN(pos) - 1 FROM turn_line) END WHERE task_id = ?1",
+        &format!(
+            "UPDATE turn_line SET anew = 1, pos = CASE WHEN stopped = 0 THEN pos ELSE {FRONT} END WHERE task_id = ?1"
+        ),
         params![task_id],
     )?;
     db::exec(
@@ -358,14 +365,18 @@ impl Engine {
     /// began keeps its place while the workflow is about to start the agent of the step the item is in now, whose turn
     /// takes that place over (`Engine::line_up`): until then it is held.
     pub(super) fn drop_left(&self, task_id: i64) {
+        self.drop_left_where(task_id, lock(&self.flowing).contains(&task_id));
+    }
+
+    /// `acts`: the workflow may be about to start that agent. Not where a start looks at what the last stop cut.
+    pub(super) fn drop_left_where(&self, task_id: i64, acts: bool) {
         let Ok(task) = self.row("tasks", task_id) else {
             return;
         };
         let (now, step) = (Self::step_of_turn(&task), self.step_now(&task));
         let left = |t: &Value| is_left(t, &now, &step);
         let first = self.first_in_line(task_id).filter(left);
-        let starts =
-            step["on"]["enter"][0] == "start_agent" && lock(&self.flowing).contains(&task_id);
+        let starts = step["on"]["enter"][0] == "start_agent" && acts;
         let mut lost = self.turns_behind(task_id);
         lost.retain(left);
         if let Some(first) = first.filter(|t| goes_on(t) || !starts) {
@@ -525,7 +536,10 @@ impl Engine {
         } else {
             "the item has left the step it was of"
         };
-        let said = went(&|t| composer::Extra::stored_in(t).said.flatten().is_some());
+        let said = went(&|t| {
+            let kept = composer::Extra::stored_in(t);
+            kept.said.flatten().is_some() || by_step(t) && !kept.heard.is_empty()
+        });
         let said = said && to["final"] != json!(true);
         let words = said.then(|| format!(" {}.", actions::GOES_ALONG));
         let words = words.unwrap_or_default();

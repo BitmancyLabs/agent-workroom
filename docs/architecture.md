@@ -1916,10 +1916,13 @@ it was before. What is promised of them:
   the move that takes the item out drops it, with a word in the task (`engine/turn_behind.rs`, `Engine::drop_cut`). What the
   person said that it was told is kept beside it until it is over (`engine/cut_before.rs`) and goes back to the item then,
   also where its agent had begun: the next agent is told it once, and that one before it may have read it. Other agents'
-  messages go back where its agent had not begun. Not covered are a message sent into the turn while it ran, and an answer
-  to its agent's question. A turn on the person's own message goes on after the move, behind the start of the new step, and
-  ends only with the item, or where the person stops the turn it waits behind. The tests are
-  `crates/workroom/tests/flow_cut_moved.py` and `flow_cut_told.py`.
+  messages go back where its agent had not begun. What the person said while the turn ran (a message that went into it, an
+  answer, their words with a no) is read from the conversation as a limit, a restart or a pause cuts the turn
+  (`engine/said_in_turn.rs`), and is kept with the names of the conversations that have it. It goes back to the item with the
+  rest, and a turn that goes on in a conversation without it is told it behind the request. Not after the person's own Stop.
+  What is not covered stands in [workflows.md](workflows.md#moving-a-task-by-hand). A turn on the person's own message goes
+  on after the move, behind the start of the new step, and ends only with the item, or where the person stops the turn it
+  waits behind. The tests are `crates/workroom/tests/flow_cut_moved.py`, `flow_cut_told.py` and `flow_cut_told_during.py`.
 - **A restart does not lose work under way.** An agent's turn that a restart cuts (an update, a crash, a restart from
   the page) has its work brought back and committed, and starts again by itself as soon as Workroom is up, in the
   same conversation, for whoever started it, with the request as it first was (`workroom.recover` says

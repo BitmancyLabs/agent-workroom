@@ -133,7 +133,7 @@ function AgainForm({ of, p, onClose }: { of: PauseOf; p: AgentPause; onClose: ()
           <Label htmlFor="again-all" className="flex min-h-10 items-start gap-2.5 rounded-xl border p-3 text-sm">
             <input id="again-all" type="radio" name="again-how" className="mt-0.5 size-4 flex-none accent-primary" checked readOnly />
             <span className="grid gap-0.5"><span className="font-semibold">Go on with everything</span>
-              <span className="text-xs font-normal text-muted-foreground">The stopped turns first, then what waited, oldest first. Each starts once, as there is room.</span></span>
+              <span className="text-xs font-normal text-muted-foreground">The stopped turns first, then what waited, in the line's order. Each starts once, as there is room.</span></span>
           </Label>
           <div className="grid max-h-72 grid-cols-[minmax(0,1fr)] gap-3 overflow-y-auto">
             {stopped.length ? <Held id="again-stopped" title="Stopped turns" list={stopped} onOpen={open} /> : null}

@@ -148,7 +148,7 @@ impl Engine {
                 )
             }
             (None, None) => {
-                let ask = self.ask_of(task_id, turn_id).stored_ask();
+                let ask = self.ask_and_heard(task_id, turn_id).stored_ask();
                 let written =
                     not_kept::written_so_far(self.not_brought_back(task_id).is_some(), false);
                 (
@@ -325,14 +325,12 @@ impl Engine {
         (here, gone)
     }
 
-    /// What a pause holds, each with its task: the turns it stopped, in the order they go on, and what waits, oldest
-    /// first.
+    /// What a pause holds, each with its task: the turns it stopped, in the order they go on, and what waits: the turns of
+    /// the line in its order, then what has no place there, oldest first.
     fn held_by(&self, pause: &agent_pause::Pause) -> (Vec<Value>, Vec<Value>) {
         let line = |sql: &str| self.db(|c| db::rows(c, sql, [])).unwrap_or_default();
-        let mut turns: Vec<(i64, Value)> = line("SELECT * FROM turn_line ORDER BY pos, task_id")
-            .into_iter()
-            .map(|r| (int(&r, "task_id"), r))
-            .collect();
+        let mut turns = self.line_rows();
+        let (in_line, mut of_line) = (turns.len(), 0);
         for r in line("SELECT task_id, turn FROM turn_behind ORDER BY id") {
             if let Ok(turn) = serde_json::from_str(r["turn"].as_str().unwrap_or("")) {
                 turns.push((int(&r, "task_id"), turn));
@@ -346,7 +344,7 @@ impl Engine {
             turns.push((int(&r, "task_id"), turn));
         }
         let (mut stopped, mut waiting) = (Vec::new(), Vec::new());
-        for (task_id, turn) in turns {
+        for (n, (task_id, turn)) in turns.into_iter().enumerate() {
             let Ok(task) = self.row("tasks", task_id) else {
                 continue;
             };
@@ -374,6 +372,7 @@ impl Engine {
                 stopped.push((int(&turn, "stopped"), shown));
             } else {
                 waiting.push(shown);
+                of_line += usize::from(n < in_line);
             }
         }
         // The messages that come after a turn of such a task, which the line has no row of.
@@ -411,7 +410,7 @@ impl Engine {
             }
         }
         waiting.extend(self.rooms_held_by(pause));
-        waiting.sort_by_key(|w| int(w, "since"));
+        waiting[of_line..].sort_by_key(|w| int(w, "since"));
         stopped.sort_by_key(|(turn, _)| *turn);
         (stopped.into_iter().map(|(_, s)| s).collect(), waiting)
     }
@@ -591,9 +590,11 @@ impl Engine {
         let tasks = |of: &[Value]| of.iter().map(|s| int(s, "task")).collect::<Vec<_>>();
         let (went_on, waited) = (tasks(&stopped), tasks(&waiting));
         // A cut turn that waits for its account's reset waits in the line from here on, which holds it as long: so it takes
-        // its agent as the file is now, like the rest.
-        for task in &waited {
-            self.cut_into_line(*task)?;
+        // its agent as the file is now, like the rest. Each goes to the front, so the oldest goes there first.
+        let mut joins = waiting.clone();
+        joins.sort_by_key(|w| int(w, "since"));
+        for task in tasks(&joins) {
+            self.cut_into_line(task)?;
         }
         // A turn that never began takes its agent as the file is now, its account included.
         let accounts: Vec<(i64, String)> = waited
@@ -825,6 +826,64 @@ mod tests {
             told_again("/compact ", Access::Writes, kept, &[]),
             "/compact"
         );
+    }
+
+    /// What a pause holds is listed in the order of the line, and pressed, the stopped turns stand in front, in a line that
+    /// begins at 57 too. Turns that wait for a reset join the line as they always did: the oldest first, each to the front.
+    #[test]
+    fn start_again_lists_the_order_of_the_line_and_puts_the_stopped_turns_in_front() {
+        use whose_move::tests::{at_rest, project, sql};
+        let dir = testdir::TestDir::new("wr", "pause-line-order");
+        let e = crate::engine::tests::engine_in(&dir, "[machine]\nturns = \"1\"\n");
+        let p = project(&e);
+        let [new, mend, stop_a, stop_b, old, late] =
+            [(); 6].map(|()| at_rest(&e, p, "named_agent = 'nia'"));
+        sql(
+            &e,
+            "DELETE FROM turns WHERE session_id IN (SELECT id FROM sessions WHERE task_id = ?1)",
+            new,
+        );
+        for (t, pos, stopped) in [
+            (new, 57, 0),
+            (mend, 58, 0),
+            (stop_a, 59, 7),
+            (stop_b, 60, 8),
+        ] {
+            let row = format!(
+                "INSERT INTO turn_line (task_id, session_id, pos, since, how, account, read_only, prompt, preface, request, by, \
+                   principal, extra, again, chain, hop, stopped) \
+                 SELECT task_id, id, {pos}, {pos}, 'turn', 'claude', 0, 'p', '', '', 'person', '', '{{}}', '', 0, 0, {stopped} \
+                 FROM sessions WHERE task_id = ?1"
+            );
+            sql(&e, &row, t);
+        }
+        for (t, since) in [(late, 9), (old, 5)] {
+            let row = format!(
+                "INSERT INTO resume_after_limit (session_id, task_id, at, since, prompt, why, cut_turn) \
+                 SELECT id, task_id, 1, {since}, 'go on', 'limit', 3 FROM sessions WHERE task_id = ?1"
+            );
+            sql(&e, &row, t);
+        }
+        sql(
+            &e,
+            "INSERT INTO agent_pauses (org, agent, life, name, since, person_id) VALUES ('default', 'nia', 0, 'Nia', ?1, '')",
+            1,
+        );
+        let tasks = |of: &[Value]| of.iter().map(|w| int(w, "task")).collect::<Vec<_>>();
+        let (stopped, waiting) = e.held_by(&e.agents_paused()[0]);
+        assert_eq!(tasks(&stopped), [stop_a, stop_b]);
+        assert_eq!(tasks(&waiting), [mend, new, old, late]);
+        e.resume_agent("default", "nia", &json!({"how": "all", "life": 0}))
+            .unwrap();
+        let line: Vec<i64> = e.line_rows().into_iter().map(|(t, _)| t).collect();
+        assert_eq!(line, [stop_a, stop_b, late, old, mend, new]);
+        let pos = |t: i64| {
+            let rows = e.line_rows();
+            rows.iter()
+                .find(|(of, _)| *of == t)
+                .map(|(_, r)| int(r, "pos"))
+        };
+        assert!(pos(stop_a) < pos(stop_b) && pos(old) <= Some(0) && pos(new) == Some(57));
     }
 
     #[test]

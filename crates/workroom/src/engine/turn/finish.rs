@@ -14,8 +14,13 @@ struct Settled {
     retry: bool,
     /// The program could not find the conversation the turn was to go on in.
     lost: bool,
-    /// The account's usage limit refused the turn, which starts again whole where its agent had not begun.
-    limit: Option<(super::rest::Limit, Option<cut_before::Whole>)>,
+    /// The account's usage limit refused the turn, which starts again whole where its agent had not begun. With the
+    /// account's rest, kept before the turn was saved as ended.
+    limit: Option<(
+        super::rest::Limit,
+        super::rest::Rest,
+        Option<cut_before::Whole>,
+    )>,
     /// The account's model server is off, which is what failed the turn.
     server_off: bool,
     /// What the agent is told in a turn of its own (`TurnEnd::follow_up`).
@@ -119,18 +124,9 @@ impl Engine {
         // The sign-in was lost in this turn: once, Workroom starts the turn again by itself.
         let sign_in_lost = failed && SIGN_IN_LOST.iter().any(|w| outcome.contains(w));
         let retry = sign_in_lost && lock(&self.retried).insert(sid);
-        // The account's usage limit refused the turn: said by an event, else in the program's last words (Claude
-        // Code's only).
-        let limit = if failed && !stopped && !sign_in_lost {
-            end.limit.clone().or_else(|| {
-                super::rest::limit_in_words(ctx.kind, &outcome).then(|| super::rest::Limit {
-                    kind: String::new(),
-                    until: None,
-                })
-            })
-        } else {
-            None
-        };
+        let limit = (failed && !stopped && !sign_in_lost)
+            .then(|| self.limit_of_turn(ctx, &end, &outcome))
+            .flatten();
         if !retry {
             lock(&self.retried).remove(&sid);
         }
@@ -195,7 +191,7 @@ impl Engine {
             outcome = STOPPED_BY_PERSON.into();
         }
         let kept = kept.filter(|_| paused);
-        let limit = limit.map(|l| (l, self.whole_of(task_id, ctx.turn_id)));
+        let limit = limit.map(|(l, rest)| (l, rest, self.whole_of(task_id, ctx.turn_id)));
 
         let followed = self.turn_is_followed(task_id, ctx.turn_id);
         let network = network_of(live);
@@ -309,6 +305,25 @@ impl Engine {
                 follow_up: follow_up.or(made_told),
             },
         )
+    }
+
+    /// The account's usage limit, where it refused the turn that failed: said by an event, else in the program's last
+    /// words (Claude Code's only). The account's rest is kept here, while the turn still has its place: once the turn is
+    /// saved as ended, the line may give that place to the next one on the same account.
+    fn limit_of_turn(
+        &self,
+        ctx: &TurnCtx,
+        end: &TurnEnd,
+        outcome: &str,
+    ) -> Option<(super::rest::Limit, super::rest::Rest)> {
+        let limit = end.limit.clone().or_else(|| {
+            super::rest::limit_in_words(ctx.kind, outcome).then(|| super::rest::Limit {
+                kind: String::new(),
+                until: None,
+            })
+        })?;
+        let rest = self.rest_from(self.agent_id(ctx.task_id), &limit);
+        Some((limit, rest))
     }
 
     /// Where the turn left the task's branch, kept on the task and the turn.
@@ -466,12 +481,12 @@ impl Engine {
                 extra: Box::default(),
             };
         }
-        if let Some((limit, whole)) = &limit {
-            return self.follows_limit(ctx, limit, whole.as_ref());
+        if let Some((limit, rest, whole)) = &limit {
+            return self.follows_limit(ctx, limit, rest, whole.as_ref());
         }
         // A side question does not wait for its server: the person asks it again.
         if server_off && !self.is_side(task_id) {
-            return self.follows_server_off(ctx);
+            return self.follows_server_off(&self.with_words_of_turn(ctx));
         }
         if sign_in_lost {
             self.emit(task_id, sid, "note", json!({"text": "The agent could not sign in, twice. Run `claude` yourself once in a terminal to renew the sign-in, then send a follow-up.", "error": true}));
@@ -490,12 +505,14 @@ impl Engine {
         &self,
         ctx: &TurnCtx,
         limit: &super::rest::Limit,
+        rest: &super::rest::Rest,
         whole: Option<&cut_before::Whole>,
     ) -> TurnAfter {
         let (task_id, sid) = (ctx.task_id, ctx.sid);
+        let ctx = &self.with_words_of_turn(ctx);
         let mut after = self.after_limit_of(ctx, whole);
         after.said = after.said.or(ctx.extra.said.clone());
-        let (said, again) = self.rest_after(ctx, &self.agent_id(task_id), limit, whole);
+        let (said, again) = self.rest_after(ctx, limit, rest, whole);
         // Another account of `agent.fallback` is free: the cut turn starts again now, on it, not at the reset.
         // Its start again at the reset stays until this one has begun (`begin_turn_with`): when the other
         // account refuses it after all, the turn still starts again at the reset.

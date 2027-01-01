@@ -65,7 +65,9 @@ mod closing;
 mod combined;
 mod command;
 mod command_wait;
-pub(super) use command_wait::{in_order, keep_said, said_goes_back, take_said_before, GOES_ALONG};
+pub(super) use command_wait::{
+    comment_of, in_order, keep_said, said_goes_back, take_said_before, GOES_ALONG, READ,
+};
 mod finished;
 mod limits;
 mod outcomes;
@@ -273,14 +275,7 @@ impl Flow {
 
     /// The same with no wait, no limit reached and nothing running: the task was put somewhere.
     pub(super) fn rested(mut self) -> Flow {
-        self.0["waiting"] = json!("");
-        self.0["why"] = json!("");
-        self.0["running"] = Value::Null;
-        self.0["limit"] = json!(false);
-        self.0["after"] = Value::Null;
-        no_room_wait(&mut self.0);
-        by_lead::no_stop(&mut self.0);
-        after_update::no_wait(&mut self.0);
+        super::tasks::rest_flow(&mut self.0);
         self
     }
 

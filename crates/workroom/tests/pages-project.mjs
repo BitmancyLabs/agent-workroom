@@ -1,11 +1,13 @@
-// seconds: 17
+// seconds: 21
+// fits: crates/workroom/web-app/src/views/AddProject.tsx
 // A project's own page, as a person reaches and uses it: the project's name in the side column opens it; its box starts a
 // task (or, with a coordinator on, tells the coordinator); its tasks are grouped by where they stand, what waits on the
 // person first; beside them are its instructions, shared folders, check and coordinator, each opening the project's
 // settings where it is changed. The jump box finds a project by its name, and a coordinator's conversation lists its
 // project's tasks beside it.
 //   node pages-project.mjs WORKROOM [PICTURE-FOLDER]
-import { startWorkroom, waitFor } from "./kitpage.mjs";
+import fs from "node:fs";
+import { startWorkroom, waitFor, git } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-project");
 const { b, ok, get, post } = w;
@@ -297,7 +299,52 @@ try {
   await b.wait("#overview-sum", 10000); await b.settle();
   ok(!(await b.evaluate("!!document.querySelector('#getting-started')")), "once a project has a task that ran, the getting-started steps are gone from the Overview");
   await openPage();
-
+  // Add a project, opened before the page has read its projects: it starts on New folder until the projects are read.
+  const code = `${w.base}/code/notes`; fs.mkdirSync(code, { recursive: true });
+  git(code, "init", "-q", "-b", "trunk"); fs.writeFileSync(`${code}/notes.md`, "# x\n");
+  git(code, "add", "-A"); git(code, "commit", "-q", "-m", "first");
+  // From this load on, every reading of the projects (the page's own and those a live event asks for) stands held back
+  // until the test lets it go, and every one is kept, not only the last: `letReadsGo` lets them all go. `__reads` counts
+  // the readings asked for, before each waits.
+  const hold = `(() => { const real = window.fetch.bind(window); const held = [];
+    window.letReadsGo = () => { held.splice(0).forEach((go) => go()); };
+    window.__reads = 0; window.__searches = 0;
+    window.fetch = (u, o) => { const where = String(u);
+      if (where.includes('/api/projects/scan')) window.__searches++;
+      if (!where.includes('/api/state')) return real(u, o);
+      window.__reads++;
+      return new Promise((yes) => { held.push(() => real(u, o).then(yes)); }); }; })()`;
+  // Put in before the load, as pages-everyday-work.mjs and pages-backup-code.mjs put theirs in; then the page loads again.
+  const { identifier: held } = await b.send("Page.addScriptToEvaluateOnNewDocument", { source: hold });
+  const opens = async () => {
+    await b.reload("!!document.querySelector('#project-new')");
+    await b.click("#project-new"); await b.wait("#project-dialog:not([hidden]) #project-picker", 5000);
+  };
+  // Lets the answer go, and waits until the page has taken it: the project is in the side column then.
+  const letGo = async () => {
+    await b.until("window.__reads > 0", "the projects to be asked for");
+    await b.evaluate("window.letReadsGo(); 1");
+    await b.wait(`#projects .project-open[data-project="${pid}"]`, 20000); await b.settle();
+  };
+  const tabNow = () => b.evaluate("document.querySelector('#project-picker [role=tab][aria-selected=true]')?.dataset.pick");
+  await opens();
+  ok(await tabNow() === "new", "Add a project before the projects are read starts on New folder", await tabNow());
+  await letGo();
+  ok(await tabNow() === "found" && await b.evaluate("window.__searches") === 1, "a code project read a moment later moves the picker to the code projects found, and they are looked for once", await tabNow());
+  const name = "#project-picker [data-role=name]";
+  for (const [what, tab, does] of [
+    ["a press into the box of a name", "new", () => b.click(name)],
+    ["a name begun", "new", () => b.type(name, "field-notes")],
+    ["a tab picked", "clone", () => b.click("#project-picker [data-pick=clone]")],
+  ]) {
+    await opens(); await does(); await letGo();
+    ok(await tabNow() === tab && (what !== "a name begun" || await b.evaluate(`document.querySelector(${JSON.stringify(name)}).value`) === "field-notes"),
+      `${what} keeps the tab and what is in it when the projects are read`, await tabNow());
+  }
+  // With the dialog closed again, the projects that come in set off no search of the home folder.
+  await opens(); await b.click("#project-cancel"); await letGo();
+  ok(await b.evaluate("window.__searches") === 0, "with the dialog closed, projects read a moment later set off no search", `${await b.evaluate("window.__searches")} searches`);
+  await b.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: held });
   // On a phone the page fits its width.
   await b.viewport(390, 844);
   await b.settle();

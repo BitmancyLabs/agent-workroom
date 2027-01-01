@@ -72,6 +72,8 @@ fn compare(account: &str) {
     let other = |name: &&String| turn.env.get(*name) != search.env.get(*name);
     let others: Vec<_> = search.env.keys().filter(other).collect();
     assert_eq!(others, ["CLAUDE_CONFIG_DIR"]);
+    // A turn has the person's time zone, where the computer names one. A search never has it.
+    assert!(!search.env.contains_key("TZ"));
     assert!(!search.workroom_port && turn.workroom_port);
     // All else is the same.
     let mut same = search.clone();

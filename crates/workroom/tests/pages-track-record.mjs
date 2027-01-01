@@ -1,5 +1,5 @@
 // seconds: 25
-// fits: crates/workroom/src/track/* crates/workroom/src/engine/track.rs crates/workroom/web-app/src/pages/AgentRecord.tsx crates/workroom/web-app/src/pages/Agents.tsx crates/workroom/web-app/src/lib/trackRecord.ts
+// fits: crates/workroom/src/track/* crates/workroom/src/engine/track.rs crates/workroom/web-app/src/pages/AgentPanel.tsx crates/workroom/web-app/src/pages/AgentRecord.tsx crates/workroom/web-app/src/pages/Agents.tsx crates/workroom/web-app/src/lib/trackRecord.ts crates/workroom/web-app/src/lib/agentDraft.ts crates/workroom/web-app/src/lib/agentRuns.ts
 // How agents have done, as a person sees it on the Agents page: an agent with work says so on its card in one line and,
 // opened, in full; one without says nothing on its card; and work done with no named agent has its own place there. The
 // project has no check and no workflow, so nothing speaks of either. Also a removed agent, and every width.

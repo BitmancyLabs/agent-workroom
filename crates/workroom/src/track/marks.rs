@@ -270,8 +270,8 @@ impl Reader<'_> {
         let text = |k: &str| moved[k].as_str().unwrap_or("");
         let (from, word, trigger) = (text("from"), text("word"), text("trigger"));
         let by = match text("by") {
-            // Its own event says that the task was reopened, or that it was not after all.
-            "reopen" | "unchanged" => return Ok(None),
+            // Its own event says that the task was reopened, or that it was not after all, or that finishing ended it.
+            "reopen" | "unchanged" | "finish" => return Ok(None),
             // Nobody sent it back: it stood still for too long.
             _ if trigger == "stall_after" => return Ok(None),
             "workflow" if word == "command_failed" => BY_WORKFLOW,

@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "19:44",
+  "kind": "fixed",
+  "title": "Add a project and Ask a goal follow the page's reading",
+  "body": "Add a project opened before the page had read its projects kept saying \"New folder\" although a code project was there, and Ask a goal could say an organization has no active goal although it had one. Both now follow what the page reads a moment later.",
+  "open": "",
+  "moved": []
+}

@@ -120,14 +120,7 @@ fn limits_of(text: &str, id: &str) -> Option<(i64, Vec<(String, i64)>)> {
     Some((w.stop_new_when_waiting, steps))
 }
 
-/// A task's count of visits to each step, from its row.
-pub(super) fn visits_of(task: &Value) -> Value {
-    task["visits"]
-        .as_str()
-        .and_then(|t| serde_json::from_str::<Value>(t).ok())
-        .filter(Value::is_object)
-        .unwrap_or_else(|| json!({}))
-}
+pub(super) use super::task_facts::visits_of;
 
 /// Keep a task on the built-in workflow in the step its state gives it. Called with every change of a task's
 /// state; a task on a workflow of the person's own is left where it is.

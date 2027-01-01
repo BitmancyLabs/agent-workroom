@@ -1,6 +1,6 @@
-chat/Composer.tsx Box 280
+chat/Composer.tsx Box 110
 pages/Accounts.tsx AccountsPage 130
-pages/Agents.tsx AgentPanel 320
+pages/AgentPanel.tsx AgentPanel 130
 pages/Agents.tsx AgentsPage 120
 pages/Board.tsx Lanes 190
 pages/CardPanel.tsx CardPanel 110

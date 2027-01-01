@@ -1034,7 +1034,9 @@ not go in, it is yours to look at. Its workflow still takes it on once there is 
 
 An item that you finish in any other step stays where it is too, until its work is in: in line to finish, and online as a
 pull request. A check of its step that passes, a time limit that runs out, and the end of what blocked it or of the items it
-made neither move it nor start an agent meanwhile. Where it does not go in (you take it out of the line, it does not fit, its
+made neither move it nor start an agent meanwhile. Once its work is in, if the step's outcomes lead to exactly one final
+`done` step, the item moves there (without running anything, as a final step runs nothing); if there are none or two
+different ones, it stays where it is. Where it does not go in (you take it out of the line, it does not fit, its
 pull request is closed), its workflow takes up what came due. A check that fails is followed at once: the one that Finish
 waits for, and any while the work waits online. While that waits, a step you move the item to yourself, or one that such a
 failure leads to, does all it says. A Stop ends its wait for a check as well.
@@ -1057,7 +1059,9 @@ has said that it is done: Workroom closes the item there. It reads "closed, noth
 readable, the record has a `task.done` by the workflow, and a follow-up opens it again. A `stopped` step closes
 nothing. `GET /api/state` gives each such item `ended_in`: the step's `step`, `name` and `category`, and
 `changed` (its branch holds work since it left the base). Finish, wherever it is offered, asks first: the branch,
-the commit, the base branch, and how many commits and files it brings.
+the commit, the base branch, and how many commits and files it brings. On the page, choosing a word that ends the workflow
+in a `done` step asks Finish's question right away when Finish is offered; choosing "Not yet" leaves the item in that step
+with Finish where it is.
 
 **After a restart, what had not begun goes on, and what was cut is not repeated unless you said it may be.** What a
 workflow is doing on an item is written to the item before it starts. A command that only waited for its place on this
@@ -1350,8 +1354,19 @@ task says so. What it had written is kept.
   files. Where an agent may have read them before its turn was cut, the next one is told that too, and to look first at
   what is there. The line that says the turn does not go on ends with "What you wrote before goes to the agent that starts
   next."
-- **Not covered:** a message you send into a turn while it runs ("Send now"), and your answer to an agent's question.
-  Where that turn is cut and then dropped, the next agent is not told them as new.
+- **What you say while a turn runs** is kept in the same way where a limit, a restart or a pause cuts that turn: a message
+  that went into it ("Send now") with its files, your answer to its agent's question, with the question, and your words with
+  a no, with what was asked. The next agent is told each once, in the order you said them, behind the words the turn began
+  with. Where a file can't be found any more, the words go and name it. Your own turn that goes on is told them behind its
+  request where it goes on in another conversation, such as the next account's after a limit, and so is a turn of the step
+  that goes on there. A conversation that has the words already is not told them again.
+- **What is not told again:** anything of a turn that you stopped yourself, another agent's message as if it were yours, a
+  no without words, a plain yes, or a question you had not answered. What you allowed "always" stays as you gave it.
+- **Not covered:** a message the agent had not read yet when its turn was cut is not told again where the turn goes on in
+  the same conversation. A message is lost if Workroom ends in the moment between taking it from the line and writing it in
+  the conversation. Nor are these words told again where you give the item another account after a limit, where a second
+  limit in a row ends the turn, where Workroom starts a turn again because its sign-in was renewed, or behind a command of
+  the agent's own, such as `/compact`.
 - **Whatever a dropped turn was given before its agent began** is not lost: your words and files go to the next agent,
   once, in the order you said them, and another agent's message waits with the item again.
 

@@ -176,7 +176,7 @@ fn words_for_person(kind: &str, data: &Value) -> Option<String> {
 }
 
 /// The person's answers on a question card, each with its question; empty for a no and for a request to use a tool.
-fn answers_told(data: &Value) -> String {
+pub(super) fn answers_told(data: &Value) -> String {
     let given = data["answers"].as_object().into_iter().flatten();
     let no = data["decision"] == "deny";
     let each = given.filter_map(|(asked, answer)| {
@@ -464,6 +464,14 @@ impl Engine {
              WHERE e.task_id = ?1 AND e.kind IN ('prompt', 'say', 'answer', 'result', 'note') ORDER BY e.id";
         let events = self.db(|c| db::rows(c, sql, params![task_id]))?;
         let mut untold = self.db(|c| words_kept::untold(c, task_id))?;
+        // Nor what a cut turn of theirs that waits still tells itself as it goes on.
+        let sql = "SELECT json_extract(h.value, '$.text') AS text FROM (SELECT extra FROM resume_after_limit WHERE task_id = ?1 \
+             UNION ALL SELECT extra FROM turn_line WHERE task_id = ?1 \
+             UNION ALL SELECT json_extract(turn, '$.extra') FROM turn_behind WHERE task_id = ?1) AS waits, \
+             json_each(CASE WHEN json_valid(waits.extra) THEN waits.extra ELSE '{}' END, '$.heard') AS h";
+        let heard = self.db(|c| db::rows(c, sql, params![task_id]))?;
+        let heard = heard.iter().filter_map(|h| h["text"].as_str());
+        untold.extend(heard.map(|text| (i64::MAX, text.to_string())));
         // Each with its event, that event's kind, and the message without the places it replied to.
         let mut said: Vec<(i64, &str, String, (i64, String))> = Vec::new();
         let (mut until, mut last) = (0, String::new());
@@ -488,7 +496,10 @@ impl Engine {
             {
                 let n = |k: &str| e[k].as_i64().unwrap_or(0);
                 data["marks"] = Value::Null;
-                let bare = words_for_person(kind, &data).unwrap_or_default();
+                let bare = match kind {
+                    "answer" => text.to_string(),
+                    _ => words_for_person(kind, &data).unwrap_or_default(),
+                };
                 said.push((n("id"), kind, bare.trim().into(), (n("ts"), text.into())));
             }
             // What the person said after that turn is this round's. A card's turn has its answer, also one written down late.
@@ -501,7 +512,7 @@ impl Engine {
         for (n, (id, kind, bare, one)) in said.into_iter().enumerate().rev() {
             let mut texts = untold.iter_mut().filter(|(newest, _)| id <= *newest);
             let mut is_untold = || texts.any(|(_, text)| words_kept::take_whole(text, &bare));
-            if kind == "answer" || !is_untold() && n < until {
+            if !is_untold() && (kind == "answer" || n < until) {
                 told.push(one);
             }
         }

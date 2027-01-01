@@ -31,6 +31,8 @@ pub(super) const BY: &str = "room:";
 
 /// One room is moved on by one thread at a time: the person's message, a turn's end and a stop.
 static TURNING: Mutex<()> = Mutex::new(());
+/// The rooms that wait for an agent's answer.
+pub(super) const ANSWERING: &str = "SELECT id, current, turn FROM rooms WHERE current != 0";
 
 /// An @word of a text: `@` then letters, digits, `-` and `_`, not after a letter or digit (so an address `a@b.c` <!-- leak-gate: allow an example address, names nobody -->
 /// names nobody), and not in `code` (between backticks, a fenced block too). `path` says the word goes on as a path
@@ -1006,21 +1008,14 @@ impl Engine {
 
     /// After a restart no turn is running: a room that was waiting for one goes on with the next in its line.
     /// With `only`, after that task's cut turn is brought back: only a room it was answering in lost its answer.
-    pub(super) fn rooms_after_restart(self: &Arc<Self>, only: Option<i64>) {
+    /// `rooms`: those that wait for an answer, as read before anything ran ([`ANSWERING`]), or with `only` without one
+    /// that waits for a newer turn: that answer is on its way, or has just been given.
+    pub(super) fn rooms_after_restart(self: &Arc<Self>, rooms: &[Value], only: Option<i64>) {
         // The answer of a turn that was stopped just before: the room waits for it no more, and its files are the team's.
         if let Some((room, task_id)) = only.and_then(|t| self.stopped_answer(t)) {
             let _one = lock(&TURNING);
             self.team_files_from(room, task_id, None);
         }
-        let rooms = self
-            .db(|c| {
-                db::rows(
-                    c,
-                    "SELECT id, current, turn FROM rooms WHERE current != 0",
-                    [],
-                )
-            })
-            .unwrap_or_default();
         for r in rooms {
             let id = r["id"].as_i64().unwrap_or(0);
             let current = r["current"].as_i64().unwrap_or(0);
@@ -1058,7 +1053,7 @@ impl Engine {
         }
         // A room that waited for an agent busy in its own chat when Workroom stopped: that turn is gone now, and the
         // line goes on.
-        self.rooms_in_line();
+        self.rooms_look(only.is_some());
     }
 
     /// Whether a team chat waits for the answer of this turn.
@@ -1184,19 +1179,22 @@ impl Engine {
     }
 
     /// Every room with agents waiting in its line and none answering goes on with the next.
-    pub(super) fn rooms_in_line(self: &Arc<Self>) {
-        let waiting = self
-            .db(|c| {
-                db::rows(
-                    c,
-                    "SELECT id FROM rooms WHERE current = 0 AND queue != '[]' AND queue != ''",
-                    [],
-                )
-            })
-            .unwrap_or_default();
-        for r in waiting {
-            self.room_next(r["id"].as_i64().unwrap_or(0));
-        }
+    pub(super) fn rooms_in_line(&self) {
+        self.rooms_look(false);
+    }
+
+    fn rooms_look(&self, here: bool) {
+        self.look("the lines of the team chats", here, |me, sure| {
+            let waiting = me.waiting(
+                sure,
+                "the list of team chats with agents in line",
+                "SELECT id FROM rooms WHERE current = 0 AND queue != '[]' AND queue != ''",
+            )?;
+            for r in waiting {
+                me.room_next(r["id"].as_i64().unwrap_or(0));
+            }
+            Some(())
+        });
     }
 }
 

@@ -36,7 +36,8 @@ pub mod tries;
 /// `account_use` holds each limit of an account's plan as its program last said it (`engine::kept_for_me`): how many
 /// percent are `used`, the `model` whose turns alone draw on it (empty: all), when it resets (0: not said), and when that
 /// was `seen`.
-/// `turn_line` holds the turn of each task that waits in line for room (`engine::turn_line`), lowest `pos` first: what
+/// `turn_line` holds the turn of each task that waits in line for room (`engine::turn_line`). A `pos` of 0 or less was
+/// put at the front; of the others the lowest goes first among work that is under way, and among new work. It keeps what
 /// it is started with (`how`: a person's `message`, which is in `queued`; a `wake` by another agent's message, which is
 /// in `messages`; or any other `turn`, kept here), the account and whether it only reads, for what it waits for, and
 /// `now`: 1 when the person said to start it without waiting for room, 2 when they only let it use the part of a plan

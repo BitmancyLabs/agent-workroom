@@ -4,7 +4,7 @@
 // still there after a look at another page, and what it runs as says which choice is the model on this computer.
 //   node pages-everyday-work.mjs WORKROOM [PICTURE-FOLDER]
 // seconds: 12
-// fits: crates/workroom/web-app/src/pages/ProjectFiles.tsx crates/workroom/web-app/src/pages/Agents.tsx crates/workroom/web-app/src/views/AddProject.tsx
+// fits: crates/workroom/web-app/src/pages/ProjectFiles.tsx crates/workroom/web-app/src/pages/AgentPanel.tsx crates/workroom/web-app/src/pages/Agents.tsx crates/workroom/web-app/src/lib/agentDraft.ts crates/workroom/web-app/src/lib/agentRuns.ts crates/workroom/web-app/src/views/AddProject.tsx
 import { docx, xlsx } from "./documents.mjs";
 import { startWorkroom } from "./kitpage.mjs";
 import fs from "node:fs";

@@ -565,7 +565,7 @@ mod tests {
             f["running"] = json!({"action": "start_agent"});
         });
         assert!(may(false).unwrap_err().text.contains("goes on by itself"));
-        p.e.flow_recover(None);
+        p.e.flow_recover(&p.e.left_by_stop().unwrap().flows, None);
         may(false).unwrap();
     }
 

@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "19:41",
+  "kind": "improved",
+  "title": "Work under way goes before new tasks",
+  "body": "When turns wait for room, a task that is under way now goes before tasks that have not begun. A small mend after a review no longer waits behind them. A new task counts as having come two hours later than it did, so it still gets its turn.",
+  "open": "",
+  "moved": []
+}

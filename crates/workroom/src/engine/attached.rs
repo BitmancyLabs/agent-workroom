@@ -47,8 +47,11 @@ impl Extra {
     }
 
     /// What Workroom asks for with the turn, put in what is kept of it, and that its words ask to combine: nothing for any
-    /// other turn.
+    /// other turn. And what the person said in it, if anything.
     fn ask_stored(&self, v: &mut Value) {
+        if !self.heard.is_empty() {
+            v["heard"] = json!(self.heard);
+        }
         if self.told_combine == Told::Asked {
             v["told_combine"] = json!(true);
         }
@@ -190,6 +193,8 @@ impl Extra {
                 let text = said[0].as_str()?.to_string();
                 Some(Box::new((text, Extra::from_whole(&said[1]))))
             }),
+            heard: v["heard"].as_array().cloned().unwrap_or_default(),
+            told_again: String::new(),
             ahead: v["ahead"].as_str().map(str::to_string),
         }
     }
