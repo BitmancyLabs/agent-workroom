@@ -31,9 +31,13 @@ const RESTARTED_READS_ON: &str =
     "Workroom was restarted before the check had ended. The check runs in the project's CI, which does not stop when \
      Workroom does: Workroom reads on what is there, and does not start the check a second time.";
 /// What a task says while its check in the project's CI waits for GitHub to begin it.
-const CI_NOT_BEGUN: &str =
+pub(super) const CI_NOT_BEGUN: &str =
     "The check has not begun yet: GitHub has it, and waits there for a free machine or for an \
      earlier run to end. Workroom waits with it.";
+/// And while none of its jobs runs there, whether or not some have ended.
+pub(super) const CI_WAITS: &str =
+    "None of the check's jobs is running on GitHub now: what is left of the check waits there, as a rule for a free \
+     machine or for other runs to go first. Workroom waits with it, and does not count this as time the check runs.";
 /// Why a check that a person ended has no result ([`Engine::stop_check`]).
 pub(super) const STOPPED: &str = "a person stopped it";
 /// The state of a check that its step stopped, as the agent it ran beside had settled where the item goes
@@ -1017,8 +1021,8 @@ impl Engine {
                 }
             }
             check_ci::CiTold::RunsEnded(when) => runs_ended.set(when),
-            check_ci::CiTold::NotBegun => {
-                self.emit(task_id, 0, "note", json!({"text": CI_NOT_BEGUN}));
+            check_ci::CiTold::InLine(text) => {
+                self.emit(task_id, 0, "note", json!({"text": text}));
             }
             check_ci::CiTold::Stretch(stretch) => {
                 at.replace(match stretch {

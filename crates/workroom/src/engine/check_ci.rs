@@ -15,7 +15,7 @@
 //!   workflows that decide what a run is given) is never pushed: the check ends with an error that says so.
 //! - **Read with gh**, from the repository the push went to (its owner and name read from the remote's address, so a
 //!   fork's checks are read from the fork). The commit's check runs, waited for until every one has ended and every
-//!   check suite with runs is complete (a job waiting on another has no run yet), for [`Engine::command_time`] at most; a failed
+//!   check suite with runs is complete (a job waiting on another has no run yet); a failed
 //!   one's log, when it is a GitHub Actions job, for the lines that say a failure, with a few
 //!   around the first of them, and the end of the step that failed ([`log_words`]).
 //! - **The same result as a local check.** It is kept, shown, recorded and sent back to the agent as any check is.
@@ -35,9 +35,11 @@
 //!
 //! The person's CI must run on pushes to `workroom-check/*` branches; when no check starts within [`CI_START`] and
 //! GitHub has made no run of the commit either, the check could not run, and says so. A run that GitHub has made and
-//! not begun (its machines are all taken, or an earlier run of the branch goes first) has no check yet: that is
-//! waited for, [`Engine::command_time`] at most, the task says so, and [`Engine::command_time`] for the run itself counts from when its first
-//! check is there. A wait in GitHub's line that runs out ends with an error, and GitHub is asked to cancel the run.
+//! not begun (its machines are all taken, or other runs go first) has no check yet: that is waited for, and the task
+//! says so. [`Engine::command_time`] is for the time the checks run. Waiting for a free machine, or for other runs to
+//! go first, does not count, and is given up after [`CI_LINE`] in all (`check_ci/clocks.rs`). Either time that runs out
+//! ends the check with an error, and GitHub is asked to cancel the runs of the jobs that are left (where no job is, all
+//! of the commit's): beside such a job, another workflow's run that has no job yet may still begin, and is not read.
 //! Two more ends are errors of their own, and cancel nothing: a run that ended without a check (cancelled before it
 //! began), and a question about the commit's runs that GitHub does not answer [`GH_TRIES`] times in a row (a run
 //! that waits then stays in GitHub's line). GitHub (github.com) only.
@@ -50,6 +52,7 @@ use super::check::CheckEnd;
 use super::*;
 
 mod again;
+mod clocks;
 mod look;
 mod read;
 mod runs;
@@ -67,6 +70,9 @@ pub(super) const CI_BRANCH: &str = "workroom-check/";
 /// How long a commit may have no check run before Workroom asks which runs GitHub has made of it: with none, the CI
 /// does not run on the branch.
 const CI_START: Duration = Duration::from_secs(4 * 60);
+/// How long a commit's checks may wait in all, with none of them running: a line says nothing about the check, but a CI
+/// that never gets a machine must not hold a task for ever (GitHub itself gives up after 24 hours).
+const CI_LINE: Duration = Duration::from_secs(6 * 60 * 60);
 /// How long a push or one gh call may take.
 const CI_CALL: Duration = Duration::from_secs(300);
 /// How many times in a row gh may fail to answer before the check gives up (GitHub refuses a call now and then).
@@ -80,9 +86,9 @@ pub(super) enum CiTold {
     /// When the CI's verdict was there, in seconds since 1970: the end of the last of the commit's runs where every
     /// one of them has ended, or of the last failed one where a failure decided while others still ran.
     RunsEnded(i64),
-    /// GitHub has made the commit's workflow run and has not begun it: it waits there for a free machine, or behind
-    /// an earlier run of the same branch. Told once, when the time for a start ([`CI_START`]) is over.
-    NotBegun,
+    /// Nothing of the commit has run for longer than the time for a start ([`CI_START`]): GitHub has not begun its
+    /// workflow run (`check::CI_NOT_BEGUN`), or what is left waits there (`check::CI_WAITS`). Each told once.
+    InLine(&'static str),
     /// What the check does from now on, until its run is found; "" once one of these is over.
     Stretch(&'static str),
     /// The stretch told last has lasted long enough to be shown ([`SHOWN_AFTER`]). Can be told more than once.

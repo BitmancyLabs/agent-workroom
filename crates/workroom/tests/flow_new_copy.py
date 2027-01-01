@@ -191,9 +191,11 @@ def new_copy_cut(base, others):
     With nothing waiting no turn starts."""
     w = Plain(base, others, "nk")
     h = w.h
+    hold = base / "nk-hold"
+    h.env["WORKROOM_TEST_WAITED_TURN_HOLD"] = str(hold)
 
-    def cut(how):
-        name = f"a cut turn, {how.__name__}"
+    def cut(how, on_its_way=False):
+        name = f"a cut turn{' on its way' if on_its_way else ''}, {how.__name__}"
         t, copy = w.task()
         h.prompt(t, "told all\nsay begun\nwaitfor go\nsay cut-ran")
         h.wait(t, lambda v: "begun" in says(v))
@@ -202,7 +204,12 @@ def new_copy_cut(base, others):
         h.start()
         h.prompt(t, "say beside")
         h.wait(t, lambda v: any("once git can read the task's folder" in n for n in notes(v)))
+        if on_its_way:
+            # A look has read what the turn is to be told, and the press comes before it starts.
+            hold.write_text("")
+            until(lambda: hold.read_text() == "waits", "a look to take the turn up")
         status, why = w.press(t)
+        hold.unlink(missing_ok=True)
         h.wait(t, lambda v: len(v["turns"]) == 3 and says(v).count("begun") == 2)
         h.go(t)
         v = h.wait(t, lambda v: idle(v) and len(v["turns"]) == 4)
@@ -212,6 +219,7 @@ def new_copy_cut(base, others):
 
     for how in (gone, broken, missing):
         piece(f"a cut turn, {how.__name__}", lambda: cut(how))
+    piece("a cut turn on its way", lambda: cut(gone, on_its_way=True))
 
     def nothing():
         t, copy = w.task()

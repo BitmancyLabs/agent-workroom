@@ -196,6 +196,18 @@ fn with_told_before(begun: &Begun, preface: &str) -> String {
     }
 }
 
+/// What a turn that was cut is told of its work, and what in a new copy instead.
+pub(in crate::engine) fn in_new_copy() -> [(&'static str, &'static str); 4] {
+    let [committed, kept] = super::super::not_kept::ALL_KEPT;
+    let [work, nothing] = super::super::rest::NOTHING_LOST;
+    [
+        (committed, ""),
+        (kept, ""),
+        (work, "Go on from where it is."),
+        (nothing, "Go on from where you were."),
+    ]
+}
+
 impl Engine {
     /// A turn whose prompt has files or images with it, or points at files of the work copy. Where a step's start is refused,
     /// what the person said for it stays with the item, so the refusal does not ask them to say it again (`words_kept.rs`).
@@ -215,6 +227,9 @@ impl Engine {
                 None => self.goes_on_where_kept(task_id),
             };
         }
+        if extra.has_row {
+            crate::test_hooks::wait(test_hook!("WORKROOM_TEST_WAITED_TURN_HOLD"));
+        }
         words_kept::with_words_kept(kept, || self.begin_turn_steps(sid, text, by, extra))
     }
 
@@ -229,16 +244,16 @@ impl Engine {
         self.require_consent()?;
         // A session is one task's for good. The rest of its row is read under the lock.
         let task_id = self.row("sessions", sid)?["task_id"].as_i64().unwrap_or(0);
+        // Whether it may start, decided under the lock: two requests that arrive together cannot both start a turn in
+        // one task, and no turn starts in a task that was merged or discarded meanwhile.
+        let one_at_a_time = self.starting.of(task_id);
+        let text = &self.words_in_new_copy(task_id, text, &mut extra);
         let asked = Asked {
             sid,
             task_id,
             text,
             by,
         };
-
-        // Whether it may start, decided under the lock: two requests that arrive together cannot both start a turn in
-        // one task, and no turn starts in a task that was merged or discarded meanwhile.
-        let one_at_a_time = self.starting.of(task_id);
         let (task, role) = self.may_start(asked)?;
         // The item has left the step this turn of the line is of, since the line was looked at: another has its place
         // there, or it goes (`turn_behind.rs`). So with a cut turn that such a move dropped.
@@ -494,6 +509,24 @@ impl Engine {
             ));
         }
         Ok((task, role))
+    }
+
+    /// What a turn that waited is asked, where the task got a new copy (`new_copy.rs`) after that was read and before the turn
+    /// has the item's start: with no word that its work is there. Asked under that lock.
+    fn words_in_new_copy(&self, task_id: i64, text: &str, extra: &mut composer::Extra) -> String {
+        let waited = extra.has_row || extra.from_line;
+        let kept = waited.then(|| self.flow_kept(task_id, words_kept::NEW_COPY));
+        if !kept.is_some_and(|k| k.is_object() && k["turn"].is_null()) {
+            return text.to_string();
+        }
+        let as_it_is = |words: &str| {
+            let words = words.to_string();
+            in_new_copy()
+                .iter()
+                .fold(words, |words, (said, now)| words.replace(said, now))
+        };
+        extra.preface = as_it_is(&extra.preface);
+        as_it_is(text)
     }
 
     /// Whether the turn is a request to combine two versions that waited, and that are combined by now: it goes without
