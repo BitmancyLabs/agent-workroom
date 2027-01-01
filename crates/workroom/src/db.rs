@@ -932,6 +932,8 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         ("tasks", "part_of", "INTEGER NOT NULL DEFAULT 0"),
         // when the person archived the task (it leaves its project's list in the sidebar, nothing else); 0 when not
         ("tasks", "archived_ts", "INTEGER NOT NULL DEFAULT 0"),
+        // 1 when it worked as the person archived it: what ends in that same second ended after (`attempts_row::put_away`)
+        ("tasks", "archived_working", "INTEGER NOT NULL DEFAULT 0"),
         // when the task came into the step it is in (`engine/actions/stall.rs` counts a step's `stall_after` from it,
         // or from the last turn's end when that is later); 0 for a task that has not moved since this was kept
         ("tasks", "step_ts", "INTEGER NOT NULL DEFAULT 0"),

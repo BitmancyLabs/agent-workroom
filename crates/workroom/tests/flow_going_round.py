@@ -2,8 +2,8 @@
 What the parts share is in flowlib.py; what follows the end of such a turn is in flow_going_round_end.py."""
 from flowlib import FAKE_ACP, check, idle, new_repo, record_of, says, Workroom
 
-TOLD = "asked for the same thing 20 times in a row"
-ENDED = "The agent asked for the same thing 100 times in a row and got the same answer each time, so Workroom stopped it"
+TOLD = "asked for the same thing 20 times"
+ENDED = "The agent asked for the same thing 100 times and got the same answer each time, so Workroom stopped it"
 # A command whose answer is another one the 20th time it runs in a turn's work copy, and the same every other time.
 ONCE_OTHER = 'echo x >> n.log; if [ $(wc -l < n.log) = NTH ]; then echo other; else echo same; fi'
 
@@ -69,30 +69,26 @@ def going_round(base, others):
         check(len(rows) == 1 and rows[0]["why"] == f"{ENDED}: {named}", f"{name}: and so does the record", rows)
         check(not record_of(h, t, "session.stop"), f"{name}: it is not taken for one that a person stopped", record_of(h, t, "session.stop"))
 
-    # A circle of two calls, A, B, A, B, is stopped as one call after itself is, and both are named.
-    circle = "asked for the same 2 things in turn {} times and got the same answers each time"
+    # With another call between each time, never the same one twice, it is stopped as well.
     for name, more, verb in ways[:2]:
-        t = start(f"Circle, {name}", *[f"{verb} 1 echo one", f"{verb} 1 echo two"] * 75, "waitfor go", "say went on", **more)
+        mixed = [line for n in range(110) for line in (f"{verb} 1 echo same", f"{verb} 1 echo {n}")]
+        t = start(f"Mixed, {name}", *mixed, "waitfor go", "say went on", **more)
         v = h.wait(t, ended, secs=90)
         claude = name == "Claude Code"
-        named = "Bash: echo one, then Bash: echo two" if claude else "echo one, then echo two"
-        why = f"The agent {circle.format(100)}, so Workroom stopped it: {named}"
+        why = f"{ENDED}: {'Bash: ' if claude else ''}echo same"
         check(states(v) == ["failed"] and v["turns"][0]["outcome"] == why and "went on" not in says(v) and sum(why in n for n in notes(v)) == 1,
-              f"{name}: a circle of two calls is ended at 100 calls, and the reason names both", (states(v), v["turns"][0]["outcome"], notes(v)))
-        words = [n for n in notes(v) if circle.format(20) in n]
-        rows = [(r["times"], r["what"], r["helper"]) for r in record_of(h, t, "agent.goes_round")]
-        check(len(words) == len(rows) == int(claude) and all(n.endswith(named) for n in words) and all(r == (20, named, False) for r in rows),
-              f"{name}: " + ("it was told once, at 20 calls" if claude else "it was told nothing at 20"), (notes(v), rows))
+              f"{name}: a call that comes 100 times with others between ends the turn", (states(v), v["turns"][0]["outcome"], notes(v)))
+        check(len(told(v)) == len(record_of(h, t, "agent.goes_round")) == int(claude),
+              f"{name}: " + ("it was told once" if claude else "it was told nothing"), notes(v))
 
-    # Another answer and another call, each after 99 equal ones for the agents that hear no word, begin the count anew.
-    # An answer is another one too when it differs only in the middle of what is far longer than the page shows.
+    # Another answer, after 99 equal ones for the agents that hear no word, begins the count anew. It is another one too
+    # when it differs only in the middle of what is far longer than the page shows.
     long = "head -c 20000 /dev/zero | tr '\\0' x; echo x >> n.log; wc -l < n.log; head -c 20000 /dev/zero | tr '\\0' x"
     anew = {}
     for name, more, verb in ways:
         n = 19 if name == "Claude Code" else 99
         anew[name] = [
             ("another answer", start(f"Answer, {name}", f"{verb} {2 * n + 1} {ONCE_OTHER.replace('NTH', str(n + 1))}", **more)),
-            ("another call", start(f"Call, {name}", f"{verb} {n} echo same", f"{verb} 1 echo same #", f"{verb} {n} echo same", **more)),
             ("a long answer that differs in the middle only", start(f"Long, {name}", f"{verb} 105 {long}", **more)),
         ]
     for name, tasks in anew.items():

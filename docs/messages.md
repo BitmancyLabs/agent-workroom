@@ -380,9 +380,11 @@ once the program has it, and otherwise goes into the agent's turn, or starts its
 recipient already waits for its answer, itself or through other agents each waiting for the next, is not kept waiting,
 and is told which message to answer first.
 
-A wait is at most 300 seconds for Claude Code, which Workroom tells to give the call 330 seconds (its own limit for
+A wait is at most 240 seconds for Claude Code, which Workroom tells to give the call 330 seconds (its own limit for
 a server over HTTP is 60 seconds otherwise). For a program that speaks the Agent Client Protocol it is at most 50
-seconds, since that program ends a request when it chooses.
+seconds, since that program ends a request when it chooses. So Claude Code's wait comes back after four minutes at the
+latest, and the agent asks again if it still needs the answer. For many accounts the conversation is kept ready for only
+five minutes after each step: a longer wait would make the next step cost about as much as starting the conversation over.
 
 What was tried (December 2026), with a stand-in model server and a stand-in MCP server whose tool answered after 75
 seconds, each told with `--mcp-config` as Workroom tells Claude Code: Claude Code 2.1.351 ended the call at 60 seconds

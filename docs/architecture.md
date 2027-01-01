@@ -405,6 +405,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    holds nothing does not stand in the way of that (`check::nobodys`).
    A run goes on by itself (`engine/check_line.rs`): the call that asked for it comes back once the work copy was read
    and 3 more seconds passed, with the result or with the run's number, and the agent gets the result with `wait_for`.
+   The result has the end of the output: at most the last 12,000 bytes, and only the last 2,000 when the run passed, names
+   no failure and did more than read (`check_fix::short_answer`), as what an agent is told stays in its conversation. With
+   `"output": "long"` in the call it has the 12,000 then too; `run-check`, below, always asks so.
    A wait for a run also comes back when another run that the agent asked for in the same turn has ended without passing
    and no answer has told it so yet, and names that run: Claude Code gives the answers of a step only when the last is back.
    Runs of one task use the same folders, so they go one after the other; one asked for while another goes waits in
@@ -2242,7 +2245,7 @@ every session has that server, for `read_web_page` ([below](#web-search-and-web-
 - **An agent file narrows, never widens.** A named agent's `messages` (`send`, `receive`, `off`) takes tools or
   peers away; with `messages.reach` off no file gives them back. One thing is given all the same, also where messages are off: the
   answer to the agent's own [request](requests.md), which Workroom passes on. A call that waits for an answer holds only the
-  proxy's connection for that call, at most 300 seconds, and a turn of its own is never started by the answer.
+  proxy's connection for that call, at most 240 seconds, and a turn of its own is never started by the answer.
 - **A question goes through the one gate.** `ask_user` is a request for the person like Claude Code's
   `AskUserQuestion`: one that names the sign-in is refused by the rule every request meets, and the rest are stored,
   shown on the same card and written as `permission.ask` by the same code (`Engine::ask_person`), answered by the

@@ -131,6 +131,10 @@ try {
   await b.wait(`#t-key[data-id="${id3}"]`, 20000);
   await b.click("[data-tab=changes]");
   await b.wait("#rv-files [data-file='letter.docx']", 10000);
+  // Both files are drawn as words and cells, so the first is open by itself and there are no lines to count.
+  await b.wait("#preview[data-preview=sheets] [data-sheet=Budget] table", 10000);
+  ok(await b.text("#rv-file") === "budget.xlsx" && await b.text("#rv-lines") === "",
+    "with only files drawn as words and cells, the first opens by itself and no lines are counted", await b.text("#rv-file"));
   await b.click("#rv-files [data-file='letter.docx']");
   await b.wait("#preview[data-preview=document] .preview-doc", 10000);
   const letter = await b.text("#preview");
@@ -151,5 +155,36 @@ try {
     "a changed spreadsheet shows its cells, the changed one saying what it was and the added row marked, the rows below it not", sheet);
   ok(/2027-01-05/.test(sheet) && !/46392/.test(sheet), "a cell that holds a day shows the day, not Excel's number for it", sheet);
   await w.shot("kept-folder-sheet.png");
+
+  // A name of a changed file at the top opens that file here, without a press in the list.
+  await b.evaluate(`document.querySelector("#rv-short [data-short='letter.docx']").focus()`);
+  await b.key("Enter");
+  await b.wait("#preview[data-preview=document] .preview-doc", 10000);
+  ok(await b.text("#rv-file") === "letter.docx", "a name at the top of Review opens that file in Review", await b.text("#rv-file"));
+
+  // All files, chosen by the person, stays chosen: not the first file, and not by itself again after a further turn.
+  await b.click("#rv-files > button:first-child");
+  await b.gone("#preview", 10000);
+  ok(await b.evaluate("document.querySelector('#rv-files > button:first-child').className.includes('on')"),
+    "All files is chosen when the person presses it", await b.text("#rv-files"));
+  await post(`/api/tasks/${id3}/prompt`, { text: "say Done." });
+  await waitFor(async () => (await get(`/api/tasks/${id3}`)).task.state === "idle", "the third task's turn to end");
+  await b.wait("#rv-files [data-file='letter.docx']", 10000);
+  ok(!(await b.evaluate("!!document.querySelector('#preview')"))
+    && await b.evaluate("document.querySelector('#rv-files > button:first-child').className.includes('on')"),
+    "All files stays chosen and no file is open after a further turn", await b.text("#rv-file"));
+
+  // A file with lines beside them: the sum of lines is there again, and the list is what is shown.
+  fs.writeFileSync(`${copyOf}/notes.txt`, "a note\n");
+  await post(`/api/tasks/${id3}/prompt`, { text: "say Done again." });
+  await waitFor(async () => (await get(`/api/tasks/${id3}/diff`)).files?.length === 3, "the third file to be in the work");
+  // The page loaded again, so that All files is what a fresh Review shows and not what was pressed above.
+  await b.reload("!!document.querySelector('#t-key')");
+  await b.click("[data-tab=changes]");
+  await b.wait("#rv-files [data-file='notes.txt']", 10000);
+  ok(!(await b.evaluate("!!document.querySelector('#preview')"))
+    && await b.evaluate("document.querySelector('#rv-files > button:first-child').className.includes('on')")
+    && !!(await b.text("#rv-lines")),
+    "a file with lines beside them, the list of all files is what is shown and the lines added are counted", await b.text("#rv-lines"));
 } catch (e) { await w.done(e); }
 await w.done();

@@ -127,6 +127,12 @@ class Runners(unittest.TestCase):
     def base_is(self, commit):
         self.event.write_text(json.dumps({"merge_group": {"base_sha": commit}}))
 
+    def tag_is(self, tag, commit):
+        """The push of a tag: no merge_group and no `before`, and origin/main at the commit the tag names."""
+        self.event.write_text(json.dumps({"ref": f"refs/tags/{tag}"}))
+        subprocess.run(["git", "update-ref", "refs/remotes/origin/main", commit], cwd=self.repo, check=True,
+                       capture_output=True)
+
     def fails(self, name, times):
         """Shell words for a test that fails its first `times` runs."""
         return f'echo x >> "{self.runs}/{name}"; [ "$(wc -l < "{self.runs}/{name}")" -gt {times} ] || {{ echo "FAILED {name} was late"; exit 1; }}\n'
@@ -221,6 +227,16 @@ class PageTest(Runners):
         self.event.write_text(json.dumps({"ref": "refs/heads/main", "before": was}))
         self.assertEqual(self.pages(menus=1), 1)
         self.assertIn("the change alters this test", self.said)
+
+    def test_a_tag_on_a_commit_of_main_gets_the_second_go(self):
+        """The release runs the flow on the tag's own commit with `SECOND_GO: flow`, and nothing is read as the change's
+        own: `base` finds the commit the tag shares with origin/main, which is the tag's own commit, so the change has
+        altered no test's file."""
+        self.write("a", "")
+        self.tag_is("v0.0.1", self.commit())
+        self.write(f"{TESTS}/pages-menus.mjs", self.fails("menus", 1))
+        self.assertEqual(self.pages(menus=1), 0, self.said)
+        self.assertIn("::warning title=Passed only the second time: page menus::", self.said)
 
     def test_the_base_is_fetched_where_only_the_newest_commit_is_here(self):
         self.write(f"{TESTS}/pages-menus.mjs", self.fails("menus", 1))

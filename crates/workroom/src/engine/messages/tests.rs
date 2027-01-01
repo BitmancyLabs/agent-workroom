@@ -393,6 +393,11 @@ fn an_agent_without_messages_is_told_why() {
 }
 
 #[test]
+fn the_longest_wait_ends_well_before_the_five_minutes_a_conversation_is_kept() {
+    assert!((1..=300 - 45).contains(&MAX_WAIT), "{MAX_WAIT}");
+}
+
+#[test]
 fn the_three_tools_take_only_what_they_say() {
     let names = |list: &Value| -> Vec<String> {
         list.as_array()

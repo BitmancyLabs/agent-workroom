@@ -41,10 +41,14 @@ esac
 top=$(cd "$(dirname "$0")/.." && pwd)
 crate=$top/crates/workroom
 app=$crate/web-app
-case ${XDG_CACHE_HOME:-} in
-/*) CACHE=$XDG_CACHE_HOME/workroom ;;
-*) CACHE=${HOME:-}/.cache/workroom ;; # as the XDG rules say of one that is no whole path
-esac
+# Workroom's folder in the place an XDG variable names, or else in HOME. One that is no whole path counts as not set, as
+# the XDG rules say; with no such HOME either, there is none. The same function is in scripts/install.sh and
+# scripts/build_page.sh: change both.
+our_folder() { # XDG_VALUE PLACE_IN_HOME
+	case $1 in /*) printf '%s\n' "${1%/}/workroom"; return ;; esac
+	case ${HOME:-} in /*) printf '%s\n' "${HOME%/}/$2/workroom" ;; esac
+}
+CACHE=$(our_folder "${XDG_CACHE_HOME:-}" .cache)
 
 # Is the built page there, whole, and made from the source as it is now? The build wrote down last what it read and what
 # it wrote (ui-source.txt).
@@ -120,11 +124,11 @@ need_node() {
 	*) die "there is no Node.js to download for $(uname -m). $BY_HAND" ;;
 	esac
 	name=node-$NODE-linux-$arch
+	[ -n "$CACHE" ] || die "no folder to keep Node.js in: HOME is not set, or is no whole path"
 	only_ours "$CACHE"
 	only_ours "$CACHE/$name"
 	if [ ! -x "$CACHE/$name/bin/node" ]; then
 		if [ "$DO" = dry ]; then say "  would download $NODE_URL/$NODE/$name.tar.gz (57 MB), check it, and keep it in $CACHE/$name"; return; fi
-		case $CACHE in /.cache/workroom) die "no folder to keep Node.js in: HOME is not set" ;; esac
 		command -v sha256sum >/dev/null 2>&1 || die "sha256sum is missing, so Node.js cannot be checked"
 		say "Downloading Node.js ${NODE#v} to build the page with (57 MB; none that fits is on PATH)"
 		mkdir -p "$CACHE"

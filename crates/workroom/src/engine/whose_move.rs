@@ -32,7 +32,7 @@ use std::collections::BTreeSet;
 
 use super::at_once::AtOnce;
 use super::attempts::could_not_start;
-use super::attempts_row::{pieces, say_choice, waits_words, Piece};
+use super::attempts_row::{pieces, put_away, say_choice, waits_words, Piece};
 use super::maker::{maker_of, one_line, Maker, ANSWER};
 pub use super::maker::{named, Driver, Sender};
 use super::notices::Notice;
@@ -147,8 +147,7 @@ impl Engine {
             _ => word,
         };
         // Put away by the person, and nothing has happened on it since.
-        let away = task["archived_ts"].as_i64().unwrap_or(0);
-        if away > 0 && word != "asks" && self.rest_since(task) <= away {
+        if word != "asks" && put_away(task, || self.rest_since(task)) {
             return nobody(word);
         }
         let attempt = rows.attempt(id);

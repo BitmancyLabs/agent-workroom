@@ -15,6 +15,14 @@ use super::attempts_hidden::{is_hidden, leave_out, say_without_names, words as w
 use super::notices::Notice;
 use super::*;
 
+/// Whether the person archived the task (a row with its `archived_ts` and `archived_working`) after it came to rest, at
+/// `rest`. Times are whole seconds: a rest in the second of the archive came after it only when the task worked then.
+/// `read_settled_notices` asks the same of a notice, in SQL.
+pub(super) fn put_away(task: &Value, rest: impl FnOnce() -> i64) -> bool {
+    let away = task["archived_ts"].as_i64().unwrap_or(0);
+    away > 0 && rest() <= away - task["archived_working"].as_i64().unwrap_or(0)
+}
+
 /// How an attempt stands, as the words of its piece of work count it: in the order in which it needs the person, which is
 /// the order they are said in.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -181,8 +189,7 @@ pub(super) fn pieces(tried: &[Value], at: impl Fn(i64) -> (String, String)) -> V
             let runs = stand.iter().any(|(s, _)| s.goes_on());
             let choose = stand.iter().any(|(s, _)| s.has_ended()) && !runs;
             let put_away = stand.iter().all(|(s, a)| {
-                let away = a["archived_ts"].as_i64().unwrap_or(0);
-                *s == Discarded || away > 0 && a["state_ts"].as_i64().unwrap_or(0) <= away
+                *s == Discarded || put_away(a, || a["state_ts"].as_i64().unwrap_or(0))
             });
             let turns = of.iter().filter_map(|a| a["last_turn"].as_i64());
             // Of two that stand alike, the first; one that was put away, after all others.

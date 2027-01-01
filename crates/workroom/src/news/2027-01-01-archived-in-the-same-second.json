@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "11:41",
+  "kind": "fixed",
+  "title": "An archived task shows when its agent ends right away",
+  "body": "If you archive a task while its agent works and it then waits for you, it shows under Needs you again, now also when the agent ends in that same second.",
+  "open": "",
+  "moved": []
+}
