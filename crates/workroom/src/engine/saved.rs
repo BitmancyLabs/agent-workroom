@@ -780,12 +780,12 @@ mod tests {
         // `session.rs` and `turn/spawn.rs` stay here because a person merges those files.
         const LEFT: &[(&str, usize)] = &[
             ("acp.rs", 3),
-            ("actions/agents.rs", 1),
             ("actions/closing.rs", 1),
             ("actions/combined.rs", 1),
             ("actions/command_wait.rs", 5),
             ("actions/mod.rs", 2),
             ("actions/room.rs", 1),
+            ("actions/told_first.rs", 1),
             ("asking.rs", 1),
             ("composer/item_files.rs", 2),
             ("cut_runs.rs", 1),
