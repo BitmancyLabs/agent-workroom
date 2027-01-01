@@ -3,7 +3,8 @@
 //!
 //! It still ends at once and waits for no turn. But first it writes on each turn that runs that it was told to
 //! (`turns.cut_why`), so that the next start does not take the cut for a fault the turn may have caused (`cuts.rs`), and
-//! an item whose turn ended just now goes on to where it rests (`actions/between.rs`), which nothing does after a start.
+//! what follows a turn that ended just now is done (its start again, its check, the bell), and its item goes on to where it
+//! rests (`actions/between.rs`). Nothing does that after a start.
 //! What cannot be caught writes nothing and is a fault, as it should be: a crash, SIGKILL (the kernel's when memory is
 //! out, too) and a power cut.
 //!
@@ -25,8 +26,8 @@ const DEFAULT: usize = 0;
 const IGNORED: usize = 1;
 /// The longest the write may take: well under the 30 seconds systemd gives (`service.rs`).
 const AT_MOST: Duration = Duration::from_secs(2);
-/// The longest the workflows' own actions are let go on: they take milliseconds, the start of an agent's turn a second or
-/// two. What takes longer is said after the next start.
+/// The longest the workflows' own actions, and what follows a turn that is over, are let go on: they take milliseconds,
+/// the start of an agent's turn a second or two. What a workflow does longer is said after the next start.
 const ACTIONS_AT_MOST: Duration = Duration::from_secs(5);
 
 const WHY: &str = "Workroom was told to stop (its service was stopped or restarted, it was ended in its terminal, or this machine went down)";

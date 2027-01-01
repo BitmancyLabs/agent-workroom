@@ -1866,8 +1866,9 @@ it was before. What is promised of them:
   (`engine/cuts.rs`): a crash, a kill, a power cut. It may be the turn's own doing, so the third in a row of one
   conversation leaves it to the person, with a notification. A restart that was asked for never does, and neither does a
   stop Workroom is told of (SIGTERM, SIGINT, SIGHUP: its service stopped, a reboot, Ctrl+C), which it writes on the
-  turns that run in the moment before it ends (`engine/stopping.rs`, two seconds at most). A check a restart cuts runs
-  again, for whoever asked for it.
+  turns that run in the moment before it ends (`engine/stopping.rs`, two seconds at most). Such a stop also lets what
+  follows a turn that is over be done first (its start again, its check, the bell), five seconds at most. A kill or a power
+  cut in that moment still loses it. A check a restart cuts runs again, for whoever asked for it.
 - **A restart waits for running commands, not for turns.** A restart asked for (`POST /api/restart`: the page, or
   `workroom service restart`) happens when no command that takes long runs any more (a check, a build or test command
   an agent's turn runs in the heavy line, a workflow's command; `engine/check_line.rs`), or after
