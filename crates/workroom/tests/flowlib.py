@@ -403,6 +403,13 @@ def listens(pid, port):
     return sorted(found - {None})
 
 
+def said_of_ready(h, t, waiting=False):
+    """What the conversation of task `t` says of the ready-made build. That a run waited for its copy is left out unless
+    asked for with `waiting`: it is said only where the copy takes the run longer than two seconds, as on a busy computer."""
+    said = [e["data"]["text"] for e in h.task(t)["events"] if e["kind"] == "note" and "ready-made build" in e["data"].get("text", "")]
+    return [x for x in said if waiting or not x.endswith("It waits for this task's copy of the project's ready-made build.")]
+
+
 def processes_of(home, server=None):
     """Every process on this machine whose command line names this run's home folder (its fences and agents),
     but for the Workroom that serves it, when one is named."""
