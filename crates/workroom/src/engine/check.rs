@@ -760,6 +760,7 @@ impl Engine {
             });
         }
         self.quick_after_over(task_id, run);
+        self.stirred.stir(task_id);
         // The lists and the task's page read how it stands now.
         self.line_changed();
         if self.step_waits_for(task_id, true) {

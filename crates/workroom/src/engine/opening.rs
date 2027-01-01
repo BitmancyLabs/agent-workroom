@@ -84,6 +84,8 @@ impl Engine {
             starting: starting::Gate::default(),
             connecting: services::Connecting::default(),
             room: Mutex::default(),
+            line_shown: shared_answer::Shared::default(),
+            stirred: stirred::Stirred::default(),
             finish_line: finish_line::Line::default(),
             pulls: finish_pull::Pulls::default(),
             restarting: Mutex::new(restart::Restarting::default()),

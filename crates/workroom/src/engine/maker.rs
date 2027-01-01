@@ -310,6 +310,7 @@ impl Engine {
     /// What went on after a turn is over (its check, its workflow): the pages read whose move it is again. Said of no
     /// task, so it is no news on the task itself.
     pub(super) fn at_rest_now(&self, task_id: i64) {
+        self.stirred.stir(task_id);
         if self
             .row("tasks", task_id)
             .is_ok_and(|t| t["state"] == TaskState::Idle)

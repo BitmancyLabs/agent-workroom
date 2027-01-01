@@ -210,6 +210,8 @@ mod quick_after;
 mod quick_check;
 mod reach;
 mod reading;
+#[cfg(test)]
+mod reading_cost_tests;
 mod ready;
 mod record_look;
 mod recover;
@@ -234,12 +236,14 @@ mod session;
 mod session_reading;
 mod settings_page;
 mod setup;
+mod shared_answer;
 mod shares;
 mod shell;
 mod space;
 mod standing;
 mod starting;
 mod starts_after;
+mod stirred;
 mod stopping;
 mod suggestions;
 mod taking_back;
@@ -1205,6 +1209,10 @@ pub struct Engine {
     connecting: services::Connecting,
     /// The places turns take on their account and on the machine while they start (`turn_line.rs`).
     room: Mutex<turn_line::Room>,
+    /// What the line shows, made once for all who ask at the same time (`Engine::line_view`).
+    line_shown: shared_answer::Shared<HashMap<i64, Value>>,
+    /// Tells who waits for a task that something happened to it (`standing.rs`).
+    stirred: stirred::Stirred,
     /// The model servers of the person's own that were found off (`own_servers.rs`).
     servers_off: own_servers::ServersOff,
     /// When the accounts were asked how much of their plan is used, for the turns that wait for it (`kept_for_me.rs`).
@@ -1586,6 +1594,11 @@ impl Engine {
         // A page that has fallen this far behind is let go: it connects again and is sent what it missed.
         hub.retain(|tx| tx.try_send((id, line.clone())).is_ok());
         drop(hub);
+        // What an agent says and does on its way changes nothing of where its task stands.
+        const ON_ITS_WAY: &[&str] = &["tool", "tool_result", "say", "think", "status", "raw"];
+        if !ON_ITS_WAY.contains(&kind) {
+            self.stirred.stir(task_id);
+        }
         // An ask answered or cancelled, an item that moved on: what the bell told of it is settled, and read.
         if task_id != 0 && matches!(kind, "state" | "answer") {
             self.read_settled_notices(task_id);

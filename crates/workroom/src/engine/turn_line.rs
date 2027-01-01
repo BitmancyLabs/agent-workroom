@@ -182,8 +182,14 @@ fn still_words(need: u64, free: u64) -> String {
     )
 }
 
+/// The turns that run now, each with what it takes: found by an index of their own (`turns_running`), as every turn there
+/// ever was is in that table, long prompts and all.
+pub(super) const RUNS_NOW: &str =
+    "SELECT s.task_id, COALESCE(m.account, '') AS account, t.read_only, t.tries FROM turns t \
+     JOIN sessions s ON s.id = t.session_id LEFT JOIN meter m ON m.turn_id = t.id WHERE t.state = 'running'";
+
 /// What of the line is kept in memory only.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Room {
     /// The places taken by starts under way, by task, until their turn is written or they fail.
     taking: HashMap<i64, Use>,
@@ -382,12 +388,7 @@ impl Engine {
         });
         // Read after the cut ones, so that one that starts between the two reads is in this one.
         let rows = self.db(|c| {
-            let mut rows = db::rows(
-                c,
-                "SELECT s.task_id, COALESCE(m.account, '') AS account, t.read_only, t.tries FROM turns t \
-                 JOIN sessions s ON s.id = t.session_id LEFT JOIN meter m ON m.turn_id = t.id WHERE t.state = 'running'",
-                [],
-            )?;
+            let mut rows = db::rows(c, RUNS_NOW, [])?;
             rows.extend(cut);
             for id in &back {
                 rows.extend(db::rows(
@@ -1468,15 +1469,22 @@ impl Engine {
     /// Every task that waits in line, with what is shown of it: `ahead` (how many before it wait for the same),
     /// `for` (`account`, `turns`, `memory`, or, for something else than room, `server`, `kept`, `paused`, `limit` or `held`),
     /// and both in words. `at`: when it goes, for `limit`, which the task tells as what it `waits` for (`waits.rs`).
+    ///
+    /// Every open page and every wait for a task asks this, so all who ask at the same time share one answer, and the
+    /// look along the line, which reads the database many times, is made without the lock that turns start under: what
+    /// is shown may be a moment behind a start that is under way, which shows itself as it is written.
     pub(super) fn line_view(&self) -> HashMap<i64, Value> {
-        let room = lock(&self.room);
+        self.line_shown.get(|| self.line_looked_at())
+    }
+
+    fn line_looked_at(&self) -> HashMap<i64, Value> {
+        let room = lock(&self.room).clone();
         if self.line_entries().map_or(true, |l| l.is_empty()) {
             return HashMap::new();
         }
         let Ok((look, _)) = self.look_along(&room, None) else {
             return HashMap::new();
         };
-        drop(room);
         let agents = self.agents();
         look.line
             .iter()

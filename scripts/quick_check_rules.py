@@ -46,6 +46,8 @@ RULES = [
     (ENGINE + "kept_lines.rs", "flow:repeats flow:live_stream unit:workroom"),
     (ENGINE + "said.rs", "page:accounts flow:local_models"),
     (ENGINE + "standing.rs", "flow:task_command"),
+    (ENGINE + "stirred.rs", "flow:task_command unit:workroom"),
+    (ENGINE + "shared_answer.rs", "flow:turn_line unit:workroom"),
     (ENGINE + "warm.rs", "flow:warm_turns"),
     (ENGINE + "rest.rs", "flow:account_limits flow:quiet_turns flow:cut_consent"),
     (ENGINE + "recover.rs", "flow:cut_work flow:restart_sweeps"),

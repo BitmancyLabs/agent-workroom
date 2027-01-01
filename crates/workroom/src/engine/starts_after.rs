@@ -179,8 +179,9 @@ impl Engine {
     }
 
     /// Every task that waits, for room (`turn_line.rs`), for room in its workflow (`actions/room.rs`: `for` is `step` or
-    /// `start`) or for other tasks (`after`), as a task shows it (`line`).
-    pub(super) fn waits_view(&self) -> HashMap<i64, Value> {
+    /// `start`) or for other tasks (`after`), as a task shows it (`line`). `all` is what the same reading asks for the
+    /// whole line, so that it is looked along once.
+    pub(super) fn waits_view(&self, all: &waits::HoldsAll) -> HashMap<i64, Value> {
         let mut out: HashMap<i64, Value> = self
             .awaited(None)
             .into_iter()
@@ -195,7 +196,7 @@ impl Engine {
             .collect();
         // One reason at a time: what a task waits for first.
         out.extend(self.room_waits_view());
-        out.extend(self.line_view());
+        out.extend(all.line(self).clone());
         out
     }
 

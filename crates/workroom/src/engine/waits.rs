@@ -46,10 +46,14 @@ impl HoldsAll {
         *self.pauses.get_or_init(|| !e.agents_paused().is_empty())
     }
 
+    /// The line for room, as a task of it shows it.
+    pub(super) fn line(&self, e: &Engine) -> &HashMap<i64, Value> {
+        self.line.get_or_init(|| e.line_view())
+    }
+
     /// The task's place in the line for room, or null.
     pub(super) fn line_of(&self, e: &Engine, task_id: i64) -> Value {
-        let line = self.line.get_or_init(|| e.line_view());
-        line.get(&task_id).cloned().unwrap_or(Value::Null)
+        self.line(e).get(&task_id).cloned().unwrap_or(Value::Null)
     }
 }
 

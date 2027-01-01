@@ -164,7 +164,7 @@ What holds before you choose:
   question, a request, a failed turn or a budget that stops one is told at once, with the attempt's number. The work
   counts once as open work; each attempt's turns, cost, memory and disk count by themselves. In the API a row has `try` (the words,
   `choose` when you can, and `works` while one of them works) and `attempts` (for each its `task`, `n`, `state`, how it
-  stands and what it waits for). `GET /api/state` has each attempt whole, beside the tasks, in `attempts`. After the
+  stands and what it waits for). `GET /api/state` has each attempt's row, as it has every task's, beside the tasks in `attempts`. After the
   choice the others are where discarded tasks are, and each says which one was kept.
 - **Git keeps the attempts apart too**, until the choice: no agent's git and no check's shows an open attempt's branch,
   here or as a remote's, but the attempt's own. Every other task's git is without it from the next turn that task starts;
@@ -199,7 +199,7 @@ With "Hide who did what until I choose" on, Workroom draws an order for the atte
   something about an account (sign in, allow more money, turn it on), it is named, so that no work stands still for this.
   A budget for each item warns without the amount an attempt has used; once it is used up, it says the amount.
 - **It keeps you from seeing it by the way; it is no secret.** An agent that names itself in its answer is shown as it
-  wrote. The full tasks under `attempts` in `GET /api/state` go on having it, as other parts of the page need it, and so
+  wrote. The rows under `attempts` in `GET /api/state` go on having it, as other parts of the page need it, and so
   do an attempt's own page, the record, and the pages of your accounts and of what was used.
 
 For scripts, `POST /api/projects/N/tries` takes `hide`: true or false. While it is hidden, the work's answer, its row in the
