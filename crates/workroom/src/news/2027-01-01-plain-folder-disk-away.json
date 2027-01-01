@@ -3,7 +3,7 @@
   "time": "03:18",
   "kind": "fixed",
   "title": "Nothing goes into a folder whose disk is away",
-  "body": "When a project's folder is on a disk or share that is not there, Workroom now says so and waits, instead of putting finished work into the empty place. If you emptied the folder yourself, put any file into it.",
+  "body": "When a project's folder is on a disk or share that is not there, Workroom now says so and waits, instead of putting finished work into the empty place. A folder you emptied yourself is used as it is.",
   "open": "",
   "moved": []
 }

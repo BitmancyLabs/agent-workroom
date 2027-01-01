@@ -15,6 +15,7 @@
 //!   Docker's agent keep a hidden repository in their own storage, pointed at the folder).
 
 use super::*;
+use std::os::unix::fs::MetadataExt;
 use std::sync::RwLock;
 
 /// The folders whose history is kept, each with its repository: (folder, repository), both as the system names
@@ -99,6 +100,7 @@ pub fn start_history(folder: &Path, git_dir: &Path, message: &str) -> Result<Rep
         let _ = git(folder, &["config", "--unset", "core.worktree"]);
         stage_all(folder)?;
         commit_as_person(folder, message, true)?;
+        is_in_place(folder)?;
         inspect(folder)
     })();
     if made.is_err() {
@@ -108,18 +110,34 @@ pub fn start_history(folder: &Path, git_dir: &Path, message: &str) -> Result<Rep
     made
 }
 
+/// The file in a kept repository that says which folder held the person's files when they were last looked at.
+const SEEN_IN: &str = "workroom-folder";
+
 /// Whether the files of a kept folder are there. Where it is on a disk or a share that is away, an empty folder stands in
 /// its place: taken for the folder itself, a save would have the person delete every file, and work would go where nobody
-/// finds it. Who did empty the folder says so with any file in it.
+/// finds it. That one is another folder for the system than the one that held the files, so a folder that is still the
+/// same was emptied by the person, and is used. Where that is not known, they say so with any file in it.
 pub fn is_in_place(folder: &Path) -> Result<(), String> {
-    if !holds_no_file(folder) || git(folder, &["ls-tree", "--name-only", "HEAD"])?.is_empty() {
-        return Ok(());
+    let seen = kept_for(folder).map(|(_, repo)| repo.join(SEEN_IN));
+    let known = seen.as_ref().and_then(|f| std::fs::read_to_string(f).ok());
+    let now = std::fs::metadata(folder).map(|m| format!("{}:{}", m.dev(), m.ino()));
+    let now = now.ok();
+    let same = now.is_some() && now == known;
+    if !same
+        && holds_no_file(folder)
+        && !git(folder, &["ls-tree", "--name-only", "HEAD"])?.is_empty()
+    {
+        return Err(format!(
+            "{} is empty now, and had files in it when it was last saved. Is the disk or network share it is on there? If \
+             you emptied it yourself, put any file into it first",
+            folder.display()
+        ));
     }
-    Err(format!(
-        "{} is empty now, and had files in it when it was last saved. Is the disk or network share it is on there? If you \
-         emptied it yourself, put any file into it first",
-        folder.display()
-    ))
+    if let (false, Some(file), Some(now)) = (same, seen, now) {
+        // Not written down, an emptied folder is asked about, as above.
+        let _ = std::fs::write(file, now);
+    }
+    Ok(())
 }
 
 /// Save the folder as it is now into its kept history, with the person's name: what they changed, added or took away
