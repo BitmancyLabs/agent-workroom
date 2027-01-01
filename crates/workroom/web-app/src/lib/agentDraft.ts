@@ -43,9 +43,12 @@ export type Login = { kind: string; id: string; default?: boolean };
 export const asNewWork = (x: Draft, w: Login): Draft => ({ ...x, kind: w.kind, account: w.default ? "" : w.id });
 
 /** What the form takes when the programs answer, for a new agent no one has chosen for yet: this machine's default
- *  program, unless the person has picked how it thinks or a model of it. */
+ *  program and its own login, unless the person has named a model or a thinking level. The accounts' answer may have
+ *  put another login of that program there: the effect runs only while the person has not picked a login, so such an
+ *  account was put there by the form itself, and it goes back to "". Where the program and the account already stand
+ *  so, the very same draft comes back, so that nothing is drawn anew. */
 export const onDefault = (x: Draft, defaultKind: string): Draft =>
-  x.kind === defaultKind || x.account || x.model || x.effort ? x : { ...x, kind: defaultKind };
+  x.model || x.effort || (x.kind === defaultKind && !x.account)  ? x : { ...x, kind: defaultKind, account: "" };
 
 /** What a new agent takes when the accounts answer: the login new work runs as, unless the person has named a model or
  *  a thinking level -- then it keeps the way it stands. */

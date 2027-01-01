@@ -1900,15 +1900,14 @@ try {
     assert.equal(first.kind, "claude");
     assert.equal(first.account, "");
     assert.deepEqual(draftRules.keptOf(first, first, { isNew: true, chose: false }), {});
-    // The programs answer, and codex is this machine's default.
+    // The programs answer, and codex is this machine's default: the form moves to codex and its own login.
     const onCodex = draftRules.onDefault(first, "codex");
     assert.equal(onCodex.kind, "codex");
     assert.equal(onCodex.account, "");
     assert.deepEqual(draftRules.keptOf(first, onCodex, { isNew: true, chose: false }), {});
     // A model or a thinking level the person has picked: nothing of it is moved.
     assert.equal(draftRules.onDefault({ ...first, model: "sonnet" }, "codex").kind, "claude");
-    assert.equal(draftRules.onDefault({ ...first, account: "work" }, "codex").kind, "claude");
-    // The accounts answer, and the form moves to the login new work runs as.
+    // The accounts answer, and the form moves to the login new work runs as (work, a second login of claude).
     const preferred = accounts.preferredLogin(accsAt);
     assert.equal(preferred.id, "work");
     const onWork = draftRules.onAccounts(onCodex, preferred);
@@ -1916,6 +1915,27 @@ try {
     assert.equal(onWork.account, "work");
     // All through this nothing counts as changed, and nothing is kept as unsaved.
     assert.deepEqual(draftRules.keptOf(first, onWork, { isNew: true, chose: false }), {});
+    // claude is signed in after all, and the accounts answer again: the form goes back to claude's own login.
+    const back = draftRules.onDefault(onWork, "claude");
+    assert.deepEqual(back, { ...onWork, account: "" });
+    assert.deepEqual(draftRules.keptOf(first, back, { isNew: true, chose: false }), {});
+    // The same when the person had typed a name in between: the name alone is kept as unsaved.
+    const typed = { ...onWork, name: "Mine" };
+    assert.deepEqual(draftRules.keptOf(first, draftRules.onDefault(typed, "claude"), { isNew: true, chose: false }), { name: "Mine" });
+    // And when they had named a model in between: it keeps the way it stands.
+    const named = { ...onWork, model: "sonnet" };
+    assert.equal(draftRules.onDefault(named, "claude").account, "work");
+    // Both move: the default program is codex and the account stands at work: the form takes codex and its own login.
+    const moved = draftRules.onDefault({ ...first, account: "work" }, "codex");
+    assert.equal(moved.kind, "codex");
+    assert.equal(moved.account, "");
+    // A login the person picked under "Runs as" is kept of the new agent's draft, so opening it again counts as chosen.
+    const chosen = draftRules.keptOf(first, { ...first, ...runRules.pickOf("work", first, accsAt) }, { isNew: true, chose: true });
+    assert.deepEqual(chosen, { kind: "claude", account: "work" });
+    assert.equal(draftRules.choseBefore(chosen), true, `chosen=${JSON.stringify(chosen)}`);
+    // Already at claude with its own login: the very same draft, so nothing is drawn anew.
+    const at = { ...first };
+    assert.equal(draftRules.onDefault(at, "claude"), at);
     // An agent that is there: the accounts' answer leaves its file alone.
     assert.equal(draftRules.firstOf(agentFile, { begun: "", newWork: { kind: "claude", id: "work" } }).instructions, "Old");
   });
