@@ -60,10 +60,11 @@ impl Engine {
         self.db(|c| {
             let tx = db::write_tx(c)?;
             for other in after {
+                let id = new_number(&tx, "links")?;
                 db::exec(
                     &tx,
-                    "INSERT INTO links (from_task, to_task, kind, starts, by, ts, person_id) VALUES (?1, ?2, 'blocks', ?3, ?4, ?5, ?6)",
-                    params![other, task_id, starts, by, now(), person],
+                    "INSERT INTO links (id, from_task, to_task, kind, starts, by, ts, person_id) VALUES (?1, ?2, ?3, 'blocks', ?4, ?5, ?6, ?7)",
+                    params![id, other, task_id, starts, by, now(), person],
                 )?;
             }
             tx.commit().map_err(|e| format!("database: {e}"))
@@ -234,12 +235,13 @@ impl Engine {
                 db::exec(c, "UPDATE links SET starts = 1 WHERE id = ?1", params![id]).map(|_| id)
             }
             None => {
+                let id = new_number(c, "links")?;
                 db::exec(
                     c,
-                    "INSERT INTO links (from_task, to_task, kind, starts, by, ts, person_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                    params![from, to, kind, starts, by, ts, person],
+                    "INSERT INTO links (id, from_task, to_task, kind, starts, by, ts, person_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    params![id, from, to, kind, starts, by, ts, person],
                 )?;
-                Ok(c.last_insert_rowid())
+                Ok(id)
             }
         })?;
         let mut detail = json!({"link": id, "from": from, "to": to, "kind": kind});
@@ -322,7 +324,8 @@ impl Engine {
         self.db(|c| db::exec(c, "DELETE FROM links WHERE id = ?1", params![link_id]).map(|_| ()))?;
         let detail = json!({"link": link_id, "from": from, "to": to, "kind": l["kind"]});
         if let Err(e) = self.rec(by, "link.remove", &subject(from), detail) {
-            // Where its number was given to another link meanwhile, it gets a new one.
+            // A link's number is given to no other link while Workroom lives on (`new_number`), so the
+            // number is free here and the link goes back under it.
             let put_back = move |c: &Connection| {
                 db::exec(
                     c,
@@ -367,5 +370,140 @@ impl Engine {
                 v
             })
             .collect::<Vec<_>>())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::tests::engine_in;
+
+    const A_TASK: &str =
+        "INSERT INTO tasks (project_id, title, prompt, state, created_ts) VALUES (?1, 't', 'p', 'idle', 1)";
+
+    /// An engine of its own with a project and two tasks of it, as `saved.rs` makes its two.
+    fn two_tasks(dir: &testdir::TestDir) -> (Arc<Engine>, i64, i64, i64) {
+        let folder = dir.join("p").to_string_lossy().into_owned();
+        std::fs::create_dir(&folder).unwrap();
+        let eng = engine_in(dir, &format!("[hooks.post]\nproject = \"{folder}\"\n"));
+        let (project, one, two) = eng
+            .db(|c| {
+                let project = project_folder::for_a_test(c, "one", &folder)?;
+                let one = db::insert(c, A_TASK, params![project])?;
+                Ok((project, one, db::insert(c, A_TASK, params![project])?))
+            })
+            .unwrap();
+        (eng, project, one, two)
+    }
+
+    /// A task of the project, and its number.
+    fn another(eng: &Engine, project: i64) -> i64 {
+        eng.db(|c| db::insert(c, A_TASK, params![project])).unwrap()
+    }
+
+    /// A link of two tasks as the page asks for it, and its number.
+    fn linked(eng: &Engine, from: i64, to: i64) -> i64 {
+        eng.add_link(from, &json!({"task": to, "as": "relates"}), "person")
+            .unwrap()["id"]
+            .as_i64()
+            .unwrap()
+    }
+
+    /// The numbers of the links in the table.
+    fn ids(eng: &Engine) -> Vec<i64> {
+        eng.db(|c| db::rows(c, "SELECT id FROM links", []))
+            .unwrap()
+            .iter()
+            .map(|r| r["id"].as_i64().unwrap())
+            .collect()
+    }
+
+    /// A link's number is given to no other link while Workroom lives on, also where its link went.
+    #[test]
+    fn a_removed_links_number_is_given_to_no_other_link() {
+        let dir = testdir::TestDir::new("wr", "links-number");
+        let (eng, project, one, two) = two_tasks(&dir);
+        let first = linked(&eng, one, two);
+        eng.remove_link(first, "person").unwrap();
+        // Two other tasks and a link of theirs, made after: a page a few seconds old reaches no such link.
+        let second = linked(&eng, another(&eng, project), another(&eng, project));
+        let why = eng.remove_link(first, "person").unwrap_err().text;
+        assert!(why.contains(&format!("no link {first}")), "{why}");
+        assert_ne!(second, first);
+    }
+
+    /// Each link of a new task has a number of its own, and one made after they all went has one too.
+    #[test]
+    fn a_new_tasks_links_have_numbers_of_their_own() {
+        let dir = testdir::TestDir::new("wr", "links-new");
+        let (eng, project, one, two) = two_tasks(&dir);
+        eng.links_of_new_task(another(&eng, project), &[one, two], false, "person")
+            .unwrap();
+        let given = ids(&eng);
+        assert_eq!(given.len(), 2);
+        assert_ne!(given[0], given[1]);
+        for id in &given {
+            eng.remove_link(*id, "person").unwrap();
+        }
+        // Another task's links, made by the same way after all of theirs went: no number given before comes again.
+        eng.links_of_new_task(another(&eng, project), &[one, two], false, "person")
+            .unwrap();
+        let again = ids(&eng);
+        assert_eq!(again.len(), 2);
+        for id in &again {
+            assert!(!given.contains(id), "{id} was given before");
+        }
+    }
+
+    /// A link of a task that begun from an earlier message has its number the same way.
+    #[test]
+    fn a_link_of_a_task_that_begun_from_one_has_a_number_of_its_own() {
+        let dir = testdir::TestDir::new("wr", "links-begun");
+        let (eng, project, one, two) = two_tasks(&dir);
+        let from = || begun_from::FromMessage {
+            task: eng.task(one).unwrap(),
+            message: 1,
+            data: json!({}),
+            nth: 1,
+            into: None,
+            turn: 0,
+            before: 0,
+            nothing_before: true,
+            commit: String::new(),
+        };
+        eng.keep_begun_from(two, Some(&from())).unwrap();
+        let begun = ids(&eng);
+        assert_eq!(begun.len(), 1);
+        eng.remove_link(begun[0], "person").unwrap();
+        // Another task begun from the same message: its link's number is not the one that went.
+        eng.keep_begun_from(another(&eng, project), Some(&from()))
+            .unwrap();
+        let again = ids(&eng);
+        assert_eq!(again.len(), 1);
+        assert_ne!(again[0], begun[0]);
+    }
+
+    /// Numbers asked for at the same time, each of its own thread: all of them different.
+    #[test]
+    fn numbers_asked_for_at_once_are_all_different() {
+        let given = std::sync::Mutex::new(Vec::new());
+        let start = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    let c = rusqlite::Connection::open_in_memory().unwrap();
+                    c.execute("CREATE TABLE links (id INTEGER PRIMARY KEY)", [])
+                        .unwrap();
+                    // Every thread asks only once all are there, so that they ask at once.
+                    start.wait();
+                    let own: Vec<i64> =
+                        (0..200).map(|_| new_number(&c, "links").unwrap()).collect();
+                    given.lock().unwrap().extend(own);
+                });
+            }
+        });
+        assert_eq!(given.lock().unwrap().len(), 1600);
+        let all: std::collections::HashSet<i64> = given.lock().unwrap().iter().copied().collect();
+        assert_eq!(all.len(), 1600);
     }
 }
