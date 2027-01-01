@@ -66,7 +66,7 @@ pub struct Goal {
 
 /// The folder of an organization's goals.
 pub fn goals_of(root: &Path, org: &str) -> PathBuf {
-    orgs::folder_of(root, org).join("goals")
+    orgs::part_of(root, org, "goals")
 }
 
 /// A word that can name a goal's file.

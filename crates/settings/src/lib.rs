@@ -760,20 +760,11 @@ impl Settings {
             (_, None) => Item::None,
         };
         match table {
-            None => {
-                self.doc[name] = item();
-            }
+            None => entries::set(self.doc.as_table_mut(), name, item()),
             Some(t) => {
                 // `[agent]` and `agent = { ... }` are both a table of settings; either is changed in place.
                 match self.doc.get_mut(t).and_then(Item::as_table_like_mut) {
-                    Some(table) => match new {
-                        Some(_) => {
-                            table.insert(name, item());
-                        }
-                        None => {
-                            table.remove(name);
-                        }
-                    },
+                    Some(table) => entries::set(table, name, item()),
                     None if new.is_none() => {}
                     None => {
                         let mut table = Table::new();
