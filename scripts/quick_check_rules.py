@@ -242,6 +242,7 @@ RULES = [
     (SRC + "agent_files.rs", "flow:orgs flow:step_options"),
     (SRC + "orgs.rs", "flow:org_edges page:orgs"),
     (SRC + "workspaces.rs", "unit:workroom flow:orgs flow:workspace_rules flow:workspace_set"),
+    (ENGINE + "half_saved.rs", "unit:workroom flow:budgets flow:mcp_tools"),
     (ENGINE + "holds.rs", "unit:workroom flow:workspace_rules flow:orgs"),
     (ENGINE + "workspaces.rs", "unit:workroom flow:orgs flow:workspace_set page:workspaces page:workspace-form"),
     (ENGINE + "for_project*", "unit:workroom flow:workspace_own flow:lead_choices flow:intake"),
