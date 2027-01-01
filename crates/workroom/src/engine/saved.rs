@@ -367,7 +367,7 @@ mod tests {
     }
 
     /// An engine with a hook `post`, a project and a task `t` in it.
-    fn with_a_task(dir: &testdir::TestDir) -> (Arc<Engine>, i64, i64) {
+    fn with_a_task(dir: &Path) -> (Arc<Engine>, i64, i64) {
         let folder = dir.join("p").to_string_lossy().into_owned();
         std::fs::create_dir(&folder).unwrap();
         let eng = engine_in(dir, &format!("[hooks.post]\nproject = \"{folder}\"\n"));
@@ -429,11 +429,77 @@ mod tests {
 
     /// The request `m1` to the hook `post`, signed with the key that holds now.
     fn sent(eng: &Engine) -> (u16, Value) {
-        let key = crate::hooks::read_key(&eng.home, "post").unwrap();
+        sent_with(eng, &[crate::hooks::read_key(&eng.home, "post").unwrap()])
+    }
+
+    fn sent_with(eng: &Engine, keys: &[Vec<u8>]) -> (u16, Value) {
         let at = now();
-        let signed = crate::hooks::sign(&key, "m1", at, b"{}");
+        let sign = |key: &Vec<u8>| crate::hooks::sign(key, "m1", at, b"{}");
+        let signed = keys.iter().map(sign).collect::<Vec<_>>().join(" ");
         let at = at.to_string();
         eng.hook_receive("post", Some("m1"), Some(&at), Some(&signed), b"{}")
+    }
+
+    /// The answer to a request that was let in at the door, and waited for its turn while `meanwhile` happened.
+    fn sent_before(eng: &Engine, keys: &[Vec<u8>], meanwhile: impl FnOnce()) -> u16 {
+        let asked = || lock(&eng.intake).counters.asked("post");
+        let (turn, before) = (lock(&eng.firing), asked());
+        std::thread::scope(|s| {
+            let request = s.spawn(|| sent_with(eng, keys).0);
+            while asked() == before {
+                assert!(!request.is_finished(), "it was refused at the door");
+            }
+            drop((meanwhile(), turn)); // In this order.
+            request.join().unwrap()
+        })
+    }
+
+    #[test]
+    fn a_request_is_checked_against_the_key_that_holds_when_its_turn_comes() {
+        for (signatures, answer, made, refused) in [(1, 401, 0, 1), (2, 200, 1, 0)] {
+            let dir = testdir::TestDir::new("wr", "saved-hook-turn");
+            let (eng, ..) = with_a_task(&dir);
+            let [old, new] = [(); 2].map(|_| crate::hooks::new_key().unwrap());
+            let write = |key| crate::hooks::write_key(&eng.home, "post", key).unwrap();
+            write(&old);
+            let keys = [&old, &new].map(|key| crate::hooks::key_bytes(key).unwrap());
+            let got = sent_before(&eng, &keys[..signatures], || write(&new));
+            let rows = ["tasks", "hook_seen"].map(|table| count(&eng, table));
+            assert_eq!((got, rows), (answer, [1 + made, made]));
+            assert_eq!(lock(&eng.intake).counters.of("post").refused, refused);
+            assert_eq!((sent(&eng).0, count(&eng, "tasks")), (200, 2));
+        }
+    }
+
+    #[test]
+    fn a_hook_keeps_its_key_until_it_is_removed() {
+        let Some(file) = crate::paths::folder_var("WORKROOM_CONFIG") else {
+            let dir = testdir::TestDir::new("wr", "saved-hook-twice"); // For a process of its own.
+            let ran = std::process::Command::new(std::env::current_exe().unwrap())
+                .arg("a_hook_keeps_its_key_until_it_is_removed")
+                .env("WORKROOM_CONFIG", dir.join("settings.toml"))
+                .output();
+            return assert!(format!("{ran:?}").contains("ok. 1 passed"), "{ran:?}");
+        };
+        let (eng, project, _) = with_a_task(file.parent().unwrap());
+        eng.new_hook_key("post").unwrap();
+        let key = || crate::hooks::read_key(&eng.home, "post").unwrap();
+        let (old, hook) = (key(), eng.agents().hooks["post"].clone());
+        let body = json!({"id": "post", "project_id": project});
+        let add = eng.add_hook(&body);
+        let save = eng.hook_save("post", Some(&hook), "hook.add"); // As two adds at once meet.
+        let refused = [add.unwrap_err().status, save.unwrap_err().status];
+        assert_eq!(
+            (refused, key() == old, sent(&eng).0),
+            ([409, 409], true, 200)
+        );
+        let answer = sent_before(&eng, &[old], || drop(eng.remove_hook("post").unwrap()));
+        let unknown = lock(&eng.intake).counters.of(crate::hooks::UNKNOWN);
+        assert_eq!((answer, count(&eng, "tasks"), unknown.refused), (401, 2, 1));
+        // A key left over is not the new hook's.
+        crate::hooks::write_key(&eng.home, "post", &crate::hooks::new_key().unwrap()).unwrap();
+        eng.add_hook(&body).unwrap();
+        assert_eq!(crate::hooks::read_key(&eng.home, "post"), None);
     }
 
     #[test]

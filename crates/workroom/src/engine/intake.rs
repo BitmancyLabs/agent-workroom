@@ -76,7 +76,7 @@ pub(super) struct Intake {
     timers: HashMap<String, Timer>,
     /// Schedules whose last firing was skipped for an item that has not ended: the skip is recorded once.
     skipping: HashSet<String>,
-    counters: hooks::Counters,
+    pub(super) counters: hooks::Counters,
 }
 
 /// When a schedule fires next, and for which cron line and zone that was worked out.
@@ -648,7 +648,7 @@ impl Engine {
     }
 
     /// Write a hook's table to the settings file, or take it out, and say so in the record.
-    fn hook_save(&self, id: &str, new: Option<&HookText>, action: &str) -> R<()> {
+    pub(super) fn hook_save(&self, id: &str, new: Option<&HookText>, action: &str) -> R<()> {
         // The organization's files first, then the settings file, as every change that needs both takes them: its workflow
         // is not given to another workspace between this look and the save (`given.rs`).
         let _files = lock(&agents_page::SAVING_ORG_FILES);
@@ -673,6 +673,8 @@ impl Engine {
                     ),
                 ))
             }
+            // A key left by a hook of this name that was taken out of the file by hand is not this one's.
+            ("hook.add", None) => hooks::remove_key(&self.home, id),
             ("hook.change" | "hook.remove", None) => return Err(not_found("hook", id)),
             _ => {}
         }
@@ -715,8 +717,6 @@ impl Engine {
         }
         let hook = self.hook_from(body, None)?;
         self.hook_save(&id, Some(&hook), "hook.add")?;
-        // A key left by a hook of this name that was taken out of the file by hand is not this one's.
-        hooks::remove_key(&self.home, &id);
         self.emit(0, 0, "state", json!({"hook": id}));
         Ok(json!({"ok": true, "hook": self.hook_json(&id, &hook)}))
     }
@@ -803,17 +803,14 @@ impl Engine {
         }))
     }
 
-    /// `POST /hooks/ID`: a request from outside. Gives the answer's status and body. See the head of this file
-    /// for what is promised; the order here is the order of the guards.
-    pub fn hook_receive(
+    /// The hook and the time of a request its key signed, by what holds now; else the refusal, counted. It came at `at`.
+    fn hook_let_in(
         &self,
         id: &str,
-        msg_id: Option<&str>,
-        timestamp: Option<&str>,
-        signatures: Option<&str>,
+        (msg_id, timestamp, signatures): (Option<&str>, Option<&str>, Option<&str>),
         body: &[u8],
-    ) -> (u16, Value) {
-        let at = now();
+        at: i64,
+    ) -> Result<(HookText, i64), (u16, Value)> {
         let hook = Some(id)
             .filter(|id| hooks::id_ok(id))
             .and_then(|id| self.agents().hooks.get(id).cloned());
@@ -822,11 +819,11 @@ impl Engine {
         let refuse = |why: &'static str| {
             lock(&self.intake).counters.refused(name, why, at);
             // The same words whatever was wrong: a sender without the key learns nothing from them.
-            (401, json!({"error": "not taken"}))
+            Err((401, json!({"error": "not taken"})))
         };
         if body.len() > hooks::MAX_BODY {
             lock(&self.intake).counters.refused(name, "too large", at);
-            return (413, json!({"error": "the request is too large"}));
+            return Err((413, json!({"error": "the request is too large"})));
         }
         let Some(hook) = hook else {
             return refuse("no such hook");
@@ -840,6 +837,24 @@ impl Engine {
             Err(Bad::Time) => return refuse("time"),
             Err(Bad::Signature) => return refuse("signature"),
         };
+        Ok((hook, sent))
+    }
+
+    /// `POST /hooks/ID`: a request from outside. Gives the answer's status and body. See the head of this file
+    /// for what is promised; the order here is the order of the guards.
+    pub fn hook_receive(
+        &self,
+        id: &str,
+        msg_id: Option<&str>,
+        timestamp: Option<&str>,
+        signatures: Option<&str>,
+        body: &[u8],
+    ) -> (u16, Value) {
+        let at = now();
+        let look = || self.hook_let_in(id, (msg_id, timestamp, signatures), body, at);
+        if let Err(refused) = look() {
+            return refused;
+        }
         // Only a request signed with the hook's key counts toward its limit, so that requests without the key,
         // however many, never keep the real sender out.
         if !lock(&self.intake).counters.admit(id, at) {
@@ -853,6 +868,11 @@ impl Engine {
         // From here on the sender holds the key. One request at a time: the look for its id and the making of
         // its item are one step.
         let _one = lock(&self.firing);
+        // What holds now lets it in and says where its item goes: the key or the hook may have changed while it waited.
+        let (hook, sent) = match look() {
+            Ok(now) => now,
+            Err(refused) => return refused,
+        };
         // This request's own, it may be, which goes together with the id it was taken under.
         if self.unsaved.waits(new_task::NOT_MADE) {
             let why =

@@ -1,0 +1,1 @@
+- A webhook's request is checked against the hook and the key that hold when it is taken in.

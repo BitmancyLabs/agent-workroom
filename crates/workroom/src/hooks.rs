@@ -213,6 +213,12 @@ impl Counters {
         true
     }
 
+    /// How many requests stand in the hook's minute.
+    #[cfg(test)]
+    pub fn asked(&self, hook: &str) -> usize {
+        self.asked.get(hook).map_or(0, VecDeque::len)
+    }
+
     pub fn refused(&mut self, hook: &str, why: &'static str, now: i64) {
         let c = self.counts.entry(hook.to_string()).or_default();
         c.refused += 1;
