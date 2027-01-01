@@ -1,7 +1,7 @@
 // The page's helpers that need no browser, judged here in Node: each file of web-app/src/lib named below is made
 // JavaScript with the TypeScript the page is built with, then imported. A file named here imports packages only (from
 // web-app/node_modules, where the JavaScript is written), not other files of the page.
-// fits: crates/workroom/web-app/src/lib/accountForm.ts crates/workroom/web-app/src/lib/accountSave.ts crates/workroom/web-app/src/lib/modelServer.ts
+// fits: crates/workroom/web-app/src/lib/accountForm.ts crates/workroom/web-app/src/lib/accountSave.ts crates/workroom/web-app/src/lib/modelServer.ts crates/workroom/web-app/src/lib/agentDraft.ts crates/workroom/web-app/src/lib/agentRuns.ts
 //   node web-lib.mjs                       (after `npm ci` in crates/workroom/web-app)
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -1868,6 +1868,176 @@ try {
     const { calls } = fake([{ error: "The name is taken." }]);
     const end = await saveRules.saveAccount({ form: f, account: null, kinds, apis, start, calls, chosen: { kind: "save", offer: true, useIt: false } });
     assert.deepEqual(end, { how: "refused", words: "The name is taken." });
+  });
+  // The rules of an agent's form (lib/agentDraft.ts) and of what it can be set to run as (lib/agentRuns.ts): the rules
+  // of pages/AgentPanel.tsx, judged without a browser.
+  const draftRules = await load("agentDraft");
+  const runRules = await load("agentRuns", { "./accounts": 'export * from "./accounts.mjs";' });
+  const anAccount = (id, extra) => ({ id, label: id, kind: "claude", kind_name: "Claude Code", default: false, program: "claude", found: true,
+    version: "1.0", version_error: null, login_dir: null, sign_in_file: null, signed_in: "yes", base_url: null, api: null, api_name: null,
+    key_header: null, context_tokens: null, key: null, usage: { known: false }, sign_in_method: null, expires: null, sign_in_unknown_why: null,
+    sign_in_command: null, offered: true, always_offered: false, ...extra });
+  // Accounts, all offered and installed: `claude` (Claude Code's own login, the default and the one new work runs as),
+  // `codex` (Codex's own login, the default) and `work` (a second login of Claude Code).
+  const signedIn = anAccount("claude", { default: true, always_offered: true, new_work_default: true });
+  const notSigned = { ...signedIn, signed_in: "no", sign_in_command: "claude login" };
+  const codexA = anAccount("codex", { kind: "codex", kind_name: "Codex", default: true, program: "codex" });
+  const workA = anAccount("work");
+  const accs = [notSigned, codexA, workA];
+  // The worked examples' accounts answering: claude is not signed in, work is, and codex is not either -- preferredLogin
+  // takes the first signed-in login, whatever its kind, so the login new work runs as is `work`.
+  const accsAt = [notSigned, { ...codexA, signed_in: "no" }, workA];
+  const KINDS = [{ kind: "claude", name: "Claude Code" }, { kind: "codex", name: "Codex" }, { kind: "pi", name: "Pi", needs_model_server: true }];
+  const agentFile = { id: "a", name: "A", about: "Old", kind: "claude", account: "", model: "", effort: "", mode: "", tools: [], instructions: "Old", workspace: "" };
+  check("a new agent's form stands at the blank program until the programs answer, then at the login new work runs as", () => {
+    const first = draftRules.firstOf(null, { begun: "ws" });
+    assert.deepEqual(first, { ...draftRules.BLANK, workspace: "ws" });
+    assert.equal(first.kind, "claude");
+    assert.equal(first.account, "");
+    assert.deepEqual(draftRules.keptOf(first, first, { isNew: true, chose: false }), {});
+    // The programs answer, and codex is this machine's default.
+    const onCodex = draftRules.onDefault(first, "codex");
+    assert.equal(onCodex.kind, "codex");
+    assert.equal(onCodex.account, "");
+    assert.deepEqual(draftRules.keptOf(first, onCodex, { isNew: true, chose: false }), {});
+    // A model or a thinking level the person has picked: nothing of it is moved.
+    assert.equal(draftRules.onDefault({ ...first, model: "sonnet" }, "codex").kind, "claude");
+    assert.equal(draftRules.onDefault({ ...first, account: "work" }, "codex").kind, "claude");
+    // The accounts answer, and the form moves to the login new work runs as.
+    const preferred = accounts.preferredLogin(accsAt);
+    assert.equal(preferred.id, "work");
+    const onWork = draftRules.onAccounts(onCodex, preferred);
+    assert.equal(onWork.kind, "claude");
+    assert.equal(onWork.account, "work");
+    // All through this nothing counts as changed, and nothing is kept as unsaved.
+    assert.deepEqual(draftRules.keptOf(first, onWork, { isNew: true, chose: false }), {});
+    // An agent that is there: the accounts' answer leaves its file alone.
+    assert.equal(draftRules.firstOf(agentFile, { begun: "", newWork: { kind: "claude", id: "work" } }).instructions, "Old");
+  });
+  check("a new agent keeps its model, and with it how it runs as, when the accounts answer", () => {
+    // Model "sonnet" picked at claude with no account, nothing else; then the accounts answer.
+    const first = draftRules.firstOf(null, { begun: "" });
+    const d = { ...first, model: "sonnet" };
+    const stayed = draftRules.onAccounts(d, accounts.preferredLogin(accsAt));
+    // It stays at claude, account "".
+    assert.equal(stayed.kind, "claude");
+    assert.equal(stayed.account, "");
+    // Kept as unsaved: the model, and with it kind "claude" and account "".
+    assert.deepEqual(draftRules.keptOf(first, stayed, { isNew: true, chose: false }), { model: "sonnet", kind: "claude", account: "" });
+  });
+  check("the same tools in another order are no change, and the file's own messages and suggests stand as the menu's empty", () => {
+    const d = draftRules.draftOf({ ...agentFile, tools: ["b", "a"], messages: "both", suggests: "self" });
+    assert.equal(d.messages, "");
+    assert.equal(d.suggests, "");
+    assert.ok(draftRules.same(d, { ...d, tools: ["a", "b"] }));
+    assert.deepEqual(draftRules.changes(d, { ...d, tools: ["a", "b"] }), {});
+    assert.equal(draftRules.same(d, { ...d, model: "sonnet" }), false);
+  });
+  check("the person's changes go on the file that changed meanwhile, and what is kept says only what they changed", () => {
+    const first = draftRules.draftOf(agentFile);
+    const mine = { ...first, instructions: "Mine" };
+    // The file changes in `about`: the form has the newer `about` and "Mine", and only the instructions are kept.
+    const newer = draftRules.draftOf({ ...agentFile, about: "New" });
+    assert.deepEqual(draftRules.putOn(newer, first, mine), { ...newer, instructions: "Mine" });
+    assert.deepEqual(draftRules.keptOf(newer, { ...newer, instructions: "Mine" }, { isNew: false, chose: false }), { instructions: "Mine" });
+    // The file changes in the instructions too: "Mine" stays on it, and counts as changed.
+    const theirs = draftRules.draftOf({ ...agentFile, instructions: "Theirs" });
+    assert.deepEqual(draftRules.putOn(theirs, first, mine), { ...theirs, instructions: "Mine" });
+    assert.deepEqual(draftRules.keptOf(theirs, mine, { isNew: false, chose: false }), { instructions: "Mine" });
+    // The file says "Mine" itself: nothing is changed, and nothing is kept.
+    assert.deepEqual(draftRules.keptOf(draftRules.draftOf({ ...agentFile, instructions: "Mine" }), mine, { isNew: false, chose: false }), {});
+    // Something kept as unsaved (`about` "Kept") for an agent whose file has newer instructions now: opened, the form
+    // has the kept `about` and the newer instructions.
+    const newerFile = draftRules.draftOf({ ...agentFile, instructions: "Newer" });
+    assert.deepEqual(draftRules.opened(newerFile, { about: "Kept" }), { ...newerFile, about: "Kept" });
+  });
+  check("what a save sends trims what was typed, and names the workspace, messages and suggests only when they apply", () => {
+    const d = { ...draftRules.BLANK, name: "  A  ", about: " about ", model: " sonnet ", workspace: "ws" };
+    const body = draftRules.saveBody(d, { start: null, messagesKnown: false, suggests: ["self", "org"] });
+    assert.equal(body.name, "A");
+    assert.equal(body.about, "about");
+    assert.equal(body.model, "sonnet");
+    assert.equal(body.workspace, "ws");
+    assert.equal("messages" in body, false);
+    assert.equal(body.suggests, "");
+    // The file's workspace: in only when it differs, also when it is taken back to "".
+    const start = { ...agentFile, workspace: "ws" };
+    assert.equal("workspace" in draftRules.saveBody({ ...d, workspace: "ws" }, { start, messagesKnown: true, suggests: [] }), false);
+    assert.equal(draftRules.saveBody({ ...d, workspace: "" }, { start, messagesKnown: true, suggests: [] }).workspace, "");
+    // The messages key only where the page knows that choice.
+    assert.equal(draftRules.saveBody(d, { start, messagesKnown: true, suggests: [] }).messages, "");
+    // `suggests` only when there are such words: none here, so the key is not in.
+    assert.equal("suggests" in draftRules.saveBody(d, { start: null, messagesKnown: false, suggests: [] }), false);
+    // A new agent with no workspace: the key is not in.
+    assert.equal("workspace" in draftRules.saveBody({ ...draftRules.BLANK, workspace: "" }, { start: null, messagesKnown: false, suggests: [] }), false);
+  });
+  check("what can be picked under \"Runs as\": the logins of this machine, and the file's own when this machine does not list it", () => {
+    assert.equal(runRules.readyOf({ kind: "claude", account: "ghost" }, accs).words, "Account not known");
+    assert.equal(runRules.readyOf({ kind: "claude", account: "" }, undefined), null);
+    // Account "old", not among the accounts: one choice more, at the end.
+    const opts = runRules.runsOptionsOf({ kind: "claude", account: "old" }, accs, KINDS);
+    const last = opts[opts.length - 1];
+    assert.equal(last.value, "old");
+    assert.equal(last.label, "old");
+    assert.equal(last.description, "Not in this machine’s settings");
+    // A kind that runs only on a model server, with no account; and a kind Accounts doesn't list.
+    assert.equal(runRules.runsOptionsOf({ kind: "pi", account: "" }, accs, KINDS).at(-1).description, "Runs only on a model server of yours: pick one of its accounts");
+    assert.equal(runRules.runsOptionsOf({ kind: "codex", account: "" }, [notSigned, workA], KINDS).at(-1).description, "Not on this machine");
+    // While the accounts have not answered: that one choice alone, with no description.
+    const alone = runRules.runsOptionsOf({ kind: "claude", account: "" }, undefined, KINDS);
+    assert.equal(alone.length, 1);
+    assert.equal(alone[0].description, undefined);
+  });
+  check("a pick under \"Runs as\" keeps the model for the same program, empties it for another, and does nothing for an id Accounts does not list", () => {
+    const first = draftRules.firstOf(null, { begun: "" });
+    const atOwn = { ...first, model: "sonnet", effort: "low" };
+    // `work`, the same program: the model and the thinking level are not in the pick, so they stay.
+    assert.deepEqual(runRules.pickOf("work", atOwn, accs), { account: "work" });
+    // `codex`, another program: kind and account come with it, the model and the level empty.
+    assert.deepEqual(runRules.pickOf("codex", atOwn, accs), { kind: "codex", account: "", model: "", effort: "" });
+    // An id that Accounts doesn't list changes nothing.
+    assert.equal(runRules.pickOf("ghost", atOwn, accs), null);
+    assert.equal(runRules.pickOf("work", atOwn, undefined), null);
+    // Kept as unsaved: kind "codex", account "". Closed by going to another page and opened again: codex still, and
+    // the person has chosen how it thinks, so the accounts' answer no longer moves it.
+    const kept = draftRules.keptOf(first, { ...atOwn, ...runRules.pickOf("codex", atOwn, accs) }, { isNew: true, chose: true });
+    assert.deepEqual(kept, { kind: "codex", account: "" });
+    assert.equal(draftRules.choseBefore(kept), true);
+    assert.deepEqual(draftRules.opened(first, kept), { ...first, kind: "codex", account: "" });
+  });
+  check("a model and a thinking level the program no longer offers stay as the last choice, and the model is said gone only where the program lists models", () => {
+    const claudeProg = { found: true, models: [{ value: "", name: "" }, { value: "sonnet", name: "Sonnet" }], efforts: ["low", "high"] };
+    const codexProg = { found: true, models: [], efforts: [] };
+    const opts = runRules.modelOptionsOf("gone-1", claudeProg);
+    assert.equal(opts.at(-1).value, "gone-1");
+    assert.equal(opts.at(-1).description, "As its file names it");
+    assert.deepEqual(opts.map((o) => o.value), ["", "sonnet", "gone-1"]);
+    assert.ok(runRules.modelGone("gone-1", undefined, claudeProg));
+    assert.ok(runRules.modelGone("gone-1", { model: null }, claudeProg));
+    // The account has a model of its own: not said to be gone.
+    assert.equal(runRules.modelGone("gone-1", { model: "theirs" }, claudeProg), false);
+    // A program that lists no models: not said to be gone.
+    assert.equal(runRules.modelGone("gone-1", undefined, codexProg), false);
+    // With codex, which lists no models: "gone-1" stays a choice, with the same description.
+    assert.deepEqual(runRules.modelOptionsOf("gone-1", codexProg).map((o) => o.value), ["", "gone-1"]);
+    assert.equal(runRules.modelOptionsOf("gone-1", codexProg).at(-1).description, "As its file names it");
+    // "max" stays the last choice with claude, whose own efforts are low and high.
+    assert.deepEqual(runRules.effortOptionsOf("max", claudeProg, ["low", "medium"]).map((o) => o.value), ["", "low", "high", "max"]);
+    // The thinking levels are those of the choices when the program names none; its own when it does.
+    assert.deepEqual(runRules.effortOptionsOf("max", codexProg, ["low", "medium"]).map((o) => o.value), ["", "low", "medium", "max"]);
+    assert.equal(runRules.effortOptionsOf("max", codexProg, ["low", "medium"]).at(-1).description, "As its file names it");
+    assert.deepEqual(runRules.effortOptionsOf("", claudeProg, ["low", "medium"]).map((o) => o.value), ["", "low", "high"]);
+  });
+  check("the sentence under \"Runs as\" says what it runs, whether it is here and signed in, and where another login comes from", () => {
+    const d = { kind: "claude", account: "" };
+    const prog = { found: true };
+    assert.equal(runRules.runsHelpOf(d, [signedIn], prog, KINDS, null), "It runs Claude Code. Accounts adds another login, key or model server.");
+    assert.equal(runRules.runsHelpOf(d, [notSigned], prog, KINDS, null), "It runs Claude Code. Sign it in: claude login. Accounts adds another login, key or model server.");
+    assert.equal(runRules.runsHelpOf(d, [{ ...signedIn, found: false }], prog, KINDS, null), "It runs Claude Code. It is not installed on this machine: see Agent programs below. Accounts adds another login, key or model server.");
+    // The account this machine does not list, and the program not found: the program's own place is asked.
+    assert.equal(runRules.runsHelpOf(d, [], { found: false }, KINDS, null), "It runs Claude Code. It is not installed on this machine: see Agent programs below. Accounts adds another login, key or model server.");
+    // Accounts that failed to load: its words alone.
+    assert.equal(runRules.runsHelpOf(d, [signedIn], prog, KINDS, "no answer"), "Accounts didn’t load: no answer");
   });
   // The theme's role classes the page's source uses are built into ui.css: a class with no rule draws nothing (a
   // status pill with no fill) and nothing else says so.
