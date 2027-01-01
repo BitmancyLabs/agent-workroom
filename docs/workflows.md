@@ -434,9 +434,18 @@ machine or in the project's CI), so the command stands in one place:
 ```
 
 - **It is about the work the last step left**: the item's last commit. A check that runs on that commit already is
-  waited for, and one that ran on it before with the same command is used and not run again. Otherwise it starts now,
+  waited for, and one that ran on it before with the same command is used and not run again, but for a failure that was
+  followed already (the next point). Otherwise it starts now,
   also in a project whose check runs only when you ask or at Finish: what a quick check said is no result here. When the work changes meanwhile, the old result moves nothing
   and the changed work is checked. Run this step again uses no result that was there before.
+- **A failure that was followed is looked at once more.** A check can fail for a reason that is not the work's: a test that
+  goes by the clock, a service that was away. So where the workflow has followed a check that did not pass, and the item
+  comes to such a step again with the same commit and the same command, the check runs once more, and what it says then
+  counts. The conversation says that it does. When it passes then, both results are named there, so you see that it may
+  fail by chance; when it fails again, the next agent is told that it failed twice, and that result is used from then on. A
+  run that was stopped or cut is no second one. A check that failed at Finish, and that the workflow
+  followed (below), counts here as any other. One that fails online is no result of the project's check, and this rule
+  does not touch it.
 - **What it said goes to the next step's agent**, as a command's output does: that it passed, or the tests that failed
   and the end of what it wrote. `show: [check]` tells it to any other step's agent, a reviewer say.
 - **`not-run` is not about the work.** The sandbox could not be made, the program is not there, the CI gave no answer,
@@ -560,8 +569,8 @@ that settle it, and whichever of the two says one of them first ends the other:
 ```
 
 - **The check says one of the words**: the agent's turn is ended, with whatever it had not said yet and any question it waited
-  with, and the item goes where that word leads. An agent that waits in line for room is not started, and neither is one whose commit the check had
-  looked at before. What the turn cost until then counts as always.
+  with, and the item goes where that word leads. An agent that waits in line for room is not started, and neither is one for whose commit an
+  earlier result of the check still counts. What the turn cost until then counts as always.
 - **The agent says one of them**: the item goes where the word leads, and the check is stopped. It then says nothing of the
   work, neither that it passed nor that it failed: a later step that waits for the check of the same commit runs it anew. A
   check you asked for yourself goes on, and the item does not wait for it. In the project's CI on GitHub, what still runs of
@@ -633,6 +642,8 @@ steps:
   needs it whatever the quick check said, also where `nothing-found` leads to the last step. The next agent is told that it was the quick one.
 - **One work gets one run.** Where Workroom runs the quick check by itself after each turn, the step waits for that run, or
   takes what it said if it has ended on this very work. Otherwise the step starts one, whatever is chosen under When it runs.
+  One that did not end with `nothing-found`, and that the workflow has followed already, is made once more, as the
+  [project's check](#the-projects-check-in-a-step) is.
 - **In all else it is as `run_check`**: newer work is looked at anew, and a restart, a pause, Stop waiting, `stop_rest_on`, the
   tries and the line of heavy commands work the same. Beside an agent `nothing-found` is no outcome, as `ok` is none there.
 - **A step has one of the two beside its agent.** To wait for both, give the other a step of its own.

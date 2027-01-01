@@ -94,12 +94,18 @@ try {
   ok((await standing()) === "Waiting for you to look it over", "and so do the Details", await standing());
   await w.shot("check-step-failed.png");
 
-  // The person stops a wait: the item stays, says so, and offers to run the step again.
+  // The same work comes into the step again: its failure was followed already, so the check runs once more, and that counts.
+  const first = (await item(id)).check.id;
   await post(`/api/tasks/${id}/move`, { step: "check" });
-  await waitFor(async () => (await item(id)).workflow.step.id !== "check" || (await item(id)).workflow.running, "the step to be entered");
-  await waitFor(async () => (await item(id)).workflow.step.id === "decide" && !(await item(id)).workflow.busy, "the kept result to be followed");
+  await w.openGate(id);
+  await waitFor(async () => (await item(id)).workflow.step.id === "decide" && !(await item(id)).workflow.busy, "the second run's result to be followed");
+  const again = await item(id);
+  const followed = again.events.filter((e) => e.kind === "workflow" && e.data.check).map((e) => e.data.check);
+  ok(again.check.id !== first && followed.join() === `${first},${again.check.id}`, "moved back with the same work, the item follows a second run of the check, not the kept result", JSON.stringify([first, again.check.id, followed]));
   // The page too: the button of the wait that has just ended goes with it.
   await b.wait("#t-flow [data-outcome=again]", 20000);
+
+  // The person stops a wait: the item stays, says so, and offers to run the step again.
   await post(`/api/projects/${pid}/check-command`, { command: "sleep 600" });
   await post(`/api/tasks/${id}/move`, { step: "check" });
   await b.wait("#t-flow-stop-wait", 20000);
