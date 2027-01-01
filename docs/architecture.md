@@ -399,6 +399,8 @@ copy of your files. What it wrote comes back through one checked path, and you r
    holds nothing does not stand in the way of that (`check::nobodys`).
    A run goes on by itself (`engine/check_line.rs`): the call that asked for it comes back once the work copy was read
    and 3 more seconds passed, with the result or with the run's number, and the agent gets the result with `wait_for`.
+   A wait for a run also comes back when another run that the agent asked for in the same turn has ended without passing
+   and no answer has told it so yet, and names that run: Claude Code gives the answers of a step only when the last is back.
    Runs of one task use the same folders, so they go one after the other; one asked for while another goes waits in
    line, and the agent is told so at once, and behind which. A run that still waits when the turn ends is not made; one
    that goes ends by itself, and the next turn can still ask for its result. When a person stops the agent, or finishes or

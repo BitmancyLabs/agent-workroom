@@ -64,9 +64,14 @@ pub(super) fn wait_tool(runs: bool, messages: bool, calls: bool, most: i64) -> V
         properties["call"] =
             json!({"type": "integer", "description": "the call's number, as the tool gave it"});
     }
+    let beside = if runs {
+        " A wait for a run also comes back when another of your runs has ended without passing, and says which."
+    } else {
+        ""
+    };
     json!({
         "name": "wait_for",
-        "description": format!("Wait for something slow you asked for before: {}. Give one. It comes back as soon as it is there, or after {most} seconds saying that it is not over yet; then call it again. Call it when you have nothing else to do: calls you make after it in the same step may wait until it is back.", what.join(", or ")),
+        "description": format!("Wait for something slow you asked for before: {}. Give one. It comes back as soon as it is there, or after {most} seconds saying that it is not over yet; then call it again.{beside} Call it when you have nothing else to do: calls you make after it in the same step may wait until it is back.", what.join(", or ")),
         "inputSchema": {"type": "object", "properties": properties, "additionalProperties": false},
     })
 }
@@ -102,7 +107,7 @@ impl Engine {
         match (of("run"), of("message"), of("call")) {
             (Some(n), None, None) => {
                 let most = Duration::from_secs(seconds as u64);
-                let (text, state) = self.wait_for_run(task_id, n, most, &caller)?;
+                let (text, state) = self.wait_for_run((task_id, turn_id), n, most, &caller)?;
                 Ok(Waited {
                     text,
                     run: Some((n, state)),
@@ -178,6 +183,13 @@ mod tests {
         let one = wait_tool(false, true, false, 50);
         assert!(props(&one)["run"].is_null() && props(&one)["seconds"]["maximum"] == 50);
         assert!(props(&one)["call"].is_null());
+        let says = |t: &Value| {
+            t["description"]
+                .as_str()
+                .unwrap()
+                .contains("another of your runs")
+        };
+        assert!(says(&both) && !says(&one));
         assert!(props(&wait_tool(false, false, true, 50))["call"].is_object());
     }
 }
