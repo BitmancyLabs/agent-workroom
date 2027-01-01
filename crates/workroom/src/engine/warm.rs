@@ -119,18 +119,8 @@ pub(super) fn start(run: fence::session::Run) -> Result<Program, String> {
     let tail = Arc::new(Mutex::new(String::new()));
     let tail2 = tail.clone();
     let errors = std::thread::spawn(move || {
-        let Some(stderr) = stderr else { return };
-        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-            let mut t = lock(&tail2);
-            t.push_str(&line);
-            t.push('\n');
-            if t.len() > 6000 {
-                let mut cut = t.len() - 4000;
-                while !t.is_char_boundary(cut) {
-                    cut += 1;
-                }
-                t.drain(..cut);
-            }
+        if let Some(stderr) = stderr {
+            read_errors(stderr, &tail2);
         }
     });
     Ok(Program {
@@ -143,6 +133,23 @@ pub(super) fn start(run: fence::session::Run) -> Result<Program, String> {
         run,
         scratch: None,
     })
+}
+
+/// Keep the end of what a program writes as its errors, until it ends. A line that is not UTF-8 is read like any other: once
+/// nobody read on, the program would wait for ever with its errors unread.
+fn read_errors(from: impl Read, tail: &Mutex<String>) {
+    for line in BufReader::new(from).split(b'\n').map_while(Result::ok) {
+        let mut t = lock(tail);
+        t.push_str(String::from_utf8_lossy(&line).trim_end_matches('\r'));
+        t.push('\n');
+        if t.len() > 6000 {
+            let mut cut = t.len() - 4000;
+            while !t.is_char_boundary(cut) {
+                cut += 1;
+            }
+            t.drain(..cut);
+        }
+    }
 }
 
 /// A program kept ready after its turn, held still.
@@ -359,8 +366,18 @@ impl Engine {
 
 #[cfg(test)]
 mod tests {
-    use super::key_of;
+    use super::{key_of, read_errors};
     use std::ffi::OsString;
+
+    #[test]
+    fn a_programs_errors_are_read_on_after_a_line_that_is_no_text() {
+        let tail = std::sync::Mutex::default();
+        read_errors(&b"first\r\nbad \xff line\nl\xc3\xa4st"[..], &tail);
+        assert_eq!(
+            *tail.lock().unwrap(),
+            "first\nbad \u{fffd} line\nl\u{e4}st\n"
+        );
+    }
 
     #[test]
     fn a_programs_key_leaves_out_only_the_conversation_it_resumed() {

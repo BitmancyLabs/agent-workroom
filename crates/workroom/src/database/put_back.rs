@@ -1180,10 +1180,11 @@ pub fn put_back(home: &Path, copy: &Copy, now: i64) -> Result<Done, String> {
     }
     // Only now is the old file let go: until here it kept a Workroom that starts from opening it.
     drop(present);
-    let removed = copies::going(home);
-    copies::keep_newest(home);
+    let aside = there.then_some(aside);
+    let removed = copies::going(home, aside.as_deref());
+    removed.iter().for_each(|name| copies::forget(home, name));
     Ok(Done {
-        aside: there.then_some(aside),
+        aside,
         unread,
         anchors,
         removed,

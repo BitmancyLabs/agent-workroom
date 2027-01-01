@@ -43,6 +43,10 @@ use crate::workflows::{self, Schedule};
 /// How late a firing may be and still happen. Later than this it is let pass.
 pub(crate) const GRACE: i64 = 5 * 60;
 
+/// How much a clock may be put back in all, since a schedule's time fired, for that time to stay done. After more it was
+/// a wrong clock that the time fired by, and the right time is still to come.
+const PUT_BACK: i64 = 15 * 60;
+
 /// What coming into a step does to an item: `starts` when its `enter` list does work (an agent, a command, a move,
 /// new items), `asks` when it only waits for the person, `nothing` when it has none.
 fn then_of(step: Option<&workflows::Step>) -> &'static str {
@@ -82,6 +86,23 @@ struct Timer {
     next: Option<i64>,
     /// The last time that was let pass, when one was.
     missed: Option<i64>,
+    /// What the clock said at the last look, and the time that fired last: it fires no more.
+    seen: i64,
+    done: Option<i64>,
+    /// How much was taken back from the clock since then, all corrections together.
+    back: i64,
+}
+
+impl Timer {
+    /// The clock was put back: the next time is worked out from what it says now. A time that fired does not fire
+    /// again when only a little was taken back; after more, the clock was wrong when it fired. One that was only let
+    /// pass is still to come.
+    fn clock_went_back(&mut self, now: i64, next_after: impl Fn(i64) -> Option<i64>) {
+        self.back += self.seen - now;
+        self.done = self.done.filter(|_| self.back <= PUT_BACK);
+        self.next = next_after(self.done.map_or(now, |done| done.max(now)));
+        self.missed = self.missed.filter(|missed| *missed <= now);
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -92,34 +113,45 @@ enum Due {
 }
 
 /// One look at the clock for one schedule. A schedule seen for the first time, or whose line changed, gets its
-/// next time from now on: nothing before now is owed.
+/// next time from now on: nothing before now is owed. Of several times that passed since the last look, the newest
+/// fires when it is no older than `GRACE`, and the others are let pass.
 fn look(
     timer: &mut Option<Timer>,
     spec: &str,
     now: i64,
     next_after: impl Fn(i64) -> Option<i64>,
 ) -> Due {
-    match timer {
-        Some(t) if t.spec == spec => match t.next {
-            Some(at) if at <= now => {
-                t.next = next_after(now);
-                if now - at > GRACE {
-                    t.missed = Some(at);
-                    Due::Missed(at)
-                } else {
-                    Due::Fire(at)
-                }
-            }
-            _ => Due::No,
-        },
-        _ => {
-            *timer = Some(Timer {
-                spec: spec.to_string(),
-                next: next_after(now),
-                missed: None,
-            });
-            Due::No
-        }
+    let Some(t) = timer.as_mut().filter(|t| t.spec == spec) else {
+        *timer = Some(Timer {
+            spec: spec.to_string(),
+            next: next_after(now),
+            missed: None,
+            seen: now,
+            done: None,
+            back: 0,
+        });
+        return Due::No;
+    };
+    if now < t.seen {
+        t.clock_went_back(now, &next_after);
+    }
+    t.seen = now;
+    let Some(at) = t.next.filter(|at| *at <= now) else {
+        return Due::No;
+    };
+    let later = |t: &i64| next_after(*t).filter(|next| *next <= now);
+    let newest = std::iter::successors(later(&at.max(now - GRACE - 1)), later)
+        .last()
+        .unwrap_or(at);
+    t.next = next_after(now);
+    if newest > at || now - at > GRACE {
+        t.missed = Some(at);
+    }
+    if now - newest > GRACE {
+        Due::Missed(at)
+    } else {
+        (t.done, t.back) = (Some(newest), 0);
+        Due::Fire(newest)
     }
 }
 
@@ -992,5 +1024,139 @@ mod tests {
         // The line was changed in its file: the next time is worked out again, and nothing is owed.
         assert_eq!(look(&mut timer, "b", noon + 9 * 3600, next), Due::No);
         assert_eq!(timer.as_ref().unwrap().next, Some(noon + 10 * 3600));
+    }
+
+    /// docs/workflows.md: a time is let pass when it "is more than five minutes old when it next looks".
+    #[test]
+    fn after_a_sleep_a_time_of_two_minutes_ago_fires_though_older_ones_passed() {
+        let line = Cron::parse("0 9 * * *").unwrap();
+        let next = |t: i64| line.next_after(t, &jiff::tz::TimeZone::UTC);
+        let nine = |day| cron::utc(2026, 3, day, 9, 0);
+        let mut timer = None;
+        // Seen on Friday; the lid is closed until Monday, 09:02.
+        assert_eq!(look(&mut timer, "a", nine(6) + 3600, next), Due::No);
+        assert_eq!(
+            look(&mut timer, "a", nine(9) + 120, next),
+            Due::Fire(nine(9))
+        );
+        assert_eq!(timer.as_ref().unwrap().next, Some(nine(10)));
+    }
+
+    /// The machine began with a clock two hours ahead (one kept in local time), which was put right a minute later.
+    #[test]
+    fn a_clock_that_was_ahead_and_is_put_right_does_not_skip_the_days_time() {
+        let line = Cron::parse("0 9 * * *").unwrap();
+        let next = |t: i64| line.next_after(t, &jiff::tz::TimeZone::UTC);
+        let nine = cron::utc(2026, 3, 9, 9, 0);
+        let mut timer = None;
+        // It is 08:30, and the clock says 10:30.
+        assert_eq!(look(&mut timer, "a", nine + 5400, next), Due::No);
+        assert_eq!(look(&mut timer, "a", nine - 1740, next), Due::No);
+        assert_eq!(look(&mut timer, "a", nine + 3, next), Due::Fire(nine));
+    }
+
+    /// A clock that is put right by seconds, as every machine's is now and then, does nothing twice and forgets nothing.
+    #[test]
+    fn a_small_correction_of_the_clock_fires_nothing_twice() {
+        let line = Cron::parse("0 9 * * *").unwrap();
+        let next = |t: i64| line.next_after(t, &jiff::tz::TimeZone::UTC);
+        let nine = |day| cron::utc(2026, 3, day, 9, 0);
+        let mut timer = None;
+        assert_eq!(look(&mut timer, "a", nine(9) - 60, next), Due::No);
+        assert_eq!(look(&mut timer, "a", nine(9) - 70, next), Due::No);
+        assert_eq!(look(&mut timer, "a", nine(9) + 1, next), Due::Fire(nine(9)));
+        for after in [-20, -25, 2, -1, 4] {
+            assert_eq!(look(&mut timer, "a", nine(9) + after, next), Due::No);
+            assert_eq!(timer.as_ref().unwrap().next, Some(nine(10)));
+        }
+    }
+
+    /// What counts is how much the clock was put back in all, and not how far it is before the time that fired.
+    #[test]
+    fn corrections_one_after_another_fire_nothing_twice_until_they_are_a_wrong_clock_put_right() {
+        let line = Cron::parse("0 9 * * *").unwrap();
+        let next = |t: i64| line.next_after(t, &jiff::tz::TimeZone::UTC);
+        let nine = cron::utc(2026, 3, 9, 9, 0);
+        let fired = || {
+            let mut timer = None;
+            assert_eq!(look(&mut timer, "a", nine - 60, next), Due::No);
+            assert_eq!(look(&mut timer, "a", nine + 2, next), Due::Fire(nine));
+            timer
+        };
+        let mut timer = fired();
+        for after in [-200, -400, 2, -400, 3] {
+            assert_eq!(look(&mut timer, "a", nine + after, next), Due::No, "twice");
+        }
+        // Half an hour at once, or in steps: it fired by a wrong clock.
+        for steps in [&[-1800][..], &[-600, -1200, -1800]] {
+            let mut timer = fired();
+            for after in steps {
+                assert_eq!(look(&mut timer, "a", nine + after, next), Due::No);
+            }
+            assert_eq!(look(&mut timer, "a", nine + 1, next), Due::Fire(nine));
+        }
+    }
+
+    /// Times let pass by a clock that was far ahead were not missed: they are still to come.
+    #[test]
+    fn what_a_clock_that_was_ahead_let_pass_is_not_missed_once_it_is_put_right() {
+        let line = Cron::parse("0 9 * * *").unwrap();
+        let next = |t: i64| line.next_after(t, &jiff::tz::TimeZone::UTC);
+        let nine = cron::utc(2026, 3, 9, 9, 0);
+        let mut timer = None;
+        assert_eq!(look(&mut timer, "a", nine - 1800, next), Due::No);
+        assert_eq!(look(&mut timer, "a", nine + 5400, next), Due::Missed(nine));
+        assert_eq!(look(&mut timer, "a", nine - 1740, next), Due::No);
+        assert_eq!(timer.as_ref().unwrap().next, Some(nine));
+        assert_eq!(timer.as_ref().unwrap().missed, None);
+        assert_eq!(look(&mut timer, "a", nine + 3, next), Due::Fire(nine));
+    }
+
+    /// The same where it is put right to a few minutes before the time, which did not fire and so is not done.
+    #[test]
+    fn a_time_let_pass_by_a_wrong_clock_fires_also_when_it_is_put_right_shortly_before() {
+        let line = Cron::parse("0 9 * * *").unwrap();
+        let next = |t: i64| line.next_after(t, &jiff::tz::TimeZone::UTC);
+        let nine = cron::utc(2026, 3, 9, 9, 0);
+        let mut timer = None;
+        assert_eq!(look(&mut timer, "a", nine - 300, next), Due::No);
+        assert_eq!(look(&mut timer, "a", nine + 3600, next), Due::Missed(nine));
+        assert_eq!(look(&mut timer, "a", nine - 200, next), Due::No);
+        let t = timer.clone().unwrap();
+        assert_eq!((t.next, t.missed), (Some(nine), None), "still to come");
+        assert_eq!(look(&mut timer, "a", nine + 3, next), Due::Fire(nine));
+    }
+
+    /// Of several times within the five minutes the newest fires, once, and the rest are let pass.
+    #[test]
+    fn of_several_recent_times_only_the_newest_fires() {
+        let line = Cron::parse("* * * * *").unwrap();
+        let next = |t: i64| line.next_after(t, &jiff::tz::TimeZone::UTC);
+        let noon = cron::utc(2026, 3, 2, 12, 0);
+        let mut timer = None;
+        assert_eq!(look(&mut timer, "a", noon - 30, next), Due::No);
+        let woke = noon + 3600 + 10;
+        assert_eq!(look(&mut timer, "a", woke, next), Due::Fire(noon + 3600));
+        assert_eq!(timer.as_ref().unwrap().missed, Some(noon));
+        assert_eq!(look(&mut timer, "a", woke + 5, next), Due::No);
+    }
+
+    /// The hour that comes twice in autumn: the clock the machine counts by does not go back in it.
+    #[test]
+    fn a_time_in_the_hour_that_comes_twice_fires_once() {
+        let line = Cron::parse("30 2 * * *").unwrap();
+        let Ok(tz) = cron::zone("Europe/Berlin") else {
+            return;
+        };
+        let next = |t: i64| line.next_after(t, &tz);
+        // 02:30 in summer time; an hour later the clocks on the wall say 02:30 again.
+        let first = cron::utc(2026, 10, 25, 0, 30);
+        let mut timer = None;
+        assert_eq!(look(&mut timer, "a", first - 60, next), Due::No);
+        assert_eq!(look(&mut timer, "a", first + 2, next), Due::Fire(first));
+        assert_eq!(look(&mut timer, "a", first + 3602, next), Due::No);
+        // A small correction within it changes nothing.
+        assert_eq!(look(&mut timer, "a", first + 3590, next), Due::No);
+        assert_eq!(look(&mut timer, "a", first + 3610, next), Due::No);
     }
 }

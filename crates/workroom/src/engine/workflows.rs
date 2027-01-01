@@ -1220,14 +1220,8 @@ impl Engine {
                 ),
             ));
         }
-        let leaves_final = step_of(&parsed, &from).is_some_and(|s| s["final"] == json!(true));
-        if leaves_final && TaskState::parse(&state).is_some_and(TaskState::closed) {
-            return Err(no(
-                409,
-                format!(
-                    "this task is {state}, and stays in its last step: send it a follow-up, which reopens it, then move it"
-                ),
-            ));
+        if TaskState::is_closed(&task) {
+            self.ended_moves(&task, !again && step["final"] == json!(true), &message)?;
         }
         if self.running_session(task_id)?.is_some() {
             return Err(no(
@@ -1316,6 +1310,21 @@ impl Engine {
             json!({"ok": true, "step": to, "from": from, "again": again, "visits": count, "message": message,
                 "task": self.row("tasks", task_id)?}),
         )
+    }
+
+    /// Nothing starts on an item that has ended, whatever step it stands in, and no agent would be told a note. So it is only
+    /// tidied away without one: into a `last` step, where nothing starts either. In the words of the card's own form
+    /// (`CardPanel.tsx`).
+    fn ended_moves(&self, task: &Value, last: bool, note: &str) -> R<()> {
+        if last && note.is_empty() {
+            return Ok(());
+        }
+        let why = match self.never_ran(task)? {
+            _ if last => "it has ended, and no agent would be told the note: move it without one",
+            true => super::tasks::NEVER_RAN,
+            false => "it has ended: message it first, which opens it again",
+        };
+        Err(no(409, why))
     }
 
     /// The person moves an item by hand into another step, `to`: the turn its agent waited in line for (`turn_line.rs`)
@@ -1783,6 +1792,81 @@ mod tests {
         assert_eq!(
             reopen_step(&parsed("w", waits), "b", &been(&["a", "b"])),
             None
+        );
+    }
+
+    /// Merged or discarded in a step that is not a last one, an item runs nothing any more: a move is refused there as in
+    /// a last step, and not answered as done with the person's note dropped. Only to tidy it away it goes into a last step.
+    #[test]
+    fn an_item_that_has_ended_is_moved_only_into_a_last_step_and_without_a_note() {
+        let p = crate::engine::finish_line::tests::place("closed-move", false);
+        let t = p.task("a.txt", "two\n");
+        let step = |id: &str, last: bool| json!({"id": id, "name": id, "category": "active", "max_visits": 3, "on": {}, "outcomes": {}, "final": last});
+        let parsed =
+            json!({"steps": [step("ask", false), step("review", false), step("end", true)]});
+        p.e.db(|c| {
+            db::exec(
+                c,
+                "INSERT INTO workflow_versions (sha, workflow, text, parsed, created_ts) VALUES ('w1', 'w', '', ?1, 1)",
+                params![parsed.to_string()],
+            )
+        })
+        .unwrap();
+        p.set(
+            "UPDATE tasks SET workflow = 'w', workflow_sha = 'w1', step = 'ask' WHERE id = ?1",
+            t,
+        );
+        let to = |step: &str, again: bool| {
+            let body = json!({"step": step, "message": "look at the blue part", "again": again});
+            p.e.move_task(t, &body).map_err(|e| (e.status, e.text))
+        };
+        assert!(to("review", false).is_ok(), "one that is open goes");
+        p.e.discard(t).unwrap();
+        let (status, said) = to("ask", false).unwrap_err();
+        assert!(
+            status == 409 && said == crate::engine::tasks::NEVER_RAN,
+            "{said}"
+        );
+        let turn = "INSERT INTO turns (session_id, prompt, state, started_ts) SELECT id, 'p', 'done', 1 FROM sessions WHERE task_id = ?1";
+        p.set(turn, t);
+        for state in ["discarded", "merged", "done"] {
+            p.set(
+                &format!("UPDATE tasks SET state = '{state}' WHERE id = ?1"),
+                t,
+            );
+            for (step, again) in [("ask", false), ("end", false), ("review", true)] {
+                let (status, said) = to(step, again).unwrap_err();
+                assert_eq!(
+                    (status, p.e.row("tasks", t).unwrap()["step"].as_str()),
+                    (409, Some("review"))
+                );
+                let why = match step {
+                    "end" => "move it without one",
+                    _ => "message it first",
+                };
+                assert!(said.contains(why), "{state}: {said}");
+            }
+            let tidied = p.e.move_task(t, &json!({"step": "end"}));
+            assert_eq!(tidied.map_err(|e| e.text).unwrap()["step"], "end");
+            let now = p.e.row("tasks", t).unwrap();
+            assert_eq!(
+                (&now["step"], &now["state"]),
+                (&json!("end"), &json!(state))
+            );
+            assert!(to("review", false).is_err(), "it does not go back");
+            p.set("UPDATE tasks SET step = 'review' WHERE id = ?1", t);
+        }
+        let said = p.e.db(|c| {
+            db::rows(
+                c,
+                "SELECT data FROM events WHERE task_id = ?1 AND data LIKE '%blue part%'",
+                params![t],
+            )
+        });
+        assert_eq!(
+            said.unwrap().len(),
+            1,
+            "only the move that was made is said"
         );
     }
 }

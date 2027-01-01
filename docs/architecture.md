@@ -1530,14 +1530,14 @@ authority's folder `https/`, `page-password`, `page-account`, `page-sessions` an
 accounts' login folders, all known by their real paths wherever in the folder they are; and any other file that is a
 private key or a sign-in by its name (`.pem`, `.key`, `.env`, `credentials.json` and the like) or by what it holds (a
 PEM or PGP private key, a password's hash). When the settings file cannot be read, so that what it names is not known,
-only it and the organizations, named agents, workflows and prompts beside it are copied. The entry names these secrets
+only it and the organizations, named agents, workflows, prompts, goals and workspaces beside it are copied. The entry names these secrets
 under `never_in_a_backup`, apart from `left_out`, and the backup's `README.txt` says what to do without them. What this
 does not hold: a secret under an ordinary name that no setting points to and that does not look like a key, or one
 written into a prompt or another text, is copied as any file is; and backups made before this rule are left as they
 are. The settings folder and the data folder are compared by their real paths, so a
 settings folder that holds the data folder leaves it out however it is named (a relative `WORKROOM_CONFIG`, a link), and
-when the settings file is in the data folder itself only it and the organizations, named agents, workflows and prompts
-beside it are copied. Links are not followed, and a settings file over 16 MiB or a settings entry that cannot be read is
+when the settings file is in the data folder itself only it and the organizations, named agents, workflows, prompts, goals
+and workspaces beside it are copied. Links are not followed, and a settings file over 16 MiB or a settings entry that cannot be read is
 left out, the rest still backed up; the `workroom.backup` entry names what was left out and why. No backup is begun
 without room on the disk for the database's copy. A backup is written as `.partial-NAME` (any left by a stop is removed
 by the next) and renamed when whole, into `backups/` of the data folder, folders and files readable by their owner only;

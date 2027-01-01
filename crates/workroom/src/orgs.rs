@@ -212,9 +212,26 @@ pub fn folder_of(root: &Path, id: &str) -> PathBuf {
     }
 }
 
+/// What an organization's folder holds that Workroom reads. For the default one that is beside the settings file, and a
+/// backup that cannot go by what that file says copies these (`backup.rs`): one that is missing here is in no such copy.
+pub const PARTS: [&str; 6] = [
+    "org.md",
+    "agents",
+    "workflows",
+    "prompts",
+    "goals",
+    "workspaces",
+];
+
+/// The part `name` of the organization's folder, which is one of [`PARTS`].
+pub fn part_of(root: &Path, id: &str, name: &str) -> PathBuf {
+    debug_assert!(PARTS.contains(&name), "{name} is not in orgs::PARTS");
+    folder_of(root, id).join(name)
+}
+
 /// The folder of the organization's named agents.
 pub fn agents_of(root: &Path, id: &str) -> PathBuf {
-    folder_of(root, id).join("agents")
+    part_of(root, id, "agents")
 }
 
 impl Org {

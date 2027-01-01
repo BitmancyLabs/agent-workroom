@@ -342,3 +342,26 @@ fn a_projects_folder_becomes_a_row_and_every_project_reads_as_before_there_back_
     let next = crate::project_folder::for_a_test(&conn, "n", "/n").unwrap();
     assert_eq!(next, 6);
 }
+
+/// The copy of a change is the way back from it (the log names it), also where the clock was ahead at the updates before.
+#[test]
+fn the_copy_just_made_stays_also_where_the_clock_went_back() {
+    let t = TestDir::new("wr-database", "clock-back");
+    let home = data(&t);
+    older(&home);
+    // As many as starts that were cut leave at most, so that it has to hold before the change and after it.
+    for days in [1, 2, 3] {
+        copies::make(&raw(&home), &home, 0, crate::clock::now() + days * 86_400).unwrap();
+    }
+    let conn = open(&home).unwrap();
+    let named = log(&conn).unwrap()[0].3["copy"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        copies::folder(&home).join(&named).exists(),
+        "the log names {named} as the way back, and the folder holds {:?}",
+        files(&home)
+    );
+    assert_eq!(files(&home).len(), 2, "no more stay than before");
+}

@@ -197,7 +197,8 @@ Workroom's own second try after a lost sign-in. There, each budget whose scope c
   (`budget.stop`). When a workflow asked, its item is flagged and waits for you, as for any agent that could not
   be started ([workflows.md](workflows.md#how-a-workflow-runs)).
 - **Past `warn_at`: the turn starts**, and the item is told once in the budget's period, and the record with it
-  (`budget.warn`). For an `item` budget, once for each item.
+  (`budget.warn`). For an `item` budget, once for each item. Each limit warns once: one you raise warns again at its own
+  mark, and one you put back does not say it a second time.
 - **The turn cannot be measured: it starts, and the budget says so.** A budget in `usd` or `tokens` whose turn
   runs a program that reports none (the table above) cannot count that turn. It does not refuse it, and it does
   not count it as 0: the item is told once in the period that this budget cannot count the turn and why
@@ -237,6 +238,11 @@ Only you lift a stop:
   your message again only if it is back in the box.
 - Or raise the limit: `POST /api/budgets/ID {"limit": 80}`, or in the file. It holds from the next turn, with no
   restart.
+
+Turns you allowed hold for what you allowed them for. Change only the limit, and those not used yet may still start past the
+new one. Make the budget count something else, in another measure or over another period, on the page or in the file, and
+none of them counts past that: allow new ones if you want. Should it count the first thing again in the same period, they
+are there again.
 
 ## The API
 

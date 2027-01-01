@@ -91,7 +91,7 @@ pub struct Workspace {
 
 /// The folder that holds an organization's workspaces.
 pub fn folder_of(root: &Path, org: &str) -> PathBuf {
-    orgs::folder_of(root, org).join("workspaces")
+    orgs::part_of(root, org, "workspaces")
 }
 
 impl Workspace {
