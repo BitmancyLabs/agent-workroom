@@ -51,13 +51,15 @@ impl Engine {
     }
 
     /// The change and its entry in the record happen only when the task was the other way: one statement looks and
-    /// changes, so two requests at once make one change and one entry, never two.
+    /// changes, so two requests at once make one change and one entry, never two. It also keeps whether the task worked
+    /// then (`attempts_row::put_away`).
     fn set_archived(&self, task_id: i64, archived: bool, detail: Value) -> R<()> {
         let ts = if archived { now().max(1) } else { 0 };
         let changed = self.db(|c| {
             db::exec(
                 c,
-                "UPDATE tasks SET archived_ts = ?1 WHERE id = ?2 AND (archived_ts > 0) != ?3",
+                "UPDATE tasks SET archived_ts = ?1, archived_working = (?3 AND state = 'working') \
+                 WHERE id = ?2 AND (archived_ts > 0) != ?3",
                 params![ts, task_id, archived],
             )
         })?;

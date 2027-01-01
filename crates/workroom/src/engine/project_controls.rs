@@ -212,6 +212,8 @@ impl Engine {
         if changed > 0 {
             if archived {
                 stopped = self.stop_project(project_id);
+                // `archived_working` stays 0, also for a task whose stop has not ended yet: the person stopped it and put
+                // it away in one press, so a stop that ends in this second is no news to them.
                 tasks = self
                     .db(|c| {
                         db::rows(
