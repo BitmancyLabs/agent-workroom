@@ -2191,6 +2191,33 @@ try {
     const [marked] = build([["note", { text: "You wrote: Shorter", comment: true, marks: [{ at: { start: 0, end: 3 }, words: "Short", remark: "r" }], by: "person" }]]).blocks;
     assert.deepEqual(marked.items[0].marks, [{ at: { start: 0, end: 3 }, words: "Short", remark: "r" }], "a comment with marks is as today");
   });
+  check("the conversation: what a person wrote with a choice or a move stands as their own message", () => {
+    const first = ["note", { text: "one" }];
+    const moved = { text: "Moved from Waiting to Drafting by a person (changes): Shorter: by half", moved: { from: "ok", to: "draft", word: "changes", by: "person", message: "Shorter: by half" } };
+    const last = ["note", { text: "The agent goes on." }, 300];
+    const { blocks } = build([first, ["note", moved, 200], last]);
+    assert.deepEqual(blocks.map((b) => b.t), ["setup", "msg", "setup"], "the message stands between two groups by itself");
+    assert.equal(blocks[1].items[0].text, "Shorter: by half");
+    assert.equal(blocks[1].ts, 200);
+    assert.equal(blocks[2].rows[0].text, "Moved from Waiting to Drafting by a person (changes).", "Workroom's line does not say the words again");
+    // The message's own key begins with "w"; its one item keeps the event's number, as any item of a message does.
+    const keys = blocks.flatMap((b) => [b.key, ...b.rows?.map((r) => r.key) ?? []]);
+    assert.equal(new Set(keys).size, keys.length, `no two blocks and their rows have one key: ${keys}`);
+    assert.equal(blocks[1].key, `w2`, "the message's block begins with w, where the group after it is `b` with the number");
+    const hand = build([first, ["note", { text: "Moved from Waiting to Drafting by a person: Shorter", moved: { by: "person", message: "Shorter" } }, 200]]).blocks;
+    assert.equal(hand[1].items[0].text, "Shorter", "a move by hand has no word");
+    assert.equal(hand[2].rows[0].text, "Moved from Waiting to Drafting by a person.");
+    const none = build([first, ["note", { text: "Moved from Waiting to Drafting by a person.", moved: { by: "person", message: "" } }, 200]]).blocks;
+    assert.deepEqual(none.map((b) => b.t), ["setup"], "with nothing written, as today");
+    assert.equal(none[0].rows.length, 2);
+    const after = (third) => build([["note", { error: true, workflow: { waiting: "flagged" }, text: "The workflow stopped." }, 100], ["note", moved, 200], third]).blocks;
+    assert.equal(after(last)[0].bad, false, "a move with words undoes the stop, in its own group");
+    // Words Workroom's own line adds a full stop after (what was written before goes on with the next agent).
+    const kept = build([first, ["note", { text: "Moved from Waiting to Drafting by a person: Shorter. What you wrote before goes to the agent that starts next.", moved: { by: "person", message: "Shorter" } }, 200]]).blocks;
+    assert.equal(kept[2].rows[0].text, "Moved from Waiting to Drafting by a person. What you wrote before goes to the agent that starts next.", "one full stop, not two");
+    const three = build([first, ["note", { text: "two" }, 200], ["note", { text: "three" }, 300]]).blocks;
+    assert.deepEqual(three[0].rows.map((r) => r.ts), [100, 200, 300], "each row keeps its own time");
+  });
   check("the conversation: a group of Workroom's notes shows the time of the note its line shows", () => {
     const group = (third) => build([["note", { text: "one" }, 100], ["note", { text: "two" }, 200], third]).blocks[0];
     assert.equal(group(["note", { text: "three" }, 300]).ts, 300);

@@ -30,7 +30,7 @@ export type Item =
   | { t: "event"; key: string; kind: string; text: string };
 export type Block =
   | { t: "msg"; key: string; who: "you" | "agent" | "reviewer"; role: string; name?: string; session?: string | null; ts?: number; items: Item[] }
-  | { t: "setup"; key: string; ts?: number; sum: string; bad: boolean; stop?: string; rows: { key: string; text: string; error: boolean; lines: string[] }[] }
+  | { t: "setup"; key: string; ts?: number; sum: string; bad: boolean; stop?: string; rows: { key: string; text: string; error: boolean; lines: string[]; ts?: number }[] }
   | { t: "event"; key: string; kind: string; text: string; cls?: string; more?: string }
   | { t: "turnEnd"; key: string; text: string; bad: boolean }
   | { t: "wake"; key: string; ts?: number; ids: number[]; text: string; from: { name: string; item: number }[] }
@@ -689,7 +689,7 @@ function showSetupNote(c: Building, e: Ev, d: any) {
   // A sandbox was made: the copy fits, however it came to.
   if (ready) c.over("tooBig");
   const b = c.setup(e);
-  b.rows.push({ key: `e${e.id}`, text: d.text ?? "", error: !!d.error, lines: d.lines ?? [] });
+  b.rows.push({ key: `e${e.id}`, text: d.text ?? "", error: !!d.error, lines: d.lines ?? [], ts: e.ts });
   // The workflow stopped for the person: that stays the group's line, marked, until a note says it went on (the
   // item was moved, or let in). A later ordinary note, such as the person's own message, does not undo it.
   if (d.error && (d.workflow?.waiting === "flagged" || /^The workflow stopped/.test(d.text ?? ""))) b.stop = d.text;
@@ -746,7 +746,22 @@ const NOTES: { is: (d: any, where?: Where) => unknown; show: Show }[] = [
   { is: (d, where) => where?.task && d.new_copy, show: (c, e, d) => c.alone({ t: "newCopy", key: `e${e.id}`, text: d.text ?? "", more: outputOf(d), task: c.where!.task, done: false }) },
 ];
 
-function showNote(c: Building, e: Ev, d: any) {
+function showNote(c: Building, e: Ev, dIn: any) {
+  // What they wrote with a choice or a move is their message too: Workroom's line about the move no longer says those
+  // words again. The block's key begins with "w", where the group the note opens next is `b` with the event's number.
+  let d = dIn;
+  const said = d.moved?.message;
+  if (typeof said === "string" && said) {
+    const item: Item = { t: "you", key: `e${e.id}`, text: said, attachments: [], marks: d.marks, mentions: [], steered: false };
+    c.alone({ t: "msg", key: `w${e.id}`, who: "you", role: "author", session: e.session_id, ts: e.ts, items: [item] });
+    // The words go with the full stop that may follow them (a kept message adds one), so the line keeps one full stop.
+    const line = String(d.text ?? ""), at = line.indexOf(`: ${said}`);
+    if (at >= 0) {
+      const tail = line.slice(at + said.length + 2);
+      d = { ...d, text: `${line.slice(0, at)}.${tail.startsWith(".") ? tail.slice(1) : tail}` };
+    }
+  }
+
   // Only the newest line about the folder offers the press, and none once there is a new copy or the task is discarded.
   if (d.unread || d.new_copy_made || /^Task discarded\b/.test(d.text ?? "")) c.over("newCopy");
   // A message to a step of a workflow shows as any other message that does, with its marks where it has them.

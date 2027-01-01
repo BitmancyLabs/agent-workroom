@@ -366,7 +366,7 @@ export function BlockView({ b }: { b: Block }) {
         return <div className="setup one" data-kind="note" data-entry={b.rows[0].key.slice(1)}><span className="setup-sum">{plainWhy(b.sum).head}</span><span className="dim">{` · ${hm(b.ts)}`}</span></div>;
       return <details className={`setup${b.bad ? " bad" : ""}`} open={b.bad || undefined}>
         <summary><span className="setup-sum">{plainWhy(b.sum).head}</span><span className="dim">{` · ${hm(b.ts)}`}</span></summary>
-        <div className="setup-list">{b.rows.map((r) => <div key={r.key} data-kind="note" data-entry={r.key.slice(1)}><div className={`step ${r.error ? "bad" : ""}`}><Said text={r.text} max={NOTE_MAX} /></div>
+        <div className="setup-list">{b.rows.map((r) => <div key={r.key} data-kind="note" data-entry={r.key.slice(1)}><div className={`step ${r.error ? "bad" : ""}`}><span className="dim">{`${hm(r.ts)} `}</span><Said text={r.text} max={NOTE_MAX} /></div>
           {r.lines.length ? <div className="sub">{r.lines.map((x, i) => <div key={i}>{x}</div>)}</div> : null}</div>)}</div>
       </details>;
     case "event": return <div className={`event${b.cls ? ` ${b.cls}` : ""}`} data-kind={b.kind} data-entry={b.key.slice(1)}><Said text={b.text} more={b.more} max={NOTE_MAX} /></div>;
