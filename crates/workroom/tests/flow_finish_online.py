@@ -119,7 +119,9 @@ def finish_online(base, others):
     check(sees["finish_key"] == "git" and sees["finish_merge"] == "rules", "where the sign-in of gh may not, git's for that repository is used, and the setting says so", str(sees))
     note = works("Note", "note.txt")
     code, said = run("finish", note)
-    head = h.ok("GET", f"/api/tasks/{note}/diff")["head"]
+    diff = h.ok("GET", f"/api/tasks/{note}/diff"); head = diff["head"]
+    check(f"item T{note}: a program sent this change for" in said and "a person read" not in said and "a person read this change" in diff["online"]["says"]["text"],
+          "words that nobody wrote say that a program sends them, and to the page that a person does", f"{said} {diff['online']}")
     command = f"workroom task finish {note} --head {head} --online acme/widget:rules"
     check(code == 3 and "GitHub merges it there by itself once" in said and command + " --draft " in said, "on the command line a Finish says that GitHub merges it by itself", f"{code} {said}")
     status, said = h.finish(note, online="acme/widget")

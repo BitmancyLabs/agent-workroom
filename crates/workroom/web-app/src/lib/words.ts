@@ -42,6 +42,24 @@ export function local(text: unknown): string {
   const top = `${home.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/sessions/s\\d+/work`;
   return text.replaceAll(new RegExp(`${top}(?:/|(?=[\\s'"\`;|&()>]|$))`, "g"), "");
 }
+/** The tools that run a command: Claude Code's, and a command of an agent spoken to over ACP. */
+export const COMMAND_TOOLS = ["Bash", "acp:execute"];
+/** The command of a request or a step, whichever agent's: `line` (empty where none can be read), `why` in the agent's own
+ *  words, and `shown`, the fields these say, with how long it waits, which changes nothing about what runs. `byWords`:
+ *  the server reads the command too (rules/command.rs), so it can be allowed by the words it starts with. */
+export function commandIn(tool: string | null | undefined, input: any): { line: string; why: string; shown: string[]; byWords: boolean } {
+  const i = input ?? {}, c = i.command;
+  if (!COMMAND_TOOLS.includes(tool ?? "")) return { line: "", why: "", shown: [], byWords: false };
+  // Antigravity CLI's own names.
+  if (tool === "acp:execute" && !c && typeof i.CommandLine === "string" && i.CommandLine) {
+    const has = (k: string, type: string) => (typeof i[k] === type ? [k] : []);
+    return { line: i.CommandLine, why: typeof i.toolSummary === "string" ? i.toolSummary : "", byWords: false,
+      shown: ["CommandLine", ...has("toolSummary", "string"), ...has("WaitMsBeforeAsync", "number"), ...has("NotificationTimeoutSeconds", "number")] };
+  }
+  const line = Array.isArray(c) ? c.join(" ") : typeof c === "string" ? c : "";
+  return { line, why: String(i.description ?? ""), shown: ["command", "description", "timeout"],
+    byWords: !!line && (!Array.isArray(c) || c.every((w) => typeof w === "string")) };
+}
 // Who speaks for an agent: the name the server gives (`speaker`: the named agent, else its account's label or its
 // program's name), never a word of the page's own. `reviewer` is the role of a session in which an earlier version ran
 // a review: its messages are still in the task.

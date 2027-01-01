@@ -148,6 +148,7 @@ impl Engine {
             clash_counts: Mutex::new(HashMap::new()),
         });
         let _ = engine.me.set(Arc::downgrade(&engine));
+        let left = engine.left_by_stop()?; // Before the first write: what follows changes these rows.
         let me = Arc::downgrade(&engine);
         engine.recorder.when_changed(move || {
             if let Some(engine) = me.upgrade() {
@@ -167,7 +168,7 @@ impl Engine {
             }),
         )?;
         engine.database_steps_to_record();
-        let cut_checks = engine.forget_running_checks();
+        let cut_checks = engine.forget_running_checks(&left.checks);
         engine.forget_running_quick_checks();
         // Before anything runs: a run of an agent's that the last stop ended is closed in its conversation.
         engine.close_open_runs();
@@ -177,10 +178,9 @@ impl Engine {
         engine.load_same_work();
         // The page does not wait for the work of turns the last stop cut: those tasks are left out of what follows
         // here, and each has it done once its own work is back (`recover.rs`).
-        let cut_turns = engine.cut_turns();
+        let cut_turns = engine.cut_turns(&left);
         engine.drop_cut_copies();
-        // Before anything else can happen to a task whose work was going into its project.
-        engine.finish_after_restart();
+        engine.finish_after_restart(&left.finishes);
         engine.drop_cut_making();
         engine.start_track();
         // A project may have moved to another organization while Workroom was stopped.

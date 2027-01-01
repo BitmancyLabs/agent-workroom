@@ -12,6 +12,8 @@ What it does is written in the prompt, one command a line; other lines are ignor
   agyedit PATH TEXT        ask to edit PATH as Antigravity CLI asks (`args` with `Path`, `Target` and `Replacement`, the
                            title `File PATH`, its `locations` and a diff), TEXT being the text to replace, and append a
                            line to the file if allowed
+  agybash WHY|COMMAND      ask to run COMMAND as Antigravity CLI asks (`CommandLine`, WHY as `toolSummary`, and how long
+                           it waits), and run it if allowed
   writenow PATH TEXT       write the file without asking (as an agent in an "accept edits" mode would)
   bash COMMAND             ask to execute, and run it if allowed
   read PATH                ask to read, and say the first line if allowed
@@ -603,8 +605,9 @@ def run_prompt(msg):
             else:
                 done(sid, tid, "refused", True); last = f"not allowed to edit {rest.partition(' ')[0]}"
             say(sid, last)
-        elif verb == "bash":
-            tid, ok = ask(sid, "execute", rest, {"command": rest})
+        elif verb in ("bash", "agybash"):
+            why, _, rest = rest.partition("|") if verb == "agybash" else ("", "", rest)
+            tid, ok = ask(sid, "execute", rest, {"CommandLine": rest, "WaitMsBeforeAsync": 5000, "toolSummary": why} if why else {"command": rest})
             if ok:
                 r = subprocess.run(["/bin/sh", "-c", rest], capture_output=True, text=True)
                 done(sid, tid, (r.stdout + r.stderr).strip() or f"(exit {r.returncode})", r.returncode != 0); last = f"ran: {rest}"

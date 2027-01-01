@@ -764,7 +764,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    says so, and what to choose. What the pull request says (`engine/pull_text.rs`) goes with the press too (`says`: a title
    and a text, or `draft`, the name of the words its caller was shown) and is kept in the line (`finish_line.says`): what
    stood there is what is sent, and a press without words sends the task's title and a fixed sentence, never a draft that
-   nobody was shown. The task's agent only drafts, with its tool `pull_request_text` (table `pull_texts`); names in a
+   nobody was shown. Words that nobody wrote say that a person read the change, or that a program sent it, by who sends
+   the request (`engine/maker.rs`, `Sender`); of a press without words they say neither.
+   The task's agent only drafts, with its tool `pull_request_text` (table `pull_texts`); names in a
    draft are marked as code, as GitHub would tell them, or start a program, with the person's rights; a draft where
    that fails is refused. The person's own words are not replaced by a draft. Refused are what looks like a key,
    characters that change how a text reads, and words in the title that keep GitHub's checks from running. A pull

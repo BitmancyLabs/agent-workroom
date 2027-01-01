@@ -624,14 +624,15 @@ fn permissions_as_now(conn: &Connection, then: &str, present: bool) -> Result<()
 }
 
 /// What Workroom counts or remembers so that a limit holds, which going back does not undo: what agents used
-/// (`meter`, for budgets), which budgets were told of, the webhooks taken in (one is not taken twice), and when a tool
-/// server was changed (an answer given for the tool before it does not hold for the one after); and what each service
-/// says of its tools now, with what the person chooses for them now. And what the person said to agents' suggestions,
+/// (`meter` and `searches`, for budgets; the next start ends a search that was under way in a copy), which budgets were
+/// told of, the webhooks taken in (one is not taken twice), and when a tool server was changed (an answer given for the
+/// tool before it does not hold for the one after); and what each service says of its tools now, with what the person chooses for them now. And what the person said to agents' suggestions,
 /// with each change of an agent's notes: the notes are files, which stay as they are, so a suggestion that was dismissed
 /// or approved since does not wait for them again. The same goes for the messages they were asked to let pass to another
 /// project (`crossings`).
 const COUNTS: &[&str] = &[
     "meter",
+    SEARCHES,
     "budget_marks",
     "hook_seen",
     "mcp_changes",
@@ -640,6 +641,7 @@ const COUNTS: &[&str] = &[
     "service_tools",
     "crossings",
 ];
+const SEARCHES: &str = "searches";
 
 /// What is not about the work but about the projects' own folders, which going back does not touch: there it says what
 /// is so now. What a finish that was cut half way left in one; and the agents' files, each time one was seen to say
@@ -730,6 +732,8 @@ fn keep_counts(conn: &Connection, then: &str) -> Result<(), String> {
         ))
         .map_err(err)?;
     }
+    // A copy from before searches were counted: what they used since still counts.
+    make_in(conn, then, SEARCHES)?;
     for table in OF_THE_DISK.iter().chain(COUNTS) {
         let both = shared(conn, then, table)?.join(", ");
         if !both.is_empty() {
@@ -783,6 +787,17 @@ fn people_as_now(conn: &Connection, then: &str) -> Result<(), String> {
     .map_err(err)
 }
 
+/// Make this table in a copy from before it was there, so that it can take over what the present database has in it.
+fn make_in(conn: &Connection, then: &str, table: &str) -> Result<(), String> {
+    if columns(conn, then, table)?.is_empty() {
+        for (_, sql) in db::made_when_missing()?.iter().filter(|(t, _)| t == table) {
+            let sql = sql.replacen("CREATE TABLE ", &format!("CREATE TABLE {then}."), 1);
+            conn.execute_batch(&sql).map_err(err)?;
+        }
+    }
+    Ok(())
+}
+
 /// An agent the person paused stays paused: one that is paused now, and one that is in the copy, or going back would start
 /// what they had held.
 fn pauses_as_now(conn: &Connection, then: &str) -> Result<(), String> {
@@ -790,13 +805,8 @@ fn pauses_as_now(conn: &Connection, then: &str) -> Result<(), String> {
     if columns(conn, "main", TABLE)?.is_empty() {
         return Ok(());
     }
-    if columns(conn, then, TABLE)?.is_empty() {
-        // A copy from before agents could be paused.
-        for (_, sql) in db::made_when_missing()?.iter().filter(|(t, _)| t == TABLE) {
-            let sql = sql.replacen("CREATE TABLE ", &format!("CREATE TABLE {then}."), 1);
-            conn.execute_batch(&sql).map_err(err)?;
-        }
-    }
+    // A copy from before agents could be paused.
+    make_in(conn, then, TABLE)?;
     let all = shared(conn, then, TABLE)?.join(", ");
     conn.execute_batch(&format!(
         "INSERT OR REPLACE INTO {then}.{TABLE} ({all}) SELECT {all} FROM main.{TABLE};"

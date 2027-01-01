@@ -81,31 +81,48 @@ impl Engine {
     }
 
     /// Workroom is about to end and knows why: each turn that runs, and each command of a workflow,
-    /// keeps the reason, unless it has one. Gives those
-    /// turns' rows (`id`, `session_id`, `task_id`). Not a turn the end before this one cut, whose work is still being
-    /// brought back: it keeps the reason of that end, or that there was none.
-    pub(super) fn cut_on_purpose(&self, why: &str) -> Vec<Value> {
-        let back: Vec<i64> = lock(&self.bringing).keys().copied().collect();
-        let mut running = self
-            .db(|c| {
-                db::rows(
-                    c,
-                    "SELECT t.id, t.session_id, s.task_id FROM turns t JOIN sessions s ON s.id = t.session_id WHERE t.state = 'running'",
-                    [],
-                )
-            })
-            .unwrap_or_default();
+    /// keeps the reason, unless it has one. For a stop, which nothing takes back: where the turns can't be read, they
+    /// are not marked, and the rest is done. A restart reads them first and refuses ([`Engine::cut_for_restart`]).
+    pub(super) fn cut_on_purpose(&self, why: &str) {
+        let back = self.brought_back_now();
+        let running = self.running_turns().unwrap_or_default();
+        self.cut_these(why, running, &back);
+    }
+
+    /// The tasks whose work the end before this one cut, and which is still being brought back. Asked before
+    /// [`Engine::running_turns`]: one that is back by then runs no more.
+    pub(super) fn brought_back_now(&self) -> Vec<i64> {
+        lock(&self.bringing).keys().copied().collect()
+    }
+
+    /// The turns that run, in rows: `id`, `session_id`, `task_id`.
+    pub(super) fn running_turns(&self) -> R<Vec<Value>> {
+        self.db(|c| {
+            db::rows(
+                c,
+                "SELECT t.id, t.session_id, s.task_id FROM turns t JOIN sessions s ON s.id = t.session_id WHERE t.state = 'running'",
+                [],
+            )
+        })
+    }
+
+    /// Each of the turns `running`, and each command of a workflow, keeps why it is cut. Gives the turns that are cut:
+    /// not one that has ended since it was read, and not one of the tasks `back`, which keeps the reason of the end
+    /// before this one, or that there was none.
+    pub(super) fn cut_these(&self, why: &str, mut running: Vec<Value>, back: &[i64]) -> Vec<Value> {
         running.retain(|r| !back.contains(&r["task_id"].as_i64().unwrap_or(0)));
-        for r in &running {
-            let _ = self.db(|c| {
+        running.retain(|r| {
+            let marked = self.db(|c| {
                 db::exec(
                     c,
-                    "UPDATE turns SET cut_why = ?1 WHERE id = ?2 AND state = 'running' AND cut_why = ''",
+                    "UPDATE turns SET cut_why = CASE cut_why WHEN '' THEN ?1 ELSE cut_why END WHERE id = ?2 AND state = 'running'",
                     params![why, r["id"].as_i64()],
                 )
             });
-        }
-        self.commands_cut_on_purpose(why, &back);
+            // One that can't be marked still runs, for all that is known.
+            !matches!(marked, Ok(0))
+        });
+        self.commands_cut_on_purpose(why, back);
         running
     }
 }

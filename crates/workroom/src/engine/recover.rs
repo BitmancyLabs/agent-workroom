@@ -121,6 +121,33 @@ pub(super) fn questions_in(row: &Value) -> Vec<String> {
 /// (`starting::side_by_side`): a copy keeps the disk busy, and more side by side end no sooner.
 pub(super) const AT_ONCE: usize = 4;
 
+/// How long a start goes on trying to read what the last stop left.
+const READ_FOR: Duration = Duration::from_secs(3);
+
+/// `read`, again and again until it succeeds, or has failed for `limit`.
+fn tried_for<T>(limit: Duration, mut read: impl FnMut() -> R<T>) -> R<T> {
+    let began = std::time::Instant::now();
+    loop {
+        match read() {
+            Err(_) if began.elapsed() < limit => std::thread::sleep(Duration::from_millis(200)),
+            done => return done,
+        }
+    }
+}
+
+/// What the last stop left, in rows, as the start found it ([`Engine::left_by_stop`]).
+pub(super) struct LeftByStop {
+    /// Whose checks ran, and who had asked for each.
+    pub(super) checks: Vec<Value>,
+    turns: Vec<Value>,
+    /// What the turns had asked the person, with no answer yet.
+    questions: Vec<Value>,
+    /// The tasks that say their agent works, and have no turn that runs.
+    resting: Vec<Value>,
+    /// The work that was going into its project.
+    pub(super) finishes: Vec<Value>,
+}
+
 /// A turn the end of the last Workroom cut.
 pub(super) struct CutTurn {
     turn: i64,
@@ -176,30 +203,13 @@ fn test_slow(task_id: i64) {
 impl Engine {
     /// At a start, before the page opens: which turns were running when the last Workroom ended, by task. Quick: it
     /// only reads and marks rows. Each task named here counts as working until [`Self::bring_back`] is done with it.
-    pub(super) fn cut_turns(&self) -> Vec<(i64, Vec<CutTurn>)> {
-        let rows = self
-            .db(|c| {
-                db::rows(
-                    c,
-                    "SELECT t.id AS turn, t.unit, t.session_id, t.read_only, t.tries, t.ended_why, t.ended_kind, s.task_id, s.role FROM turns t JOIN sessions s ON s.id = t.session_id WHERE t.state = 'running' ORDER BY t.id",
-                    [],
-                )
-            })
-            .unwrap_or_default();
-        let questions = self
-            .db(|c| {
-                db::rows(
-                    c,
-                    "SELECT turn_id, input FROM permissions WHERE state = 'pending' AND tool = ?1 ORDER BY id",
-                    params![rules::QUESTION_TOOL],
-                )
-            })
-            .unwrap_or_default();
+    pub(super) fn cut_turns(&self, left: &LeftByStop) -> Vec<(i64, Vec<CutTurn>)> {
         let mut cut: Vec<(i64, Vec<CutTurn>)> = Vec::new();
-        for r in rows {
+        for r in &left.turns {
             let task_id = r["task_id"].as_i64().unwrap_or(0);
             let one = CutTurn {
-                asked: questions
+                asked: left
+                    .questions
                     .iter()
                     .filter(|q| q["turn_id"] == r["turn"])
                     .flat_map(questions_in)
@@ -207,7 +217,7 @@ impl Engine {
                 turn: r["turn"].as_i64().unwrap_or(0),
                 sid: r["session_id"].as_i64().unwrap_or(0),
                 unit: r["unit"].as_str().unwrap_or("").to_string(),
-                access: Access::of_row(&r),
+                access: Access::of_row(r),
                 author: r["role"] == "author",
                 ended_why: r["ended_why"].as_str().unwrap_or("").to_string(),
                 paused: r["ended_kind"] == agent_pause::PAUSE
@@ -244,25 +254,49 @@ impl Engine {
             )
             .map(|_| ())
         });
-        self.tasks_at_rest();
+        self.tasks_at_rest(&left.resting);
         cut
     }
 
-    /// A task that says its agent works, and has no turn that runs: Workroom ended right after the turn did, before the
-    /// task was told. It rests, with what the turn came to, as it would have a moment later.
-    fn tasks_at_rest(&self) {
-        let ended = self
-            .db(|c| {
-                db::rows(
-                    c,
+    /// What the last stop left. Read whole by the start before it changes any of it, because what takes one part up
+    /// writes to the rows that tell of it: `forget_running_checks` marks the checks, `cut_turns` cancels the questions
+    /// and sets the tasks at rest, `finish_after_restart` moves the finishes on. Nothing between the read and its use
+    /// changes what was read: nothing else runs yet, and none of these writes a turn's state. What can't be read is
+    /// tried again for a few seconds; then the start ends, and the next one finds all of it as it was.
+    pub(super) fn left_by_stop(&self) -> Result<LeftByStop, String> {
+        tried_for(READ_FOR, || self.read_left()).map_err(|e| {
+            format!("Workroom does not start, as it could not read what its last stop left: {}. Nothing of that was changed: the next start finds it as it was.", e.text)
+        })
+    }
+
+    fn read_left(&self) -> R<LeftByStop> {
+        self.db(|c| {
+            let read = |what: &str, sql: &str| {
+                db::rows(c, sql, []).map_err(|e| format!("{what} ({e})"))
+            };
+            let asked = format!(
+                "SELECT turn_id, input FROM permissions WHERE state = 'pending' AND tool = '{}' ORDER BY id",
+                rules::QUESTION_TOOL
+            );
+            Ok(LeftByStop {
+                checks: read("the checks that ran", "SELECT DISTINCT task_id, by, person_id FROM checks WHERE state = 'running' ORDER BY task_id")?,
+                turns: read("the turns that ran", "SELECT t.id AS turn, t.unit, t.session_id, t.read_only, t.tries, t.ended_why, t.ended_kind, s.task_id, s.role FROM turns t JOIN sessions s ON s.id = t.session_id WHERE t.state = 'running' ORDER BY t.id")?,
+                questions: read("what the turns had asked", &asked)?,
+                resting: read(
+                    "the tasks whose turn was over",
                     "SELECT id, COALESCE((SELECT t.outcome FROM turns t JOIN sessions s ON s.id = t.session_id \
                      WHERE s.task_id = tasks.id AND s.role = 'author' ORDER BY t.id DESC LIMIT 1), '') AS outcome \
                      FROM tasks WHERE state = 'working' AND id NOT IN (SELECT s.task_id FROM turns t \
                      JOIN sessions s ON s.id = t.session_id WHERE t.state = 'running')",
-                    [],
-                )
+                )?,
+                finishes: read("the finishes under way", "SELECT * FROM finish_line WHERE state = 'going'")?,
             })
-            .unwrap_or_default();
+        })
+    }
+
+    /// A task that says its agent works, and has no turn that runs: Workroom ended right after the turn did, before the
+    /// task was told. It rests, with what the turn came to, as it would have a moment later.
+    fn tasks_at_rest(&self, ended: &[Value]) {
         for task in ended {
             let outcome = task["outcome"].as_str().unwrap_or("");
             self.set_task(
@@ -896,6 +930,101 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::tests::engine_in;
+
+    /// What a stop leaves of a task whose turn had asked something, with a check beside it, of one that is told to
+    /// work and has no turn, and of a finish under way.
+    const LEFT: &str = "INSERT INTO tasks (id, project_id, title, prompt, state, created_ts) VALUES
+           (7, 1, 't', 'p', 'working', 1), (8, 1, 'u', 'p', 'working', 1), (9, 1, 'v', 'p', 'idle', 1);
+         INSERT INTO sessions (id, task_id, role, agent, state, created_ts) VALUES (7, 7, 'author', 'claude', 'running', 1);
+         INSERT INTO turns (id, session_id, prompt, state, started_ts) VALUES (7, 7, 'p', 'running', 1);
+         INSERT INTO permissions (id, session_id, task_id, turn_id, request_id, tool, input, state, asked_ts)
+           VALUES (7, 7, 7, 7, 'r', 'AskUserQuestion', '{\"questions\":[{\"question\":\"Which?\"}]}', 'pending', 1);
+         INSERT INTO checks (id, task_id, head, command, state, started_ts) VALUES (7, 7, 'abc', 'true', 'running', 1);
+         INSERT INTO finish_line (task_id, project_id, pos, since, run, state, seen) VALUES (9, 1, 1, 1, 1, 'going', '');";
+
+    /// How each of that stands, `finishes` being the table that holds the finish.
+    fn stands(c: &Connection, finishes: &str) -> Vec<String> {
+        let sql = format!(
+            "SELECT state AS s FROM checks UNION ALL SELECT state FROM permissions UNION ALL SELECT state FROM turns \
+             UNION ALL SELECT state FROM sessions UNION ALL SELECT state FROM tasks UNION ALL SELECT state FROM {finishes}"
+        );
+        let rows = db::rows(c, &sql, []).unwrap();
+        rows.iter()
+            .map(|r| r["s"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    /// The finishes can't be read: a start makes a table that is not there anew, so they are behind a view that fails.
+    #[test]
+    fn a_start_that_cannot_read_what_the_last_stop_left_changes_nothing_of_it() {
+        let dir = testdir::TestDir::new("wr", "start-unread");
+        let e = engine_in(&dir, "");
+        e.db(|c| c.execute_batch(LEFT).map_err(|e| e.to_string()))
+            .unwrap();
+        drop(e);
+        let c = Connection::open(crate::paths::db_file(&dir.join("home"))).unwrap();
+        let was = stands(&c, "finish_line");
+        c.execute_batch(
+            "ALTER TABLE finish_line RENAME TO away;
+             CREATE VIEW finish_line AS SELECT * FROM away WHERE json('not json') != '';",
+        )
+        .unwrap();
+        let started = std::panic::catch_unwind(|| drop(engine_in(&dir, "")));
+        assert_eq!(stands(&c, "away"), was);
+        let why = started.expect_err("it started");
+        let why = why.downcast_ref::<String>().unwrap();
+        assert!(why.contains("the finishes under way"), "{why}");
+        c.execute_batch("DROP VIEW finish_line; ALTER TABLE away RENAME TO finish_line;")
+            .unwrap();
+        let e = engine_in(&dir, "");
+        let until = std::time::Instant::now() + Duration::from_secs(30);
+        while e.bringing_back_count() > 0 {
+            assert!(std::time::Instant::now() < until, "never brought back");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let now = stands(&c, "finish_line");
+        assert_eq!(now[..3], ["error", "cancelled", "interrupted"], "{now:?}");
+        assert!(!now.contains(&"working".into()) && !now.contains(&"going".into()));
+    }
+
+    #[test]
+    fn each_read_of_what_the_last_stop_left_says_that_it_failed() {
+        let dir = testdir::TestDir::new("wr", "left-unread");
+        let e = engine_in(&dir, "");
+        let sql = |sql: &str| {
+            e.db(|c| c.execute_batch(sql).map_err(|e| e.to_string()))
+                .unwrap();
+        };
+        sql(LEFT);
+        for (table, what) in [
+            ("checks", "the checks that ran"),
+            ("turns", "the turns that ran"),
+            ("permissions", "what the turns had asked"),
+            ("tasks", "the tasks whose turn was over"),
+            ("finish_line", "the finishes under way"),
+        ] {
+            sql(&format!("ALTER TABLE {table} RENAME TO away"));
+            let why = e.read_left().err().map(|e| e.text).unwrap_or_default();
+            sql(&format!("ALTER TABLE away RENAME TO {table}"));
+            assert!(why.starts_with(what), "{table}: {why}");
+        }
+        let left = e.left_by_stop().unwrap();
+        assert_eq!((left.questions.len(), left.resting.len()), (1, 1));
+    }
+
+    #[test]
+    fn a_read_that_fails_for_a_moment_is_tried_again() {
+        let mut tries = 0;
+        let read = tried_for(Duration::from_secs(60), || {
+            tries += 1;
+            if tries < 3 {
+                return Err(no(500, "database is locked"));
+            }
+            Ok(tries)
+        });
+        assert_eq!(read.map_err(|e| e.text), Ok(3));
+    }
 
     #[test]
     fn whatever_follows_a_cut_turn_its_work_is_said_to_be_back_only_when_it_is() {
