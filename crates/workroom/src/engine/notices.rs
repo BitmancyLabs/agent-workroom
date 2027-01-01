@@ -154,8 +154,9 @@ impl Engine {
     /// restart); an item that was ready, failed, cut or made, now merged, discarded or at work again. Its unread
     /// notices of those are marked read, so the bell does not count what waits for nobody. So are those the person put
     /// away by archiving the item; one that comes after that is news again. A message of it to another project that was
-    /// decided is settled too. Called when the item's state changes, when an ask of it is answered (`emit`), when such a
-    /// message is decided (`messages/crossing_person.rs`) and when it is archived.
+    /// decided is settled too, and one to it that was held, once it is let go or dropped. Called when the item's state
+    /// changes, when an ask of it is answered (`emit`), when such a message is decided (`messages/crossing_person.rs`,
+    /// `messages/person.rs`) and when it is archived.
     ///
     /// One that was put aside (`notice`) and never told of is settled the same way, and for good: the item works again,
     /// so its next rest has a notice of its own, and the old one would stand beside it as if it had just happened.
@@ -173,6 +174,7 @@ impl Engine {
                 "UPDATE notices SET read_ts = ?1 WHERE task_id = ?2 AND read_ts = 0 AND cleared_ts = 0 AND ( \
                    (kind = 'asks' AND NOT EXISTS (SELECT 1 FROM permissions p WHERE p.task_id = ?2 AND p.state = 'pending' AND notices.key = 'ask-' || p.id)) \
                    OR (key LIKE 'cross-%' AND NOT EXISTS (SELECT 1 FROM crossings x WHERE x.from_task = ?2 AND x.state = 'open' AND notices.key = 'cross-' || x.id)) \
+                   OR (key LIKE 'held-%' AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.to_task = ?2 AND m.state = 'held' AND notices.key = 'held-' || m.id)) \
                    OR (kind IN ('ready', 'failed', 'interrupted', 'made') \
                        AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = ?2 AND (t.state IN ('merged', 'done', 'discarded', 'working') OR t.archived_ts >= notices.ts))))",
                 params![at, task_id],
