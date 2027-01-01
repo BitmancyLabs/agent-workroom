@@ -215,6 +215,9 @@ impl Engine {
                 None => self.goes_on_where_kept(task_id),
             };
         }
+        if extra.has_row {
+            crate::test_hooks::wait(test_hook!("WORKROOM_TEST_WAITED_TURN_HOLD"));
+        }
         words_kept::with_words_kept(kept, || self.begin_turn_steps(sid, text, by, extra))
     }
 
@@ -229,16 +232,16 @@ impl Engine {
         self.require_consent()?;
         // A session is one task's for good. The rest of its row is read under the lock.
         let task_id = self.row("sessions", sid)?["task_id"].as_i64().unwrap_or(0);
+        // Whether it may start, decided under the lock: two requests that arrive together cannot both start a turn in
+        // one task, and no turn starts in a task that was merged or discarded meanwhile.
+        let one_at_a_time = self.starting.of(task_id);
+        let text = &self.words_in_new_copy(task_id, text, &mut extra);
         let asked = Asked {
             sid,
             task_id,
             text,
             by,
         };
-
-        // Whether it may start, decided under the lock: two requests that arrive together cannot both start a turn in
-        // one task, and no turn starts in a task that was merged or discarded meanwhile.
-        let one_at_a_time = self.starting.of(task_id);
         let (task, role) = self.may_start(asked)?;
         // The item has left the step this turn of the line is of, since the line was looked at: another has its place
         // there, or it goes (`turn_behind.rs`). So with a cut turn that such a move dropped.

@@ -12,6 +12,18 @@ use super::*;
 
 const ELSEWHERE: &str = "Nothing was moved. Switch that folder to another branch, then press again";
 
+/// What a turn that was cut is told of its work, and what in a new copy instead.
+fn instead() -> [(&'static str, &'static str); 4] {
+    let [committed, kept] = not_kept::ALL_KEPT;
+    let [work, nothing] = rest::NOTHING_LOST;
+    [
+        (committed, ""),
+        (kept, ""),
+        (work, "Go on from where it is."),
+        (nothing, "Go on from where you were."),
+    ]
+}
+
 impl Engine {
     pub(super) fn go_on_in_new_copy(self: &Arc<Self>, task_id: i64, body: &Value) -> R<Value> {
         if *body != json!({"new_copy": true}) {
@@ -186,14 +198,6 @@ impl Engine {
 
     /// A turn that waits was told that all it had written is there. In the new copy it is not.
     fn not_kept_after_all(&self, task_id: i64) -> R<()> {
-        let [committed, kept] = not_kept::ALL_KEPT;
-        let [work, nothing] = rest::NOTHING_LOST;
-        let instead = [
-            (committed, ""),
-            (kept, ""),
-            (work, "Go on from where it is."),
-            (nothing, "Go on from where you were."),
-        ];
         let waiting = [
             "UPDATE resume_after_limit SET prompt = replace(prompt, ?2, ?3), extra = replace(extra, ?2, ?3) WHERE task_id = ?1",
             "UPDATE turn_line SET prompt = replace(prompt, ?2, ?3), extra = replace(extra, ?2, ?3) WHERE task_id = ?1",
@@ -201,11 +205,34 @@ impl Engine {
         ];
         self.db(|c| {
             for sql in waiting {
-                for (said, now) in instead {
+                for (said, now) in instead() {
                     db::exec(c, sql, params![task_id, said, now])?;
                 }
             }
             Ok(())
         })
+    }
+
+    /// The same for a turn on its way already: what it is asked was read before the press, and it waited for the item's
+    /// start meanwhile. Asked under that lock.
+    pub(super) fn words_in_new_copy(
+        &self,
+        task_id: i64,
+        text: &str,
+        extra: &mut composer::Extra,
+    ) -> String {
+        let waited = extra.has_row || extra.from_line;
+        let kept = waited.then(|| self.flow_kept(task_id, words_kept::NEW_COPY));
+        if !kept.is_some_and(|k| k.is_object() && k["turn"].is_null()) {
+            return text.to_string();
+        }
+        let as_it_is = |words: &str| {
+            let words = words.to_string();
+            instead()
+                .iter()
+                .fold(words, |words, (said, now)| words.replace(said, now))
+        };
+        extra.preface = as_it_is(&extra.preface);
+        as_it_is(text)
     }
 }
