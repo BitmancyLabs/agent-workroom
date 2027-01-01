@@ -41,6 +41,9 @@ fn ended_words(waits: &Value) -> &'static str {
     }
 }
 
+/// The look at what waits for a check or a command's place ([`Engine::look`]).
+const WAITS: &str = "the waits for a check";
+
 /// How a check ended that did not pass, as words that follow its name.
 fn ended_so(state: &str) -> &'static str {
     match state {
@@ -467,21 +470,23 @@ impl Engine {
     /// it: at a start, when a restart is called off, and when a project goes on after a pause.
     /// With `only`, that one alone, once its cut turn's work is back.
     pub(in crate::engine) fn check_waits_again(&self, only: Option<i64>) {
-        let rows = self
-            .db(|c| {
-                db::rows(
-                    c,
-                    "SELECT id FROM seen_tasks WHERE CASE WHEN json_valid(flow) THEN json_extract(flow, '$.running.action') END IN ('run_check', 'run_quick_check')",
-                    [],
-                )
-            })
-            .unwrap_or_default();
+        self.look(WAITS, only.is_some(), move |me, sure| {
+            me.check_waits(only, sure)
+        });
+    }
+
+    fn check_waits(self: &Arc<Self>, only: Option<i64>, sure: bool) -> Option<()> {
+        let rows = self.waiting(
+            sure,
+            "the list of steps that wait for a check",
+            "SELECT id FROM seen_tasks WHERE CASE WHEN json_valid(flow) THEN json_extract(flow, '$.running.action') END IN ('run_check', 'run_quick_check')",
+        )?;
         for id in rows.iter().filter_map(|r| r["id"].as_i64()) {
             if only.map_or_else(|| !self.bringing_back(id), |t| t == id) {
                 self.check_look_soon(id);
             }
         }
-        self.commands_wait_again(only);
+        self.commands_again(only, sure)
     }
 
     /// The item's newest check that could not run and that no person stopped (0: none): after a restart it is no answer.
@@ -720,23 +725,34 @@ impl Engine {
     /// At a start, before the waits for a check are looked at: a check that failed at Finish, and that the last Workroom
     /// ended before it followed or sent, is followed or sent now, as at the check's end. One already seen to is left.
     /// With `only`, that item's alone, once its cut turn's work is back.
-    pub(in crate::engine) fn finish_failures_again(&self, only: Option<i64>) {
-        let Some(me) = self.me() else {
-            return;
-        };
-        let failed = self
-            .db(|c| {
-                db::rows(
-                    c,
-                    "SELECT * FROM checks WHERE state = 'failed' \
-                     AND id IN (SELECT MAX(id) FROM checks WHERE task_id IN (SELECT task_id FROM finish_line) GROUP BY task_id)",
-                    [],
-                )
-            })
-            .unwrap_or_default();
+    /// Then the waits are looked at. `last`: the newest check there was when this start began. One made since is followed
+    /// at its own end, maybe at the very moment in which a read that failed at first succeeds.
+    pub(in crate::engine) fn finish_failures_again(&self, only: Option<i64>, last: i64) {
+        // Those whose work is still to come are seen to once it is back, also where the read succeeds only after that.
+        let theirs: Vec<i64> = lock(&self.bringing).keys().copied().collect();
+        let mut seen_to = false;
+        self.look(WAITS, only.is_some(), move |me, sure| {
+            if !seen_to {
+                me.failures_again(sure, &|check, id| {
+                    check > last || only.map_or_else(|| theirs.contains(&id), |t| t != id)
+                })?;
+                seen_to = true;
+            }
+            me.check_waits(only, sure)
+        });
+    }
+
+    fn failures_again(self: &Arc<Self>, sure: bool, skip: &dyn Fn(i64, i64) -> bool) -> Option<()> {
+        let me = self;
+        let failed = self.waiting(
+            sure,
+            "the list of checks that failed at Finish",
+            "SELECT * FROM checks WHERE state = 'failed' \
+             AND id IN (SELECT MAX(id) FROM checks WHERE task_id IN (SELECT task_id FROM finish_line) GROUP BY task_id)",
+        )?;
         for check in failed {
             let id = check["task_id"].as_i64().unwrap_or(0);
-            if only.map_or_else(|| self.bringing_back(id), |t| t != id) {
+            if skip(check["id"].as_i64().unwrap_or(0), id) {
                 continue;
             }
             if self.waited(id)["by"] == BY_FINISH {
@@ -759,6 +775,7 @@ impl Engine {
                 .name(format!("flow-{id}"))
                 .spawn(move || me.failure_goes_back(id, &check));
         }
+        Some(())
     }
 
     /// What the conversation says came of a failed check since it ended: whether its agent has it, as a message to it

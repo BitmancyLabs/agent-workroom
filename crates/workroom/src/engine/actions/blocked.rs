@@ -231,28 +231,19 @@ impl Engine {
     }
 
     /// At a start: a task whose blockers all ended while Workroom was stopped gets its `unblocked`.
-    pub(in crate::engine) fn unblocked_recover(&self, not_now: &dyn Fn(i64) -> bool) {
-        let Some(me) = self.me() else {
-            return;
-        };
-        let blocked = self
-            .db(|c| {
-                db::rows(
-                    c,
-                    "SELECT DISTINCT l.to_task AS id FROM links l JOIN tasks t ON t.id = l.to_task \
-                     WHERE l.kind = 'blocks' AND t.state NOT IN ('merged', 'done', 'discarded')",
-                    [],
-                )
-            })
-            .unwrap_or_default();
-        for b in blocked {
-            let id = b["id"].as_i64().unwrap_or(0);
-            if !not_now(id) && me.unblocked_due(id) {
-                let me = me.clone();
-                let _ = std::thread::Builder::new()
-                    .name(format!("flow-{id}"))
-                    .spawn(move || me.unblocked_check(id));
+    /// None where they can't be read ([`Engine::look`]).
+    pub(super) fn unblocked_recover(&self, skip: &dyn Fn(i64) -> bool, sure: bool) -> Option<()> {
+        let blocked = self.waiting(
+            sure,
+            "the list of tasks that others block",
+            "SELECT DISTINCT l.to_task AS id FROM links l JOIN tasks t ON t.id = l.to_task \
+             WHERE l.kind = 'blocks' AND t.state NOT IN ('merged', 'done', 'discarded')",
+        )?;
+        for id in blocked.iter().filter_map(|b| b["id"].as_i64()) {
+            if !skip(id) {
+                self.unblocked_soon(id);
             }
         }
+        Some(())
     }
 }

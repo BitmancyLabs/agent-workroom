@@ -327,22 +327,19 @@ impl Engine {
 
     /// Every item whose command waits asks for its place: at a start, when a restart is called off, and when a project
     /// goes on after a pause. With `only`, that one alone, once its cut turn's work is back.
-    pub(super) fn commands_wait_again(&self, only: Option<i64>) {
-        let rows = self
-            .db(|c| {
-                db::rows(
-                    c,
-                    "SELECT id FROM seen_tasks WHERE CASE WHEN json_valid(flow) THEN json_extract(flow, '$.running.waits') END = 1",
-                    [],
-                )
-            })
-            .unwrap_or_default();
-        let Some(me) = self.me() else { return };
+    /// None where they can't be read ([`Engine::look`]).
+    pub(super) fn commands_again(self: &Arc<Self>, only: Option<i64>, sure: bool) -> Option<()> {
+        let rows = self.waiting(
+            sure,
+            "the list of commands that wait for their place",
+            "SELECT id FROM seen_tasks WHERE CASE WHEN json_valid(flow) THEN json_extract(flow, '$.running.waits') END = 1",
+        )?;
         for id in rows.iter().filter_map(|r| r["id"].as_i64()) {
             if only.is_none_or(|t| t == id) {
-                me.command_asks(id);
+                self.command_asks(id);
             }
         }
+        Some(())
     }
 
     /// Ask for the place of the item's waiting command, in a thread of its own. One thread asks for one wait.
