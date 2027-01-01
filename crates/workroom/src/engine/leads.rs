@@ -42,11 +42,18 @@
 use super::for_project::Put;
 use super::maker::{maker_of, Maker};
 use super::*;
+use crate::marks::quoted;
 
 /// Does the project's coordinator start tasks itself (`make`)? Only when the person chose it: any other value of
 /// `lead_may`, and none, is `propose`, so a coordinator never starts work that nobody said it may.
 pub(super) fn may_make(project: &Value) -> bool {
     project["lead_may"] == "make"
+}
+
+/// What a task's place in line says to an agent: its words, unless they name what only the person is shown (`told`).
+fn line_words<'a>(line: &'a Value, or: &'a str) -> &'a str {
+    let told = line["told"].as_str().or(line["words"].as_str());
+    told.unwrap_or(or)
 }
 
 /// How often in a day news of the project may start the coordinator, by default and at most.
@@ -609,8 +616,11 @@ impl Engine {
                         .ok_or_else(|| no(400, "from: the byte to read on from"))?,
                 };
                 let task = self.lead_reads(project_id, id)?;
-                let s = self.task_summary(id)?;
-                let part = lead_choices::part(&s.text, from, MAX_SUMMARY)?;
+                let text = match self.not_shown_yet(&task) {
+                    Some(said) => said,
+                    None => self.task_summary(id)?.text,
+                };
+                let part = lead_choices::part(&text, from, MAX_SUMMARY)?;
                 if from > 0 {
                     return Ok(part);
                 }
@@ -812,7 +822,7 @@ impl Engine {
                 .unwrap_or(Value::Null);
             return Ok(format!(
                 "Made task {id} \u{201c}{title}\u{201d}. {}. It starts by itself, so do not start it again. You hear when its turn ends, or when it cannot start.",
-                waits["words"].as_str().unwrap_or("What it waited for is finished")
+                line_words(&waits, "What it waited for is finished")
             ));
         }
         let started = acting::with_principal(&principal, || self.start_made(id, &actor));
@@ -920,12 +930,12 @@ impl Engine {
             let id = t["id"].as_i64().unwrap_or(0);
             let done = self.has_ended(t);
             let mut line = format!(
-                "- {id} \u{201c}{}\u{201d}: {}",
-                t["title"].as_str().unwrap_or(""),
+                "- {id} {}: {}",
+                quoted(&self.title_for_agents(t)),
                 self.stands_now(t, lead, self.lead_heard(lead, id, &[]))
             );
             if let Some(l) = in_line.get(&id).filter(|l| l["for"] == "after") {
-                line.push_str(&format!("; {}", l["words"].as_str().unwrap_or("")));
+                line.push_str(&format!("; {}", line_words(l, "")));
             } else if let Some(pause) = self
                 .paused_in_line(id)
                 .or_else(|| self.paused_on(t, false).filter(|_| !done))
@@ -945,7 +955,7 @@ impl Engine {
             if let Some(s) = last_said.get(&id).filter(|s| !s.is_empty()) {
                 line.push_str(&format!(
                     "\n  Its agent said last: {}",
-                    clip(&s.replace('\n', " "), STATUS_SAID)
+                    quoted(&clip(s, STATUS_SAID))
                 ));
             }
             if done {
@@ -1319,7 +1329,14 @@ impl Engine {
             .map(|w| w.trim_start_matches(':').trim())
             .filter(|w| !w.is_empty())
             .unwrap_or(what);
-        let line = format!("- Task {task_id} \u{201c}{title}\u{201d}: {what}");
+        // Of an item the person has not let in, only that it is there.
+        let what = match (self.not_let_in(&task), TaskState::is_closed(&task)) {
+            (false, _) => what,
+            (true, false) => "it waits for the person",
+            (true, true) => "it is closed, and was never let in",
+        };
+        let title = quoted(&self.title_for_agents(&task));
+        let line = format!("- Task {task_id} {title}: {what}");
         let line = clip(&line.replace('\n', " "), 600);
         let added = self.db(|c| {
             let waiting = db::one(

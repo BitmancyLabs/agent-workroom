@@ -344,6 +344,10 @@ impl Standings for Engine {
         };
         let all = waits::HoldsAll::default();
         tasks.iter().flatten().any(|task| {
+            // It is the person's to read first: nothing of it is the coordinator's yet.
+            if self.not_let_in(task) {
+                return false;
+            }
             let said = self.move_of(task, &all, Some(&rows));
             let why = text(&said, "why");
             // A start that was refused is nobody's move on the page's list, and nothing tries it again.

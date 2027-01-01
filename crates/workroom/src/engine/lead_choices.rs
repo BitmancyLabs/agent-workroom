@@ -308,7 +308,10 @@ impl Engine {
         if !args["summaries"].is_null() {
             for n in args["summaries"].as_array().ok_or_else(wrong)? {
                 let n = n.as_i64().ok_or_else(wrong)?;
-                self.lead_reads(project["id"].as_i64().unwrap_or(0), n)?;
+                let task = self.lead_reads(project["id"].as_i64().unwrap_or(0), n)?;
+                if let Some(said) = self.not_shown_yet(&task) {
+                    return Err(no(409, said));
+                }
                 if !handed.contains(&n) {
                     handed.push(n);
                 }

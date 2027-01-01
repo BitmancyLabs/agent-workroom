@@ -412,6 +412,14 @@ impl Engine {
         let text = match name {
             "list_peers" => {
                 let mut peers = self.peers(caller.task_id)?;
+                for p in peers.iter_mut().filter(|p| p["started"] == false) {
+                    let task = self.row("tasks", p["item"].as_i64().unwrap_or(0))?;
+                    if self.not_let_in(&task) {
+                        p["title"] = json!(self.title_for_agents(&task));
+                        // It names its item.
+                        p["agent"] = json!("");
+                    }
+                }
                 self.peers_changes(caller.task_id, &mut peers);
                 let mut answer = json!({ "peers": peers });
                 if self.may_ask_across(caller.task_id) {

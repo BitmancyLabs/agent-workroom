@@ -276,7 +276,7 @@ impl Engine {
             if (state == "open" && ended) || (state == "ended" && !ended) {
                 continue;
             }
-            let title = t["title"].as_str().unwrap_or("");
+            let title = &self.title_for_agents(&t);
             if !query.is_empty() && !title.to_lowercase().contains(&query) {
                 continue;
             }
@@ -318,6 +318,9 @@ impl Engine {
             .as_i64()
             .ok_or_else(|| no(400, "item: the item's number, from list_sessions"))?;
         let (task, how) = self.readable_item(task_id, item)?;
+        if let Some(said) = self.not_shown_yet(&task) {
+            return Ok(said);
+        }
         let part = args["part"].as_str().unwrap_or("conversation");
         let title = task["title"].as_str().unwrap_or("");
         let (body, range, more) = match part {
@@ -520,6 +523,7 @@ impl Engine {
             // Its own item only when named: its own words (this call's query among them) are no finding.
             items.retain(|(t, _)| t["id"].as_i64() != Some(task_id));
         }
+        items.retain(|(t, _)| !self.not_let_in(t));
         // The one search there is (`find_said.rs`), the person's too: here over what this agent may read.
         let found = self.searching(|| {
             self.find_said(

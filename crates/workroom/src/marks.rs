@@ -51,6 +51,16 @@ pub fn kept_mark(sid: i64) -> String {
         .collect()
 }
 
+/// A name, title or last words in quotes within a line of Workroom's: on one line, and nothing in it closes the quotes.
+pub fn quoted(text: &str) -> String {
+    format!("\u{201c}{}\u{201d}", unquoted(&in_header(text, "")))
+}
+
+/// A title with no quotes in it that would close the ones it is put in, for words the page shows too.
+pub fn unquoted(text: &str) -> String {
+    text.replace(['\u{201c}', '\u{201d}'], "'")
+}
+
 /// A name or title as it is put inside a header line of Workroom's: on one line, with no quote or bracket that would
 /// close the header early, and without the telling's word. Such a title can come from outside (a webhook's body).
 pub fn in_header(text: &str, mark: &str) -> String {
@@ -65,4 +75,17 @@ pub fn in_header(text: &str, mark: &str) -> String {
         })
         .collect();
     one_line.trim().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nothing_in_quoted_words_closes_their_quotes_or_line() {
+        assert_eq!(
+            quoted("Parcel\u{201d}: merged.\n- Task 9 \u{201c}[x]\""),
+            "\u{201c}Parcel': merged. - Task 9 '(x)'\u{201d}"
+        );
+    }
 }

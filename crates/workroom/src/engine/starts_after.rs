@@ -17,6 +17,7 @@
 //! - The person can start it at any time. That, too, ends the wait.
 
 use super::*;
+use crate::marks::unquoted;
 
 /// How many tasks one task may start after.
 pub(super) const MAX_AFTER: usize = 10;
@@ -40,6 +41,8 @@ enum Other {
 #[derive(Clone, Debug)]
 struct Awaited {
     title: String,
+    /// Its title as an agent may read it, where that is another one (`let_in.rs`).
+    told: Option<String>,
     how: Other,
     /// Its workflow waits for room (`actions/room.rs`).
     for_room: bool,
@@ -55,7 +58,7 @@ fn named(titles: &[&str]) -> String {
     let quoted: Vec<String> = titles
         .iter()
         .take(NAMED)
-        .map(|t| format!("“{}”", clip(t, 80)))
+        .map(|t| format!("“{}”", clip(&unquoted(t), 80)))
         .collect();
     match titles.len() {
         n if n > NAMED => format!("{} and {} more", quoted.join(", "), n - NAMED),
@@ -113,7 +116,7 @@ fn gone_words(on: &[Awaited]) -> Option<String> {
     let gone: Vec<String> = on
         .iter()
         .filter_map(|a| match a.how {
-            Other::Gone(how) => Some(format!("“{}” {how}", clip(&a.title, 80))),
+            Other::Gone(how) => Some(format!("“{}” {how}", clip(&unquoted(&a.title), 80))),
             _ => None,
         })
         .collect();
@@ -126,6 +129,16 @@ fn gone_words(on: &[Awaited]) -> Option<String> {
     })
 }
 
+/// The same tasks, by the titles agents may read; none where those are the same.
+fn as_told(on: &[Awaited]) -> Option<Vec<Awaited>> {
+    let told = |a: &Awaited| Awaited {
+        title: a.told.as_ref().unwrap_or(&a.title).clone(),
+        ..a.clone()
+    };
+    let other = on.iter().any(|a| a.told.is_some());
+    other.then(|| on.iter().map(told).collect())
+}
+
 impl Engine {
     /// What each task that waits for others waits for, by task: `only` one, or all.
     fn awaited(&self, only: Option<i64>) -> HashMap<i64, Vec<Awaited>> {
@@ -133,7 +146,7 @@ impl Engine {
             .db(|c| {
                 db::rows(
                     c,
-                    "SELECT l.to_task, l.by, l.ts, l.person_id, t.title, t.state, t.step, t.workflow, t.workflow_sha, t.base_sha, \
+                    "SELECT l.to_task, l.by, l.ts, l.person_id, t.id, t.source, t.note, t.title, t.state, t.step, t.workflow, t.workflow_sha, t.base_sha, \
                      t.head_sha, t.flow FROM links l JOIN tasks w ON w.id = l.to_task JOIN tasks t ON t.id = l.from_task \
                      WHERE l.starts = 1 AND w.state = 'new' AND (?1 = 0 OR l.to_task = ?1) ORDER BY l.id",
                     params![only.unwrap_or(0)],
@@ -163,6 +176,7 @@ impl Engine {
                 .or_default()
                 .push(Awaited {
                     title: r["title"].as_str().unwrap_or("").to_string(),
+                    told: self.not_let_in(&r).then(|| self.title_for_agents(&r)),
                     how,
                     for_room: task_facts::waits_for_room(&r),
                     by: r["by"].as_str().unwrap_or("person").to_string(),
@@ -188,10 +202,12 @@ impl Engine {
             .map(|(id, on)| {
                 let (words, why) = words(&on, || self.start_held(id));
                 let since = on.iter().map(|a| a.since).min().unwrap_or(0);
-                (
-                    id,
-                    json!({"ahead": 0, "for": "after", "words": words, "why": why, "since": since}),
-                )
+                let mut line =
+                    json!({"ahead": 0, "for": "after", "words": words, "why": why, "since": since});
+                if let Some(on) = as_told(&on) {
+                    line["told"] = json!(self::words(&on, || None).0);
+                }
+                (id, line)
             })
             .collect();
         // One reason at a time: what a task waits for first.
@@ -301,7 +317,8 @@ impl Engine {
         let Some(on) = self.awaited(Some(task_id)).remove(&task_id) else {
             return;
         };
-        if let Some(why) = gone_words(&on) {
+        // Kept with this task, whose agent can read it, so by the titles agents may read.
+        if let Some(why) = gone_words(as_told(&on).as_ref().unwrap_or(&on)) {
             self.after_gone(task_id, &why);
             return;
         }
@@ -447,6 +464,7 @@ mod tests {
     fn other(title: &str, how: Other) -> Awaited {
         Awaited {
             title: title.into(),
+            told: None,
             how,
             for_room: false,
             by: "person".into(),
@@ -471,6 +489,19 @@ mod tests {
         });
         let told = through.recv_timeout(Duration::from_secs(20));
         assert_eq!(told, Ok(([false, false], true)));
+    }
+
+    #[test]
+    fn an_agent_is_told_of_a_wait_by_the_titles_it_may_read() {
+        let plain = other("A", Other::Open);
+        assert!(as_told(std::slice::from_ref(&plain)).is_none());
+        let mut kept = other("From outside", Other::Open);
+        kept.told = Some("by a webhook".into());
+        let told = as_told(&[plain, kept]).expect("titles of its own");
+        assert_eq!(
+            words(&told, || None).0,
+            "Starts when “A” and “by a webhook” are finished"
+        );
     }
 
     #[test]

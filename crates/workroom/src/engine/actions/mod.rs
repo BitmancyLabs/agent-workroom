@@ -1154,6 +1154,11 @@ impl Engine {
             json!({"text": "Let go by a person: its step's actions run now.", "workflow": {"waiting": ""}}),
         );
         self.flow_state(task_id);
+        self.lead_news(
+            task_id,
+            "made",
+            "a webhook made it, and the person has let it in",
+        );
         self.flow_arrived(claim, Cause::person("release"));
         Ok(json!({"ok": true, "task": self.row("tasks", task_id)?}))
     }
