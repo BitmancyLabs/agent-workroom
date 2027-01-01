@@ -148,7 +148,7 @@ impl Engine {
             return Err("nothing that wakes it waits".into());
         }
         let news = waiting.iter().find(|m| m["from_actor"] == leads::NEWS);
-        let look = look.and_then(|l| Some((l, news?["id"].as_i64()?)));
+        let look = look.zip(news);
         let given = self.take_all(&waiting);
         if given.is_empty() {
             return Err("its messages were given meanwhile".into());
@@ -172,10 +172,10 @@ impl Engine {
             self.save_untaken_back(&given);
             // News whose start was refused is held, whoever asked for the start: the line, the end of a turn or the news.
             if let (Err(_), Some((_, message))) = (&started, &look) {
-                self.lead_was_refused(task_id, *message, from_line);
+                self.lead_was_refused(task_id, message["id"].as_i64().unwrap_or(0), from_line);
             }
         } else if let Some((look, message)) = look {
-            self.lead_looked(&look, message);
+            self.lead_woke(task_id, &look, message);
         }
         if let Err(e) = &started {
             self.consent_look_again(&e.text);
@@ -194,10 +194,7 @@ impl Engine {
         let senders: Vec<String> = given
             .iter()
             .map(|m| {
-                if matches!(
-                    m["from_actor"].as_str(),
-                    Some(leads::NEWS | leads::NEWS_WAITS)
-                ) {
+                if leads::is_news(m) {
                     return "Workroom, with news of the project".to_string();
                 }
                 if m["crossing"] != json!(0) {
@@ -270,11 +267,17 @@ impl Engine {
 
     /// Several messages as one text for an agent.
     pub(super) fn told_all(&self, messages: &[&Value]) -> String {
+        let ids: Vec<i64> = messages.iter().filter_map(|m| m["id"].as_i64()).collect();
         messages
             .iter()
             .map(|m| {
                 if m["crossing"] != json!(0) {
                     return self.told_across(m);
+                }
+                if leads::is_news(m) {
+                    let mut news = (*m).clone();
+                    news["text"] = json!(self.news_told(m, &ids));
+                    return told(&news, "");
                 }
                 let title = self
                     .row("tasks", m["from_task"].as_i64().unwrap_or(0))
@@ -478,12 +481,7 @@ impl Engine {
         if given.is_empty() {
             return None;
         }
-        let news = given.iter().all(|m| {
-            matches!(
-                m["from_actor"].as_str(),
-                Some(leads::NEWS | leads::NEWS_WAITS)
-            )
-        });
+        let news = given.iter().all(|m| leads::is_news(m));
         let text = format!(
             "{}\n\n{}",
             if news {

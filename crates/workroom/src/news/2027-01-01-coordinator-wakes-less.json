@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "01:50",
+  "kind": "improved",
+  "title": "A project's coordinator wakes less often",
+  "body": "News starts it only for tasks it started, answers to its messages, or a task nobody looks after that needs you. The rest waits for its next turn. It also knows who is finishing a task, and whether the work is online.",
+  "open": "",
+  "moved": []
+}

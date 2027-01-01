@@ -16,6 +16,9 @@ def leads_limit(base, others):
     tasks = {t: h.new_task(p, "say hello", title=f"{t} item") for t in titles}
     lead = h.ok("POST", f"/api/projects/{p}/coordinator", {"on": True, "wakes": 1})["task"]
     h.wait(lead, idle)
+    # As if the coordinator had started them: news of other tasks starts nobody.
+    with contextlib.closing(sqlite3.connect(h.home / "workroom.db", timeout=10)) as con:
+        con.execute("UPDATE tasks SET source = ? WHERE lead_of = 0", (f"lead:{lead}",)); con.commit()
 
     def news():
         return [m for m in h.ok("GET", f"/api/tasks/{lead}/messages")["messages"] if m["from_actor"] in ("lead:news", "lead:note")]

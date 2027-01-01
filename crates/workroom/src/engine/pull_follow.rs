@@ -33,6 +33,43 @@ use super::pull_stands::{over, stands, unknown, Stands, ELSEWHERE};
 use super::*;
 use std::time::Instant;
 
+/// Where a reason from GitHub stood, for an agent.
+pub(super) const TASK_SAYS: &str = "the task says why";
+
+/// A pull request's row as a coordinator may hear of it ([`words`]): without the names and reasons from there, of who
+/// ended it, of the checks that failed, and of why something did not go.
+pub(super) fn without_names(mut row: Value) -> Value {
+    let failed = super::pull_stands::kept(&row);
+    row["failed"] = json!("");
+    if failed.is_object() {
+        let mut bare =
+            json!({"of": failed["of"], "given": failed["given"], "names": "the task says which"});
+        if failed["cancelled"].is_string() {
+            bare["cancelled"] = json!("the task says which");
+        }
+        if !text(&failed, "left").is_empty() {
+            bare["left"] = json!(TASK_SAYS);
+        }
+        // That it runs once more there, and whether that has ended: how many failed, not which.
+        if let Some(names) = failed["again"]["failed"].as_array() {
+            bare["again"] = json!({"runs": [], "old": [], "failed": vec![""; names.len()]});
+        }
+        for ended in ["output", "passed"] {
+            if !failed[ended].is_null() {
+                bare[ended] = json!(true);
+            }
+        }
+        row["failed"] = json!(bare.to_string());
+    }
+    row["ended_by"] = json!("");
+    if text(&row, "state") == "open" || text(&row, "way") == "folder" {
+        for key in ["why", "rules_why"] {
+            row[key] = json!(TASK_SAYS);
+        }
+    }
+    row
+}
+
 /// How long one that was sent lately is asked about each minute.
 const LATELY: i64 = 3600;
 /// How soon it is tried again where a merged one is not in the project here yet.
@@ -369,14 +406,7 @@ impl Engine {
             body,
         };
         // The task's coordinator is an agent: it hears the same without the names and reasons from there.
-        let mut bare = row;
-        (bare["ended_by"], bare["failed"]) = (json!(""), json!(""));
-        if text(&bare, "state") == "open" {
-            for key in ["why", "rules_why"] {
-                bare[key] = json!("the task says why");
-            }
-        }
-        let (short, why) = words(&bare);
+        let (short, why) = words(&without_names(row));
         self.notice_told(notice, &format!("{short} ({why}.)"));
     }
 
