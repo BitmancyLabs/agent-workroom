@@ -25,6 +25,12 @@ pub(super) enum Stands {
     MovedOn,
 }
 
+/// For an UPDATE of `tasks`, the `step_ts` of a task that comes into a step now. Always later than its work was sent online, also within the
+/// same second and where the clock was set back, as [`holds`] goes by which came first. One that comes into its step and
+/// is sent in the same second has the same time in both.
+pub(super) const IN_STEP_SINCE: &str = "MAX(CAST(strftime('%s', 'now') AS INTEGER), \
+    COALESCE((SELECT since + 1 FROM pull_requests WHERE task_id = tasks.id), 0))";
+
 /// What is in the `way` of one that was merged, and whose work is not in the branch it was sent for: it went into another
 /// one, or was taken out again.
 pub(super) const ELSEWHERE: &str = "elsewhere";
@@ -87,9 +93,36 @@ pub(super) fn stands(row: &Value) -> Stands {
     }
 }
 
+/// What the row keeps of a check that failed there (`pull_failed.rs`); null where nothing is known of the commit that was sent last.
+pub(super) fn kept(row: &Value) -> Value {
+    let failed: Value = serde_json::from_str(text(row, "failed")).unwrap_or_default();
+    match failed["of"] == row["sent"] {
+        true => failed,
+        false => Value::Null,
+    }
+}
+
+/// Whether the task's work is on its way in through it, whoever it waits for there, so that its workflow leaves the task
+/// where it is. Not one with a check that failed there and goes back to the task's agent, or is with it. And only in the
+/// step it was sent from: what the person, or a check that failed, moved the task to since begins there as ever
+/// ([`IN_STEP_SINCE`]).
+pub(super) fn holds(row: &Value) -> bool {
+    if row["step_ts"].as_i64() > row["since"].as_i64() {
+        return false;
+    }
+    match text(row, "state") {
+        "open" => {
+            let failed = kept(row);
+            !moved_on(row) && !(failed["output"].is_string() && failed["given"] != false)
+        }
+        "merged" => !over(row),
+        _ => false,
+    }
+}
+
 /// The rows of `pull_requests`, each with the commit its task is `at`. `of` says which.
 pub(super) fn rows_sql(of: &str) -> String {
-    format!("SELECT p.*, t.head_sha AS at FROM pull_requests p JOIN tasks t ON t.id = p.task_id WHERE {of}")
+    format!("SELECT p.*, t.head_sha AS at, t.step_ts FROM pull_requests p JOIN tasks t ON t.id = p.task_id WHERE {of}")
 }
 
 /// GitHub could not be asked about it for so long that nobody knows how it stands.

@@ -39,7 +39,7 @@ pub(super) const TASK_SAYS: &str = "the task says why";
 /// A pull request's row as a coordinator may hear of it ([`words`]): without the names and reasons from there, of who
 /// ended it, of the checks that failed, and of why something did not go.
 pub(super) fn without_names(mut row: Value) -> Value {
-    let failed = super::pull_failed::kept(&row);
+    let failed = super::pull_stands::kept(&row);
     row["failed"] = json!("");
     if failed.is_object() {
         let mut bare =
@@ -358,7 +358,7 @@ impl Engine {
         // Its agent was given the check that failed: the end of that turn tells them.
         let still =
             text(&row, "way") == pull_rules::OFF_WAY && text(&row, "rules") == pull_rules::STILL;
-        if (text(&row, "way") == "check" || still) && pull_failed::kept(&row)["given"] == true {
+        if (text(&row, "way") == "check" || still) && pull_stands::kept(&row)["given"] == true {
             return;
         }
         let (short, why) = words(&row);

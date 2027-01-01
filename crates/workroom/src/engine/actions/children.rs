@@ -255,9 +255,31 @@ impl Engine {
 
     /// Whether the step a task is in says what follows `trigger`, and is not a final one.
     pub(super) fn step_listens(&self, task: &Value, trigger: &str) -> bool {
-        self.version(task["workflow_sha"].as_str().unwrap_or(""))
-            .ok()
-            .and_then(|p| step_of(&p, task["step"].as_str().unwrap_or("")).cloned())
+        self.step_listens_in(task, trigger, &mut HashMap::new())
+    }
+
+    /// The same of the end of its items. `versions`: the workflow versions read so far.
+    pub(in crate::engine) fn items_take_on(
+        &self,
+        task: &Value,
+        versions: &mut HashMap<String, Option<Value>>,
+    ) -> bool {
+        self.step_listens_in(task, "children_done", versions)
+    }
+
+    fn step_listens_in(
+        &self,
+        task: &Value,
+        trigger: &str,
+        versions: &mut HashMap<String, Option<Value>>,
+    ) -> bool {
+        let sha = task["workflow_sha"].as_str().unwrap_or("").to_string();
+        let parsed = versions
+            .entry(sha.clone())
+            .or_insert_with(|| self.version(&sha).ok());
+        parsed
+            .as_ref()
+            .and_then(|p| step_of(p, task["step"].as_str().unwrap_or("")))
             .is_some_and(|s| {
                 s["final"] != json!(true)
                     && s["on"][trigger].as_array().is_some_and(|a| !a.is_empty())
@@ -295,7 +317,10 @@ impl Engine {
         }
         let listens = self.step_listens(&task, "children_done");
         let children = self.children_of(task_id);
-        listens && !children.is_empty() && children.iter().all(|c| c["ended"] == json!(true))
+        listens
+            && !children.is_empty()
+            && children.iter().all(|c| c["ended"] == json!(true))
+            && !self.finish_comes_first(task_id)
     }
 
     /// Carry out `children_done` on a task when it is due: once for each time its items have all ended.

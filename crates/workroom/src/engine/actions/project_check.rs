@@ -294,7 +294,15 @@ impl Engine {
         {
             return Look::Rest;
         }
-        self.check_says(&task, waits)
+        let says = self.check_says(&task, waits);
+        // Held back is what passed, could not run or is to begin: a failure goes on.
+        if waits["by"].is_null()
+            && !self.fails_finish(task_id, &says)
+            && self.finish_comes_first(task_id)
+        {
+            return Look::Rest;
+        }
+        says
     }
 
     /// What the project's check says of the item's work as it is now, for a wait that keeps which checks are an answer

@@ -395,6 +395,7 @@ impl Engine {
     /// person, or the task's workflow), and found again afterwards. Returns the session. A copy that was made once and is
     /// gone is not made anew here: the task would go on from the newest files, without its earlier work, and say nothing.
     pub(super) fn worktree_and_session(&self, task_id: i64, actor: &str) -> R<i64> {
+        let _making = self.makes_copies(task_id);
         let task = self.row("tasks", task_id)?;
         if !self.is_chat(task_id) {
             self.needs_its_copies(&task, actor)?;
@@ -469,6 +470,7 @@ impl Engine {
     pub(super) fn make_worktree(&self, task: &Value, project: &Value) -> R<NewWorktree> {
         let task_id = task["id"].as_i64().unwrap_or(0);
         let repo = Path::new(project.folder());
+        self.cut_start_makes_way(task, 1)?;
         let stem = branch_name(task_id, task["title"].as_str().unwrap_or(""));
         // Another Workroom (another home folder) may have used the name in this repository already.
         let branch = (1..=50)
@@ -481,7 +483,7 @@ impl Engine {
             })
             .find(|b| !worktree::branch_exists(repo, b))
             .ok_or_else(|| no(409, format!("no free branch name like {stem}")))?;
-        let worktree = self.home.join("worktrees").join(format!("t{task_id}"));
+        let worktree = self.copy_goes_to(task_id);
         let base = project.base_branch();
         let newest = || {
             // With base.check_remote = "update", the base is brought up to date with its remote branch first.
@@ -1045,7 +1047,8 @@ impl Engine {
 
     /// Take a finished or discarded task up again, for a message the person sends it. A finished task's branch starts
     /// again from the tip of the base branch, which holds its earlier work, so what comes now is a new change on top
-    /// of it; a discarded task gets its worktree back, on its branch, with the work it had. The agent's conversation
+    /// of it; a discarded task gets its worktree back, on its branch, with the work it had, or is told that the branch was
+    /// deleted (`branch_gone.rs`). The agent's conversation
     /// goes on where it ended. An item of a workflow of the person's own that stands in a final step goes back to the
     /// step where its work is done (`reopen_in_workflow`), so the steps after that one run on the new change.
     /// `message` is what the person wrote: a merged task's later commits are named after it, as the new work it is.
@@ -1084,16 +1087,13 @@ impl Engine {
         self.make_way(&task)?;
         // Sandboxes made before this hold the files as they were.
         self.drop_task_lives(task_id);
-        self.parts_back(task_id)?;
-        let brought_back = !wt.is_dir();
-        if brought_back {
-            worktree::worktree_readd(&repo, &wt, &branch, &base).map_err(|e| {
-                no(
-                    409,
-                    format!("the task's worktree could not be made again: {e}"),
-                )
-            })?;
-        }
+        let (brought_back, gone) = self.copy_again(&task, &project).map_err(|e| {
+            no(
+                409,
+                format!("the task's worktree could not be made again: {e}"),
+            )
+        })?;
+        let parts_gone = self.parts_back(task_id)?;
         let short = |s: &str| s[..s.len().min(10)].to_string();
         // One ended with nothing to bring in starts again from the newest base too: it had no work of its own.
         let was_merged = state == TaskState::Merged;
@@ -1151,27 +1151,8 @@ impl Engine {
                 conflicts,
             )
         } else {
-            let base_sha = task["base_sha"].as_str().unwrap_or("").to_string();
-            let (person, agent) = self.lies_beside(task_id)?.unwrap_or_else(|| {
-                let with = ", with the work it had";
-                match self.lies_aside(task_id, None) {
-                    // Not all of it was saved on the branch.
-                    Some(at) => (
-                        format!("{with} saved there. Its folder from before is at {at}."),
-                        format!("{with} saved there; files that were not saved are not in it."),
-                    ),
-                    None => (
-                        format!("{with} when the task was discarded."),
-                        format!("{with} then."),
-                    ),
-                }
-            });
-            (
-                format!("Reopened. The worktree is back on {branch}{person}"),
-                format!("This task was discarded and is now taken up again: its working folder is back on its branch{agent}"),
-                base_sha,
-                Vec::new(),
-            )
+            let back = self.returned(&task, gone.as_ref(), &parts_gone)?;
+            (back.person, back.agent, back.base_sha, Vec::new())
         };
         let head = worktree::head(&wt).map_err(|e| no(500, e))?;
         self.db(|c| {
@@ -1308,6 +1289,7 @@ impl Engine {
         // Before all that lets go of something: where it can't be, nothing is.
         let beside = self.save_copies(&task, pressed)?;
         self.pull_let_go(task_id)?;
+        self.keep_heads(&task)?;
         // One set aside by a Discard that did not get further (Workroom was stopped) is not said to be removed.
         let there = Path::new(task["worktree"].as_str().unwrap_or("")).is_dir();
         let before = self.lies_aside(task_id, None).filter(|_| !there);
@@ -1324,6 +1306,7 @@ impl Engine {
             task["worktree"].as_str().unwrap_or(""),
         );
         let removed = self.take_worktree(&task)?;
+        self.no_cut_start_stays(&task);
         self.drop_task_copies(task_id);
         self.clear_versions(task_id);
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
@@ -1355,6 +1338,8 @@ impl Engine {
         }
         self.emit(task_id, 0, "note", note);
         self.set_task(task_id, TaskState::Discarded, "discarded");
+        // Only now: a check that still waits for room says that the task ended.
+        self.end_check_of_discarded(task_id, pressed.is_some());
         lock(&self.not_saved).remove(&task_id);
         Ok(json!({"ok": true}))
     }

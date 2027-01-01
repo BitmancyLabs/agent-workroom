@@ -51,7 +51,7 @@ pub(super) fn tried_rows(c: &Connection, only: i64) -> Result<Vec<Value>, String
         c,
         &format!(
             "SELECT a.task_id, a.try_id, a.place, t.title, t.state AS try_state, t.kept_task, t.hidden, k.state AS task_state, k.note, \
-               k.archived_ts, k.project_id, (SELECT r.kind FROM trials r WHERE r.try_id = t.id) AS trial_kind, \
+               k.archived_ts, k.archived_working, k.project_id, (SELECT r.kind FROM trials r WHERE r.try_id = t.id) AS trial_kind, \
                (SELECT r.action FROM trials r WHERE r.try_id = t.id) AS trial_action, \
                (SELECT e.ts FROM events e WHERE e.task_id = k.id AND e.kind = 'state' ORDER BY e.id DESC LIMIT 1) AS state_ts, \
                (SELECT MAX(u.id) FROM turns u JOIN sessions s ON s.id = u.session_id WHERE s.task_id = k.id) AS last_turn, \

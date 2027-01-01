@@ -44,7 +44,8 @@ options after `sh -s --` (or after `sh install.sh`):
 | `--archive FILE --sha256sums FILE` | Install an archive you already downloaded, checked against its sums |
 | `--service` | Afterwards, run Workroom as a service (`workroom service install`) |
 | `--dry-run` | Say what it would do, and do nothing |
-| `--uninstall` | Take the programs (and the service) out; your data and settings stay |
+| `--uninstall` | Take the programs (and the service) out; your data and settings stay ([Remove Workroom](#remove-workroom)) |
+| `--purge-cache` | With `--uninstall`: remove what Workroom was built with too |
 
 With a release, the script downloads this machine's archive and the release's `SHA256SUMS`, and installs nothing
 unless they match. It builds the source only when the releases page says there is no release, or with
@@ -139,3 +140,24 @@ Each takes `--name NAME` for a second service, such as one with another data fol
 manager (in most containers, and WSL without systemd), `service install` says so and changes nothing; run
 `workroom start` in a terminal there, or in tmux or screen. The page's **Restart Workroom** button works the same in a
 service: the program starts again in place.
+
+## Remove Workroom
+
+```
+curl -fsSL https://raw.githubusercontent.com/BitmancyLabs/agent-workroom/main/scripts/install.sh | sh -s -- --uninstall
+```
+
+It takes the two programs out, and the service `workroom` if you have it. Then it says what stays, how big each part is,
+and the command that removes it:
+
+- **Your data and settings**, in `~/.local/share/workroom` and `~/.config/workroom`. The script never removes these. Where
+  one of the two is a link, it says where the link leads, and the command removes the folder there too. It does not look
+  for a data folder or settings file you put elsewhere (`home`, `WORKROOM_HOME`, `WORKROOM_CONFIG`).
+- **What Workroom was built with**, in `~/.cache/workroom`, when the script built it from the source: the source with all
+  that was compiled in it, and the Node.js it downloaded. None of your data is in it; it only makes the next update
+  faster. `--uninstall --purge-cache` removes it too, except behind a link (also where `~/.cache` is one) or in another
+  user's folder: that is named and left. Where the source or the Node.js in there is itself a link, such as to a clone of
+  yours, it says where the link leads, leaves that folder alone, and prints a command for the link only.
+
+With `--dry-run` it says what it would do, and does nothing. A clone you made yourself stays: remove it as any folder. So
+do the downloads that Rust and npm keep for all your projects (`~/.cargo`, `~/.rustup`, `~/.npm`).

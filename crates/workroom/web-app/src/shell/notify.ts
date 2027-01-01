@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { ELSEWHERE, type Here } from "../lib/here";
 import { go } from "../lib/route";
 import { anyWorks, attemptOf, canChoose, couldNotStart, isHidden, isOpenAttempt, placeOfAttempt, placeOfRow, taskIn, titleIn, tryWords } from "../lib/attempts";
-import { READY_STATE, choiceWaits, choiceWords, cutWords, failWords, finishLeft } from "../lib/words";
+import { READY_STATE, choiceWaits, choiceWords, cutWords, failWords, stageOf } from "../lib/words";
 import { hasAnswer, isAside, isYours, moveOf, moveWords, needsEverywhere } from "../lib/move";
 import { toast } from "../lib/toast";
 
@@ -116,7 +116,7 @@ export function useNoticeWaiting(st: any, here: Here | null, open: string) { // 
           else if (isOpenAttempt(t)) say(`${titleIn(st, t.id)} needs you`, couldNotStart(t) ? t.note : t.last_turn?.state === "failed" ? failWords(t.last_turn) : cutWords(t));
           else if (choiceWaits(t)) say(`${t.title} waits for your choice`, choiceWords(t));
           // Its workflow ended in a final step: what is left is the person's Finish, not another look at a turn.
-          else if (finishLeft(t)) say(`${t.title} is done in its workflow`, "Finish it to merge its work.");
+          else if (stageOf(t) === "finish") say(`${t.title} is done in its workflow`, "Finish it to merge its work.");
           else if (moveOf(t).words) say(`${t.title} waits for you`, moveWords(t));
           else if (hasAnswer(t)) say(`${t.title}: its answer is ready to read`, "It changed no file.");
           else say(`${t.title ?? "A task"} is ready for you`, "Open it to see what the agent did.");

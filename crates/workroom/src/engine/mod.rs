@@ -84,6 +84,7 @@ mod base_remote;
 mod before_start;
 mod begun_from;
 mod big_copy;
+mod branch_gone;
 mod budgets;
 mod cargos;
 mod chat_files;
@@ -107,6 +108,7 @@ mod copilot_login;
 mod copy_unread;
 mod cut_before;
 mod cut_runs;
+mod cut_start;
 pub mod cuts;
 mod discard_keeps;
 mod disk_room;
@@ -1803,6 +1805,7 @@ impl Engine {
                 "INSERT INTO frames (ts, session_id, turn_id, dir, body) VALUES (?1, ?2, ?3, ?4, ?5)",
                 params![now(), ctx.sid, ctx.turn_id, dir, body],
             )
+            .map(|_| ())
         });
         if let Err(e) = wrote {
             let task = ctx.task_id;

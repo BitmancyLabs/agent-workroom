@@ -653,7 +653,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    where that is so. Tasks merged earlier are looked at the same way after a
    start and once a day (`workroom.tidy`). The diff of a task whose worktree is gone is read in the project folder; a
    message to it makes worktree and branch again from the base branch. A discarded task's worktree is removed and its
-   branch kept, since its work is nowhere else.
+   branch kept, since its work is nowhere else. Where somebody deleted that branch, a message to the task begins it anew from
+   the base branch too; the person and the agent are told so, for each project, and the change is counted from there
+   (`engine/branch_gone.rs`).
    A Discard lets nothing go before what lies in the task's copies is saved (`engine/discard_keeps.rs`): on the
    branch, or, while two versions of a file are not combined, as one commit beside it on a branch `kept/...`, which
    the conversation, the record and the reopening name. Where that fails the Discard is refused, and names the folder,
@@ -681,7 +683,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    project can't be read only at the person's second press, as the copy may be well again later, and a task whose project
    is gone could never be discarded otherwise. So it is, too, when a task is taken up again or its keep is undone, which
    make the copy again, and at the look at finished tasks. These three leave the folder as it is while the project itself can't be read, for it is
-   well again once the project is back. A folder with nothing in it is deleted. A removal of Workroom's own renames the
+   well again once the project is back. So it is at a start, with a folder that lies where the task's is to go and that no task
+   has written down (a start that was cut after it made the folder, `engine/cut_start.rs`), where files in it are in no commit, or its last commit is on no branch;
+   else it is taken away. A folder with nothing in it is deleted. A removal of Workroom's own renames the
    folder before it deletes a file (`.tN.removing-...`), and only what has such a name is cleared as its leftover. Where the
    move fails, also because the folder is on another disk, nothing is deleted and the reason is said. Nothing clears
    `unreadable-copies/`, and the look at disk room does not count it: a copy with its build output can take gigabytes.

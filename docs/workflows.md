@@ -1029,6 +1029,13 @@ is not a try.
 An item that you finish while it waits for room stays where it is and shows its place in line to finish instead. If it does
 not go in, it is yours to look at. Its workflow still takes it on once there is room, unless its work has changed.
 
+An item that you finish in any other step stays where it is too, until its work is in: in line to finish, and online as a
+pull request. A check of its step that passes, a time limit that runs out, and the end of what blocked it or of the items it
+made neither move it nor start an agent meanwhile. Where it does not go in (you take it out of the line, it does not fit, its
+pull request is closed), its workflow takes up what came due. A check that fails is followed at once: the one that Finish
+waits for, and any while the work waits online. While that waits, a step you move the item to yourself, or one that such a
+failure leads to, does all it says. A Stop ends its wait for a check as well.
+
 An item that waits for room holds no agent and takes nothing. The wait is kept with the item, so a restart changes
 nothing about it or the order. It asks nothing of you: it is not in Needs you, and `workroom task wait` goes on waiting.
 

@@ -32,7 +32,7 @@ use std::collections::BTreeSet;
 
 use super::at_once::AtOnce;
 use super::attempts::could_not_start;
-use super::attempts_row::{pieces, say_choice, waits_words, Piece};
+use super::attempts_row::{pieces, put_away, say_choice, waits_words, Piece};
 use super::maker::{maker_of, one_line, Maker, ANSWER};
 pub use super::maker::{named, Driver, Sender};
 use super::notices::Notice;
@@ -135,20 +135,14 @@ impl Engine {
     /// The same, whether the person has put it aside or not.
     fn next_move(&self, task: &Value, word: &str, rows: &AtOnce) -> Value {
         let id = task["id"].as_i64().unwrap_or(0);
-        // The line stands still on this task for something only the person can put right.
-        let line_stands = || {
-            let place = rows.finish(id);
-            place["state"] == "waits" && !place["still"].as_str().unwrap_or("").is_empty()
-        };
         let word = match word {
-            "line_to_finish" if line_stands() => "line_stands",
+            "line_to_finish" if self.finish_stands_on(rows.finish(id)) => "line_stands",
             // Merged online, and only the person can say what comes of what keeps it out of their folder.
             "online_back" if rows.merged_online(id) => "line_stands",
             _ => word,
         };
         // Put away by the person, and nothing has happened on it since.
-        let away = task["archived_ts"].as_i64().unwrap_or(0);
-        if away > 0 && word != "asks" && self.rest_since(task) <= away {
+        if word != "asks" && put_away(task, || self.rest_since(task)) {
             return nobody(word);
         }
         let attempt = rows.attempt(id);
@@ -431,13 +425,14 @@ impl Engine {
             Driver::Person => return,
             Driver::Named(name) => {
                 let was = self.driver_seen(name);
-                let _ = self.db(|c| {
+                self.save_may_lose("when a program that drives tasks was last heard of", |c| {
                     db::exec(
                         c,
                         "INSERT INTO drivers (name, seen_ts) VALUES (?1, ?2) \
                          ON CONFLICT (name) DO UPDATE SET seen_ts = ?2",
                         params![name, at],
                     )
+                    .map(|_| ())
                 });
                 was
             }
@@ -500,11 +495,11 @@ impl Engine {
             Driver::Script => "A script".into(),
             Driver::Person => String::new(),
         };
-        self.keep_driver(
-            task_id,
-            "person",
-            &json!({"name": name, "why": why, "ts": now()}).to_string(),
-        );
+        let handed = json!({"name": name, "why": why, "ts": now()}).to_string();
+        if !self.keep_driver(task_id, "person", &handed) {
+            let why = "the task was not handed over: that could not be saved just now. Try again";
+            return Err(no(500, why));
+        }
         self.happened(
             "person",
             "task.hand_over",

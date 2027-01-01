@@ -384,6 +384,21 @@ fn archived_attempts_wait_for_nobody_until_one_goes_on() {
     p.set("UPDATE tasks SET archived_ts = 1 WHERE id = ?1", t[1]);
     p.e.emit(t[1], 0, "state", json!({"state": "idle"}));
     assert_eq!(needs(&p).1, 1);
+    // In the second of its archive: one that was at rest then stays away, one that worked then ended after it.
+    for (state, count) in [("idle", 0), ("working", 1)] {
+        p.e.archive(t[1], &json!({"archived": false})).unwrap();
+        p.set(
+            &format!("UPDATE tasks SET state = '{state}' WHERE id = ?1"),
+            t[1],
+        );
+        archive(t[1]);
+        p.set(
+            "UPDATE tasks SET state = 'idle', archived_ts = (SELECT MAX(ts) FROM events \
+             WHERE task_id = ?1 AND kind = 'state') WHERE id = ?1",
+            t[1],
+        );
+        assert_eq!(needs(&p).1, count, "{state}");
+    }
 }
 
 #[test]

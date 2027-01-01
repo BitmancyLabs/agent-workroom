@@ -2,8 +2,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { attemptOf, canChoose, couldNotStart, tryWords } from "../lib/attempts";
 import { asideWords } from "../lib/putAside";
-import { hasAnswer, isAside, isMakers, moveOf } from "../lib/move";
-import { atRest, atRestWords, CHAT_IDLE, CHECK_WORDS, checkWait, choiceWaits, choiceWords, failedWhy, finishBack, finishClosed, finishPlace, finishWaits, INTERRUPTED, STOPPED, isHeld, isResting, lineOf, QUICK_WORDS, restWhy, restWords, STATE_WORDS, turnCut, turnFailed, type TaskState, waitsForCheck, waitsForCommand, COMMAND_WAIT, finishCombined } from "../lib/words";
+import { isAside, moveOf } from "../lib/move";
+import { atRest, atRestWords, busyWords, CHAT_IDLE, CHECK_WORDS, checkWait, choiceWaits, choiceWords, failedWhy, finishBack, finishClosed, finishPlace, finishWaits, goesFirst, INTERRUPTED, STOPPED, isResting, lineOf, QUICK_WORDS, restWhy, restWords, saysFailed, stageOf, STATE_WORDS, turnCut, type TaskState, COMMAND_WAIT, finishCombined } from "../lib/words";
 
 export function StatePill({ task, id }: { task: any; id?: string }) {
   if (isAside(task)) return <span id={id} className="pill">{asideWords(task)}</span>;
@@ -12,29 +12,31 @@ export function StatePill({ task, id }: { task: any; id?: string }) {
   if (canChoose(task) && !attemptOf(task) && moveOf(task).who === "you") return <span id={id} className="pill warn" title={tryWords(task)}>you can choose now</span>;
   if (couldNotStart(task)) return <span id={id} className="pill bad" title={task.note}>could not start</span>;
   if (choiceWaits(task)) return <span id={id} className="pill warn" title={choiceWords(task)}>waits for your choice</span>;
-  const line = lineOf(task);
-  if (line) return <span id={id} className="pill info" title={line.why}>{line.words}</span>;
-  const place = finishPlace(task);
-  if (place && finishWaits(task)) return <span id={id} className={`pill ${place.still ? "warn" : "info"}`} title={place.why}>{place.words}</span>;
-  if (finishCombined(task) && !turnFailed(task)) return <span id={id} className="pill ok" title={place!.words}>combined: look at it</span>;
-  if (finishClosed(task) && finishBack(task) && !turnFailed(task)) return <span id={id} className="pill warn" title={place!.why}>{place!.words}</span>;
-  if (finishBack(task) && !turnFailed(task)) return <span id={id} className="pill warn" title={place!.words}>left the line</span>;
-  if (isResting(task)) return <span id={id} className="pill info" title={restWhy(task)}>{restWords(task)}</span>;
-  if (waitsForCheck(task)) return <span id={id} className="pill info" title="Its workflow goes on by what this check says">{checkWait(task)}</span>;
-  if (waitsForCommand(task)) return <span id={id} className="pill info" title="Its workflow's command waits for its place on this machine, and starts by itself">{COMMAND_WAIT}</span>;
-  if (turnFailed(task)) return <span id={id} className="pill bad" title={failedWhy(task.last_turn)}>turn failed</span>;
-  if (isHeld(task)) return <span id={id} className="pill warn">waits to be let in</span>;
-  // A turn the person stopped, or one a restart of Workroom cut, did not answer: it was cut off, and says so.
-  const cut = turnCut(task);
+  const line = lineOf(task), stage = stageOf(task);
+  if (stage === "line") return <span id={id} className="pill info" title={line?.why}>{line?.words ?? "waits in line"}</span>;
+  if (stage === "busy") return <span id={id} className="pill info">{busyWords(task)}</span>;
+  // What goes on by itself is said in its own words below, and not where its finished work stands.
+  const place = ["resting", "checking", "command", "running"].includes(stage) ? null : finishPlace(task);
+  const failed = saysFailed(task);
+  if (place && finishWaits(task)) return <span id={id} className={`pill ${stage === "yours" ? "warn" : "info"}`} title={place.why}>{place.words}</span>;
+  if (place && finishCombined(task) && !failed) return <span id={id} className="pill ok" title={place.words}>combined: look at it</span>;
+  if (place && finishClosed(task) && finishBack(task) && !failed) return <span id={id} className="pill warn" title={place.why}>{place.words}</span>;
+  if (place && finishBack(task) && !failed) return <span id={id} className="pill warn" title={place.words}>left the line</span>;
+  if (stage === "resting" && isResting(task)) return <span id={id} className="pill info" title={restWhy(task)}>{restWords(task)}</span>;
+  if (stage === "checking") return <span id={id} className="pill info" title="Its workflow goes on by what this check says">{checkWait(task)}</span>;
+  if (stage === "command") return <span id={id} className="pill info" title="Its workflow's command waits for its place on this machine, and starts by itself">{COMMAND_WAIT}</span>;
+  if (failed) return <span id={id} className="pill bad" title={failedWhy(task.last_turn)}>turn failed</span>;
+  if (stage === "held") return <span id={id} className="pill warn">waits to be let in</span>;
+  // A turn the person stopped, or one a restart of Workroom cut, did not answer: it was cut off, and says so, but where
+  // the task waits for the items it made.
+  const cut = goesFirst(task) ? null : turnCut(task);
   // At rest: whose move it is, as the server says; "ready for you" only where it is the person's.
-  const move = moveOf(task);
   const [word, cls] = cut === "stopped" ? STOPPED
-    : task.chat && task.state === "idle" && !cut ? CHAT_IDLE
-    : atRest(task) ? [atRestWords(task), ""]
+    : stage === "chat" && !cut ? CHAT_IDLE
+    : stage !== "yours" && atRest(task) ? [atRestWords(task), ""]
     : cut === "interrupted" ? INTERRUPTED
-    : task.state === "idle" && isMakers(task) ? ["waiting for someone else", ""]
-    : task.state === "idle" && move.why === "working" ? ["finishing up", "info"]
-    : hasAnswer(task) ? ["answer ready to read", "info"]
+    : stage === "maker" ? ["waiting for someone else", ""]
+    : stage === "answer" ? ["answer ready to read", "info"]
     : STATE_WORDS[task.state as TaskState] ?? [task.state, ""];
   return <span id={id} className={`pill ${cls} ${task.state === "working" ? "live" : ""}`}>{word}</span>;
 }

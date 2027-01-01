@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "03:10",
+  "kind": "fixed",
+  "title": "A start that was cut can be pressed again",
+  "body": "When the disk was full or Workroom ended just as a task started for the first time, Start failed from then on, as the task's folder was there already. Now Start works again by itself, and files found in that folder are kept.",
+  "open": "",
+  "moved": []
+}

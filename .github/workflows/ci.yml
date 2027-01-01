@@ -175,7 +175,9 @@ jobs:
       matrix:
         share: [1, 2]
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # 10 to 19 minutes, by how fast a machine GitHub gives, and more than 20 on the slowest one seen. A third share would
+    # end about four minutes earlier and take another of the 20 runners, with the setup and the build once more.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:

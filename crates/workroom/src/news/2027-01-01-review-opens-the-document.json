@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "07:33",
+  "kind": "improved",
+  "title": "Review opens the document by itself",
+  "body": "When a task changed only Word documents, Excel workbooks or pictures, the first one is open in Review & finish as soon as you go there. A name of a changed file at the top opens that file too.",
+  "open": "",
+  "moved": []
+}

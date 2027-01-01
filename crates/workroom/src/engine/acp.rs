@@ -786,7 +786,7 @@ impl Engine {
                     );
                 }
                 let id = v["result"]["sessionId"].as_str().unwrap_or("").to_string();
-                let _ = self.db(|c| {
+                self.save(&format!("the conversation of task {task_id}"), |c| {
                     db::exec(
                         c,
                         "UPDATE sessions SET agent_session = ?1 WHERE id = ?2",
@@ -1117,12 +1117,13 @@ impl Engine {
             end.error = Some(e);
             self.close_after_result(live, ctx);
         } else if let Some(told) = end.acp.told.take() {
-            let _ = self.db(|c| {
+            self.save_may_lose("what an agent was told of its work (told again)", |c| {
                 db::exec(
                     c,
                     "UPDATE sessions SET told_work = ?1 WHERE id = ?2",
                     params![told, ctx.sid],
                 )
+                .map(|_| ())
             });
         }
     }
@@ -1676,13 +1677,6 @@ impl Engine {
                 Some(Pending::Acp { options, .. }) => options,
                 _ => continue,
             };
-            let _ = self.db(|c| {
-                db::exec(
-                    c,
-                    "UPDATE permissions SET state = 'cancelled', answered_ts = ?1 WHERE id = ?2 AND state = 'pending'",
-                    params![now(), perm_id],
-                )
-            });
             let tool = self
                 .row("permissions", perm_id)
                 .map(|r| r["tool"].clone())
@@ -1690,11 +1684,20 @@ impl Engine {
             // Its request is closed too, though nothing waits for the answer any more.
             let _ = self.send(live, ctx, &answer(&id, &options, false));
             let why = "The agent stopped waiting for your answer: its own permission check gives up after a while and goes on as if you had said no.";
-            self.emit(
-                ctx.task_id,
-                ctx.sid,
-                "answer",
-                json!({"permission_id": perm_id, "tool": tool, "decision": "deny", "by": "workroom", "message": why}),
+            let (task_id, sid) = (ctx.task_id, ctx.sid);
+            let told = json!({"permission_id": perm_id, "tool": tool, "decision": "deny", "by": "workroom", "message": why});
+            self.save_soon(
+                &format!("that a question of task {task_id} waits for no answer any more"),
+                move |c| {
+                    db::exec(
+                        c,
+                        "UPDATE permissions SET state = 'cancelled', answered_ts = ?1 WHERE id = ?2 AND state = 'pending'",
+                        params![now(), perm_id],
+                    )
+                },
+                move |eng| {
+                    eng.emit(task_id, sid, "answer", told);
+                },
             );
             self.note(
                 ctx.task_id,
