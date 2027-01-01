@@ -2,8 +2,8 @@
   "date": "2027-01-01",
   "time": "02:57",
   "kind": "fixed",
-  "title": "A budget you change starts clean",
-  "body": "Turns you allowed past a budget no longer go past it after you make it count something else. And when you raise a limit after its warning, the new limit warns you too before it stops anything.",
+  "title": "Allowed turns stay with what you allowed them for",
+  "body": "Turns you allowed past a budget no longer go past it after you make it count something else; change it back, and what is left of them counts again. And when you raise a limit after its warning, the new limit warns you too before it stops anything.",
   "open": "usage",
   "moved": []
 }
