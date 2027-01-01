@@ -435,7 +435,7 @@ impl Engine {
     /// folder git can't read (`copy_unread.rs`), until that is back. Each asks for room like any other then, from the front.
     fn cut_keeps_place(&self, row: &Value) -> bool {
         let task_id = row["task_id"].as_i64().unwrap_or(0);
-        self.unread_told(task_id).is_empty()
+        self.unread_told(task_id).0.is_empty()
             && self
                 .would_rest(task_id, &composer::Extra::stored_in(row))
                 .is_none()
@@ -2459,9 +2459,10 @@ mod tests {
             e.waits_for_reset(cut.1),
             "it is kept until git can read the folder"
         );
-        assert!(!e.unread_told(cut.0).is_empty(), "and the task says so");
+        assert!(!e.unread_told(cut.0).0.is_empty(), "and the task says so");
         line_up(&e, b, "b", "person", composer::Extra::default());
-        let said = e.line_view().remove(&b.0).unwrap();
+        let all = waits::HoldsAll::default();
+        let said = &e.line_view(&all)[&b.0];
         assert_eq!(said["for"], "", "another task waits for it: {said}");
     }
 
@@ -2478,7 +2479,8 @@ mod tests {
         };
         line_up(&e, cut, "Combine these.", "workroom", ask);
         assert!(e.waits_for_reset(cut.1) && e.asks_now(cut.0));
-        let said = e.line_view().remove(&cut.0).unwrap();
+        let all = waits::HoldsAll::default();
+        let said = &e.line_view(&all)[&cut.0];
         assert_eq!(said["for"], "", "it waits for its own task's place: {said}");
     }
 
