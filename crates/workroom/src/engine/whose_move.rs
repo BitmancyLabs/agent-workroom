@@ -135,13 +135,8 @@ impl Engine {
     /// The same, whether the person has put it aside or not.
     fn next_move(&self, task: &Value, word: &str, rows: &AtOnce) -> Value {
         let id = task["id"].as_i64().unwrap_or(0);
-        // The line stands still on this task for something only the person can put right.
-        let line_stands = || {
-            let place = rows.finish(id);
-            place["state"] == "waits" && !place["still"].as_str().unwrap_or("").is_empty()
-        };
         let word = match word {
-            "line_to_finish" if line_stands() => "line_stands",
+            "line_to_finish" if self.finish_stands_on(rows.finish(id)) => "line_stands",
             // Merged online, and only the person can say what comes of what keeps it out of their folder.
             "online_back" if rows.merged_online(id) => "line_stands",
             _ => word,
@@ -430,13 +425,14 @@ impl Engine {
             Driver::Person => return,
             Driver::Named(name) => {
                 let was = self.driver_seen(name);
-                let _ = self.db(|c| {
+                self.save_may_lose("when a program that drives tasks was last heard of", |c| {
                     db::exec(
                         c,
                         "INSERT INTO drivers (name, seen_ts) VALUES (?1, ?2) \
                          ON CONFLICT (name) DO UPDATE SET seen_ts = ?2",
                         params![name, at],
                     )
+                    .map(|_| ())
                 });
                 was
             }
@@ -499,11 +495,11 @@ impl Engine {
             Driver::Script => "A script".into(),
             Driver::Person => String::new(),
         };
-        self.keep_driver(
-            task_id,
-            "person",
-            &json!({"name": name, "why": why, "ts": now()}).to_string(),
-        );
+        let handed = json!({"name": name, "why": why, "ts": now()}).to_string();
+        if !self.keep_driver(task_id, "person", &handed) {
+            let why = "the task was not handed over: that could not be saved just now. Try again";
+            return Err(no(500, why));
+        }
         self.happened(
             "person",
             "task.hand_over",

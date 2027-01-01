@@ -8,6 +8,9 @@ use super::*;
 use crate::agent_files::{self, NamedAgent};
 use crate::orgs::Org;
 
+/// How the name of what is still to be taken away begins ([`Engine::unmake_new_task`]).
+pub(super) const NOT_MADE: &str = "that a task was not made";
+
 /// What made a task, when a person did not make it by hand.
 pub(super) struct Made<'a> {
     /// The item whose `create_items` made it; 0 for a schedule's or a hook's.
@@ -166,10 +169,22 @@ impl Engine {
     /// or by a webhook. Either way it is checked as a person's is and enters the first step of its workflow,
     /// whose `enter` actions then run, unless it is held for the person (`Made::hold`).
     pub(super) fn create_task_by(&self, body: &Value, actor: &str, made: Option<Made>) -> R<Value> {
+        self.create_task_for(body, actor, made, None)
+    }
+
+    /// The same for a webhook's `request` (the hook, the request's id, until when that is kept): that it was taken is
+    /// saved in one step with the task, so the same request makes no second one.
+    pub(super) fn create_task_for(
+        &self,
+        body: &Value,
+        actor: &str,
+        made: Option<Made>,
+        request: Option<(&str, &str, i64)>,
+    ) -> R<Value> {
         let made = made.as_ref();
         let asked = Asked::read(body)?;
         let new = self.check_new_task(&asked, made)?;
-        let id = self.insert_new_task(&new, actor, made)?;
+        let id = self.insert_new_task(&new, actor, made, request)?;
         // Nothing looks whether it is due to start before it is made whole, its workflow told, and recorded.
         let not_yet = self.after_claim(id);
         let waits = new.by_itself && !new.after.is_empty();
@@ -177,7 +192,7 @@ impl Engine {
             .and_then(|()| self.make_parts(id, &new.also))
             .and_then(|()| self.keep_begun_from(id, new.from.as_ref()))
             .and_then(|()| self.record_new_task(id, &new, actor, made))
-            .inspect_err(|_| self.unmake_new_task(id))?;
+            .map_err(|e| self.unmake_new_task(id, new.project_id, e))?;
         self.emit(id, 0, "state", json!({"state": TaskState::New.as_str()}));
         let task = self.row("tasks", id)?;
         if let Some(c) = new.from_chat {
@@ -520,8 +535,14 @@ impl Engine {
 
     // Writing it down.
 
-    /// The task's row, with its attachments. Returns its id.
-    fn insert_new_task(&self, new: &NewTask, actor: &str, made: Option<&Made>) -> R<i64> {
+    /// The task's row, with its attachments and the webhook's request it is for. Returns its id.
+    fn insert_new_task(
+        &self,
+        new: &NewTask,
+        actor: &str,
+        made: Option<&Made>,
+        request: Option<(&str, &str, i64)>,
+    ) -> R<i64> {
         let NewTask {
             choices,
             org,
@@ -579,6 +600,13 @@ impl Engine {
                     params![id, stored],
                 )?;
             }
+            if let Some((hook, msg_id, expires)) = request {
+                db::exec(
+                    &tx,
+                    "INSERT OR REPLACE INTO hook_seen (hook, msg_id, expires, task_id) VALUES (?1, ?2, ?3, ?4)",
+                    params![hook, msg_id, expires, id],
+                )?;
+            }
             tx.commit().map_err(|e| format!("database: {e}"))?;
             Ok(id)
         })
@@ -611,20 +639,40 @@ impl Engine {
             .map_err(|e| no(500, e))
     }
 
-    /// A task that is not in the record, or lacks the links it was asked with, is not made: its rows go again.
-    fn unmake_new_task(&self, id: i64) {
-        let _ = self.db(|c| {
-            for gone in [
-                "DELETE FROM links WHERE to_task = ?1",
-                "DELETE FROM begun_from WHERE task_id = ?1",
-                "DELETE FROM outside_text WHERE task_id = ?1",
-                "DELETE FROM task_attachments WHERE task_id = ?1",
-                "DELETE FROM tasks WHERE id = ?1",
-            ] {
-                db::exec(c, gone, params![id])?;
-            }
-            Ok(())
-        });
+    /// A task that is not in the record, or lacks the links it was asked with, is not made: its rows go again, all of them
+    /// or none. Gives what its maker is told: why (`e`), and that it stands there still where they could not go yet.
+    fn unmake_new_task(&self, id: i64, project: i64, mut e: Refusal) -> Refusal {
+        let gone = self.save_soon(
+            &format!("{NOT_MADE} (task {id})"),
+            move |c| {
+                // Discarded or started meanwhile, it stays: somebody took it up.
+                let new = "SELECT 1 FROM tasks WHERE id = ?1 AND state = 'new'";
+                if db::one(c, new, params![id])?.is_none() {
+                    return Ok(());
+                }
+                for gone in [
+                    "DELETE FROM links WHERE to_task = ?1",
+                    "DELETE FROM begun_from WHERE task_id = ?1",
+                    "DELETE FROM outside_text WHERE task_id = ?1",
+                    "DELETE FROM task_attachments WHERE task_id = ?1",
+                    "DELETE FROM hook_seen WHERE task_id = ?1",
+                    "DELETE FROM tasks WHERE id = ?1",
+                ] {
+                    db::exec(c, gone, params![id])?;
+                }
+                Ok(())
+            },
+            move |eng| {
+                eng.emit(0, 0, "state", json!({"project": project}));
+            },
+        );
+        if !gone {
+            e.text += &format!(
+                ". Task {id} could not be taken away again yet, so it still stands in the list: Workroom goes on trying. \
+                 If Workroom is stopped before that, the task stays, with no entry in the record: discard it then"
+            );
+        }
+        e
     }
 
     /// What the record says of a new task.

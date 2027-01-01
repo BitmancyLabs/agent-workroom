@@ -87,6 +87,7 @@ sys.exit(1)
 """
 
 
+# seconds: 130
 def check_ci(base, others):
     """A project can have its check run in its own CI: Workroom pushes the commit's files as the person (not the
     agent) to `workroom-check/tN` on the project's GitHub remote, waits for the commit's checks (and for its suites,

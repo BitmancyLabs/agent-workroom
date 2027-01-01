@@ -2046,6 +2046,28 @@ mod tests {
     }
 
     #[test]
+    fn a_task_whose_turn_is_being_started_is_at_work_and_no_more_in_line() {
+        let (_dir, e) = engine("turn-line-starts", "[machine]\nturns = \"1\"\n");
+        let (a, b) = (task(&e), task(&e));
+        for t in [a, b] {
+            line_up(&e, t, "work", "person", composer::Extra::default());
+        }
+        // Its turn takes the room there is, and its row stays in the line until the turn is written.
+        lock(&e.room).taking.insert(a.0, on("claude"));
+        let state = e.state().unwrap();
+        // The other stands in the line still, with what holds all of them here: nobody accepted "Before you start".
+        for (t, word) in [(a, "working"), (b, "before_you_start")] {
+            let of = state["tasks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["id"] == t.0);
+            assert_eq!(of.unwrap()["move"]["why"], word, "as the page reads it");
+            assert_eq!(e.standing_word(t.0), word, "as the command does");
+        }
+    }
+
+    #[test]
     fn what_the_person_keeps_of_a_plan_holds_only_the_turns_they_did_not_ask_for() {
         let (_dir, e) = engine("turn-line-kept", "keep_for_me = \"claude=20\"\n");
         let plain = composer::Extra::default;

@@ -360,7 +360,11 @@ impl Engine {
                 );
             }
             self.drop_task_copies(id);
-            let _ = self.db(|c| task_state(c, id, TaskState::Merged, "nothing was changed there"));
+            self.save_soon(
+                &format!("that nothing was changed in a project of task {task_id}"),
+                move |c| task_state(c, id, TaskState::Merged, "nothing was changed there"),
+                |_| (),
+            );
         }
     }
 

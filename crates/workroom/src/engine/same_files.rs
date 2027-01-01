@@ -326,16 +326,15 @@ impl Engine {
         if named.is_empty() {
             return;
         }
-        let _ = self.db(|c| {
-            let tx = db::write_tx(c)?;
+        self.save_may_lose("which files an agent was told of (told again)", |c| {
             for (other, path) in named {
                 db::exec(
-                    &tx,
+                    c,
                     "UPDATE same_files SET told = 1 WHERE task = ?1 AND other = ?2 AND path = ?3",
                     params![task_id, other, path],
                 )?;
             }
-            tx.commit().map_err(|e| format!("database: {e}"))
+            Ok(())
         });
     }
 

@@ -1804,6 +1804,7 @@ impl Engine {
                 "INSERT INTO frames (ts, session_id, turn_id, dir, body) VALUES (?1, ?2, ?3, ?4, ?5)",
                 params![now(), ctx.sid, ctx.turn_id, dir, body],
             )
+            .map(|_| ())
         });
         if let Err(e) = wrote {
             let task = ctx.task_id;

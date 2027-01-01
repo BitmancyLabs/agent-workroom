@@ -148,11 +148,12 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
   or a check of the task was cut by it, or something else of the task's ended the wait before Workroom was back. An end
   of Workroom that nobody asked for does not cut a wait.
   A task that its workflow, or a person, moved to a step of the kind `done` "waited for its Finish" until a Finish, a
-  message, a turn or another move; a check in between has its own line and does not end the wait. The record does not
-  say when a task without a workflow of its own was ready to finish, so that wait reads "not known". After a Finish that
-  left the line because it was refused, the task "waited for someone to take it up after its Finish did not go in", until
-  the same things end that, or a step waits for a person's choice. Where its agent has it already, or waits for its turn
-  to mend it, it does not wait for someone.
+  message, a turn or another move; a check in between has its own line and does not end the wait. Where GitHub stops
+  merging its pull request by itself, such a task waits for its Finish again, and once it is sent there again, for its
+  pull request. The record does not say when a task without a workflow of its own was ready to finish, so that wait
+  reads "not known". After a Finish that left the line because it was refused, the task "waited for someone to take it
+  up after its Finish did not go in", until the same things end that, or a step waits for a person's choice. Where its
+  agent has it already, or waits for its turn to mend it, it does not wait for someone.
 - **On the page,** a task's Details show the same sums of time at their end, under "Where its time went", and what took
   longest: three lines at most, none of them a wait whose reason is not known.
 - **What a turn's time went to** is said under its line, indented. It is part of that line's time, not more of it:

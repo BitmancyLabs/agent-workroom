@@ -232,26 +232,33 @@ impl Engine {
 
     /// A run ended, `how`: the line goes on, or stands still for the person.
     pub(super) fn finish_command_ended(&self, run: &Path, how: &str) {
-        let at = run.to_string_lossy();
         // Whole at once: read half written, the run would have ended in no known way.
         let _ = crate::fsutil::write_atomic(
             &run.join("result"),
             how.as_bytes(),
             crate::fsutil::WriteOpts::default(),
         );
-        if how == "done" {
-            let _ = self.finish_command_gone(&at);
-        } else {
-            let _ = self.db(|c| {
-                db::exec(
-                    c,
-                    "UPDATE finish_command SET state = ?1 WHERE run = ?2",
-                    params![how, at],
-                )
-            });
+        let (at, how) = (run.to_string_lossy().into_owned(), how.to_string());
+        let go_on = |eng: &Engine| {
+            eng.line_changed();
+            eng.finish_soon();
+        };
+        let saved = self.save_soon(
+            "the end of a command after Finish",
+            move |c| {
+                if how == "done" {
+                    db::exec(c, "DELETE FROM finish_command WHERE run = ?1", params![at])
+                } else {
+                    let sql = "UPDATE finish_command SET state = ?1 WHERE run = ?2";
+                    db::exec(c, sql, params![how, at])
+                }
+            },
+            go_on,
+        );
+        if !saved {
+            // Its folder may say it already.
+            go_on(self);
         }
-        self.line_changed();
-        self.finish_soon();
     }
 
     /// Those tasks by name, for a sentence.

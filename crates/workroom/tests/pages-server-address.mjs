@@ -1,5 +1,5 @@
 // seconds: 12
-// fits: crates/workroom/src/engine/model_server/* crates/workroom/web-app/src/pages/model-servers.tsx crates/workroom/web-app/src/pages/server-password.tsx crates/workroom/web-app/src/pages/account-dialog.tsx
+// fits: crates/workroom/src/engine/model_server/* crates/workroom/web-app/src/pages/model-servers.tsx crates/workroom/web-app/src/pages/server-password.tsx crates/workroom/web-app/src/pages/account-dialog.tsx crates/workroom/web-app/src/lib/modelServer.ts crates/workroom/web-app/src/lib/accountForm.ts crates/workroom/web-app/src/lib/accountSave.ts
 // Add account, a model server of the person's own, as somebody does it who knows its address and port and nothing else:
 // they type them, press Enter, and the model, its size and a name are filled in; with a key where the server wants one; and
 // where nothing is found the form says why. Changing the account later asks its server in the same way.

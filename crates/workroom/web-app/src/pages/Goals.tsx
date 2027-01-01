@@ -23,7 +23,7 @@ import { projectsIn } from "../lib/here";
 import { againGoals, goalsPath, rollUp, STATUS_WORDS, tasksOfGoal, useAllGoals, useGoalsLive, useOrgGoals, type Goal } from "../lib/goals";
 import { useOrgPlace } from "../lib/org";
 import { useNav } from "../lib/route";
-import { CHECK_WAIT, COMMAND_WAIT, isClosed, restWords, stageOf } from "../lib/words";
+import { busyWords, CHECK_WAIT, COMMAND_WAIT, isClosed, restWords, saysFailed, stageOf } from "../lib/words";
 import { newTask } from "../lib/newTask";
 import { OtherOrgs } from "./OtherOrgs";
 import { Page } from "./Page";
@@ -37,7 +37,7 @@ const ICON: Record<string, typeof Flag> = { active: Flag, paused: CirclePause, d
 const STAGE_WORDS: Record<string, [string, Tone]> = {
   asks: ["asks you", "amber"], held: ["let it in?", "amber"], failed: ["turn failed", "red"], yours: ["your turn", "amber"],
   finish: ["finish it", "green"], running: ["running", "primary"], checking: [CHECK_WAIT, "primary"], command: [COMMAND_WAIT, "primary"], line: ["waits in line", "muted"], finishing: ["in line to finish", "muted"], online: ["waits online", "muted"], new: ["not started", "muted"],
-  answer: ["answer to read", "primary"], maker: ["waits for someone else", "muted"], busy: ["finishing up", "muted"], rest: ["at rest", "muted"], ended: ["done in its workflow", "muted"],
+  answer: ["answer to read", "primary"], maker: ["waits for someone else", "muted"], rest: ["at rest", "muted"], ended: ["done in its workflow", "muted"],
 };
 
 function Figure({ n, words, tone, id }: { n: number; words: string; tone?: string; id: string }) {
@@ -88,8 +88,8 @@ function GoalCard({ g, org, st, delay, onEdit, onRemove }: { g: Goal; org: strin
       {open.length ? (
         <ul className="goal-tasks divide-y rounded-xl border">
           {open.slice(0, 6).map((t) => {
-            const s = stageOf(t);
-            const [w, tone] = STAGE_WORDS[s] ?? [s === "resting" ? restWords(t) : s, "muted" as Tone];
+            const s = saysFailed(t) ? "failed" : stageOf(t);
+            const [w, tone] = STAGE_WORDS[s] ?? [s === "resting" ? restWords(t) : s === "busy" ? busyWords(t) : s, "muted" as Tone];
             return (
               <li key={t.id}>
                 <button type="button" data-task={t.id} onClick={() => go(placeOfRow(t))}
