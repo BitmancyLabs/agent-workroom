@@ -153,6 +153,8 @@ RULES = [
     (ENGINE + "actions/project_check.rs", "flow:check_step"),
     (ENGINE + "actions/project_check.rs", "page:check-step flow:beside flow:stop_rest"),
     (ENGINE + "actions/between.rs", "flow:cut_between"),
+    (ENGINE + "actions/start_agent.rs", "flow:workflow_actions flow:since_last flow:comes_back flow:said_not_lost"),
+    (ENGINE + "actions/told_*", "flow:workflow_actions flow:since_last flow:comes_back flow:said_not_lost"),
     (ENGINE + "actions/starts.rs", "flow:starts_in_workflow"),
     (ENGINE + "actions/by_lead.rs", "flow:lead_again flow:lead_again_refused"),
     (ENGINE + "actions/beside.rs", "flow:beside flow:stop_rest page:beside"),
