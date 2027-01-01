@@ -1703,6 +1703,7 @@ mod tests {
         eng.drop_this(1, &copy);
         let end = check_line::End {
             text: String::new(),
+            short: None,
             state: "passed",
         };
         eng.check_line.end(1, n, end);

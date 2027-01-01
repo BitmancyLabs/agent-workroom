@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "06:50",
+  "kind": "improved",
+  "title": "Agents' work costs less when tests pass",
+  "body": "When a test run passes, the agent that asked for it now reads only the end of what it printed. Before, pages of it stayed in the agent's memory, and each later step cost more for it. When something fails, the agent still gets as much as before.",
+  "open": "",
+  "moved": []
+}
