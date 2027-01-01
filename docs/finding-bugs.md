@@ -108,7 +108,8 @@ and commands the agent runs are asked about, not allowed by default. The check i
 GitHub, not on the machine: the project's check setting *Run it in the project's CI on GitHub* (`check_ci` is
 `github`; `in_ci` in `POST /api/projects/N/check-command`) pushes each commit to check as `workroom-check/tN`, and
 sends a failure back to the agent; for that, `ci.yml` must run on pushes to `workroom-check/**` and give those runs
-no secret (the agent's code runs there). The agent's own runs of the tests it is fixing (`run_check`) stay on the
+no secret (the agent's code runs there). Two such checks run at once; the others wait in a line of their own, so that
+the merge queue finds free runners. The agent's own runs of the tests it is fixing (`run_check`) stay on the
 machine.
 
 **A test does without a network.** Where Workroom runs a task's tests there is no network but the computer's own

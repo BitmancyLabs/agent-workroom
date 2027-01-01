@@ -296,14 +296,17 @@ class FullRunTest(unittest.TestCase):
 
 
 class RunNobodyWaitsForTest(unittest.TestCase):
-    """A group the merge queue made anew leaves its old jobs behind: they end at once, and as failed."""
+    """A group the merge queue made anew leaves its old jobs behind, and so does a task's check that is over or has a
+    newer commit: they end at once, and as failed."""
 
-    def ends(self, event="merge_group", ref="refs/heads/gh-readonly-queue/main/pr-1", repo="there"):
+    def ends(self, event="merge_group", ref="refs/heads/gh-readonly-queue/main/pr-1", repo="there", commit=None):
         with tempfile.TemporaryDirectory() as folder:
             git = ["git", "-c", "commit.gpgsign=false", "-c", "user.name=T", "-c", "user.email=t@example.com", "-C", f"{folder}/there"]
             subprocess.run(["git", "init", "-q", "-b", "gh-readonly-queue/main/pr-1", f"{folder}/there"], check=True)
             subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "x"], check=True)
-            env = {"PATH": os.environ["PATH"], "GITHUB_EVENT_NAME": event, "GITHUB_REF": ref,
+            subprocess.run([*git, "branch", "workroom-check/t1"], check=True)
+            head = subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+            env = {"PATH": os.environ["PATH"], "GITHUB_EVENT_NAME": event, "GITHUB_REF": ref, "GITHUB_SHA": commit or head,
                    "GITHUB_SERVER_URL": f"file://{folder}", "GITHUB_REPOSITORY": repo}
             r = subprocess.run([ROOT / "scripts/ci_still_wanted.sh"], env=env, capture_output=True, text=True)
             return r.returncode, "no longer waits" in r.stdout
@@ -314,6 +317,36 @@ class RunNobodyWaitsForTest(unittest.TestCase):
         self.assertEqual(self.ends(ref=gone), (1, True))
         self.assertEqual(self.ends(ref=gone, repo="no-answer"), (0, False), "no answer is no reason to end a run")
         self.assertEqual(self.ends(ref=gone, event="push"), (0, False))
+
+    def test_a_tasks_check_is_ended_once_its_branch_is_gone_or_holds_another_commit(self):
+        check, gone = "refs/heads/workroom-check/t1", "refs/heads/workroom-check/t2"
+        self.assertEqual(self.ends("push", check), (0, False))
+        self.assertEqual(self.ends("push", check, commit="d" * 64), (1, True), "a newer commit of the task")
+        self.assertEqual(self.ends("push", gone), (1, True))
+        self.assertEqual(self.ends("push", gone, "no-answer"), (0, False), "no answer is no reason to end a run")
+        self.assertEqual(self.ends("push", "refs/heads/main", commit="d" * 64), (0, False))
+
+    def line_of(self, event, ref):
+        """The group, `cancel-in-progress` and `queue` that ci.yml gives a run, worked out from its own words."""
+        words = re.search(r"^concurrency:\n((?:  .*\n)+)", (ROOT / ".github/workflows/ci.yml").read_text(), re.M)[1]
+        group, cancel, queue = re.findall(r"(?:group: >-|cancel-in-progress:|queue:)\s+\$\{\{(.*?)\}\}", words, re.S)
+        calls = {"startsWith": str.startswith, "endsWith": str.endswith, "format": str.format}
+        github = type("github", (), {"event_name": event, "ref": ref})
+        worth = lambda w: eval("(" + re.sub(r"!(?!=)", " not ", w.replace("||", " or ").replace("&&", " and ")) + ")",
+                               {"__builtins__": {}}, {"github": github, **calls})
+        return worth(group), worth(cancel), worth(queue)
+
+    def test_two_full_checks_run_at_once_and_none_that_waits_is_cancelled(self):
+        checks = [self.line_of("push", f"refs/heads/workroom-check/t{n}") for n in range(390, 410)]
+        self.assertEqual(checks, [("full-check-even", False, "max"), ("full-check-odd", False, "max")] * 10)
+
+    def test_every_other_run_has_a_line_of_its_own(self):
+        for event, ref, cancels in (("pull_request", "refs/pull/343/merge", True), ("push", "refs/heads/main", False),
+                                    ("merge_group", "refs/heads/gh-readonly-queue/main/pr-343-d8", False),
+                                    ("workflow_dispatch", "refs/heads/some-branch", False)):
+            with self.subTest(event):
+                # GitHub refuses a run that cancels the one in progress and has `queue: max`.
+                self.assertEqual(self.line_of(event, ref), (f"ci-{ref}", cancels, "single"))
 
     def test_an_answer_that_is_empty_or_never_comes_ends_nothing(self):
         text = (ROOT / "scripts/ci_still_wanted.sh").read_text()

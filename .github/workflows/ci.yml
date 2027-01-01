@@ -35,9 +35,19 @@ env:
   GIT_HTTP_LOW_SPEED_LIMIT: 1000
   GIT_HTTP_LOW_SPEED_TIME: 60
 
+# Of the full checks of Workroom's tasks (workroom-check/) two run at once, one of the tasks whose number ends in an
+# even digit and one of the others; the rest wait in a line of their own, where they take no runner. GitHub gives an
+# account a fixed number of runners and the merge queue no right of way: eight such checks at a time once kept a group
+# of the queue, whose every test had passed, waiting for a runner until its hour was over. `queue: max` keeps up to 100
+# runs waiting, in the order they came; without it a newer run cancels the one that waits. GitHub takes it only where
+# a run does not cancel the one in progress, so the jobs of a check nobody waits for end by scripts/ci_still_wanted.sh.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/workroom-check/') }}
+  group: >-
+    ${{ !startsWith(github.ref, 'refs/heads/workroom-check/') && format('ci-{0}', github.ref)
+    || (endsWith(github.ref, '0') || endsWith(github.ref, '2') || endsWith(github.ref, '4') || endsWith(github.ref, '6')
+    || endsWith(github.ref, '8')) && 'full-check-even' || 'full-check-odd' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  queue: ${{ startsWith(github.ref, 'refs/heads/workroom-check/') && 'max' || 'single' }}
 
 jobs:
   # The private-name list (the secret PRIVATE_NAMES) is used here and in no other job. A change's own code may be an
