@@ -17,7 +17,7 @@ pub mod sign_in;
 
 pub use crate::settings::web_search::Service;
 pub use page::read_page;
-pub use search::{search, Failed, Times, TIMES};
+pub use search::{listed, search, Failed, Times, TIMES};
 pub use service::{
     handed, name_ok, wants, Kept, Keyed, Offered, Secret, Service as ToolService, Trouble, Way,
     HAS_ENDED,
@@ -28,7 +28,7 @@ pub use service::{
 const MOST_TEXT: usize = 28_000;
 
 /// The start of `text`, and whether it was cut.
-fn start_of(text: &str, most: usize) -> (&str, bool) {
+pub fn start_of(text: &str, most: usize) -> (&str, bool) {
     match text.char_indices().nth(most) {
         Some((at, _)) => (&text[..at], true),
         None => (text, false),
@@ -70,7 +70,8 @@ pub fn marked_file(what: &str, text: &str, mark: &str) -> String {
     )
 }
 
-fn seen(text: &str) -> String {
+/// `text` without what a reader would not see.
+pub fn seen(text: &str) -> String {
     text.chars().filter(|c| !unseen(*c)).collect()
 }
 
