@@ -110,8 +110,13 @@ impl Engine {
         let mut said = json!({"text": format!("You wrote: {}", clip(text, 2000)), "comment": true, "by": "person"});
         extra.show_marks(&mut said);
         self.emit(task_id, 0, "note", said);
+        // What an earlier message had still to tell first goes with this one. The step's words stand before it, so it is
+        // no command of the agent's.
+        let mut extra = extra.clone();
+        let first = self.with_told_first(task_id, "", &mut extra);
+        self.first_was_told(task_id, 1, &first);
         let mut chain = Chain::new(Cause::person("comment"));
-        chain.comment = Some((text.to_string(), extra.clone()));
+        chain.comment = Some((text.to_string(), extra));
         self.flow_go_with(claim, "comment", chain);
         Ok(())
     }

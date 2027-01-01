@@ -2,7 +2,7 @@
 kept_message_told` runs the first alone."""
 import json, signal
 from flow_turn_line import Bench, running
-from flowlib import check, idle, says
+from flowlib import check, idle, says, step_yaml, workflow_yaml
 
 
 # fits: crates/workroom/src/engine/turn_line.rs crates/workroom/src/engine/composer/queue.rs
@@ -39,10 +39,19 @@ def kept_message_told(base, others):
     h.kill(signal.SIGTERM)
 
 
-def taken_out(w, title):
+MERGED = "Your earlier work in this task was merged into"
+# What stands before such words where they are told later than they were written.
+SINCE = "What follows was so when this task was taken up again"
+at_rest = lambda turns: lambda v: v["task"]["state"] in ("idle", "merged") and len(v["turns"]) == turns
+
+
+def taken_out(w, title, **more):
     """A finished task whose next message reopened it and was taken out of the line: it waits, kept, with room for a turn."""
     h = w.h
-    t = h.new_task(w.pa, f"writenow {title}.txt one", title=title, mode="accept-edits", start=True)
+    t = h.new_task(w.pa, f"writenow {title}.txt one", title=title, mode="accept-edits", **more)
+    if more:
+        h.move(t, "desk")
+    h.ok("POST", f"/api/tasks/{t}/start")
     h.wait(t, lambda v: idle(v) and v["turns"])
     check(h.goes_in(t)[0] == 200, "it is finished")
     w.limits(turns=1)
@@ -70,7 +79,51 @@ def kept_message_steered(base, others):
     h.go(t)
     v = h.wait(t, lambda v: v["task"]["state"] in ("idle", "merged") and any(x.startswith("heard: ") for x in says(v)))
     [heard] = [x for x in says(v) if x.startswith("heard: ")]
-    words = heard.find("Your earlier work in this task was merged")
+    words = heard.find(MERGED)
     check(heard.startswith("heard: [Workroom] ") and 0 < words < heard.find("[The person's message]") < heard.rfind("told"),
           "a message that goes into a running turn tells it as Workroom's words, above the person's own", heard[:900])
+    h.kill(signal.SIGTERM)
+
+
+# fits: crates/workroom/src/engine/composer/told_first.rs crates/workroom/src/engine/tasks.rs
+# seconds: 10
+def kept_message_discarded(base, others):
+    """Such a task discarded before the message went, and taken up by another: its agent is told both, each once."""
+    w = Bench(base, others, "kmd")
+    h = w.h
+    t = taken_out(w, "gone")
+    h.ok("POST", f"/api/tasks/{t}/discard")
+    h.prompt(t, "told")
+    heard = says(h.wait(t, at_rest(2)))[-1]
+    check(heard.count(MERGED) == 1 and heard.count("This task was discarded and is now taken up again") == 1,
+          "its agent is told that its work was merged, and that the task was discarded since", heard[:900])
+    h.prompt(t, "told")
+    heard = says(h.wait(t, at_rest(3)))[-1]
+    check(MERGED not in heard, "the next message tells it no more", heard[:900])
+    h.kill(signal.SIGTERM)
+
+
+# fits: crates/workroom/src/engine/composer/told_first.rs crates/workroom/src/engine/actions/outcomes.rs
+# seconds: 10
+def kept_message_step(base, others):
+    """Such a message taken back, and the next one written in a step that says what a message sets off: the agent which that
+    starts is told it."""
+    w = Bench(base, others, "kmw")
+    h = w.h
+    (w.cfg.parent / "prompts" / "told.md").write_text("told\n")
+    step = lambda id, **on: step_yaml(id, id.title(), "active", agent="builder", prompt="prompts/told.md", **on)
+    h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("talks", "desk", step("desk"), step("talk", on={"comment": ["start_agent"]}),
+                                                                       step_yaml("end", "End", "done"))})
+    t = taken_out(w, "step", workflow="talks")
+    [q] = h.task(t)["queued"]
+    h.ok("POST", f"/api/tasks/{t}/queued/{q['id']}/drop")
+    h.move(t, "talk")
+    h.prompt(t, "and this")
+    heard = says(h.wait(t, at_rest(2)))[-1]
+    check(heard.count(MERGED) == 1 and heard.count(SINCE) == 1,
+          "the agent that a message starts by its step is told that its earlier work was merged", heard[:900])
+    # That turn changed no file, so the task is finished again and the next message reopens it, with words of its own.
+    h.prompt(t, "and that")
+    heard = says(h.wait(t, at_rest(3)))[-1]
+    check(SINCE not in heard and heard.count(MERGED) <= 1, "the next message does not tell what was kept again", heard[:900])
     h.kill(signal.SIGTERM)

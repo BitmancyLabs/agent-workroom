@@ -52,14 +52,15 @@ impl Engine {
             }
             return Vec::new();
         }
-        // Once, also where a command left them for the next message and waits still.
-        let mut seen = HashSet::new();
-        // They stand there already where the turn waited in line since.
-        let mut told: Vec<&str> = first
-            .iter()
-            .map(|(_, words)| words.as_str())
-            .filter(|words| seen.insert(*words) && !has_paragraphs(&extra.preface, words))
-            .collect();
+        let mut told: Vec<&str> = Vec::new();
+        for (_, words) in &first {
+            // Once, also where a command left them for the next message and waits still. They stand there already where
+            // the turn waited in line since.
+            let there = |text: &&str| has_paragraphs(text, words);
+            if !told.iter().any(there) && !there(&extra.preface.as_str()) {
+                told.push(words);
+            }
+        }
         if !told.is_empty() {
             told.insert(0, SINCE);
             let after = std::mem::take(&mut extra.preface);
@@ -95,25 +96,36 @@ impl Engine {
         }
     }
 
-    /// The task was finished and is taken up once more: what was to be told of the time before is no longer so.
+    /// The task was finished and its branch starts anew: what was to be told of the time before is no longer so. One that
+    /// was discarded goes on from where it was, so that is told still.
     pub(in crate::engine) fn told_first_is_over(&self, task_id: i64) {
         self.first_was_told(task_id, 1, &self.told_first(task_id));
     }
 
-    /// A message leaves the task without going to an agent: what it had to tell first waits for the next one.
+    /// A message leaves the task without going to an agent: what it had to tell first waits for the next one, behind what
+    /// another one left.
     pub(super) fn told_first_stays(&self, task_id: i64, words: &str) {
-        if !words.is_empty() {
-            self.flow_keep(task_id, TAKEN_BACK, &json!({"preface": words}));
+        let kept = self.flow_kept(task_id, TAKEN_BACK);
+        let kept = kept["preface"].as_str().unwrap_or("");
+        if !words.is_empty() && !has_paragraphs(kept, words) {
+            let all = format!("{kept}\n\n{words}");
+            self.flow_keep(task_id, TAKEN_BACK, &json!({"preface": all.trim()}));
         }
     }
 
     /// What is told before a message, as it is kept with it while it waits: not the words of a choice, which any other turn
     /// may tell first and which join it as it goes ([`Self::choice_with_message`]), nor what another message keeps.
     pub(in crate::engine) fn kept_with_message(&self, task_id: i64, preface: &str) -> String {
-        if preface.starts_with(SINCE) {
-            return String::new();
-        }
-        self.without_choice(task_id, preface)
+        let own = self.without_choice(task_id, preface);
+        let Some(all) = own.strip_prefix(SINCE) else {
+            return own;
+        };
+        let without = |left: String, (_, words): &(i64, String)| {
+            left.replacen(&format!("\n\n{words}\n\n"), "\n\n", 1)
+        };
+        let left = self.told_first(task_id);
+        let left = left.iter().fold(format!("{all}\n\n"), without);
+        left.trim().to_string()
     }
 }
 
@@ -221,6 +233,35 @@ mod tests {
         e.told_first_is_over(1);
         assert_eq!(told(&e, 7), "");
         assert_eq!(e.queued(1).unwrap().len(), 2);
+    }
+
+    /// Discarded after it was taken up, and taken up again: the new words go beside the old ones, each once, also where the
+    /// message that has them waits, or is taken back.
+    #[test]
+    fn a_task_that_was_discarded_meanwhile_tells_both() {
+        const BACK: &str = "This task was discarded and is now taken up again.";
+        let (_dir, e, a, b) = two_wait("told-first-both");
+        let mut extra = Extra {
+            preface: BACK.into(),
+            ..Extra::default()
+        };
+        e.with_told_first(1, "go on", &mut extra);
+        assert_eq!(extra.preface, format!("{SINCE}\n\n{MERGED}\n\n{BACK}"));
+        assert_eq!(e.kept_with_message(1, &extra.preface), BACK);
+        let sql = "UPDATE queued SET extra = json_set(extra, '$.preface', ?2) WHERE id = ?1";
+        e.db(|c| db::exec(c, sql, params![b, BACK])).unwrap();
+        e.queued_drop(1, a).unwrap();
+        e.queued_drop(1, b).unwrap();
+        // One that waits has the first words too, as a command of the agent's that left them has.
+        let command = Extra {
+            preface: MERGED.into(),
+            ..Extra::default()
+        };
+        let stored = command.stored_whole().to_string();
+        e.db(|c| queue_message(c, 1, "/compact", &stored, false))
+            .unwrap();
+        assert_eq!(told(&e, 7), extra.preface);
+        assert_eq!(told(&e, 8), "");
     }
 
     /// The words of a choice stay with the item: an agent's turn that starts before the message tells them, and the

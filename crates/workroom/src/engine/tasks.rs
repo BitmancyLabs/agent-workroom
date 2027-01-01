@@ -1445,6 +1445,7 @@ impl Engine {
                 preface.push_str("\n\n");
                 preface.push_str(&Self::told_of_versions(&wt, &open, false));
             }
+            self.told_first_is_over(task_id);
             (
                 format!(
                     "Reopened. The branch starts again from {base} at {}{}; what the agent does now is a new change.",
@@ -1531,7 +1532,6 @@ impl Engine {
                 );
             }
         }
-        self.told_first_is_over(task_id);
         self.set_task(task_id, TaskState::Idle, "reopened");
         Ok(Some(preface))
     }
