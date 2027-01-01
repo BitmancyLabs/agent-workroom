@@ -2232,7 +2232,7 @@ fn a_plain_folder_is_as_it_was_while_its_finish_waits_for_a_choice() {
     let others = |p: &Place| p.finish(other).map(drop).map_err(|e| e.text);
     let before = others(&p);
     p.e = open(&p.dir);
-    p.e.finish_after_restart();
+    p.e.finish_after_restart(&[]);
     let after = match &before {
         Ok(()) => Ok(()),
         Err(_) => others(&p),
@@ -2302,7 +2302,7 @@ fn a_project_that_was_left_half_merged_comes_free_and_loses_no_edit() {
             }
             if starts {
                 p.e = open(&p.dir);
-                p.e.finish_after_restart();
+                p.e.finish_after_restart(&[]);
                 let since = std::time::Instant::now();
                 while !git(&p, &["status", "--porcelain"]).is_empty() {
                     assert!(since.elapsed() < SOON, "{}", p.now());
@@ -2335,7 +2335,7 @@ fn a_merge_the_person_began_in_the_project_is_not_taken_back() {
         git(&p, &["merge", how, &format!("task/t{t}")]);
         let before = (p.read("a.txt"), git(&p, &["status", "--porcelain"]));
         assert!(before.0.contains("<<<<<<<"), "{before:?}");
-        p.e.finish_after_restart();
+        p.e.finish_after_restart(&[]);
         let _ = p.finish(other);
         p.until_free();
         let after = (p.read("a.txt"), git(&p, &["status", "--porcelain"]));
