@@ -1036,6 +1036,11 @@ try {
     }
     assert.equal(convo.stepWords("Read hello.txt", { path: "hello.txt" }, "acp:read").done, "Read hello.txt", "a title of the agent's own stays");
     assert.equal(convo.stepWords("Run the tests", { command: "make test" }, "acp:execute").done, "Run the tests");
+    // Antigravity CLI's own names, read as a command's only where a command is asked for.
+    assert.equal(convo.stepWords("npm test", { CommandLine: "npm test", toolSummary: "Run the tests" }, "acp:execute").done, "Run the tests");
+    assert.equal(convo.stepWords("acp:execute", { CommandLine: "npm test" }, "acp:execute").done, "Ran npm test");
+    assert.deepEqual(["acp:other", "mcp__x__run", "Bash"].map((tool) => words.commandIn(tool, { CommandLine: "ls" }).line), ["", "", ""]);
+    assert.deepEqual([["a", "b"], ["a", 1], {}, ""].map((command) => words.commandIn("acp:execute", { command }).byWords), [true, false, false, false]);
     for (const [name, kind] of [["MCP Tool run_check", "acp:other"], ["mcp__workroom__run_check", null]]) {
       assert.equal(convo.stepWords(name, {}, kind).doing, "checking its work", name);
     }

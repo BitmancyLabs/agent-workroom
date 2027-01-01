@@ -880,6 +880,7 @@ impl Engine {
                     clip_ends(turn.as_ref().map(|t| t.outcome.as_str()).filter(|o| !o.is_empty()).unwrap_or(state), 300)
                 ),
             );
+            self.stopped_by_itself(task_id);
         } else if listens {
             let mut chain = Chain::new(Cause::event(format!("turn:{turn_id}"), "turn_end"));
             chain.reported = Some(reported);

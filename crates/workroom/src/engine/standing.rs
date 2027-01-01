@@ -421,11 +421,7 @@ impl Engine {
         let id = task["id"].as_i64().unwrap_or(0);
         let check = match self.last_check(id) {
             Value::Null => Value::Null,
-            c => json!({
-                "state": c["state"], "current": c["current"], "command": c["command"], "exit_code": c["exit_code"],
-                "why": c["why"],
-                "output": if c["state"] == "failed" || c["state"] == "unsure" { check::tail(c["output"].as_str().unwrap_or(""), CHECK_END) } else { String::new() },
-            }),
+            c => check_shown(&c),
         };
         let after_merge = TaskState::of(&task) == Some(TaskState::Merged);
         let after = if after_merge {
@@ -453,7 +449,7 @@ impl Engine {
             && !GOES_ON.contains(&standing)
             && (standing != "online_back"
                 || self.pull_row(id).is_some_and(|r| pull_stands::over(&r)));
-        let place = self.finish_view().remove(&id).unwrap_or(Value::Null);
+        let place = self.finish_place(id);
         // Why its Finish did not go in, unless its place says a newer reason.
         let newer = place["state"] == "left" && place["kind"] != "check";
         let mut kept_out: Value = match task["kept_out"].as_str() {
@@ -589,6 +585,16 @@ impl Engine {
         })?;
         Ok(row.as_ref().map_or(Value::Null, data_of))
     }
+}
+
+/// The last check as the status has it: with the end of its output where it did not pass, or could not run.
+fn check_shown(c: &Value) -> Value {
+    let told = matches!(c["state"].as_str(), Some("failed" | "unsure" | "error"));
+    let output = c["output"].as_str().filter(|_| told).unwrap_or("");
+    json!({
+        "state": c["state"], "current": c["current"], "command": c["command"], "exit_code": c["exit_code"],
+        "why": c["why"], "output": check::tail(output, CHECK_END),
+    })
 }
 
 fn data_of(row: &Value) -> Value {
@@ -799,6 +805,27 @@ mod tests {
         // Chosen, and a text is left for the agent: the update is under way still.
         git("git rm -q gone");
         assert!(worktree::merging(&wt) && !waits());
+    }
+
+    /// The task's top line and the card of an attempt read the check from the task's view, and have no Details.
+    #[test]
+    fn a_push_check_that_stopped_the_check_points_to_no_details_outside_the_conversation() {
+        let (_dir, e) = engine("standing-push-check");
+        let id = task(&e, "idle", "done");
+        let output = "push-check: refused\nnotes.txt:3: Maple Street";
+        let why = push_refused::hook_words(output).unwrap();
+        let sql = "INSERT INTO checks (task_id, head, command, state, why, output, started_ts) VALUES (?1, 'h', 'x', 'error', ?2, ?3, 1)";
+        e.db(|c| db::exec(c, sql, params![id, why, output]))
+            .unwrap();
+        let (view, asked) = (
+            e.task_view(id).unwrap(),
+            e.task_status(id, 0).unwrap()["check"].take(),
+        );
+        for check in [&view["check"], &asked] {
+            let why = check["why"].as_str().unwrap();
+            assert!(why.ends_with("nothing was sent"), "{why}");
+            assert_eq!(check["output"], output);
+        }
     }
 
     #[test]

@@ -12,7 +12,7 @@
 //!
 //! Area: Finish.
 
-use super::maker::one_line;
+use super::maker::{one_line, Sender};
 use super::*;
 use ledger::hex::sha256_hex;
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
@@ -68,8 +68,13 @@ fn skips(title: &str) -> Option<&'static str> {
     SKIPS.into_iter().find(|s| small.contains(s))
 }
 
-/// What a pull request says that nobody wrote anything for.
-pub(super) fn plain(task: &Value) -> Words {
+/// What a pull request says that nobody wrote anything for. Of who sent it, it says only what is known, and no name.
+pub(super) fn plain(task: &Value, sender: Sender) -> Words {
+    let who = match sender {
+        Sender::Person => ": a person read this change there and sent it",
+        Sender::Program => ": a program sent this change for the person whose Workroom it is",
+        Sender::Unknown => "",
+    };
     let id = task["id"].as_i64().unwrap_or(0);
     let title = task["title"].as_str().unwrap_or("").split_whitespace();
     let title = title.collect::<Vec<_>>().join(" ");
@@ -79,9 +84,7 @@ pub(super) fn plain(task: &Value) -> Words {
         } else {
             subject_line(&title, TITLE)
         },
-        text: format!(
-            "Finished in Workroom, item T{id}: a person read this change there and sent it."
-        ),
+        text: format!("Finished in Workroom, item T{id}{who}."),
     }
 }
 
@@ -405,17 +408,18 @@ impl Engine {
     /// The words that stand there when the person is asked, and whose they are (`agent`, `person`, or nobody's).
     fn pull_words_now(&self, task: &Value) -> (Words, String, bool) {
         let of = |row: &Value, key: &str| row[key].as_str().unwrap_or("").to_string();
-        match self.pull_draft(task["id"].as_i64().unwrap_or(0)) {
-            Some(d) => (
-                Words {
-                    title: of(&d, "title"),
-                    text: of(&d, "text"),
-                },
-                of(&d, "by"),
-                d["old"] == 1,
-            ),
-            None => (plain(task), String::new(), false),
+        let fixed = plain(task, Sender::now());
+        let Some(d) = self.pull_draft(task["id"].as_i64().unwrap_or(0)) else {
+            return (fixed, String::new(), false);
+        };
+        let mut text = of(&d, "text");
+        // Kept beside a title of somebody's own, the fixed sentence still goes by who sends it now.
+        let all = [Sender::Person, Sender::Program, Sender::Unknown];
+        if all.iter().any(|s| plain(task, *s).text == text) {
+            text = fixed.text;
         }
+        let title = of(&d, "title");
+        (Words { title, text }, of(&d, "by"), d["old"] == 1)
     }
 
     /// What the person is asked of the words before they press Finish: `title`, `text`, `by` whom they are, `old` where the
@@ -442,7 +446,7 @@ impl Engine {
             if words.mark() != draft {
                 return Err(no(
                     409,
-                    "Not finished: the pull request's title or text changed since you looked. Look at them again.",
+                    "Not finished: the pull request's title or text changed since you looked, or is another where a person sends it than where a program does. Look at them again.",
                 ));
             }
             return may_say(&words.title, &words.text)

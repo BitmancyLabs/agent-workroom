@@ -7,6 +7,10 @@
 use super::*;
 use crate::workflows::{BUILTIN, CHECK_ACTIONS, RUN_QUICK_CHECK};
 
+/// Kept with a task whose person pressed Stop (`workflow_kept`): `turn`, the last turn it had by then. It holds until
+/// another turn has begun.
+pub(super) const STOPPED: &str = "stopped_by_person";
+
 /// The step of a stored workflow version by its id.
 pub(super) fn step_of<'a>(parsed: &'a Value, id: &str) -> Option<&'a Value> {
     parsed["steps"].as_array()?.iter().find(|s| s["id"] == id)
@@ -162,6 +166,25 @@ impl Engine {
             )
         })?
         .ok_or_else(|| no(409, "this task has not been started"))
+    }
+
+    /// The last turn of the task's agent, and how it stands or ended; empty when it has had none.
+    pub(super) fn last_turn(&self, task_id: i64) -> (i64, String) {
+        self.db(|c| {
+            db::one(
+                c,
+                "SELECT t.id, t.state FROM turns t JOIN sessions s ON s.id = t.session_id \
+                 WHERE s.task_id = ?1 AND s.role = 'author' ORDER BY t.id DESC LIMIT 1",
+                params![task_id],
+            )
+        })
+        .ok()
+        .flatten()
+        .map(|t| {
+            let state = t["state"].as_str().unwrap_or("");
+            (t["id"].as_i64().unwrap_or(0), state.to_string())
+        })
+        .unwrap_or_default()
     }
 
     /// The conversation that has a turn running, when one has.

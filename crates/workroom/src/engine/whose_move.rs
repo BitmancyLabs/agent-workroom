@@ -34,7 +34,7 @@ use super::at_once::AtOnce;
 use super::attempts::could_not_start;
 use super::attempts_row::{pieces, say_choice, waits_words, Piece};
 use super::maker::{maker_of, one_line, Maker, ANSWER};
-pub use super::maker::{named, Driver};
+pub use super::maker::{named, Driver, Sender};
 use super::notices::Notice;
 use super::*;
 

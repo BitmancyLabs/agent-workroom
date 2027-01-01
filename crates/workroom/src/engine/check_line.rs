@@ -163,7 +163,21 @@ struct Run {
     stop: Arc<AtomicBool>,
     /// A step of the task's workflow waits for it, not its agent: the end of a turn and the stop of one pass over it.
     stays: bool,
+    /// The turn whose agent asked for it with `run_check`; none for one that Workroom began itself (`quick_after.rs`).
+    asked_in: Option<i64>,
+    /// An answer to the agent of that turn has said that it ended.
+    told: bool,
 }
+
+/// Who waits for a run: an agent in its turn, and which runs it had been told the end of when its wait began. The waits
+/// of one step wake one after the other at the same end, so what the first of them tells must not count for the rest.
+pub(super) struct Asker {
+    turn: i64,
+    told: Vec<i64>,
+}
+
+/// Other runs that a wait came back for, each with the word for how it ended.
+pub(super) type Others = Vec<(i64, &'static str)>;
 
 #[derive(Debug, Default)]
 struct Line {
@@ -463,6 +477,12 @@ impl Place<'_> {
 }
 
 impl Line {
+    fn tell(&mut self, turn: i64, told: &[i64]) {
+        for r in &mut self.runs {
+            r.told |= r.asked_in == Some(turn) && told.contains(&r.n);
+        }
+    }
+
     fn seen(&self, n: i64) -> Seen {
         let Some(at) = self.runs.iter().position(|r| r.n == n) else {
             return Seen::Unknown;
@@ -496,6 +516,21 @@ impl Line {
                     .unwrap_or(Seen::Unknown)
             }
         }
+    }
+
+    /// The runs beside `n` that this agent asked for in this turn, that ended without having passed, and that it had not
+    /// been told of when its wait began. Asked by the two words of a good end, so that a new word wakes.
+    fn ended_untold(&self, asker: &Asker, n: i64) -> Others {
+        let of_it = |r: &&Run| r.asked_in == Some(asker.turn) && r.n != n;
+        let runs = self.runs.iter().filter(of_it);
+        runs.filter(|r| !asker.told.contains(&r.n))
+            .filter_map(|r| match &r.stage {
+                Stage::Ended(end) if !matches!(end.state, "passed" | "nothing") => {
+                    Some((r.n, end.state))
+                }
+                _ => None,
+            })
+            .collect()
     }
 
     /// The first run that waits goes, when none does; and the oldest results are let go.
@@ -544,6 +579,8 @@ impl Lines {
             stage: Stage::Waiting,
             stop: Arc::new(AtomicBool::new(false)),
             stays: false,
+            asked_in: None,
+            told: false,
         });
         line.next();
         let n = line.last;
@@ -559,6 +596,23 @@ impl Lines {
                 r.stays = true;
             }
         }
+    }
+
+    /// The agent asked for run `n` in its turn `turn`.
+    pub(super) fn asked_in(&self, task: i64, n: i64, turn: i64) {
+        if let Some(l) = lock(&self.lines).get_mut(&task) {
+            for r in l.runs.iter_mut().filter(|r| r.n == n) {
+                r.asked_in = Some(turn);
+            }
+        }
+    }
+
+    /// A wait of the agent of `turn` begins: what it has been told by now.
+    pub(super) fn asker(&self, task: i64, turn: i64) -> Asker {
+        let told = lock(&self.lines).get(&task).map_or_else(Vec::new, |l| {
+            l.runs.iter().filter(|r| r.told).map(|r| r.n).collect()
+        });
+        Asker { turn, told }
     }
 
     /// Has `task` had a run since Workroom started?
@@ -1090,6 +1144,15 @@ impl Lines {
         self.moved.notify_all();
     }
 
+    /// Is run `n`, which goes, still to read the work, or not through with it? What is changed now may reach it then. It
+    /// goes from the moment the run before it ends, and waits for its place and copies the work only after that.
+    pub(super) fn has_yet_to_read(&self, task: i64, n: i64) -> bool {
+        let yet = |r: &Run| matches!(r.stage, Stage::Room | Stage::Going { copied: None, .. });
+        lock(&self.lines)
+            .get(&task)
+            .is_some_and(|l| l.runs.iter().any(|r| r.n == n && yet(r)))
+    }
+
     /// The run ended; the next one goes. An end after the first changes nothing.
     pub(super) fn end(&self, task: i64, n: i64, end: End) {
         if let Some(l) = lock(&self.lines).get_mut(&task) {
@@ -1130,20 +1193,24 @@ impl Lines {
     }
 
     /// The call that asked for run `n` stays open until the run ended, or until it is [`HELD`] past the copying of
-    /// the work, but not at all while the run waits for another.
+    /// the work, but not at all while the run waits for another. Where it ended, its agent is told so with this answer.
     pub(super) fn held(&self, task: i64, n: i64) -> Seen {
         let mut lines = lock(&self.lines);
         loop {
-            let Some(line) = lines.get(&task) else {
+            let Some(line) = lines.get_mut(&task) else {
                 return Seen::Unknown;
             };
             let seen = line.seen(n);
             let copied = line
                 .runs
-                .iter()
+                .iter_mut()
                 .find(|r| r.n == n)
                 .and_then(|r| match r.stage {
                     Stage::Going { copied, .. } => copied,
+                    Stage::Ended(_) => {
+                        r.told = true;
+                        None
+                    }
                     _ => None,
                 });
             let left = match (&seen, copied) {
@@ -1162,21 +1229,22 @@ impl Lines {
         }
     }
 
-    /// Wait up to `most` until `done` says the run's state is what is wanted, or until `gone` says nobody waits.
+    /// Wait up to `most` until `done` says the run's state, or its task's line, is what is wanted, or until `gone` says
+    /// nobody waits.
     fn wait_until(
         &self,
         task: i64,
         n: i64,
         most: Duration,
         gone: &dyn Fn() -> bool,
-        done: impl Fn(&Seen) -> bool,
+        mut done: impl FnMut(&Seen, Option<&mut Line>) -> bool,
     ) -> Seen {
         let until = Instant::now() + most;
         let mut lines = lock(&self.lines);
         loop {
             let seen = lines.get(&task).map_or(Seen::Unknown, |l| l.seen(n));
             let left = until.saturating_duration_since(Instant::now());
-            if done(&seen) || left.is_zero() || gone() {
+            if done(&seen, lines.get_mut(&task)) || left.is_zero() || gone() {
                 return seen;
             }
             lines = self
@@ -1195,14 +1263,35 @@ impl Lines {
         most: Duration,
         gone: &dyn Fn() -> bool,
     ) -> Seen {
-        self.wait_until(task, n, most, gone, |s| *s != Seen::Unknown)
+        self.wait_until(task, n, most, gone, |s, _| *s != Seen::Unknown)
     }
 
-    /// Wait up to `most` for run `n` to end, or until `gone` says that nobody waits for the answer.
-    pub(super) fn wait(&self, task: i64, n: i64, most: Duration, gone: &dyn Fn() -> bool) -> Seen {
-        self.wait_until(task, n, most, gone, |s| {
-            matches!(s, Seen::Ended(_) | Seen::Unknown)
-        })
+    /// Wait up to `most` for run `n` to end, or for another that `asker` has to be told of ([`Line::ended_untold`]), or
+    /// until `gone` says that nobody waits for the answer. Gives how run `n` stands, and those others; what it gives
+    /// counts as told, unless nobody waits for it any more.
+    pub(super) fn wait(
+        &self,
+        (task, n): (i64, i64),
+        asker: &Asker,
+        most: Duration,
+        gone: &dyn Fn() -> bool,
+    ) -> (Seen, Others) {
+        let mut others = Others::new();
+        let seen = self.wait_until(task, n, most, gone, |seen, line| {
+            let Some(line) = line.filter(|_| *seen != Seen::Unknown) else {
+                return true;
+            };
+            let mut told = vec![n];
+            if !matches!(seen, Seen::Ended(_)) {
+                others = line.ended_untold(asker, n);
+                told = others.iter().map(|o| o.0).collect();
+            }
+            if !told.is_empty() && !gone() {
+                line.tell(asker.turn, &told);
+            }
+            !told.is_empty()
+        });
+        (seen, others)
     }
 }
 
@@ -1393,6 +1482,7 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::AtomicUsize;
 
     const GB: u64 = turn_line::GB;
 
@@ -2273,13 +2363,20 @@ mod tests {
     fn a_wait_ends_with_the_run_its_time_or_its_caller() {
         let lines = Lines::default();
         let a = lines.join(1, "a").unwrap();
+        let of = |turn| lines.asker(1, turn);
         let short = Duration::from_millis(50);
-        assert!(matches!(lines.wait(1, a, short, &|| false), Seen::Going(_)));
+        assert!(matches!(
+            lines.wait((1, a), &of(1), short, &|| false).0,
+            Seen::Going(_)
+        ));
         let long = Duration::from_secs(60);
         let clock = Instant::now();
-        assert!(matches!(lines.wait(1, a, long, &|| true), Seen::Going(_)));
+        assert!(matches!(
+            lines.wait((1, a), &of(1), long, &|| true).0,
+            Seen::Going(_)
+        ));
         std::thread::scope(|s| {
-            let waits = s.spawn(|| lines.wait(1, a, long, &|| false));
+            let waits = s.spawn(|| lines.wait((1, a), &of(1), long, &|| false).0);
             lines.end(1, a, passed("a"));
             assert_eq!(waits.join().unwrap(), Seen::Ended(passed("a")));
         });
@@ -2299,5 +2396,151 @@ mod tests {
             assert_eq!(lines.join_as(1, "make", false), Some(1));
             assert!(matches!(waits.join().unwrap(), Seen::Going(_)));
         });
+    }
+
+    /// Task 1's turn 5 asks for a run.
+    fn ask(lines: &Lines) -> i64 {
+        let n = lines.join(1, "make").unwrap();
+        lines.asked_in(1, n, 5);
+        n
+    }
+
+    fn ended(state: &'static str) -> End {
+        let text = state.into();
+        End { text, state }
+    }
+
+    const LONG: Duration = Duration::from_secs(60);
+    /// For a wait that has nothing to come back for: it looks once, and its time is up.
+    const ONE_LOOK: Duration = Duration::ZERO;
+
+    /// A wait of turn 5 for run `n`, and how often it has looked and gone back to sleep: `gone` is asked last before each
+    /// sleep, with the lock held that an end needs.
+    fn sleeps(lines: &Lines, n: i64, looks: &AtomicUsize) -> (Seen, Others) {
+        lines.wait((1, n), &lines.asker(1, 5), LONG, &|| {
+            looks.fetch_add(1, Ordering::SeqCst);
+            false
+        })
+    }
+
+    /// Until that wait has looked once more, or is over.
+    fn looked<T>(looks: &AtomicUsize, wait: &std::thread::ScopedJoinHandle<T>) {
+        let before = looks.load(Ordering::SeqCst);
+        while looks.load(Ordering::SeqCst) == before && !wait.is_finished() {
+            std::thread::yield_now();
+        }
+    }
+
+    #[test]
+    fn waits_of_one_step_all_come_back_when_a_run_ends_without_passing() {
+        // "new" stands for a word that nobody has thought of yet.
+        for state in ["failed", "found", "unsure", "error", "dropped", "new"] {
+            let lines = Lines::default();
+            let (short, long, last) = (ask(&lines), ask(&lines), ask(&lines));
+            let looks: [AtomicUsize; 3] = Default::default();
+            std::thread::scope(|s| {
+                let waits = [short, long, last].map(|n| {
+                    let (lines, looks) = (&lines, &looks[n as usize - 1]);
+                    let wait = s.spawn(move || sleeps(lines, n, looks));
+                    while looks.load(Ordering::SeqCst) == 0 {
+                        std::thread::yield_now();
+                    }
+                    wait
+                });
+                lines.end(1, short, ended(state));
+                let [of_short, of_long, of_last] = waits.map(|w| w.join().unwrap());
+                assert_eq!(of_short, (Seen::Ended(ended(state)), vec![]));
+                assert!(matches!(of_long.0, Seen::Going(_)), "{of_long:?}");
+                assert!(matches!(of_last.0, Seen::Waiting { .. }), "{of_last:?}");
+                assert_eq!(of_long.1, vec![(short, state)]);
+                assert_eq!(of_last.1, vec![(short, state)]);
+            });
+        }
+    }
+
+    #[test]
+    fn runs_that_ended_untold_before_a_wait_bring_it_back_once() {
+        let lines = Lines::default();
+        let (a, b, c) = (ask(&lines), ask(&lines), ask(&lines));
+        lines.end(1, a, ended("failed"));
+        lines.end(1, b, ended("unsure"));
+        // An answer that nobody waits for tells nobody.
+        lines.wait((1, c), &lines.asker(1, 5), LONG, &|| true);
+        // Two waits that began before either was answered.
+        let (one, two) = (lines.asker(1, 5), lines.asker(1, 5));
+        for asker in [one, two] {
+            let (seen, others) = lines.wait((1, c), &asker, LONG, &|| false);
+            assert!(matches!(seen, Seen::Going(_)));
+            assert_eq!(others, vec![(a, "failed"), (b, "unsure")]);
+        }
+        // The next one sleeps until its own run ends.
+        let looks = AtomicUsize::new(0);
+        std::thread::scope(|s| {
+            let wait = s.spawn(|| sleeps(&lines, c, &looks));
+            looked(&looks, &wait);
+            assert!(!wait.is_finished());
+            lines.end(1, c, passed("c"));
+            assert_eq!(wait.join().unwrap(), (Seen::Ended(passed("c")), vec![]));
+        });
+    }
+
+    #[test]
+    fn a_run_told_by_its_own_wait_or_by_run_check_brings_no_wait_back() {
+        let lines = Lines::default();
+        let (a, b, c) = (ask(&lines), ask(&lines), ask(&lines));
+        lines.end(1, a, ended("failed"));
+        lines.end(1, b, ended("failed"));
+        lines.wait((1, a), &lines.asker(1, 5), LONG, &|| false);
+        // The call of `run_check` that asked for it.
+        assert_eq!(lines.held(1, b), Seen::Ended(ended("failed")));
+        let (_, others) = lines.wait((1, c), &lines.asker(1, 5), ONE_LOOK, &|| false);
+        assert_eq!(others, vec![]);
+    }
+
+    #[test]
+    fn a_run_that_passed_or_found_nothing_brings_no_wait_back() {
+        for state in ["passed", "nothing"] {
+            let lines = Lines::default();
+            let (before, during, bad, n) = (ask(&lines), ask(&lines), ask(&lines), ask(&lines));
+            lines.end(1, before, ended(state));
+            let looks = AtomicUsize::new(0);
+            std::thread::scope(|s| {
+                let wait = s.spawn(|| sleeps(&lines, n, &looks));
+                looked(&looks, &wait);
+                lines.end(1, during, ended(state));
+                looked(&looks, &wait);
+                assert!(!wait.is_finished(), "{state}");
+                // Nor is it named when a third one brings the wait back.
+                lines.end(1, bad, ended("failed"));
+                assert_eq!(wait.join().unwrap().1, vec![(bad, "failed")]);
+            });
+        }
+    }
+
+    #[test]
+    fn a_run_of_another_task_brings_no_wait_back() {
+        let lines = Lines::default();
+        let n = ask(&lines);
+        // The same turn's number, so that only the task tells them apart.
+        let other = lines.join(2, "make").unwrap();
+        let second = lines.join(2, "make").unwrap();
+        for r in [other, second] {
+            lines.asked_in(2, r, 5);
+            lines.end(2, r, ended("failed"));
+        }
+        let (_, others) = lines.wait((1, n), &lines.asker(1, 5), ONE_LOOK, &|| false);
+        assert_eq!(others, vec![]);
+    }
+
+    #[test]
+    fn a_run_of_an_earlier_turn_brings_no_wait_back() {
+        let lines = Lines::default();
+        let (earlier, n) = (lines.join(1, "make").unwrap(), ask(&lines));
+        lines.asked_in(1, earlier, 4);
+        lines.end(1, earlier, ended("failed"));
+        let wait = |n, most| lines.wait((1, n), &lines.asker(1, 5), most, &|| false);
+        assert_eq!(wait(n, ONE_LOOK).1, vec![]);
+        // Asked for by its number, its result is there.
+        assert_eq!(wait(earlier, LONG).0, Seen::Ended(ended("failed")));
     }
 }
