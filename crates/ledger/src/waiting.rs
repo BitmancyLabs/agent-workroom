@@ -307,6 +307,63 @@ mod tests {
         }
     }
 
+    /// One line of the file as `read` takes it: a step with the id given, and its own hash over the rest.
+    fn line_with_id(id: &str) -> String {
+        let mut m = Map::new();
+        m.insert("id".into(), Value::Str(id.into()));
+        m.insert("happened".into(), Value::Int("1000".into()));
+        m.insert("actor".into(), Value::Str("person".into()));
+        m.insert("action".into(), Value::Str("prompt.send".into()));
+        m.insert("subject".into(), Value::Str("task/1".into()));
+        m.insert("detail".into(), Value::Object(Map::new()));
+        let sum = crate::entry_hash(&without_sum(&m)).unwrap();
+        m.insert("sum".into(), Value::Str(sum));
+        json::canonical(&Value::Object(m)).unwrap()
+    }
+
+    #[test]
+    fn an_id_that_is_not_one_is_damaged_not_a_step() {
+        let p = Place::new("bad-id");
+        let good = line_with_id(&"0".repeat(32));
+        // Too short, and not all hex: each line's own hash agrees, so only the id refuses it.
+        let bad = ["", "0123456789abcde", "0123456789abcdefg"];
+        let text = [good]
+            .into_iter()
+            .chain(bad.map(line_with_id))
+            .collect::<Vec<_>>()
+            .join("\n");
+        fs::write(file_of(&p.record()), format!("{text}\n")).unwrap();
+        let found = read(&p.record()).unwrap().unwrap();
+        assert_eq!(found.steps.len(), 1, "{:?}", found);
+        assert_eq!(found.damaged, bad.len());
+    }
+
+    #[test]
+    fn a_file_of_waiting_steps_that_cannot_be_read_is_an_error() {
+        use std::os::unix::fs::symlink;
+        let p = Place::new("waiting-unreadable");
+        let file = file_of(&p.record());
+        // A link that points to itself: not "nothing waits", but an error said of the file.
+        symlink(&file, &file).unwrap();
+        let e = read(&p.record()).unwrap_err();
+        assert!(e.starts_with("cannot read the steps that wait"), "{e}");
+    }
+
+    #[test]
+    fn steps_that_cannot_be_written_are_an_error_and_leave_nothing_half_made() {
+        let p = Place::new("waiting-unwritable");
+        // A folder stands where the file of waiting steps would be: it cannot be written over.
+        fs::create_dir(file_of(&p.record())).unwrap();
+        let e = save(&p.record(), [step(1)].iter()).unwrap_err();
+        assert!(e.contains("cannot write"), "{e}");
+        assert!(
+            !new_file_of(&p.record()).exists(),
+            "the file made anew is taken away"
+        );
+        // With no steps to save the file is removed; here that removal fails, and it is an error.
+        assert!(save(&p.record(), [].iter()).is_err());
+    }
+
     #[test]
     fn a_step_whose_entry_is_in_the_record_does_not_wait() {
         let (one, two, three) = (step(1), step(2), step(3));
