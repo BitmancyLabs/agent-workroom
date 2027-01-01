@@ -84,7 +84,9 @@ trying it.
    on systems with an older C library). It refuses a tag that does not match the version, is not on `main`, or has no
    changelog section. On each machine it runs the Rust tests, the sandbox test and the flow test (what only a newer
    bubblewrap than 22.04's can show, CI has shown on Ubuntu 24.04 before the merge), builds the archive and starts both
-   programs from it. Then it writes `SHA256SUMS`, a signed statement of how the archives were built (GitHub's
+   programs from it. As in the merge queue and the nightly run, a flow part that fails runs once more alone, at most
+   three, and none that tests the sandbox, sign-in or permissions; one that then passes is named as a fault to repair on
+   the run's page. Then it writes `SHA256SUMS`, a signed statement of how the archives were built (GitHub's
    build provenance), a list of the Rust crates they are built from (`sbom.cdx.json`, CycloneDX, read from `Cargo.lock`)
    with a signed statement binding it to the archives, and makes a *draft* release with the changelog section as its
    notes and the list attached.
@@ -98,8 +100,9 @@ that changes the workflow or one of the files it tries). It never runs in the me
 rule waits for it. It builds the archive and `SHA256SUMS` on Ubuntu 22.04 for x86-64 and ARM64, installs each in a
 clean Ubuntu 24.04 container with no compiler or Node.js (`tests/install/archive_install.sh`), and on Ubuntu 24.04
 runners checks the narrow AppArmor fix printed by `workroom doctor --json` and runs `tests/install/service_live.py` on
-the installed archive. It also runs the README's Quick start as `main` publishes it, in a bare Ubuntu 24.04 container
-(`tests/install/quick_start.sh --published`); before the merge, the job `quick-start` in `ci.yml` runs the changed one
+the installed archive. It also runs the README's Quick start as `main` publishes it, in bare containers of Ubuntu 24.04,
+Debian 13 and Fedora 45 (`tests/install/quick_start.sh --published`, the image given by `QUICK_START_IMAGE`); before the
+merge, the job `quick-start` in `ci.yml` runs the changed one
 when a change touches the README, the installer or another file that job names. Four more jobs run beside these.
 `tests-arm64` runs the Rust, sandbox, install and flow tests on an ARM64 machine, because `ci.yml` tests on x86-64
 alone. `agents` installs the newest release of each agent program, on both kinds of machine, and tries each in the
