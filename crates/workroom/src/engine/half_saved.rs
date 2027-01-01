@@ -9,7 +9,6 @@
 
 use super::{lock, no, unusable, Engine, Seen, R};
 use crate::settings::Settings;
-use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -23,14 +22,10 @@ pub(super) struct HalfSaved(Mutex<Option<(Seen, Instant)>>);
 impl HalfSaved {
     /// The settings of the file, `seen` before this reads it. None while it is being saved: nothing of it is taken then,
     /// and whoever asks next reads it again.
-    pub(super) fn read_whole(
-        &self,
-        file: &[PathBuf],
-        seen: &Seen,
-    ) -> Option<Result<Settings, String>> {
+    pub(super) fn read_whole(&self, seen: &Seen) -> Option<Result<Settings, String>> {
         let read = Settings::load();
         let blank = read.as_ref().is_ok_and(|s| s.is_blank());
-        (Seen::of(file) == *seen && !self.waits(seen, blank)).then_some(read)
+        (Seen::of_settings() == *seen && !self.waits(seen, blank)).then_some(read)
     }
 
     /// The file `seen` was read and is `blank` or not: whether it is too early to take it. Another blank file than the
@@ -41,7 +36,7 @@ impl HalfSaved {
 
     fn waits_at(&self, seen: &Seen, blank: bool, now: Instant) -> bool {
         if !blank {
-            self.over();
+            *lock(&self.0) = None;
             return false;
         }
         let mut found = lock(&self.0);
@@ -53,9 +48,19 @@ impl HalfSaved {
         now.duration_since(since) < STANDS
     }
 
-    /// The file is the one whose settings are in force: what was found blank was a moment of a save.
-    pub(super) fn over(&self) {
-        *lock(&self.0) = None;
+    /// The settings in force are of a blank file: whether the file is another one by now, also one with a mistake in
+    /// it, or has not stood blank for long.
+    pub(super) fn may_be_full_yet(&self) -> bool {
+        let seen = Seen::of_settings();
+        !Settings::load().is_ok_and(|s| s.is_blank()) || self.waits(&seen, true)
+    }
+
+    /// The file is the one whose settings, `agents`, are in force: what was found blank was a moment of a save. Not
+    /// where that file is a blank one itself, which a start waits for ([`HalfSaved::may_be_full_yet`]).
+    pub(super) fn in_force(&self, agents: &crate::settings::Agents) {
+        if !agents.of_blank {
+            *lock(&self.0) = None;
+        }
     }
 }
 
@@ -218,5 +223,42 @@ mod tests {
         settings.put_budget("all", None);
         settings.save().unwrap();
         assert!(e.agents().mcp.is_empty());
+        // A link to a file elsewhere, as of a folder of dotfiles: a change there counts, by hand or of a save here.
+        let there = dir.join("there.toml");
+        std::fs::rename(&file, &there).unwrap();
+        std::os::unix::fs::symlink(&there, &file).unwrap();
+        assert!(e.agents().mcp.is_empty());
+        std::fs::write(&there, FULL).unwrap();
+        assert_eq!(e.agents().mcp.len(), 1);
+        let mut settings = Settings::load().unwrap();
+        settings.put_mcp("notes", None);
+        settings.save().unwrap();
+        assert!(file.is_symlink() && e.agents().mcp.is_empty());
+    }
+
+    /// A Workroom in `dir` that starts on settings of this text.
+    fn starts_on(dir: &Path, text: &str) -> Arc<Engine> {
+        let file = dir.join("settings.toml");
+        std::fs::write(&file, text).unwrap();
+        let settings = Settings::load_from(Some(file)).unwrap();
+        super::super::tests::engine_with(dir, &settings, None)
+    }
+
+    /// The file a unit test's Workroom looks at again is not there, so blank all along.
+    #[test]
+    fn a_start_on_a_blank_file_takes_nothing_back_at_once() {
+        let dir = testdir::TestDir::new("wr", "blank-start");
+        assert_eq!(allow(&starts_on(&dir, FULL)), 2);
+        let e = starts_on(&dir, "");
+        assert_eq!(answers(&e), 2);
+        assert!(!e.taking_back.holds(), "and none of it is used meanwhile");
+        drop(e);
+        let e = starts_on(&dir, FULL);
+        assert!(answers(&e) == 2 && e.taking_back.holds());
+        drop(e);
+        let e = starts_on(&dir, "");
+        later(&e);
+        e.lapse_tick(0);
+        assert!(answers(&e) == 1 && e.taking_back.holds());
     }
 }

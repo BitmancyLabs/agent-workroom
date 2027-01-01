@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "04:15",
+  "kind": "fixed",
+  "title": "A settings file that is a link is followed",
+  "body": "If your settings file is a link to a file elsewhere, a change now holds at once, by hand or on the page. Before, a new spending limit or account only counted after a restart.",
+  "open": "",
+  "moved": []
+}

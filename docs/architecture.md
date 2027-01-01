@@ -2029,7 +2029,8 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
 - **A settings file caught while it is being saved is not taken.** Many editors empty the file and then write it, so a
   blank or missing one is taken only when it is still so two seconds after it was first found, and one that changes while it
   is read is read again (`engine/half_saved.rs`). Until then the settings from before hold, nothing is taken back, and a save on the page
-  is refused. Workroom writes the file in one step, and one with nothing set holds a comment.
+  is refused. Workroom writes the file in one step, and one with nothing set holds a comment. A start on a blank file waits
+  the same two seconds before it takes anything back. Where the file is a link, a change of what it leads to counts.
 - **An "always allow" holds for what a tool was.** A change or removal of a tool, on the page or in the file (seen
   when Workroom next reads it), takes out every "always allow" for its tools, and the ACP agents' answers by kind of
   the tasks that have it and of their projects; a request asked before the change is allowed once at most. Each
