@@ -1,0 +1,1 @@
+- When an account reaches its usage limit, the next waiting task no longer starts on it in the same moment.

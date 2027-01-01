@@ -155,6 +155,13 @@ pub struct Limit {
     pub until: Option<i64>,
 }
 
+/// An account's rest after a limit, as [`keep_rest`] kept it: until when, and after which window.
+pub(super) struct Rest {
+    account: String,
+    until: i64,
+    kind: String,
+}
+
 /// A `rate_limit_event` line of Claude Code: a limit when the account is refused and not on paid overage.
 pub fn limit_of(v: &Value) -> Option<Limit> {
     let info = &v["rate_limit_info"];
@@ -584,23 +591,38 @@ impl Engine {
         Err(no(409, text))
     }
 
-    /// A turn failed on its account's limit: the account rests, and the turn is started again once the limit has
-    /// reset, unless it was such a start already (`ctx.extra.after_limit`). Returns what the item is told, and
-    /// whether the turn is to start again. `whole` as for [`Engine::after_limit_of`].
+    /// Keep that an account rests after its limit cut a turn. The time is worked out once, before the first try, so that
+    /// a save that comes late makes no rest longer.
+    pub(super) fn rest_from(&self, account: String, limit: &Limit) -> Rest {
+        let now = now();
+        let said = rest_until(limit, crate::clock::clock());
+        // A rest that lasts longer already is kept: the turn starts again when the account is free.
+        let kept = std::cell::RefCell::new((said, limit.kind.clone()));
+        self.save(&format!("until when the account {account} rests"), |c| {
+            *kept.borrow_mut() = keep_rest(c, &account, said, &limit.kind, now)?;
+            Ok(())
+        });
+        let (until, kind) = kept.into_inner();
+        Rest {
+            account,
+            until,
+            kind,
+        }
+    }
+
+    /// A turn failed on its account's limit: the account rests (`rest`, as [`Engine::rest_from`] kept it), and the turn
+    /// is started again once the limit has reset, unless it was such a start already (`ctx.extra.after_limit`). Returns
+    /// what the item is told, and whether the turn is to start again. `whole` as for [`Engine::after_limit_of`].
     pub(super) fn rest_after(
         &self,
         ctx: &TurnCtx,
-        account: &str,
         limit: &Limit,
+        rest: &Rest,
         whole: Option<&cut_before::Whole>,
     ) -> (String, bool) {
         let (task_id, sid) = (ctx.task_id, ctx.sid);
         let now = now();
-        let said = rest_until(limit, crate::clock::clock());
-        // A rest that lasts longer already is kept: the turn starts again when the account is free.
-        let (until, kind) = self
-            .db(|c| keep_rest(c, account, said, &limit.kind, now))
-            .unwrap_or((said, limit.kind.clone()));
+        let (account, until, kind) = (rest.account.as_str(), rest.until, rest.kind.as_str());
         // Started again once already: not again, and the request is what was asked first, never the words that
         // started it again around it. A side question is asked again by the person, or not at all.
         let side = self.is_side(task_id);
