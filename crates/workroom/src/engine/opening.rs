@@ -212,7 +212,6 @@ impl Engine {
         engine.finish_failures_again(None);
         engine.check_waits_again(None);
         engine.bring_back(cut_turns, theirs);
-        // What Accounts shows is asked once now, so the first visit to it does not wait on the programs (`said.rs`).
         warm_accounts(&engine);
         Ok(engine)
     }
@@ -234,6 +233,7 @@ impl Engine {
     }
 }
 
+/// What Accounts shows is asked once now, so the first visit to it does not wait on the programs (`said.rs`).
 fn warm_accounts(engine: &Arc<Engine>) {
     let warm = Arc::clone(engine);
     let _ = std::thread::Builder::new()
