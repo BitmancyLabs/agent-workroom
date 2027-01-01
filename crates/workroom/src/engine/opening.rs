@@ -186,6 +186,8 @@ impl Engine {
         engine.drop_cut_copies();
         engine.finish_after_restart(&left.finishes);
         engine.drop_cut_making();
+        // After that one: it compares in the same place.
+        engine.finish_halves_at_start();
         engine.start_track();
         // A project may have moved to another organization while Workroom was stopped.
         engine.directions_at_start();

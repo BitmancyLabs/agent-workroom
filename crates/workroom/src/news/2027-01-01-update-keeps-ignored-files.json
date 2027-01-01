@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "03:09",
+  "kind": "fixed",
+  "title": "An update keeps files that only the task's copy has",
+  "body": "When the project began to keep a file that an ignore rule had left out of the task, such as an .env, Update replaced the task's own one without a word. It now stops first and names the file, so you can move it.",
+  "open": "",
+  "moved": []
+}

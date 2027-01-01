@@ -277,3 +277,67 @@ fn the_agents_copy_beside_a_file_takes_a_free_name() {
         "{long}"
     );
 }
+
+/// An empty folder where files were at the last save may be the place of a disk that is away. One that never had any is
+/// empty, and where it is not known that it is still the same folder, whoever emptied theirs goes on with any file in it.
+#[test]
+fn an_empty_folder_that_had_files_is_not_saved_as_the_persons_deleting() {
+    let t = temp("disk-away");
+    let dir = t.join("Share");
+    std::fs::create_dir(&dir).unwrap();
+    start_history(&dir, &t.join("history/share.git"), "first").unwrap();
+    assert_eq!(save_folder(&dir, "nothing yet"), Ok(None));
+    std::fs::write(dir.join("a.txt"), "one\n").unwrap();
+    let last = save_folder(&dir, "a file").unwrap().unwrap();
+    let wt = t.join("t1");
+    worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+    std::fs::write(wt.join("new.txt"), "work\n").unwrap();
+    let work = commit_all(&wt, "work", "agent").unwrap().unwrap();
+    std::fs::rename(&dir, t.join("disk")).unwrap();
+    std::fs::create_dir(&dir).unwrap();
+    // Folders with nothing in them are no files of the person's.
+    std::fs::create_dir(dir.join("left")).unwrap();
+    let why = save_folder(&dir, "gone").unwrap_err();
+    assert!(why.contains("Share is empty now, and had files"), "{why}");
+    let why = takes_a_keep(&dir, "main", &work, "finish again").unwrap_err();
+    assert!(
+        why.ends_with("put any file into it first, then finish again"),
+        "{why}"
+    );
+    let kept = keep_work(&dir, "main", &work, "keep", &Default::default());
+    assert!(matches!(kept, Err(KeepRefused::Other(w)) if w.contains("is empty now")));
+    assert!(!dir.join("new.txt").exists());
+    assert_eq!(head(&dir).unwrap(), last);
+    std::fs::write(dir.join("b.txt"), "a new beginning\n").unwrap();
+    assert!(save_folder(&dir, "emptied").unwrap().is_some());
+    keep_work(&dir, "main", &work, "keep", &Default::default()).unwrap();
+    assert!(dir.join("new.txt").exists() && !dir.join("a.txt").exists());
+    forget_history(&dir);
+}
+
+/// Who deletes the only file of their folder has an empty folder, which is still the same one: that is saved, and work goes
+/// into it, without a question about a disk.
+#[test]
+fn a_folder_whose_files_the_person_deleted_is_saved_empty() {
+    let t = temp("emptied");
+    let dir = t.join("Notes");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("a.txt"), "one\n").unwrap();
+    let repo = t.join("history/notes.git");
+    start_history(&dir, &repo, "first").unwrap();
+    let wt = t.join("t1");
+    worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+    std::fs::write(wt.join("new.txt"), "work\n").unwrap();
+    let work = commit_all(&wt, "work", "agent").unwrap().unwrap();
+    std::fs::remove_file(dir.join("a.txt")).unwrap();
+    takes_a_keep(&dir, "main", &work, "finish again").unwrap();
+    assert!(save_folder(&dir, "emptied").unwrap().is_some());
+    keep_work(&dir, "main", &work, "keep", &Default::default()).unwrap();
+    assert!(dir.join("new.txt").exists() && !dir.join("a.txt").exists());
+    // A history of before this was written down asks.
+    std::fs::remove_file(dir.join("new.txt")).unwrap();
+    std::fs::remove_file(repo.join("workroom-folder")).unwrap();
+    let why = save_folder(&dir, "emptied again").unwrap_err();
+    assert!(why.contains("is empty now"), "{why}");
+    forget_history(&dir);
+}
