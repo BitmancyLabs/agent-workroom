@@ -230,6 +230,11 @@ fn agent_program_check(
     }
 }
 
+/// How each of those that are left out starts, which a failure of the whole list does too; the id follows.
+pub const LEFT_OUT: &str = "agent.kinds names ";
+/// How the list of them starts.
+pub const MAY_CHOOSE: &str = "a task may also choose ";
+
 /// The agents a task may choose (agent.kinds): one whose program is not found is left out, not a failure. With the
 /// check, whether another than Claude Code is among them; that is not asked where one is left out.
 fn more_agents_check(
@@ -258,7 +263,7 @@ fn more_agents_check(
             let all_here = check(
                 "more agents",
                 Status::Pass,
-                format!("a task may also choose {}", kinds.join(", ")),
+                format!("{MAY_CHOOSE}{}", kinds.join(", ")),
                 vec![],
             );
             (Some(all_here), others)

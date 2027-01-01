@@ -158,6 +158,39 @@ fn the_key_is_set_on_every_request_and_what_the_program_sent_as_a_credential_is_
     assert_eq!(proxy.summary()[&format!("127.0.0.1:{port}")], (1, 0));
 }
 
+/// The same for the other ways a place may take a key in, and what the program says of its connection is this proxy's.
+#[test]
+fn no_other_sign_in_reaches_a_keyed_place() {
+    let port = mirror();
+    let place = Place::new("keyed-others");
+    let sock = place.0.join("relay.sock");
+    let _proxy = Proxy::start_keyed(&sock, Vec::new(), keyed(port, None)).unwrap();
+    let mut conn = BufReader::new(UnixStream::connect(&sock).unwrap());
+    let sent = "GET /v1beta/models?key=placeholder-1&pageSize=5&K%65y=placeholder-2&access_token=placeholder-3&keys=a HTTP/1.1\r\n\
+                X-Goog-Api-Key: placeholder-4\r\nApi-Key: placeholder-5\r\nCookie: a=placeholder-6\r\n\
+                Connection: keep-alive, x-api-key\r\nAccept: */*\r\n\r\n";
+    let (_, got) = exchange(&mut conn, sent.as_bytes());
+    let lines: Vec<&str> = got.split("--body--").next().unwrap().lines().collect();
+    assert_eq!(
+        lines,
+        [
+            "GET /v1beta/models?pageSize=5&keys=a HTTP/1.1",
+            &format!("Host: 127.0.0.1:{port}"),
+            &format!("x-api-key: {KEY}"),
+            "Accept: */*",
+        ]
+    );
+    let (_, got) = exchange(
+        &mut conn,
+        b"GET /v1beta/models?key=placeholder-7 HTTP/1.1\r\nConnection: Close\r\n\r\n",
+    );
+    assert!(
+        got.starts_with("GET /v1beta/models HTTP/1.1\r\n")
+            && got.contains("\r\nConnection: close\r\n"),
+        "{got}"
+    );
+}
+
 /// The keyed place is reached as a listed name is: a name whose DNS answer is this machine (`127.1` is one: the
 /// resolver takes it for 127.0.0.1, though it is no address as written) is refused, and the key is not sent.
 #[test]

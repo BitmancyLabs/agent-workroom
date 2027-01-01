@@ -319,6 +319,7 @@ RULES = [
     ("crates/office/src/*", "unit:office flow:office_files"),
     ("crates/fence/src/*", "flow:walk flow:harder flow:check_fix flow:starts"),
     ("crates/fence/tests/*", "unit:fence"),
+    ("crates/proxy/tests/*", "unit:proxy"),
     ("crates/proxy/src/*", "flow:walk flow:local_models flow:api_keys flow:server_password flow:same_tools flow:harder"),
     ("crates/ledger/*", "flow:walk"),
     ("crates/store/*", "flow:walk flow:backups"),

@@ -207,6 +207,43 @@ pub(super) struct SettingsChange<'a> {
     pub detail: Value,
 }
 
+/// Takes what is said of accounts and tools that only other organizations may use (`others`, by `account/ID` or `tool/ID`)
+/// out of one of the machine's checks. Is anything left of it?
+fn without_others(check: &mut crate::checks::Check, others: impl Fn(&str) -> bool) -> bool {
+    use crate::settings_checks::{LEFT_OUT, MAY_CHOOSE};
+    let about = |kind: &str, words: &str| {
+        let id = words.split([':', ',', ' ']).next().unwrap_or("");
+        others(&format!("{kind}/{id}"))
+    };
+    match check.name {
+        "account key" => !about("account", &check.words),
+        "tool key" | "tool sign-in" => !about("tool", &check.words),
+        "more agents" => {
+            // What may be chosen, or of each that may not why.
+            let (start, between) = match check.words.strip_prefix(MAY_CHOOSE) {
+                Some(_) => (MAY_CHOOSE, ", ".to_string()),
+                None if check.words.starts_with(LEFT_OUT) => (LEFT_OUT, format!("; {LEFT_OUT}")),
+                None => return true,
+            };
+            let parts = check.words[start.len()..].split(&between);
+            let kept: Vec<&str> = parts.filter(|part| !about("account", part)).collect();
+            if !kept.is_empty() {
+                check.words = format!("{start}{}", kept.join(&between));
+                return true;
+            }
+            // One that stops every other agent is said all the same, without its name.
+            let stops = check.status == crate::checks::Status::Fail;
+            if stops {
+                check.words = "an account of another organization cannot be used, and until it can no other agent is \
+                               offered: open that organization to see why"
+                    .into();
+            }
+            stops
+        }
+        _ => true,
+    }
+}
+
 impl Engine {
     /// Write the settings file as `after` says, when the program would start with it, and write the change to the
     /// record as the person's. A change the record could not take is taken back: `before` is written again.
@@ -264,8 +301,9 @@ impl Engine {
     /// Every setting: its value now and what decided it, what the file says, whether the page may change it, and
     /// whether a restart would change what this program runs with.
     /// The machine's checks, as `workroom doctor --json` gives them, for the page's setup. The port is left out: this
-    /// program is the one listening on it. Reads only; changes nothing.
-    pub fn doctor_view(&self) -> R<Value> {
+    /// program is the one listening on it, and so are the budgets of other organizations than the open one. Reads only;
+    /// changes nothing.
+    pub fn doctor_view(&self, org: Option<&str>) -> R<Value> {
         let s = Settings::load().map_err(unusable)?;
         let mut checks = crate::doctor::every(
             &self.cfg.fence_bin,
@@ -275,6 +313,15 @@ impl Engine {
             None,
         );
         checks.retain(|c| c.name != "port");
+        if let Some(org) = org {
+            self.without_others_budgets(&mut checks, org);
+            let only = self.only_of_some()?;
+            let others = |thing: &str| {
+                only.get(thing)
+                    .is_some_and(|orgs| !orgs.iter().any(|o| o == org))
+            };
+            checks.retain_mut(|c| without_others(c, others));
+        }
         Ok(crate::checks::list_json(&checks))
     }
 
@@ -620,6 +667,49 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Of the machine's checks, those about an account or a tool of another organization are left out; a failure that
+    /// stops every agent is not, and doesn't name it.
+    #[test]
+    fn checks_keep_to_the_open_organization() {
+        use crate::checks::{check, Status};
+        let said = |name, status, words: &str| {
+            let mut one = check(name, status, words, vec![]);
+            let others = |thing: &str| ["account/theirs", "tool/theirs"].contains(&thing);
+            without_others(&mut one, others).then_some(one.words)
+        };
+        let kept = |words: &str| Some(words.to_string());
+        let (pass, warn, fail) = (Status::Pass, Status::Warn, Status::Fail);
+        for name in ["account key", "tool key", "tool sign-in"] {
+            assert_eq!(said(name, warn, "theirs: no key is set"), None, "{name}");
+            let own = "mine: no key is set, unlike theirs";
+            assert_eq!(said(name, warn, own), kept(own), "{name}");
+        }
+        let may = |ids: &str| format!("a task may also choose {ids}");
+        let list = said("more agents", pass, &may("codex, mine, theirs"));
+        assert_eq!(list, Some(may("codex, mine")));
+        assert_eq!(said("more agents", pass, &may("theirs")), None);
+        let (mine, theirs) = (
+            "agent.kinds names mine, but theirs; odd",
+            "agent.kinds names theirs, but gone",
+        );
+        let both = format!("{theirs}; {mine}");
+        assert_eq!(said("more agents", warn, &both), kept(mine));
+        assert_eq!(said("more agents", warn, theirs), None);
+        let stops = said(
+            "more agents",
+            fail,
+            "agent.kinds names theirs: no such folder",
+        )
+        .unwrap();
+        assert!(
+            stops.contains("cannot be used") && !stops.contains("theirs"),
+            "{stops}"
+        );
+        let own = "agent.kinds names mine: no such folder";
+        assert_eq!(said("more agents", fail, own), kept(own));
+        assert_eq!(said("git", pass, "theirs: 2.40"), kept("theirs: 2.40"));
+    }
 
     #[test]
     fn a_switch_that_is_not_about_turns_does_not_say_next_turn() {

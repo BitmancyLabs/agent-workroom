@@ -129,14 +129,9 @@ fn addressed_here(headers: &HashMap<String, String>, port: u16) -> bool {
 /// Did a proxy pass this request on? A proxy on this machine may run as this user, and it must not lend its
 /// connection to whoever it serves.
 fn forwarded(headers: &HashMap<String, String>) -> bool {
-    [
-        "forwarded",
-        "x-forwarded-for",
-        "x-forwarded-host",
-        "x-real-ip",
-    ]
-    .iter()
-    .any(|h| headers.contains_key(*h))
+    headers
+        .keys()
+        .any(|h| h.starts_with("x-forwarded-") || ["forwarded", "x-real-ip", "via"].contains(&&**h))
 }
 
 /// Who is at the other end of a connection, as far as the kernel says.

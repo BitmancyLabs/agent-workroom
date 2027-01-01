@@ -68,6 +68,16 @@ fn named_in(body: &Value) -> Vec<Thing> {
     things
 }
 
+/// What is named where a proposal is accepted: beside the body's things the project it was made for, where the body names
+/// no project.
+fn to_accept(id: Option<i64>, body: &Value) -> Vec<Thing> {
+    let stored = id.filter(|_| body["project_id"].as_i64().is_none());
+    let mut things: Vec<Thing> = id.map(Thing::Proposal).into_iter().collect();
+    things.extend(stored.map(Thing::ProposalsProject));
+    things.extend(named_in(body));
+    things
+}
+
 /// What a request is about. `None`: nothing here says so. `parts` are the path's, from `api` on.
 pub(super) fn about(
     method: &str,
@@ -125,6 +135,7 @@ pub(super) fn about(
         (_, ["projects", id, ..]) => numbered(id, Thing::Project),
         (_, ["tasks", id, ..]) => numbered(id, Thing::Task),
         (_, ["rooms", id, ..]) => numbered(id, Thing::Room),
+        ("POST", ["proposals", id, "accept"]) => Some(Things(to_accept(id.parse().ok(), body))),
         ("POST", ["proposals", id, _]) => numbered(id, Thing::Proposal),
         ("POST", ["shares", id, _]) => numbered(id, Thing::Share),
         ("GET" | "POST", ["suggestions", id, _]) => numbered(id, Thing::Suggestion),
@@ -283,6 +294,11 @@ fn not_here(thing: &Thing, parts: &[&str]) -> Refusal {
         Thing::Org(id) => return by_name("organization", id, parts),
         Thing::Hook(id) => return by_name("hook", id, parts),
         Thing::Budget(id) => return by_name("budget", id, parts),
+        Thing::ProposalsProject(_) => {
+            return bad_input(
+                "the project it names is not there: choose the project the task belongs in",
+            )
+        }
         Thing::ProjectIn(folder) => return bad_input(crate::budgets::not_a_project(folder)),
         Thing::Folder(_) => {
             return bad_input("that folder is not one this organization's agents can be given")

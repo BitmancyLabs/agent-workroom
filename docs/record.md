@@ -365,6 +365,7 @@ prints it as it is. Another document that names an action names one of these.
 | `room.turn` | an agent answered in the team chat | Workroom |
 | `org.add` | added the organization {org} | Workroom |
 | `org.accounts` | picked the accounts the new organization {org} may use: {accounts} | Workroom |
+| `org.accounts_not_its` | kept accounts for a removed organization from the new one of the same id, {org}: {accounts} | Workroom |
 | `org.change` | changed the organization {org} | Workroom |
 | `org.remove` | removed the organization {org} | Workroom |
 | `workspace.add` | added the workspace {name} | Workroom |
