@@ -1150,7 +1150,7 @@ struct TurnEnd {
     /// The calls of the program's own web tools, by their id, each with what it asks for: their answers are text from
     /// outside (`note_origins.rs`).
     own_web: HashMap<String, String>,
-    /// The equal calls in a row, the agent's and each helper's.
+    /// The last calls, the agent's and each helper's, among which equal ones are counted.
     rounds: going_round::Rounds,
     init_seen: bool,
     /// The program wrote a line on its output, whatever it said.

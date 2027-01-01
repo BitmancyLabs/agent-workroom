@@ -2626,16 +2626,18 @@ does not end a turn early or keep a hung one; time the machine sleeps does not c
 it: the program, what it started, and its whole systemd scope where it has one.
 
 An agent that goes round, asking for the very same thing again and again, is stopped, whatever program it is. What
-counts is the same tool with the same input giving the same answer, one after another in one turn, each answered within
-3 seconds. A circle of up to 4 calls counts too (A, B, A, B), when each call gets the same answer every time.
-Another call than the next one of the circle, another answer, a slower call (it waits for something) or a message that
-goes into the turn begins the count anew, and a helper agent's calls are counted for that helper alone. After 20 calls
-(calls, not rounds), Workroom tells the agent in the turn what it keeps asking for, and to go another way or say what it
-is missing; only Claude Code takes words during a turn, so the others are told nothing. After 100, Workroom ends the
-turn: it failed, and the conversation says why and names the call, or all calls of the circle in their order. What it
-wrote is kept, and nothing starts it again by itself, not a restart and not a failed check of what it left: a message of
-yours does. Both are in the record (`agent.goes_round`, `turn.ended_by_workroom`). A circle of 5 calls or more is not
-noticed, nor is an answer with a time or a new name in it each time.
+counts is one call: the same tool with the same input giving the same answer, answered within 3 seconds, wherever it
+stands among the last 500 calls of the turn. Other calls between, edits too, change nothing. Another answer begins that
+call's count anew. A call that took 5 seconds or more was a real wait and begins every count anew, so an agent that
+looks whether a job has ended, sleeps and looks again is left alone; so does a message that goes into the turn. A call's
+time is counted from when it runs, where the program says that; where it doesn't, the time the model takes to write the
+call can count as a wait too. A helper agent's calls, and its waits, count for that helper alone. At the 20th, Workroom tells the agent in the turn what it
+keeps asking for, and to go another way or say what it is missing, once for a whole circle of calls; only Claude Code
+takes words during a turn, so the others are told nothing. At the 100th, Workroom ends the turn: it failed, and the
+conversation says why and names the call. What it wrote is kept, and nothing starts it again by itself, not a restart
+and not a failed check of what it left: a message of yours does. Both are in the record (`agent.goes_round`,
+`turn.ended_by_workroom`). A call whose own answer changes each time, as one with a time in it, is not noticed, nor is
+one that doesn't say what it asks for; and one that comes less often than every fifth call never comes to 100 among 500.
 
 ### Keeping agents ready between turns
 
