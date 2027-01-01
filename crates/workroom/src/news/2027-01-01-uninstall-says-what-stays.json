@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "01:53",
+  "kind": "improved",
+  "title": "Removing Workroom says what stays on the computer",
+  "body": "install.sh --uninstall names what it keeps, how big it is and how to remove it. With --purge-cache it also removes what Workroom was built with, often more than 2 GB.",
+  "open": "",
+  "moved": []
+}

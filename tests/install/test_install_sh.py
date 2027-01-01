@@ -5,6 +5,7 @@ import hashlib
 import os
 import pathlib
 import pwd
+import re
 import shutil
 import subprocess
 import tarfile
@@ -78,13 +79,14 @@ class InstallScript(unittest.TestCase):
         sums.write_text(f"{digest}  {path.name}\n")
         return path, sums
 
-    def run_script(self, *words, path_has_bin=False, script=SCRIPT):
+    def run_script(self, *words, path_has_bin=False, script=SCRIPT, **more):
         env = {
             "HOME": str(self.home),
             "TMPDIR": str(self.tmp),
             "PATH": os.pathsep.join(
                 ([str(self.bin)] if path_has_bin else []) + [str(self.fakes), "/usr/bin", "/bin"]
             ),
+            **more,
         }
         return subprocess.run(["sh", str(script), *words], env=env, capture_output=True, text=True, timeout=120)
 
@@ -159,6 +161,126 @@ class InstallScript(unittest.TestCase):
         self.run_script("--uninstall")
         # The stand-in wrote its words before it was removed with the folder's programs.
         self.assertEqual(calls.read_text().split("\n")[0], "service uninstall")
+
+    def kept(self):
+        """Data, settings, a neighbour's folder in ~/.cache, and what a build leaves in Workroom's folder there."""
+        cache = self.home / ".cache" / "workroom"
+        built = [cache / "source", cache / "node-v22.24.0-linux-x64", cache / ".node.Ab12Cd"]
+        others = [self.home / ".local/share/workroom", self.home / ".config/workroom", self.home / ".cache/neighbour"]
+        for folder in built + others:
+            folder.mkdir(parents=True)
+            (folder / "file").write_bytes(b"x" * 300_000)
+        return cache, built, others
+
+    def test_uninstall_says_what_stays_and_how_big_it_is_and_deletes_none_of_it(self):
+        _, built, others = self.kept()
+        r = self.run_script("--uninstall")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        for folder in built + others[:2]:
+            self.assertRegex(r.stdout, rf"\n  {folder} \(\d+K\)\n")
+        for folders in (built, others[:2]):
+            self.assertIn("\n  rm -rf " + " ".join(f"'{f}'" for f in folders) + "\n", r.stdout)
+        self.assertTrue(all((f / "file").exists() for f in built + others))
+        # A size that cannot be read is left out.
+        (self.fakes / "du").write_text("#!/bin/sh\necho '4.0K\ttotal'\nexit 1\n")
+        (self.fakes / "du").chmod(0o755)
+        self.assertIn(f"\n  {built[0]}\n", self.run_script("--uninstall").stdout)
+
+    def test_purge_cache_removes_what_it_was_built_with_and_nothing_else(self):
+        cache, built, others = self.kept()
+        self.bin.mkdir(parents=True)
+        stand_in(self.bin / "workroom", "0.1.0")
+        r = self.run_script("--uninstall", "--purge-cache", "--dry-run")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"would run: rm -rf {built[0]}\n", r.stdout)
+        self.assertNotIn("removed", r.stdout)
+        self.assertIn("Nothing was changed", r.stdout)
+        self.assertTrue(all((f / "file").exists() for f in built + others) and (self.bin / "workroom").exists())
+        # Only with --uninstall, and XDG_CACHE_HOME that is no whole path counts as not set.
+        self.assertIn("goes with --uninstall", self.run_script("--purge-cache").stderr)
+        (cache / "mine").write_text("kept")
+        r = self.run_script("--uninstall", "--purge-cache", XDG_CACHE_HOME="some/where")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual([p.name for p in cache.iterdir()], ["mine"])
+        self.assertTrue(all((f / "file").exists() for f in others))
+        (cache / "mine").unlink()
+        built[0].mkdir()
+        self.run_script("--uninstall", "--purge-cache")
+        self.assertFalse(cache.exists())
+
+    def test_purge_cache_goes_through_no_link(self):
+        cache, built, _ = self.kept()
+        real = self.tmp / "real"
+        for link in (built[0], cache, cache.parent):
+            with self.subTest(link.name):
+                link.rename(real)
+                link.symlink_to(real)
+                r = self.run_script("--uninstall", "--purge-cache")
+                self.assertEqual(r.returncode, 1, r.stdout)
+                self.assertIn(f"{link} is a link", r.stderr)
+                self.assertTrue(link.is_symlink() and list(real.rglob("file")))
+                # Without the option it says what stays there, how big it is, and a command that removes it.
+                r = self.run_script("--uninstall")
+                if link == built[0]:
+                    self.source_link_is_left_alone(r.stdout, link, real)
+                    self.assertNotIn(f"\n  {link}", r.stdout)
+                    real.rename(link)
+                    continue
+                self.assertRegex(r.stdout, rf"\n  {built[0]} \(\d\d\dK\)\n")
+                self.remove_as_told(r.stdout.split("built with is kept")[1])
+                self.assertEqual([f for f in built if f.exists()], [])
+                self.assertEqual(list(real.rglob("file")), [real / "neighbour/file"] if link == cache.parent else [])
+                link.unlink()
+                real.rename(link)
+                shutil.rmtree(self.home)
+                self.kept()
+
+    def source_link_is_left_alone(self, text, link, clone):
+        """The text says where the link leads; no command in it removes that folder, and the one for the link only the link."""
+        self.assertIn(f"{link} is a link to {clone}. That folder may hold work of yours, so it is left alone.\n", text)
+        self.assertEqual([line for line in text.splitlines() if "rm " in line and str(clone) in line], [])
+        self.remove_as_told(text, "rm '.*")
+        self.assertTrue((clone / "file").exists() and not link.is_symlink())
+
+    def remove_as_told(self, text, command="rm -rf '.*"):
+        """Run the first removal command in the text, as a person who pastes it would."""
+        self.assertNotIn("sudo", text)
+        subprocess.run(["sh", "-c", re.search(command, text).group()], check=True, timeout=60)
+
+    def test_data_behind_a_link_is_said_to_be_there_and_the_command_removes_it(self):
+        _, _, others = self.kept()
+        real = self.tmp / "it's $HOME `here`"  # and the command can be pasted whatever is in the path
+        others[0].rename(real)
+        others[0].symlink_to(real)
+        r = self.run_script("--uninstall")
+        self.assertRegex(r.stdout, rf"\n  {others[0]}, a link to {re.escape(str(real))} \(\d\d\dK\)\n")
+        self.remove_as_told(r.stdout)
+        self.assertFalse(real.exists() or others[0].is_symlink() or others[1].exists())
+
+    def test_purge_cache_leaves_another_users_folder(self):
+        _, built, _ = self.kept()
+        # The shell's own question, -O, answered no for the source: a test cannot give a folder away.
+        script = self.tmp / "install.sh"
+        script.write_text(SCRIPT.read_text().replace('[ ! -O "$g" ]', f'[ "$g" = "{built[0]}" ]')
+                          .replace('[ ! -O "$real" ]', f'[ "$real" = "{built[0]}" ]'))
+        r = self.run_script("--uninstall", script=script)
+        self.assertRegex(r.stdout, rf"\n  {built[0]} \(\d+K\)\n(.*\n)*  sudo rm -rf '{built[0]}' ")
+        r = self.run_script("--uninstall", "--purge-cache", script=script)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn(f"{built[0]} belongs to someone else", r.stderr)
+        self.assertEqual([f.exists() for f in built], [True, False, False])
+
+    def test_uninstall_with_nothing_there_or_no_whole_home(self):
+        r = self.run_script("--uninstall", "--purge-cache")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("No data or settings are in their usual places", r.stdout)
+        self.assertNotIn("rm -rf", r.stdout)
+        self.kept()
+        for home in ("", "home"):
+            r = subprocess.run(["sh", str(SCRIPT), "--uninstall", "--purge-cache", "--dir", str(self.bin)], cwd=self.tmp,
+                               env={"HOME": home, "PATH": "/usr/bin:/bin"}, capture_output=True, text=True, timeout=60)
+            self.assertEqual((r.returncode, "rm -rf" in r.stdout), (0, False), r.stderr)
+            self.assertTrue((self.home / ".cache/workroom/source/file").exists())
 
     def test_service_asks_the_installed_program_to_install_the_service(self):
         archive, sums = self.archive()
@@ -280,6 +402,32 @@ class InstallScript(unittest.TestCase):
         self.assertIn("Installed: workroom 0.1.0", r.stdout)
         cache = self.home / ".cache" / "workroom"
         self.assertEqual([p.stat().st_mode & 0o777 for p in (cache, cache / "source")], [0o755, 0o755])
+        # And it says, in one line, what the build keeps and how to remove it; where ~/.cache is a link too.
+        told = rf"The build's own folders are kept \(\S+\) and .* faster. To remove them: rm -rf '{cache}/source'\n"
+        self.assertRegex(r.stdout, told)
+        cache.parent.rename(self.tmp / "disk")
+        cache.parent.symlink_to(self.tmp / "disk")
+        shutil.rmtree(cache)
+        self.assertRegex(self.run_piped().stdout, told)
+        # From the person's own clone: what was compiled, the page's packages, and the Node.js kept in the cache.
+        clone, node = self.tmp / "clone", cache / "node-v22.24.0-linux-x64"
+        packages = clone / "crates/workroom/web-app/node_modules"
+        for folder in (clone / "scripts", packages, node):
+            folder.mkdir(parents=True)
+        (clone / "Cargo.toml").touch()
+        shutil.copy(SCRIPT, clone / "scripts")
+        r = self.run_script("--from-source", script=clone / "scripts/install.sh")
+        self.assertIn(f"To remove them: rm -rf '{clone}/target' '{packages}' '{node}'\n", r.stdout)
+        # Where the source in the cache is a link to that clone, no command removes the clone, and its size is not counted.
+        shutil.rmtree(cache / "source")
+        shutil.rmtree(node)
+        (clone / ".git").mkdir()
+        (clone / "file").touch()
+        (cache / "source").symlink_to(clone)
+        r = self.run_piped()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("folders are kept", r.stdout)
+        self.source_link_is_left_alone(r.stdout, cache / "source", clone)
 
     def test_a_folder_only_the_persons_own_group_can_write_in_is_taken(self):
         archive, _ = self.archive()
@@ -410,7 +558,7 @@ class InstallScript(unittest.TestCase):
     def test_help_names_every_option(self):
         r = self.run_script("--help")
         self.assertEqual(r.returncode, 0)
-        for option in ("--dir", "--version", "--from-source", "--archive", "--sha256sums", "--service", "--dry-run", "--uninstall"):
+        for option in ("--dir", "--version", "--from-source", "--archive", "--sha256sums", "--service", "--dry-run", "--uninstall", "--purge-cache"):
             self.assertIn(option, r.stdout)
 
 
