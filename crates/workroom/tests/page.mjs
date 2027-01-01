@@ -455,6 +455,7 @@ try {
 
   // The setup steps again, from Settings, on a machine that is set up: each step says what is true now.
   await b.click("#settings-open"); await b.click("#setup-open"); await b.wait("#setup:not([hidden])", 5000);
+  await b.click("#su-file-fold summary"); await b.wait("#su-file-fold[open]", 5000);
   await b.click("#su-next"); await b.wait(".su-check[data-check=bubblewrap]", 30000);
   ok(/agent program/.test(await b.text("#su-checks")) && !/\bport\b/.test(await b.text("#su-checks")), "setup shows the machine's checks", await b.text("#su-checks"));
   await shot("setup-checks.png");

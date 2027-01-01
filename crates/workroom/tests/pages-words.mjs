@@ -163,6 +163,7 @@ try {
   git(second, "init", "-q", "-b", "main"); fs.writeFileSync(`${second}/README.md`, "# 2\n"); git(second, "add", "-A"); git(second, "commit", "-q", "-m", "first");
   await w.open("overview");
   await b.click("#settings-open"); await b.click("#setup-open"); await b.wait("#setup:not([hidden])", 5000);
+  await b.click("#su-file-fold summary"); await b.wait("#su-file-fold[open]", 5000);
   const name = await b.evaluate("document.querySelector('#su-file-name').innerHTML");
   ok(/\/<wbr>/.test(name) && (await b.evaluate("getComputedStyle(document.querySelector('#su-file-name')).overflowWrap")) === "break-word",
     "the settings file's path wraps after its slashes, not inside a folder's name", name);
