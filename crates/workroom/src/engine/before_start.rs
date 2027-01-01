@@ -50,13 +50,28 @@ impl Engine {
         self.consent_view()
     }
 
-    /// No agent starts before "Before you start" is accepted as it reads now.
+    /// No agent starts before "Before you start" is accepted as it reads now. A refusal is remembered for the clock's
+    /// next look (`consent_again`).
     pub(crate) fn require_consent(&self) -> R<()> {
-        match self.consent_word() {
-            Ok(last) if crate::consent::accepts(last.as_ref(), &self.facts()) => Ok(()),
-            Ok(_) => Err(no(409, crate::consent::REFUSAL)),
-            Err(e) => Err(no(500, e)),
-        }
+        let refused = match self.consent_word() {
+            Ok(last) if crate::consent::accepts(last.as_ref(), &self.facts()) => return Ok(()),
+            Ok(_) => no(409, crate::consent::REFUSAL),
+            Err(e) => no(500, e),
+        };
+        self.consent_refused.store(true, Ordering::SeqCst);
+        Err(refused)
+    }
+
+    /// Whether it is accepted now and was refused to anybody since this was last asked: what waited for it goes on.
+    /// The mark is taken before it is asked, so a refusal meanwhile counts for the next look.
+    pub(super) fn consent_again(&self) -> bool {
+        self.consent_refused.swap(false, Ordering::SeqCst) && self.require_consent().is_ok()
+    }
+
+    /// What a start had taken waits again. Where this refused it (`why`), a look since then missed it: one more is due.
+    pub(super) fn consent_look_again(&self, why: &str) {
+        let refused = why.contains(crate::consent::REFUSAL);
+        self.consent_refused.fetch_or(refused, Ordering::SeqCst);
     }
 
     pub(crate) fn facts(&self) -> crate::consent::Facts {

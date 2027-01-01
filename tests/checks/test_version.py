@@ -161,6 +161,11 @@ class TestVersion(unittest.TestCase):
             with self.subTest(text), self.assertRaises(ver.Wrong):
                 ver.parts(text)
 
+    def test_the_release_workflow_gives_the_flow_tests_a_second_go(self):
+        """On the machine that builds the release, as in the merge queue and the nightly run."""
+        text = (ROOT / ".github" / "workflows" / "release.yml").read_text()
+        self.assertEqual(text.count("SECOND_GO: flow"), 1, "the release's flow tests get a second go by that one line")
+
     def test_the_release_workflow_finds_a_section_whose_heading_has_a_date(self):
         """The workflow's own two lines that read the changelog, run as they stand there."""
         lines = [s.strip() for s in (ROOT / ".github" / "workflows" / "release.yml").read_text().split("\n")]

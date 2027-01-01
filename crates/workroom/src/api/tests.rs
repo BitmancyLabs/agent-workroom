@@ -1021,6 +1021,22 @@ fn a_request_that_never_comes_is_late_not_broken() {
     client.join().unwrap();
 }
 
+/// A read interrupted again and again is late at its first limit. (flow_paused_request.py stops a real Workroom.)
+#[test]
+fn a_read_interrupted_again_and_again_keeps_its_first_limit() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let tcp = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (started, wait) = (Instant::now(), Duration::from_millis(200));
+    tcp.set_read_timeout(Some(wait)).unwrap();
+    let got = conn::uninterrupted(&tcp, Some(wait), || -> std::io::Result<()> {
+        assert!(started.elapsed() < Duration::from_secs(20), "no end");
+        std::thread::sleep(Duration::from_millis(5));
+        Err(std::io::ErrorKind::Interrupted.into())
+    });
+    assert_eq!(got.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
+    assert!(started.elapsed() >= wait && tcp.read_timeout().unwrap() < Some(wait));
+}
+
 /// A body too large for a hook is read and dropped so that its sender reads the answer, but only for BODY_SECS
 /// in all: a sender that trickles it is not waited for.
 #[test]

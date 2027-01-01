@@ -1,32 +1,37 @@
 //! An agent that asks for the very same thing over and over: the one rule, for every kind of agent.
 //!
-//! What counts is the same tool with the same input giving the same answer, one after another in one turn, each answered
-//! within [`QUICK`]; or a circle of up to [`WIDEST`] calls walked again and again, each call with the answer it had the
-//! round before (the one call after itself is the circle of one). Another call than the circle's next, another answer, a
-//! call that takes its time (it waits, as one that sleeps and looks again) or a message that goes into the turn begins
-//! the count anew. A helper agent's calls are counted for that helper alone. After [`TELL_AT`] calls, not rounds, the
-//! agent is told, once, where its program takes words during a turn (Claude Code); after [`END_AT`] Workroom ends the
-//! turn ([`Engine::end_by_workroom`], which any other rule can use as well).
+//! What counts is the same tool with the same input giving the same answer, answered within [`QUICK`], wherever it stands
+//! among the last [`LAST`] calls: whatever else is called in between, an edit too, as an edit that matters changes the
+//! answer. Another answer begins that call's count anew. A call that took [`WAITED`] was a real wait, as of an agent that
+//! sleeps and looks again, and begins every count anew; so does a message that goes into the turn. A helper agent's
+//! calls are counted for that helper alone. At [`TELL_AT`] the agent is told, once for a whole circle of calls, where its
+//! program takes words during a turn (Claude Code); at [`END_AT`] Workroom ends the turn ([`Engine::end_by_workroom`],
+//! which any other rule can use as well).
 //!
-//! The count is the turn's own ([`TurnEnd::rounds`]). Of inputs and answers only fingerprints are compared, taken of the
+//! The count is the turn's own ([`TurnEnd::rounds`]). Of inputs and answers only fingerprints are kept, taken of the
 //! whole and not of what the page shows, so two long answers that differ far down are two answers.
 //!
 //! Area: Turns.
 
 use super::*;
 use sha2::{Digest, Sha256};
+use std::collections::VecDeque;
 use std::time::Instant;
 
-/// Of how many calls a circle may be. A wider one is not noticed.
-const WIDEST: usize = 4;
-/// After so many calls of one circle in a row the agent is told.
-const TELL_AT: u32 = 20;
-/// After so many the turn is ended.
-const END_AT: u32 = 100;
-/// A call answered later than this was waiting for something, and is none of them.
+/// Among so many calls, the newest with them, the same one is counted.
+const LAST: usize = 500;
+/// At so many of one call the agent is told.
+const TELL_AT: usize = 20;
+/// At so many the turn is ended.
+const END_AT: usize = 100;
+/// A call answered no sooner than this is not counted.
 const QUICK: Duration = Duration::from_secs(3);
+/// One answered no sooner than this was waiting for something: every count begins anew.
+const WAITED: Duration = Duration::from_secs(5);
 /// How much of what the agent asked for is named.
 const NAMED: usize = 120;
+/// Titles that only name the tool which runs a command, and not the command.
+const SHELLS: [&str; 4] = ["bash", "sh", "shell", "terminal"];
 
 type Print = [u8; 32];
 
@@ -34,16 +39,16 @@ fn print(v: &Value) -> Print {
     Sha256::digest(v.to_string()).into()
 }
 
-/// [`QUICK`], or what a test says in its place: milliseconds, or a file that holds them now.
-fn quick() -> Duration {
+/// [`QUICK`] and [`WAITED`], or what a test says in the place of both: milliseconds, or a file that holds them now.
+fn limits() -> (Duration, Duration) {
     let said = test_hook!("WORKROOM_TEST_QUICK_CALL_MS");
     let said = said.map(|s| std::fs::read_to_string(&s).unwrap_or(s));
     crate::test_hooks::number(said.map(|s| s.trim().to_string()))
-        .map_or(QUICK, Duration::from_millis)
+        .map(Duration::from_millis)
+        .map_or((QUICK, WAITED), |both| (both, both))
 }
 
 /// What a call asks for: its fingerprint, and its name for people.
-#[derive(Clone)]
 struct Asked {
     print: Print,
     what: String,
@@ -75,15 +80,20 @@ impl Asked {
     }
 
     /// Of an ACP agent's call, as all its updates left it. None where it never said what it asks for: no input, or only
-    /// a part of one, and no command as its title.
+    /// a part of one, and no command as its title (a title that is only the tool's name is none).
     fn of_acp(call: &Value) -> Option<Asked> {
         let input = &call["rawInput"];
+        let name = call["title"].as_str().unwrap_or("a tool");
         let known = if input.is_null() {
-            call["kind"] == "execute" && call["title"].is_string()
+            let title = name.trim().to_lowercase();
+            let is = |v: &Value| v.as_str().is_some_and(|v| v.to_lowercase() == title);
+            let only_named = is(&call["kind"]) || is(&call["name"]);
+            call["kind"] == "execute"
+                && call["title"].is_string()
+                && !(title.is_empty() || only_named || SHELLS.contains(&&*title))
         } else {
             input["partialArgs"].is_null()
         };
-        let name = call["title"].as_str().unwrap_or("a tool");
         let all = json!([name, call["kind"], input, call["locations"]]);
         known.then(|| Asked::new(name, input, &all))
     }
@@ -92,6 +102,7 @@ impl Asked {
 /// A call that has begun and has no answer yet.
 struct Call {
     who: String,
+    /// When it began, or, where an ACP agent says that, when it began to run.
     since: Instant,
     /// Claude Code's, said whole as the call begins.
     asked: Option<Asked>,
@@ -117,73 +128,35 @@ impl Call {
     }
 }
 
-/// One answered call of a [`Row`].
-struct Past {
-    asked: Asked,
-    answer: Print,
-}
-
 /// The last calls of the turn's agent, or of one helper.
 #[derive(Default)]
 struct Row {
-    /// At most [`WIDEST`], the newest last. No two of them ask for the same and have different answers.
-    last: Vec<Past>,
-    /// For a circle of one call, of two and so on: how many calls in a row were the same as the one a round before.
-    again: [u32; WIDEST],
+    /// At most [`LAST`], the newest last: what each asked for and its answer. Empty is one that is not counted, or no
+    /// more. No two of them ask for the same and have different answers.
+    last: VecDeque<Option<(Print, Print)>>,
+    /// What the agent was told of, while that stands in `last`.
+    told: Option<Print>,
 }
 
 impl Row {
-    /// One more call: how many in a row, up to this one, walk one circle, and of how many calls that circle is.
-    fn and(&mut self, call: Past) -> (u32, usize) {
-        let same = |p: &Past| p.asked.print == call.asked.print;
-        if self.last.iter().any(|p| same(p) && p.answer != call.answer) {
-            *self = Row::default();
+    /// One more call, empty when it is not counted: how many of the last ones are this one, with it.
+    fn and(&mut self, call: Option<(Print, Print)>) -> usize {
+        if self.last.len() == LAST {
+            self.last.pop_front();
         }
-        let (mut times, mut size) = (1, 1);
-        for (n, again) in self.again.iter_mut().enumerate() {
-            let round_before = self.last.iter().rev().nth(n);
-            *again = if round_before.is_some_and(same) {
-                *again + 1
-            } else {
-                0
-            };
-            // The first round counts too. A circle walked twice is no circle of its own: of equal counts the first,
-            // which is of the fewest calls, stands.
-            let walked = *again + n as u32 + 1;
-            if *again > 0 && walked > times {
-                (times, size) = (walked, n + 1);
+        if let Some((asked, answer)) = call {
+            let changed = |p: &(Print, Print)| p.0 == asked && p.1 != answer;
+            for past in &mut self.last {
+                if past.as_ref().is_some_and(changed) {
+                    *past = None;
+                }
             }
         }
-        if self.last.len() == WIDEST {
-            self.last.remove(0);
-        }
-        self.last.push(call);
-        (times, size)
+        let mut still = self.last.iter().flatten();
+        self.told = self.told.filter(|told| still.any(|p| p.0 == *told));
+        self.last.push_back(call);
+        call.map_or(0, |_| self.last.iter().filter(|p| **p == call).count())
     }
-
-    /// The circle of `size` calls that was walked for `times` calls, from the call it began with: how many different
-    /// things it asks for, and all its calls by name.
-    fn circle(&self, times: u32, size: usize) -> (usize, String) {
-        let mut calls: Vec<&Asked> = self.last.iter().map(|p| &p.asked).collect();
-        calls.drain(..calls.len() - size);
-        calls.rotate_right(times as usize % size);
-        let things: HashSet<Print> = calls.iter().map(|a| a.print).collect();
-        let names: Vec<&str> = calls.iter().map(|a| a.what.as_str()).collect();
-        (things.len(), names.join(", then "))
-    }
-}
-
-/// "the same thing 20 times in a row", or of a circle "the same 2 things in turn 20 times".
-fn the_same(things: usize, times: u32) -> String {
-    match things {
-        1 => format!("the same thing {times} times in a row"),
-        _ => format!("the same {things} things in turn {times} times"),
-    }
-}
-
-/// "answer", or of a circle "answers".
-fn answers(things: usize) -> &'static str {
-    ["answers", "answer"][usize::from(things == 1)]
 }
 
 /// What the rule says after an answer.
@@ -192,8 +165,6 @@ pub(super) enum Step {
     Nothing,
     /// Tell the agent: what it asked for, and whether a helper of it did.
     Tell(String, bool),
-    /// The same of a circle: how many different things it asks for, all its calls, and whether a helper walks it.
-    TellCircle(usize, String, bool),
     /// End the turn, for this reason.
     End(String),
 }
@@ -221,6 +192,8 @@ impl Rounds {
     /// A tool of Claude Code's answered.
     pub(super) fn claude_answer(&mut self, block: &Value, went_in: usize, now: Instant) -> Step {
         let id = block["tool_use_id"].as_str().unwrap_or("");
+        // The answer to the call that started a helper: the helper has ended.
+        self.rows.remove(id);
         let Some(call) = self.calls.remove(id) else {
             return Step::Nothing;
         };
@@ -248,7 +221,14 @@ impl Rounds {
         let Some(call) = self.calls.get_mut(id) else {
             return Step::Nothing;
         };
+        // Until it runs, the model may still be writing what it asks for (Pi's): that is no wait.
+        if call.acp["status"] == "pending" && u["status"] == "in_progress" {
+            call.since = now;
+        }
         acp::merge_call(&mut call.acp, u);
+        if u["name"].is_string() {
+            call.acp["name"] = u["name"].clone();
+        }
         if let Some(parts) = u["content"].as_array() {
             // A terminal has an id of its own in each call, and what it printed comes apart from it.
             let said: Vec<&Value> = parts.iter().filter(|p| p["type"] != "terminal").collect();
@@ -293,30 +273,30 @@ impl Rounds {
         if std::mem::replace(&mut self.messages, went_in) != went_in {
             self.rows.clear();
         }
-        let Some(asked) = asked.filter(|_| took < quick()) else {
+        let (quick, waited) = limits();
+        if took >= waited {
             self.rows.remove(who);
             return Step::Nothing;
-        };
-        let row = self.rows.entry(who.to_string()).or_default();
-        let (times, size) = row.and(Past { asked, answer });
-        if times != TELL_AT && times != END_AT {
-            return Step::Nothing;
         }
+        let asked = asked.filter(|_| took < quick);
+        let row = self.rows.entry(who.to_string()).or_default();
+        let times = row.and(asked.as_ref().map(|a| (a.print, answer)));
         let helper = !who.is_empty();
-        let (things, what) = row.circle(times, size);
-        match (times, things) {
-            (TELL_AT, 1) => Step::Tell(what, helper),
-            (TELL_AT, _) => Step::TellCircle(things, what, helper),
-            _ => Step::End(format!(
-                "{} asked for {} and got the same {} each time, so Workroom stopped it: {what}",
+        match (asked, times) {
+            (Some(asked), TELL_AT) if row.told.is_none() => {
+                row.told = Some(asked.print);
+                Step::Tell(asked.what, helper)
+            }
+            (Some(asked), END_AT) => Step::End(format!(
+                "{} asked for the same thing {END_AT} times and got the same answer each time, so Workroom stopped it: {}",
                 if helper {
                     "A helper of the agent"
                 } else {
                     "The agent"
                 },
-                the_same(things, END_AT),
-                answers(things)
+                asked.what
             )),
+            _ => Step::Nothing,
         }
     }
 }
@@ -332,10 +312,7 @@ impl Engine {
     ) {
         match step {
             Step::Nothing => {}
-            Step::Tell(what, helper) => self.tell_it_goes_round(live, ctx, 1, &what, helper),
-            Step::TellCircle(things, what, helper) => {
-                self.tell_it_goes_round(live, ctx, things, &what, helper)
-            }
+            Step::Tell(what, helper) => self.tell_it_goes_round(live, ctx, &what, helper),
             Step::End(why) => {
                 if end.error.is_none() && self.end_by_workroom(live, ctx.turn_id, &why, "") {
                     end.error = Some(why);
@@ -346,26 +323,17 @@ impl Engine {
 
     /// Tell the agent in the turn, the way a person's message goes into one. It is no message that begins the count
     /// anew. A program that takes no words during a turn is told nothing.
-    fn tell_it_goes_round(
-        &self,
-        live: &Live,
-        ctx: &TurnCtx,
-        things: usize,
-        what: &str,
-        helper: bool,
-    ) {
+    fn tell_it_goes_round(&self, live: &Live, ctx: &TurnCtx, what: &str, helper: bool) {
         if lock(&live.steerable).is_none() {
             return;
         }
-        let (same, answers) = (the_same(things, TELL_AT), answers(things));
-        let was = if things == 1 { "was" } else { "were" };
         let who = if helper {
             "A helper agent of yours"
         } else {
             "You"
         };
         let text = format!(
-            "[Workroom] {who} asked for {same}, and the {answers} {was} the same each time: \
+            "[Workroom] {who} asked for the same thing {TELL_AT} times, and the answer was the same each time: \
              {what}\nAsking again will not change it. Go on another way, or say what you are missing."
         );
         let message = json!({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": text}]},
@@ -376,7 +344,7 @@ impl Engine {
         }
         let who = if helper { "a helper of it" } else { "it" };
         self.tell(ctx.task_id, ctx.sid, &format!(
-            "Workroom told the agent that {who} asked for {same} and got the same {answers} each time: {what}"
+            "Workroom told the agent that {who} asked for the same thing {TELL_AT} times and got the same answer each time: {what}"
         ));
         self.note(
             ctx.task_id,
@@ -463,39 +431,100 @@ mod tests {
         assert_eq!(said[0].1, Step::Tell("Bash: ls".into(), false));
         assert_eq!(
             said[1].1,
-            Step::End("The agent asked for the same thing 100 times in a row and got the same answer each time, so Workroom stopped it: Bash: ls".into())
+            Step::End("The agent asked for the same thing 100 times and got the same answer each time, so Workroom stopped it: Bash: ls".into())
         );
     }
 
+    /// Bash asked for `command`, and answered with `answer` after `ms`.
+    fn bash(t: &mut Turn, command: &str, answer: &str, ms: u64) -> Step {
+        t.claude("", "Bash", json!({"command": command}), json!(answer), ms)
+    }
+
     #[test]
-    fn whatever_is_not_the_same_begins_anew() {
-        let others: [fn(&mut Turn); 5] = [
-            |t| {
-                t.claude("", "Bash", json!({"command": "pwd"}), json!("a"), 10);
-            },
-            |t| {
-                t.claude("", "Bash", json!({"command": "ls"}), json!("b"), 10);
-            },
-            |t| {
-                t.claude("", "Grep", json!({"command": "ls"}), json!("a"), 10);
-            },
-            // It took its time: the clock is from the call to its answer.
-            |t| {
-                t.claude("", "Bash", json!({"command": "ls"}), json!("a"), 3000);
-            },
-            |t| t.messages += 1,
-        ];
-        for (n, other) in others.into_iter().enumerate() {
+    fn what_else_is_called_between_clears_nothing() {
+        // An edit with a longer name each time, the file run with a new output, and the same lines read again.
+        let round = |t: &mut Turn, n: usize| {
+            let edit = json!({"file_path": "a.py", "new_string": "x".repeat(n)});
+            t.claude("", "Edit", edit, json!("edited"), 10);
+            bash(t, "python3 a.py", &format!("{n}"), 10);
+            t.claude("", "Read", json!({"file_path": "a.py"}), json!("same"), 10)
+        };
+        let said = Turn::new().many(100, round);
+        assert_eq!(at(&said), [20, 100]);
+        assert!(
+            matches!(&said[1].1, Step::End(why) if why.ends_with(r#": Read {"file_path":"a.py"}"#))
+        );
+        // A, B, A, B: the word comes for the first of them alone.
+        let said = Turn::new().many(199, |t, n| bash(t, ["pwd", "ls"][n % 2], "same", 10));
+        assert_eq!(at(&said), [39, 199]);
+        assert_eq!(said[0].1, Step::Tell("Bash: ls".into(), false));
+    }
+
+    #[test]
+    fn another_answer_begins_that_calls_count_anew_and_no_other() {
+        let mut t = Turn::new();
+        assert!(t.many(19, |t, _| bash(t, "ls", "old", 10)).is_empty());
+        assert!(t.many(19, |t, _| bash(t, "pwd", "a", 10)).is_empty());
+        assert_eq!(at(&t.many(99, |t, _| bash(t, "ls", "new", 10))), [20]);
+        // `pwd` stands at 19 still; the word is out for `ls`, until the answer of `ls` is another one.
+        assert!(t.many(1, |t, _| bash(t, "pwd", "a", 10)).is_empty());
+        assert_eq!(at(&t.many(80, |t, _| bash(t, "ls", "newer", 10))), [20]);
+        assert_eq!(at(&t.many(80, |t, _| bash(t, "pwd", "a", 10))), [80]);
+        // A test run again after each edit, whose answer changes now and then.
+        let tested = |t: &mut Turn, n: usize| {
+            bash(t, &format!("edit {n}"), "", 10);
+            bash(t, "test", &format!("{} failed", n / 8), 10)
+        };
+        assert!(Turn::new().many(30, tested).is_empty());
+        // The output of a command in the background, looked at without any sleep.
+        let look = |t: &mut Turn, n| bash(t, "tail log", ["runs", "over"][n / 61], 10);
+        assert_eq!(at(&Turn::new().many(61, look)), [20]);
+    }
+
+    #[test]
+    fn only_the_last_500_calls_count() {
+        let others = |t: &mut Turn, n| t.many(n, |t, n| bash(t, &format!("{n}"), "", 10));
+        for (between, said) in [(480, &[1][..]), (481, &[]), (500, &[])] {
             let mut t = Turn::new();
             assert!(t.same(19).is_empty());
-            other(&mut t);
-            assert_eq!(at(&t.same(25)), [20], "{n}");
+            assert!(others(&mut t, between).is_empty());
+            assert_eq!(at(&t.same(1)), said, "{between}");
         }
-        // Slow calls alone never come to anything.
+        // The one it was told of is out of them: it is told anew.
         let mut t = Turn::new();
-        let slow =
-            |t: &mut Turn, _| t.claude("", "Bash", json!({"command": "ls"}), json!("a"), 3000);
-        assert!(t.many(300, slow).is_empty());
+        assert_eq!(at(&t.same(20)), [20]);
+        others(&mut t, 500);
+        assert_eq!(at(&t.same(20)), [20]);
+    }
+
+    #[test]
+    fn a_real_wait_and_a_message_begin_every_count_anew() {
+        for ms in [5000, 30_000] {
+            let apart = |t: &mut Turn, _| {
+                bash(t, "sleep", "", ms);
+                bash(t, "look", "still running", 10)
+            };
+            assert!(Turn::new().many(300, apart).is_empty());
+            let in_one = |t: &mut Turn, _| bash(t, "sleep; look", "still running", ms);
+            assert!(Turn::new().many(300, in_one).is_empty());
+            let tool = |t: &mut Turn, _| {
+                let run = json!({"run": 7});
+                t.claude("", "mcp__workroom__wait_for", run, json!("not over"), ms);
+                bash(t, "look", "still running", 10)
+            };
+            assert!(Turn::new().many(300, tool).is_empty());
+        }
+        // One of 3 to 5 seconds neither counts nor clears.
+        for ms in [3000, 4999] {
+            let mut t = Turn::new();
+            assert!(t.same(19).is_empty());
+            assert!(t.many(300, |t, _| bash(t, "ls", "a", ms)).is_empty());
+            assert_eq!(at(&t.same(1)), [1]);
+        }
+        let mut t = Turn::new();
+        assert_eq!(at(&t.same(95)), [20]);
+        t.messages += 1;
+        assert_eq!(at(&t.same(99)), [20]);
     }
 
     #[test]
@@ -542,132 +571,21 @@ mod tests {
         assert!(
             matches!(&said[2].1, Step::End(why) if why.starts_with("A helper of the agent asked"))
         );
-    }
-
-    /// Bash asked for `cat FILE`, and quickly answered with `answer`.
-    fn bash(t: &mut Turn, who: &str, file: &str, answer: &str) -> Step {
-        let input = json!({"command": format!("cat {file}")});
-        t.claude(who, "Bash", input, json!(answer), 10)
-    }
-
-    /// The `n`th call of a walk round `circle`, answered with its own name.
-    fn walk(t: &mut Turn, circle: &[&str], n: usize) -> Step {
-        let command = circle[(n - 1) % circle.len()];
-        bash(t, "", command, command)
-    }
-
-    #[test]
-    fn a_circle_of_up_to_4_calls_is_told_once_at_20_and_ended_at_100() {
-        // The last is of 3 calls that ask for 2 things.
-        for (circle, things) in [
-            (&["a", "b"][..], 2),
-            (&["a", "b", "c"], 3),
-            (&["a", "b", "c", "d"], 4),
-            (&["a", "a", "b"], 2),
-        ] {
-            let mut t = Turn::new();
-            let named: Vec<String> = circle.iter().map(|c| format!("Bash: cat {c}")).collect();
-            let named = named.join(", then ");
-            let why = format!("The agent asked for the same {things} things in turn 100 times and got the same answers each time, so Workroom stopped it: {named}");
-            assert_eq!(
-                t.many(150, |t, n| walk(t, circle, n)),
-                [
-                    (20, Step::TellCircle(things, named, false)),
-                    (100, Step::End(why))
-                ]
-            );
-        }
+        // A helper's long wait is none of the agent's, and what is kept of a helper goes when it ends.
         let mut t = Turn::new();
-        let five = ["a", "b", "c", "d", "e"];
-        assert!(t.many(300, |t, n| walk(t, &five, n)).is_empty());
-    }
-
-    #[test]
-    fn what_is_not_the_circles_next_call_begins_it_anew() {
-        let others: [fn(&mut Turn); 5] = [
-            |t| {
-                bash(t, "", "c", "c");
-            },
-            // The circle's own, out of its turn.
-            |t| {
-                bash(t, "", "b", "b");
-            },
-            |t| {
-                bash(t, "", "a", "other");
-            },
-            |t| {
-                t.claude("", "Bash", json!({"command": "cat a"}), json!("a"), 3000);
-            },
-            |t| t.messages += 1,
-        ];
-        for (n, other) in others.into_iter().enumerate() {
-            let mut t = Turn::new();
-            // 18 calls, 9 rounds: the next would be `a`.
-            assert!(t.many(18, |t, n| walk(t, &["a", "b"], n)).is_empty());
-            other(&mut t);
-            // After its own `b` the new circle begins with that one.
-            let first = if n == 1 { 19 } else { 20 };
-            let said = t.many(25, |t, n| walk(t, &["a", "b"], n));
-            assert_eq!(at(&said), [first], "{n}");
-        }
-    }
-
-    #[test]
-    fn work_that_only_looks_like_a_circle_is_none() {
-        let never = |what: &str, one: fn(&mut Turn, usize) -> Step| {
-            assert!(Turn::new().many(300, one).is_empty(), "{what}");
-        };
-        never("four files, then four others", |t, n| {
-            let file = n.to_string();
-            bash(t, "", &file, &file)
-        });
-        never("one comes back, the others never do", |t, n| {
-            let command = if n % 2 == 1 { 0 } else { n }.to_string();
-            bash(t, "", &command, "same")
-        });
-        never("a check whose answer has a time in it", |t, n| {
-            let answer = if n % 2 == 1 { 0 } else { n }.to_string();
-            bash(t, "", ["check", "write"][n % 2], &answer)
-        });
-        // Each answer comes back, but only every second time.
-        never("a check that fails and passes in turn", |t, n| {
-            let answer = ["fails", "written", "passes", "written"][n % 4];
-            bash(t, "", ["check", "write"][n % 2], answer)
-        });
-        never("a look, then a sleep", |t, n| {
-            let (command, ms) = [("sleep 5", 5000), ("look", 10)][n % 2];
-            t.claude("", "Bash", json!({"command": command}), json!(""), ms)
-        });
-    }
-
-    #[test]
-    fn a_helpers_circle_is_its_own() {
-        // The agent and its helper by turns, each walking a, b.
-        let both = |t: &mut Turn, n: usize| {
-            let command = ["a", "b"][(n - 1) / 2 % 2];
-            bash(t, ["", "helper"][n % 2], command, command)
-        };
-        let said = Turn::new().many(200, both);
-        assert_eq!(at(&said), [39, 40, 199, 200]);
-        let named = "Bash: cat a, then Bash: cat b".to_string();
-        assert_eq!(said[0].1, Step::TellCircle(2, named, true));
-    }
-
-    #[test]
-    fn long_calls_of_a_circle_are_each_cut() {
-        let long = ["a", "b", "c", "d"].map(|c| format!("{c} {}", "x".repeat(5000)));
-        let circle = long.each_ref().map(String::as_str);
-        let said = Turn::new().many(20, |t, n| walk(t, &circle, n));
-        let Some((20, Step::TellCircle(4, named, false))) = said.first() else {
-            panic!("{said:?}");
-        };
-        let names: Vec<&str> = named.split(", then ").collect();
-        assert_eq!(names.len(), 4);
-        for (name, first) in names.iter().zip(["a", "b", "c", "d"]) {
-            assert!(name.starts_with(&format!("Bash: cat {first} x")), "{name}");
-            // The cut says how much it left out.
-            assert!(name.len() <= NAMED + 40, "{name}");
-        }
+        assert!(t.same(19).is_empty());
+        t.claude(
+            "helper",
+            "Bash",
+            json!({"command": "sleep"}),
+            json!(""),
+            5000,
+        );
+        t.claude("helper", "Bash", json!({"command": "ls"}), json!("a"), 10);
+        let ended = json!({"tool_use_id": "helper", "content": "done"});
+        t.rounds.claude_answer(&ended, 0, t.now);
+        assert!(t.rounds.rows.keys().eq([""]));
+        assert_eq!(at(&t.same(1)), [1]);
     }
 
     #[test]
@@ -681,6 +599,9 @@ mod tests {
             "{}",
             asked.what
         );
+        // A long one is cut, and the cut says how much it left out.
+        let long = json!({"name": "Bash", "input": {"command": "x ".repeat(5000)}});
+        assert!(Asked::of_claude(&long).what.len() <= NAMED + 40);
     }
 
     #[test]
@@ -733,6 +654,39 @@ mod tests {
             .many(150, |t, _| late(t, json!({"partialArgs": "{"})))
             .is_empty());
         assert!(t.many(150, |t, _| late(t, Value::Null)).is_empty());
+        // No input, and a title that only names the tool: by itself, as its kind or as the name in the update.
+        for (title, said) in [("bash", 0), ("Execute", 0), ("run_it", 0), ("make x", 2)] {
+            let call =
+                json!({"title": title, "name": "run_it", "kind": "execute", "status": "pending"});
+            let done = json!({"status": "completed"});
+            let titled = |t: &mut Turn, _| t.acp(&[call.clone(), done.clone()]);
+            assert_eq!(Turn::new().many(150, titled).len(), said, "{title}");
+        }
+    }
+
+    #[test]
+    fn the_time_an_acp_call_takes_to_be_written_is_no_wait() {
+        let call = |t: &mut Turn, input: String, written: u64, ran: u64| {
+            t.n += 1;
+            let mut last = Step::Nothing;
+            for (status, ms) in [("pending", written), ("in_progress", ran), ("completed", 0)] {
+                let u = json!({"sessionUpdate": "tool_call", "toolCallId": t.n.to_string(),
+                    "title": "tool", "rawInput": {"it": input}, "status": status});
+                last = t.rounds.acp(&u, t.messages, t.now);
+                t.now += Duration::from_millis(ms);
+            }
+            last
+        };
+        let edit_and_read = |t: &mut Turn, n: usize| {
+            call(t, format!("edit {n}"), 6000, 5);
+            call(t, "read".into(), 10, 5)
+        };
+        assert_eq!(at(&Turn::new().many(100, edit_and_read)), [20, 100]);
+        let wait_and_read = |t: &mut Turn, _| {
+            call(t, "sleep".into(), 10, 5000);
+            call(t, "read".into(), 10, 5)
+        };
+        assert!(Turn::new().many(150, wait_and_read).is_empty());
     }
 
     #[test]

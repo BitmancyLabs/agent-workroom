@@ -588,3 +588,93 @@ fn nothing_is_tried_or_given_up_until_before_you_start_is_accepted() {
         "Workroom was restarted. This task goes on by itself.",
     );
 }
+
+#[test]
+fn what_waited_goes_on_however_soon_before_you_start_is_accepted_again() {
+    goes_on_with_no_look_between(false);
+}
+
+#[test]
+fn what_waited_goes_on_however_soon_the_setting_is_put_back() {
+    goes_on_with_no_look_between(true);
+}
+
+/// The machine's one place is taken, so an agent that is started stands in the line, where it can be counted.
+fn goes_on_with_no_look_between(put_back: bool) {
+    let dir = testdir::TestDir::new("wr", &format!("waits-at-once-{put_back}"));
+    let one = "[machine]\nturns = \"1\"\n";
+    let e = crate::engine::tests::engine_in(&dir, one);
+    let git = Command::new("git").args(["init", "-q"]).arg(&*dir).status();
+    assert!(git.unwrap().success());
+    accept(&e);
+    task(&e, 1, "idle", "done", "");
+    task(&e, 2, "idle", "done", "");
+    sql(
+            &e,
+            &format!(
+                "UPDATE tasks SET worktree = '{}';
+                 INSERT INTO rooms (id, name, org, created_ts, queue, turns_left) VALUES (1, 'r', 'default', 1, '[2]', 9);
+                 INSERT INTO room_members (room_id, task_id, agent, name, pos) VALUES (1, 2, 'nia', 'Nia', 0);",
+                dir.display()
+            ),
+        );
+    let _taken = e.place(9, "claude", true, &Default::default()).unwrap();
+    let set = |rules: &str| {
+        let file = dir.join("settings.toml");
+        let text = format!("[agent]\nprogram = \"/bin/true\"\n{one}{rules}");
+        std::fs::write(&file, text).unwrap();
+        let settings = crate::settings::Settings::load_from(Some(file)).unwrap();
+        let agents = crate::settings::Agents::of(&settings, None, &e.home).unwrap();
+        lock(&e.agents).1 = Arc::new(agents);
+    };
+    // What a look at the clock does with it, and then whether each task's agent was started.
+    let look = || {
+        if e.consent_again() {
+            e.rooms_in_line();
+            e.flow_recover_waiting(None);
+        }
+        [1, 2].map(|task_id| e.in_line(task_id))
+    };
+    look();
+    set("[rules]\nother_tools = \"allow\"\n");
+    sql(&e, "INSERT INTO messages (id, from_task, from_turn, from_actor, from_name, to_task, text, needs_reply, state, created_ts)
+                 VALUES (1, 2, 2, 'agent', 'Nia', 1, 'q', 1, 'waiting', 1)");
+    assert!(e.deliver(1).contains(crate::consent::REFUSAL));
+    e.room_next(1);
+    // No look since the change.
+    if put_back {
+        set("");
+    } else {
+        accept(&e);
+    }
+    assert_eq!(look(), [true, true]);
+    sql(&e, "DELETE FROM turn_line");
+    assert_eq!(look(), [false, false], "it is done once");
+    // A look between the refusal, when its start has the message, and the message's being back, which a write holds up.
+    let until = |there: &dyn Fn() -> bool| {
+        let mut looks = (0..2000).map(|_| std::thread::sleep(Duration::from_millis(10)));
+        assert!(looks.any(|()| there()), "it never comes");
+    };
+    set("[rules]\nother_tools = \"allow\"\ncommands = \"allow\"\n");
+    std::thread::scope(|s| {
+        let asks = lock(&e.consent_word);
+        let wakes = s.spawn(|| e.deliver(1));
+        until(&|| e.row("messages", 1).unwrap()["state"] == "delivered");
+        let other = rusqlite::Connection::open(crate::paths::db_file(&e.home)).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        drop(asks);
+        until(&|| e.consent_refused.load(Ordering::SeqCst));
+        set("");
+        assert!(e.consent_again(), "that look finds no message that waits");
+        other.execute_batch("COMMIT").unwrap();
+        assert!(wakes.join().unwrap().contains(crate::consent::REFUSAL));
+    });
+    assert_eq!(look(), [true, false]);
+    sql(&e, "DELETE FROM turn_line");
+    // Looks while it is not accepted start nothing, and the first one after that does.
+    set("[rules]\nother_tools = \"allow\"\ncommands = \"allow\"\n");
+    assert!(e.deliver(1).contains(crate::consent::REFUSAL));
+    assert_eq!([look(), look()], [[false, false]; 2]);
+    accept(&e);
+    assert_eq!(look(), [true, false]);
+}

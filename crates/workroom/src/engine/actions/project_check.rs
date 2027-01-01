@@ -6,8 +6,9 @@
 //!   its workflow ended, the project goes on after a pause, and at a start of Workroom. So it holds wherever the check
 //!   runs (here or in the project's CI), and through a restart.
 //! - **It is about one commit**, the one the item's branch is at when it is looked at. A check of an earlier commit moves
-//!   nothing; a check of this very commit that ended before is used, and not run again. Only a person who runs the step
-//!   again gets a new one.
+//!   nothing; a check of this very commit that ended before is used, and not run again. A new one is run where a person
+//!   runs the step again, and once where the workflow has followed a failure of this work already
+//!   ([`Engine::which_answer`]).
 //! - **A check that could not run says nothing of the work.** Where the step names no step for `not-run`, the item waits
 //!   for the person with why; where it does, the step the item goes to counts no try for it. So it is in a project that
 //!   has no check, for a step that waits for nothing else.
@@ -21,7 +22,7 @@
 use super::quick_step::{action_of, called, lets_on, quick_said, quick_told};
 use super::*;
 use crate::engine::check_fix::{failures, failures_list, told_end};
-use crate::workflows::{CHECK_NOT_RUN, RUN_CHECK};
+use crate::workflows::{CHECK_NOT_RUN, RUN_CHECK, RUN_QUICK_CHECK};
 use task_facts::is_quick;
 
 impl Flow {
@@ -38,6 +39,26 @@ fn ended_words(waits: &Value) -> &'static str {
     } else {
         "Its check has ended."
     }
+}
+
+/// How a check ended that did not pass, as words that follow its name.
+fn ended_so(state: &str) -> &'static str {
+    match state {
+        "failed" => "failed",
+        "found" => "found something",
+        _ => "ended with no clear result",
+    }
+}
+
+/// What a check that ended so adds to those of the same work before it that did not pass (the newest first), as words
+/// that follow its name. None where there is none, and for one that could not run.
+fn same_work_words(state: &str, before: &[String]) -> Option<String> {
+    let last = before.first().filter(|_| state != "error")?;
+    Some(match before.iter().filter(|s| *s == state).count() {
+        0 => format!("had {} before", ended_so(last)),
+        1 => format!("has now {} twice", ended_so(state)),
+        n => format!("has now {} {} times", ended_so(state), n + 1),
+    })
 }
 
 /// What a look at a waiting item found.
@@ -127,17 +148,14 @@ impl Engine {
         // The item's work is its branch: made now when no agent has worked on it yet.
         self.worktree_and_session(task_id, &at.actor)
             .map_err(|r| r.text)?;
-        // The newest check that has ended. One that runs now is an answer still to come.
-        let last = self.last_ended_check(task_id, is_quick(&wait), "state != 'running'");
+        let answer = self.which_answer(task_id, is_quick(&wait), chain);
         // The wait is a line in the item's row, and its end goes on with a list of its own: the message is with the item.
         self.said_for_later(task_id, chain);
         self.flow_put(task_id, |f| {
             f["waiting"] = json!("");
             f["why"] = json!("");
             f["running"] = json!({"action": action, "step": at.step_id(), "trigger": at.trigger, "since": now(),
-                // A check of this same work that ended before is used, but where the person runs the step again; one that
-                // could not run is an answer only from here on.
-                "from": if chain.cause.by == "again" { last } else { 0 }, "after": last, "moves": chain.moves});
+                "from": answer["from"], "after": answer["after"], "once_more": answer["once_more"], "moves": chain.moves});
         });
         self.flow_log(
             at,
@@ -149,6 +167,96 @@ impl Engine {
         );
         self.flow_state(task_id);
         Ok(())
+    }
+
+    /// Which of the item's checks are an answer for a wait that begins now, alone in a step or beside an agent: those
+    /// after `from`, and of those that could not run, only those after `after`. One of this same work that ended before
+    /// is used, but where the person runs the step again, and where it is a failure to be looked at `once_more`. The
+    /// waits for a check that failed at Finish or online are made elsewhere, for that one failure.
+    pub(super) fn which_answer(&self, task_id: i64, quick: bool, chain: &Chain) -> Value {
+        // One that runs now is an answer still to come.
+        let last = self.last_ended_check(task_id, quick, "state != 'running'");
+        let mut answer = json!({"from": 0, "after": last});
+        if chain.cause.by == "again" {
+            answer["from"] = json!(last);
+        } else if let Some(check) = self.followed_once(task_id, quick, last) {
+            answer["from"] = check["id"].clone();
+            answer["once_more"] = json!({"head": check["head"], "command": check["command"], "state": check["state"]});
+        }
+        answer
+    }
+
+    /// The newest check of the item's work as it is now, where it did not pass, the workflow has followed it, and it is
+    /// the first such one: a second stands, so the same work is not checked for ever.
+    fn followed_once(&self, task_id: i64, quick: bool, last: i64) -> Option<Value> {
+        let (action, key) = if quick {
+            (RUN_QUICK_CHECK, "$.quick_check")
+        } else {
+            (RUN_CHECK, "$.check")
+        };
+        let task = self.row("tasks", task_id).ok()?;
+        let ended = self.check_says(&task, &json!({"action": action, "after": last}));
+        let Look::Said(word, check, _) = ended else {
+            return None;
+        };
+        let id = check["id"].as_i64()?;
+        if lets_on(word) || !self.failed_before(task_id, quick, &check).is_empty() {
+            return None;
+        }
+        // Said of each result it follows (`check_said`), of either check.
+        let sql = "SELECT 1 AS n FROM events WHERE kind = 'workflow' AND task_id = ?1 AND json_valid(data) \
+                   AND json_extract(data, ?2) = ?3 LIMIT 1";
+        let followed = self.db(|c| db::one(c, sql, params![task_id, key, id]));
+        followed.ok().flatten().map(|_| check)
+    }
+
+    /// How the item's checks before this one ended that looked at the same work with the same command and did not pass,
+    /// the newest first.
+    fn failed_before(&self, task_id: i64, quick: bool, check: &Value) -> Vec<String> {
+        let table = if quick { "quick_checks" } else { "checks" };
+        let sql = format!(
+            "SELECT state FROM {table} WHERE task_id = ?1 AND head = ?2 AND command = ?3 AND id < ?4 \
+             AND state IN ('failed', 'found', 'unsure') ORDER BY id DESC"
+        );
+        let text = |v: &Value| v.as_str().unwrap_or("").to_string();
+        let (head, command) = (text(&check["head"]), text(&check["command"]));
+        let id = check["id"].as_i64();
+        self.db(|c| db::rows(c, &sql, params![task_id, head, command, id]))
+            .map(|rows| rows.iter().map(|r| text(&r["state"])).collect())
+            .unwrap_or_default()
+    }
+
+    /// What a check that ended a wait had said of this very work before: for the person, and for the next agent. Nothing
+    /// where the wait was for one failure, at Finish or online.
+    fn same_work_told(&self, task_id: i64, waits: &Value, check: &Value) -> (String, String) {
+        let before = self.failed_before(task_id, is_quick(waits), check);
+        let words = same_work_words(check["state"].as_str().unwrap_or(""), &before);
+        let Some(words) = words.filter(|_| waits["by"].is_null()) else {
+            return Default::default();
+        };
+        (
+            format!("; on the same work it {words}"),
+            format!("\n\nOn this same work, {} {words}.", called(waits)),
+        )
+    }
+
+    /// The check of a wait begins: where that is once more on work whose failure was followed, the conversation says so.
+    pub(super) fn says_once_more(&self, task_id: i64, waits: &Value, started: &Value) {
+        let before = &waits["once_more"];
+        // The work or the command may have changed since the wait began.
+        if !before.is_object() || ["head", "command"].iter().any(|k| before[k] != started[k]) {
+            return;
+        }
+        let text = format!(
+            "The work is the same as when the {} {}, so it runs once more.",
+            if is_quick(waits) {
+                "quick check"
+            } else {
+                "check"
+            },
+            ended_so(before["state"].as_str().unwrap_or(""))
+        );
+        self.emit(task_id, 0, "note", json!({ "text": text }));
     }
 
     /// The item's newest check that ended so (0: none). `quick`: its newest quick check.
@@ -318,9 +426,13 @@ impl Engine {
         let followed = match self.check_look(task_id) {
             Look::Rest => false,
             Look::Start(started) => {
-                self.flow_put(task_id, |f| f["running"]["started"] = started);
-                match self.start_for_step(task_id, &self.waited(task_id)) {
-                    Ok(_) => false,
+                self.flow_put(task_id, |f| f["running"]["started"] = started.clone());
+                let waits = self.waited(task_id);
+                match self.start_for_step(task_id, &waits) {
+                    Ok(_) => {
+                        self.says_once_more(task_id, &waits, &started);
+                        false
+                    }
                     Err(refused) => {
                         self.check_said(task_id, CHECK_NOT_RUN, &Value::Null, &refused.text);
                         true
@@ -720,6 +832,8 @@ impl Engine {
         } else {
             format!("{said}: {why}")
         };
+        let (before, told_before) = self.same_work_told(task_id, &waits, check);
+        let whole = whole + &before;
         // The check's own output is with the check, in the item's conversation.
         self.flow_log(
             &at,
@@ -773,6 +887,7 @@ impl Engine {
                         the.replacen('t', "T", 1)
                     )
                 };
+                told.push_str(&told_before);
                 if let Some(agent) = agent {
                     told.push_str(&format!(
                         "\n\nBeside the check, the agent of the step {:?} read the same commit and reported `{agent}`.",
@@ -900,6 +1015,96 @@ mod tests {
         });
         let answer = e.stop(task).unwrap();
         assert_eq!(answer["stopped"], json!(["quick_check_wait"]));
+    }
+
+    #[test]
+    fn a_failure_the_workflow_has_followed_is_looked_at_once_more_and_no_more() {
+        use crate::engine::finish_pull::tests::git;
+        let dir = testdir::TestDir::new("wr", "check-once-more");
+        let e = crate::engine::tests::engine_in(&dir, "");
+        let work = dir.join("work");
+        std::fs::create_dir(&work).unwrap();
+        git(&work, &["init", "-q"]);
+        git(&work, &["commit", "-q", "--allow-empty", "-m", "one"]);
+        let one = git(&work, &["rev-parse", "HEAD"]);
+        let folder = work.to_string_lossy();
+        let add = |sql: &str, p: &[&dyn rusqlite::ToSql]| e.db(|c| db::insert(c, sql, p)).unwrap();
+        let project = e
+            .db(|c| project_folder::for_a_test(c, "p", &folder))
+            .unwrap();
+        let set = |check: &str| {
+            let sql = project_folder::set("check_command = ?1, quick_check = 'q'", 2);
+            e.db(|c| db::exec(c, &sql, params![check, project]))
+                .unwrap()
+        };
+        set("x");
+        // For each of the two checks: a task of its own, and the table and the key its results are found by.
+        for (quick, table, command, key) in [
+            (false, "checks", "x", "check"),
+            (true, "quick_checks", "q", "quick_check"),
+        ] {
+            let task = add(
+                "INSERT INTO tasks (project_id, title, prompt, state, created_ts, worktree) VALUES (?1, 't', 'p', 'idle', 1, ?2)",
+                params![project, folder],
+            );
+            let ends = |state: &str, head: &str| {
+                let sql = format!("INSERT INTO {table} (task_id, head, command, state, started_ts) VALUES (?1, ?2, ?3, ?4, 1)");
+                add(&sql, params![task, head, command, state])
+            };
+            // As every Workroom has written it for a result it followed.
+            let follows = |key: &str, id: i64| {
+                let data = json!({"action": "run_check", "result": "failed", key: id}).to_string();
+                add("INSERT INTO events (ts, task_id, session_id, kind, data) VALUES (1, ?1, 0, 'workflow', ?2)", params![task, data])
+            };
+            // After which check one is an answer, and whether that one is looked at once more.
+            let asked = |by: &str| {
+                let chain = Chain::new(Cause::event("turn:1".into(), by));
+                let answer = e.which_answer(task, quick, &chain);
+                (answer["from"].as_i64(), answer["once_more"].is_object())
+            };
+            let used = (Some(0), false);
+            let no = if quick { "found" } else { "failed" };
+
+            let first = ends(no, &one);
+            follows(if quick { "check" } else { "quick_check" }, first);
+            assert_eq!(asked("turn_end"), used, "followed of the other check only");
+            follows(key, first);
+            assert_eq!(asked("turn_end"), (Some(first), true));
+            assert_eq!(asked("again"), (Some(first), false), "a person's own");
+            // Other work's results, and one that was cut, are no second run of this work.
+            follows(key, ends(no, "other"));
+            ends("error", &one);
+            assert_eq!(asked("turn_end"), (Some(first), true));
+            if !quick {
+                set("y");
+                assert_eq!(asked("turn_end"), used, "another command");
+                set("x");
+            }
+            // The second failure stands, followed or not; so does a pass.
+            for state in ["unsure", if quick { "nothing" } else { "passed" }] {
+                let id = ends(state, &one);
+                assert_eq!(asked("turn_end"), used);
+                follows(key, id);
+                assert_eq!(asked("turn_end"), used);
+            }
+        }
+    }
+
+    #[test]
+    fn what_the_runs_of_one_work_said_is_told_together() {
+        for (state, before, says) in [
+            ("failed", "", ""),
+            ("error", "failed", ""),
+            ("passed", "failed", "had failed before"),
+            ("nothing", "found", "had found something before"),
+            ("failed", "failed", "has now failed twice"),
+            ("failed", "failed failed", "has now failed 3 times"),
+            ("failed", "unsure", "had ended with no clear result before"),
+        ] {
+            let before: Vec<String> = before.split_whitespace().map(String::from).collect();
+            let words = same_work_words(state, &before).unwrap_or_default();
+            assert_eq!(words, says, "{state} after {before:?}");
+        }
     }
 
     #[test]

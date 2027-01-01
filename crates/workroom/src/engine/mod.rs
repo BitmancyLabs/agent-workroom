@@ -1152,7 +1152,7 @@ struct TurnEnd {
     /// The calls of the program's own web tools, by their id, each with what it asks for: their answers are text from
     /// outside (`note_origins.rs`).
     own_web: HashMap<String, String>,
-    /// The equal calls in a row, the agent's and each helper's.
+    /// The last calls, the agent's and each helper's, among which equal ones are counted.
     rounds: going_round::Rounds,
     init_seen: bool,
     /// The program wrote a line on its output, whatever it said.
@@ -1285,6 +1285,8 @@ pub struct Engine {
     record_checked: Mutex<Option<ledger::report::Checked>>,
     /// The record's last word about consent, and the record file as it was when it was read.
     consent_word: Mutex<Option<(Seen, Option<crate::consent::Last>)>>,
+    /// "Before you start" was refused to somebody since the clock last looked: work may wait for it (`consent_again`).
+    consent_refused: AtomicBool,
     /// Tasks whose check runs now, each with who asked for another meanwhile (the person, or Workroom), if anyone.
     checking: Mutex<HashMap<i64, Option<check::AskedBy>>>,
     /// The checks a person can end now, by their task: set, the check ends (`Engine::stop_check`).

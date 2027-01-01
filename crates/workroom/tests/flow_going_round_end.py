@@ -3,7 +3,7 @@ alone. What the parts share is in flowlib.py; what counts as going round is in f
 import signal
 from flowlib import FAKE_ACP, check, git, idle, new_repo, record_of, rested, says, step_yaml, until, workflow_yaml, Workroom
 
-ENDED = "The agent asked for the same thing 100 times in a row and got the same answer each time, so Workroom stopped it"
+ENDED = "The agent asked for the same thing 100 times and got the same answer each time, so Workroom stopped it"
 LOOP = "again 400 echo same"
 
 

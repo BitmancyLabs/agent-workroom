@@ -564,7 +564,7 @@ pub const ACTIONS: &[Action] = &[
     ),
     a(
         "agent.goes_round",
-        "told the agent that {times} calls in a row asked only for this, with the same answers each time: {what}",
+        "told the agent that it asked {times} times for this and got the same answer each time: {what}",
     ),
     a(
         "agent.reply_error",

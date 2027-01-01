@@ -171,6 +171,9 @@ impl Engine {
         } else if let Some((look, message)) = look {
             self.lead_looked(&look, message);
         }
+        if let Err(e) = &started {
+            self.consent_look_again(&e.text);
+        }
         match started {
             Ok(turn) => Ok(turn),
             Err(e) => Err(format!(
