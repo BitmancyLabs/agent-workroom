@@ -10,6 +10,7 @@ use std::sync::atomic::AtomicU64;
 
 mod after;
 mod begin;
+pub(super) use begin::in_new_copy;
 mod count;
 mod finish;
 mod keep_parts;
