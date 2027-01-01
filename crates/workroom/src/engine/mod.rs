@@ -273,6 +273,7 @@ mod turn_line;
 mod under_way;
 mod unkeep;
 mod update_waits;
+mod updating;
 mod verdict;
 mod versions;
 mod wait_for;

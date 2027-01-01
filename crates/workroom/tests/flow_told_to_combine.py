@@ -220,7 +220,7 @@ def reads(*paths):
     return "".join(f"\noncombine cat {path}" for path in paths)
 
 
-# fits: crates/workroom/src/engine/versions.rs crates/workroom/src/engine/tasks.rs
+# fits: crates/workroom/src/engine/versions.rs crates/workroom/src/engine/tasks.rs crates/workroom/src/engine/updating.rs
 # seconds: 40
 def told_to_combine_shown(base, others):
     """Asked about files that an agent which was told nothing wrote whole, the next one is led to each version of them, the
