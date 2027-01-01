@@ -37,10 +37,13 @@ impl Engine {
         finishing
     }
 
-    /// Whether it says that the check failed which the item's Finish waits for: then the work does not go in.
+    /// Whether it says that a check of the item's work failed, and the workflow follows that though the item is finished:
+    /// while it waits online, as the work is not good to merge then. In line to finish, only the check that Finish waits
+    /// for, as the person finished it knowing what an older one said.
     pub(super) fn fails_finish(&self, task_id: i64, says: &Look) -> bool {
         matches!(says, Look::Said(COMMAND_FAILED, check, _)
-            if self.failed_at_finish(task_id, check["id"].as_i64().unwrap_or(0), check["head"].as_str().unwrap_or("")))
+            if !(self.in_finish_line(task_id) || self.finish_combining(task_id))
+                || self.failed_at_finish(task_id, check["id"].as_i64().unwrap_or(0), check["head"].as_str().unwrap_or("")))
     }
 
     /// Look again at the items whose Finish has ended since, with every look of the clock: no other moment knows of each

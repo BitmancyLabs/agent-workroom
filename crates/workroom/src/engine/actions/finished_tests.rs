@@ -259,3 +259,16 @@ fn an_open_pull_request_holds_the_item_whoever_it_waits_for() {
         assert_eq!(step(&p, t), at, "{set}");
     }
 }
+
+#[test]
+fn a_check_that_fails_while_the_pull_request_waits_is_followed_and_one_that_passes_is_not() {
+    for (state, at) in [("failed", "again"), ("passed", "check")] {
+        let p = place(&format!("finished-online-check-{state}"), false);
+        let t = p.task("a.txt", "two\n");
+        waits_for_its_check(&p, t);
+        sent(&p, t);
+        p.check(t, state);
+        p.e.check_has_ended(t);
+        assert_eq!(step(&p, t), at, "{state}");
+    }
+}
