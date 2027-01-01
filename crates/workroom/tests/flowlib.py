@@ -539,7 +539,7 @@ def open_gate(h, run="*", where="checks"):
     (at_gate(h, run, where) / "go").write_text("")
 
 
-def open_gates_until(h, done, what):
+def open_gates_until(h, done, what, secs=40):
     """Let every command go on that comes to GATE, until `done`. For a run that takes the place of one that was ended at
     its gate (newer work, a restart): the ended one leaves its file in the same folder, and one opening could go to that."""
     def look():
@@ -551,7 +551,7 @@ def open_gates_until(h, done, what):
             except OSError:
                 pass  # the folder of the ended run was taken away meanwhile
         return False
-    until(look, what)
+    until(look, what, secs)
 
 
 def answer_all(h, tid, decision="allow"):

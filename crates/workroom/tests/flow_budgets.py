@@ -247,7 +247,7 @@ def budgets(base, others):
         h.ok("POST", "/api/accounts", {"id": "other", "kind": "acp", "label": "Other agent", "program": FAKE_ACP})
         h.ok("POST", "/api/settings", {"key": "agent.kinds", "value": "other"})
         h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
-        h.ok("POST", "/api/budgets", {"id": "other-usd", "scope": "account:other", "measure": "usd", "limit": 0.01, "period": "day"})
+        h.ok("POST", "/api/budgets", {"id": "other-usd", "scope": "account:other", "measure": "usd", "limit": 0.01, "period": "total"})
         b = budget("other-usd")
         check(b["spent"] is None and b["percent"] is None and b["state"] == "ok" and "has reported no cost in US dollars" in b.get("cannot_measure", "")
               and "works out no price of its own" in b["cannot_measure"],
@@ -295,7 +295,7 @@ def budgets(base, others):
               and "cannot_measure" not in b,
               "a cost an ACP agent does report in dollars is metered as the turn's share of its total", str(r)[-400:] + str(b))
         status, said = h.call("POST", f"/api/tasks/{o}/prompt", {"text": "say more"})
-        check(status == 409 and "the budget for the account Other agent ($0.01 today) is used up: $0.01 of $0.01" in said["error"] and "other-usd" not in said["error"],
+        check(status == 409 and "the budget for the account Other agent ($0.01 in all) is used up: $0.01 of $0.01" in said["error"] and "other-usd" not in said["error"],
               "and what was reported counts: past its limit the budget refuses", str(said))
 
         # The command line prints the same sums.
@@ -308,7 +308,7 @@ def budgets(base, others):
               "`workroom usage` prints the meter as a short table, and the budgets under it", r.stdout + r.stderr)
         r = subprocess.run([WORKROOM, "usage", "--by", "day", "--json", "--home", str(home)], env=h.env, capture_output=True, text=True, timeout=60)
         d = json.loads(r.stdout or "{}")
-        check(r.returncode == 0 and d.get("by") == "day" and len(d["usage"]) == 1 and d["usage"][0]["turns"] == len(meter()) and len(d["budgets"]) == 2,
+        check(r.returncode == 0 and d.get("by") == "day" and sorted(x["day"] for x in d["usage"]) == days(None) and sum(x["turns"] for x in d["usage"]) == len(meter()) and len(d["budgets"]) == 2,
               "and as JSON, by day", r.stdout[:300] + r.stderr)
         r = subprocess.run([WORKROOM, "usage", "--by"], env=h.env, capture_output=True, text=True, timeout=60)
         check(r.returncode == 2 and "usage: workroom usage" in r.stderr, "a wrong word prints how it is used", r.stderr)

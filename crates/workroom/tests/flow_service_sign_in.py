@@ -2,7 +2,7 @@
 alone. What the parts share is in flowlib.py."""
 # fits: crates/workroom/src/engine/services/connect.rs crates/workroom/src/signins.rs crates/workroom/src/query.rs crates/workroom/src/web/sign_in.rs crates/workroom/src/web/service.rs crates/workroom/tests/servicelib.py
 import concurrent.futures, json, shutil, subprocess, time, urllib.error, urllib.request
-from flowlib import answer_all, check, new_repo, says, Workroom, WORKROOM
+from flowlib import answer_all, check, new_repo, says, until, Workroom, WORKROOM
 from servicelib import Service, Services, SignIn, tool
 
 # Made up for this part.
@@ -102,8 +102,8 @@ def service_sign_in(base, others):
         now = listed()["notes"]
         check(status == 200 and "You are signed in" in page and stage()["stage"] == "done" and now["sign_in"]["usable"] and now["sign_in"]["site"] == "door.example" and now["orgs"] == ["default"]
               and "key" not in now and consent_needed() and "signed in to" in json.dumps(h.ok("GET", "/api/consent")), "the person comes back and is signed in, and \"Before you start\" asks again", json.dumps([page, now])[:900])
-        time.sleep(0.3)
-        check(browse(right)[0] is None and oct(kept.stat().st_mode)[-3:] == "600" and oct(kept.parent.stat().st_mode)[-3:] == "700" and listed("press") == {},
+        until(lambda: browse(right)[0] is None, "the way back to be closed")
+        check(oct(kept.stat().st_mode)[-3:] == "600" and oct(kept.parent.stat().st_mode)[-3:] == "700" and listed("press") == {},
               "then nothing listens any more; what is kept is the person's alone, for the open organization")
         accept()
         sent = grants(door, "authorization_code")
@@ -217,8 +217,8 @@ def service_sign_in(base, others):
         h.ok("POST", "/api/mcp/notes/connect/stop", {"back": before["back"]})
         check(stage()["stage"] == "waiting" and stage()["back"] == said["back"] != before["back"], "who lets an earlier one be does not end the one begun since", json.dumps([stage(), before, said])[:600])
         h.ok("POST", "/api/mcp/notes/connect/stop", {"back": said["back"]})
-        time.sleep(0.3)
-        check(browse(said["back"])[0] is None and stage()["stage"] == "none" and told()["usable"], "a sign-in that is let be leaves the one there as it is")
+        until(lambda: browse(said["back"])[0] is None, "the way back to be closed")
+        check(stage()["stage"] == "none" and told()["usable"], "a sign-in that is let be leaves the one there as it is")
 
         # Nothing of it anywhere but in its own file.
         words = [*door.words(), *other.words(), KEY]

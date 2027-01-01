@@ -1,7 +1,7 @@
 """The flow check's `check_step` part, in a Workroom of its own: `flow.py WORKROOM --only check_step` runs it alone.
 What the parts share is in flowlib.py."""
 import json, signal
-from flowlib import check, idle, new_repo, rested, step_yaml, until, workflow_yaml, Workroom
+from flowlib import check, GATE, idle, new_repo, open_gate, open_gates_until, rested, step_yaml, until, workflow_yaml, Workroom
 
 # A project's check: the page needs a date. Where it has none it names the test and says, in a step the stand-in agent
 # takes, how to mend it.
@@ -53,6 +53,10 @@ def check_step(base, others):
         # At rest and the person's: in a step that asks them, or where the workflow stopped.
         yours = lambda v: rested(v) and (v["task"]["step"] in ("ready", "decide") or v["workflow"]["needs_person"])
         end = lambda task: h.wait(task, yours, secs=120)
+        def let_end(task):
+            """Every check that stands at its gate goes on, until the item is at rest."""
+            open_gates_until(h, lambda: yours(h.task(task)), "the item to come to rest", 120)
+            return end(task)
         state = lambda task: next(t for t in h.ok("GET", "/api/state")["tasks"] if t["id"] == task)
 
         bell = lambda task: [n["title"] for n in h.ok("GET", "/api/notices")["notices"] if n["task_id"] == task]
@@ -154,13 +158,14 @@ def check_step(base, others):
         check(used == 1 and [s for _, s in ran(e)][:2] == ["passed", "failed"], "another command is another check: an old result does not stand for it", json.dumps(ran(e)))
 
         # The work changes while the check runs: the old result moves nothing.
-        slow = project("repo-cs-slow", "sleep 4; ! grep -q wrong page.txt", when="asked")
+        slow = project("repo-cs-slow", GATE + "; ! grep -q wrong page.txt", when="asked")
         f = new(slow, "Changed", prompt="writenow page.txt wrong")
         h.move(f, "build")
         v = h.wait(f, lambda v: waits(v) and v["check"] and v["check"]["state"] == "running", secs=60)
         at_rest = state(f)
         h.prompt(f, "writenow page.txt right")
-        v = end(f)
+        h.wait(f, lambda v: len(v["turns"]) == 2 and v["turns"][-1]["state"] == "done", secs=60)
+        v = let_end(f)
         check(at_rest["state"] != "working" and way(f) == ["build", "test", "review", "ready"] and [s for _, s in ran(f)] == ["failed", "passed"] and said(f) == ["waiting", "ok"],
               "a result of older work does not move the item: the changed work is checked", json.dumps([way(f), ran(f), said(f), at_rest["state"]]))
 
@@ -169,23 +174,23 @@ def check_step(base, others):
         h.move(g, "build")
         h.wait(g, lambda v: waits(v) and v["check"] and v["check"]["state"] == "running", secs=60)
         h.kill(signal.SIGTERM); h.start()
-        v = end(g)
+        v = let_end(g)
         check(way(g) == ["build", "test", "review", "ready"] and said(g) == ["waiting", "ok"], "the wait survives a restart of Workroom", json.dumps([way(g), said(g), v["workflow"]["why"]]))
 
         # The check's command is changed while the item waits: the new one runs, and the old one's result is no answer.
         ready = lambda task, title: bell(task) == [f"{title} is ready for you"]
         started = lambda task: h.wait(task, lambda v: waits(v) and v["check"] and v["check"]["state"] == "running", secs=60)
-        other = project("repo-cs-other", "sleep 4; exit 1", when="asked")
+        other = project("repo-cs-other", GATE + "; exit 1", when="asked")
         i = new(other, "Command changed")
         h.move(i, "build"); started(i)
         h.ok("POST", f"/api/projects/{other}/check-command", {"command": "test -f page.txt", "when": "asked"})
-        v = end(i)
+        v = let_end(i)
         check(way(i) == ["build", "test", "review", "ready"] and [s for _, s in ran(i)] == ["failed", "passed"], "a changed command is run for the waiting item", json.dumps([way(i), ran(i), v["workflow"]["why"]]))
-        h.ok("POST", f"/api/projects/{other}/check-command", {"command": "sleep 4", "when": "asked"})
+        h.ok("POST", f"/api/projects/{other}/check-command", {"command": GATE, "when": "asked"})
         j = new(other, "Check taken away")
         h.move(j, "build"); started(j)
         h.ok("POST", f"/api/projects/{other}/check-command", {"command": "", "when": "asked"})
-        v = end(j)
+        v = let_end(j)
         until(lambda: bell(j), "the bell", secs=10)
         check("no check any more" in v["workflow"]["why"] and ready(j, "Check taken away"), "a check that is taken away stops the item, and the bell says once that it waits", json.dumps([v["workflow"]["why"], bell(j)]))
 
@@ -194,19 +199,21 @@ def check_step(base, others):
         h.move(k, "build")
         h.wait(k, lambda v: waits(v) and v["check"] and v["check"]["state"] == "running", secs=60)
         h.ok("POST", f"/api/projects/{slow}/pause", {})
+        open_gate(h)
         until(lambda: ran(k), "the check to end")
         held = h.task(k)
         h.ok("POST", f"/api/projects/{slow}/pause", {"paused": False})
         v = end(k)
         check(held["task"]["step"] == "test" and waits(held) and v["task"]["step"] == "ready" and len(ran(k)) == 1, "in a paused project the item stays; it goes on with the project", json.dumps([way(k), ran(k)]))
         # The check ended in the pause and Workroom restarted before the project went on: its result is used, and told.
-        straight = project("repo-cs-straight", "sleep 4", when="asked")
+        straight = project("repo-cs-straight", GATE, when="asked")
         o = new(straight, "Paused and restarted", workflow="straight")
         if not state(o)["state"] == "working" and not h.task(o)["workflow"]["busy"]:
             h.move(o, "build", again=True)
         started(o)
         silent = bell(o)
         h.ok("POST", f"/api/projects/{straight}/pause", {})
+        open_gate(h)
         until(lambda: ran(o), "the check to end")
         h.kill(signal.SIGTERM); h.start()
         h.ok("POST", f"/api/projects/{straight}/pause", {"paused": False})
@@ -217,7 +224,7 @@ def check_step(base, others):
         h.move(m, "build")
         h.wait(m, lambda v: waits(v) and v["check"] and v["check"]["state"] == "running", secs=60)
         h.ok("POST", f"/api/tasks/{m}/stop")
-        until(lambda: ran(m), "the check to end")
+        open_gates_until(h, lambda: ran(m), "the check to end")
         v = h.task(m)
         check(v["task"]["step"] == "test" and "you stopped its wait" in v["workflow"]["why"] and v["workflow"]["can_run_again"], "the person stops the wait: the check moves nothing then", json.dumps(v["workflow"])[:500])
     except Exception as e:  # noqa: BLE001 -- a part that breaks is a failed check, with why

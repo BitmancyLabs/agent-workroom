@@ -221,8 +221,8 @@ def no_sandbox(base, others):
     c.wait(t, lambda v: (v["check"] or {}).get("state") == "running")
     folder = base / "open-checks-settings" / "orgs" / "clinic"
     folder.mkdir(parents=True)
-    (folder / "org.md").write_text("---\nschema_version: 1\nname: Clinic\nsandbox.off: never\n---\n")
     before = len(checks(c.task(t)))
+    (folder / "org.md").write_text("---\nschema_version: 1\nname: Clinic\nsandbox.off: never\n---\n")
     v = c.wait(t, lambda v: len(checks(v)) > before)
     check(checks(v)[-1]["state"] == "error" and "an organization on this computer requires it" in checks(v)[-1]["why"], "a check is ended when an organization requires the sandbox", json.dumps(checks(v)[-1])[:500])
     c.ok("POST", f"/api/tasks/{t}/check")

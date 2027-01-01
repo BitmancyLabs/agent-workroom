@@ -1659,7 +1659,7 @@ mod tests {
     #[test]
     fn a_bridge_that_never_answers_stops_the_run_after_a_second() {
         // The listener stays up but the port never answers: every probe (`-u ...`) fails.
-        let fake = "case \"$1\" in -u) exit 1 ;; *) exec sleep 3 ;; esac";
+        let fake = "case \"$1\" in -u) exit 1 ;; *) exec sleep 60 ;; esac";
         let (code, err, ran) = wrapper_with_socat(SOCAT_WRAPPER, "bridge-silent", fake);
         assert_eq!(code, Some(70), "{err}");
         assert!(!ran, "the command must not run without its bridge");
@@ -1671,7 +1671,7 @@ mod tests {
 
     #[test]
     fn a_bridge_that_answers_runs_the_command() {
-        let fake = "case \"$1\" in -u) exit 0 ;; *) exec sleep 3 ;; esac";
+        let fake = "case \"$1\" in -u) exit 0 ;; *) exec sleep 60 ;; esac";
         let (code, err, ran) = wrapper_with_socat(SOCAT_WRAPPER_WORKROOM, "bridge-up", fake);
         assert_eq!(code, Some(0), "{err}");
         assert!(ran, "the command runs once its bridge answers");
@@ -1681,7 +1681,7 @@ mod tests {
     fn a_command_does_not_run_until_the_proxy_knows_the_bridge() {
         let fake = |answer: &str| {
             format!(
-                "case \"$1\" in -u) exit 0 ;; -t) cat >/dev/null; printf '{answer}' ;; *) exec sleep 3 ;; esac"
+                "case \"$1\" in -u) exit 0 ;; -t) cat >/dev/null; printf '{answer}' ;; *) exec sleep 60 ;; esac"
             )
         };
         for (second, name) in [(false, "bridge-said"), (true, "bridge-said-2")] {

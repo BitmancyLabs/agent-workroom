@@ -340,12 +340,17 @@ fn a_refused_look_waits_a_step_and_the_wait_still_ends() {
     let mut script = Script::new(vec![Recipient::Working]);
     script.fail_until = usize::MAX;
     let t = std::time::Instant::now();
-    let (answer, why) = wait_loop(&script, Duration::from_millis(200), &QUICK);
+    // Slower than the others: a computer that stops for a moment still leaves room for ten looks.
+    let slower = Pace {
+        step: Duration::from_millis(100),
+        ..QUICK
+    };
+    let (answer, why) = wait_loop(&script, Duration::from_secs(2), &slower);
     assert!(
         answer.is_none() && why.starts_with("no answer within"),
         "{why}"
     );
-    assert!(t.elapsed() < Duration::from_secs(2));
+    assert!(t.elapsed() < Duration::from_secs(10));
     let looks = script.looks.get();
     assert!(
         (10..=30).contains(&looks),

@@ -140,10 +140,13 @@ try {
   await post(`/api/tasks/${slow}/start`);
   await b.goto(`${w.url}#task-${slow}`); await b.wait("#task:not([hidden])", 20000);
   await b.until("!document.querySelector('#act-stop').hidden", "Stop to be offered", 20000);
-  // A slow program, played by time: the page's stop is answered 1.5 s late.
-  await b.evaluate(`(() => { const f = window.fetch; window.fetch = (u, o) => (/\\/stop$/.test(String(u)) ? new Promise((r) => setTimeout(r, 1500)).then(() => f(u, o)).then((r) => { window.__stopped = true; return r; }) : f(u, o)); })()`);
+  // A slow program, played here: the page's stop goes out only once the person has left the view.
+  await b.evaluate(`(() => { const f = window.fetch; window.fetch = (u, o) => (/\\/stop$/.test(String(u)) ? new Promise((r) => { window.__letStop = r; }).then(() => f(u, o)).then((r) => { window.__stopped = true; return r; }) : f(u, o)); })()`);
   await b.click("#act-stop");
   await b.evaluate("location.hash = 'workflows'");
+  await b.wait("#view-workflows:not([hidden])", 10000);
+  await b.settle();
+  await b.evaluate("window.__letStop()");
   await b.until(`fetch('/api/tasks/${slow}').then((r) => r.json()).then((v) => v.task.state !== 'working')`, "the stop", 20000);
   await b.until("window.__stopped", "the page's stop to be answered", 10000);
   await b.settle();

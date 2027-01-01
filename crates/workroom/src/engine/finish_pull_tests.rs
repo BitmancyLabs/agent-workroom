@@ -48,13 +48,8 @@ impl Online {
     fn stand_in(&self) {
         let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_gh_pulls.py");
         let gh = self.p.dir.join("gh");
-        let words = format!(
-            "#!/bin/sh\nexec python3 '{fake}' '{}' gh \"$@\"\n",
-            self.p.dir.display()
-        );
-        std::fs::write(&gh, words).unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let words = format!("exec python3 '{fake}' '{}' gh \"$@\"", self.p.dir.display());
+        crate::test_script::script(&gh, &words);
         *lock(&self.p.e.pulls.stands_in) = Some(gh.to_string_lossy().into_owned());
         self.clock_waits();
     }
@@ -311,10 +306,8 @@ fn what_came_after_a_first_part_was_merged_stays_a_change_of_its_own() {
 fn what_the_push_check_printed_is_under_details_and_in_no_bell_or_record() {
     let o = Online::on("fp-push-check");
     let hook = o.folder().join(".git/hooks/pre-push");
-    let says = "#!/bin/sh\necho 'notes.txt:3: Maple Street' >&2\necho 'pre-push: refused; a private name' >&2\nexit 1\n";
-    std::fs::write(&hook, says).unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let says = "echo 'notes.txt:3: Maple Street' >&2\necho 'pre-push: refused; a private name' >&2\nexit 1";
+    crate::test_script::script(&hook, says);
     let t = o.p.task("a.txt", "two\n");
     let sql = "SELECT data FROM events WHERE task_id = ?1 AND kind = 'note' AND data LIKE '%Left the line%'";
     let notes = || o.p.e.db(|c| db::rows(c, sql, params![t])).unwrap();
@@ -349,7 +342,7 @@ fn what_the_push_check_printed_is_under_details_and_in_no_bell_or_record() {
         );
     }
     // Of a push that failed with no check in it, git's words are there too, and no check is named.
-    std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+    crate::test_script::script(&hook, "exit 1");
     o.finish(t);
     o.p.wait("it is said", || notes().len() == 3);
     let note: Value = serde_json::from_str(text(&notes()[2], "data")).unwrap();
@@ -869,14 +862,12 @@ fn one_merged_just_before_more_of_it_came_does_not_finish_the_task() {
     let (d, up) = (o.p.dir.display(), o.up().display().to_string());
     let branch = format!("refs/heads/{}", text(&o.row(t), "branch"));
     let words = format!(
-        "#!/bin/sh\n'{}' \"$@\"; s=$?\ncase \"$*\" in *state=all*) [ -e '{d}/once' ] || {{ touch '{d}/once'\n\
+        "'{}' \"$@\"; s=$?\ncase \"$*\" in *state=all*) [ -e '{d}/once' ] || {{ touch '{d}/once'\n\
          b=$(git -C '{up}' rev-parse '{branch}'); python3 '{fake}' '{d}' merge 7 squash bob\n\
-         git -C '{up}' update-ref '{branch}' $b; }};; esac\nexit $s\n",
+         git -C '{up}' update-ref '{branch}' $b; }};; esac\nexit $s",
         real.display()
     );
-    std::fs::write(&gh, words).unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::test_script::script(&gh, &words);
     o.finish(t);
     o.look();
     assert_eq!(o.p.read("a.txt"), "one\nfirst\n");

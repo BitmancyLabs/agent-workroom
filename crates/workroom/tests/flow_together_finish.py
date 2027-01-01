@@ -128,7 +128,7 @@ def together_finish(base, others):
     h.ok("POST", f"/api/projects/{login}/pause", {"paused": False}); v = h.wait(t, lambda v: (v["task"].get("finish_line") or {}).get("state") == "left")
     check(s == 200 and "any more" in line(t)["words"] and (tip("app"), tip("login")) == were, "one in line then leaves it, and says why", json.dumps(line(t)))
     # A project in which it changed nothing does not hold it.
-    link(login); s, said = h.finish(t); link(login, docs)
+    link(login); s, said = h.goes_in(t); link(login, docs)
     check(s == 200 and state(t) == "merged" and file("login", "src/c.txt") == "taken", "allowed again, it goes in, whatever is said of a project it changed nothing in", json.dumps(said)[:300])
 
     # Two that each change the other's project, finished at once.

@@ -202,9 +202,14 @@ def api_keys(base, others):
 
         # Where the key is, on this machine: its own file and nowhere else.
         holds = lambda text: [k for k in (key, second) if k in text]
+        def bytes_of(file):
+            try:
+                return file.read_bytes()
+            except FileNotFoundError:  # taken away since it was listed, as the running Workroom does with its journals
+                return b""
         api_text = "".join(json.dumps(h.ok("GET", path)) for path in ("/api/accounts", "/api/record?limit=100000", f"/api/tasks/{tk}", "/api/state", "/api/settings", "/api/consent"))
         on_disk = sorted(str(p.relative_to(base)) for top in (home, cfg.parent, repo) for p in top.rglob("*")
-                         if p.is_file() and not p.is_symlink() and holds(p.read_bytes().decode(errors="replace")))
+                         if p.is_file() and not p.is_symlink() and holds(bytes_of(p).decode(errors="replace")))
         check(not holds(api_text) and on_disk == ["h-key/keys/anth.json", "h-key/keys/gate.json"],
               "no answer of the API holds a key, and on disk a key is in its own file and nowhere else: not the settings, the record, the database or a session's files",
               f"api: {len(holds(api_text))} disk: {on_disk}")

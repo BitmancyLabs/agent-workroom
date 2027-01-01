@@ -45,12 +45,11 @@ pub fn workroom(args: &[&str], stdin: &str) -> Run {
         .stderr(Stdio::piped())
         .spawn()
         .expect("start workroom");
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(stdin.as_bytes())
-        .unwrap();
+    let wrote = child.stdin.take().unwrap().write_all(stdin.as_bytes());
+    // A program may have said no and ended before it read.
+    if let Err(e) = wrote {
+        assert_eq!(e.kind(), std::io::ErrorKind::BrokenPipe, "{e}");
+    }
     let o = child.wait_with_output().unwrap();
     Run {
         code: o.status.code().unwrap_or(-1),

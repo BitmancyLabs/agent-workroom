@@ -18,7 +18,7 @@ def cut_consent(base, others):
     for name in ("Alpha", "Beta"):
         h.ok("POST", "/api/orgs/default/agents", {"name": name, "kind": "claude", "instructions": "short"})
     room = h.ok("POST", "/api/rooms", {"agents": ["alpha", "beta"], "name": "Night"})["room"]["id"]
-    h.ok("POST", f"/api/rooms/{room}/say", {"text": "sleepfirst 2\nsay the answer"})
+    h.ok("POST", f"/api/rooms/{room}/say", {"text": "sleepfirst 6\nsay the answer"})
     until(lambda: h.ok("GET", f"/api/rooms/{room}")["answering"], "an agent of the team chat to answer", 20, 0.1)
     h.kill(signal.SIGTERM)
 
@@ -46,9 +46,10 @@ def cut_consent(base, others):
 
     # A setting changed while Workroom runs asks for it again too. A message to another agent waits for it, and then starts that agent.
     asked = h.new_task(p, "say ready", title="Asked", start=True); h.wait(asked, lambda v: idle(v) and v["turns"])
-    asks = h.new_task(p, "sleepfirst 2\nwr send_message " + json.dumps({"to": asked, "text": "say blue", "needs_reply": True}), title="Asks", start=True)
+    asks = h.new_task(p, "waitfor go\nwr send_message " + json.dumps({"to": asked, "text": "say blue", "needs_reply": True}), title="Asks", start=True)
     h.wait(asks, lambda v: v["task"]["state"] == "working")
     h.ok("POST", "/api/settings", {"key": "rules.other_tools", "value": "allow"})
+    h.go(asks)
     h.wait(asks, lambda v: idle(v) and v["turns"])
     waited = h.ok("GET", "/api/consent")["accepted"] is False and len(h.task(asked)["turns"]) == 1
     h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})

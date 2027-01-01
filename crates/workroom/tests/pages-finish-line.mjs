@@ -38,7 +38,7 @@ try {
   const bills = await make("Pay the bills", "d.txt", "bills");
 
   // Its check runs: Finish waits for it, and says so.
-  await post(`/api/projects/${pid}/check-command`, { command: "sleep 6", fix_rounds: 0 });
+  await post(`/api/projects/${pid}/check-command`, { command: w.GATE, fix_rounds: 0 });
   await post(`/api/tasks/${letter}/check`);
   await waitFor(async () => (await get(`/api/tasks/${letter}`)).check?.state === "running", "the check to run");
   await press(letter);
@@ -48,7 +48,9 @@ try {
 
   // Paused, so nothing moves: the others stand behind it.
   await post(`/api/projects/${pid}/pause`, {});
+  await w.openGate(letter);
   await waitFor(async () => (await get(`/api/tasks/${letter}`)).check?.state === "passed", "the check to pass");
+  await post(`/api/projects/${pid}/check-command`, { command: "echo checked", fix_rounds: 0 }); // the next ones stand at no gate
   await press(reply);
   await lineSays("In line to finish: 1 ahead of it");
   ok(/The line stands still while the project is paused/.test(await b.text(LINE)) && /1 ahead of it/.test(await b.text("#t-state")),
