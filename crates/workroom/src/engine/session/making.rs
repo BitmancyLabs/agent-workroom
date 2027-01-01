@@ -5,6 +5,7 @@
 
 use super::shown::Shown;
 use super::*;
+use jiff::tz::TimeZone;
 
 /// What the steps of making a sandbox go by: made once ([`Engine::making`]), and only read afterwards.
 pub(super) struct Making<'a> {
@@ -26,6 +27,8 @@ pub(super) struct Making<'a> {
     pub pi_thinks: Option<pi_thinking::PiThinks>,
     pub pi_told: Option<agent::pi::thinking::Told>,
     pub built_for: String,
+    /// The time zone the agent counts in ([`zone_name`]).
+    pub zone: Option<String>,
     /// The session's folder.
     pub dir: PathBuf,
     /// The folder the agent program keeps its own files in.
@@ -68,9 +71,29 @@ pub(super) fn fail(what: &str, e: String) -> Refusal {
     no(500, format!("{what}: {e}"))
 }
 
-/// The first of the words: the agent, and what the turn may do and is given.
-fn first_words(agent: &AgentEntry, access: Access, with_messages: bool, with_ask: bool) -> String {
+/// Where the computer keeps its time zones, which a sandbox shows too.
+const ZONES: &str = "/usr/share/zoneinfo";
+
+/// The name an agent's program is told `zone` by (`TZ`). None where it has no name, or `zones` has no file of that name:
+/// a program would then show the name's first word and count in UTC.
+fn zone_name(zone: &TimeZone, zones: &Path) -> Option<String> {
+    let name = zone.iana_name()?;
+    zones.join(name).is_file().then(|| name.to_string())
+}
+
+/// The first of the words: the agent, its time zone, and what the turn may do and is given.
+fn first_words(
+    agent: &AgentEntry,
+    zone: Option<&str>,
+    access: Access,
+    with_messages: bool,
+    with_ask: bool,
+) -> String {
     let mut built_for = fence_of(agent);
+    // A program has its variables from its start: another zone is a new one.
+    if let Some(zone) = zone {
+        built_for.push_str(&format!(" in the time zone {zone}"));
+    }
     match access {
         Access::Writes => {}
         Access::Reads => built_for.push_str(" with the work read-only"),
@@ -105,7 +128,8 @@ impl Engine {
         // given, with no place on its list if the agent has none.
         let messages = self.workroom_server_for(task_id);
         let (with_messages, with_ask) = (self.messaging_for(task_id), self.asks_here(task_id));
-        let mut built_for = first_words(&agent, access, with_messages, with_ask);
+        let zone = zone_name(&TimeZone::system(), Path::new(ZONES));
+        let mut built_for = first_words(&agent, zone.as_deref(), access, with_messages, with_ask);
         // The program reads its list of tools and its notes as it starts: a change of what it may look up is a new
         // start.
         match self.web_for(task_id) {
@@ -169,6 +193,7 @@ impl Engine {
             pi_thinks,
             pi_told,
             built_for,
+            zone,
             dir: self.home.join("sessions").join(format!("s{sid}")),
             login: self.home.join("login").join(format!("s{sid}")),
         })
@@ -273,5 +298,53 @@ impl Engine {
         });
         lock(&self.live).insert(sid, live.clone());
         live
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_agent_is_told_a_zone_that_has_a_name_and_a_file() {
+        let zones = std::env::temp_dir().join(format!("wr-zones-{}", std::process::id()));
+        std::fs::create_dir_all(zones.join("Europe")).unwrap();
+        std::fs::write(zones.join("Europe/Berlin"), "").unwrap();
+        let name = |zone: &TimeZone| zone_name(zone, &zones);
+        let berlin = TimeZone::get("Europe/Berlin").unwrap();
+        assert_eq!(name(&berlin).as_deref(), Some("Europe/Berlin"));
+        let rule = TimeZone::posix("EST5EDT,M3.2.0,M11.1.0").unwrap();
+        assert_eq!(name(&rule), None);
+        assert_eq!(name(&TimeZone::unknown()), None);
+        let tokyo = TimeZone::get("Asia/Tokyo").unwrap();
+        assert_eq!(name(&tokyo), None, "the folder has no such file");
+        let _ = std::fs::remove_dir_all(&zones);
+    }
+
+    #[test]
+    fn another_time_zone_is_another_sandbox() {
+        let agent = AgentEntry {
+            id: "claude".into(),
+            kind: AgentKind::Claude,
+            args: vec![],
+            program: "/usr/local/bin/claude".into(),
+            program_named: "/usr/local/bin/claude".into(),
+            login_file: None,
+            egress: vec![],
+            commands_egress: vec![],
+            extra_ro: vec![],
+            tools: vec![],
+            user_home: None,
+            rules: agent::rules::Rules::default(),
+            kept: vec![],
+            server: None,
+            mcp: vec![],
+            hermes: None,
+            pi: None,
+        };
+        let words = |zone| first_words(&agent, zone, Access::Writes, false, false);
+        assert_eq!(words(Some("Asia/Tokyo")), words(Some("Asia/Tokyo")));
+        assert_ne!(words(Some("Asia/Tokyo")), words(Some("Europe/Berlin")));
+        assert_ne!(words(Some("Asia/Tokyo")), words(None));
     }
 }

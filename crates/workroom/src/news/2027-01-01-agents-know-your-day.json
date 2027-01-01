@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "12:49",
+  "kind": "fixed",
+  "title": "Agents know what day it is where you are",
+  "body": "An agent in a sandbox counted in UTC, so \"today\" could be yesterday or tomorrow for you. It now uses the time zone Workroom runs in, where the computer has a name for it. A project's check still counts in UTC there.",
+  "open": "",
+  "moved": []
+}

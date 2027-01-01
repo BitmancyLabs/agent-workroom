@@ -25,6 +25,11 @@ impl Engine {
         for (name, value) in agent.kind.env() {
             env.insert(name.to_string(), value.to_string());
         }
+        // The person's day and time. Only an agent is told: a sandbox for a check or the setup counts in UTC, so that
+        // its result is the same on every computer.
+        if let Some(zone) = &making.zone {
+            env.insert("TZ".into(), zone.clone());
+        }
         // Claude Code keeps its sign-in in this folder, apart from its settings: the person's own, with the lock their
         // other sessions take to renew it.
         let own_sign_in = agent.login_file.as_ref().filter(|_| claude && is_open);
