@@ -299,7 +299,7 @@ impl Engine {
         // The command runs on the commit, not on the worktree, as the project's check does: what an agent or a
         // tool left in the worktree and did not commit never reaches it.
         let key = command_copy(task_id);
-        let copy = match self.check_copy(&key, worktree, head, true) {
+        let copy = match self.check_copy(&key, worktree, head, check::Holds::Earlier) {
             Ok(copy) => copy,
             Err(e) => {
                 return failed(format!(
@@ -371,8 +371,9 @@ impl Engine {
         ran
     }
 
-    /// Stop the command a task's workflow runs now, or its wait for a place. Returns whether there was one.
-    pub(in crate::engine) fn stop_command(&self, task_id: i64) -> R<bool> {
+    /// Stop the command a task's workflow runs now, or its wait for a place. Returns which it was (a key of
+    /// [`stopped`]), when there was one.
+    pub(in crate::engine) fn stop_command(&self, task_id: i64) -> R<Option<&'static str>> {
         if !self.command_told_to_stop(task_id) {
             return self.stop_command_wait(task_id);
         }
@@ -382,21 +383,27 @@ impl Engine {
                 f["running"]["again"] = json!(false);
             }
         });
+        // Asked once: it may end now, and all three are to say the same.
+        let (what, kept, said) = if self.is_making(task_id) {
+            (
+                stopped::MADE_FILES,
+                "made_files",
+                "Stop asked by a person. The command that writes files again is ended.",
+            )
+        } else {
+            (
+                stopped::COMMAND,
+                "run_command",
+                "Stop asked by a person. The workflow's command is ended.",
+            )
+        };
         self.happened(
             "person",
             "workflow.stop",
             &subject(task_id),
-            json!({"what": if self.is_making(task_id) { "made_files" } else { "run_command" }}),
+            json!({ "what": kept }),
         );
-        self.tell(
-            task_id,
-            0,
-            if self.is_making(task_id) {
-                "Stop asked by a person. The command that writes files again is ended."
-            } else {
-                "Stop asked by a person. The workflow's command is ended."
-            },
-        );
-        Ok(true)
+        self.tell(task_id, 0, said);
+        Ok(Some(what))
     }
 }

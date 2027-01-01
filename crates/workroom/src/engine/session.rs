@@ -147,10 +147,12 @@ impl Engine {
             h.held.remove(&perm_id);
             (!response.is_null()).then(|| (response.to_string(), h.stdin.clone()))
         };
-        // ACP has no place for the person's words with a refusal (above): they go to the agent as the person's next
+        // ACP has no place for the person's words with a refusal (above; the answer to one of Workroom's own tools has,
+        // and holds them already): they go to the agent as the person's next
         // message instead, waiting in the box like one written while the turn runs, so the agent hears them. Put in
         // the box before the no goes: an agent that ends its turn on the no at once finds them waiting.
-        let acp_note = decision == "deny" && !message.is_empty() && tool.starts_with("acp:");
+        let acp_note =
+            decision == "deny" && !message.is_empty() && tool.starts_with("acp:") && sent.is_some();
         if acp_note {
             self.refusal_note_next(task_id, &p, &message);
         }

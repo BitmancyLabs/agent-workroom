@@ -8,14 +8,46 @@ pub fn runs_command(tool: &str) -> bool {
     tool == "Bash" || tool == "acp:execute"
 }
 
+/// The tool an agent asks to run a command with. An "always allow" is for one tool, by its name here.
+pub fn command_tool(protocol: crate::kinds::Protocol) -> &'static str {
+    use crate::kinds::Protocol as P;
+    match protocol {
+        P::ClaudeStream => "Bash",
+        P::Acp => "acp:execute",
+    }
+}
+
 /// The command a request runs, when its tool runs one, as a shell line: Claude Code's `Bash` gives it as `command`,
 /// and an ACP agent's `execute` call as `command`, a string or a list of words. A list is one program and its words,
 /// run as they are: it becomes the line that runs exactly those words, each quoted where the shell would read more
 /// into it (`quote_word`). So a `;` or `|` given as a word of its own is a word, never the end of a command, and the
 /// rules judge the one program the list runs (`["find", ".", ";", "ls", "-delete"]` is `find . ';' ls -delete`).
+/// Where `args` stands beside `command`, they are its words, as far as they are plain.
 pub fn command_of(tool: &str, input: &serde_json::Value) -> Option<String> {
     if !runs_command(tool) {
         return None;
+    }
+    use serde_json::Value;
+    match (&input["command"], &input["args"]) {
+        (_, Value::Null) => {}
+        (_, Value::Array(more)) if more.is_empty() => {}
+        // One program, and its words beside it. Who runs them may hand them to a shell or not, so only what is the same
+        // either way is read: words that no shell makes more of, or a shell and its line.
+        (Value::String(program), Value::Array(more)) => {
+            let words: Vec<Value> = std::iter::once(Value::from(program.as_str()))
+                .chain(more.iter().cloned())
+                .collect();
+            let plain = |(i, w): (usize, &Value)| {
+                let w = w.as_str()?;
+                (quote_word(w, i == 0) == w).then(|| w.to_string())
+            };
+            return shell_line(&words).or_else(|| {
+                let words: Option<Vec<String>> = words.iter().enumerate().map(plain).collect();
+                words.map(|w| w.join(" "))
+            });
+        }
+        // Words that could belong to it in more than one way.
+        _ => return None,
     }
     match &input["command"] {
         serde_json::Value::String(s) => Some(s.clone()),
@@ -84,9 +116,11 @@ const SHELL_SPECIAL: [char; 14] = [
     ';', '&', '|', '`', '$', '<', '>', '(', ')', '{', '}', '\\', '\n', '\r',
 ];
 
-/// Is `command` one simple command, with nothing in it that a prefix could not see?
+/// Is `command` one simple command, with nothing in it that a prefix could not see? The shell parts words at a space
+/// and a tab alone: any other space or control character is part of a word, and looks like its end.
 pub fn is_simple(command: &str) -> bool {
-    !command.trim().is_empty() && !command.contains(SHELL_SPECIAL)
+    let unseen = |c: char| (c.is_whitespace() || c.is_control()) && !matches!(c, ' ' | '\t');
+    !command.trim().is_empty() && !command.contains(SHELL_SPECIAL) && !command.contains(unseen)
 }
 
 /// Does `command` start with the words of `prefix`, whole words, and is it one simple command?
@@ -410,8 +444,15 @@ pub fn runs_any_code(program: &str) -> bool {
         "time",
         "command",
         "builtin",
+        "expect",
     ]
     .contains(&base.to_ascii_lowercase().as_str())
+}
+
+/// Is `program` a `make`, which takes variables among its words?
+pub(super) fn makes(program: &str) -> bool {
+    let name = program.rsplit('/').next().unwrap_or(program);
+    matches!(name, "make" | "gmake")
 }
 
 /// A word that could be a script or a module's name: no option, nothing the shell would make more of.
@@ -564,6 +605,24 @@ const STARTERS: &[Starter] = &[
     starter(&["pdm", "run"]),
     starter(&["pipenv", "run"]),
     starter(&["hatch", "run"]),
+    starter(&["bundle", "exec"]),
+    // What puts a program in another place, under other limits, or under watch.
+    starter(&["busybox"]),
+    starter(&["strace"]),
+    starter(&["unshare"]),
+    starter(&["setpriv"]),
+    starter(&["systemd-run"]),
+    Starter {
+        flags: &["-a", "--auto-servernum"],
+        ..starter(&["xvfb-run"])
+    },
+    starter(&["fakeroot"]),
+    starter(&["prlimit"]),
+    starter(&["valgrind"]),
+    Starter {
+        leading: 1,
+        ..starter(&["chroot"])
+    },
     Starter {
         with_word: &["-n", "--name", "-p", "--prefix"],
         ..starter(&["conda", "run"])
@@ -571,12 +630,12 @@ const STARTERS: &[Starter] = &[
 ];
 
 /// Programs whose words are shell code, whatever they are: nothing after them names one program.
-const SHELL_CODE: [&str; 3] = ["eval", "watch", "script"];
+const SHELL_CODE: [&str; 4] = ["eval", "watch", "script", "parallel"];
 
 /// Where the program of a command's `words` is, past the programs that only start the next one (`STARTERS`), their
 /// options, and the variables set for it (`A=1`, `env A=1`): the index of its first word, or the number of words
 /// when they end before one. None when a starter's words could not be read through: an option this check does not
-/// know, or words that are shell code (`eval`, `watch`, `script`).
+/// know, or words that are shell code (`eval`, `watch`, `script`, `parallel`).
 /// How many words a prefix has, and its program, when it names a program alone, with no subcommand after it (`make`,
 /// `timeout 10 make`); None when it names more (`cargo test`) or cannot be read through.
 pub(super) fn lone_program(prefix: &str) -> Option<(usize, &str)> {

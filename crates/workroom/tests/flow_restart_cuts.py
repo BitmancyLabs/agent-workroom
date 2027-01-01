@@ -1,7 +1,7 @@
 """The flow check's `restart_cuts` part, in a Workroom of its own: `flow.py WORKROOM --only restart_cuts` runs it alone.
 What the parts share is in flowlib.py."""
 import http.client, pathlib, shutil, signal, subprocess
-from flowlib import at_gate, check, CONSENT, GATE, idle, new_repo, open_gate, says, until, Workroom, WORKROOM
+from flowlib import at_gate, check, CONSENT, FAKE_ACP, GATE, idle, new_repo, open_gate, says, until, Workroom, WORKROOM
 
 # Seconds each minute of the settings lasts in this part's Workroom, and the minutes a restart waits for commands.
 MINUTE, WAIT = 2, 2
@@ -19,7 +19,8 @@ def restart_cuts(base, others):
         cfg = base / "rc-settings" / "config.toml"
         cfg.parent.mkdir(parents=True)
         # The second line is a setting an earlier version had: a file that still holds it is read, and it does nothing.
-        cfg.write_text(f"[restart]\nwait_minutes = {WAIT}\nwait_longer_minutes = 10\n")
+        cfg.write_text(f"[restart]\nwait_minutes = {WAIT}\nwait_longer_minutes = 10\n\n"
+                       f'[agent]\nkinds = "other"\n\n[accounts.other]\nkind = "acp"\nprogram = "{FAKE_ACP}"\nargs = "acp"\n')
         # The programs in a folder of their own, so that an update can replace them under the running Workroom.
         there = base / "rc-program"; there.mkdir()
         from_ = pathlib.Path(WORKROOM).parent
@@ -91,6 +92,12 @@ def restart_cuts(base, others):
         at_gate(h, gate)
         check(states(v) == ["done"] and "started meanwhile" in says(v),
               "before the restart is asked for, a turn and a check start in sandboxes of the program this Workroom started with", str(v["turns"])[:300])
+        # An agent other than Claude Code: Workroom's program holds the Node debugger's port in its sandbox and then
+        # becomes the agent, so with the installed file shown there the agent would not start.
+        other = h.new_task(p, "say the other agent started", title="Other", kind="other", start=True)
+        v = h.wait(other, lambda v: idle(v) and v["turns"])
+        check(states(v) == ["done"] and "the other agent started" in "\n".join(says(v)).splitlines(),
+              "and so does a turn of an agent that is not Claude Code, whose sandbox is shown this start's own Workroom too", str(v["turns"])[:600] + str(notes(v))[-600:])
         w = h.ok("POST", "/api/restart", {"wait_minutes": 30})["restart"]["waiting"]
         work = {x["task"]: x for x in w["at_work"]}
         check(w["until"] - w["since"] == 30 * MINUTE and w["update"] is True and work[long]["cuts"] == 3 and work[long]["waited"] is False

@@ -151,7 +151,10 @@ def database_copy(base, others):
     code, text = run("database", "put-back", name)
     check(code == 0 and "After the copy" in text and "Nothing was changed yet" in text and f"put-back {name} --yes" in text and data() == before
           and record.read_bytes() == entries, "without --yes it says what would be lost and changes nothing", text)
-    code, text = run("database", "put-back", name, "--yes")
+    # The start that waits looks at the database again and again, and none is put back in the moment of a look.
+    tries = []
+    until(lambda: tries.append(run("database", "put-back", name, "--yes")) or "still running" not in tries[-1][1], "a moment between two looks", 20, 0.05)
+    code, text = tries[-1]
     check(code == 0 and "Put back" in text and "To undo this" in text, "with --yes the copy is put back", text)
     aside = re.search(r"put-back (\S+-aside\.db)", text).group(1)
     # Its version is one from before the change, so this start copies and changes it again.

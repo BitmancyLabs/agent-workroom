@@ -1,4 +1,4 @@
-import { reloadSoon } from "./appState";
+import { loadState } from "./appState";
 import { api, type ApiError } from "./call";
 import { loadConsent } from "./consent";
 import { onKeyNotice } from "./keyNotice";
@@ -39,7 +39,7 @@ export async function act<T>(fn: () => Promise<T>, okText?: string | null): Prom
     if (err.status === 409 && /Before you start/.test(err.message)) loadConsent().catch(() => {});
     return null;
   } finally {
-    reloadSoon();
+    void loadState().catch(() => {});
     void queryClient.invalidateQueries({ queryKey: ["task"] });
   }
 }

@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "06:55",
+  "kind": "fixed",
+  "title": "A press on a waiting message never reaches another one",
+  "body": "When a waiting message has gone already, a press on it in a page that is not up to date no longer sends, moves, changes or removes a different message.",
+  "open": "",
+  "moved": []
+}
