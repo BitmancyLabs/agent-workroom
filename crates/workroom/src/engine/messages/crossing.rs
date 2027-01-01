@@ -13,7 +13,6 @@
 //! Area: Team.
 
 use super::*;
-use crate::agent_files::notes;
 use crate::settings::MESSAGES_REACH;
 
 /// How many messages to other projects one turn may ask to send, and how many of one task's may wait for the person.
@@ -218,7 +217,7 @@ impl Engine {
         let me = caller.task_id;
         let reply_to = args["reply_to"].as_i64().unwrap_or(0);
         // What the person reads is what is kept and given: nothing in it that they would not see.
-        let text = notes::written_out(text);
+        let text = crate::unseen::written_out(text);
         if text.chars().count() > MAX_CHARS {
             return Err(no(
                 400,
@@ -226,7 +225,7 @@ impl Engine {
             ));
         }
         let named = match reply_to {
-            0 => redact(&notes::written_out(&plain_line(&args["project"]))).into_owned(),
+            0 => redact(&crate::unseen::written_out(&plain_line(&args["project"]))).into_owned(),
             _ => String::new(),
         };
         if named.chars().count() > MAX_NAMED {

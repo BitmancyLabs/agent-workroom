@@ -319,7 +319,8 @@ impl Engine {
                     .as_str()
                     .and_then(|s| serde_json::from_str::<Value>(s).ok())
                     .unwrap_or(Value::Null);
-                w["what"] = json!(summarize(w["tool"].as_str().unwrap_or(""), &input));
+                let tool = w["tool"].as_str().unwrap_or("");
+                w["what"] = json!(called(tool, &input).unwrap_or_else(|| summarize(tool, &input)));
                 let task_id = w["task_id"].as_i64().unwrap_or(0);
                 let allowed = allowed_of
                     .entry(task_id)

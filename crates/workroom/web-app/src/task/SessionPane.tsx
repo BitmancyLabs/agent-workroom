@@ -12,6 +12,8 @@ import { commandAwaited } from "../lib/workflows";
 import { AsideButton } from "../shell/AsideButton";
 import { AgentOff } from "./AgentOff";
 import { AskCard } from "./Asks";
+import { Says } from "./WaitCard";
+import { WRITTEN_OUT, writtenOut } from "../lib/unseen";
 import { WriteOnceKept } from "./AttemptLine";
 import { AttachedChip, BlockView } from "./Conversation";
 import { STREAM_KINDS, type Block, type Ev, type nowDoing } from "./conversation";
@@ -128,7 +130,10 @@ function useScrolled(box: RefObject<HTMLDivElement | null>, { hidden, blocks, ea
   return { asks, still };
 }
 
-const OwnText = ({ task }: { task: any }) => <div className="say prompt-preview" data-entry="0">{task.prompt ?? ""}</div>;
+function OwnText({ task }: { task: any }) {
+  const own = String(task.prompt ?? ""), out = writtenOut(own);
+  return <div className="say prompt-preview" data-entry="0">{out}{out === own ? null : <Says data-written-out>{WRITTEN_OUT}</Says>}</div>;
+}
 
 /** A task nobody has begun: what it waits for, and its text. */
 function NotBegun({ v }: { v: any }) {

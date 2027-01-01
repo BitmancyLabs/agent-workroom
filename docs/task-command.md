@@ -318,6 +318,12 @@ Every change is sent as JSON, also one with no body:
 curl http://127.0.0.1:7480/api/tasks/12/start -H 'content-type: application/json' -d '{}'
 ```
 
+## What doesn't show
+
+Characters that nobody sees, or that change the order in which others are read, are written out by name (`<U+202E>`) in
+what an agent or a person wrote, as on the page. In what an agent asks to do, `show` also says that it did. What a
+program printed comes without them.
+
 ## What it does not do
 
 - **Discard, archive:** on the page.

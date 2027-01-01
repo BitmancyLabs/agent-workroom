@@ -92,7 +92,7 @@ def note_origins(base, others):
     check((o["by"], o["task"], o["title"], o["old"], o["after"]) == ("agent", prices, "Price list 2027", False, "") and abs(o["ts"] - time.time()) < 60,
           "the page has the agent's task, its title and the time", json.dumps(o))
     check(f'; written by the agent on task {prices} "Price list 2027", {wrote}): "Prices go up in May."' in line
-          and f'[Workroom, of prices.md: written by the agent on task {prices} "Price list 2027", {wrote}. {ACCOUNT}' in read and read.rstrip().endswith("\n\nPrices go up in May."),
+          and f'[Workroom, of prices.md: written by the agent on task {prices} "Price list 2027", {wrote}. {ACCOUNT}' in read and "ends it]\nPrices go up in May.\n[End of prices.md " in read,
           "memory_list and memory_read say it, before the note's own words, and that it is the agent's account", line + "\n" + read)
     check(abs(at - time.time()) < 60 and ACCOUNT in told and f"Its index, MEMORY.md (by the agent on task {prices}, {index}):" in told and "by agents: prices.md" in told
           and told.index("by agents: prices.md") < told.index("Its index"), "and so does the start of a turn, before the notes' text", told[:1500])

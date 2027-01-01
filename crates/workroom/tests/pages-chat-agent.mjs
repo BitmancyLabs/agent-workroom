@@ -1,5 +1,5 @@
 // seconds: 35
-// fits: crates/workroom/web-app/src/views/NewTask.tsx crates/workroom/web-app/src/pages/Agents.tsx crates/workroom/src/engine/chats.rs
+// fits: crates/workroom/web-app/src/views/NewTask.tsx crates/workroom/web-app/src/lib/newTaskRuns.ts crates/workroom/web-app/src/pages/Agents.tsx crates/workroom/src/engine/chats.rs
 // A quick chat is held with one of the person's own named agents (a copywriter), not only with an agent program: from the
 // agent's own page, or picked in the form. It is told that agent's instructions and answers by its name; made into a task,
 // the task is that agent's too.

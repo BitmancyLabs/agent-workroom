@@ -9,6 +9,7 @@ import { useHere } from "../lib/here";
 import { Markdown } from "../lib/Markdown";
 import { toast } from "../lib/toast";
 import { useOpenTask } from "../lib/openTask";
+import { writtenOut } from "../lib/unseen";
 import { CardButton, Fold, FromTask, MD_IN_CARD, WaitCard } from "./WaitCard";
 
 export const proposalsOf = (st: any): any[] => st?.proposals ?? [];
@@ -57,7 +58,7 @@ export function ProposalCard({ p, st }: { p: any; st: any }) {
   return (
     <WaitCard className="proposal" data-proposal={p.id} data-task={p.from_task} tone="blue" icon={Lightbulb} kind={p.goal ? "Request to a goal" : "Proposed task"}
       project={nameOf(home)} ts={p.ts} title={p.title}
-      from={<><FromTask className="proposal-open" id={p.from_task} title={p.from_title} />{p.project_named && String(p.project_id) !== project ? ` · it named “${p.project_named}”` : ""}</>}
+      from={<><FromTask className="proposal-open" id={p.from_task} title={p.from_title} />{p.project_named && String(p.project_id) !== project ? ` · it named “${writtenOut(p.project_named)}”` : ""}</>}
       actions={<>
         <CardButton main className="proposal-start" disabled={busy} onClick={() => void start()}>Start it</CardButton>
         <CardButton className="proposal-dismiss" disabled={busy} onClick={() => void dismiss()}>Dismiss</CardButton>

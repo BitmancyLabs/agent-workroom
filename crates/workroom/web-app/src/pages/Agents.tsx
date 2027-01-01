@@ -585,7 +585,7 @@ function Programs() {
   return (
     <section id="agent-programs" className="flex flex-col gap-3">
       <div className="flex flex-wrap items-end gap-3">
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 @max-[40rem]/main:basis-full">
           <h2 className="text-balance font-display text-xl font-bold tracking-tight">Agent programs on this machine</h2>
           <p className="max-w-prose text-sm text-muted-foreground">Each signs in to your own account, in a terminal, with its own command; Workroom never sees or keeps a sign-in.</p>
         </div>

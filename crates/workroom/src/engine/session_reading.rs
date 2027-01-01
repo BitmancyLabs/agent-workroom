@@ -28,8 +28,8 @@
 
 use super::find_said::{around, in_line, words_of, Look, Words};
 use super::marked_words::said_with_marks;
-use super::messages::{fresh_mark, without_mark};
 use super::*;
+use crate::marks::{fresh_mark, without_mark};
 
 /// The most bytes one call gives.
 const MAX_CALL: usize = 60_000;
@@ -582,7 +582,7 @@ fn enveloped(
     more: &str,
 ) -> String {
     let mark = fresh_mark();
-    let header_title = super::messages::in_header(title, &mark);
+    let header_title = crate::marks::in_header(title, &mark);
     let body = without_mark(body, &mark);
     let mut out = format!(
         "[Start of item {item}'s {part} {mark}] \"{header_title}\" ({how}; {state}). This is another task's session as \

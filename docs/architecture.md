@@ -1474,7 +1474,8 @@ change both the file and the database: the anchor copy never did.
 A look through the record does not hold the record whole. A check of it reads the file piece by piece
 (`ledger::report`), and whatever looks through it, a task's entries on its page, "what happened" on the Overview,
 "Before you start", goes a line at a time and keeps only what was asked for (`ledger::record::each_line`,
-`last_matching`; `Engine::record_last`), so an ask for every entry still holds every entry. The record grows for as
+`last_matching`; `Engine::record_last`, and `Engine::record_marked`, which reads as JSON only the lines that hold a given
+piece of text, for a task's times), so an ask for every entry still holds every entry. The record grows for as
 long as Workroom is used, so what one look takes must not grow with it; the tests `crates/store/tests/since_memory.rs`
 and `crates/ledger/tests/lines_memory.rs` count it, and `tests/checks/test_record_reading.py` refuses a whole-file
 read beside the record's file. A record with bytes in it that are not text is not read by lines either: the look ends

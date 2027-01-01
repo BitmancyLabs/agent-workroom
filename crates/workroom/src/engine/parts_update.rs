@@ -1,4 +1,4 @@
-//! Update of a task that changes several projects (`tasks.rs`, `update_now`): the newest files of each other project come
+//! Update of a task that changes several projects (`updating.rs`, `bring_in`): the newest files of each other project come
 //! into the task's copy of it, as its own project's do into its own.
 //!
 //! What both sides changed in lines is the agent's to combine, in all the projects at once, in one turn; its end concludes

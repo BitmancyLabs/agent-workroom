@@ -14,7 +14,8 @@ const WORKROOM_COMMANDS: [string, string][] = [["finish", "Add the task's work t
   ["update", "Bring what changed in the base into the task's work copy"], ["stop", "Stop the agent's turn"], ["start", "Start the agent"]];
 const MODE_WORDS: Record<string, [string, string]> = { ask: ["Asks before edits", "Every change to a file waits for you"], "accept-edits": ["Edits go ahead", "Changes its copy freely; commands still follow your rules"],
   plan: ["Plan first", "Reads and proposes; changes no file until you switch"] };
-const MODE_ICON: Record<string, string> = { ask: "◐", "accept-edits": "●", plan: "◇" };
+// By the words, not the mode: on a phone the picture may stand alone, and a rule for edits wins over the mode.
+const MODE_ICON: Record<string, string> = { "Asks before edits": "◐", "Edits go ahead": "●", "Plan first": "◇", "No edits": "⊘" };
 const MODE_SHORT: Record<string, string> = { "Asks before edits": "Asks first", "Edits go ahead": "Edits go", "Plan first": "Plan" };
 
 // ---- what the task's agent said of itself
@@ -146,7 +147,7 @@ const refusedByRules = (rules: Rules, mode: string) => mode === "accept-edits" &
 function modeButton(rules: Rules, taskMode: string): View["mode"] {
   const mode = refusedByRules(rules, taskMode) ? "ask" : taskMode;
   const words = modeWords(rules, mode);
-  return { ico: MODE_ICON[mode] ?? "◐", words, short: MODE_SHORT[words] ?? "", cls: modeClass(rules, mode), title: "How the agent works in this task. Your rules in Settings still win." };
+  return { ico: MODE_ICON[words] ?? "◐", words, short: MODE_SHORT[words] ?? "", cls: modeClass(rules, mode), title: "How the agent works in this task. Your rules in Settings still win." };
 }
 // A rule that lets edits go ahead, or refuses them, is said instead of the mode; but Plan first is said as it is.
 function modeWords(rules: Rules, mode: string): string {
@@ -159,7 +160,7 @@ function modeClass(rules: Rules, mode: string): string {
   return mode === "accept-edits" || rules.edits === "allow" ? "edits" : "";
 }
 function modeMenu(rules: Rules, taskMode: string, whose: string): View["modeMenu"] {
-  const choice = (mode: string): Choice => ({ value: mode, ico: MODE_ICON[mode], name: MODE_WORDS[mode][0], on: taskMode === mode,
+  const choice = (mode: string): Choice => ({ value: mode, ico: MODE_ICON[MODE_WORDS[mode][0]], name: MODE_WORDS[mode][0], on: taskMode === mode,
     disabled: refusedByRules(rules, mode), sub: modeChoiceWords(rules, mode) });
   return { head: `How ${whose || "the agent"} works · your rules in Settings still win`, items: ["ask", "accept-edits", "plan"].map(choice) };
 }
