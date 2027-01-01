@@ -35,6 +35,8 @@ This repository is public from the first push, and it is being filled piece by p
   `PART(base, others)` in `flow_PART.py`. When it takes more than a few seconds, a line `# seconds: N` right above that
   function (`// seconds: N` at the top of a page test) says so, and CI's shares are split by it. When no source file has
   the test's name, a line `# fits: FILE...` (`// fits:` in a page test) says which files it tests, for the quick check.
+  CI runs a new or changed one several times on the pull request, and one failure fails it: commit, then `make test-fresh`
+  does the same in a clone.
 - A test waits for the thing itself, never for a time that is long enough: the stand-in agent goes on from `waitfor go`
   when the test calls `h.go(task)` (`w.go(id)` in a page test), a command from `GATE` at `open_gate(h)`, and a debug build
   takes shorter limits from the test (`crates/workroom/src/test_hooks.rs`). A fixed sleep is only for what must *not*

@@ -134,6 +134,9 @@ step, an event numbered outside its lock).
   hold up everybody's changes. One that passed only then is named in a warning on the run's page, and goes on the list too.
   A flow check whose words were read and are not about the sandbox, sign-in or permissions stands in
   `scripts/second_go_read.txt`.
+- A flow part or page test whose own file a change adds or alters runs up to ten times on its pull request, many at once,
+  and fails it when it fails even once (`make test-fresh`, `scripts/fresh_tests.py`). Find what it waits for too short or
+  reads too early before you change it. The first walk is not tried so, and tests for which there is no time are named on the run's page.
 - Take a check off the list in the pull request that fixes it.
 
 Flaky checks with no cause found yet:

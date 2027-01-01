@@ -194,15 +194,18 @@ class FullRunTest(unittest.TestCase):
 
     def test_the_required_check_waits_for_every_job(self):
         checks = self.jobs["checks"]
-        self.assertIn("\n    needs: [names, lint, flow, page, phone, old-git, quick-start]\n", checks)
+        self.assertIn("\n    needs: [names, lint, flow, page, fresh, phone, old-git, quick-start]\n", checks)
+        self.assertIn("\n          FRESH: ${{ needs.fresh.result }}\n", checks)
         self.assertIn("\n    if: always()\n", checks)
         for name in self.LONG:
             self.assertRegex(checks, r"\n          LONG: .*\$\{\{ needs\." + name + r"\.result \}\}", name)
 
-    def verdict(self, full, lint="success", long="success success success success success", names="success", ref="refs/heads/x"):
+    def verdict(self, full, lint="success", long="success success success success success", names="success", ref="refs/heads/x",
+                fresh="success", event="push"):
         script = re.search(r"^        run: \|\n((?:          .*\n|\n)+)", self.jobs["checks"] + "\n", re.M).group(1)
         script = "".join(line[10:] if line.strip() else "\n" for line in script.splitlines(True))
-        env = {"PATH": "/usr/bin:/bin", "FULL": full, "LINT": lint, "LONG": long, "NAMES": names, "GITHUB_REF": ref}
+        env = {"PATH": "/usr/bin:/bin", "FULL": full, "LINT": lint, "LONG": long, "NAMES": names, "GITHUB_REF": ref,
+               "FRESH": fresh, "GITHUB_EVENT_NAME": event}
         # As GitHub runs a step: bash, stopping at the first command that fails.
         return subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True, text=True).returncode
 
@@ -238,6 +241,27 @@ class FullRunTest(unittest.TestCase):
         self.assertEqual(self.verdict("true", names="skipped", ref=check), 0)
         self.assertEqual(self.verdict("true", names="failure", ref=check), 1)
         self.assertEqual(self.verdict("true", names="skipped", ref=check, long="skipped skipped skipped skipped skipped"), 1)
+
+    def test_new_and_changed_tests_are_owed_everywhere_but_in_the_queue_and_on_main(self):
+        condition, = re.findall(r"^    if: (.*)$", self.jobs["fresh"], re.M)
+        self.assertEqual(condition, "${{ github.event_name != 'merge_group' && github.ref != 'refs/heads/main' }}")
+        for event, ref, full, owed in (("pull_request", "refs/pull/343/merge", "false", True), ("pull_request", "refs/pull/343/merge", "true", True),
+                                       ("push", "refs/heads/workroom-check/t12", "true", True), ("workflow_dispatch", "refs/heads/some-branch", "true", True),
+                                       ("merge_group", "refs/heads/gh-readonly-queue/main/pr-343", "true", False), ("push", "refs/heads/main", "false", False)):
+            with self.subTest(event=event, ref=ref):
+                self.assertEqual(event != "merge_group" and ref != "refs/heads/main", owed)
+                said = {r: self.verdict(full, fresh=r, event=event, ref=ref) for r in ("success", "skipped", "failure", "cancelled", "")}
+                self.assertEqual(said, {"success": 0, "skipped": int(owed), "failure": 1, "cancelled": 1, "": 1})
+
+    def test_new_and_changed_tests_are_looked_for_before_the_sandbox_and_the_build(self):
+        steps = SecretJobsRunNoChangeCodeTest.steps(self.jobs["fresh"])
+        at = next(i for i, step in enumerate(steps) if "\n        id: look\n" in step)
+        self.assertEqual(at, 2, "after the checkout and scripts/ci_still_wanted.sh")
+        self.assertIn("names=$(python3 scripts/fresh_tests.py --list)", steps[at])
+        self.assertNotIn("\n        if:", "".join(steps[:at + 1]))
+        for step in steps[at + 1:]:
+            self.assertIn("\n        if: steps.look.outputs.none != 'true'\n", step)
+        self.assertIn("run: make test-fresh", steps[-1])
 
     def test_no_run_vouches_for_another(self):
         """The queue once left out a tree its pull request's run had passed, told by an artifact of that run. A pull
@@ -300,7 +324,7 @@ class RunNobodyWaitsForTest(unittest.TestCase):
 
     def test_the_jobs_that_take_minutes_ask_first(self):
         text = (ROOT / ".github/workflows/ci.yml").read_text()
-        for job in ("lint", "flow", "page", "phone", "old-git", "quick-start"):
+        for job in ("lint", "flow", "page", "fresh", "phone", "old-git", "quick-start"):
             steps = re.search(rf"^  {job}:\n(.*?)(?=^  \S)", text, re.M | re.S)[1].split("\n      - ")[1:]
             after = next(i for i, s in enumerate(steps) if s.startswith("uses: actions/checkout@")) + 1
             self.assertIn("run: scripts/ci_still_wanted.sh", steps[after], job)
