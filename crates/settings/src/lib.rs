@@ -466,6 +466,24 @@ impl Settings {
         Settings::load_from(file_path())
     }
 
+    /// As [`Settings::load`], for a command that may write the file: one found empty may be one that another program is
+    /// just saving, so it is looked at again for two seconds. One that is not there is a computer's first.
+    pub fn load_to_change() -> Result<Settings, String> {
+        Settings::load_to_change_from(file_path())
+    }
+
+    fn load_to_change_from(path: Option<PathBuf>) -> Result<Settings, String> {
+        let begun = std::time::Instant::now();
+        loop {
+            let read = Settings::load_from(path.clone())?;
+            let there = read.path.as_ref().is_some_and(|p| p.exists());
+            if !(there && read.is_blank()) || begun.elapsed().as_secs() >= 2 {
+                return Ok(read);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+
     pub fn load_from(path: Option<PathBuf>) -> Result<Settings, String> {
         path.iter().for_each(|p| basics::paths::in_a_unit_test(p));
         let text = match &path {
@@ -807,6 +825,10 @@ impl Settings {
         }
         let text = match self.is_blank() {
             true => NOTHING_SET.to_string(),
+            // Something is set again: it says so no more.
+            false if self.doc.iter().next().is_some() => {
+                self.doc.to_string().replace(NOTHING_SET, "")
+            }
             false => self.doc.to_string(),
         };
         basics::fsutil::write_atomic(&path, text.as_bytes(), basics::fsutil::WriteOpts::PLAIN)

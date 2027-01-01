@@ -16,8 +16,6 @@ fn drop_shown_logins(home: &Path) {
 
 impl Engine {
     pub fn open(home: PathBuf, cfg: Config) -> Result<Arc<Engine>, String> {
-        // Before all else, so that a change from here on is read: opening the database can take minutes.
-        let seen = Seen::of(&crate::settings::file_path().into_iter().collect::<Vec<_>>());
         for sub in [
             "",
             "sessions",
@@ -65,7 +63,11 @@ impl Engine {
         let reads = Reads::open(&crate::paths::db_file(&home))?;
         let store = Store::open(&crate::paths::db_file(&home))?;
         let recorder = Recorder::open(crate::paths::record_file(&home), store, Waits::default())?;
-        let agents = (seen, Arc::new(agents_now), login_problem);
+        let agents = (
+            cfg.settings_seen.clone(),
+            Arc::new(agents_now),
+            login_problem,
+        );
         let engine = Arc::new(Engine {
             home,
             own_person,

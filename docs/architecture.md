@@ -2025,8 +2025,8 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
   list and no server. An ACP agent is given the same servers in `session/new`. A tool that is gone from the settings, or whose program is not there, stops the task: it is not run
   with fewer.
 - **A settings file caught while it is being saved is not taken.** Many editors empty the file and then write it, so a
-  blank or missing one is taken only once it has stood so for two seconds, and one that changes while it is read is read
-  again (`engine/half_saved.rs`). Until then the settings from before hold, nothing is taken back, and a save on the page
+  blank or missing one is taken only when it is still so two seconds after it was first found, and one that changes while it
+  is read is read again (`engine/half_saved.rs`). Until then the settings from before hold, nothing is taken back, and a save on the page
   is refused. Workroom writes the file in one step, and one with nothing set holds a comment.
 - **An "always allow" holds for what a tool was.** A change or removal of a tool, on the page or in the file (seen
   when Workroom next reads it), takes out every "always allow" for its tools, and the ACP agents' answers by kind of

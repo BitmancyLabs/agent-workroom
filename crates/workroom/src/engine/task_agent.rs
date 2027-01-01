@@ -38,6 +38,20 @@ impl Engine {
         self.login_in_org(account, &self.org_of_project(&project))
     }
 
+    /// The agents as good settings have them, and which of their words are none of the setting's.
+    fn agents_of(
+        &self,
+        settings: &crate::settings::Settings,
+        projects: &[PathBuf],
+    ) -> Result<(crate::settings::Agents, Option<String>), String> {
+        crate::settings::check_all(settings, None)?;
+        let user_home = crate::paths::user_home();
+        let agents = crate::settings::Agents::of(settings, user_home.as_deref(), &self.home)?;
+        // The projects this Workroom knows, besides the file's own: no login folder is in one.
+        crate::settings::logins_outside(&agents, projects)?;
+        Ok((agents, crate::settings::word_warnings(settings)))
+    }
+
     /// Every agent as the settings file says now. The file is read again when it has changed since the last read,
     /// whoever changed it (this page, `workroom config`, a text editor), so a change needs no restart: a turn that
     /// starts after it runs with it. A file that cannot be used leaves the agents as they were, and says why
@@ -58,6 +72,7 @@ impl Engine {
             let now = lock(&self.agents);
             if now.0 == seen {
                 let agents = now.1.clone();
+                self.half_saved.over();
                 // The agents' lock first: the one that takes back asks for the agents too.
                 drop(now);
                 self.taking_back.wait();
@@ -89,22 +104,13 @@ impl Engine {
         };
         let seen = Seen::of(&file);
         if now.0 == seen {
+            self.half_saved.over();
             return now.1.clone();
         }
-        let read = crate::settings::Settings::load();
-        // Caught while it is being saved: nothing of it is taken, and the next call reads it again.
-        let blank = read.as_ref().is_ok_and(|s| s.is_blank());
-        if Seen::of(&file) != seen || self.half_saved.waits(blank) {
+        let Some(read) = self.half_saved.read_whole(&file, &seen) else {
             return now.1.clone();
-        }
-        let user_home = crate::paths::user_home();
-        let read = read.and_then(|s| {
-            crate::settings::check_all(&s, None)?;
-            let agents = crate::settings::Agents::of(&s, user_home.as_deref(), &self.home)?;
-            // The projects this Workroom knows, besides the file's own: no login folder is in one.
-            crate::settings::logins_outside(&agents, &projects)?;
-            Ok((agents, crate::settings::word_warnings(&s)))
-        });
+        };
+        let read = read.and_then(|s| self.agents_of(&s, &projects));
         now.0 = seen;
         let read_anew = read.is_ok();
         let mut changed_tools = Vec::new();

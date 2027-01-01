@@ -234,10 +234,7 @@ impl Engine {
             subject,
             mut detail,
         } = change;
-        // Read while another program saved the file: to write it now would lose all else that is in it.
-        if before.is_blank() && !self.agents().of_blank {
-            return Err(no(409, "not saved: another program is saving the settings file just now. Try again in a moment"));
-        }
+        self.not_half_saved(before)?;
         settings::check_all(after, check_key)
             .map_err(|why| no(400, format!("not saved: {why}")))?;
         before_write(&mut detail)?;

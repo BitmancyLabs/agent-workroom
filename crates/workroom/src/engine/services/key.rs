@@ -228,7 +228,7 @@ impl Engine {
     /// the one the person gave it for. Why not, when it could not be done.
     fn no_keys_for(self: &Arc<Self>, org: &str) -> R<()> {
         let _one = lock(&SAVING_SETTINGS);
-        for id in Settings::load().map_err(unusable)?.mcp_ids() {
+        for id in self.settings_to_act_on()?.mcp_ids() {
             let before = Settings::load().map_err(unusable)?;
             let Some(mut text) = before.mcp_text(&id) else {
                 continue;
