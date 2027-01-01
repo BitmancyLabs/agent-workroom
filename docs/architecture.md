@@ -585,7 +585,10 @@ copy of your files. What it wrote comes back through one checked path, and you r
    ([below](#scratch-files)).
    A project whose lists pin Python packages (`requirements*.txt`, `uv.lock`) can have them downloaded once, by the
    person's press of Download packages (`engine/packages.rs`): on this machine, for the Python the sandbox runs, only
-   the prebuilt files the lists name, their hashes checked, so nothing of the project runs; into a folder beside
+   the prebuilt files the lists name, their hashes checked, so nothing of the project runs: pip is given a list Workroom
+   writes from the project's, of package names and versions only (`engine/packages/lists.rs`), works in an empty
+   folder, and finds no program or module that is a project's own. A line that names a folder, an address or another index is left out, and the person is told which; a list
+   that names an index in place of pip's own is downloaded once that is pip's own on this computer. All goes into a folder beside
    Workroom's data folder (never in it), shown read-only at its own path to the project's agents, checks, setups and
    workflows' commands, with `PIP_FIND_LINKS`/`UV_FIND_LINKS` naming it and, where the sandbox cannot reach the
    package index, `PIP_NO_INDEX`/`UV_OFFLINE`. The project's own install then works in each sandbox, in the folder it runs in. A

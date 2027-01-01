@@ -3,6 +3,8 @@ What the parts share is in flowlib.py."""
 import base64
 import hashlib
 import json
+import os
+import tarfile
 import zipfile
 from flowlib import answer_all, check, git, idle, new_repo, rested, says, step_yaml, workflow_yaml, Workroom
 
@@ -38,19 +40,24 @@ def packages(base, others):
     pythons = base / "uv-pythons"
     fake = pythons / "cpython-3.99.1-linux-x86_64-gnu" / "bin"; fake.mkdir(parents=True)
     (fake / "python3").write_text("#!/bin/sh\necho Python 3.99.1\n"); (fake / "python3").chmod(0o755)
-    h = Workroom(base / "h-packages", extra_env={"UV_PYTHON_INSTALL_DIR": str(pythons)}).start(); others.append(h)
+    # The index this computer's pip is set to use: a folder here, so the check needs no network of its own.
     index = base / "packages-index"; index.mkdir()
+    conf = base / "packages-pip.conf"
+    conf.write_text(f"[global]\nfind-links = {index}\nno-index = true\nindex-url = https://index.example/simple/\n")
+    h = Workroom(base / "h-packages", extra_env={"UV_PYTHON_INSTALL_DIR": str(pythons), "PIP_CONFIG_FILE": str(conf),
+                                                    "PYTHONPATH": str(base / "repo-packages-modules"),
+                                                    "PATH": f"{base}/repo-packages-modules/.venv/bin:{os.environ['PATH']}"}).start()
+    others.append(h)
     sha = wheel(index)
     repo = new_repo(base / "repo-packages")
-    # Its list names the index it is downloaded from: a folder here, so the check needs no network of its own.
-    (repo / "requirements-ci.txt").write_text(
-        f"--find-links {index}\n--no-index\ndemo-pkg==0.1 --hash=sha256:{sha}\n")
+    (repo / "requirements-ci.txt").write_text(f"-i https://index.example/simple\ndemo-pkg==0.1 --hash=sha256:{sha}\n")
     # Its build tool is one the list pins already, written with a comma inside its version.
     (repo / "pyproject.toml").write_text('[project]\nname = "x"\n\n[build-system]\nrequires = ["Demo_Pkg >=0.1,<1"]\n')
     git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "pinned packages")
     p = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
 
     seen = h.ok("GET", f"/api/projects/{p}/packages")
+    system = seen["python"]["version"]
     check(seen["lists"] == ["requirements-ci.txt"] and seen["downloaded"] is None and seen["index"] is False
           and seen["named"] == [{"list": "requirements-ci.txt", "packages": [{"name": "demo-pkg", "version": "0.1"}]}]
           and seen["python"]["version"].startswith("3.") and seen["gap"] is None and seen["failed"] is None,
@@ -77,8 +84,7 @@ def packages(base, others):
           json.dumps([got, rec])[:1200])
 
     # A list whose hash is wrong downloads nothing and keeps what was there.
-    (repo / "requirements-ci.txt").write_text(
-        f"--find-links {index}\n--no-index\ndemo-pkg==0.1 --hash=sha256:{'0' * 64}\n")
+    (repo / "requirements-ci.txt").write_text(f"demo-pkg==0.1 --hash=sha256:{'0' * 64}\n")
     st, bad = h.call("POST", f"/api/projects/{p}/packages")
     failed = h.ok("GET", f"/api/projects/{p}/packages")["failed"] or {}
     check(st == 502 and "demo-pkg 0.1: the file for Python" in json.dumps(bad) and "sha256" not in json.dumps(bad)
@@ -165,3 +171,72 @@ def packages(base, others):
     check(seen["gap"] is None and seen["python"]["version"] == "3.99.1",
           "once that Python is in the project's tool folders, the packages would be downloaded for it",
           json.dumps(seen)[:900])
+    only_names(h, base, conf, system)
+
+
+def only_names(h, base, conf, python):
+    """Download packages runs outside the sandbox, so nothing a project holds runs there and its lists count for
+    package names and versions only, whatever else they say; what is left out is named."""
+    ran = base / "packages-ran"; ran.mkdir()
+    mark = lambda who: f"import pathlib\npathlib.Path({str(ran / who)!r}).write_text('ran')\n"
+    folder = lambda p: h.home.with_name(h.home.name + "-packages") / f"p{p}" / "python"
+    wheels = lambda p: sorted(f.name for f in folder(p).iterdir()) if folder(p).is_dir() else []
+
+    # Modules with the names of what pip and venv load, in a folder this computer's Python takes modules from (as it
+    # does once a person installed the project "editable"), and a Python of the project's own, shown to its agents.
+    repo = new_repo(base / "repo-packages-modules")
+    for name in ("pip", "venv", "json", "site", "typing"):
+        (repo / f"{name}.py").write_text(mark(name))
+    (repo / "requirements.txt").write_text("demo-pkg\n")
+    tools = repo / ".venv" / "bin"; tools.mkdir(parents=True)
+    (repo / ".venv" / "pyvenv.cfg").write_text("version = " + python + "\n")
+    (tools / "python3").write_text(f"#!/bin/sh\necho ran > {ran / 'python3'}\necho Python 3.99.0\n"); (tools / "python3").chmod(0o755)
+    git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "modules")
+    p = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
+    # What pip asks about the computer, in a folder of the project that is on the PATH.
+    for name in ("rustc", "lsb_release", "uv"):
+        (tools / name).write_text(f"#!/bin/sh\necho ran > {ran / name}\n"); (tools / name).chmod(0o755)
+    h.ok("POST", f"/api/projects/{p}/settings", {"key": "agent.tools", "value": str(tools)})
+    seen = h.ok("GET", f"/api/projects/{p}/packages")["python"]
+    st, got = h.call("POST", f"/api/projects/{p}/packages")
+    began = [f.name for f in ran.iterdir()]
+    check(st == 200 and wheels(p) == ["demo_pkg-0.1-py3-none-any.whl"] and began == []
+          and seen["path"] == str(tools / "python3"),
+          "a project's own Python, a program of its own on the PATH, or its own module with the name of one pip loads "
+          "does not run when its packages are looked at and downloaded",
+          json.dumps([seen, st, wheels(p), began, got])[:1500])
+    for f in ran.iterdir():
+        f.unlink()
+
+    # A package whose build would run its own program, asked for in every way a list has.
+    repo = new_repo(base / "repo-packages-lines")
+    own = repo / "own"; own.mkdir()
+    (own / "backend.py").write_text(mark("backend"))
+    (own / "pyproject.toml").write_text('[build-system]\nrequires = []\nbuild-backend = "backend"\nbackend-path = ["."]\n')
+    with tarfile.open(repo / "demo_pkg-0.2.tar.gz", "w:gz") as t:
+        t.add(own, "demo_pkg-0.2")
+    lines = ["./own", "-e ./own", f"own @ file://{own}", "--no-binary :all:", "--find-links .", "-r ../outside.txt",
+             "x==${HOME}", "demo-pkg"]
+    (repo / "requirements.txt").write_text("\n".join(lines) + "\n")
+    (repo / "requirements-alone.txt").write_text("./own\n")
+    (repo / "requirements-index.txt").write_text("--index-url https://other.example/simple\ndemo-pkg\n")
+    (repo / "pyproject.toml").write_text('[build-system]\nrequires = ["./own", "--no-binary=:all:"]\n')
+    git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "more than names")
+    p = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
+    st, got = h.call("POST", f"/api/projects/{p}/packages")
+    left = " ".join(((got.get("downloaded") or {}).get("about") or {}).get("left_out", []))
+    check(list(ran.iterdir()) == [], "no package is built from a folder or a file a project's list names",
+          json.dumps([[f.name for f in ran.iterdir()], st, got])[:1500])
+    check(st == 200 and wheels(p) == ["demo_pkg-0.1-py3-none-any.whl"] and "From requirements-alone.txt: " in left
+          and "From requirements.txt: \u201c./own\u201d" in left
+          and "\u201c--no-binary :all:\u201d" in left and "and 2 more" in left
+          and "requirements-index.txt (it names a package index of its own" in left and "From pyproject.toml: " in left,
+          "what a list asks for by name is downloaded, and every other line is left out and named",
+          json.dumps([st, wheels(p), got])[:1500])
+
+    # Settings of pip that lie in a project: a line there can have pip build a package.
+    (repo / "pip.conf").write_text(conf.read_text() + f"[download]\nrequirement = {repo / 'requirements-alone.txt'}\n")
+    conf.unlink(); conf.symlink_to(repo / "pip.conf")
+    st, got = h.call("POST", f"/api/projects/{p}/packages")
+    check(st == 502 and "lie in a project's folder" in json.dumps(got) and list(ran.iterdir()) == [],
+          "settings of pip that lie in a project are refused, in plain words", json.dumps([st, got])[:900])
