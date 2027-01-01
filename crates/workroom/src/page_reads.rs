@@ -118,7 +118,10 @@ pub(crate) fn searching<T>(path: &Path, f: impl FnOnce() -> T) -> Result<T, Stri
 pub(crate) fn open_to_read(path: &Path) -> Result<Connection, String> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     Connection::open_with_flags(path, flags)
-        .and_then(|c| c.busy_timeout(Duration::from_secs(5)).map(|()| c))
+        .and_then(|c| {
+            c.set_prepared_statement_cache_capacity(crate::db::STATEMENTS_KEPT);
+            c.busy_timeout(Duration::from_secs(5)).map(|()| c)
+        })
         .map_err(|e| format!("database: {e}"))
 }
 
@@ -162,7 +165,7 @@ fn read<T>(
     if let Err(e) = &got {
         // A mistake in the program, never the person's: the call belongs in `writing`, or outside `reading`.
         debug_assert!(
-            !e.contains("readonly database"),
+            !e.contains("readonly database") && !e.contains("Safety level"),
             "a write inside `reading`: {e}"
         );
     }

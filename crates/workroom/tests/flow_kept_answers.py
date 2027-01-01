@@ -296,7 +296,7 @@ def kept_answers_moved(base, others):
             h.wait(spent, lambda v: idle(v) and len(v["turns"]) == n - 1)
             h.prompt(spent, "say more")
         h.wait(spent, lambda v: idle(v) and len(v["turns"]) == 3)
-        h.ok("POST", "/api/budgets", {"id": "few", "scope": "item", "measure": "turns", "limit": 3, "period": "month", "tz": "UTC"})
+        h.ok("POST", "/api/budgets", {"id": "few", "scope": "item", "measure": "turns", "limit": 3, "period": "total"})
         cut = h.new_task(p, f"limit {2 * HOUR}", title="Cut by the limit", start=True)
         until(lambda: h.entries("account.rest", task=cut), "the account to rest")
         for t in (moved, chosen):

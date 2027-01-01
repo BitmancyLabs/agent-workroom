@@ -1,7 +1,7 @@
 """The flow check's `stop_rest` part, in a Workroom of its own: `flow.py WORKROOM --only stop_rest` runs it alone.
 What the parts share is in flowlib.py."""
 import json
-from flowlib import check, new_repo, rested, step_yaml, until, workflow_yaml, Workroom
+from flowlib import check, GATE, open_gates_until, new_repo, rested, step_yaml, until, workflow_yaml, Workroom
 
 
 # seconds: 60
@@ -106,13 +106,17 @@ def stop_rest(base, others):
         check(stops and set(stops) == {"workroom"} and v["check"]["state"] == "stopped", "a stopped check is no failed one", json.dumps([stops, v["check"]]))
 
         # A stopped check answers nobody: the next step that asks for the check of the same commit runs it anew.
-        short = project("repo-sr-short", "sleep 4")
+        short = project("repo-sr-short", GATE)  # held, so no agent has to be faster than a check
         c = start(short, "Asked again", "proof")
+        h.wait(c, lambda v: v["task"]["step"] == "proof", secs=60)
+        open_gates_until(h, lambda: "passed" in ran(c), "the check that was asked for again to pass")
         v = end(c)
         check(way(c) == ["build", "review", "proof", "ready"] and ran(c) == ["stopped", "passed"], "a stopped check is run anew where a later step needs it", json.dumps([way(c), ran(c), v["workflow"]["why"]]))
 
         # A word that is not listed waits for the other, as without the key.
         d = start(short, "Approved", "quick")
+        h.wait(d, lambda v: len(v["turns"]) == 2 and v["turns"][-1]["state"] == "done", secs=60)
+        open_gates_until(h, lambda: ran(d), "its check to pass")
         v = end(d)
         check(way(d) == ["build", "review", "ready"] and ran(d) == ["passed"], "a word that settles nothing waits for the check", json.dumps([way(d), ran(d)]))
 

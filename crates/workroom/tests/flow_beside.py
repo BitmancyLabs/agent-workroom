@@ -1,7 +1,7 @@
 """The flow check's `beside` part, in a Workroom of its own: `flow.py WORKROOM --only beside` runs it alone.
 What the parts share is in flowlib.py."""
 import json, signal
-from flowlib import check, new_repo, rested, step_yaml, until, workflow_yaml, Workroom
+from flowlib import check, GATE, new_repo, open_gate, rested, step_yaml, until, workflow_yaml, Workroom
 
 
 # seconds: 90
@@ -40,6 +40,7 @@ def beside(base, others):
                 step_yaml("finished", "Finished", "done"))})
         flow("quick", "md Read.\noutcome approve\n")
         flow("slow", "sleep 5\nmd I read it all.\noutcome approve\n")
+        flow("held", "waitfor go\nmd I read it all.\noutcome approve\n")
         flow("changes", "md The end is weak.\noutcome changes\n")
         flow("wrong-word", "md Read.\noutcome failed\n")
 
@@ -57,11 +58,12 @@ def beside(base, others):
         both = lambda task: h.wait(task, lambda v: v["task"]["step"] == "review" and now(v).get("action") == "start_agent" and checks(v), secs=60)
 
         # The agent is done first: its word waits for the check, and is followed once that has passed.
-        longer = project("repo-be-longer", "sleep 5")
-        a = start(longer, "Check is slower", "quick")
+        longer, gated = project("repo-be-longer", "sleep 5"), project("repo-be-gated", GATE)
+        a = start(gated, "Check is slower", "quick")
         v = h.wait(a, lambda v: now(v).get("said"), secs=60)
         check(now(v)["action"] == "run_check" and now(v)["said"]["word"] == "approve" and v["task"]["step"] == "review" and checks(v) and v["workflow"]["offered"],
               "the agent's word waits for the check that still runs", json.dumps(v["workflow"])[:700])
+        open_gate(h)
         v = end(a)
         check(way(a) == ["build", "review", "ready"] and ran(a) == [("workflow", "passed")], "the check passed, so the item goes where the agent's word leads, once", json.dumps([way(a), ran(a)]))
         told = prompts(v)[1]
@@ -69,9 +71,12 @@ def beside(base, others):
 
         # The check is done first, and failed: nothing moves until the agent has ended, then the check goes before its word.
         dated = project("repo-be-dated", "grep -q dated page.txt || { echo 'test page::has_a_date ... FAILED'; echo 'writenow page.txt dated'; exit 1; }")
-        b = start(dated, "Check fails first", "slow")
+        b = start(dated, "Check fails first", "held")
         v = h.wait(b, lambda v: v["check"] and v["check"]["state"] == "failed", secs=60)
         early = (v["task"]["step"], v["task"]["state"], way(b))
+        h.go(b)
+        h.wait(b, lambda v: len(v["turns"]) == 4 and v["turns"][-1]["state"] == "running", secs=60)
+        h.go(b)
         v = end(b)
         check(early == ("review", "working", ["build", "review"]), "a check that failed leaves the agent to its end", str(early))
         check(way(b) == ["build", "review", "build", "review", "ready"] and [s for _, s in ran(b)] == ["failed", "passed"],
@@ -106,11 +111,12 @@ def beside(base, others):
 
         # The person stops the check alone: the agent works on, and the item then waits for the person.
         endless = project("repo-be-stop", "sleep 60")
-        g = start(endless, "Check stopped", "slow")
+        g = start(endless, "Check stopped", "held")
         both(g)
         h.ok("POST", f"/api/tasks/{g}/check/stop")
         v = h.wait(g, lambda v: not checks(v), secs=20)
         still = (v["task"]["state"], v["task"]["step"], v["check"]["state"], v["check"]["why"])
+        h.go(g)
         v = end(g)
         check(still == ("working", "review", "error", "a person stopped it"), "a stopped check leaves the agent at work", str(still))
         check(v["workflow"]["why"].startswith("you stopped the project's check (") and "reported approve" in v["workflow"]["why"] and len(ran(g)) == 1, "then the item waits for the person with both, and no other check starts", json.dumps([v["workflow"]["why"], ran(g)]))
@@ -126,15 +132,17 @@ def beside(base, others):
         check(offered and "you stopped the project's check (" in v["workflow"]["why"] and "reported approve" in v["workflow"]["why"], "the check can be stopped after the agent's word too", json.dumps([offered, v["workflow"]["why"]]))
 
         # The person stops the agent alone: the check runs to its end and moves nothing. Run again, the step begins both anew.
-        i = start(longer, "Agent stopped", "slow")
+        i = start(gated, "Agent stopped", "held")
         both(i)
         h.ok("POST", f"/api/tasks/{i}/stop")
         v = h.wait(i, lambda v: v["task"]["state"] != "working", secs=20)
         goes = checks(v)
+        open_gate(h)
         until(lambda: ran(i), "the check to end")
         v = end(i)
         check(goes and ran(i) == [("workflow", "passed")] and v["task"]["step"] == "review" and "did not finish" in v["workflow"]["why"], "a stopped agent leaves the check to its end, which moves nothing", json.dumps([goes, ran(i), v["workflow"]["why"]]))
         h.move(i, "review", again=True)
+        both(i); h.go(i); open_gate(h)
         v = end(i)
         check(v["task"]["step"] == "ready" and len(ran(i)) == 2, "run again, the step begins both anew", json.dumps([way(i), ran(i)]))
 
@@ -146,9 +154,11 @@ def beside(base, others):
         check(way(j) == ["build", "review", "ready"] and ran(j)[-1] == ("workflow", "passed"), "both go on after a restart", json.dumps([way(j), ran(j), v["workflow"]["why"]]))
 
         # A message of the person's while the agent's word waits: its answer is no word, so the one before stands.
-        m = start(longer, "Written to", "quick")
+        m = start(gated, "Written to", "quick")
         h.wait(m, lambda v: now(v).get("said"), secs=60)
         h.prompt(m, "say it was read too")
+        h.wait(m, lambda v: len(v["turns"]) == 3 and v["turns"][-1]["state"] == "done", secs=60)
+        open_gate(h)
         v = h.wait(m, lambda v: len(v["turns"]) == 3 and yours(v), secs=60)
         check(way(m) == ["build", "review", "ready"] and [s for _, s in ran(m)] == ["passed"], "a message meanwhile does not take the agent's word back", json.dumps([way(m), ran(m), v["workflow"]["why"]]))
 

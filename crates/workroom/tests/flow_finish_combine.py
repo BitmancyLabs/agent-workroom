@@ -86,7 +86,7 @@ def finish_combine(base, others):
         k = h.ok("POST", "/api/projects", {"path": str(family), "keep_history": True})["id"]
         kept = h.ok("POST", f"/api/projects/{k}/after-combine", {"goes_in": True})
         check(kept["after_combine"] == "goes_in" and len(h.entries("project.after_combine")) == 1, "the person can say that combined work goes in by itself")
-        _, two, last = three(k, "menu.txt", "onclash menu.txt first and second\noncombine sleep 4")
+        _, two, last = three(k, "menu.txt", "onclash menu.txt first and second\noncombine waitfor go")
         goes_on(k)
         h.wait(two, lambda v: v["task"]["state"] == "working")
         check(line(two)["state"] == "combines" and "its agent combines it with newer work in your folder" in line(two)["words"], "while its agent is at it, it says so", json.dumps(line(two)))
@@ -94,6 +94,7 @@ def finish_combine(base, others):
         h.kill()
         h.start()
         check(line(two)["state"] == "combines", "a restart keeps its place", json.dumps(line(two)))
+        h.go(two)
         code, said = wait(two)
         check(code == 0 and state(two) == "merged" and (family / "menu.txt").read_text().strip() == "first and second",
               "after a restart in the middle its agent goes on, and it goes in by itself", f"{code} {said} {line(two)} {notes(two)[-4:]}")

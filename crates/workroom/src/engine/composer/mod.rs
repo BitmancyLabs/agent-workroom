@@ -440,7 +440,7 @@ impl Engine {
             && task["state"] != TaskState::New
             && self.task_held(task_id).is_none();
         let unread = asks_folder
-            .then(|| self.unread_for_turn(&task, ask))
+            .then(|| self.unread_for_turn(&task, ask, "person"))
             .flatten();
         if let Some(unread) = &unread {
             self.say_unread(task_id, unread);

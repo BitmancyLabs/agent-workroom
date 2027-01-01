@@ -164,7 +164,7 @@ What holds before you choose:
   question, a request, a failed turn or a budget that stops one is told at once, with the attempt's number. The work
   counts once as open work; each attempt's turns, cost, memory and disk count by themselves. In the API a row has `try` (the words,
   `choose` when you can, and `works` while one of them works) and `attempts` (for each its `task`, `n`, `state`, how it
-  stands and what it waits for). `GET /api/state` has each attempt whole, beside the tasks, in `attempts`. After the
+  stands and what it waits for). `GET /api/state` has each attempt's row, as it has every task's, beside the tasks in `attempts`. After the
   choice the others are where discarded tasks are, and each says which one was kept.
 - **Git keeps the attempts apart too**, until the choice: no agent's git and no check's shows an open attempt's branch,
   here or as a remote's, but the attempt's own. Every other task's git is without it from the next turn that task starts;
@@ -199,7 +199,7 @@ With "Hide who did what until I choose" on, Workroom draws an order for the atte
   something about an account (sign in, allow more money, turn it on), it is named, so that no work stands still for this.
   A budget for each item warns without the amount an attempt has used; once it is used up, it says the amount.
 - **It keeps you from seeing it by the way; it is no secret.** An agent that names itself in its answer is shown as it
-  wrote. The full tasks under `attempts` in `GET /api/state` go on having it, as other parts of the page need it, and so
+  wrote. The rows under `attempts` in `GET /api/state` go on having it, as other parts of the page need it, and so
   do an attempt's own page, the record, and the pages of your accounts and of what was used.
 
 For scripts, `POST /api/projects/N/tries` takes `hide`: true or false. While it is hidden, the work's answer, its row in the
@@ -1196,6 +1196,19 @@ nothing. Seconds leave out time spent waiting for a person's answer; a running t
 counted in `tasks_without_all_costs`. Attempts that were not kept and trials are excluded. `examples` lists at most
 three tasks (the costliest by seconds); a task whose project moved to another organization keeps its id alone.
 `workroom look-back` defaults to 14 days and only reads the database (`counting: true` when events are still unread).
+
+Of the same turns, `waits` says what agents waited for: `seconds` in which at least one tool ran, `share_seconds` of all
+working seconds, `turns_not_known` (the conversation keeps nothing of them) and `kinds`, the eight costliest. A kind is
+a tool, or a command by its name: the file of a script without its folder ("build.sh"), or else the program and, where a
+plain word follows, that word ("cargo test"), or the module of `python3 -m`. The plain word can be an argument ("tree
+src"); one with a `/`, a `.` or a variable in it is left out. A line with several commands counts for each of them, as
+only the line's time is known; `alone_seconds` are those of lines with no other named command. "looking at files" is a
+line in which no command is named, mostly as it only reads, moves files, changes folder or sleeps; a command inside
+`$( )` is not seen, so `OUT=$(cargo test)` is there too. "a command" is a line of which no command could be named for sure.
+The waits for a run of the project's check count once, with the call that began it in the same turn, by the run's
+command. Calls side by side in a turn count once, and a wait for a person's answer is left out, as in `workroom task
+times`; where two turns of a task ran at the same time, both count here, while there each moment counts once. The
+command prints the list from a minute of waiting on.
 
 ## Organizations
 
@@ -2333,8 +2346,8 @@ organization that requires it. A limit decides what may start without a sandbox,
 "Before you start" says so and is asked again before the first such agent starts. It is not asked
 again when you turn the sandbox back on.
 
-**What stays.** Each task still works on its own copy of the project, its program still asks as your rules say, and the
-record still says what it did. Such a task says "no sandbox" in its head, and its details claim no wall.
+**What stays.** Each task still works on its own copy of the project, its program still asks as your rules say, also for a
+command it hands to `run_check`, and the record still says what it did. Such a task says "no sandbox" in its head, and its details claim no wall.
 
 **What does not start.** A step of a workflow that tries things in a copy and keeps nothing
 ([`access: try`](workflows.md#a-step-that-tries-things)): only the sandbox keeps what it tries to that copy. The task
@@ -2550,6 +2563,9 @@ with tools, also the working folder and how its tools work there. Nothing about 
 with it. When the account sets `context_tokens`, the oldest messages are left out of a request that would not fit
 (counted at about three characters a token, with a quarter of the size, at most 8192 tokens, kept for the answer),
 and the reply's thinking says how many; they stay in the file. A server's refusal is shown in its own words.
+What a server puts beside a tool call as a part of its own (`extra_content`, up to 64 KB for a call; a longer one ends
+the turn, which says so) is kept in that file unread and goes back with the call, to the same API path only, because
+some providers (Google, for Gemini 3 and newer) sign their calls there and refuse the conversation without it.
 
 ## How a turn goes
 

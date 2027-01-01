@@ -387,4 +387,27 @@ mod tests {
         let said = p.e.reopen(task, "go on").unwrap().unwrap();
         assert!(said.contains("with the work it had then"), "{said}");
     }
+
+    /// Later the task's own folder is gone, and the person goes on in a new copy.
+    #[test]
+    fn a_new_copy_does_not_take_such_a_folder_for_the_one_before_it() {
+        let p = place("cut-start-new-copy", false);
+        p.e.accept_consent(&crate::consent::hash(&p.e.facts()))
+            .unwrap();
+        let task = new_task(&p);
+        let left = cut(&p, task, task);
+        std::fs::write(left.join("mine.txt"), "mine\n").unwrap();
+        p.e.worktree_and_session(task, "person").unwrap();
+        p.e.set_task(task, TaskState::Idle, "test");
+        std::fs::remove_dir_all(&left).unwrap();
+        p.e.go_on_in_new_copy(task, &json!({"new_copy": true}))
+            .unwrap();
+        assert!(worktree::is_worktree(&left));
+        let (told, there) = (told(&p, task), aside(&p));
+        assert!(
+            told.contains("goes on in a new copy") && there.len() == 1,
+            "{told}"
+        );
+        assert!(!told.contains("Its folder from before is at"), "{told}");
+    }
 }

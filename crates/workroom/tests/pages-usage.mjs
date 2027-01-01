@@ -18,7 +18,8 @@ const stop = async (id) => {
 
 try {
   await post("/api/accounts", { id: "quiet", label: "Says no use", kind: "acp", program: path.join(import.meta.dirname, "fake_acp.py"), args: "acp", egress: "", offer: true });
-  await post("/api/budgets", { id: "team-month", scope: "org:default", measure: "usd", limit: 10, period: "month" });
+  // Over all time: a month may end while this runs.
+  await post("/api/budgets", { id: "team-all", scope: "org:default", measure: "usd", limit: 10, period: "total" });
   await post("/api/consent", { hash: (await get("/api/consent")).hash });
   await b.viewport(1280, 900, false);
 
@@ -46,7 +47,7 @@ try {
   for (const [width, height, phone] of [[2300, 1200, false], [1280, 900, false], [950, 865, false], [710, 865, false], [390, 844, true]]) {
     await b.viewport(width, height, phone);
     await b.goto(`${w.url}#usage`); await b.reload();
-    const row = "#budget-list li[data-budget=team-month]";
+    const row = "#budget-list li[data-budget=team-all]";
     await b.until(`!!document.querySelector("${row} [data-not-known=quiet]") && /quiet/.test(document.querySelector("#usage-breakdown")?.innerText ?? "")`, "the budget and the breakdown", 20000);
     // The sums above them are an answer of their own, which may come after both.
     await b.until("!/Loading/.test(document.querySelector('#view-usage').innerText)", "the sums", 20000);

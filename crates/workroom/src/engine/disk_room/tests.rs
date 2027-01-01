@@ -187,7 +187,7 @@ fn what_ended_tasks_and_cut_off_runs_left_goes_at_the_daily_look() {
     let stay: Vec<PathBuf> = [
         "check-builds/s1",
         "check-builds/a1x",
-        "check-copies/s1",
+        "check-copies/k1",
         "check-copies/b1",
         "checks/c10",
         "checks/ready-1",

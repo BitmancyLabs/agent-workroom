@@ -313,16 +313,16 @@ def check_ci(base, others):
     cancels = lambda since: sorted(a[3].split("/")[-2] for a in map(json.loads, calls.read_text().splitlines()[since:]) if a[:3] == ["api", "-X", "POST"])
 
     def stopped(title, flow, stop=None):
-        """A task whose reader reads beside the check. The one who wants changes says so once Workroom has looked at the
-        commit's runs: said before anything was pushed, it would leave nothing in CI to cancel."""
+        """A task whose reader reads beside the check. It is stopped once Workroom has looked at the commit's runs: before
+        anything was pushed, a stop would leave nothing in CI to cancel."""
         since = len(calls.read_text().splitlines())
         t = h.new_task(project, "writenow calc.txt endless", title=title, workflow=flow)
         h.move(t, "build")
+        until(lambda: any("/check-runs?" in line for line in calls.read_text().splitlines()[since:]), "Workroom to look at the commit's runs", secs=60)
         if stop:
             h.wait(t, stop, secs=60)
             h.ok("POST", f"/api/tasks/{t}/check/stop")
         else:
-            until(lambda: any("/check-runs?" in line for line in calls.read_text().splitlines()[since:]), "Workroom to look at the commit's runs", secs=60)
             h.go(t)
         v = h.wait(t, lambda v: checks(v), secs=60)
         return v, checks(v)[-1], since

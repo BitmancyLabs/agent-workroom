@@ -206,7 +206,7 @@ def command_waits(base, others):
             # The write that would take the word away from this one fails.
             con.execute(f"CREATE TRIGGER stays BEFORE UPDATE OF flow ON tasks WHEN OLD.id = {stays} AND json_extract(OLD.flow, '$.running.waits') "
                         "AND json_extract(NEW.flow, '$.running.waits') IS NULL BEGIN SELECT RAISE(ABORT, 'the disk is full'); END")
-        h.env["WORKROOM_TEST_SLOW_BRING_BACK"] = f"{slow}:5000"
+        h.env["WORKROOM_TEST_SLOW_BRING_BACK"] = f"{slow}:15000"
         restart(meanwhile=meanwhile, back=False)
         until(lambda: h.task(moved)["workflow"]["needs_person"], "the item whose branch moved to be looked at")
         check(h.cut_work() == 1 and not began(slow) and running(slow).get("waits") is True, "while the item's cut work is brought back its command waits", json.dumps(running(slow)))

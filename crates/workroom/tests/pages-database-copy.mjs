@@ -29,7 +29,7 @@ try {
 
   // An update with a full disk. The page that was open stays, and says that Workroom is out of reach, as in any restart.
   room(1000);
-  const up = w.restart(older);
+  const up = w.restart(older, undefined, 300000); // kept from opening by all that is looked at until `await up`
   await waitFor(async () => (await fetch(w.url).catch(() => null))?.status === 503, "the page that says why", 20000);
   ok(await b.evaluate("!!document.querySelector('#app')"), "a page that was open is not taken away");
   for (const [width, height, phone] of SIZES) {

@@ -95,14 +95,20 @@ pub(super) fn what_helps(why: &str, tree: &Tree, copy: &Path) -> String {
     }
 }
 
+/// That all of it was. Not so any more once the task got a new copy (`new_copy.rs`), which takes these words back.
+pub(super) const ALL_KEPT: [&str; 2] = [
+    " What you had written so far was kept and committed.",
+    " What you had written so far was kept.",
+];
+
 /// What the agent is told of what it had written, when a turn that was cut goes on. `outside`: not all of it came back.
 pub(super) fn written_so_far(outside: bool, committed: bool) -> &'static str {
     if outside {
         " Workroom could not bring back all you had written, so some of it may not be in your working folder."
     } else if committed {
-        " What you had written so far was kept and committed."
+        ALL_KEPT[0]
     } else {
-        " What you had written so far was kept."
+        ALL_KEPT[1]
     }
 }
 

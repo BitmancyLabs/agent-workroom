@@ -85,9 +85,9 @@ try {
   await b.wait("#later-pick [role=alert], #later-day[aria-invalid=true]", 5000).catch(() => {});
   ok(/over already/.test(await w.dialogText()) && !(await kept(ready)), "a time that is over is refused in the window itself", await w.dialogText());
   await w.shot("put-aside-pick.png");
-  // The next first of April: summer time there, and never more than a year away.
-  const today = new Date(Date.now()), year = today.getUTCFullYear() + (today.getTime() > Date.UTC(today.getUTCFullYear(), 2, 31) ? 1 : 0);
-  const summer = `${year}-04-01`;
+  // The next of these days that is more than a day off: summer time there, and never more than a year away.
+  const now = Date.now(), year = new Date(now).getUTCFullYear();
+  const summer = [`${year}-04-01`, `${year}-07-01`, `${year + 1}-04-01`].find((d) => Date.parse(`${d}T07:00:00Z`) > now + 24 * HOUR * 1000);
   await b.type("#later-day", summer);
   await w.press("Put aside");
   await b.gone(card(ready), 10000);

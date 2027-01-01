@@ -90,8 +90,8 @@ pub fn branch_exists(repo: &Path, branch: &str) -> bool {
 /// What this does not promise: that the ignored files an earlier check left are sound. A check runs the project's
 /// own commands on the agent's code, and that code can write there; the copy is the task's alone, so what one check
 /// leaves reaches only later checks of the same task, and, once the person has merged the task's work, the first
-/// check of a later task of the project (Workroom seeds a new copy with the build output of the last merged task's;
-/// the code that made it is then in the base that task starts from).
+/// check of a later task of the project (Workroom seeds a new copy with the build output of a merged task's that was
+/// made for the merged commit alone: the code that made it went into the project).
 pub fn check_copy(worktree: &Path, commit: &str, copy: &Path, index: &Path) -> Result<(), String> {
     if !copy.is_absolute() || !index.is_absolute() {
         return Err("the check's copy and its index need absolute paths".into());

@@ -70,7 +70,7 @@ impl Engine {
         let task_id = task["id"].as_i64().unwrap_or(0);
         let branch = task["branch"].as_str().unwrap_or("");
         let beside = self.lies_beside(task_id)?;
-        let aside = self.lies_aside(task_id);
+        let aside = self.lies_aside(task_id, None);
         let (mut person, mut agent) = match gone {
             Some(gone) if gone.held => (
                 format!(

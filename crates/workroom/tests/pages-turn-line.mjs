@@ -97,7 +97,7 @@ try {
 
   // Heavy commands wait for each other in the same words: one place, taken by one task's check, and another's waits.
   fs.writeFileSync(`${w.base}/settings.toml`, '[machine]\ncommands = "1"\n');
-  await post(`/api/projects/${pid}/check-command`, { command: "sleep 20" });
+  await post(`/api/projects/${pid}/check-command`, { command: w.GATE });
   const [first, next] = [await make("Checks the figures", "writenow a.txt a"), await make("Checks the letter", 'writenow b.txt b\nwrs [["run_check", {"command": "test -e b.txt"}]]\nsleep 6')];
   await post(`/api/tasks/${first}/start`);
   await waitFor(async () => (await get(`/api/tasks/${first}`)).check?.state === "running", "the first check to run", 30000);
@@ -110,6 +110,7 @@ try {
   ok(/this machine runs 1 heavy command at once\. It starts by itself/.test(await b.text(LINE)) && /check waits for room/.test(await b.text("#t-check"))
     && !(await b.evaluate(`!!document.querySelector('${LINE} button')`)), "a task whose check waits says so, and what for", `${await b.text(LINE)} | ${await b.text("#t-check")}`);
   await w.shot("heavy-command-waits.png");
+  await w.openGate(first);
   await b.gone(LINE, 30000);
   await b.until("/check running/.test(document.querySelector('#t-check')?.innerText ?? '')", "the check to start by itself", 10000);
   ok(true, "it starts by itself when the other is done");

@@ -1,7 +1,7 @@
 """The flow check's `workflow_edges` part, in a Workroom of its own: `flow.py WORKROOM --only workflow_edges` runs it alone.
 What the parts share is in flowlib.py."""
 import json, pathlib, time
-from flowlib import check, idle, new_repo, rested, says, step_yaml, until, workflow_yaml, Workroom
+from flowlib import check, GATE, idle, new_repo, rested, says, step_yaml, until, open_gate, workflow_yaml, Workroom
 
 
 # seconds: 27
@@ -69,9 +69,10 @@ def workflow_edges(base, others):
         add(workflow_yaml("chat", "work",
             step_yaml("work", "Working", "active", on={"enter": ["start_agent"], "comment": ["start_agent"]}),
             step_yaml("end", "End", "done")))
-        c = new("Talks later", "chat", "sleep 3\nsay working")
+        c = new("Talks later", "chat", "waitfor go\nsay working")
         h.wait(c, lambda v: v["task"]["state"] == "working")
         queued = h.prompt(c, "say queued hello")
+        h.go(c)
         v = h.wait(c, lambda v: rested(v) and len(v["turns"]) == 2 and not v["queued"], secs=60)
         told = [e["data"]["text"] for e in v["events"] if e["kind"] == "prompt"]
         check(queued.get("queued_now") and [(e["actor"], e["detail"]["text"]) for e in h.entries("task.comment", task=c)] == [("person", "say queued hello")]
@@ -81,9 +82,10 @@ def workflow_edges(base, others):
         add(workflow_yaml("ask", "work",
             step_yaml("work", "Working", "active", on={"enter": ["start_agent"], "turn_end": ["wait_for_person"]}, outcomes={"ok": "end"}),
             step_yaml("end", "End", "done")))
-        k = new("Asks me", "ask", "sleep 3\nsay asking")
+        k = new("Asks me", "ask", "waitfor go\nsay asking")
         h.wait(k, lambda v: v["task"]["state"] == "working")
         late = h.prompt(k, "say late note")["queued_now"]
+        h.go(k)
         v = h.wait(k, lambda v: rested(v) and v["workflow"]["waiting"], secs=60)
         time.sleep(1)  # the waiting message must NOT go by itself: give it the time it would take to go
         v = h.task(k)
@@ -143,7 +145,7 @@ def workflow_edges(base, others):
         # ("its workflow is acting on it"), and the end of the run looks again, as the end of a turn does.
         add(workflow_yaml("slowcmd", "rest",
             step_yaml("rest", "Resting", "backlog"),
-            step_yaml("run", "Running", "active", on={"enter": ['run_command: { run: ["sleep", "3"], timeout: 30 }']}, outcomes={"ok": "after"}),
+            step_yaml("run", "Running", "active", on={"enter": ['run_command: { run: ["sh", "-c", "%s"], timeout: 120 }' % GATE]}, outcomes={"ok": "after"}),
             step_yaml("after", "After", "active"),
             step_yaml("end", "End", "done")))
         w = new("Asked while it runs", "slowcmd", "say ready")
@@ -153,6 +155,7 @@ def workflow_edges(base, others):
         h.wait(w, lambda v: (v["workflow"]["running"] or {}).get("action") == "run_command")
         asker = h.new_task(pa, f'wr send_message {{"to": {w}, "needs_reply": true, "text": "say answered after the run"}}', title="Asks it", start=True)
         va = h.wait(asker, lambda v: idle(v) and v["turns"])
+        open_gate(h, f"t{w}", "commands")
         refused = " ".join(says(va))
         v = h.wait(w, lambda v: v["task"]["step"] == "after" and idle(v) and len(v["turns"]) == 2, secs=30)
         check("workflow is acting on it" in refused and v["turns"][1]["prompt"].startswith("Started by message"),

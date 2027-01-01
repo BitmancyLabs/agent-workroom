@@ -1100,7 +1100,16 @@ impl Engine {
     /// once more whose agent could not start or whose command failed, with the step's own prompt and actions,
     /// which a message to the item does not set off.
     pub fn move_task(&self, task_id: i64, body: &Value) -> R<Value> {
-        let claim = self.flow_claim(task_id)?;
+        self.move_task_with(self.flow_claim(task_id)?, task_id, body)
+    }
+
+    /// The same by who holds the task already, and not the gate its turns start through: that is taken here.
+    pub(super) fn move_task_with(
+        &self,
+        claim: actions::Claim,
+        task_id: i64,
+        body: &Value,
+    ) -> R<Value> {
         let waited = self.message_that_waits(&self.row("tasks", task_id)?);
         let moved = self.move_task_claimed(task_id, body, waited);
         match &moved {

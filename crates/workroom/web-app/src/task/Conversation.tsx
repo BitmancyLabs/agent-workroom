@@ -145,6 +145,21 @@ function SetAside({ b }: { b: Block & { t: "setAside" } }) {
   </div>;
 }
 
+// The button's words are those the sentence names (engine/copy_unread.rs).
+function NewCopy({ b }: { b: Block & { t: "newCopy" } }) {
+  const [busy, setBusy] = useState(false);
+  const go = async () => {
+    setBusy(true);
+    await act(() => api("POST", `/api/tasks/${b.task}/prompt`, { new_copy: true }));
+    setBusy(false);
+  };
+  return <div className="event warn" data-kind="note">
+    <Said text={b.text} more={b.more} max={NOTE_MAX} />
+    {b.done ? null : <div><button type="button" className="link new-copy-go" disabled={busy} onClick={() => void go()}>
+      {busy ? "Making a new copy…" : "Go on in a new copy"}</button></div>}
+  </div>;
+}
+
 function DiskShort({ b }: { b: Block & { t: "diskShort" } }) {
   const [busy, setBusy] = useState(0);
   const [gone, setGone] = useState<Record<number, string>>({});
@@ -367,6 +382,7 @@ export function BlockView({ b }: { b: Block }) {
     case "begun": return <Begun b={b} />;
     case "alwaysAllowed": return <div className="event always-allowed" data-kind="note" data-entry={b.key.slice(1)}><span>{b.text} </span><AlwaysWhere project={b.project} /></div>;
     case "tooBig": return <TooBig b={b} />;
+    case "newCopy": return <NewCopy b={b} />;
     case "setAside": return <SetAside b={b} />;
     case "diskShort": return <DiskShort b={b} />;
     case "afterAgain": return <AfterAgain b={b} />;

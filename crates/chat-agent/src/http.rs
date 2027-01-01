@@ -135,6 +135,13 @@ impl Wire {
                 return Ok(why);
             }
             let text = String::from_utf8_lossy(&line);
+            // Both halves of a cut piece would be passed over as lines of no use, and what it says be lost without a word.
+            if n == MOST_LINE && !line.ends_with(b"\n") && text.starts_with("data:") {
+                return Err(Failed::Said(format!(
+                    "the model server sent {} MB or more in one piece of its answer, too much to read, so the turn ends here",
+                    MOST_LINE >> 20
+                )));
+            }
             let Some(data) = text.trim_end().strip_prefix("data:").map(str::trim) else {
                 continue;
             };

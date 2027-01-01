@@ -302,7 +302,9 @@ impl Engine {
         let tool = asked.tool.clone();
         let auto = |allowed: bool, why: &str| {
             answer(allowed, why);
-            if !allowed && tool.starts_with("acp:") {
+            // A call of one of Workroom's own tools gets the reason with its answer.
+            let told = matches!(asked.pending, Pending::Workroom { .. });
+            if !allowed && !told && tool.starts_with("acp:") {
                 lock(&live.refused).push((asked.what.clone(), why.to_string()));
             }
             let decision = if allowed { "allow" } else { "deny" };

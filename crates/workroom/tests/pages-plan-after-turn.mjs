@@ -83,7 +83,7 @@ try {
   await post(`/api/tasks/${ct.id}/start`);
   await b.until(`(document.querySelector('${CLAUDE_SAID}')?.innerText ?? '').includes('Weekly limit 63% used')`, "Claude's live turn numbers", 20000);
   const claudeBefore = countLines(claudeAsked(w.base));
-  fs.writeFileSync(`${claudeDir(w.base)}/plan-usage.json`, claudeJson(70, 2));
+  fs.writeFileSync(`${claudeDir(w.base)}/plan-usage.json`, claudeJson(70, 6));
   fs.writeFileSync(clock, "130");
   await w.go(ct.id);
   await waitFor(async () => countLines(claudeAsked(w.base)) > claudeBefore, "Claude to be asked after its turn ended", 20000);

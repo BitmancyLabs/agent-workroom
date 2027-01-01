@@ -1687,7 +1687,7 @@ impl Engine {
     /// The task leaves the line by the person's own hand, or what is kept of its being sent back goes. `why` is said
     /// in its conversation when it waited. Whether it waited: one that goes in now, or waits to learn whether its work
     /// is in an unreadable project folder, stays.
-    fn finish_let_go(&self, task_id: i64, why: &str) -> bool {
+    pub(super) fn finish_let_go(&self, task_id: i64, why: &str) -> bool {
         let Some(row) = self.finish_row(task_id) else {
             self.finish_kept_out(task_id, "");
             return false;
