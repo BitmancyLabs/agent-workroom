@@ -268,7 +268,8 @@ mod tests {
     const SAID: &str = "SELECT data AS w FROM events WHERE data LIKE '%started again%'";
     const BELLS: &str = "SELECT title || ' ' || body AS w FROM notices";
 
-    fn started_again(e: &Arc<Engine>) {
+    /// The item's turn ends, and is to start again at once.
+    fn ends_and_goes_on(e: &Arc<Engine>) {
         let ctx = TurnCtx {
             task_id: 1,
             sid: 1,
@@ -282,6 +283,10 @@ mod tests {
             extra: Box::default(),
         };
         e.follow_up(&ctx, again, "", crate::workflows::Silence::default());
+    }
+
+    fn started_again(e: &Arc<Engine>) {
+        ends_and_goes_on(e);
         assert_eq!(e.row("tasks", 1).unwrap()["state"], "idle");
     }
 
@@ -325,5 +330,76 @@ mod tests {
         assert!(!e.flow_starts(1) && words(&e, BELLS).len() == 1);
         let stopped = |w: &&String| w.contains("waits for you");
         assert_eq!(words(&e, SAID).iter().filter(stopped).count(), 1);
+    }
+
+    /// Turns of two tasks that waited for a restart have the same number in `cut_turn`, the newest of any task.
+    #[test]
+    fn the_bell_tells_of_each_task_whose_turn_workroom_stopped_trying_to_start() {
+        let dir = testdir::TestDir::new("wr", "held-given-up");
+        let e = crate::engine::tests::engine_in(&dir, "");
+        cut_in_a_step(&e);
+        e.db(|c| {
+            c.execute_batch(
+                "UPDATE tasks SET state = 'idle', workflow = '', workflow_sha = '', step = '', flow = '{}';
+                 INSERT INTO tasks (id, project_id, title, prompt, state, created_ts)
+                   VALUES (2, 1, 'two', 'p', 'idle', 1), (3, 1, 'three', 'p', 'idle', 1);
+                 INSERT INTO sessions (id, task_id, role, agent, state, created_ts)
+                   VALUES (2, 2, 'author', 'claude', 'idle', 1), (3, 3, 'author', 'claude', 'idle', 1);",
+            )
+            .map_err(|e| e.to_string())
+        })
+        .unwrap();
+        for id in [2, 3] {
+            let task = e.row("tasks", id).unwrap();
+            let extra = composer::Extra::default();
+            e.hold_turn(id, &task, "go", "person", &extra).unwrap();
+        }
+        for tries in 1..=8 {
+            e.resume_tick(now() + tries * 3600);
+        }
+        let bells = words(&e, BELLS);
+        for title in ["two: ", "three: "] {
+            let of = bells.iter().filter(|b| b.contains(title)).count();
+            assert_eq!(of, 1, "{bells:?}");
+        }
+    }
+
+    #[test]
+    fn the_bell_does_not_call_a_turn_failed_that_was_done_and_got_no_turn_after_it() {
+        let dir = testdir::TestDir::new("wr", "done-no-next");
+        let e = crate::engine::tests::engine_in(&dir, "");
+        cut_in_a_step(&e);
+        let done = "UPDATE turns SET state = 'done', outcome = '' WHERE id = 1";
+        e.db(|c| db::exec(c, done, [])).unwrap();
+        started_again(&e);
+        let bells = words(&e, BELLS);
+        assert!(
+            bells.len() == 1
+                && bells[0].contains("could not go on")
+                && !bells[0].contains("failed"),
+            "{bells:?}"
+        );
+    }
+
+    /// The person's message began a turn just before the start again, which is refused for that.
+    #[test]
+    fn an_item_whose_agent_runs_does_not_wait_for_the_person() {
+        let dir = testdir::TestDir::new("wr", "again-runs");
+        let e = crate::engine::tests::engine_in(&dir, "");
+        cut_in_a_step(&e);
+        e.db(|c| {
+            c.execute_batch(
+                "UPDATE projects SET paused_ts = 0;
+                 INSERT INTO turns (id, session_id, prompt, state, started_ts, by) VALUES (2, 1, 'mine', 'running', 3, 'person');
+                 UPDATE sessions SET state = 'running' WHERE id = 1;",
+            )
+            .map_err(|e| e.to_string())
+        })
+        .unwrap();
+        ends_and_goes_on(&e);
+        let task = e.row("tasks", 1).unwrap();
+        let waits = actions::Flow::of(&task).waiting_for_person().to_string();
+        assert_eq!((&task["state"], waits.as_str()), (&json!("working"), ""));
+        assert!(words(&e, BELLS).is_empty());
     }
 }

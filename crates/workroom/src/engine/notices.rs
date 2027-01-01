@@ -301,18 +301,20 @@ impl Engine {
         }
     }
 
-    /// The turn `turn_id` was to start again by itself and was refused for good, which is what the bell says of its end.
+    /// What was to go on by itself after the turn `turn_id` was refused for good, which the bell says in place of that
+    /// turn's end. That may have been done, and for one held for a restart it is the newest of any task, so the key has
+    /// the task too.
     pub(super) fn notice_not_again(&self, task_id: i64, turn_id: i64, why: &str) {
         let in_room = self.in_a_team(task_id);
         if in_room || self.is_side(task_id) || self.goes_on_by_itself(task_id) {
             return;
         }
         self.notice(Notice {
-            key: format!("failed-{turn_id}"),
+            key: format!("not-again-{task_id}-{turn_id}"),
             kind: "failed",
             task_id,
             room_id: 0,
-            title: format!("{}: the turn failed", self.notice_title(task_id)),
+            title: format!("{}: its agent could not go on", self.notice_title(task_id)),
             body: format!("It could not be started again: {why}"),
         });
     }

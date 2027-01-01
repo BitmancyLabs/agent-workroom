@@ -1007,9 +1007,11 @@ impl Engine {
 
     /// A turn of the session was refused. Where the workflow waited for its end, the item waits for the person, with `why`:
     /// nothing else tells it that no turn runs. Not where one of the step starts later after all: at a limit's reset, or
-    /// behind another. Says whether the person was told so.
+    /// behind another. Nor while a turn runs, as where the person's message began one first: its end moves the item on.
+    /// Says whether the person was told so.
     pub(in crate::engine) fn step_is_stuck(&self, task_id: i64, sid: i64, why: &str) -> bool {
         let stuck = self.flow_starts(task_id)
+            && !matches!(self.running_session(task_id), Ok(Some(_)))
             && !self.step_waits_behind(task_id)
             && !self.waits_for_reset(sid);
         if stuck {
