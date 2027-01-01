@@ -30,6 +30,9 @@ whether all is well.
    again on the way stays on your computer. If all finished work of a project on GitHub is to go in that way, set it in
    the project's settings, under How finished work goes in: Finish then opens the pull request, and the task is finished
    once it is merged there: by somebody, or, if you choose so, by GitHub itself once the repository's rules are met.
+   More work on a task whose pull request is open goes into that one, also after the repository was renamed or moved on GitHub
+   and you gave the project its new address. Give the project another repository (a fork, a copy), and Finish says that it opens a
+   new one there; the earlier one stays open where it is.
    Beside that choice you can name files and folders that a person merges even then, such as a price list or contracts:
    work that changes one of them waits for somebody there, and Finish says so before it is sent.
    Finish shows the title and the text the pull request gets, for you to change: a draft by the task's agent, which

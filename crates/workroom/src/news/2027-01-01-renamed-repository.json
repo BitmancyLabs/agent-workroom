@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "03:05",
+  "kind": "fixed",
+  "title": "A renamed repository keeps its pull request",
+  "body": "When a repository gets a new name on GitHub and you give the project the new address, more work on a task goes into the pull request it already has. Before, a second one was opened and the first was no longer followed.",
+  "open": "",
+  "moved": []
+}
