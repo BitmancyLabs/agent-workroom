@@ -960,7 +960,7 @@ fn project_conf(python: &Path, projects: &[PathBuf]) -> Option<PathBuf> {
     let in_home = |rest: &str| home.as_ref().map(|h| h.join(rest));
     [
         var("PIP_CONFIG_FILE"),
-        var("XDG_CONFIG_HOME").map(|d| d.join("pip/pip.conf")),
+        crate::paths::folder_var("XDG_CONFIG_HOME").map(|d| d.join("pip/pip.conf")),
         in_home(".config/pip/pip.conf"),
         in_home(".pip/pip.conf"),
         env_conf(python),
