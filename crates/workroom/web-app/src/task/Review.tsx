@@ -50,23 +50,38 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
     add: files.reduce((n, f) => n + f.add, 0),
     del: files.reduce((n, f) => n + f.del, 0),
   };
+  const top = (
+    <div key="top" className="rv-top">
+      <Summary v={v} ready={!!diff} />
+      <Edited files={files} size={size} ready={!!diff} setFile={setFile} />
+    </div>
+  );
+  const bar = <FinishBar key="bar" id={id} v={v} diff={diff} diffError={diffError} size={size} looked={looked} cut={cut} offered={{ show, words, actions }} />;
+  const grid = <Grid key="grid" id={id} v={v} diff={diff} files={files} file={file} size={size} setFile={setFile} replies={replies} toLines={toLines} onWent={onWent} />;
+  // A file drawn on its own (a document, a workbook) is what the person came to look at, so it stands first; lines of
+  // code are read after the summary. The keys keep each part's own state when the order changes.
+  const docFirst = drawn && !v.chat;
   return (
     <section id="pane-changes" className="review-screen">
-      <div className="rv-top">
-        <Summary v={v} ready={!!diff} />
-        <Edited files={files} size={size} ready={!!diff} setFile={setFile} />
-      </div>
-      <FinishBar id={id} v={v} diff={diff} diffError={diffError} size={size} looked={looked} cut={cut} offered={{ show, words, actions }} />
-      <div className="rv-grid">
-        <FileList own={v.project.name} files={files} count={size.files} file={file} setFile={setFile} />
-        <ShownChange id={id} diff={diff} files={files} file={file} chat={!!v.chat} replies={replies} toLines={toLines} onWent={onWent} />
-        <div className="box rv-review">
-          {/* A quick chat has files to read, and no check of them. */}
-          {v.chat ? null : <HowTested v={v} head={diff?.head} />}
-          <RecordOfTask id={id} />
-        </div>
-      </div>
+      {docFirst ? [grid, bar, top] : [top, bar, grid]}
     </section>
+  );
+}
+
+function Grid({ id, v, diff, files, file, size, setFile, replies, toLines, onWent }: {
+  id: number; v: any; diff: any; files: DiffFile[]; file: string | null; size: Size; setFile: (path: string | null) => void;
+  replies: boolean; toLines: Mark | null; onWent: () => void;
+}) {
+  return (
+    <div className="rv-grid">
+      <FileList own={v.project.name} files={files} count={size.files} file={file} setFile={setFile} />
+      <ShownChange id={id} diff={diff} files={files} file={file} chat={!!v.chat} replies={replies} toLines={toLines} onWent={onWent} />
+      <div className="box rv-review">
+        {/* A quick chat has files to read, and no check of them. */}
+        {v.chat ? null : <HowTested v={v} head={diff?.head} />}
+        <RecordOfTask id={id} />
+      </div>
+    </div>
   );
 }
 
@@ -90,7 +105,10 @@ function Summary({ v, ready }: { v: any; ready: boolean }) {
 function Edited({ files, size, ready, setFile }: { files: DiffFile[]; size: Size; ready: boolean; setFile: (path: string | null) => void }) {
   // A name is a way to open that file in Review.
   const line = (f: DiffFile) => (f.binary ? shownPath(f) : `${shownPath(f)} +${f.add}${f.del ? ` −${f.del}` : ""}`);
-  const open = (f: DiffFile) => <button type="button" className="link" data-short={f.id} onClick={() => setFile(f.id)}>{line(f)}</button>;
+  const open = (f: DiffFile) => <button type="button" className="link" data-short={f.id} onClick={() => {
+    setFile(f.id);
+    requestAnimationFrame(() => document.querySelector(".rv-diff")?.scrollIntoView({ block: "start" }));
+  }}>{line(f)}</button>;
   return (
     <div className="box rv-edited">
       <div><b id="rv-count">{ready ? `Edited ${filesWord(size.files)}` : ""}</b> <span id="rv-lines" className="mono small">{ready && files.some((f) => !f.binary) ? <Lines add={size.add} del={size.del} spaced /> : null}</span></div>
