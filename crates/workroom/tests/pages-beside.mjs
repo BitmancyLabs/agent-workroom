@@ -51,8 +51,8 @@ const text = async () => (await get("/api/orgs/default/workflows/reviewed")).tex
 const why = () => b.text("#t-flow-why");
 
 try {
-  await post("/api/orgs/default/prompts", { path: "prompts/review.md", text: "sleep 8\nmd I read it.\noutcome approve\n" });
-  await post(`/api/projects/${pid}/check-command`, { command: "sleep 60" });
+  await post("/api/orgs/default/prompts", { path: "prompts/review.md", text: "waitfor go\nmd I read it.\noutcome approve\n" });
+  await post(`/api/projects/${pid}/check-command`, { command: "sleep 600" });
   await post("/api/orgs/default/workflows", { text: TEXT });
   await post(`/api/projects/${pid}/settings`, { key: "workflow", value: "reviewed" });
 
@@ -109,6 +109,7 @@ try {
   ok(v.task.state === "working" && v.check.state === "error" && v.check.why === "a person stopped it", "the check is stopped and the agent works on", JSON.stringify([v.task.state, v.check]));
 
   // The agent has ended too: the item waits for the person, who reads both.
+  await w.go(id);
   await b.until("/you stopped the project.s check/.test(document.querySelector('#t-flow-why')?.innerText ?? '')", "the item to wait for the person", 30000);
   ok(/^you stopped the project's check \(its agent reported approve\)$/i.test((await why()).trim()), "the page says what became of the check, and what the agent said", await why());
   await w.shot("beside-stopped.png");
@@ -122,7 +123,7 @@ try {
   const seen = await b.evaluate("document.body.innerText");
   ok(/The project's check had failed already, so the agent's turn was ended: this step does not wait for it then\./.test(seen) && !/stopped by a person|by you/.test(seen), "the item says that the check ended the turn, not the person", seen.slice(0, 1500));
   await w.shot("beside-ended-early.png");
-  await post(`/api/projects/${pid}/check-command`, { command: "sleep 60" });
+  await post(`/api/projects/${pid}/check-command`, { command: "sleep 600" });
 
   // One heavy command at once: the second item's check waits for the first one's, and its reader does not.
   fs.writeFileSync(`${w.base}/settings.toml`, '[machine]\ncommands = "1"\n');
@@ -133,6 +134,7 @@ try {
   await b.goto(`${w.url}#task-${second}`);
   await b.until("/its agent is working, and the project.s check waits for room on this machine/.test(document.querySelector('#t-flow-why')?.innerText ?? '')", "the page to say that the reader works and the check waits", 6000);
   await w.shot("beside-waits.png");
+  await w.go(second);
   await b.until("/its agent has reported approve, and the project.s check waits for room on this machine/.test(document.querySelector('#t-flow-why')?.innerText ?? '')", "the page to say what the reader reported", 20000);
   ok(await b.evaluate("!!document.querySelector('#t-flow-stop-check')"), "while the check waits for room the page says what the reader does, and the check can be stopped", await why());
 

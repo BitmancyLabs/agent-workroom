@@ -490,7 +490,7 @@ pub(super) struct CheckEnd {
 
 /// How long a check that ended waits for the workflow to bring the item into the step that waits for it. Longer than the
 /// moves between two steps take, on a busy machine too; a list that runs a command of minutes is not waited for.
-const LIST_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+pub(super) const LIST_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 impl Engine {
     /// Set or clear a project's check command. An empty command means no check.

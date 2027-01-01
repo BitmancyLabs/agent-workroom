@@ -2,7 +2,7 @@
 alone. What the parts share is in flowlib.py."""
 # fits: crates/workroom/src/engine/services/connect.rs crates/workroom/src/signins.rs crates/workroom/src/query.rs crates/workroom/src/web/sign_in.rs crates/workroom/src/web/service.rs crates/workroom/tests/servicelib.py
 import concurrent.futures, json, shutil, subprocess, time, urllib.error, urllib.request
-from flowlib import answer_all, check, new_repo, says, Workroom, WORKROOM
+from flowlib import answer_all, check, listens, new_repo, says, until, Workroom, WORKROOM
 from servicelib import Service, Services, SignIn, tool
 
 # Made up for this part.
@@ -95,15 +95,16 @@ def service_sign_in(base, others):
         answers = [browse(back)[0], browse(f"http://127.0.0.1:{port}/")[0], browse(f"{back}?code=x&state=wrong")[0], browse(f"{back}?error=access_denied")[0]]
         right = door.approve(said["address"])
         answers.append(browse(right, host=f"evil.example:{port}")[0])
-        listening = subprocess.run(["ss", "-Hltn"], capture_output=True, text=True).stdout if shutil.which("ss") else f"127.0.0.1:{port} "
-        check(answers == [404, 404, 400, 400, 404] and stage()["stage"] == "waiting" and grants(door, "authorization_code") == [] and f"127.0.0.1:{port} " in listening,
-              "the way back is on this computer alone, and takes nothing but the answer to this sign-in", str(answers))
+        # Workroom's own, and at which address: 0100007F is 127.0.0.1.
+        listening = lambda back: listens(h.proc.pid, int(back.split(":")[2].split("/")[0]))
+        check(answers == [404, 404, 400, 400, 404] and stage()["stage"] == "waiting" and grants(door, "authorization_code") == [] and listening(back) == ["0100007F"],
+              "the way back is on this computer alone, and takes nothing but the answer to this sign-in", str([answers, listening(back)]))
         status, page = browse(right)
         now = listed()["notes"]
         check(status == 200 and "You are signed in" in page and stage()["stage"] == "done" and now["sign_in"]["usable"] and now["sign_in"]["site"] == "door.example" and now["orgs"] == ["default"]
               and "key" not in now and consent_needed() and "signed in to" in json.dumps(h.ok("GET", "/api/consent")), "the person comes back and is signed in, and \"Before you start\" asks again", json.dumps([page, now])[:900])
-        time.sleep(0.3)
-        check(browse(right)[0] is None and oct(kept.stat().st_mode)[-3:] == "600" and oct(kept.parent.stat().st_mode)[-3:] == "700" and listed("press") == {},
+        until(lambda: not listening(back), "the way back to be closed")
+        check(oct(kept.stat().st_mode)[-3:] == "600" and oct(kept.parent.stat().st_mode)[-3:] == "700" and listed("press") == {},
               "then nothing listens any more; what is kept is the person's alone, for the open organization")
         accept()
         sent = grants(door, "authorization_code")
@@ -183,7 +184,8 @@ def service_sign_in(base, others):
         right = door.approve(said["address"])
         wrong = [paste("https://door.example/go"), paste(door.approve(first_one["address"])), paste(said["back"] + "?code=x&state=y")]
         status, done = paste(f"  {right}  ")
-        check([w[0] for w in wrong] == [400] * 3 and browse(first_one["back"])[0] is None and status == 200 and done["stage"] == "done" and look()["problem"] == ""
+        until(lambda: not listening(first_one["back"]), "the earlier way back to be closed")
+        check([w[0] for w in wrong] == [400] * 3 and status == 200 and done["stage"] == "done" and look()["problem"] == ""
               and choice("find")["choice"] == "allow" and not consent_needed(), "the address can be pasted, only for the last sign-in; one more at the same place asks nothing again", json.dumps([wrong, done]))
         check(paste(right)[0] == 409, "and it is good once")
 
@@ -217,8 +219,8 @@ def service_sign_in(base, others):
         h.ok("POST", "/api/mcp/notes/connect/stop", {"back": before["back"]})
         check(stage()["stage"] == "waiting" and stage()["back"] == said["back"] != before["back"], "who lets an earlier one be does not end the one begun since", json.dumps([stage(), before, said])[:600])
         h.ok("POST", "/api/mcp/notes/connect/stop", {"back": said["back"]})
-        time.sleep(0.3)
-        check(browse(said["back"])[0] is None and stage()["stage"] == "none" and told()["usable"], "a sign-in that is let be leaves the one there as it is")
+        until(lambda: not listening(said["back"]), "the way back to be closed")
+        check(stage()["stage"] == "none" and told()["usable"], "a sign-in that is let be leaves the one there as it is")
 
         # Nothing of it anywhere but in its own file.
         words = [*door.words(), *other.words(), KEY]
@@ -247,10 +249,11 @@ def service_sign_in(base, others):
         h.kill()
         h.env["WORKROOM_TEST_SIGN_IN_MS"] = "700"
         h.start()
-        check(browse(other.approve(said["address"]))[0] is None and stage()["stage"] == "none" and not kept.exists(), "a sign-in Workroom was stopped in is over")
+        late = paste(other.approve(said["address"]))[0]
+        check(listening(said["back"]) == [] and late == 409 and stage()["stage"] == "none" and not kept.exists(), "a sign-in Workroom was stopped in is over", str([listening(said["back"]), late, stage()]))
         said = connect()[1]
-        time.sleep(1)
-        check(browse(other.approve(said["address"]))[0] is None and stage()["stage"] == "late" and paste(other.approve(said["address"]))[0] == 409, "and so is one the person did not come back from in time", str(stage()))
+        until(lambda: not listening(said["back"]), "the way back to be closed when its time is up")
+        check(stage()["stage"] == "late" and paste(other.approve(said["address"]))[0] == 409, "and so is one the person did not come back from in time", str(stage()))
         h.env.pop("WORKROOM_TEST_SIGN_IN_MS")
         h.kill(); h.start()
         sign_in(other)

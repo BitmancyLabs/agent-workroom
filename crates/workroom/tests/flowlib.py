@@ -305,12 +305,21 @@ class Workroom:
             self.wait(tid, lambda v: v["task"]["state"] == "merged")
         return status, said
 
-    def past_end(self, tid, view, secs=10):
-        """The task's view once the end of its turn is over: at once where `view` is not of that moment (`ending`)."""
+    def past_end(self, tid, seen, secs=10):
+        """The task's view once the end of its turn is over, after the view `seen`: at once where the workflow or a check is
+        at work. That a task is at rest is believed when two views in a row say so. A view reads the task first and whose
+        turn it is after that, so one asked for in the moment of `ending` may show the task of that moment and, as the
+        moment passed meanwhile, no sign that more follows."""
         end = time.time() + secs
-        while ending(view) and time.time() < end:
-            time.sleep(0.05)
+        rests = lambda view: idle(view) and view["task"]["move"]["why"] != "working"
+        while True:
             view = self.task(tid)
+            if not ending(view) and (rests(seen) or not rests(view)):
+                return view
+            if time.time() > end:
+                break
+            seen = view
+            time.sleep(0.05)
         if ending(view):
             print(f"note   task {tid} is idle, and Workroom has counted it as at work for {secs} s: the test goes on", flush=True)
         return view
@@ -327,7 +336,7 @@ class Workroom:
         while time.time() < end:
             view = self.task(tid)
             if want(view):
-                now = self.past_end(tid, view)
+                now = self.past_end(tid, view) if idle(view) and not view["workflow"]["busy"] else view
                 if want(now):
                     return now
                 if not now["workflow"]["busy"]:
@@ -372,6 +381,42 @@ def git(cwd, *args):
     return subprocess.run(["git", "-C", str(cwd), "-c", "maintenance.auto=false", *args], capture_output=True, text=True, check=True,
                           env={"PATH": "/usr/bin:/bin", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null",
                                "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}).stdout
+
+
+def hold_port(port, host="127.0.0.1"):
+    """A socket that keeps `port` at `host` and never listens, so that nobody answers there until it is closed.
+    One that is only free again may be given to the server of another test."""
+    held = socket.socket()
+    held.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # also right after a server was there
+    held.bind((host, port))
+    held.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 0)
+    return held
+
+
+def listens(pid, port):
+    """The addresses at which the process `pid` itself listens on `port`, as /proc/net/tcp writes them. Asking the port
+    would not tell: when it has been given back, the server of another test may be there."""
+    at = {}
+    for table in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            rows = [line.split() for line in pathlib.Path(table).read_text().splitlines()[1:]]
+        except FileNotFoundError:  # a system without IPv6
+            continue
+        at.update({f"socket:[{r[9]}]": r[1].split(":")[0] for r in rows if r[3] == "0A" and int(r[1].split(":")[1], 16) == port})
+    found = set()
+    for fd in pathlib.Path(f"/proc/{pid}/fd").iterdir():
+        try:
+            found.add(at.get(os.readlink(fd)))
+        except FileNotFoundError:  # closed meanwhile
+            pass
+    return sorted(found - {None})
+
+
+def said_of_ready(h, t, waiting=False):
+    """What the conversation of task `t` says of the ready-made build. That a run waited for its copy is left out unless
+    asked for with `waiting`: it is said only where the copy takes the run longer than two seconds, as on a busy computer."""
+    said = [e["data"]["text"] for e in h.task(t)["events"] if e["kind"] == "note" and "ready-made build" in e["data"].get("text", "")]
+    return [x for x in said if waiting or not x.endswith("It waits for this task's copy of the project's ready-made build.")]
 
 
 def processes_of(home, server=None):
@@ -539,7 +584,7 @@ def open_gate(h, run="*", where="checks"):
     (at_gate(h, run, where) / "go").write_text("")
 
 
-def open_gates_until(h, done, what):
+def open_gates_until(h, done, what, secs=40):
     """Let every command go on that comes to GATE, until `done`. For a run that takes the place of one that was ended at
     its gate (newer work, a restart): the ended one leaves its file in the same folder, and one opening could go to that."""
     def look():
@@ -551,7 +596,7 @@ def open_gates_until(h, done, what):
             except OSError:
                 pass  # the folder of the ended run was taken away meanwhile
         return False
-    until(look, what)
+    until(look, what, secs)
 
 
 def answer_all(h, tid, decision="allow"):
@@ -681,7 +726,7 @@ class ModelServer:
             do_GET = do_POST = answer
 
         self.at = lambda port: http.server.ThreadingHTTPServer((host, port), Handler)
-        self.httpd, self.port = None, 0
+        self.httpd, self.port, self.held, self.host = None, 0, None, host
         self.up()
 
     def of_thinking(self, method, path, sent):
@@ -713,14 +758,20 @@ class ModelServer:
         return 200, {"choices": [{"message": {"role": "assistant", "content": prompt}, "finish_reason": "stop"}]}
 
     def up(self):
+        if self.held:
+            self.held.close(); self.held = None
         self.httpd = self.at(self.port)
         self.port = self.httpd.server_address[1]
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
 
     def down(self):
+        """Off, and its port is kept, so that nobody answers there until it is `up` again."""
         if self.httpd:
             self.httpd.shutdown(); self.httpd.server_close()
-            self.httpd = None
+            self.httpd, self.held = None, hold_port(self.port, self.host)
 
     def close(self):
-        self.down()
+        if self.httpd:
+            self.httpd.shutdown(); self.httpd.server_close(); self.httpd = None
+        if self.held:
+            self.held.close(); self.held = None

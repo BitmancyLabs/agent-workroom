@@ -78,15 +78,16 @@ def after_finish(base, others):
               "with no command set now, running it again is refused and says where to set one", str(said))
         never = h.new_task(project, "say hi", title="Never finished", start=True)
         h.wait(never, idle)
-        again_file = base / "after-again.txt"
+        again_file, gate = base / "after-again.txt", base / "after-again-go"
         h.ok("POST", f"/api/projects/{project}/after-finish",
-             {"command": f"sleep 2; echo \"$WORKROOM_TASK $WORKROOM_MERGE_COMMIT\" > {again_file}; echo fixed"})
+             {"command": f"until test -e {gate}; do sleep 0.1; done; echo \"$WORKROOM_TASK $WORKROOM_MERGE_COMMIT\" > {again_file}; echo fixed"})
         status, said = h.call("POST", f"/api/tasks/{never}/after-finish", {})
         check(status == 409 and "never finished" in said.get("error", ""), "a task never finished has nothing to run it again on", str(said))
         said = h.ok("POST", f"/api/tasks/{t2}/after-finish", {})
         check(said.get("merge_commit") == merged, "it runs again on the merge the task's Finish made", str(said))
         status, busy = h.call("POST", f"/api/tasks/{t2}/after-finish", {})
         check(status == 409 and "still running" in busy.get("error", ""), "while a run of it has not ended, another is refused", str(busy))
+        gate.write_text("")
         until(lambda: any("ended well" in n for n in notes(t2)), "the run again to end", secs=20)
         check(again_file.read_text().strip() == f"{t2} {merged}"
               and any(n.startswith("Running this project's own step after Finish again, on the merge") for n in notes(t2))
@@ -98,8 +99,9 @@ def after_finish(base, others):
         h.ok("POST", f"/api/projects/{project}/after-finish", {"command": "echo quick; exit 3"})
         for n in range(4):
             before = sum("(exit code 3)" in x for x in notes(t2))
-            h.ok("POST", f"/api/tasks/{t2}/after-finish", {})
-            until(lambda: sum("(exit code 3)" in x for x in notes(t2)) == before + 1, f"run {n + 1} of 4 to be said", secs=10)
+            # How it ended is said a moment before the run counts as over.
+            until(lambda: h.call("POST", f"/api/tasks/{t2}/after-finish", {})[0] == 200, "the run before to be over", every=0.02)
+            until(lambda: sum("(exit code 3)" in x for x in notes(t2)) == before + 1, f"run {n + 1} of 4 to be said")
         runs = [p.name for p in (home / "after-finish").iterdir() if p.name.startswith(f"t{t2}-")]
         check(sum("(exit code 3)" in x for x in notes(t2)) == 4 and len(runs) == len(set(runs)) == 6,
               "runs one right after another each have a folder of their own and each says how it ended", str(sorted(runs)))

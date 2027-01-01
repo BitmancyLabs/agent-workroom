@@ -73,8 +73,10 @@ try {
   await b.click(`${at(first)} .need-more`);
   const shown = await b.evaluate(`(() => { const t = document.querySelector('${at(first)} .msg-text'), box = t.closest('[style*="max-height"]'); return { all: t.textContent, cut: !!box }; })()`);
   ok(shown.all === long && !shown.cut, "Show all shows every word of it", JSON.stringify(shown).slice(0, 300));
+  // The asking item waits for the person a moment after its row says idle, and the page reads that a moment later still.
+  const st = await waitFor(async () => { const s = await get("/api/state"); return s.needs_you.tasks.includes(plan) && s; }, "the task that asked to wait for the person");
+  await b.until(`document.querySelector("#needs-count")?.textContent.trim() === "${st.needs_you.count}"`, "the side column to have read it", 15000).catch(() => {});
   const count = Number((await b.text("#needs-count")).trim());
-  const st = await get("/api/state");
   ok(count === st.needs_you.count && count === st.needs_you.tasks.length + 1, "the side column counts it", `${count} ${JSON.stringify(st.needs_you)}`);
   await w.shot("crossing-card.png");
 

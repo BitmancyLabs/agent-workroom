@@ -71,8 +71,10 @@ class Online:
 
     def out(self, how="out"):
         """GitHub throws it out of its line, or it is turned `off` there, more than a minute after GitHub was told to merge it."""
-        self.act(how, 7, "failed_checks")
         with contextlib.closing(sqlite3.connect(self.h.home / "workroom.db", timeout=20, isolation_level=None)) as db:
+            # The stand-in writes the request down before it answers, and Workroom writes when it told GitHub after the answer.
+            until(lambda: db.execute("SELECT armed != '' AND armed = sent FROM pull_requests").fetchall() == [(1,)], "Workroom to have GitHub's answer")
+            self.act(how, 7, "failed_checks")
             db.execute("UPDATE pull_requests SET rules_at = rules_at - 60, since = since - 60")
 
     def merged(self, t):

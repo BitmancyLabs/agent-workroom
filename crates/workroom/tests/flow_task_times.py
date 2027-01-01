@@ -80,11 +80,12 @@ def task_times(base, others):
     v = times(t)
     turns = [l for l in v["lines"] if l["what"] == "turn"]
     checks = [l for l in v["lines"] if l["what"] == "check"]
+    started = sum(e["kind"] == "tool" for e in h.task(t)["events"])  # it asks `wait_for` again where the check takes long
     check(len({l["turn"] for l in turns}) == 1 and [bool(l.get("goes_on")) for l in turns][-1] is False and turns[-1]["state"] == "done"
           and turns[-1]["agent"] == "Claude Code" and turns[-1]["cost_usd"] is not None and turns[-1]["tokens"] is not None
           and [c["state"] for c in checks] == ["passed"] and v["sums"]["cost_usd"] == turns[-1]["cost_usd"],
           "the turn is told with its agent, cost and tokens, and the check with how it ended", json.dumps(v))
-    check(all(l["tools_seconds"] + l["without_tools_seconds"] == l["seconds"] for l in turns) and sum(l["tools_used"] for l in turns) == 4
+    check(all(l["tools_seconds"] + l["without_tools_seconds"] == l["seconds"] for l in turns) and sum(l["tools_used"] for l in turns) == started >= 4
           and turns[-1]["tools_not_back"] == 0 and v["sums"]["tools_seconds"] == sum(l["tools_seconds"] for l in turns) < v["sums"]["agents_seconds"],
           "each line of the turn says how long its tools ran, without the wait for the person", json.dumps(v))
     check(v["lines"][-1]["what"] == "wait" and v["lines"][-1]["for"] is None,

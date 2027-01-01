@@ -1,7 +1,7 @@
 """The flow check's `server_address` part, in a Workroom of its own: `flow.py WORKROOM --only server_address` runs it alone.
 What the parts share is in flowlib.py."""
 import http.server, json, socket, ssl, subprocess, threading, time, uuid
-from flowlib import check, own_address, Workroom, WORKROOM
+from flowlib import check, hold_port, own_address, Workroom, WORKROOM
 from weblib import signed_for
 
 
@@ -160,8 +160,8 @@ def server_address(base, others):
         change = lambda id, address: (h.ok("POST", f"/api/accounts/{id}", {"base_url": address}), row(id)["base_url"])[1]
         gone = Server(signed=(cert, key)); gone_at = f"localhost:{gone.port}"
         h.ok("POST", "/api/accounts", {"id": "gone", "kind": "model", "base_url": gone_at, "model": "qwen-of-the-house"})
-        first = row("gone")["base_url"]; gone.close()
-        kept = change("gone", f"{gone_at}/v1")
+        first = row("gone")["base_url"]; gone.close(); held = hold_port(gone.port)
+        kept = change("gone", f"{gone_at}/v1"); held.close()
         check((first, kept) == (f"https://{gone_at}",) * 2, "a server that is off is spoken to as before when its address is typed again", str((first, kept)))
         # What stands in front of a server whose TLS is broken answers in plain; a port that has none, as before.
         now_plain = change("house-tls", f"http://127.0.0.1:{moved.port}"), change("house-tls", f"https://127.0.0.1:{moved.port}"), change("house-tls", f"127.0.0.1:{moved.port}"), change("house-tls", "127.0.0.1")

@@ -1,7 +1,7 @@
 """The flow check's `made_files` part, in a Workroom of its own: `flow.py WORKROOM --only made_files` runs it alone.
 What the parts share is in flowlib.py."""
 import http.client, pathlib, threading, time
-from flowlib import answer_all, check, git, idle, new_repo, record_of, until, Workroom
+from flowlib import answer_all, at_gate, check, GATE, git, idle, new_repo, open_gate, record_of, until, Workroom
 
 # out.txt: every source on one line, so two changes to the sources always clash in it. list.txt: a line for each, far
 # apart, so they never do. Neither can be made right by joining lines.
@@ -214,7 +214,7 @@ def made_files(base, others):
     check(not out.exists(), "it runs in a sandbox: it writes nothing outside it")
 
     # ------------------------------------------------------------------ while it runs
-    says_made(p, "out.txt\nlist.txt", "sleep 8; sh gen.sh")
+    says_made(p, "out.txt\nlist.txt", f"{GATE}; sh gen.sh")
     one, two = pair(9)
     h.finish(one)
     was, at = tip(), head(two)
@@ -227,11 +227,11 @@ def made_files(base, others):
             pass  # Workroom was killed before it answered, which is what the restarts below are about
     asks = lambda what, t: threading.Thread(target=ask, args=(what, t), daemon=True)
     asks("update", two).start()
-    until(left, "the command to run", 20, 0.05)
+    at_gate(h, "m*", "setups")
     status, d = h.call("POST", f"/api/tasks/{two}/merge", {"head": at})
     check(status == 409 and "is running the command that writes" in d["error"], "a finish meanwhile is refused, and says what runs", f"{status} {d}")
     other = h.new_task(p, "say not held up", title="Beside it", start=True)
-    h.wait(other, lambda v: idle(v) and v["turns"], secs=6)
+    h.wait(other, lambda v: idle(v) and v["turns"])
     check(bool(left()), "other tasks go on meanwhile")
     h.prompt(two, "say after the update")
     check(len(h.task(two)["queued"]) == 1, "a message waits for it")
@@ -245,11 +245,12 @@ def made_files(base, others):
     # ------------------------------------------------------------------ Workroom restarts in the middle
     until(lambda: not left(), "rest")
     asks("update", two).start()
-    until(left, "the command to run", 20, 0.05)
+    at_gate(h, "m*", "setups")
     time.sleep(0.5)
     h.kill()
     check(head(two) == at and tip() == was, "cut in the middle of an update, nothing changed")
     h.start()
+    open_gate(h, "m*", "setups")
     v = h.wait(two, lambda v: idle(v) and any(n.get("made") == "wrote" for n in [e["data"] for e in v["events"] if e["kind"] == "note"]), secs=60)
     wt = pathlib.Path(v["task"]["worktree"])
     check((wt / "out.txt").read_text() == "a9 b9 " and v["task"]["update_after"] == "" and git(wt, "status", "--porcelain") == "",
@@ -261,11 +262,12 @@ def made_files(base, others):
     h.finish(one)
     was, at = tip(), head(two)
     asks("merge", two).start()
-    until(left, "the command to run", 20, 0.05)
+    at_gate(h, "m*", "setups")
     time.sleep(0.5)
     h.kill()
     check(head(two) == at and tip() == was and git(repo, "status", "--porcelain") == "", "cut in the middle of a finish, nothing went in")
     h.start()
+    open_gate(h, "m*", "setups")
     h.wait(two, lambda v: v["task"]["state"] == "merged", secs=60)
     check((repo / "out.txt").read_text() == "a10 b10 " and git(repo, "log", "--format=%s").count(f"Merge task T{two}:") == 1
           and any("it starts again by itself" in n.get("text", "") for n in notes(two))

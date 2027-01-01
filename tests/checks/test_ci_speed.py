@@ -281,13 +281,13 @@ class RunNobodyWaitsForTest(unittest.TestCase):
         text = (ROOT / "scripts/ci_still_wanted.sh").read_text()
         self.assertIn("$(timeout 30 git ls-remote ", text)
         with tempfile.TemporaryDirectory() as folder:
-            for says, code in {"exit 0": 0, "echo '<html>'": 0, "exit 2": 0, "exec sleep 9": 0,
+            for says, code in {"exit 0": 0, "echo '<html>'": 0, "exit 2": 0, "exec sleep 60": 0,
                                r"printf 'a\tHEAD\n'": 1, r"printf 'a\tHEAD\nb\trefs/x\n'": 0}.items():
                 with self.subTest(says):
                     git, script = pathlib.Path(folder, "git"), pathlib.Path(folder, "script")
                     git.write_text(f"#!/bin/sh\n{says}\n")
                     git.chmod(0o755)
-                    script.write_text(text.replace("timeout 30", "timeout 0.5"))
+                    script.write_text(text.replace("timeout 30", "timeout 3"))
                     env = {"PATH": f"{folder}:{os.environ['PATH']}", "GITHUB_EVENT_NAME": "merge_group", "GITHUB_REF": "refs/x",
                            "GITHUB_SERVER_URL": "https://example.com", "GITHUB_REPOSITORY": "a/b"}
                     self.assertEqual(subprocess.run(["bash", script], env=env, capture_output=True).returncode, code)

@@ -1,7 +1,7 @@
 """The flow check's `ready_build` part, in a Workroom of its own: `flow.py WORKROOM --only ready_build` runs it alone.
 What the parts share is in flowlib.py."""
 import json, os, pathlib, re, sqlite3, time
-from flowlib import check, git, idle, new_repo, says, until, Workroom
+from flowlib import check, git, idle, new_repo, said_of_ready, says, until, Workroom
 
 # A project of texts that are put together, with a build tool that goes by the files' times: out/a from a.txt, and so on.
 # Each thing built is said, and out/places has the folder each was built in, as many tools write it into what they build.
@@ -60,7 +60,7 @@ def ready_build(base, others):
 
     def of_ready(t):
         """What its conversation says of the ready-made build."""
-        return [e["data"]["text"] for e in h.task(t)["events"] if e["kind"] == "note" and "ready-made build" in e["data"].get("text", "")]
+        return said_of_ready(h, t)
 
     h.ok("POST", url, {"command": "", "quick": "true"})  # so that the agents may run commands as a check would
 

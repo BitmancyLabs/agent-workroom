@@ -172,17 +172,18 @@ mod tests {
             kept_then_again(key, Duration::ZERO, false, ask(&asked)),
             json!(1)
         );
-        let until = Instant::now() + Duration::from_secs(5);
-        while asked.load(Ordering::SeqCst) < 2 && Instant::now() < until {
+        let until = Instant::now() + Duration::from_secs(60);
+        loop {
+            let shown = kept_then_again(key, Duration::from_secs(600), false, ask(&asked));
+            if shown == json!(2) {
+                break;
+            }
+            assert_eq!(shown, json!(1), "neither the old answer nor the new one");
+            assert!(Instant::now() < until, "the new answer was never kept");
             std::thread::sleep(Duration::from_millis(10));
         }
-        std::thread::sleep(Duration::from_millis(50));
         assert_eq!(
-            kept_then_again(key, Duration::from_secs(60), false, ask(&asked)),
-            json!(2)
-        );
-        assert_eq!(
-            kept_then_again(key, Duration::from_secs(60), true, ask(&asked)),
+            kept_then_again(key, Duration::from_secs(600), true, ask(&asked)),
             json!(3)
         );
     }

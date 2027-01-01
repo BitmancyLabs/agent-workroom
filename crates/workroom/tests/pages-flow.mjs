@@ -73,10 +73,11 @@ try {
   // While the item's agent works (here on a message the person sent it), no outcome is offered: the program would
   // refuse the choice. They come back when the turn ends.
   await waitFor(async () => !(await flowOf(id)).busy, "the workflow to let go of the item");
-  await post(`/api/tasks/${id}/prompt`, { text: "sleep 4" });
+  await post(`/api/tasks/${id}/prompt`, { text: "waitfor go" });
   await waitFor(async () => (await get(`/api/tasks/${id}`)).task.state === "working", "the agent to work");
-  await b.until("!document.querySelector('#t-flow [data-outcome]')", "the outcomes to go while the agent works", 3000);
+  await b.until("!document.querySelector('#t-flow [data-outcome]')", "the outcomes to go while the agent works", 20000);
   ok(true, "no outcome is offered while the item's agent works");
+  await w.go(id);
   await b.until("!!document.querySelector('#t-flow [data-outcome=good]')", "the outcomes back after the turn", 30000);
 
   // An outcome chosen with a reason.
@@ -246,12 +247,13 @@ steps:
   // An item seen while its agent worked, then left for another view: its workflow stops for the person while its page
   // is not open. Opened again by a link within the page (no reload), it says why it waits and offers the choices,
   // not what it was doing when last seen.
-  const away = (await post("/api/tasks", { project_id: pid, title: "Stops while away", prompt: "sleep 4", workflow: "make-and-look" })).id;
+  const away = (await post("/api/tasks", { project_id: pid, title: "Stops while away", prompt: "waitfor away", workflow: "make-and-look" })).id;
   await waitFor(async () => (await flowOf(away)).busy, "the item's agent to work");
   await b.goto(`${w.url}#task-${away}`);
   await b.until("/its agent is working/.test(document.querySelector('#t-flow-why')?.innerText ?? '')", "the page to show the agent working", 20000);
   await b.evaluate("location.hash = '#overview'");
   await b.until("!document.querySelector('#t-flow')", "the item's page to close", 10000);
+  await w.go(away, "away");
   await waitFor(async () => (await flowOf(away)).needs_person, "the workflow to stop while the page is elsewhere", 60000);
   await b.settle();
   await b.evaluate(`location.hash = '#task-${away}'`);
