@@ -1,5 +1,5 @@
 // seconds: 10
-// fits: crates/workroom/web-app/src/task/chatView.ts crates/workroom/web-app/src/chat/Composer.tsx crates/workroom/src/engine/composer/choices.rs crates/workroom/src/engine/who_runs.rs crates/workroom/src/engine/actions/agents.rs
+// fits: crates/workroom/web-app/src/task/chatView.ts crates/workroom/web-app/src/chat/Composer.tsx crates/workroom/web-app/src/chat/boxTypes.ts crates/workroom/web-app/src/chat/replyRules.ts crates/workroom/web-app/src/chat/attached.ts crates/workroom/web-app/src/chat/useUnsent.ts crates/workroom/web-app/src/chat/ReplyLists.tsx crates/workroom/web-app/src/chat/ReplyMenus.tsx crates/workroom/src/engine/composer/choices.rs crates/workroom/src/engine/who_runs.rs crates/workroom/src/engine/actions/agents.rs
 // The model and the mode of an item on a workflow where a step has an agent of its own: the buttons under the box say what
 // the next message meets, the menus choose for the item's own agent and say so, and what is chosen is still there when
 // that agent takes over again.

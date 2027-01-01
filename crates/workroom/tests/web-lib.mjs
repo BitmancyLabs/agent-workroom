@@ -2522,6 +2522,67 @@ try {
     assert.deepEqual(blocks.map((b) => `${b.command}:${b.state}`), ["make a:passed"]);
   });
   await load("runsAs");
+  const rules = await load("replyRules", {}, "src/chat");
+  // The reply box's rules: what "@" and "/" find, the headings over what "@" found, the order of the models, and the
+  // input's formatter.
+  check("the reply box: @ with nothing after it shows the newest tasks of every project, then the files", () => {
+    const tasks = [9, 8, 7, 6, 5, 4, 3].map((n) => ({ id: n, title: `Task ${n}`, project: "Letters", task: null }));
+    const files = [{ path: "a.md", changed: true }, { path: "src/" }];
+    const rows = (q) => rules.atFound(q, files, tasks, false).items.map((it) => [it.id, it.type, it.label, it.description ?? null]);
+    const want = [["9", "task", "Task 9", "Letters"], ["8", "task", "Task 8", "Letters"], ["7", "task", "Task 7", "Letters"],
+      ["6", "task", "Task 6", "Letters"], ["5", "task", "Task 5", "Letters"], ["a.md", "file", "a.md", "changed in this task"], ["src/", "file", "src/", null]];
+    assert.deepEqual(rows(""), want);
+    assert.deepEqual(rows(" "), want, "one blank after the @ is the same");
+    assert.deepEqual(rules.atFound("", files, tasks, false).tasks.map((t) => t.id), [9, 8, 7, 6, 5], "the tasks the rows draw");
+  });
+  check("the reply box: words after the @ look through the tasks, and the files come as the server sifted them", () => {
+    const tasks = [9, 8, 7, 6, 5, 4, 3].map((n) => ({ id: n, title: `Task ${n}`, project: "Letters", task: null }));
+    const found = rules.atFound("Task", [{ path: "a.md" }, { path: "src/" }], tasks, false).items;
+    assert.deepEqual(found.map((it) => it.id), ["9", "8", "7", "6", "5", "4", "3", "a.md", "src/"]);
+  });
+  check("the reply box: a message that takes no attachment now shows the files alone", () => {
+    const tasks = [9, 8, 7, 6, 5, 4, 3].map((n) => ({ id: n, title: `Task ${n}`, project: "Letters", task: null }));
+    const found = rules.atFound("", [{ path: "a.md" }, { path: "src/" }], tasks, true).items;
+    assert.deepEqual(found.map((it) => [it.id, it.type]), [["a.md", "file"], ["src/", "file"]]);
+  });
+  check("the reply box: / shows Workroom's usable commands first, then the agent's, by the words typed", () => {
+    const slash = { ours: [{ name: "review", desc: "" }, { name: "merge", desc: "" }, { name: "rename", desc: "" }],
+      theirs: [{ name: "pre-review", desc: "" }, { name: "Review-all", desc: "" }, { name: "reset", desc: "" }, { name: "core", desc: "" }], theirsHead: "" };
+    const usable = (name) => name !== "merge";
+    const names = (q) => rules.slashFound(slash, q, usable).map((c) => c.id);
+    assert.deepEqual(names(""), ["review", "rename", "pre-review", "Review-all", "reset", "core"]);
+    assert.deepEqual(names("re"), ["review", "rename", "Review-all", "reset", "pre-review", "core"]);
+    assert.deepEqual(names("RE"), ["review", "rename", "Review-all", "reset", "pre-review", "core"]);
+    assert.deepEqual(names("rev"), ["review", "Review-all", "pre-review"]);
+    assert.deepEqual(names("m"), []);
+    const many = { ...slash, theirs: Array.from({ length: 45 }, (_, i) => ({ name: `cmd${i}`, desc: "" })) };
+    assert.equal(rules.slashFound(many, "", usable).filter((c) => c.type === "command").length, 40, "of 45 commands of the agent, 40 are shown");
+  });
+  check("the reply box: the models list has the default first, then the starred, then the rest as the agent gave", () => {
+    const items = [{ value: "", name: "default" }, { value: "a", name: "a" }, { value: "b", name: "b" }, { value: "c", name: "c" }];
+    const values = (favs) => rules.orderedModels(items, favs).map((c) => c.value);
+    assert.deepEqual(values([]), ["", "a", "b", "c"]);
+    assert.deepEqual(values(["c", "b"]), ["", "b", "c", "a"], "each in the order the agent gave");
+    assert.deepEqual(values(["gone"]), ["", "a", "b", "c"], "a star for a model that is not there changes nothing");
+    assert.deepEqual(rules.orderedModels([], []), []);
+  });
+  check("the reply box: the headings over what @ found follow the words typed and the words the files were asked for", () => {
+    assert.equal(rules.tasksHead(""), "Recent tasks");
+    assert.equal(rules.tasksHead("ab"), "Tasks");
+    assert.equal(rules.filesHead(""), "Files in the work copy");
+    assert.equal(rules.filesHead("ab"), "Files in the work copy · “ab”");
+    assert.equal(rules.filesHead("a"), "Files in the work copy · “a”", "the files of an earlier look");
+    assert.equal(rules.filesHead("ab", "The server said why"), "The server said why", "its words alone stand over the files");
+  });
+  check("the reply box: the input reads /review, @files and @task:7 out of the words, and puts them back", () => {
+    const { formatter } = rules;
+    assert.deepEqual(formatter.parse("/review now"), [{ kind: "mention", type: "command", label: "/review", id: "review" }, { kind: "text", text: " now" }]);
+    assert.deepEqual(formatter.parse("see @src/a.ts and a@b.c"), [{ kind: "text", text: "see " }, { kind: "mention", type: "file", label: "@src/a.ts", id: "src/a.ts" }, { kind: "text", text: " and a@b.c" }]);
+    assert.deepEqual(formatter.parse("no /review here"), [{ kind: "text", text: "no /review here" }]);
+    assert.deepEqual(formatter.parse(""), []);
+    const chip = (type, id) => formatter.serialize({ id, type, label: "" });
+    assert.deepEqual([chip("file", "a.md"), chip("task", "7"), chip("command", "review")], ["@a.md", "@task:7", "/review"]);
+  });
   const reply = await load("chatView", { "../chat/attach": "export const MAX_ATTACH = 6; export const attachWords = String;", "../lib/chats": "export const placeName = () => '';",
     "../lib/runsAs": 'export * from "./runsAs.mjs";', "../lib/words": 'export * from "./words.mjs";' }, "src/task");
   // The reply box of a task: what is said of it here, on a project whose rules for edits are `edits`.
