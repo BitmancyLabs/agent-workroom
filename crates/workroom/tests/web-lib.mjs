@@ -1827,6 +1827,30 @@ try {
     assert.deepEqual(kindsOf([["note", { get: [], made: "wrote" }]]), ["versions"]);
     assert.deepEqual(kindsOf([["note", { warn: true, made: "failed" }], ["note", { made: "failed" }]]), ["event", "setup"]);
   });
+  check("the conversation: what a person wrote to a step stands as their own message, between the groups before and after it", () => {
+    const said = [["note", { text: "The agent asks." }], ["note", { text: "You wrote: Shorter", comment: true, by: "person" }, 200], ["note", { text: "The agent goes on." }, 300]];
+    const { blocks } = build(said);
+    assert.deepEqual(blocks.map((b) => b.t), ["setup", "msg", "setup"], "the message stands between two groups by itself");
+    assert.equal(blocks[1].items[0].text, "Shorter", "the message is their own, without the lead");
+    const [marked] = build([["note", { text: "You wrote: Shorter", comment: true, marks: [{ at: { start: 0, end: 3 }, words: "Short", remark: "r" }], by: "person" }]]).blocks;
+    assert.deepEqual(marked.items[0].marks, [{ at: { start: 0, end: 3 }, words: "Short", remark: "r" }], "a comment with marks is as today");
+  });
+  check("the conversation: a group of Workroom's notes shows the time of the note its line shows", () => {
+    const group = (third) => build([["note", { text: "one" }, 100], ["note", { text: "two" }, 200], third]).blocks[0];
+    assert.equal(group(["note", { text: "three" }, 300]).ts, 300);
+    assert.equal(group(["note", { text: "three", error: true }, 300]).ts, 300, "an error note shows at its own time");
+    const stop = ["note", { error: true, workflow: { waiting: "flagged" }, text: "The workflow stopped: it waits." }, 100];
+    const kept = build([stop, ["note", { text: "The agent goes on." }, 300]]).blocks;
+    assert.equal(kept.length, 1, "the ordinary note folds into the stop's group");
+    assert.equal(kept[0].sum, "The workflow stopped: it waits.");
+    assert.equal(kept[0].ts, 100, "while the stop stays the line, its time stays too");
+    assert.equal(kept[0].bad, true);
+    const after = (third) => build([stop, ["note", { text: "You wrote: Shorter", comment: true, by: "person" }, 200], third]).blocks;
+    const cleared = after(["note", { moved: { by: "person" }, text: "Moved from a to b by a person." }, 300])[0];
+    assert.equal(cleared.bad, false, "the move undoes the stop even in an earlier group");
+    assert.equal(cleared.sum, "The workflow stopped: it waits.", "its words stay");
+    assert.equal(after(["note", { text: "The agent goes on." }, 300])[0].bad, true, "without the move it still is");
+  });
   check("the conversation: several questions of one card are all there, with the answers in their order", () => {
     const ask = (...q) => ["ask", { question: true, permission_id: "p", input: { questions: q.map((question) => ({ question })) } }];
     const answered = (answers) => ["answer", { permission_id: "p", tool: "AskUserQuestion", decision: "allow", by: "person", answers }];
