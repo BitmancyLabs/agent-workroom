@@ -2372,3 +2372,32 @@ fn a_project_with_no_fast_forward_in_its_own_settings_can_be_finished() {
     let done = p.finish(t).map(drop).map_err(|e| e.text);
     assert_eq!((done, p.state(t).as_str()), (Ok(()), "merged"));
 }
+
+/// A plain folder on a disk that is away: an empty folder stands in its place.
+#[test]
+fn nothing_goes_into_the_empty_place_of_a_plain_folder_whose_disk_is_away() {
+    let p = place("fl-disk-away", true);
+    let t = p.task("new.txt", "the agent's work\n");
+    let (folder, disk) = (p.folder(), p.dir.join("disk"));
+    std::fs::rename(&folder, &disk).unwrap();
+    std::fs::create_dir(&folder).unwrap();
+    let no = p.finish(t).unwrap_err().text;
+    assert!(no.contains("is empty now"), "{no}");
+    let project = p.e.row("projects", p.project).unwrap();
+    let start = p.e.save_kept(&project, "another task started").unwrap_err();
+    assert!(start.text.contains("Is the disk"), "{}", start.text);
+    // One that waits in line says why, and goes in by itself once the disk is back.
+    p.held(|| assert_eq!(p.finish(t).unwrap()["in_line"], true));
+    p.wait("the line says it", || {
+        let row = p.e.finish_row(t).unwrap();
+        text(&row, "still").contains("is empty now")
+    });
+    p.until_free();
+    assert_eq!(p.state(t), "idle");
+    assert!(std::fs::read_dir(&folder).unwrap().next().is_none());
+    std::fs::remove_dir(&folder).unwrap();
+    std::fs::rename(&disk, &folder).unwrap();
+    p.wait("it is in", || p.state(t) == "merged");
+    assert_eq!(p.read("new.txt"), "the agent's work\n");
+    assert_eq!(p.read("b.txt"), "one\n");
+}

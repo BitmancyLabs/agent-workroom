@@ -475,9 +475,10 @@ pub fn takes_a_finish(
 }
 
 /// Whether a plain folder whose history Workroom keeps can take `commit` now ([`keep_work`]). The person's edits are in
-/// nobody's way there, as they are saved first; a file that is left out of what is saved is.
+/// nobody's way there, as they are saved first; a file that is left out of what is saved is. Not one whose disk may be away.
 pub fn takes_a_keep(folder: &Path, base: &str, commit: &str, again: &str) -> Result<(), String> {
     is_free(folder, base, again)?;
+    is_in_place(folder).map_err(|e| format!("{e}, then {again}"))?;
     let unsaved = never_saved(folder, &format!("HEAD...{commit}"))?;
     if unsaved.is_empty() {
         return Ok(());

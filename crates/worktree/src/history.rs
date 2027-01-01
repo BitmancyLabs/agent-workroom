@@ -108,10 +108,25 @@ pub fn start_history(folder: &Path, git_dir: &Path, message: &str) -> Result<Rep
     made
 }
 
+/// Whether the files of a kept folder are there. Where it is on a disk or a share that is away, an empty folder stands in
+/// its place: taken for the folder itself, a save would have the person delete every file, and work would go where nobody
+/// finds it. Who did empty the folder says so with any file in it.
+pub(crate) fn is_in_place(folder: &Path) -> Result<(), String> {
+    if !holds_no_file(folder) || git(folder, &["ls-tree", "--name-only", "HEAD"])?.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "{} is empty now, and had files in it when it was last saved. Is the disk or network share it is on there? If you \
+         emptied it yourself, put any file into it first",
+        folder.display()
+    ))
+}
+
 /// Save the folder as it is now into its kept history, with the person's name: what they changed, added or took away
 /// since the last save. Files that an earlier save left out for their folder's name alone come in with it
 /// ([`stage_all`]). Returns the new commit, or nothing when nothing changed. Only for a folder whose history is kept
-/// ([`keep_history`]); a merge in progress there is never concluded by it.
+/// ([`keep_history`]); a merge in progress there is never concluded by it, and one whose disk may be away is not saved
+/// ([`is_in_place`]).
 pub fn save_folder(folder: &Path, message: &str) -> Result<Option<String>, String> {
     if !is_kept(folder) {
         return Err(format!(
@@ -122,6 +137,7 @@ pub fn save_folder(folder: &Path, message: &str) -> Result<Option<String>, Strin
     if let Some(what) = in_progress(folder) {
         return Err(format!("the folder's history has {what} in progress"));
     }
+    is_in_place(folder)?;
     stage_all(folder)?;
     let staged = run(folder, &["diff", "--cached", "--quiet"])?.0;
     if staged == 0 {

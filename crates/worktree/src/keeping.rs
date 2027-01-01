@@ -75,6 +75,8 @@ pub fn keep_work(
             "the folder's history has {what} in progress"
         )));
     }
+    // Again, as the disk may have gone since the save.
+    is_in_place(folder).map_err(other)?;
     let unsaved = never_saved(folder, &format!("HEAD...{commit}")).map_err(other)?;
     if !unsaved.is_empty() {
         return Err(other(never_saved_words(
@@ -190,6 +192,7 @@ pub fn undo_keep(folder: &Path, keep_commit: &str, message: &str) -> Result<Stri
     if let Some(what) = in_progress(folder) {
         return Err(format!("the folder's history has {what} in progress"));
     }
+    is_in_place(folder)?;
     if run(
         folder,
         &["merge-base", "--is-ancestor", keep_commit, "HEAD"],
