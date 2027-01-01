@@ -726,10 +726,10 @@ It starts a new conversation, and is told the item from the beginning, where
 
 <a id="a-step-someone-else-must-do"></a>**A step someone else must do.** With `independent_of: [build]` on a step, the
 agent that would take a turn in it is compared with the one whose turn was last done in `build` on this item, and with
-every one whose turn there changed the work, however that turn ended: done, stopped by you, failed or cut. It is
-refused when it is the same named agent (or the item's own agent both times), and when it runs the same model where
-both models are known: the model the named agent is set to, or the one its account fixes (a model server's). One
-agent, or one model, does not check its own work. It holds for every turn that starts in the step, the one
+every one whose turn there changed the work, however that turn ended (done, stopped by you, failed or cut), also where
+that work could not be committed yet. It is refused when it is the same named agent (or the item's own agent both
+times), and when it runs the same model where both models are known: the model the named agent is set to, or the one its
+account fixes (a model server's). One agent, or one model, does not check its own work. It holds for every turn that starts in the step, the one
 `start_agent` begins and one your message begins; a refused start leaves the item waiting for you with why, and a
 refused message is answered 409. A step that no agent worked in yet stops nothing, and nothing stops you from moving
 the item on yourself. Nothing is checked in a workflow that does not say it. In the picture, a step whose agent only

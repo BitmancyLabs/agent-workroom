@@ -188,14 +188,14 @@ impl Engine {
         }
     }
 
-    /// The same of a turn of the step whose work is saved as `commit`, before the turn is over and the item can be moved on.
-    /// It counts however the turn ends (done, stopped, failed, cut), and beside all who wrote in the step before it.
-    /// What Workroom asked for itself is no turn of the step.
-    pub(in crate::engine) fn keep_who_wrote(&self, task_id: i64, turn_id: i64, commit: &str) {
+    /// The same of a turn of the step that `wrote` what is in the worktree now, committed or not, before the turn is over
+    /// and the item can be moved on. It counts however the turn ends (done, stopped, failed, cut), and beside all who
+    /// wrote in the step before it. What Workroom asked for itself is no turn of the step.
+    pub(in crate::engine) fn keep_who_wrote(&self, task_id: i64, turn_id: i64, wrote: bool) {
         let own = self
             .row("tasks", task_id)
             .is_ok_and(|t| Self::on_own_workflow(&t));
-        if commit.is_empty() || !own || self.asked_in(task_id, turn_id)["stays"] == json!(true) {
+        if !wrote || !own || self.asked_in(task_id, turn_id)["stays"] == json!(true) {
             return;
         }
         let Some(wrote) = self.who_ran(task_id) else {
@@ -1148,9 +1148,9 @@ mod tests {
             let sql = "UPDATE tasks SET named_agent = ?1 WHERE id = 1";
             e.db(|c| db::exec(c, sql, params![agent])).unwrap();
         };
-        for (agent, commit) in [("one", "c1"), ("two", "c2"), ("one", "c3"), ("idle", "")] {
+        for (agent, wrote) in [("one", true), ("two", true), ("one", true), ("idle", false)] {
             on(agent);
-            e.keep_who_wrote(1, 1, commit);
+            e.keep_who_wrote(1, 1, wrote);
         }
         on("last");
         e.flow_keep_ran(1);
