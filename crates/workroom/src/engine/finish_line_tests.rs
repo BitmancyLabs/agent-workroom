@@ -1581,6 +1581,7 @@ fn nothing_but_the_persons_requests_finishes_work_or_moves_the_line() {
         "pull_text_tests.rs",
         "pull_key_tests.rs",
         "finish_line_tests.rs",
+        "finished_tests.rs",
         "finish_line_fault_tests.rs",
         "finish_command_tests.rs",
         "finish_combine_tests.rs",

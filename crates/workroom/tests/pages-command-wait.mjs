@@ -41,8 +41,8 @@ const item = (id) => get(`/api/tasks/${id}`);
 const file = async () => (await get("/api/orgs/default/workflows/gated")).text;
 const checked = (id) => b.evaluate(`document.querySelector('${id}').checked`);
 const save = async () => { await b.click("#wf-save"); await b.until("document.querySelector('#wf-save')?.innerText.includes('Saved')", "the save"); };
-const make = async (title) => {
-  const { id } = await post("/api/tasks", { project_id: pid, title, prompt: "say nothing", workflow: "gated" });
+const make = async (title, project = pid) => {
+  const { id } = await post("/api/tasks", { project_id: project, title, prompt: "say nothing", workflow: "gated" });
   await post(`/api/tasks/${id}/move`, { step: "go" });
   return id;
 };
@@ -74,8 +74,12 @@ try {
   await save();
   ok((await file()) === TEXT, "with both off the file is as the person wrote it", await file());
 
-  // One runs, the other waits for its place.
-  const runs = await make("Holds the place");
+  // One runs, the other waits for its place. The first in a project of its own: a pause stops what runs in the paused one.
+  const folder = `${w.base}/holder`;
+  fs.mkdirSync(folder);
+  fs.writeFileSync(`${folder}/a.txt`, "a\n");
+  const holder = (await post("/api/projects", { path: folder, name: "Holder", keep_history: true })).id;
+  const runs = await make("Holds the place", holder);
   await waitFor(async () => fs.existsSync(`${w.base}/data/commands/t${runs}/work/at-gate`), "the first item's command to run");
   const waits = await make("Waits its turn");
   await waitFor(async () => (await item(waits)).workflow.running?.waits && (await item(waits)).task.command_waits, "the second item's command to wait");

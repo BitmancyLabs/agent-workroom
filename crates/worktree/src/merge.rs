@@ -195,7 +195,7 @@ pub fn worktree_readd(
         return head(worktree);
     }
     let wt = worktree.to_string_lossy();
-    git(repo, &["worktree", "add", &wt, branch])?;
+    alone(repo, || git(repo, &["worktree", "add", &wt, branch]))?;
     head(worktree)
 }
 

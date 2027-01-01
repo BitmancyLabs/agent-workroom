@@ -93,8 +93,8 @@ impl Engine {
                     // The index of what was said: built, or brought up to date, on a thread of its own.
                     engine.said_index_tick(now());
                     seen.stamp(now());
-                    // Items that stayed in a step with a time limit longer than it allows.
-                    engine.stall_tick(clock());
+                    // Items that stand still: in a step longer than it allows, or since a Finish ended without their work.
+                    engine.stand_still_tick(clock());
                     seen.stamp(now());
                     // "Always allow" answers for a project whose days are over.
                     engine.lapse_tick(clock());
@@ -112,5 +112,12 @@ impl Engine {
                     eprintln!("workroom: a look at the schedules failed; the next one is tried");
                 }
             });
+    }
+
+    /// Items whose Finish ended without their work, and whose workflow had something to do meanwhile; then those that
+    /// stayed in a step with a time limit longer than it allows.
+    fn stand_still_tick(self: &Arc<Self>, now: i64) {
+        self.after_finish_look();
+        self.stall_tick(now);
     }
 }

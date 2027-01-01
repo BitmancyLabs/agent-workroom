@@ -295,7 +295,10 @@ impl Engine {
         }
         let listens = self.step_listens(&task, "children_done");
         let children = self.children_of(task_id);
-        listens && !children.is_empty() && children.iter().all(|c| c["ended"] == json!(true))
+        listens
+            && !children.is_empty()
+            && children.iter().all(|c| c["ended"] == json!(true))
+            && !self.finish_comes_first(task_id)
     }
 
     /// Carry out `children_done` on a task when it is due: once for each time its items have all ended.

@@ -25,7 +25,7 @@
 
 use super::check_ci::{again_once, Again, CiStands, CiTime};
 use super::pull_host::{Is, Pull, Repo};
-use super::pull_stands::GOES_BACK;
+use super::pull_stands::{kept, GOES_BACK};
 use super::*;
 
 /// How many looks may fail to read what failed before the person has it.
@@ -43,15 +43,6 @@ const LINE_RUNS: &str = r#".workflow_runs[] | [(.head_branch // ""), .head_sha, 
 
 fn text<'a>(row: &'a Value, key: &str) -> &'a str {
     row[key].as_str().unwrap_or("")
-}
-
-/// What the row keeps of it; null where nothing is known of the commit that was sent last.
-pub(super) fn kept(row: &Value) -> Value {
-    let failed: Value = serde_json::from_str(text(row, "failed")).unwrap_or_default();
-    match failed["of"] == row["sent"] {
-        true => failed,
-        false => Value::Null,
-    }
 }
 
 /// What GitHub was asked to run once more, by what is `kept`, while it is not known how that ended: also where the person

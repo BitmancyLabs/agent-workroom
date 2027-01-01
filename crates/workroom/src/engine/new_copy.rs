@@ -186,14 +186,6 @@ impl Engine {
 
     /// A turn that waits was told that all it had written is there. In the new copy it is not.
     fn not_kept_after_all(&self, task_id: i64) -> R<()> {
-        let [committed, kept] = not_kept::ALL_KEPT;
-        let [work, nothing] = rest::NOTHING_LOST;
-        let instead = [
-            (committed, ""),
-            (kept, ""),
-            (work, "Go on from where it is."),
-            (nothing, "Go on from where you were."),
-        ];
         let waiting = [
             "UPDATE resume_after_limit SET prompt = replace(prompt, ?2, ?3), extra = replace(extra, ?2, ?3) WHERE task_id = ?1",
             "UPDATE turn_line SET prompt = replace(prompt, ?2, ?3), extra = replace(extra, ?2, ?3) WHERE task_id = ?1",
@@ -201,7 +193,7 @@ impl Engine {
         ];
         self.db(|c| {
             for sql in waiting {
-                for (said, now) in instead {
+                for (said, now) in turn::in_new_copy() {
                     db::exec(c, sql, params![task_id, said, now])?;
                 }
             }
