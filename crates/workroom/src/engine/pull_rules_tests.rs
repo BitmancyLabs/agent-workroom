@@ -461,6 +461,38 @@ fn one_that_github_took_out_of_its_line_joins_it_once_more_by_itself() {
 }
 
 #[test]
+fn one_whose_checks_did_not_end_in_time_there_joins_again_the_first_time_and_is_merged() {
+    let o = by_rules("pr-out-late");
+    let t = o.p.task("a.txt", "two\n");
+    let n = sent(&o, t).to_string();
+    o.look();
+    o.there(&["out", &n, "checks_timed_out"]);
+    older(&o, A_WHILE);
+    o.look();
+    assert_eq!((told(&o, "pr merge"), int(&o.row(t), "again")), (2, 1));
+    let why = text(&o.p.view(t), "why").to_string();
+    assert!(why.contains("do not end in time"), "{why}");
+    o.there(&["met", &n]);
+    o.look();
+    assert_eq!(o.p.state(t), "merged");
+    // Where somebody merges such work by now, it is theirs, with the reason.
+    let t = o.p.task("a.txt", "three\n");
+    let n = sent(&o, t).to_string();
+    o.look();
+    let set = json!({"online": true, "rules": true, "hold": "*.txt"});
+    o.p.e.set_finish_by(o.p.project, &set).unwrap();
+    o.there(&["out", &n, "checks_timed_out"]);
+    older(&o, A_WHILE);
+    o.look();
+    o.look();
+    let why = text(&o.p.view(t), "why").to_string();
+    assert!(
+        why.contains("its checks there did not end in time"),
+        "{why}"
+    );
+}
+
+#[test]
 fn one_that_a_person_took_out_or_whose_own_check_failed_does_not_join_again() {
     let o = by_rules("pr-out-by");
     let t = o.p.task("a.txt", "two\n");
