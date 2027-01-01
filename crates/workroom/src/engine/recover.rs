@@ -500,6 +500,7 @@ impl Engine {
                 commit = named;
             }
         }
+        self.keep_who_wrote(task_id, turn, &commit);
         // One that is kept for after a pause says that it ended in the step that keeps it (`bring_back_paused`).
         if !paused {
             self.save_turn_interrupted(task_id, turn, &commit);

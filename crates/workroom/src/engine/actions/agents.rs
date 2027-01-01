@@ -127,8 +127,9 @@ impl Engine {
     /// A step that says `independent_of` takes no turn by an agent that worked the item in one of those steps: the
     /// same named agent (or the item's own, both times), or the same model where both are known. One agent, or one
     /// model, does not check its own work. It holds for every turn that starts in the step, as `put_step_agent`
-    /// does, and is said as the reason the item waits for the person. Who ran in each step is kept when a turn
-    /// there ends (`flow_keep_ran`); a step nobody's turn ended in yet stops nothing.
+    /// does, and is said as the reason the item waits for the person. Who ran last in each step is kept when a turn
+    /// there is done (`flow_keep_ran`), and everybody whose work of the step was saved as its turn ends, however it does
+    /// (`keep_who_wrote`); a step that nobody worked in yet stops nothing.
     fn independent_check(
         &self,
         task_id: i64,
@@ -142,11 +143,14 @@ impl Engine {
         let get = |k: &str| now_is.get(k).cloned().unwrap_or_default();
         let agent = get("named_agent");
         let model = self.model_known(dir, &get("kind"), &get("model"));
-        for other in steps.iter().filter_map(Value::as_str) {
+        let worked = steps.iter().filter_map(Value::as_str).flat_map(|other| {
             let ran = self.flow_kept(task_id, &format!("ran:{other}"));
-            if ran.is_null() {
-                continue;
-            }
+            let wrote = self.flow_kept(task_id, &format!("wrote:{other}"));
+            let all = std::iter::once(ran).chain(wrote.as_array().cloned().unwrap_or_default());
+            all.filter(|who| !who.is_null())
+                .map(move |who| (other, who))
+        });
+        for (other, ran) in worked {
             let ran_agent = ran["agent"].as_str().unwrap_or("");
             let ran_model = ran["model"].as_str().unwrap_or("");
             let step_name = ran["step_name"].as_str().unwrap_or(other);
@@ -175,12 +179,39 @@ impl Engine {
         Ok(())
     }
 
-    /// Who took the turn that just ended in the item's step: the named agent (empty: the item's own), its account
-    /// and the model where known. `independent_check` reads it for steps that must be done by someone else.
+    /// Who took the turn that just ended in the item's step. `independent_check` reads it for steps that must be done by
+    /// someone else.
     pub(super) fn flow_keep_ran(&self, task_id: i64) {
-        let Ok(task) = self.task(task_id) else {
+        if let Some(ran) = self.who_ran(task_id) {
+            let kind = format!("ran:{}", ran["step"].as_str().unwrap_or(""));
+            self.flow_keep(task_id, &kind, &ran);
+        }
+    }
+
+    /// The same of a turn of the step whose work is saved as `commit`, before the turn is over and the item can be moved on.
+    /// It counts however the turn ends (done, stopped, failed, cut), and beside all who wrote in the step before it.
+    /// What Workroom asked for itself is no turn of the step.
+    pub(in crate::engine) fn keep_who_wrote(&self, task_id: i64, turn_id: i64, commit: &str) {
+        let own = self
+            .row("tasks", task_id)
+            .is_ok_and(|t| Self::on_own_workflow(&t));
+        if commit.is_empty() || !own || self.asked_in(task_id, turn_id)["stays"] == json!(true) {
+            return;
+        }
+        let Some(wrote) = self.who_ran(task_id) else {
             return;
         };
+        let kind = format!("wrote:{}", wrote["step"].as_str().unwrap_or(""));
+        let kept = self.flow_kept(task_id, &kind);
+        let mut all = kept.as_array().cloned().unwrap_or_default();
+        all.retain(|w| ["agent", "kind", "model"].iter().any(|k| w[k] != wrote[k]));
+        all.push(wrote);
+        self.flow_keep(task_id, &kind, &json!(all));
+    }
+
+    /// Who the item runs as in its step now: the named agent (empty: the item's own), its account and the model where known.
+    fn who_ran(&self, task_id: i64) -> Option<Value> {
+        let task = self.task(task_id).ok()?;
         let dir = self
             .row("projects", task.project_id)
             .ok()
@@ -193,9 +224,10 @@ impl Engine {
                 step_of(&p, &task.step).and_then(|s| s["name"].as_str().map(str::to_string))
             })
             .unwrap_or_else(|| task.step.clone());
-        let ran = json!({"step": task.step, "step_name": step_name, "agent": task.named_agent, "agent_name": task.agent_name,
-            "kind": task.kind, "model": self.model_known(&dir, &task.kind, &task.model), "ts": now()});
-        self.flow_keep(task_id, &format!("ran:{}", task.step), &ran);
+        Some(
+            json!({"step": task.step, "step_name": step_name, "agent": task.named_agent, "agent_name": task.agent_name,
+            "kind": task.kind, "model": self.model_known(&dir, &task.kind, &task.model), "ts": now()}),
+        )
     }
 
     /// Whether an item that runs as `now` (a kind or an account) where its agent runs as `kind` got there by
@@ -1103,6 +1135,35 @@ mod tests {
         })
         .unwrap();
         e
+    }
+
+    /// Each agent whose work of the step was saved is one who wrote it, whatever became of its turn, and one that came after
+    /// them and wrote nothing takes nobody's place.
+    #[test]
+    fn nobody_who_wrote_in_a_step_checks_it_however_their_turn_ended() {
+        let dir = testdir::TestDir::new("wr", "who-wrote");
+        let e = rested(&dir, &json!({"id": "build", "name": "Build"}), 1);
+        let on = |agent: &str| {
+            let sql = "UPDATE tasks SET named_agent = ?1 WHERE id = 1";
+            e.db(|c| db::exec(c, sql, params![agent])).unwrap();
+        };
+        for (agent, commit) in [("one", "c1"), ("two", "c2"), ("one", "c3"), ("idle", "")] {
+            on(agent);
+            e.keep_who_wrote(1, 1, commit);
+        }
+        on("last");
+        e.flow_keep_ran(1);
+        let check = json!({"id": "check", "independent_of": ["build"]});
+        let may = |agent: &str| {
+            let who = who_runs::Who::from([("named_agent", agent.to_string())]);
+            e.independent_check(1, &check, "", &who)
+        };
+        for agent in ["one", "two", "last"] {
+            let why = may(agent).unwrap_err();
+            assert!(why.contains("another agent than Build"), "{agent}: {why}");
+        }
+        assert_eq!(may("idle"), Ok(()));
+        assert_eq!(e.flow_kept(1, "wrote:build").as_array().unwrap().len(), 2);
     }
 
     /// The step's turn waits in line, as the caller has taken the machine's one place: what its agent is told can be read.

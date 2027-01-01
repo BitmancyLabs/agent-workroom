@@ -164,6 +164,7 @@ impl Engine {
         // A stop asked for while the work was kept (a command that writes files again) stops what would follow too.
         let made_told = made_told.filter(|_| !live.stop_asked.load(Ordering::SeqCst));
         let head_end = self.head_kept(live, ctx, &commit);
+        self.keep_who_wrote(task_id, ctx.turn_id, &commit);
         if let Ok(agent) = self.agent_of_task(task_id) {
             self.keep_login_link(
                 &self.home.join("login").join(format!("s{sid}")),
