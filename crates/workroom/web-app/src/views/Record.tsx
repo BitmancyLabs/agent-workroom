@@ -9,13 +9,14 @@ import { showConsent, useConsent } from "../lib/consent";
 import { titleIn } from "../lib/attempts";
 import { openOrgOf, useHere } from "../lib/here";
 import { ScopeLine, useScope } from "@/components/app/scope";
+import { ErrorState } from "@/components/workbench/load-state";
 import { CHOICE_WORDS, RULE_WORDS, useSettingWords } from "../lib/settingWords";
 import { ConsentBody } from "./Consent";
 import { openProjectSettings, openSettings } from "../lib/openSettings";
 import { local } from "../lib/words";
 import { clockTime } from "../lib/time";
 
-export function VerifyBanner({ ver, id }: { ver: any; id: string }) {
+function VerifyBanner({ ver, id }: { ver: any; id: string }) {
   return (
     <div className={`banner ${!ver.ok || ver.waiting?.only_in_memory ? "bad" : ver.waiting ? "info" : "ok"}`} id={id}>
       {ver.ok ? `The record checks out: ${ver.entries} entries, each chained to the one before, all ${ver.anchored} matched against the second copy.`
@@ -25,8 +26,31 @@ export function VerifyBanner({ ver, id }: { ver: any; id: string }) {
     </div>
   );
 }
+// The two reads a page with the record makes, each with what it gave or why it gave nothing (`unread`, `unchecked`): a
+// read that failed says nothing of the record, so it is never told as one that does not check out.
+type RecordRead = { rec?: any; ver?: any; unread: string; unchecked: string };
+export async function readRecord(entries: string): Promise<RecordRead> {
+  const [rec, ver] = await Promise.allSettled([api("GET", entries), api("GET", "/api/record/verify")]);
+  const why = (r: PromiseSettledResult<any>) => (r.status === "rejected" ? String(r.reason?.message || "No answer came from Workroom") : "");
+  return { rec: rec.status === "fulfilled" ? rec.value : undefined, ver: ver.status === "fulfilled" ? ver.value : undefined, unread: why(rec), unchecked: why(ver) };
+}
+const Unread = ({ title, why, again }: { title: string; why: string; again: () => void }) =>
+  <div className="kit"><ErrorState name="record" title={title} body={why} onRetry={again} /></div>;
+/** Whether the record checks out, or that it could not be read; with neither read, that is said once, here. */
+export function RecordCheck({ read, id, again }: { read?: RecordRead; id: string; again: () => void }) {
+  if (!read) return null;
+  if (!read.unchecked) return <VerifyBanner ver={read.ver} id={id} />;
+  return <Unread title={read.unread ? "The record could not be read" : "Whether the record checks out could not be read"}
+    why={[...new Set([read.unread, read.unchecked].filter(Boolean))].join("; ")} again={again} />;
+}
+/** The entries, or that they could not be read. */
+export function RecordEntries({ read, newestFirst = false, again }: { read?: RecordRead; newestFirst?: boolean; again: () => void }) {
+  if (!read) return null;
+  if (read.unread) return read.unchecked ? null : <Unread title="The entries could not be read" why={read.unread} again={again} />;
+  return <RecordTable entries={newestFirst ? [...read.rec.entries].reverse() : read.rec.entries} />;
+}
 // The record as sentences ("You allowed Bash · Fix the login page"); each entry's own words, as written, fold out under it.
-export function RecordTable({ entries }: { entries: any[] }) {
+function RecordTable({ entries }: { entries: any[] }) {
   useSettingWords();
   useRecordActions();
   const st = useAppState();
@@ -57,16 +81,15 @@ export function RecordView() {
   const scope = useScope();
   const q = useQuery({
     queryKey: ["record-all", scope.query], refetchOnMount: "always",
-    queryFn: () => Promise.all([api("GET", `/api/record?limit=500${scope.query}`), api("GET", "/api/record/verify")])
-      .catch((e) => [{ entries: [] }, { ok: false, problems: [{ problem: e.message }] }]),
+    queryFn: () => readRecord(`/api/record?limit=500${scope.query}`),
   });
-  const [rec, ver] = (q.data as any[]) ?? [null, null];
+  const again = () => void q.refetch();
   return (
     <>
       <div className="view-head"><div><h1 className="text-balance">Record</h1><p className="dim">Every step, each entry chained to the one before.</p></div></div>
-      <div id="record-all-verify">{ver ? <VerifyBanner ver={ver} id="verify-all-banner" /> : null}</div>
-      <div className="kit"><ScopeLine id="record-scope" scope={scope} more={scope.all ? undefined : rec?.elsewhere ?? 0} /></div>
-      <div id="record-all-body">{rec ? <RecordTable entries={[...rec.entries].reverse()} /> : null}</div>
+      <div id="record-all-verify"><RecordCheck read={q.data} id="verify-all-banner" again={again} /></div>
+      <div className="kit"><ScopeLine id="record-scope" scope={scope} more={scope.all ? undefined : q.data?.rec?.elsewhere ?? 0} /></div>
+      <div id="record-all-body"><RecordEntries read={q.data} newestFirst again={again} /></div>
     </>
   );
 }

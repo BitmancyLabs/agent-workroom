@@ -307,6 +307,25 @@ fn more_shells_and_the_runners_of_packages_are_never_offered_alone() {
         "bun run",
         "bun x",
         "bun exec",
+        "bundle exec",
+        "bundle exec ruby -e",
+        "busybox",
+        "busybox sh",
+        "strace bash -c",
+        "unshare",
+        "setpriv",
+        "systemd-run",
+        "xvfb-run",
+        "fakeroot sh",
+        "prlimit",
+        "valgrind",
+        "chroot",
+        "chroot root",
+        "chroot root sh",
+        "parallel",
+        "parallel gzip",
+        "expect",
+        "expect -c",
     ] {
         assert!(runs_whatever(prefix), "{prefix:?} was taken");
     }
@@ -322,6 +341,13 @@ fn more_shells_and_the_runners_of_packages_are_never_offered_alone() {
         "bun run build",
         "tsx scripts/x.ts",
         "time cargo test",
+        "bundle install",
+        "bundle exec rspec",
+        "xvfb-run npm test",
+        "xvfb-run -a npm test",
+        "strace cargo test",
+        "chroot root make",
+        "expect scripts/x.exp",
     ] {
         assert!(!runs_whatever(prefix), "{prefix:?} was refused");
     }
@@ -342,6 +368,10 @@ fn more_shells_and_the_runners_of_packages_are_never_offered_alone() {
         ),
         ("npm exec -- sh -c x", None),
         ("pnpm dlx tsx -e x", None),
+        ("bundle exec rspec spec", Some("bundle exec rspec spec")),
+        ("busybox sh -c x", None),
+        ("xvfb-run bash -c x", None),
+        ("parallel sh -c x", None),
         ("deno run x.ts", Some("deno run x.ts")),
         ("deno run -A x.ts", None),
         ("deno eval 'x'", None),
@@ -702,6 +732,20 @@ fn a_program_granted_alone_covers_no_option_before_what_it_runs() {
         ("cargo", "cargo +nightly test"),
         ("make", "cd x && make -f /tmp/evil.mk"),
         ("timeout 10 make", "timeout 10 make -f /tmp/evil.mk"),
+        // The words are the shell's: quotes say nothing of what the program gets.
+        ("make", "make '-f' other.mk"),
+        ("make", "make \"\"-f other.mk"),
+        ("make", "make \"unclosed"),
+        ("git", "git '-c' alias.st=!sh status"),
+        ("timeout 10 make", "timeout 10 make '-f' other.mk"),
+        ("make", "make SHELL=./run test"),
+        ("make", "make test SHELL=./run"),
+        ("make", "cd x && make test 'SHELL=./run'"),
+        ("timeout 10 make", "timeout 10 make test A=1"),
+        // Only a space and a tab end a word.
+        ("./build", "./build\u{a0}x"),
+        ("./build now", "./build\u{2003}now"),
+        ("./build now", "./build now\u{b}x"),
     ] {
         assert!(
             !allowed(&grant(prefix), line),
@@ -717,6 +761,9 @@ fn a_program_granted_alone_covers_no_option_before_what_it_runs() {
         ("git", "git log --oneline"),
         ("cargo test", "cargo test -p agent"),
         ("timeout 10 make", "timeout 10 make test"),
+        ("make", "make 'test' \"all\""),
+        ("make", "make\ttest 2>&1"),
+        ("cat", "cat \"Screenshot 9.41\u{202f}AM.png\""),
     ] {
         assert!(
             allowed(&grant(prefix), line),
@@ -771,6 +818,49 @@ fn the_command_of_a_request() {
         command_of("acp:execute", &serde_json::json!({"command": 3})),
         None
     );
+    // Words beside the program are its words, and a list that hands a shell a line is that line.
+    for (input, line) in [
+        (
+            serde_json::json!({"command": "find", "args": [".", "-delete"]}),
+            Some("find . -delete"),
+        ),
+        (
+            serde_json::json!({"command": "echo", "args": ["a; b"]}),
+            None,
+        ),
+        (
+            serde_json::json!({"command": "bash", "args": ["-lc", "ls | wc -l"]}),
+            Some("ls | wc -l"),
+        ),
+        (
+            serde_json::json!({"command": "ls -la", "args": []}),
+            Some("ls -la"),
+        ),
+        (
+            serde_json::json!({"command": "ls -la", "args": null}),
+            Some("ls -la"),
+        ),
+        (
+            serde_json::json!({"command": "find", "args": ["x -delete"]}),
+            None,
+        ),
+        // Words that can't be told apart from it, or are none: asked about, whatever is allowed.
+        (serde_json::json!({"command": "ls", "args": "-la x"}), None),
+        (
+            serde_json::json!({"command": "ls", "args": ["-la", 3]}),
+            None,
+        ),
+        (
+            serde_json::json!({"command": ["ls"], "args": ["-la"]}),
+            None,
+        ),
+    ] {
+        assert_eq!(
+            command_of("acp:execute", &input).as_deref(),
+            line,
+            "{input}"
+        );
+    }
 }
 
 #[test]

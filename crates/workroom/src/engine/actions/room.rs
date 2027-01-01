@@ -25,6 +25,7 @@
 //! longest goes over the limit. Items that wait for a person do not count as stuck: the person can act.
 
 use super::*;
+use crate::clock::now_ms;
 use std::cmp::Reverse;
 
 /// The kind under which a person's message is kept that waits with its item (`workflow_kept`).
@@ -239,13 +240,6 @@ fn has_begun(task: &Value) -> bool {
         || Flow::of(task).0["last"]
             .as_array()
             .is_some_and(|l| !l.is_empty())
-}
-
-/// The clock in milliseconds: two items that begin to wait in one second keep their order.
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as i64)
 }
 
 fn items(n: usize) -> String {

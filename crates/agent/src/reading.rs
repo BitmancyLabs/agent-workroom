@@ -104,6 +104,13 @@ impl Part {
             .is_some_and(|w| w.expands || w.text.starts_with('-') || w.text.starts_with('+'))
     }
 
+    /// Does one of its words after the program hold a `=`, or may the shell make one that does?
+    pub fn sets_a_variable(&self) -> bool {
+        self.words[1..]
+            .iter()
+            .any(|w| w.expands || w.text.contains('='))
+    }
+
     /// Does this command only read (`only_reads`, for one command)?
     pub fn reads(&self) -> bool {
         reads(&self.words)
@@ -167,11 +174,21 @@ fn reads(words: &[Word]) -> bool {
                 }
             }),
         // A second file name is where `uniq` writes.
-        "uniq" => args.filter(|w| !w.starts_with('-')).count() <= 1,
+        "uniq" => uniq_files(args) <= 1,
         "sed" => sed_prints(&args.collect::<Vec<_>>()),
         "jq" => true,
         _ => false,
     }
+}
+
+/// How many files a `uniq` call names. `-` is one (what it is handed), and so is each word after `--`. So is each word
+/// after the first file: some kinds of `uniq` take no option there.
+fn uniq_files<'a>(args: impl Iterator<Item = &'a str>) -> usize {
+    let words: Vec<&str> = args
+        .skip_while(|w| w.starts_with('-') && !matches!(*w, "-" | "--"))
+        .collect();
+    // The first `--` only says that files follow.
+    words.len() - usize::from(words.contains(&"--"))
 }
 
 /// Is a `sed` call one that prints lines by number and nothing else (`sed -n '1,80p' FILE`)? Any other option (`-i`,
@@ -438,7 +455,9 @@ fn redirect_target(chars: &[char], at: usize, out: bool) -> Option<usize> {
     let ends = chars
         .get(i)
         .is_none_or(|c| matches!(c, ' ' | '\t' | '\n' | ';' | '|' | '&'));
-    if target.is_empty() || !ends || (out && target != "/dev/null") {
+    // To bash these name a connection, not a file.
+    let connects = target.starts_with("/dev/tcp/") || target.starts_with("/dev/udp/");
+    if target.is_empty() || !ends || connects || (out && target != "/dev/null") {
         return None;
     }
     Some(i)
@@ -468,6 +487,10 @@ mod tests {
             "sed -n '10,$p' x",
             "sed -n -e 1,5p -e 20p notes.txt",
             "sort -u names.txt | uniq -c",
+            "sort names.txt | uniq -d -",
+            "uniq -c -- -names.txt",
+            "uniq --count names.txt",
+            "cat < /dev/null",
             "jq '.dependencies' package.json",
             "head -5 README.md 2>&1",
             "head -5 README.md 2>&1|tail -1",
@@ -532,6 +555,14 @@ mod tests {
             "sort -T /tmp in",
             "sort --temporary-directory=/tmp in",
             "uniq in out",
+            "uniq - out",
+            "uniq -c - out",
+            "uniq -- in -out",
+            "uniq in -- -out",
+            "uniq in -out",
+            "uniq -- -- out",
+            "cat < /dev/tcp/localhost/80",
+            "ls; wc -l </dev/udp/localhost/53",
             "uniq *",
             "sed -i 's/a/b/' x",
             "sed 's/a/b/w out' x",

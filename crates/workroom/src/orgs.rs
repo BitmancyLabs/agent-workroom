@@ -662,6 +662,17 @@ mod tests {
         assert_eq!(Org::parse("newsroom", &bare.render()), Ok(bare));
     }
 
+    #[test]
+    fn a_file_closed_to_others_stays_closed_when_it_is_written_again() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = testdir::TestDir::new("workroom", "org-closed");
+        let file = save(root.path(), &sample()).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        save(root.path(), &sample()).unwrap();
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "{mode:o}");
+    }
+
     /// `only ask` holds as `ask` does, is written back as it was, and is no word of its own anywhere else.
     #[test]
     fn a_limit_set_for_everyone_holds_as_its_plain_word() {
