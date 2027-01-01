@@ -1,6 +1,7 @@
 # Every night: build the release archive on Ubuntu 22.04 (as release.yml does), install it in a clean Ubuntu 24.04
 # container, check the narrow AppArmor fix from `workroom doctor --json`, and judge the systemd user service from it.
 # Beside that, run the README's published Quick start: Ubuntu's packages, rustup and Node.js change without a change here.
+# And the tests on ARM64, the newest agent programs, the update from older builds, and a look for packages given up.
 # Never runs in the merge queue and no rule waits for it.
 name: Nightly
 
@@ -9,7 +10,7 @@ on:
     - cron: "23 7 * * *"
   workflow_dispatch:
   pull_request:
-    paths: [".github/workflows/nightly.yml", "tests/install/archive_install.sh", "tests/install/narrow_apparmor_fix.py", "tests/install/service_live.py", "tests/install/quick_start.sh", "scripts/install.sh"]
+    paths: [".github/workflows/nightly.yml", "tests/install/archive_install.sh", "tests/install/narrow_apparmor_fix.py", "tests/install/service_live.py", "tests/install/quick_start.sh", "scripts/install.sh", "scripts/ci_install_sandbox.sh", "scripts/build_page.sh", "tests/install/install_newest_agents.sh", "tests/install/newest_agents.py", "tests/install/update_rehearsal.py", "tests/install/older_builds.txt", "scripts/given_up.py"]
 
 permissions:
   contents: read
@@ -64,9 +65,11 @@ jobs:
         with: { name: "${{ matrix.artifact }}", path: given }
       - name: Install the archive on a clean Ubuntu 24.04
         # `workroom start` needs a sandbox that starts, so a program in the container has to be let make user namespaces: by
-        # this runner's kernel, and by Docker. The setting a person's Ubuntu begins with is tried by the job `service`.
+        # this runner's kernel, and by Docker, which also keeps a program from mounting /proc anew (systempaths). These three
+        # are enough, without all rights and devices of the machine. The setting a person's Ubuntu begins with is tried by
+        # the job `service`.
         env:
-          DOCKER_ARGS: --privileged
+          DOCKER_ARGS: --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined
         run: |
           set -euo pipefail
           if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
@@ -126,8 +129,108 @@ jobs:
       - name: Run the published Quick start
         run: bash tests/install/quick_start.sh --published
 
+  tests-arm64:
+    # ci.yml tests on x86-64 alone, and the sandbox's filter counts system calls by other numbers here. Not the page and
+    # phone tests: the page is the same file on both. Nothing is kept between runs: ci.yml's is for the other machine.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: { persist-credentials: false }
+      - name: Install the sandbox and let it make user namespaces
+        run: scripts/ci_install_sandbox.sh
+      - name: Build the page
+        # A unit test of `make rust` fails without it.
+        run: scripts/build_page.sh
+      - name: make -k rust test-fence test-install test-flow
+        env:
+          # As in ci.yml, which says why.
+          RUST_TEST_THREADS: 8
+          FLOW_JOBS: 8
+          WORKROOM_SERVICE_TEST: required
+          SECOND_GO: flow
+        # -k: one target that fails does not keep the next from being tried.
+        run: make -k rust test-fence test-install test-flow
+
+  agents:
+    # Two makers' own installers run here, so no step is given a token or a secret.
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, artifact: archive-ubuntu-22.04 }
+          - { runner: ubuntu-24.04-arm, artifact: archive-ubuntu-22.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with: { name: "${{ matrix.artifact }}", path: given }
+      - name: Install the sandbox and let it make user namespaces
+        run: scripts/ci_install_sandbox.sh
+      - name: Install the archive
+        run: |
+          set -euo pipefail
+          archive="$(find given -maxdepth 1 -name '*.tar.gz')"
+          test -f "$archive"
+          sh scripts/install.sh --archive "$archive" --sha256sums given/SHA256SUMS
+      - name: Install the newest agent programs and try each
+        run: |
+          set -euo pipefail
+          # One that could not be installed does not end the step: newest_agents.py says "not here" for it, and fails.
+          on_path="$(tests/install/install_newest_agents.sh "$RUNNER_TEMP/agents")" || echo "::warning::not every agent program could be installed"
+          eval "$on_path"
+          python3 tests/install/newest_agents.py "$HOME/.local/bin/workroom"
+
+  update:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with: { name: archive-ubuntu-22.04, path: given }
+      - name: Install the sandbox and let it make user namespaces
+        run: scripts/ci_install_sandbox.sh
+      - name: Install the archive
+        run: |
+          set -euo pipefail
+          archive="$(find given -maxdepth 1 -name '*.tar.gz')"
+          test -f "$archive"
+          sh scripts/install.sh --archive "$archive" --sha256sums given/SHA256SUMS
+      - name: Rehearse the update from each older build, and the way back
+        run: |
+          set -euo pipefail
+          commits="$(python3 tests/install/update_rehearsal.py --list)"
+          failed=false
+          for commit in $commits; do
+            echo "== $commit"
+            old="$RUNNER_TEMP/$commit"
+            # Joined by &&, because bash does not heed `set -e` on the left of ||.
+            git worktree add --detach "$old" "$commit" \
+              && (cd "$old" && { [ ! -e scripts/build_page.sh ] || scripts/build_page.sh; } && cargo build --locked --release --workspace) \
+              && python3 tests/install/update_rehearsal.py --old "$old/target/release/workroom" \
+                --old-tests "$old/crates/workroom/tests" --new "$HOME/.local/bin/workroom" \
+              || { echo "::error::the update from $commit failed"; failed=true; }
+          done
+          [ "$failed" = false ]
+
+  given-up:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: { persist-credentials: false }
+      - name: Install cargo-deny
+        run: cargo install --locked cargo-deny@0.22.3
+      - name: make given-up
+        run: make given-up
+
   tell:
-    needs: [build, clean, service, quick-start]
+    needs: [build, clean, service, quick-start, tests-arm64, agents, update, given-up]
     if: ${{ always() && github.event_name == 'schedule' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -138,7 +241,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RESULTS: ${{ needs.build.result }} ${{ needs.clean.result }} ${{ needs.service.result }} ${{ needs.quick-start.result }}
+          RESULTS: ${{ needs.build.result }} ${{ needs.clean.result }} ${{ needs.service.result }} ${{ needs.quick-start.result }} ${{ needs.tests-arm64.result }} ${{ needs.agents.result }} ${{ needs.update.result }} ${{ needs.given-up.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
