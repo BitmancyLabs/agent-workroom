@@ -314,6 +314,69 @@ class InstallScript(unittest.TestCase):
         self.assertIn("is a link", r.stderr)
         self.assertNotIn("chmod", r.stderr)
 
+    def test_a_bad_folder_is_refused_before_anything_is_fetched_built_or_written(self):
+        archive, sums = self.archive()
+        log, work_tmp = self.tmp / "calls.txt", self.tmp / "work_tmp"
+        work_tmp.mkdir()
+        for tool in ("git", "cargo", "cc", "curl", "wget"):
+            (self.fakes / tool).write_text(f'#!/bin/sh\necho "{tool} $*" >> "{log}"\nexit 0\n')
+            (self.fakes / tool).chmod(0o755)
+        (self.home / "programs").mkdir()
+        link = self.home / "link"
+        link.symlink_to(self.home / "programs")
+        open_dir = self.home / "open"
+        open_dir.mkdir()
+        open_dir.chmod(0o777)
+        other = next((p for p in ("/usr/bin", "/etc", "/")
+                      if os.path.isdir(p) and not os.path.islink(p) and os.stat(p).st_uid != os.getuid()), None)
+        cases = [("is a link", str(link)), ("others can write in", str(open_dir))]
+        if other:
+            cases.insert(0, ("belongs to someone else", other))
+        modes = [
+            ("source", False, ("--from-source",)),
+            ("source dry-run", False, ("--from-source", "--dry-run")),
+            ("auto", False, ()),
+            ("auto dry-run", False, ("--dry-run",)),
+            ("release", False, ("--version", "1.2.3")),
+            ("release dry-run", False, ("--version", "1.2.3", "--dry-run")),
+            ("archive", True, ("--archive", str(archive), "--sha256sums", str(sums))),
+            ("archive dry-run", True, ("--archive", str(archive), "--sha256sums", str(sums), "--dry-run")),
+        ]
+        env = {"HOME": str(self.home), "TMPDIR": str(work_tmp),
+               "PATH": os.pathsep.join([str(self.fakes), "/usr/bin", "/bin"]),
+               "WORKROOM_RELEASES_URL": "https://example.invalid/releases"}
+        for want, folder in cases:
+            for label, from_file, words in modes:
+                with self.subTest(refusal=want, mode=label):
+                    log.unlink(missing_ok=True)
+                    shutil.rmtree(self.home / ".cache", ignore_errors=True)
+                    cmd = ["sh", str(SCRIPT), *words, "--dir", folder] if from_file else ["sh", "-s", "--", *words, "--dir", folder]
+                    r = subprocess.run(cmd, input=None if from_file else SCRIPT.read_text(), env=env,
+                                       capture_output=True, text=True, timeout=60)
+                    self.assertNotEqual(r.returncode, 0)
+                    self.assertEqual(r.stdout, "")
+                    self.assertIn(want, r.stderr)
+                    self.assertFalse(log.exists(), log.read_text() if log.exists() else "")
+                    self.assertEqual(list(work_tmp.iterdir()), [])
+                    self.assertFalse((self.home / ".cache").exists())
+
+    def test_a_folder_opened_during_the_build_is_still_refused_before_installing(self):
+        self.archive()
+        built = self.tmp / "build" / "workroom-0.1.0-x86_64-linux"
+        self.fake_curl("https://example.invalid/releases")
+        self.bin.mkdir(parents=True)
+        self.bin.chmod(0o755)
+        (self.fakes / "git").write_text('#!/bin/sh\nfor last; do :; done\n[ "$1" != clone ] || mkdir "$last"\n')
+        (self.fakes / "git").chmod(0o755)
+        (self.fakes / "cargo").write_text(
+            f'#!/bin/sh\nmkdir -p target/release && cp "{built}"/workroom* target/release && chmod 777 "{self.bin}"\n'
+        )
+        r = self.run_piped()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("others can write in", r.stderr)
+        self.assertFalse((self.bin / "workroom").exists())
+        self.assertFalse((self.bin / "workroom-fence").exists())
+
     def test_a_file_planted_where_a_copy_is_made_is_not_written_through(self):
         archive, sums = self.archive()
         self.bin.mkdir(parents=True)
