@@ -61,9 +61,6 @@ try {
   const asks = await start("Asks after it is archived", "waitfor go\nwrite a.txt hello");
   const ends = await start("Ends after it is archived", "waitfor go\nsay slept");
   for (const id of [asks, ends]) await post(`/api/tasks/${id}/archive`, {});
-  // Workroom tells before from after by whole seconds: what ends in the second of the archive counts as before it.
-  const put = Math.max(...(await get("/api/state")).tasks.filter((t) => [asks, ends].includes(t.id)).map((t) => t.archived_ts));
-  await waitFor(async () => Math.floor(Date.now() / 1000) > put, "the second of the archive to pass");
   for (const id of [asks, ends]) await w.go(id);
   await b.wait(`${card(asks, "#needs-list")} .need-allow`, 20000).catch(() => {});
   ok(await shows(`${card(asks, "#needs-list")} .need-allow`), "an archived task whose agent asks for something shows, with its Allow");
