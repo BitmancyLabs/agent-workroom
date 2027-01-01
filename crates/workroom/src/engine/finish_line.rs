@@ -1888,12 +1888,9 @@ impl Engine {
     // ------------------------------------------------------------------ after a restart
 
     /// At a start: what went in when the last Workroom ended is brought to its end, before anything else can happen
-    /// to it.
-    pub(super) fn finish_after_restart(&self) {
-        let rows = self
-            .db(|c| db::rows(c, "SELECT * FROM finish_line WHERE state = 'going'", []))
-            .unwrap_or_default();
-        for row in &rows {
+    /// to it. `rows`: theirs, as the start found them (`recover::LeftByStop`).
+    pub(super) fn finish_after_restart(&self, rows: &[Value]) {
+        for row in rows {
             // Its command after Finish begins here and may be over at once: who watches it looks along the line then. One
             // that is at the line already begins with this very row.
             let Some(_moving) = self.finish_begin(int(row, "project_id")) else {
