@@ -55,6 +55,9 @@ pub(crate) fn merge_commit_in(
         return Err(format!("the task's worktree has {what} in progress"));
     }
     let before = head(worktree)?;
+    if parted_at(worktree, &before, what).is_some() {
+        keeps_the_copys(worktree, &format!("HEAD...{what}"))?;
+    }
     let (code, out, err) = run(
         worktree,
         &[
@@ -148,6 +151,9 @@ pub fn restart_from_base(worktree: &Path, base: &str, message: &str) -> Result<U
         )?
         .trim()
         .is_empty();
+    if finished || held {
+        keeps_the_copys(worktree, &format!("HEAD..{tip}"))?;
+    }
     if finished {
         let before = head(worktree)?;
         git(worktree, &["reset", "--keep", &tip])?;

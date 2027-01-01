@@ -2,7 +2,7 @@
 //! over a new file it would take in, but takes a file that an ignore rule leaves out for something of no value, and
 //! writes over it without a word. It may be the only one there is: a `.env`, private notes, what a program saved. So
 //! before anything is merged into a project's own folder, or taken back out of it, this is looked at, and the person is
-//! told which files they are.
+//! told which files they are. The same holds for a task's own copy, where the project's newer files come in.
 
 use super::*;
 use std::collections::{BTreeSet, HashSet};
@@ -13,7 +13,7 @@ use std::path::PathBuf;
 /// What stands in `dir`, in no commit and not staged, in a place that the files of `writes` (two commits as `git diff`
 /// takes them) would take, and git would write over: an ignored file or link of that name, one where a folder has to
 /// be, or a folder with such files in it where a file has to be. A new file that no rule leaves out is not named: git
-/// refuses to write over that one itself. Sorted.
+/// refuses to write over that one itself. Nor is a file with the very bytes that would be written. Sorted.
 pub(crate) fn never_saved(dir: &Path, writes: &str) -> Result<Vec<String>, String> {
     let incoming = raw_names(
         dir,
@@ -36,11 +36,42 @@ pub(crate) fn never_saved(dir: &Path, writes: &str) -> Result<Vec<String>, Strin
         raw_names(dir, &["ls-files", "--others", "--exclude-standard", "-z"])?
             .into_iter()
             .collect();
+    let to = writes.rsplit("..").next().unwrap_or(writes);
     Ok(there
         .iter()
         .filter(|p| !seen_by_git.contains(p.as_os_str()) && holds_untracked(dir, p, &tracked))
+        .filter(|p| !is_as_in(dir, p, to))
         .map(|p| p.to_string_lossy().into_owned())
         .collect())
+}
+
+/// Whether the file at `path` is, byte for byte, what `commit` has there.
+fn is_as_in(dir: &Path, path: &Path, commit: &str) -> bool {
+    let Some(name) = path.to_str() else {
+        return false;
+    };
+    std::fs::symlink_metadata(dir.join(path)).is_ok_and(|m| m.is_file())
+        && version_at(dir, commit, name).is_some_and(|v| {
+            v.is_plain()
+                && one_line(dir, &["hash-object", "--no-filters", "--", name]) == Ok(v.object)
+        })
+}
+
+/// Before other work comes into a task's copy at `worktree` (`writes`, as [`never_saved`] takes it): an error in words
+/// where it would write over a file there that no commit holds. Nothing is changed.
+pub(crate) fn keeps_the_copys(worktree: &Path, writes: &str) -> Result<(), String> {
+    let files = never_saved(worktree, writes)?;
+    let (is, it, one) = match files.as_slice() {
+        [] => return Ok(()),
+        [_] => ("is", "it", "a file"),
+        _ => ("are", "them", "files"),
+    };
+    Err(format!(
+        "{} in the task's own copy {is} in no commit, because an ignore rule leaves {it} out, and {one} of the same name \
+         from the project would replace {it} for good. Move or rename {it} first, in {}, then try again",
+        some_paths(&files),
+        worktree.display()
+    ))
 }
 
 /// Why nothing was written, naming what [`never_saved`] found, and what to do before `again` ("finish again").

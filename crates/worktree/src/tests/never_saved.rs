@@ -374,3 +374,88 @@ fn an_undo_that_did_not_go_through_leaves_nothing_in_progress() {
     assert_eq!(read(&dir, "plan.md"), "plan\n");
     forget_history(&dir);
 }
+
+/// Every other way in which newer work comes into a task's copy: a start pressed again, a task taken up again, work that
+/// is online, and a commit made of the two with the files a command writes.
+#[test]
+fn nothing_that_comes_into_a_tasks_copy_writes_over_an_ignored_file_there() {
+    type Way = fn(&Path, &str, &str) -> Result<(), String>;
+    let ways: [(&str, bool, Way); 5] = [
+        ("start", false, |wt, was, _| {
+            start_over_at_base(wt, was, "main").map(drop)
+        }),
+        ("reopen", false, |wt, _, _| {
+            restart_from_base(wt, "main", "again").map(drop)
+        }),
+        ("reopen-own", true, |wt, _, _| {
+            restart_from_base(wt, "main", "again").map(drop)
+        }),
+        ("online", true, |wt, _, tip| {
+            merge_online_in(wt, tip, "join").map(drop)
+        }),
+        ("made", false, |wt, was, tip| forward(wt, was, tip)),
+    ];
+    for (name, works, way) in ways {
+        let (_t, dir, wt) = repo(&format!("ignored-into-{name}"));
+        put(&dir, ".gitignore", ".env*\n");
+        commit_all(&dir, "rules", "test").unwrap().unwrap();
+        let was = worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+        if works {
+            put(&wt, "b.txt", "work\n");
+            commit_all(&wt, "turn", "agent").unwrap().unwrap();
+        }
+        let before = head(&wt).unwrap();
+        put(&dir, ".gitignore", "");
+        for n in 0..12 {
+            put(&wt, &format!(".env{n}"), MINE);
+            put(&dir, &format!(".env{n}"), "an example\n");
+        }
+        // One that is the same in both is lost to nobody.
+        put(&wt, ".env-same", "an example\n");
+        put(&dir, ".env-same", "an example\n");
+        let tip = commit_all(&dir, "env", "test").unwrap().unwrap();
+        let why = way(&wt, &was, &tip).unwrap_err();
+        assert!(
+            why.contains("and 4 more in the task's own copy are in no commit"),
+            "{name}: {why}"
+        );
+        assert!(!why.contains("same,"), "{name}: {why}");
+        assert_eq!(read(&wt, ".env3"), MINE, "{name}");
+        assert_eq!(
+            (head(&wt).unwrap(), in_progress(&wt)),
+            (before, None),
+            "{name}"
+        );
+        for n in 0..12 {
+            std::fs::remove_file(wt.join(format!(".env{n}"))).unwrap();
+        }
+        way(&wt, &was, &tip).unwrap();
+        assert_eq!(read(&wt, ".env3"), "an example\n", "{name}");
+    }
+}
+
+/// A `.env` in the task's own copy, which a rule leaves out of every commit, and the project starts a file of that name.
+#[test]
+fn an_update_does_not_write_over_an_ignored_file_in_the_tasks_copy() {
+    for works in [true, false] {
+        let (_t, dir, wt) = repo(&format!("ignored-update-{works}"));
+        put(&dir, ".gitignore", ".env\n");
+        commit_all(&dir, "rules", "test").unwrap().unwrap();
+        let was = worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+        if works {
+            put(&wt, "b.txt", "work\n");
+            commit_all(&wt, "turn", "agent").unwrap().unwrap();
+        }
+        put(&wt, ".env", MINE);
+        assert_eq!(ignored_work(&wt, &[]).unwrap(), [".env"]);
+        put(&dir, ".gitignore", "");
+        put(&dir, ".env", "an example\n");
+        commit_all(&dir, "env", "test").unwrap().unwrap();
+        let why = merge_base_in(&wt, &was, "main", "update");
+        assert_eq!(read(&wt, ".env"), MINE, "{why:?}");
+        assert!(why.unwrap_err().starts_with(".env"));
+        std::fs::remove_file(wt.join(".env")).unwrap();
+        merge_base_in(&wt, &was, "main", "update").unwrap();
+        assert_eq!(read(&wt, ".env"), "an example\n");
+    }
+}

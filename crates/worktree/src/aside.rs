@@ -391,6 +391,7 @@ pub fn merge_base_in(
     if base_let_go_of(worktree, was, base, &tip, "HEAD")? {
         // Nothing of its own yet: the branch starts again at the base, and the old base's commits do not go along.
         if head(worktree)? == was && in_progress(worktree).is_none() {
+            keeps_the_copys(worktree, &format!("HEAD..{tip}"))?;
             git(worktree, &["reset", "--keep", "--quiet", &tip])?;
             return Ok(Updated::Merged(tip));
         }
@@ -412,6 +413,7 @@ pub fn start_over_at_base(
     if tip == was || head(worktree)? != was || in_progress(worktree).is_some() {
         return Ok(None);
     }
+    keeps_the_copys(worktree, &format!("HEAD..{tip}"))?;
     git(worktree, &["reset", "--keep", "--quiet", &tip])?;
     Ok(Some(tip))
 }

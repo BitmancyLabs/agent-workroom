@@ -2343,3 +2343,22 @@ fn a_merge_the_person_began_in_the_project_is_not_taken_back() {
         git(&p, &["reset", "--merge"]);
     }
 }
+
+/// The one copy of a file that a rule leaves out is in the task's own copy, and the project starts one of that name.
+#[test]
+fn an_update_keeps_what_only_the_tasks_copy_has() {
+    let p = place("fl-update-ignored", false);
+    std::fs::write(p.folder().join(".gitignore"), ".env\n").unwrap();
+    worktree::commit_all(&p.folder(), "rules", "person").unwrap();
+    let t = p.task("a.txt", "two\n");
+    let env = p.dir.join(format!("home/worktrees/t{t}/.env"));
+    std::fs::write(&env, "the only copy\n").unwrap();
+    std::fs::write(p.folder().join(".gitignore"), "").unwrap();
+    std::fs::write(p.folder().join(".env"), "an example\n").unwrap();
+    worktree::commit_all(&p.folder(), "env", "person").unwrap();
+    let hash = crate::consent::hash(&p.e.facts());
+    p.e.accept_consent(&hash).unwrap();
+    let done = p.e.update(t, false).map(drop).map_err(|e| e.text);
+    let now = std::fs::read_to_string(&env).unwrap();
+    assert_eq!(now, "the only copy\n", "{done:?} {}", p.now());
+}
