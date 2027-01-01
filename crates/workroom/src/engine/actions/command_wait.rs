@@ -449,6 +449,11 @@ impl Engine {
                     true
                 }
                 Taken::NotNow => false,
+                // Another wait has taken over, and the Stop was told that the item's command is ended.
+                Taken::Over if stop.load(Ordering::SeqCst) && self.waits_for_command(task_id) => {
+                    self.command_wait_stopped(task_id);
+                    true
+                }
                 _ => true,
             };
             self.flow_done(claim);
@@ -1345,6 +1350,68 @@ mod tests {
             });
             assert_eq!(answered, seen, "a Stop was answered and not seen");
         }
+    }
+
+    #[test]
+    fn a_stop_after_the_program_has_ended_still_ends_the_list() {
+        let dir = testdir::TestDir::new("wr", "command-stop-late");
+        let (e, task) = waiting(&dir, go());
+        for pressed in [true, false] {
+            let stop = Arc::new(AtomicBool::new(false));
+            lock(&e.commands).insert(task, stop.clone());
+            assert!(!pressed || e.command_told_to_stop(task));
+            let ran = e.command_leaves(
+                task,
+                &stop,
+                Fenced {
+                    end: FencedEnd::Ended(Outcome::Program(0)),
+                    output: "built".into(),
+                    said: Vec::new(),
+                },
+            );
+            assert_eq!(matches!(ran.end, FencedEnd::Stopped), pressed);
+            assert_eq!(ran.output, "built");
+            assert!(!e.command_told_to_stop(task), "it takes no Stop any more");
+        }
+    }
+
+    /// An old wait looks at the item for a moment although another has taken over: a Stop in that moment finds the old
+    /// one's flag, and is for the command that waits now.
+    #[test]
+    fn a_stop_told_to_an_old_wait_ends_the_one_that_took_over() {
+        let dir = testdir::TestDir::new("wr", "command-stop-old-wait");
+        let (e, task) = waiting(&dir, go());
+        let never = || false;
+        let another = flow(&e, task)["running"].clone();
+        let mut met = false;
+        for _ in 0..500 {
+            e.flow_put(task, |f| {
+                *f = json!({ "running": another });
+                f["running"]["n"] = json!(5);
+            });
+            let place = e.heavy_place(task, "The workflow's command", &never, &|| {});
+            let over = AtomicBool::new(false);
+            met = std::thread::scope(|s| {
+                let press = s.spawn(|| {
+                    while !over.load(Ordering::SeqCst) {
+                        if e.command_told_to_stop(task) {
+                            return true;
+                        }
+                    }
+                    false
+                });
+                assert!(e.command_begins(task, 4, place.unwrap()));
+                over.store(true, Ordering::SeqCst);
+                press.join().unwrap()
+            });
+            let waits = e.waits_for_command(task);
+            assert_eq!(waits, !met, "a Stop was answered and the command waits on");
+            if met {
+                break;
+            }
+        }
+        assert!(met, "the two never met");
+        assert_eq!(flow(&e, task)["why"], STOPPED);
     }
 
     #[test]
