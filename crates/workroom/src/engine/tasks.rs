@@ -6,6 +6,21 @@ use super::*;
 use crate::copy_size;
 use std::time::Instant;
 
+/// Clear waits, limits and running state from a task's `flow` JSON when it is placed in another step.
+pub(super) fn rest_flow(flow: &mut Value) {
+    flow["waiting"] = json!("");
+    flow["why"] = json!("");
+    flow["running"] = Value::Null;
+    flow["limit"] = json!(false);
+    flow["after"] = Value::Null;
+    if let Some(f) = flow.as_object_mut() {
+        f.remove("room");
+        f.remove("stop");
+        f.remove(update_waits::ASKED);
+        f.remove(update_waits::OUTCOME);
+    }
+}
+
 /// Why a task that was discarded with no turn is not opened again, nor moved on a board (`CardPanel.tsx` says it too).
 pub(super) const NEVER_RAN: &str =
     "this task was discarded before it started; make a new task for the work";
@@ -917,6 +932,12 @@ impl Engine {
             String::new()
         };
         if task["state"] != TaskState::Merged {
+            if !part {
+                if let Err(e) = self.ends_as_finished(task_id, head) {
+                    let said = format!("It stays in its step: {}", e.text);
+                    self.emit(task_id, 0, "note", json!({"text": said, "error": true}));
+                }
+            }
             // Written for certain first: a task that is not marked would look as if its work were still to go in.
             self.db(|c| task_state(c, task_id, TaskState::Merged, "merged"))?;
             // The page shows a note with `went_in_check` or `warn` in sight, not in a folded group.
@@ -961,6 +982,87 @@ impl Engine {
             self.after_finish_start(task, project, sha);
         }
         Ok(json!({"ok": true, "merge_commit": sha, "changed": !nothing_new || elsewhere}))
+    }
+
+    /// Finished work leaves an item's waiting or active step when its outcomes lead to one final `done` step: there is
+    /// nothing left to decide there, and nothing runs in a final step. With none, or two different ones, it stays.
+    /// Lives in `tasks.rs` (area Finish) so `went_in` calls nothing in the Workflow area above it.
+    pub(super) fn ends_as_finished(&self, task_id: i64, head: &str) -> R<()> {
+        let task = self.row("tasks", task_id)?;
+        if !Self::on_own_workflow(&task) {
+            return Ok(());
+        }
+        let text = |k: &str| task[k].as_str().unwrap_or("").to_string();
+        let (workflow, sha, now) = (text("workflow"), text("workflow_sha"), text("step"));
+        let parsed = self.version(&sha)?;
+        let Some(from) = task_facts::step_of(&parsed, &now).filter(|s| s["final"] != json!(true))
+        else {
+            return Ok(());
+        };
+        let mut done: Vec<String> = Vec::new();
+        for word in crate::workflows::words_of(from) {
+            if let Some(id) = from["outcomes"][&word].as_str() {
+                if task_facts::step_of(&parsed, id)
+                    .is_some_and(|s| s["final"] == json!(true) && s["category"] == "done")
+                    && !done.iter().any(|d| d == id)
+                {
+                    done.push(id.to_string());
+                }
+            }
+        }
+        let [to] = done.as_slice() else {
+            return Ok(());
+        };
+        let to = to.clone();
+        let Some(step) = task_facts::step_of(&parsed, &to) else {
+            return Ok(());
+        };
+        let name = |s: &Value| {
+            s["name"]
+                .as_str()
+                .filter(|n| !n.is_empty())
+                .or(s["id"].as_str())
+                .unwrap_or("")
+                .to_string()
+        };
+        let mut visits = task_facts::visits_of(&task);
+        let count = visits[to.as_str()].as_i64().unwrap_or(0) + 1;
+        visits[to.as_str()] = json!(count);
+        let mut flow = task["flow"]
+            .as_str()
+            .and_then(|t| serde_json::from_str::<Value>(t).ok())
+            .filter(Value::is_object)
+            .unwrap_or_else(|| json!({}));
+        rest_flow(&mut flow);
+        let flow = flow.to_string();
+        self.rec(
+            "person",
+            "task.move",
+            &subject(task_id),
+            json!({"from": now, "to": to, "by": "finish", "workflow": workflow, "workflow_sha": sha,
+                "visits": count, "category": step["category"], "head": head}),
+        )
+        .map_err(|e| {
+            no(
+                500,
+                format!("the move could not be written to the record ({e})"),
+            )
+        })?;
+        self.db(|c| {
+            db::exec(
+                c,
+                &format!("UPDATE tasks SET step_ts = {}, step = ?1, visits = ?2, flow = ?3 WHERE id = ?4", pull_stands::IN_STEP_SINCE),
+                params![to, visits.to_string(), flow, task_id],
+            )
+        })?;
+        self.emit(
+            task_id,
+            0,
+            "note",
+            json!({"text": format!("Moved from {} to {}: its work is in.", name(from), name(step)),
+                "moved": {"from": now, "to": to, "by": "finish"}}),
+        );
+        Ok(())
     }
 
     /// Whether the entry for the finish that made the commit `sha` is written, or waits beside the record to be. An

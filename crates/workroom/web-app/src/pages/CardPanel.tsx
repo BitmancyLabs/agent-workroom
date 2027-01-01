@@ -17,7 +17,7 @@ import { useLiveReread } from "../lib/soon";
 import { readTask } from "../lib/queries";
 import { useNav } from "../lib/route";
 import { ago, hm } from "../lib/time";
-import { agentName, choiceWaits, combinesOf, finishBack, finishLabel, finishLeft, finishPlace, finishTitle, finishWaits, finishWords, goesOnline, isClosed, isResting, lineOf, saysFailed, stageOf, turnFailed } from "../lib/words";
+import { agentName, choiceWaits, combinesOf, finishLabel, finishPlace, finishTitle, finishWords, goesOnline, isClosed, isResting, lineOf, saysFailed, stageOf } from "../lib/words";
 import { asItStands, isAside, isMakers, isYours } from "../lib/move";
 import { asideWords } from "../lib/putAside";
 import { MakerBadge } from "../task/MoveLine";
@@ -26,7 +26,7 @@ import { CATEGORY_DOT, awaited, commandAwaited } from "../lib/workflows";
 import { Choices } from "../task/FlowBar";
 import { joinSpoken, stopDictation } from "../chat/dictation";
 import { MIC_ROUND, MicButton } from "../chat/MicButton";
-import { FinishBadge, useFinish } from "../task/finish";
+import { FinishBadge, finishNext, finishOffered, useFinish } from "../task/finish";
 import { FinishLine } from "../task/FinishLine";
 import { RoomLine } from "../task/RoomLine";
 import { attachWords } from "../chat/attach";
@@ -53,11 +53,6 @@ type Ev = { id: number; kind: string; ts: number; data: any }; // eslint-disable
 const MAX_NOTE = 4000;
 const ACTIVITY = 6;
 
-// Finish is offered by what is so of the item, also while something is at it that its badge says instead.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function finishOffered({ task: t, permissions }: any): boolean {
-  return finishLeft(t) && !permissions?.length && !lineOf(t) && !choiceWaits(t) && !finishWaits(t) && !finishBack(t) && !turnFailed(t) && !isMakers(t);
-}
 // Where a card stands, from the board's card and the item as the state (or the item's own view) has it.
 export function stateOf(card: Pick<PanelCard, "state" | "status">, app: any): CardState | null { // eslint-disable-line @typescript-eslint/no-explicit-any
   const state = app?.state ?? card.state;
@@ -160,6 +155,7 @@ export function CardPanel({ card: boardCard, state: boardState, agent, steps, bu
   const idle = v?.task?.state !== "working" && !card?.status.busy && !isClosed(v?.task) && v?.task?.state !== "new";
   const offered = idle && !card?.status.held ? card?.status.offered ?? [] : [];
   const stepName = (id: string) => steps.find((s) => s.id === id)?.name || id;
+  const endsDone = (to: string) => (v?.workflow?.steps ?? steps).some((s: Step) => s.id === to && s.final && s.category === "done");
   const reread = () => void queryClient.invalidateQueries({ queryKey: ["board"] });
   return (
     <Sheet open={!!card} onOpenChange={(o: boolean) => { if (!o) onClose(); }}>
@@ -198,7 +194,9 @@ export function CardPanel({ card: boardCard, state: boardState, agent, steps, bu
               )}
               {offered.length > 0 && (
                 <div id="cp-choices" className="flex flex-wrap gap-2" aria-label="Choose an outcome of this step">
-                  <Choices id={card.id} ids="cp-choice" offered={offered} name={stepName} strong={card.status.waiting} onChosen={reread} className="h-9" />
+                  <Choices id={card.id} ids="cp-choice" offered={offered} name={stepName} strong={card.status.waiting}
+                    onChosen={(to) => { reread(); if (endsDone(to)) void finishNext(card.id, finish).then((done) => { if (done) reread(); }); }}
+                    className="h-9" />
                 </div>
               )}
               <div className="flex flex-wrap gap-2">
