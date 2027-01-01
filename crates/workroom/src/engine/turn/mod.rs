@@ -19,6 +19,7 @@ mod spawn;
 mod stream;
 
 pub(super) use count::Asking;
+pub(super) use keep_work::holds_work;
 
 /// The outcome of a turn that a person stopped; on a turn's `ended_why`, that they did while Workroom ended it too.
 pub(super) const STOPPED_BY_PERSON: &str = "stopped by a person";

@@ -380,8 +380,7 @@ impl Engine {
     }
 
     /// The turns that take room now, by task: those that run, those a restart cut and that go on by themselves (they
-    /// keep their place, unless their account rests: they go on at its reset, and hold up nobody until then), and the
-    /// starts under way.
+    /// keep their place, but hold up nobody while they can't: [`Engine::cut_keeps_place`]), and the starts under way.
     fn using(&self, room: &Room) -> R<HashMap<i64, Use>> {
         let back: Vec<i64> = lock(&self.bringing).keys().copied().collect();
         let mut cut = self.db(|c| {
@@ -390,15 +389,12 @@ impl Engine {
                 "SELECT r.task_id, r.extra, '' AS account, \
                  (SELECT t.read_only FROM turns t WHERE t.session_id = r.session_id ORDER BY t.id DESC LIMIT 1) AS read_only, \
                  (SELECT t.tries FROM turns t WHERE t.session_id = r.session_id ORDER BY t.id DESC LIMIT 1) AS tries \
-                 FROM resume_after_limit r WHERE r.why = 'restart' AND r.held = 0 AND r.tries = 0",
+                 FROM resume_after_limit r WHERE r.why = 'restart' AND r.held = 0 AND r.tries = 0 \
+                 AND NOT EXISTS (SELECT 1 FROM turn_line l WHERE l.task_id = r.task_id)",
                 [],
             )
         })?;
-        cut.retain(|r| {
-            let task_id = r["task_id"].as_i64().unwrap_or(0);
-            self.would_rest(task_id, &composer::Extra::stored_in(r))
-                .is_none()
-        });
+        cut.retain(|r| self.cut_keeps_place(r));
         // Read after the cut ones, so that one that starts between the two reads is in this one.
         let rows = self.db(|c| {
             let mut rows = db::rows(c, RUNS_NOW, [])?;
@@ -431,6 +427,18 @@ impl Engine {
         }
         using.extend(room.taking.iter().map(|(t, u)| (*t, u.clone())));
         Ok(using)
+    }
+
+    /// Whether a turn that a restart cut goes on at once, and so keeps its place. One whose start was refused once
+    /// (`tries`) does not, nor one that goes after what stands in the line for its task, which may wait for that very
+    /// place: both are left out by [`Engine::using`]. Nor does one whose account rests, until the reset, or whose
+    /// folder git can't read (`copy_unread.rs`), until that is back. Each asks for room like any other then, from the front.
+    fn cut_keeps_place(&self, row: &Value) -> bool {
+        let task_id = row["task_id"].as_i64().unwrap_or(0);
+        self.unread_told(task_id).0.is_empty()
+            && self
+                .would_rest(task_id, &composer::Extra::stored_in(row))
+                .is_none()
     }
 
     fn line_entries(&self) -> R<Vec<Entry>> {
@@ -2410,10 +2418,8 @@ mod tests {
         assert!(!said[0]["data"].as_str().unwrap().contains("error"));
     }
 
-    #[test]
-    fn a_cut_turn_whose_account_rests_takes_no_room_until_the_reset() {
-        let (_dir, e) = engine("turn-line-cut-rests", "[machine]\nturns = \"1\"\n");
-        let (cut, b) = (task(&e), task(&e));
+    /// The task's turn, cut by a restart: it is to go on by itself.
+    fn cut_by_restart(e: &Engine, cut: (i64, i64)) {
         e.db(|c| {
             db::exec(
                 c,
@@ -2422,6 +2428,13 @@ mod tests {
             )
         })
         .unwrap();
+    }
+
+    #[test]
+    fn a_cut_turn_whose_account_rests_takes_no_room_until_the_reset() {
+        let (_dir, e) = engine("turn-line-cut-rests", "[machine]\nturns = \"1\"\n");
+        let (cut, b) = (task(&e), task(&e));
+        cut_by_restart(&e, cut);
         let ask = || {
             e.place(b.0, "other", true, &composer::Extra::default())
                 .unwrap()
@@ -2444,6 +2457,54 @@ mod tests {
         assert!(ask(), "it starts no sooner than the reset");
         rests(now() - 1);
         assert!(!ask(), "after it, its place is kept again");
+    }
+
+    /// A cut turn whose task's folder git can't read is kept, and each look tries it again: it may be so for days. It starts
+    /// no sooner than that is over, so it must not keep the others of the line waiting until then.
+    #[test]
+    fn a_cut_turn_whose_folder_cannot_be_read_takes_no_room_while_it_waits() {
+        let (_dir, e) = engine("turn-line-cut-unread", "[machine]\nturns = \"1\"\n");
+        e.accept_consent(&crate::consent::hash(&e.facts())).unwrap();
+        let (cut, b) = (task(&e), task(&e));
+        e.db(|c| {
+            db::exec(
+                c,
+                "UPDATE tasks SET worktree = '/nonexistent/copy' WHERE id = ?1",
+                params![cut.0],
+            )
+        })
+        .unwrap();
+        cut_by_restart(&e, cut);
+        for _ in 0..3 {
+            e.resume_tick(now());
+        }
+        assert!(
+            e.waits_for_reset(cut.1),
+            "it is kept until git can read the folder"
+        );
+        assert!(!e.unread_told(cut.0).0.is_empty(), "and the task says so");
+        line_up(&e, b, "b", "person", composer::Extra::default());
+        let all = waits::HoldsAll::default();
+        let said = &e.line_view(&all)[&b.0];
+        assert_eq!(said["for"], "", "another task waits for it: {said}");
+    }
+
+    /// Workroom asked for something itself (two versions of files to combine) before the cut turn went on: that goes
+    /// first, and the cut turn after it. It must not wait for the place of the one that waits for it.
+    #[test]
+    fn a_cut_turn_keeps_no_place_from_what_goes_before_it_in_its_own_task() {
+        let (_dir, e) = engine("turn-line-cut-after-ask", "[machine]\nturns = \"1\"\n");
+        let cut = task(&e);
+        cut_by_restart(&e, cut);
+        let ask = composer::Extra {
+            ask: writer::Ask::Combine,
+            ..Default::default()
+        };
+        line_up(&e, cut, "Combine these.", "workroom", ask);
+        assert!(e.waits_for_reset(cut.1) && e.asks_now(cut.0));
+        let all = waits::HoldsAll::default();
+        let said = &e.line_view(&all)[&cut.0];
+        assert_eq!(said["for"], "", "it waits for its own task's place: {said}");
     }
 
     /// The look reads the line first, and then what holds each turn: a pause that ends in between is over for a turn whose

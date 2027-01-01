@@ -36,7 +36,7 @@ pub const AFTER_RESET_SECS: i64 = 15;
 /// How long after a refused start at the reset the cut turn is tried again, and how often, before it is left to
 /// the person.
 const RETRY_SECS: i64 = 600;
-const MOST_TRIES: i64 = 6;
+pub(super) const MOST_TRIES: i64 = 6;
 /// A turn that goes on by itself and is put off for longer than this says so in the conversation.
 pub(super) const WORTH_SAYING_SECS: i64 = 60;
 /// How the outcome of a turn that a restart cut ends while it is to start again by itself (`recover.rs`), and what
@@ -83,6 +83,26 @@ pub fn is_agent_command(request: &str) -> bool {
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':' | '.'))
     })
+}
+
+/// The kept turns that [`Engine::resume_tick`] did not start, and that the person is told of.
+#[derive(Default)]
+pub(super) struct NotStarted {
+    /// They wait for a later reset now: the task, the session and when each starts.
+    pub later: Vec<(i64, i64, i64)>,
+    pub given_up: Vec<GivenUp>,
+}
+
+/// A kept turn that was refused each time it was to start, [`MOST_TRIES`] times: Workroom tries no more.
+pub(super) struct GivenUp {
+    pub task_id: i64,
+    pub sid: i64,
+    /// The turn that was cut. For one that was held for a restart it is the newest of any task.
+    pub cut_turn: i64,
+    /// What it waited for, as a note about it begins.
+    pub since: &'static str,
+    /// Why it was refused the last time.
+    pub why: String,
 }
 
 /// Why a cut turn was to start again, as a note about it begins.
@@ -712,13 +732,12 @@ impl Engine {
     /// A task that says that it works is left to the next look: a row is written while its cut turn is settled, which may be
     /// over by the time the row is looked at, and it would seem to be of a task that has gone on.
     ///
-    /// Returns the turns that wait for a later reset now, each with its task, its session and when it starts: whoever
-    /// calls has the conversation say so (`say_rests`).
-    pub(super) fn resume_tick(self: &Arc<Self>, now: i64) -> Vec<(i64, i64, i64)> {
-        let later = Mutex::new(Vec::new());
+    /// Returns those that did not start and that are to be told of: whoever calls has that said (`say_not_started`).
+    pub(super) fn resume_tick(self: &Arc<Self>, now: i64) -> NotStarted {
+        let not_started = Mutex::new(NotStarted::default());
         // Workroom waits to restart: all of it waits for that.
         if self.starts_no_turns() {
-            return Vec::new();
+            return NotStarted::default();
         }
         // A rest is kept for the margin after its reset too, so that what waited for it goes only then.
         let _ = self.db(|c| {
@@ -729,7 +748,7 @@ impl Engine {
             )
         });
         if self.require_consent().is_err() {
-            return Vec::new();
+            return NotStarted::default();
         }
         let Ok(due) = self.db(|c| {
             db::rows(
@@ -743,7 +762,7 @@ impl Engine {
                 params![now],
             )
         }) else {
-            return Vec::new();
+            return NotStarted::default();
         };
         // Side by side, so that a small one does not wait for a large one's files to be copied; the last is waited for,
         // since the messages below go after the cut turns.
@@ -799,7 +818,7 @@ impl Engine {
                 // The time before it tells what was said already, also after a restart: a few seconds more are no news.
                 let at = until + AFTER_RESET_SECS;
                 if at > r["at"].as_i64().unwrap_or(0).max(now) + WORTH_SAYING_SECS {
-                    lock(&later).push((task_id, sid, at));
+                    lock(&not_started).later.push((task_id, sid, at));
                 }
                 return;
             }
@@ -869,7 +888,13 @@ impl Engine {
                             drop_row();
                         }
                         self.does_not_go_on(task_id);
-                        self.tell_failed(task_id, sid, &format!("{}, but the cut turn could not start again: {}. Workroom has stopped trying: send a message to go on.", why_again(restart), e.text));
+                        lock(&not_started).given_up.push(GivenUp {
+                            task_id,
+                            sid,
+                            cut_turn: r["cut_turn"].as_i64().unwrap_or(0),
+                            since: why_again(restart),
+                            why: e.text,
+                        });
                     } else {
                         let _ = self.db(|c| {
                             db::exec(
@@ -905,7 +930,7 @@ impl Engine {
                 self.send_queued(task_id);
             }
         });
-        later.into_inner().unwrap_or_default()
+        not_started.into_inner().unwrap_or_default()
     }
 }
 

@@ -15,6 +15,7 @@
 //! and nothing merges, discards or starts on a half-copied folder. `GET /api/health` says how many are left.
 
 use super::cuts::{times, MOST_CUTS_IN_A_ROW};
+use super::turn::holds_work;
 use super::*;
 
 /// What the agent is told when the turn a restart of Workroom cut starts again.
@@ -534,6 +535,12 @@ impl Engine {
                 commit = named;
             }
         }
+        let left = || {
+            self.task(task_id)
+                .is_ok_and(|t| !t.worktree.is_empty() && holds_work(Path::new(&t.worktree)))
+        };
+        let wrote = !commit.is_empty() || author && !access.keeps_nothing() && left();
+        self.keep_who_wrote(task_id, turn, wrote);
         // One that is kept for after a pause says that it ended in the step that keeps it (`bring_back_paused`).
         if !paused {
             self.save_turn_interrupted(task_id, turn, &commit);

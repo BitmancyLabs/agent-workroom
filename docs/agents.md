@@ -640,7 +640,8 @@ too. A message you take out of the line is kept in the task and not sent. A work
 account's usage limit says "resting until" and has none of these buttons, nor has a turn that the limit cut. A turn that
 you started and a message you wrote keep them, and the line says until when the account rests. A paused project, [a paused
 agent](#pause-an-agent), or an account that rests after its usage limit, keeps its tasks' places and holds up nobody behind them; nor does a turn that a restart cut while
-its account rests. A turn that waits for your answer still runs, and keeps its room until you answer or stop it. A budget is asked when the task's turn
+its account rests, or while its project's folder can't be read (a drive that is not connected, say): that turn goes on by
+itself once the folder is back and there is room, before newer work. A turn that waits for your answer still runs, and keeps its room until you answer or stop it. A budget is asked when the task's turn
 comes, and refuses it then as it would any start.
 
 Quick chats, team chats and a project's coordinator never wait for room, though they do wait for an agent you paused (a turn of the coordinator's own may wait for [the

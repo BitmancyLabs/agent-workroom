@@ -117,8 +117,9 @@ impl Engine {
         self.flow_put(task_id, |f| acts(f, "comment"));
     }
 
-    /// Wait until every workflow has come to rest, but no longer than `at_most`. An agent it is starting has begun its
-    /// turn by then, which a stop does not lose. One that runs a command is not waited for: that may take minutes.
+    /// Wait until every workflow has come to rest, and what follows each turn that is over has begun (its start again, its
+    /// check, the bell), but no longer than `at_most`. An agent it is starting has begun its turn by then, which a stop
+    /// does not lose. One that runs a command is not waited for: that may take minutes.
     pub(in crate::engine) fn let_workflows_rest(&self, at_most: Duration) {
         let until = std::time::Instant::now() + at_most;
         let at_work = |t: &Value| {
@@ -129,7 +130,12 @@ impl Engine {
             self.db(|c| db::rows(c, ITEMS, []))
                 .is_ok_and(|items| items.iter().any(at_work))
         };
-        while busy() && std::time::Instant::now() < until {
+        let to_follow = || {
+            let held: Vec<i64> = lock(&self.following).keys().copied().collect();
+            let over = |t: &i64| matches!(self.running_session(*t), Ok(None));
+            held.iter().any(over)
+        };
+        while (busy() || to_follow()) && std::time::Instant::now() < until {
             std::thread::sleep(Duration::from_millis(10));
         }
     }

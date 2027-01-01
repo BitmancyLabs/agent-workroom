@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "03:15",
+  "kind": "fixed",
+  "title": "An agent you stopped can't check its own work",
+  "body": "A workflow step that someone else must do now refuses every agent that wrote in the step it names, also one whose turn you stopped, or that failed or was cut. Before, such an agent could approve its own work.",
+  "open": "",
+  "moved": []
+}
