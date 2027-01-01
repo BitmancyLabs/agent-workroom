@@ -16,7 +16,8 @@ pub mod tries;
 /// The meter (`meter`: one row a turn, with what its program reported; a number it did not report is NULL, not 0)
 /// and what budgets keep beside it (`budget_marks`: a warning already given in a period; `budget_allowed`: turns a
 /// person let through past a limit) are described in `budgets/`. A database from before gets them empty: turns
-/// that ran before the meter are not in it.
+/// that ran before the meter are not in it. So is `searches` (one row a search that an account ran for an agent of
+/// another, with what it used): an earlier Workroom leaves it as it is, and does not count what is in it.
 ///
 /// Earlier versions kept the decisions agents reported in three more tables (`decisions`, `decision_reversals`,
 /// `decision_levels`) and a column `projects.decision_areas`. This version makes none of them and reads none: a
@@ -213,6 +214,12 @@ CREATE TABLE IF NOT EXISTS meter (turn_id INTEGER PRIMARY KEY, started_ts INTEGE
   input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER, cache_write_tokens INTEGER, cost_usd REAL,
   no_cost TEXT NOT NULL DEFAULT '', no_tokens TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS meter_started ON meter (started_ts);
+CREATE TABLE IF NOT EXISTS searches (id INTEGER PRIMARY KEY, started_ts INTEGER NOT NULL, ended_ts INTEGER NOT NULL DEFAULT 0,
+  state TEXT NOT NULL DEFAULT 'running', task_id INTEGER NOT NULL, project_id INTEGER NOT NULL, org TEXT NOT NULL,
+  account TEXT NOT NULL, workflow TEXT NOT NULL, model TEXT NOT NULL DEFAULT '',
+  input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER, cache_write_tokens INTEGER, cost_usd REAL,
+  no_cost TEXT NOT NULL DEFAULT '', no_tokens TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS searches_started ON searches (started_ts);
 CREATE TABLE IF NOT EXISTS budget_marks (budget TEXT NOT NULL, period_start INTEGER NOT NULL, kind TEXT NOT NULL,
   key TEXT NOT NULL DEFAULT '', ts INTEGER NOT NULL, PRIMARY KEY (budget, period_start, kind, key));
 CREATE TABLE IF NOT EXISTS budget_allowed (id INTEGER PRIMARY KEY, budget TEXT NOT NULL, period_start INTEGER NOT NULL,
