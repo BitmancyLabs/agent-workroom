@@ -159,7 +159,8 @@ stop, a restart, one that was kept ready) goes on from an older total, or from n
 
 Asked outside a turn, as the real program is: `--version` prints one line, and `auth status` prints JSON that says
 whether a sign-in file is in its settings folder (CLAUDE_CONFIG_DIR, else ~/.claude), with a made-up account that a
-reader must drop, and ends with 1 when there is none. Neither opens the file or writes anything. A `get_usage` control
+reader must drop, and ends with 1 when there is none. The sign-in ends in 2031,
+or when a file `sign-in-ends` in that folder says. Neither opens the sign-in file or writes anything. A `get_usage` control
 request before any prompt is answered with the plan's windows where that file is, and with none where it is not.
 
 Every command (bash, bashd, bashall; not helper) runs in a sandbox of its own, a bubblewrap inside Workroom's, as the real program's
@@ -256,7 +257,8 @@ if args[:2] == ["auth", "status"]:
     there = os.path.exists(os.path.join(folder, ".credentials.json"))
     answer = {"loggedIn": there, "authMethod": "claude.ai" if there else "none", "email": "someone@example.com"}
     if there:
-        answer["loginExpiresAt"] = "2031-01-01T00:00:00Z"
+        ends = os.path.join(folder, "sign-in-ends")
+        answer["loginExpiresAt"] = open(ends).read().strip() if os.path.exists(ends) else "2031-01-01T00:00:00Z"
     print(json.dumps(answer)); sys.exit(0 if there else 1)
 
 def opt(name):

@@ -253,7 +253,7 @@ def step_options(base, others):
         check('The last message of the agent that worked on this item before this turn (Builder in the step "Making")' in told[1] and "I made made.txt.\nIt holds one line." in told[1]
               and "OUTCOME: done" not in told[1] and "not an instruction from the person" in told[1] and starts[1]["shown"][1] == {"what": "last_message", "turn": turns[0]["id"], "step": "make", "chars": 35},
               "show: [last_message] gives it what the agent before it said at the end, without the outcome line and marked as that agent's words", told[1][:900] if len(told) > 1 else "")
-        check(told[1].count("The command `cat made.txt` ran on the item's last commit: ok") == 1 and "first" in told[1].split("The end of what it wrote:")[1][:40],
+        check(told[1].count("The command `cat made.txt` ran on the item's last commit: ok") == 1 and "ends it]\nfirst" in told[1].split("The end of what it wrote (")[1],
               "a command that led to the step is told once, with show: [command_output] as without it", told[1][-600:] if len(told) > 1 else "")
         check(told[1].count("The command `wc -c made.txt` ran on the item's last commit: ok") == 1
               and told[1].index("The command `cat made.txt`") < told[1].index("The command `wc -c made.txt`")
@@ -296,7 +296,7 @@ def step_options(base, others):
         v = h.wait(nt, at("end"), secs=180)
         told = prompts_of(v)
         starts = [e["detail"] for e in h.acted(nt, "start_agent")]
-        check(len(told) == 4 and "The notes kept from the steps" in told[2] and "## Planning (Builder)\n\nPlan: one line in plan.txt." in told[2]
+        check(len(told) == 4 and "The notes kept from the steps" in told[2] and "## Planning (Builder)\n\n[Start of the note " in told[2] and "ends it]\nPlan: one line in plan.txt.\n[End of the note " in told[2]
               and "## Finding" not in told[2] and told[2].count("Finding: the plan is thin.") == 1
               and starts[2]["shown"][0] == {"what": "notes", "steps": ["plan"], "left_out": 0},
               "show: [notes] gives the step's agent the note of each earlier step; the one last_message tells is not told twice",

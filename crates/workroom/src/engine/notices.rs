@@ -13,6 +13,7 @@
 //! - `made`: a schedule or a webhook made an item
 //! - `room`: a team chat's round ended (settled, stopped at its cap, or an agent could not answer)
 //! - `news`: Workroom was updated, and what is new since the last start (`news.rs`)
+//! - `sign_in`: an account's sign-in ends in 3 days, or in one (`sign_in_ends.rs`)
 //!
 //! Read and cleared are marks on the notice alone, but one that tells of what is settled since is read by itself
 //! (`read_settled_notices`). The newest MAX_KEPT are kept.
@@ -614,6 +615,8 @@ impl Engine {
                     format!("task-{task}")
                 } else if let Some(project) = placing::project_told_of(&n) {
                     format!("project/{project}")
+                } else if placing::account_told_of(&n).is_some() {
+                    "accounts".to_string()
                 } else {
                     "needs".to_string()
                 });

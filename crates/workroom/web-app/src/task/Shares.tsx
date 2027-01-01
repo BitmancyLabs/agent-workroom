@@ -22,6 +22,7 @@ import { queryClient } from "../lib/query";
 import { useLiveReread } from "../lib/soon";
 import { toast } from "../lib/toast";
 import { Markdown } from "../lib/Markdown";
+import { writtenOut } from "../lib/unseen";
 import { CardButton, Fold, FromTask, MD_IN_CARD, WaitCard } from "./WaitCard";
 
 export const shareAsksOf = sharesNow;
@@ -94,7 +95,7 @@ export function ShareAskCard({ s, st, here = false }: { s: any; st: any; here?: 
         <CardButton quiet className="share-decline" disabled={busy} onClick={() => void decline()}>Not now</CardButton>
       </>} later={here || !asker ? null : <LaterMenu task={asker} />}>
       {s.why ? <Fold><Markdown answered className={MD_IN_CARD} text={s.why} /></Fold> : null}
-      {s.guess ? <div className="text-xs text-muted-foreground wrap-anywhere">{`It thinks it is at ${s.guess}.`}</div> : null}
+      {s.guess ? <div className="text-xs text-muted-foreground wrap-anywhere">{`It thinks it is at ${writtenOut(s.guess, true)}.`}</div> : null}
       <FolderField id={`share-${s.id}`} value={folder} set={(v) => { setFolder(v); setWhy(""); }} st={st} skip={s.project_id} />
       <div className="text-pretty text-xs text-muted-foreground">The agent sees everything in the folder, read-only, at /opt/ref/… from its next turn, and cannot change anything in it. Its sign-ins and private folders such as ~/.ssh are never shared.</div>
       {why ? <div className="text-xs text-destructive wrap-anywhere" role="alert">{why}</div> : null}

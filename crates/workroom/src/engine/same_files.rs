@@ -41,7 +41,7 @@ struct Same {
 
 /// A file's name on one line, as it is put among Workroom's own words: an agent chose it.
 fn plain(name: &str) -> String {
-    clip(&messages::in_header(name, ""), 120)
+    clip(&crate::marks::in_header(name, ""), 120)
 }
 
 /// "a, b and 3 more".
@@ -301,7 +301,7 @@ impl Engine {
             lines.push(format!(
                 "- task {} \u{201c}{}\u{201d}: {}",
                 s.task,
-                messages::in_header(&clip(&s.title, 80), ""),
+                crate::marks::in_header(&clip(&s.title, 80), ""),
                 few(&files, NAMED)
             ));
             named.extend(files.into_iter().map(|f| (s.task, f)));

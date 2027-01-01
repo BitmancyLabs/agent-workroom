@@ -30,6 +30,8 @@ pub(super) struct Gate {
     marks: Mutex<HashMap<i64, Mark>>,
     /// Told whenever a task's mark goes, and when a restart that held the others back is through.
     changed: Condvar,
+    /// The tasks whose copies are being made, and by how many at once (`cut_start.rs`).
+    pub(super) copies_made: Mutex<HashMap<i64, usize>>,
 }
 
 /// What holding the gate gives: whether a restart waits for the starts under way, and nobody else gets in.

@@ -248,6 +248,7 @@ mod setup;
 mod shared_answer;
 mod shares;
 mod shell;
+mod sign_in_ends;
 mod space;
 mod standing;
 mod starting;
@@ -279,6 +280,7 @@ mod turn_line;
 mod under_way;
 mod unkeep;
 mod update_waits;
+mod updating;
 mod verdict;
 mod versions;
 mod wait_for;
@@ -596,6 +598,16 @@ fn each_text(v: &Value, f: &dyn Fn(&str) -> String) -> Value {
     }
 }
 
+/// Whether a text in `v`, at any depth, was cut for length ([`clip_value`]).
+fn is_cut(v: &Value) -> bool {
+    match v {
+        Value::String(s) => s.ends_with(crate::words::CLIPPED),
+        Value::Array(a) => a.iter().any(is_cut),
+        Value::Object(o) => o.values().any(is_cut),
+        _ => false,
+    }
+}
+
 /// One line that says what a tool call is about, for the record.
 /// The "always allow" rows of a project or a task, as the page shows them: what each covers, in words.
 fn allowed_rows(rows: Vec<Value>) -> Value {
@@ -615,7 +627,8 @@ fn allowed_rows(rows: Vec<Value>) -> Value {
 /// Put on a request, as the page shows it, the words offered for "always allow" when it runs a command, under the
 /// task's grants and its agent's rules (`rules::suggest_prefixes`): `prefix`, the one that would let the command
 /// through alone; `prefixes`, every one offered, which would do it together; and `still_asks`, the commands of the line
-/// that keep asking whatever is allowed.
+/// that keep asking whatever is allowed. Words that hold a character nobody sees are not offered. `cut`: part of what it
+/// asks is not shown.
 fn say_offer(
     request: &mut Value,
     tool: &str,
@@ -624,14 +637,28 @@ fn say_offer(
 ) {
     let offer = rules::command_of(tool, input)
         .map(|c| rules::suggest_prefixes(tool, &c, grants, rules))
+        .filter(|o| {
+            o.words
+                .iter()
+                .all(|w| crate::unseen::written_out_exactly(w) == *w)
+        })
         .unwrap_or_default();
     let alone = match (&offer.words[..], &offer.still_asks[..]) {
         ([one], []) => Some(one),
         _ => None,
     };
+    request["cut"] = json!(is_cut(input));
     request["prefix"] = json!(alone);
     request["prefixes"] = json!(offer.words);
     request["still_asks"] = offer.still_asks.iter().map(|c| clip(c, 120)).collect();
+}
+
+/// What the agent calls a request of no kind Workroom knows, on one line, as it is stored (`ask_person`, gate.rs).
+fn called(tool: &str, stored: &Value) -> Option<String> {
+    let called = stored["called"]
+        .as_str()
+        .filter(|_| tool == rules::UNNAMED_TOOL)?;
+    Some(crate::marks::in_header(called, "")).filter(|c| !c.is_empty())
 }
 
 fn summarize(tool: &str, input: &Value) -> String {
@@ -1188,7 +1215,7 @@ struct TurnEnd {
 ///   acquire `starting` and all below, and nobody waits for a mark.
 /// - `db`, `live`, `retried`, `refusal_told`, `cut_off_told`, `consent_word`, `agents`, `commands`, `making`, `intake`,
 ///   `backup_next`, `changed_files`, `clash_counts`, `restarting`, `servers_off`, `tidied`, `lead_settling`, `room_goes`,
-///   `lead_refused`, `paused_looks`, `not_saved`, those in `disk_room` and in `moves`, and the marks in `starting` are leaf locks.
+///   `lead_refused`, `paused_looks`, `sign_in_looks`, `not_saved`, those in `disk_room` and in `moves`, and the marks in `starting` are leaf locks.
 /// - `plan_looks` acquires `db` and nothing else. The line takes it under `room` (`kept_found`).
 /// - `recorder` has locks of its own (`recorder.rs`), which are leaves too: it calls nothing of `Engine` under them.
 /// - Outside `Engine`, `SAVING_ORG_FILES` is always acquired before `SAVING_SETTINGS`. The lock of a press of Pause or Start
@@ -1233,6 +1260,8 @@ pub struct Engine {
     servers_off: own_servers::ServersOff,
     /// When the accounts were asked how much of their plan is used, for the turns that wait for it (`kept_for_me.rs`).
     plan_looks: Mutex<kept_for_me::Looks>,
+    /// When the accounts were asked until when they are signed in (`sign_in_ends.rs`).
+    sign_in_looks: Mutex<sign_in_ends::Looks>,
     /// The pause that the line found last to hold each task's turn (`agent_pause.rs`).
     paused_looks: Mutex<HashMap<i64, agent_pause::Pause>>,
     /// The order in which finished work goes into its project (`finish_line.rs`).
@@ -1260,8 +1289,6 @@ pub struct Engine {
     checking: Mutex<HashMap<i64, Option<check::AskedBy>>>,
     /// The checks a person can end now, by their task: set, the check ends (`Engine::stop_check`).
     check_stops: Mutex<HashMap<i64, check::Stop>>,
-    /// The tasks whose copies are being made, and by how many at once (`cut_start.rs`).
-    copies_made: Mutex<HashMap<i64, usize>>,
     /// Tasks whose quick check Workroom runs after a turn now (`quick_after.rs`). Never in `checking`: it is no check.
     quick_after: Mutex<HashMap<i64, quick_after::Runs>>,
     /// Held while one of these is looked for and begun, so that one work never gets two.

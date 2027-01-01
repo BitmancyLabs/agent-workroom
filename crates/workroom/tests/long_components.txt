@@ -18,7 +18,7 @@ task/Details.tsx Details 160
 task/FlowBar.tsx FlowBar 130
 task/MarkCells.tsx MarkCells 160
 views/AddProject.tsx Picker 160
-views/NewTask.tsx NewTask 290
+views/NewTask.tsx NewTask 230
 views/Overview.tsx Overview 110
 views/Setup.tsx Setup 130
 views/SetupAccounts.tsx AccountsStep 140

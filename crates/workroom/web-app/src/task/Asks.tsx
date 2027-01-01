@@ -8,9 +8,12 @@ import { act, api, takenOut } from "../lib/api";
 import { agentName, capital, COMMAND_TOOLS, commandIn, finishWaits, local, ordinal } from "../lib/words";
 import { ago, useNow } from "../lib/time";
 import { saidPlain, sentWords, ServiceAsk } from "./ServiceAsk";
-import { Exactly, Fold } from "./WaitCard";
+import { writtenOut } from "../lib/unseen";
+import { CUT, Exactly, Fold, Says, SaysOut, type Shown } from "./WaitCard";
 
 const EDIT_TOOLS = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
+// A request of an ACP agent's that says of no known kind what it is. Only the agent's own title does, where it gave one.
+export const UNNAMED = "acp:other";
 const CHANGE_TOOLS = [...EDIT_TOOLS, "acp:edit", "acp:delete", "acp:move"];
 
 // One answer a request: a second tap while the first is on its way sends nothing. False when it was not sent.
@@ -40,6 +43,7 @@ export function askTitle(p: any): [string, string] {
   if (CHANGE_TOOLS.includes(p.tool)) return ["wants to change a file", "change files"];
   if (["WebFetch", "acp:fetch"].includes(p.tool)) return ["wants to read a web page", "read web pages"];
   if (p.tool === "WebSearch") return ["wants to search the web", "search the web"];
+  if (p.tool === UNNAMED) return ["wants to do something Workroom has no name for", "do things Workroom has no name for"];
   // A tool the person added, by its own name and the one they gave where it comes from (`mcp__ID__TOOL`).
   const added = /^mcp__([a-z0-9-]+?)__(.+)$/.exec(String(p.tool));
   const name = added ? `${added[2]} of ${p.service?.to ?? added[1]}` : String(p.tool).replace(/^acp:/, "");
@@ -109,8 +113,9 @@ export function askWhere(p: any, place: Place): string {
 // What a command is for, in the agent's own words where it gave some. The card says whose words they are, and they stay
 // one run of text after that: with their line breaks they could pass for the line under them, which is Workroom's own.
 export function AskWhy({ p }: { p: any }) {
-  const said = commandIn(p.tool, p.input).why.replace(/\s+/g, " ").trim();
-  return said ? <Fold><div className="ask-why"><span className="ask-says">The agent says: </span>{capital(said)}</div></Fold> : null;
+  const named = p.tool === UNNAMED, words = String((named ? p.input?.called : commandIn(p.tool, p.input).why) ?? "").replace(/\s+/g, " ").trim();
+  return words ? <><Fold><div className="ask-why"><span className="ask-says">{named ? "The agent calls it: " : "The agent says: "}</span>{named ? writtenOut(words) : capital(writtenOut(words))}</div></Fold>
+    <SaysOut of={words} /></> : null;
 }
 // What exactly would run, be written or be sent: a card folds it, with Show all. What the request holds beside what is
 // drawn in a way of its own stands under it by its name, so nothing it asks for is left out: `replace_all: true`, a
@@ -138,15 +143,22 @@ const fileShapeOf = (p: any): FileShape | undefined => {
 const isPair = (e: any, s: FileShape) => typeof e?.[s.old] === "string" && (typeof e[s.next] === "string" || (!!s.allowMissingNext && e[s.next] === undefined));
 const pairLines = (e: any, s: FileShape) => [...diffLines("-", e[s.old]), ...diffLines("+", e[s.next] ?? "")];
 export const isFileAsk = (p: any) => !COMMAND_TOOLS.includes(p.tool) && !webAsk(p)?.text && !sentWords(p) && !!fileShapeOf(p);
-export function askExactly(p: any): string {
+// A command and a path are written out to the last character, other text as it reads (lib/unseen.ts).
+export function askExactly(p: any): Shown {
+  const [head, rest] = askText(p), text = writtenOut(head, true) + writtenOut(rest);
+  return { text, hidden: text !== head + rest };
+}
+function askText(p: any): [exact: string, rest: string] {
   const i = p.input ?? {};
   const command = commandIn(p.tool, i);
-  if (command.line) return [`$ ${local(command.line)}`, ...besides(i, command.shown)].join("\n");
+  if (command.line) return [[`$ ${local(command.line)}`, ...besides(i, command.shown)].join("\n"), ""];
+  // Its title stands above, as the agent's word (`AskWhy`).
+  if (p.tool === UNNAMED) return ["", JSON.stringify(i.input ?? null, null, 2)];
   const told = webAsk(p)?.text ?? sentWords(p);
   const s = told ? undefined : fileShapeOf(p);
-  if (told || !s) return told || JSON.stringify(i, null, 2);
+  if (told || !s) return ["", told || JSON.stringify(i, null, 2)];
   const raw = i[s.path], shownPath = local(raw);
-  const lines = [shownPath || (raw ? "." : "")], shown = [s.path];
+  const lines = [""], shown = [s.path];
   // A notebook's cell that is taken out gets no new text: what the request says of it stands by name.
   const goes = s.only === "NotebookEdit" && i.edit_mode === "delete";
   if (s.content && !goes && typeof i[s.content] === "string") { lines.push("", i[s.content]); shown.push(s.content); }
@@ -157,7 +169,7 @@ export function askExactly(p: any): string {
     shown.push(s.edits);
   }
   const rest = besides(i, shown);
-  return [...lines, ...(rest.length ? ["", ...rest] : [])].join("\n");
+  return [shownPath || (raw ? "." : ""), [...lines, ...(rest.length ? ["", ...rest] : [])].join("\n")];
 }
 
 // A command that writes files asks every time; one the agent's file tool makes shows as a diff and follows the rule
@@ -173,7 +185,7 @@ export function AskWrites({ p, busy, ans }: { p: any; busy: boolean; ans: (body:
   const wrote = writtenBy(commandIn(p.tool, p.input).line);
   if (!wrote) return null;
   const named = wrote.files.slice(0, 4), others = wrote.more || wrote.files.length > named.length;
-  return <div className="ask-writes">{named.length ? `This command writes ${named.join(", ")}${others ? " and other files" : ""}. ` : "This command writes files. "}
+  return <div className="ask-writes">{named.length ? `This command writes ${writtenOut(named.join(", "), true)}${others ? " and other files" : ""}. ` : "This command writes files. "}
     An edit made with the agent's file tool shows as a diff and follows your rule for edits.{" "}
     <button className="link ask-use-edit" type="button" disabled={busy} onClick={() => ans({ decision: "deny", message: USE_EDIT })}>Ask it to use its edit tool</button></div>;
 }
@@ -196,7 +208,7 @@ export function PermissionCard({ p, projectName, speaker, place }: { p: any; pro
       <AskNew p={p} />
       <AskWhy p={p} />
       {where ? <div className="note">{where}</div> : null}
-      <Exactly text={askExactly(p)} tall={!COMMAND_TOOLS.includes(p.tool)} />
+      <Exactly {...askExactly(p)} cut={p.cut} tall={!COMMAND_TOOLS.includes(p.tool)} />
       <ServiceAsk s={p.service} />
       <AskWrites p={p} busy={busy} ans={ans} />
       <div className="row ask-buttons">
@@ -228,6 +240,7 @@ export function PermissionCard({ p, projectName, speaker, place }: { p: any; pro
 const projectWords = (projectName: string, days?: number) =>
   `${projectName === CHAT_WORDS ? "In every quick chat" : `In every task of ${projectName}`}${days ? `, for ${days === 1 ? "a day" : `${days} days`}` : ""}`;
 
+export const ALL_UNNAMED = "That covers every request Workroom has no name for, whatever the agent calls it. You can take it back: for this task in its Details, for the project in its settings.";
 function AlwaysRow({ p, hidden, tries, projectName, speaker, busy, ans }: { p: any; hidden: boolean; tries: boolean; projectName: string; speaker?: string | null; busy: boolean; ans: (body: Record<string, unknown>) => void }) {
   // One row for each command of the line that needs the person's yes; an empty one when no words can be offered.
   const [rows, setRows] = useState<string[]>(p.prefixes?.length ? p.prefixes : [p.prefix ?? ""]);
@@ -240,6 +253,7 @@ function AlwaysRow({ p, hidden, tries, projectName, speaker, busy, ans }: { p: a
     return <div className="always-row" hidden={hidden}>
       {later}
       <div className="dim small">{`Let ${agentName("author", speaker)} ${doing} without asking:`}</div>
+      {p.tool === UNNAMED ? <div className="dim small perm-wide">{ALL_UNNAMED}</div> : null}
       <div className="row">
         <button className="perm-always" type="button" disabled={busy} onClick={() => send("task", [])}>In this task</button>
         <button className="perm-always-project" type="button" disabled={busy} onClick={() => send("project", [])}>{projectWords(projectName, p.allow_days)}</button>
@@ -257,7 +271,7 @@ function AlwaysRow({ p, hidden, tries, projectName, speaker, busy, ans }: { p: a
   }
   const none = words.some((w) => !w);
   const asks: string[] = p.still_asks ?? [];
-  const about = asks.length && p.prefixes?.length ? `This line keeps asking, because of ${asks.map((c) => `“${c}”`).join(" and ")}. You can still allow the rest of it.`
+  const about = asks.length && p.prefixes?.length ? `This line keeps asking, because of ${asks.map((c) => `“${writtenOut(c, true)}”`).join(" and ")}. You can still allow the rest of it.`
     : left ? "This line keeps asking, for what you left out."
     : rows.length > 1 ? "This line runs several commands that need your yes. It goes ahead by itself once commands that start with these words are allowed:"
     : !p.prefix ? "No words cover this line alone. You can still allow the commands that start with some words:"
@@ -302,6 +316,7 @@ export function PlanCard({ p, place, reads = false }: { p: any; place: Place; re
     <div className="ask-card perm plan" data-perm={p.id}>
       <div className="head"><h4>{`${agentName("author")} wants to start work on this plan`}</h4><span className="wait">{`waiting ${ago(p.asked_ts)}`}</span></div>
       <AskNew p={p} />
+      {p.cut ? <Says data-cut>{CUT}</Says> : null}
       {plan ? <div className="say md-say plan-text"><Markdown answered text={plan} /></div>
         : <div className="ask-why plan-none">No plan text was sent with this request. Read what the agent said above before you let it start, or ask it for its plan.</div>}
       {reads
@@ -364,10 +379,11 @@ export function QuestionCard({ p }: { p: any }) {
             {(q.options ?? []).map((o: any) => {
               const on = (chosen[i] ?? []).includes(o.label);
               return <button key={o.label} className={`q-option${on ? " on" : ""}`} type="button" title={o.description ?? ""} data-label={o.label} aria-pressed={on} disabled={busy} onClick={() => pick(q, i, o.label)}>
-                {o.label}{o.description && o.description !== o.label ? <span className="q-help">{o.description}</span> : null}</button>;
+                {writtenOut(String(o.label))}{o.description && o.description !== o.label ? <span className="q-help">{writtenOut(String(o.description))}</span> : null}</button>;
             })}
             <input type="text" className="q-own" aria-label="Your own answer" aria-describedby={`q-${p.id}-${i}${tried && !answerOf(i) ? ` q-${p.id}-${i}-open` : ""}`} aria-invalid={tried && !answerOf(i) ? true : undefined} placeholder="Or answer in your own words" value={own[i] ?? ""} onChange={(e) => setOwn({ ...own, [i]: e.target.value })} />
           </div>
+          <SaysOut of={(q.options ?? []).map((o: any) => `${o.label}\n${o.description ?? ""}`).join("\n")} />
           {tried && !answerOf(i) ? <p id={`q-${p.id}-${i}-open`} role="alert" className="q-open text-xs font-medium text-destructive">Pick an answer or write one.</p> : null}
         </div>
       ))}
