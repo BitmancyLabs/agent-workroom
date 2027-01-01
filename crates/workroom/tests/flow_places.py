@@ -13,7 +13,7 @@ from flow_agent_notes import Agents
 from flowlib import check, idle, new_repo, says, Workroom
 
 
-# seconds: 8
+# seconds: 70
 def places(base, others):
     """A request about a thing of another organization than the one it names is refused as one about a thing that is not
     there, whatever kind of thing it is; one that names no organization, as a person's own command does, has them all."""

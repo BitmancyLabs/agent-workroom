@@ -59,8 +59,8 @@ Beside the tools every agent on Workroom's server has ([messages.md](messages.md
 
 | Tool | What it does |
 |---|---|
-| `project_status` | Each open task of the project (number, title, state, step, what it waits for from you, its place in line when it waits for [room to start](agents.md#how-many-turns-run-at-once), that it is "paused" where you [paused its agent](agents.md#pause-an-agent), whether its check is running, passed, failed or could not run, who made it, which files it is to change and has changed, its agent's last words cut to 300 bytes) and the tasks that ended in the last three days, with the proposals that wait for you. Then the named agents, workflows and goals a task can be given, a line each; one that cannot be used now says why. Never a whole conversation |
-| `task_summary` | One task's summary, as `@` hands it on (what was asked, the agent's last reply, the files it changed), 8 KB at a time: a longer one says from which byte (`from`) to read on. Only a task of its project |
+| `project_status` | Each open task of the project (number, title, [where it stands](#when-it-runs) and whose it is, step, its place in line when it waits for [room to start](agents.md#how-many-turns-run-at-once), that it is "paused" where you [paused its agent](agents.md#pause-an-agent), its check, its Finish here and online, which files it is to change and has changed, its agent's last words cut to 300 bytes) and the tasks that ended in the last three days, with the proposals that wait for you. Then the named agents, workflows and goals a task can be given, a line each; one that cannot be used now says why. Never a whole conversation |
+| `task_summary` | One task's summary, as `@` hands it on, after where it stands now (what was asked, the agent's last reply, the files it changed), 8 KB at a time: a longer one says from which byte (`from`) to read on. Only a task of its project |
 | `start_task` | `title`, `prompt` and optionally `agent`, `workflow` and `goal` (by their ids in `project_status`), or `no_named_agent` where the project's [workspace names one](agents.md#a-workspaces-own) that the task is not to have, and `summaries` (up to 5 tasks of the project, whose summaries the new task's agent is given whole, as files with the prompt) and `after` (tasks of the project that must be finished first, [links.md](links.md#starting-after-other-tasks): the task is made now and starts by itself then, with their work in its copy) and `changes` (up to 10 files or folders it is to change: the answer names the open tasks that change the same, [links.md](links.md#tasks-that-change-the-same-file)): the task is made in the project and started, by the coordinator. At most 3 a turn and 10 it started open at once. One there is no room for waits in line and starts by itself, and the coordinator is told so. When it may only propose, this proposes the task to you instead: the card in Needs you says what it chose, and your Start makes the task so (with summaries or `after`, only in the coordinator's own project) |
 | `restart_task` | `task` and `message`: starts a task it started itself again, after it stopped by itself ([below](#its-own-tasks-again)). Refused when it may only propose |
 | `send_back_task` | `task` and `message`: sends a task it started itself back, when it is ready but something still has to change ([below](#its-own-tasks-again)). Refused when it may only propose |
@@ -128,22 +128,63 @@ waits in line, and the coordinator is told that it does.
 
 ## When it runs
 
-When you write to it, and when news of the project starts it; never on a timer. News is:
+When you write to it, when an agent asks it something or answers it, and when news of the project starts it; never on a
+timer. News starts it at once only when it is of:
 
-- a task it started or messaged ending a turn, failing, being cut by a restart, or waiting for you (a permission
-  request, a question, its workflow asking you);
-- the check of such a task that failed and that Workroom did not send back to its agent, or that could not run. A
-  check that passed is not news, nor is one its agent was sent to fix, nor one you asked for;
-- such a task that will not start by itself any more, because one it was to start after was discarded;
-- such a task and another open one that have both changed the same file, once for each file;
-- any task of the project ending (finished, closed, discarded, or in a final step of its workflow), and an item a schedule or
-  a hook made.
+- **A task it started**, unless a script or a named driver of [`workroom task`](task-command.md) has taken that up: the
+  task ends a turn, fails, is cut by a restart, waits for you (a permission request, a question, its workflow asking
+  you) or ends; its check failed and Workroom did not send that back to its agent, or could not run; or it will not
+  start by itself any more, because one it was to start after was discarded.
+- **A task it messaged**, for the turn its message went into: that turn's end, its failure, or what it asks of you.
+- **A task in kept news that needs you and that nobody looks after**: one that a schedule or a webhook made, that was handed over to you, or
+  that such a task's or the coordinator's own task's workflow made, and that nobody has taken up since. It needs you when
 
-A turn of a task it neither started nor messaged is not news. News that comes together is told together, as one
-message from Workroom, 20 seconds after the last of it. Before that message starts the coordinator, Workroom looks,
+  - it waits for your answer or your press: a request, a question, letting it in, its workflow asking you, a choice
+    between two versions, "Before you start", the line of finished work standing still on it, or a pull request only a
+    person merges;
+  - something failed that does not mend by itself: its turn failed or was cut, its start was refused, its check did not
+    pass, its Finish did not go in, or its pull request does not go on;
+  - or somebody handed it over to you, and it is your move.
+
+  A task driven by name or by a script that was not heard from for longer than `tasks.maker_quiet_hours` counts as one
+  nobody looks after, once its turn has ended; one that stands on a request does not.
+
+  Workroom looks for this every few seconds, by the same word for where a task stands that the page shows, but only in
+  the tasks of news that is kept and that the coordinator was not given yet, and only while the project has changed since
+  it last looked. So it is not started when a driver goes quiet, or hands a task over, after the coordinator heard of that
+  task's failure or looked at the project, nor for a request that came while a driver still had the task. The bell tells
+  you of these, and the coordinator finds them in `project_status`.
+
+All other news is **kept**, and goes along once with the next turn the coordinator has, whoever starts that: a task of
+somebody else's that ended (finished, closed, discarded, or in a final step of its workflow), failed, or whose check
+failed; an item a schedule or a webhook made; a task of its own and another one that changed the same file. A task you
+made or wrote to is yours to look after: that it asks you something, or ends a turn, is for the bell and is not told to
+the coordinator, and neither is such a turn of a script's. `project_status` shows them all.
+
+A check that passed is not news, nor is one its agent was sent to fix, nor one you asked for. News that comes together is
+told together, as one message from Workroom, 20 seconds after the last of it. Before that message starts the coordinator, Workroom looks,
 with no model, whether the project has changed since the coordinator last looked (where each task stands: its state,
 step, waiting requests, last turn and a last check that did not pass; `project_status` and each start by news count as a look). When it has not, as
-when a task asked you and you answered before the news was told, the news is dropped.
+when a task asked you and you answered before the news was told, the news is dropped. News that is kept is never
+dropped.
+
+With the news the coordinator is told where each of its tasks stands at that moment (the first 12; `project_status`
+says it of the rest), since that may have changed while the news waited:
+
+- where it stands, by the page's word;
+- whose it is: its own, yours, a script's or a named driver's, a schedule's or a webhook's, or another task's workflow's;
+- its check: running, passed, failed, could not run, or that none has run;
+- who pressed Finish, and what the page says of it: in line, under way, not in and why, or online in its pull
+  request, with what that waits for or that something failed there, and that Workroom does not know where GitHub could not
+  be asked for more than a day. Names and reasons from GitHub are left out of this: for work that could not be sent
+  online it says only that the task says why;
+- of a finished task, whether its work is only in the project on this machine, or online too, as far as git here knows:
+  nobody is asked for that. A project whose branch follows none online, or a folder whose history Workroom keeps, is
+  only here;
+- that it was sent back in its workflow since the coordinator last heard of it, how often, and whether it was read again.
+
+`project_status` and `task_summary` say the same. The coordinator is told not to ask you to finish what is being finished
+already, or what somebody else drives.
 
 The day's limit counts the starts of the last 24 hours. Past it, news is gathered in one message and waits: for the
 coordinator's next turn, or until the limit allows a start again. Workroom looks for that every few seconds and then
@@ -155,7 +196,7 @@ where to look.
 A message from a task's agent that asks for an answer starts it as any message does. Each
 start is a turn like any other: a budget that refuses it refuses it, and so does an account that rests. The news then waits:
 Workroom starts the coordinator on it once the account's rest is over, and tries again an hour after another refusal, or
-sooner, when more news comes or Workroom restarts. Where you took its turn out of the line, news waits for more news, its
+sooner, when more news that starts it comes or Workroom restarts. Where you took its turn out of the line, news waits for more news, its
 next turn or a restart. While the agent the coordinator runs as
 [is paused](agents.md#pause-an-agent), your messages to it and the news wait, and it gets them once you start that agent
 again.
@@ -171,8 +212,10 @@ the coordinator's conversation `lead_of`, its project.
 
 ## The record
 
-`lead.set` by you (on or off, what it runs as, what it may do, news a day, a new conversation); `lead.wake` when news
-starts it (with the news' SHA-256; the news itself is a message, in the record as messages are), `lead.skip` when it
+`lead.set` by you (on or off, what it runs as, what it may do, news a day, a new conversation); `lead.wake` once news has
+started it (with the news' SHA-256; the news itself is a message, in the record as messages are), `lead.wait` when that
+start went into the line or was refused, or a turn was running that could not take the news, with why (not at
+each new try of a refused start, but again when more news joins what waits in the line or behind a turn), `lead.skip` when it
 was dropped because nothing changed, and `lead.capped` when it waits past the day's limit, by Workroom. A task it
 makes is `task.create` by the coordinator's agent, with its turn as the principal and `lead:N` as the task's source;
 each summary it hands on is `task.referred` in the new task, by the coordinator's agent (by you, for a proposal you

@@ -222,6 +222,7 @@ RULES = [
     (ENGINE + "reading.rs", "flow:session_reading"),
     (ENGINE + "before_start.rs", "flow:harder flow:cut_consent"),
     (ENGINE + "proposals.rs", "flow:leads flow:requests page:requests"),
+    (ENGINE + "lead_stands.rs", "flow:lead_wakes flow:leads"),
     (ENGINE + "lead*", "flow:leads flow:lead_choices page:leads"),
     # What the page shows of settings and news.
     (ENGINE + "settings_page.rs", "page:settings-search page:words"),
@@ -394,6 +395,9 @@ RULES = [
     (APP + "lib/commandWrites.ts", "web-lib.mjs"),
     (APP + "lib/newest.ts", "web-lib.mjs page:live page:setup"),
     *[(APP + "lib/" + name, "web-lib.mjs page:live") for name in ("appState.ts", "soon.ts")],
+    (APP + "lib/accountForm.ts", "web-lib.mjs"),
+    (APP + "lib/accountSave.ts", "web-lib.mjs"),
+    (APP + "lib/modelServer.ts", "web-lib.mjs"),
     (APP + "lib/acc*", "page:accounts page:local-models"),
     (APP + "lib/openSettings.ts", "page:settings-search page:tools"),
     (APP + "lib/setting*", "page:settings-search"),

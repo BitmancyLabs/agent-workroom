@@ -17,7 +17,7 @@ try {
   await b.click(`#project-table tr[data-project="${pid}"] .project-settings-open`);
   await b.wait("#ps-coordinator #ps-lead-on", 15000);
   ok(await b.evaluate("document.querySelector('#ps-lead-save').disabled"), "Save the coordinator waits for a change");
-  ok(/never on a timer/.test(await b.text("#ps-coordinator")) && /cannot answer a permission request/.test(await b.text("#ps-coordinator")),
+  ok(/nobody looks after needs you: never on a timer/.test(await b.text("#ps-coordinator")) && /waits for its next turn/.test(await b.text("#ps-coordinator")) && /cannot answer a permission request/.test(await b.text("#ps-coordinator")),
     "the section says when it runs and what it cannot do", await b.text("#ps-coordinator"));
   await b.click("#ps-lead-on");
   // Nobody chose yet: it only proposes. Starting tasks itself is the person's choice to make.

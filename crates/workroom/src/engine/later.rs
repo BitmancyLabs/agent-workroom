@@ -311,12 +311,13 @@ impl Engine {
                 body: "You had put it aside until now.".into(),
             });
             kept["told"] = json!(true);
-            let _ = self.db(|c| {
+            self.save_may_lose("that a task was said to be back (looked at again)", |c| {
                 db::exec(
                     c,
                     "UPDATE tasks SET later = ?1 WHERE id = ?2 AND later = ?3",
                     params![kept.to_string(), id, task["later"].as_str()],
                 )
+                .map(|_| ())
             });
             self.emit(0, 0, "state", json!({"later": id}));
         }

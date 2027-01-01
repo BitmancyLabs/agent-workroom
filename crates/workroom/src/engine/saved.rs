@@ -66,6 +66,12 @@ impl Unsaved {
         }
     }
 
+    /// Whether something whose name begins so is tried again now.
+    pub(super) fn waits(&self, what: &str) -> bool {
+        let late = lock(&self.late);
+        late.values().any(|l| l.what.starts_with(what))
+    }
+
     /// `what` is not saved, and is not tried again.
     pub(super) fn lost(&self, what: &str, why: &str) {
         let mut lost = lock(&self.lost);
@@ -112,6 +118,22 @@ impl Unsaved {
     }
 }
 
+/// The answer where the record refused a change, for the reason `e`: `undone`, whether the change is taken back already
+/// ([`Engine::save_soon`]). The record's table is in the same database, written on a connection of its own, so its entry
+/// can't be one transaction with the change.
+pub(super) fn not_in_the_record(e: String, undone: bool) -> Refusal {
+    if undone {
+        return no(500, e);
+    }
+    no(
+        500,
+        format!(
+            "{e}. The change could not be taken back yet either, so it still stands: Workroom goes on trying to take it \
+             back. If Workroom is stopped before that, the change stays, with no entry in the record."
+        ),
+    )
+}
+
 impl Engine {
     /// Save what has happened, all of it or nothing at each try, and try again until it is saved, or refused as a call
     /// inside another (`page_reads::REFUSED`): then it counts as not saved. `what` names it, for the log and the health
@@ -129,13 +151,59 @@ impl Engine {
         on_late: impl FnOnce(),
         f: impl Fn(&Connection) -> Result<(), String>,
     ) {
-        let mut on_late = Some(on_late);
         let n = self.unsaved.next.fetch_add(1, Ordering::Relaxed);
-        while let Err(why) = self.try_to_save(&f) {
+        self.keep_trying(n, what, on_late, &f);
+    }
+
+    /// The same where somebody waits or a lock is held, and it must come true all the same: one try, and after one that
+    /// failed the next ones on a thread of its own. `then` tells of it once it is saved. Whether it is saved now: where
+    /// it is not, the answer says what stands. By then others may have written too: `f` looks for that where it matters.
+    /// What is still not saved when Workroom stops is lost.
+    #[track_caller]
+    pub(super) fn save_soon<T>(
+        &self,
+        what: &str,
+        f: impl Fn(&Connection) -> Result<T, String> + Send + 'static,
+        then: impl FnOnce(&Engine) + Send + 'static,
+    ) -> bool {
+        let Err(why) = self.try_to_save(&f) else {
+            then(self);
+            return true;
+        };
+        let me = self.me.get().and_then(std::sync::Weak::upgrade);
+        let Some(me) = me.filter(|_| !why.contains(page_reads::REFUSED)) else {
+            self.unsaved.lost(what, &why);
+            return false;
+        };
+        let n = self.unsaved.next.fetch_add(1, Ordering::Relaxed);
+        // Known as late before this answers: whoever asks next sees it (`Unsaved::waits`).
+        self.unsaved.tried(n, what, why);
+        let what = what.to_string();
+        std::thread::spawn(move || {
+            std::thread::sleep(AGAIN);
+            if me.keep_trying(n, &what, || {}, &f) {
+                then(&me);
+            }
+        });
+        false
+    }
+
+    /// Try until it is saved; false where it is refused each time.
+    #[track_caller]
+    fn keep_trying<T>(
+        &self,
+        n: u64,
+        what: &str,
+        on_late: impl FnOnce(),
+        f: &impl Fn(&Connection) -> Result<T, String>,
+    ) -> bool {
+        let mut on_late = Some(on_late);
+        while let Err(why) = self.try_to_save(f) {
             if why.contains(page_reads::REFUSED) {
                 // It would be refused each time.
                 lock(&self.unsaved.late).remove(&n);
-                return self.unsaved.lost(what, &why);
+                self.unsaved.lost(what, &why);
+                return false;
             }
             self.unsaved.tried(n, what, why);
             if let Some(late) = on_late.take() {
@@ -144,6 +212,7 @@ impl Engine {
             std::thread::sleep(AGAIN);
         }
         self.unsaved.done(n);
+        true
     }
 
     /// The same where somebody waits: one try, all of it or nothing.
@@ -164,7 +233,7 @@ impl Engine {
     }
 
     #[track_caller]
-    fn try_to_save(&self, f: &impl Fn(&Connection) -> Result<(), String>) -> Result<(), String> {
+    fn try_to_save<T>(&self, f: &impl Fn(&Connection) -> Result<T, String>) -> Result<(), String> {
         self.db(|c| {
             let tx = db::write_tx(c)?;
             f(&tx)?;
@@ -176,7 +245,7 @@ impl Engine {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::engine_in;
+    use super::super::{maker::Driver, tests::engine_in};
     use super::*;
 
     /// A write to `table` fails as it does while another program holds the database.
@@ -295,6 +364,209 @@ mod tests {
         assert_eq!(tries.load(Ordering::SeqCst), 1);
         let said = eng.health()["checks"]["work:saved"][0].clone();
         assert_eq!(said["status"], "warn", "{said}");
+    }
+
+    /// An engine with a hook `post`, a project and a task `t` in it.
+    fn with_a_task(dir: &testdir::TestDir) -> (Arc<Engine>, i64, i64) {
+        let folder = dir.join("p").to_string_lossy().into_owned();
+        std::fs::create_dir(&folder).unwrap();
+        let eng = engine_in(dir, &format!("[hooks.post]\nproject = \"{folder}\"\n"));
+        let (project, task) = eng
+            .db(|c| {
+                let project = project_folder::for_a_test(c, "one", &folder)?;
+                let sql = "INSERT INTO tasks (project_id, title, prompt, state, created_ts) VALUES (?1, 't', 'p', 'idle', 1)";
+                Ok((project, db::insert(c, sql, params![project])?))
+            })
+            .unwrap();
+        (eng, project, task)
+    }
+
+    fn count(eng: &Engine, from: &str) -> i64 {
+        let sql = format!("SELECT COUNT(*) AS n FROM {from}");
+        let row = eng.db(|c| db::one(c, &sql, [])).unwrap().unwrap();
+        row["n"].as_i64().unwrap()
+    }
+
+    /// The database takes writes again, and what waited for that comes true.
+    fn mended(eng: &Engine, triggers: &[&str], true_now: impl Fn() -> bool) {
+        for t in triggers {
+            let sql = format!("DROP TRIGGER {t}");
+            eng.db(|c| db::exec(c, &sql, [])).unwrap();
+        }
+        let by = std::time::Instant::now() + Duration::from_secs(60);
+        while !true_now() || !lock(&eng.unsaved.late).is_empty() {
+            assert!(std::time::Instant::now() < by, "it was never put right");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn an_idea_and_its_task_are_taken_back_later_when_they_cannot_be_now() {
+        let dir = testdir::TestDir::new("wr", "saved-idea");
+        let (eng, project, from) = with_a_task(&dir);
+        let sql = "INSERT INTO proposals (from_task, from_turn, project_id, project_named, title, prompt, ts) \
+                   VALUES (?1, 0, ?2, '', 'Idea', 'do it', 1)";
+        let id = eng.db(|c| db::insert(c, sql, params![from, project]));
+        let id = id.unwrap();
+        locked(&eng, "no_record", "INSERT ON ledger_intent");
+        locked(&eng, "no_task_gone", "DELETE ON tasks");
+        let opens = "UPDATE OF state ON proposals WHEN NEW.state = 'open'";
+        locked(&eng, "no_idea", opens);
+        let start = || eng.accept_proposal(id, &json!({"start": false}));
+        let why = start().unwrap_err().text;
+        assert!(
+            why.contains("it still stands in the list") && why.contains("could not be given back"),
+            "{why}"
+        );
+        assert_eq!(count(&eng, "tasks"), 2);
+        let open = || count(&eng, "proposals WHERE state = 'open'") == 1;
+        mended(&eng, &["no_record", "no_task_gone", "no_idea"], || {
+            open() && count(&eng, "tasks") == 1
+        });
+        start().unwrap();
+        assert_eq!(count(&eng, "tasks"), 2);
+    }
+
+    /// The request `m1` to the hook `post`, signed with the key that holds now.
+    fn sent(eng: &Engine) -> (u16, Value) {
+        let key = crate::hooks::read_key(&eng.home, "post").unwrap();
+        let at = now();
+        let signed = crate::hooks::sign(&key, "m1", at, b"{}");
+        let at = at.to_string();
+        eng.hook_receive("post", Some("m1"), Some(&at), Some(&signed), b"{}")
+    }
+
+    #[test]
+    fn a_new_key_that_could_not_be_written_forgets_no_request() {
+        let dir = testdir::TestDir::new("wr", "saved-hook-key");
+        let (eng, ..) = with_a_task(&dir);
+        eng.new_hook_key("post").unwrap();
+        assert_eq!((sent(&eng).0, count(&eng, "tasks")), (200, 2));
+        let old = crate::hooks::read_key(&eng.home, "post");
+        // A folder stands where the key is written before it is moved into place: that stops root too.
+        let file = crate::hooks::key_file(&eng.home, "post");
+        let new = file.with_file_name(format!(".post.secret.{}.new", std::process::id()));
+        std::fs::create_dir(&new).unwrap();
+        let why = eng.new_hook_key("post").unwrap_err().text;
+        assert_eq!(crate::hooks::read_key(&eng.home, "post"), old);
+        assert_eq!(sent(&eng).1["duplicate"], true);
+        assert_eq!(count(&eng, "tasks"), 2);
+        assert!(why.contains("one there was still holds"), "{why}");
+        std::fs::remove_dir(&new).unwrap();
+
+        // The key is written, and only the end of the transaction fails: the new key is given, and nothing forgotten.
+        let sql = "PRAGMA foreign_keys = ON; CREATE TABLE none (id INTEGER PRIMARY KEY); \
+                   CREATE TABLE bad (id INTEGER REFERENCES none (id) DEFERRABLE INITIALLY DEFERRED); \
+                   CREATE TRIGGER no_end AFTER DELETE ON hook_seen BEGIN INSERT INTO bad VALUES (1); END";
+        eng.db(|c| c.execute_batch(sql).map_err(|e| e.to_string()))
+            .unwrap();
+        eng.new_hook_key("post").unwrap();
+        assert_ne!(crate::hooks::read_key(&eng.home, "post"), old);
+        assert_eq!(sent(&eng).1["duplicate"], true);
+        assert_eq!(count(&eng, "tasks"), 2);
+    }
+
+    #[test]
+    fn a_request_from_outside_makes_one_task_and_a_new_key_forgets_the_old_ids() {
+        let dir = testdir::TestDir::new("wr", "saved-hook");
+        let (eng, ..) = with_a_task(&dir);
+        let send = || sent(&eng);
+        eng.new_hook_key("post").unwrap();
+        locked(&eng, "no_seen", "INSERT ON hook_seen");
+        assert_eq!((send().0, count(&eng, "tasks")), (500, 1));
+        mended(&eng, &["no_seen"], || true);
+        // The task can't be recorded, nor taken away again: the same request waits for that, and is not lost with it.
+        locked(&eng, "no_record", "INSERT ON ledger_intent");
+        locked(&eng, "no_task_gone", "DELETE ON tasks");
+        assert_eq!((send().0, send().0, count(&eng, "tasks")), (500, 500, 2));
+        let gone = || count(&eng, "tasks") == 1;
+        mended(&eng, &["no_record", "no_task_gone"], gone);
+        assert_eq!((send().0, count(&eng, "tasks")), (200, 2));
+        assert_eq!(send().1["duplicate"], true);
+
+        locked(&eng, "no_forget", "DELETE ON hook_seen");
+        let key = crate::hooks::read_key(&eng.home, "post");
+        let why = eng.new_hook_key("post").unwrap_err().text;
+        assert!(why.contains("one there was still holds"), "{why}");
+        assert_eq!(crate::hooks::read_key(&eng.home, "post"), key);
+        mended(&eng, &["no_forget"], || true);
+        eng.new_hook_key("post").unwrap();
+        assert_eq!((send().0, count(&eng, "tasks")), (200, 3));
+    }
+
+    #[test]
+    fn a_command_after_finish_that_ended_is_not_said_to_run_for_good() {
+        let dir = testdir::TestDir::new("wr", "saved-command");
+        let (eng, project, task) = with_a_task(&dir);
+        // Its folder can't say it either: the disk is full.
+        let run = dir.join("run");
+        std::fs::create_dir_all(run.join("result")).unwrap();
+        eng.finish_waits_for(project, false, &[task], &run).unwrap();
+        locked(&eng, "no_end", "UPDATE OF state ON finish_command");
+        eng.finish_command_ended(&run, "failed");
+        let ended = || eng.finish_command(project).unwrap().unwrap().ended;
+        assert_eq!(ended(), None);
+        mended(&eng, &["no_end"], || ended().as_deref() == Some("failed"));
+    }
+
+    #[test]
+    fn a_link_the_record_refused_is_as_it_was_in_the_end() {
+        let dir = testdir::TestDir::new("wr", "saved-link");
+        let (eng, project, one) = with_a_task(&dir);
+        let sql = "INSERT INTO tasks (project_id, title, prompt, state, created_ts) VALUES (?1, 'u', 'p', 'idle', 1)";
+        let two = eng.db(|c| db::insert(c, sql, params![project])).unwrap();
+        let link = || eng.add_link(one, &json!({"task": two, "as": "relates"}), "person");
+        locked(&eng, "no_record", "INSERT ON ledger_intent");
+        locked(&eng, "no_undo", "DELETE ON links");
+        let why = link().unwrap_err().text;
+        assert!(why.contains("it still stands"), "{why}");
+        assert_eq!(count(&eng, "links"), 1);
+        let gone = || count(&eng, "links") == 0;
+        mended(&eng, &["no_record", "no_undo"], gone);
+        let id = link().unwrap()["id"].as_i64().unwrap();
+        locked(&eng, "no_record", "INSERT ON ledger_intent");
+        locked(&eng, "no_undo", "INSERT ON links");
+        let why = eng.remove_link(id, "person").unwrap_err().text;
+        assert!(why.contains("it still stands"), "{why}");
+        assert_eq!(count(&eng, "links"), 0);
+        mended(&eng, &["no_record", "no_undo"], || {
+            count(&eng, &format!("links WHERE id = {id}")) == 1
+        });
+    }
+
+    #[test]
+    fn a_driver_that_was_not_saved_never_comes_over_a_newer_one() {
+        let dir = testdir::TestDir::new("wr", "saved-driver");
+        let (eng, _, task) = with_a_task(&dir);
+        locked(&eng, "no_driver", "UPDATE OF driver ON tasks");
+        eng.driven_by(task, &Driver::Script);
+        let hand = || eng.hand_over(task, &Driver::Script, "look");
+        assert!(hand().unwrap_err().text.contains("not handed over"));
+        // Neither is tried again: the older one could come last.
+        assert!(lock(&eng.unsaved.late).is_empty());
+        mended(&eng, &["no_driver"], || true);
+        hand().unwrap();
+        assert_eq!(eng.row("tasks", task).unwrap()["driver"], "person");
+    }
+
+    #[test]
+    fn a_question_whose_answer_did_not_go_waits_again() {
+        let dir = testdir::TestDir::new("wr", "saved-question");
+        let (eng, _, task) = with_a_task(&dir);
+        let id = eng.db(|c| {
+            let turn = "INSERT INTO turns (session_id, prompt, state, started_ts) VALUES (1, 'p', 'running', 1)";
+            let turn = db::insert(c, turn, [])?;
+            let sql = "INSERT INTO permissions (session_id, task_id, turn_id, request_id, tool, input, state, answer, asked_ts) \
+                       VALUES (1, ?1, ?2, 'r', 'Bash', '{}', 'allowed', 'yes', 1)";
+            db::insert(c, sql, params![task, turn])
+        });
+        let id = id.unwrap();
+        locked(&eng, "no_again", "UPDATE OF state ON permissions");
+        let why = eng.asks_again(id, task, "broken pipe").text;
+        assert!(why.contains("shows it again"), "{why}");
+        mended(&eng, &["no_again"], || {
+            eng.row("permissions", id).unwrap()["state"] == "pending"
+        });
     }
 
     #[test]
@@ -777,47 +1049,30 @@ mod tests {
     #[test]
     fn no_new_silent_db_write_in_engine() {
         // Sorted by path. A number may only fall; a file with none left loses its line.
-        // `session.rs`, `session/before.rs` and `turn/spawn.rs` stay here because a person merges those files.
+        // `turn/spawn.rs` stays here because a person merges that file.
         const LEFT: &[(&str, usize)] = &[
-            ("acp.rs", 3),
             ("actions/closing.rs", 1),
             ("actions/combined.rs", 1),
             ("actions/command_wait.rs", 5),
             ("actions/mod.rs", 2),
             ("actions/room.rs", 1),
             ("actions/told_first.rs", 1),
-            ("asking.rs", 1),
             ("composer/item_files.rs", 2),
             ("cut_runs.rs", 1),
-            ("finish_command.rs", 1),
-            ("finish_parts.rs", 1),
-            ("goals.rs", 1),
-            ("intake.rs", 3),
             ("kept_for_me.rs", 1),
-            ("kept_places.rs", 2),
             ("lapses.rs", 1),
-            ("later.rs", 1),
             ("leads.rs", 4),
-            ("links.rs", 2),
             ("made.rs", 3),
-            ("maker.rs", 1),
             ("messages/always.rs", 3),
             ("messages/crossing.rs", 1),
             ("messages/send.rs", 1),
-            ("new_task.rs", 1),
-            ("news.rs", 1),
             ("notices.rs", 2),
             ("opening.rs", 1),
             ("probe.rs", 2),
-            ("proposals.rs", 1),
             ("pull_failed.rs", 1),
             ("ready.rs", 2),
             ("rest.rs", 8),
-            ("same_files.rs", 1),
             ("services/table.rs", 1),
-            ("session.rs", 1),
-            ("session/before.rs", 1),
-            ("space.rs", 1),
             ("tidy.rs", 1),
             ("turn/spawn.rs", 2),
             ("turn/stream.rs", 1),
@@ -825,7 +1080,6 @@ mod tests {
             ("update_waits.rs", 1),
             ("versions.rs", 1),
             ("who_runs.rs", 1),
-            ("whose_move.rs", 1),
             ("workflows.rs", 1),
             ("writer.rs", 1),
         ];
@@ -840,6 +1094,7 @@ mod tests {
             count_silent_db,
             "silent db write(s). Use engine/saved.rs instead:\n\
              - Engine::save: end of something on a thread nobody waits for, holding no lock\n\
+             - Engine::save_soon: what must come true where somebody waits or a lock is held (tried again on its own)\n\
              - Engine::save_once: end or handoff where somebody waits or a lock is held (counted in work:saved)\n\
              - Engine::save_may_lose: nice-to-have mark/note that may be lost (one log line, not in work:saved)",
         );

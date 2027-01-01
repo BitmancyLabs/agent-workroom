@@ -743,7 +743,10 @@ impl Engine {
         self.hook_save(id, None, "hook.remove")?;
         hooks::remove_key(&self.home, id);
         lock(&self.intake).counters.forget(id);
-        let _ = self.db(|c| db::exec(c, "DELETE FROM hook_seen WHERE hook = ?1", params![id]));
+        // A hook made under this id again has no key, and the making of one forgets them (`new_hook_key`).
+        self.save_may_lose("that a removed hook's requests are forgotten", |c| {
+            db::exec(c, "DELETE FROM hook_seen WHERE hook = ?1", params![id]).map(|_| ())
+        });
         self.emit(0, 0, "state", json!({"hook": id}));
         Ok(json!({"ok": true}))
     }
@@ -770,11 +773,30 @@ impl Engine {
                 format!("no key was made: the record could not be written ({e})"),
             )
         })?;
-        hooks::write_key(&self.home, id, &key).map_err(|e| no(500, e))?;
         // The ids taken under the old key are forgotten, as when the hook is removed: a sender given a new key may
         // count its ids from the start again, and its requests would be answered as taken already and lost. A
-        // request signed with the old key is refused by its signature, so nothing old is taken twice.
-        let _ = self.db(|c| db::exec(c, "DELETE FROM hook_seen WHERE hook = ?1", params![id]));
+        // request signed with the old key is refused by its signature, so nothing old is taken twice. Both in one step:
+        // while the old key holds, what was taken under it stays known.
+        let _one = lock(&self.firing);
+        let mut written = false;
+        let done = self.db(|c| {
+            let kept = |e| format!("what was taken before could not be forgotten ({e})");
+            let tx = db::write_tx(c).map_err(kept)?;
+            db::exec(&tx, "DELETE FROM hook_seen WHERE hook = ?1", params![id]).map_err(kept)?;
+            hooks::write_key(&self.home, id, &key)?;
+            written = true;
+            tx.commit().map_err(|e| kept(e.to_string()))
+        });
+        if let Err(e) = done {
+            if !written {
+                let why = "no new key was given, and one there was still holds";
+                return Err(no(500, format!("{why}: {}. Try again", e.text)));
+            }
+            // The new key holds, so it is given all the same. The old ids simply run out: forgotten later, they could
+            // take ids with them that were taken under the new key.
+            let what = format!("that hook {id} forgets what its old key took");
+            self.unsaved.lost(&what, &e.text);
+        }
         Ok(json!({
             "ok": true, "id": id, "secret": key, "replaced": had,
             "said": "This is shown once. Give it to the sender; Workroom keeps it and never shows it again. A new one takes its place.",
@@ -831,6 +853,12 @@ impl Engine {
         // From here on the sender holds the key. One request at a time: the look for its id and the making of
         // its item are one step.
         let _one = lock(&self.firing);
+        // This request's own, it may be, which goes together with the id it was taken under.
+        if self.unsaved.waits(new_task::NOT_MADE) {
+            let why =
+                "a task that could not be made is still to be taken away: send this again later";
+            return (500, json!({"error": why}));
+        }
         let seen = self.db(|c| {
             db::exec(c, "DELETE FROM hook_seen WHERE expires < ?1", params![at])?;
             db::one(
@@ -895,21 +923,15 @@ impl Engine {
                 )
             }),
         };
-        let task = match self.create_task_by(&task_body, &who, Some(by)) {
+        // Kept with the task, for as long as the sender may send it again, each time signed at a new time: not only for
+        // as long as a request of this time would be taken.
+        let request = (id, msg_id, sent.max(at) + hooks::SEEN_SECS);
+        let task = match self.create_task_for(&task_body, &who, Some(by), Some(request)) {
             Ok(t) => t,
             Err(refused) => {
                 return unplaced(if refused.status >= 500 { 500 } else { 409 }, refused.text)
             }
         };
-        // Kept for as long as the sender may send it again, each time signed at a new time: not only for as long as a
-        // request of this time would be taken.
-        let _ = self.db(|c| {
-            db::exec(
-                c,
-                "INSERT OR REPLACE INTO hook_seen (hook, msg_id, expires, task_id) VALUES (?1, ?2, ?3, ?4)",
-                params![id, msg_id, sent.max(at) + hooks::SEEN_SECS, task["id"].as_i64().unwrap_or(0)],
-            )
-        });
         self.happened(
             &who,
             "hook.receive",

@@ -1,5 +1,5 @@
 // seconds: 35
-// fits: crates/workroom/src/engine/model_server/* crates/workroom/web-app/src/pages/model-servers.tsx crates/workroom/web-app/src/pages/account-dialog.tsx
+// fits: crates/workroom/src/engine/model_server/* crates/workroom/web-app/src/pages/model-servers.tsx crates/workroom/web-app/src/pages/account-dialog.tsx crates/workroom/web-app/src/lib/modelServer.ts crates/workroom/web-app/src/lib/accountForm.ts crates/workroom/web-app/src/lib/accountSave.ts
 // Add account, "Your own model server": "Look for one on this computer" lists what answers at the usual places
 // (stand-ins in the shape of llama.cpp's server, vLLM, Ollama and LM Studio, two that ask for a password, one with 500 models,
 // two with none to use, three that never answer and one that answers rubbish), a pick fills the form with a name that
@@ -256,6 +256,22 @@ try {
   await press("Cancel"); await noDialog();
   await until(() => held.ended.includes("held-a"), "the question of a closed dialog to end at the server");
   ok(true, "closing the dialog ends its question");
+
+  // A name typed while the server is asked: the pick that comes with the answer keeps it. The server answers at once, as
+  // Workroom waits for one only so long, and the page's answer is held back here, as on a slow line.
+  await openForm();
+  await b.type("#account-form input[name=base_url]", url("twin"));
+  await b.evaluate(`(() => { const real = window.asBefore = window.fetch; const free = new Promise((go) => { window.letGo = go; });
+    window.fetch = async (...a) => { const r = await real(...a); if (String(a[0]?.url ?? a[0]).includes("/api/model-servers/find")) { window.isHeld = true; await free; } return r; }; })()`);
+  await b.click("#find-models");
+  await b.until("window.isHeld === true", "the answer to have come and be held back");
+  await b.type("#account-form input[name=label]", "Mine as I type");
+  await b.evaluate("window.letGo(); 1");
+  await b.until(`document.querySelector('#account-form input[name=model]').value === ${JSON.stringify(LONG[0])}`, "the answer to fill in the form");
+  await b.settle();
+  ok((await value("label")) === "Mine as I type", "a name typed while the server is asked is still there when the pick comes", await value("label"));
+  await b.evaluate("window.fetch = window.asBefore; 1");
+  await press("Cancel"); await noDialog();
 
   // Names that are too long, or the same for longer than an id is, and one model on two servers: each can be saved.
   const labels = [];

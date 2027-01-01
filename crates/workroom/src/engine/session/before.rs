@@ -148,13 +148,6 @@ impl Engine {
                     e.to_string(),
                 )
             })?;
-            let _ = self.db(|c| {
-                db::exec(
-                    c,
-                    "UPDATE sessions SET work_pending = '' WHERE id = ?1",
-                    params![sid],
-                )
-            });
             // With the other projects' copies beside it, where the task has them: then the folder of them all.
             let shown = match aside.join("more").is_dir() {
                 true => aside,
@@ -168,6 +161,16 @@ impl Engine {
                 .map_err(|e| fail("the session folder cannot be opened", e.to_string()))?;
             fence::remove::empty_dir(&top)
                 .map_err(|e| fail("the old session folder cannot be emptied", e.to_string()))?;
+        }
+        if !pending.is_empty() {
+            // Before there is a new folder: with this unsaved, the next start would take that one for the old work. No
+            // turn starts then, and the next start finds no folder and comes here again.
+            let sql = "UPDATE sessions SET work_pending = '' WHERE id = ?1";
+            self.db(|c| db::exec(c, sql, params![sid]))
+                .map_err(|e| {
+                    let what = "no turn was started, because it could not be saved that earlier work is set aside";
+                    fail(what, e.text)
+                })?;
         }
         crate::fsutil::private_dir(dir).map_err(|e| no(500, e))?;
         crate::fsutil::private_dir(login).map_err(|e| no(500, e))?;

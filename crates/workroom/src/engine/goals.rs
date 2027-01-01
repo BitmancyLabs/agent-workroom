@@ -250,14 +250,21 @@ impl Engine {
         }
         if let Err(e) = self.rec("person", "task.goal", &subject(task_id), detail) {
             // A change that is not in the record is not made.
-            let _ = self.db(|c| {
-                db::exec(
-                    c,
-                    "UPDATE tasks SET goal = ?1, goal_name = ?2, goal_notes = ?3 WHERE id = ?4",
-                    params![task.goal, task.goal_name, task.goal_notes, task_id],
-                )
-            });
-            return Err(no(500, e));
+            let put = id.clone();
+            let undone = self.save_soon(
+                &format!("that task {task_id} is in the goal it was in"),
+                move |c| {
+                    db::exec(
+                        c,
+                        "UPDATE tasks SET goal = ?1, goal_name = ?2, goal_notes = ?3 WHERE id = ?4 AND goal = ?5",
+                        params![task.goal, task.goal_name, task.goal_notes, task_id, put],
+                    )
+                },
+                move |eng| {
+                    eng.emit(task_id, 0, "state", json!({"goal": ""}));
+                },
+            );
+            return Err(saved::not_in_the_record(e, undone));
         }
         self.emit(task_id, 0, "state", json!({"goal": id}));
         Ok(json!({"ok": true, "goal": id}))

@@ -19,6 +19,36 @@ impl Engine {
         self.answer_as(perm_id, body, None)
     }
 
+    /// The answer to a request could not be sent to the agent, for the reason `e`: the request waits for one again, as long
+    /// as its turn runs. Gives what the person is told.
+    pub(super) fn asks_again(&self, perm_id: i64, task_id: i64, e: &str) -> Refusal {
+        let waits = self.save_soon(
+            &format!("that a question of task {task_id} waits for an answer again"),
+            move |c| {
+                db::exec(
+                    c,
+                    "UPDATE permissions SET answer = '', answered_ts = 0, person_id = '', state = CASE WHEN EXISTS \
+                     (SELECT 1 FROM turns WHERE id = turn_id AND state = 'running') THEN 'pending' ELSE 'cancelled' END \
+                     WHERE id = ?1",
+                    params![perm_id],
+                )
+            },
+            move |eng| {
+                eng.emit(task_id, 0, "state", json!({"permission": perm_id}));
+            },
+        );
+        let more = if waits {
+            ""
+        } else {
+            ". That it still waits for one could not be saved yet, so the question may be gone from the page: Workroom goes \
+             on trying, and shows it again if the turn still runs then"
+        };
+        no(
+            500,
+            format!("the answer could not be sent to the agent: {e}{more}"),
+        )
+    }
+
     /// [`Engine::answer`], by the person, or by an "always allow" of theirs that covers the request now (`rule`: why
     /// it is allowed), which is written down as every request a rule decides.
     pub(super) fn answer_as(
@@ -143,9 +173,8 @@ impl Engine {
                 }
             };
             // Taken out under the lock: a second answer to the same request finds nothing to answer.
-            h.pending.remove(&perm_id);
-            h.held.remove(&perm_id);
-            (!response.is_null()).then(|| (response.to_string(), h.stdin.clone()))
+            let taken = (h.pending.remove(&perm_id), h.held.remove(&perm_id));
+            (!response.is_null()).then(|| (response.to_string(), h.stdin.clone(), taken))
         };
         // ACP has no place for the person's words with a refusal (above; the answer to one of Workroom's own tools has,
         // and holds them already): they go to the agent as the person's next
@@ -176,19 +205,16 @@ impl Engine {
                 params![state, stored, now(), perm_id, person],
             )
         })?;
-        if let Some((line, stdin)) = &sent {
+        if let Some((line, stdin, taken)) = &sent {
             write_line(stdin, line).map_err(|e| {
-                let _ = self.db(|c| {
-                    db::exec(
-                        c,
-                        "UPDATE permissions SET state = 'pending', answer = '', answered_ts = 0, person_id = '' WHERE id = ?1",
-                        params![perm_id],
-                    )
-                });
-                no(
-                    500,
-                    format!("the answer could not be sent to the agent: {e}"),
-                )
+                // The turn's program is this one still: it waits for the answer as before.
+                let mut turn = lock(&live.turn);
+                if let Some(h) = turn.as_mut().filter(|h| Arc::ptr_eq(&h.stdin, stdin)) {
+                    h.pending.extend(taken.0.clone().map(|p| (perm_id, p)));
+                    h.held.extend(taken.1.clone().map(|p| (perm_id, p)));
+                }
+                drop(turn);
+                self.asks_again(perm_id, task_id, &e)
             })?;
             // So that the flow check sees an agent that ends its turn before the rest of the answer is kept.
             crate::test_hooks::wait(test_hook!("WORKROOM_TEST_ANSWER_SENT_PAUSE_MS"));
@@ -196,7 +222,7 @@ impl Engine {
         if rule.is_none() {
             self.later_is_over(task_id, "answer");
         }
-        let line = sent.map(|(line, _)| line);
+        let line = sent.map(|(line, ..)| line);
         // An "always allow" for a project holds until taken back, or for the days `rules.project_allow_days` says.
         let lasts = self.agents().project_allow_secs;
         let until = if scope == "project" && lasts > 0 {

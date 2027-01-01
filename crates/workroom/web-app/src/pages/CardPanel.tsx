@@ -17,8 +17,8 @@ import { useLiveReread } from "../lib/soon";
 import { readTask } from "../lib/queries";
 import { useNav } from "../lib/route";
 import { ago, hm } from "../lib/time";
-import { agentName, choiceWaits, combinesOf, doneNothingLeft, finishBack, finishLabel, finishLeft, finishPlace, finishTitle, finishWaits, finishWords, goesOnline, isClosed, isResting, lineOf, turnFailed } from "../lib/words";
-import { isAside, isMakers, isYours, moveOf } from "../lib/move";
+import { agentName, choiceWaits, combinesOf, finishBack, finishLabel, finishLeft, finishPlace, finishTitle, finishWaits, finishWords, goesOnline, isClosed, isResting, lineOf, saysFailed, stageOf, turnFailed } from "../lib/words";
+import { asItStands, isAside, isMakers, isYours } from "../lib/move";
 import { asideWords } from "../lib/putAside";
 import { MakerBadge } from "../task/MoveLine";
 import { cost, NOT_KNOWN, taskCost } from "../lib/figures";
@@ -53,6 +53,11 @@ type Ev = { id: number; kind: string; ts: number; data: any }; // eslint-disable
 const MAX_NOTE = 4000;
 const ACTIVITY = 6;
 
+// Finish is offered by what is so of the item, also while something is at it that its badge says instead.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function finishOffered({ task: t, permissions }: any): boolean {
+  return finishLeft(t) && !permissions?.length && !lineOf(t) && !choiceWaits(t) && !finishWaits(t) && !finishBack(t) && !turnFailed(t) && !isMakers(t);
+}
 // Where a card stands, from the board's card and the item as the state (or the item's own view) has it.
 export function stateOf(card: Pick<PanelCard, "state" | "status">, app: any): CardState | null { // eslint-disable-line @typescript-eslint/no-explicit-any
   const state = app?.state ?? card.state;
@@ -60,23 +65,26 @@ export function stateOf(card: Pick<PanelCard, "state" | "status">, app: any): Ca
   if (state === "merged" || state === "done") return "done";
   // Its agent stands still until the person answers it, also while its step is busy with that agent.
   if (app?.pending > 0) return isAside(app) ? "aside" : "review";
+  const stage = app ? stageOf(asItStands(app)) : "";
   // It waits in line for room, also where its workflow waits for the turn's end already.
-  if (lineOf(app)) return "queued";
+  if (stage === "line") return "queued";
+  // Something is at it: that is said before what its last turn or its workflow left.
+  if (stage === "busy") return state === "new" ? "queued" : "running";
   // Also while its step waits for a check, which is busy too.
   if (app && choiceWaits(app)) return "review";
   // So does a step's start for its account's reset.
-  if (app && isResting(app) && card.status.busy) return "queued";
+  if (stage === "resting" && card.status.busy) return "queued";
   if (card.status.busy || state === "working") return "running";
   // Finished, and in the line of finished work: it goes in by itself, unless the line stands still for the person.
-  if (finishWaits(app)) return finishPlace(app)!.still ? "review" : "queued";
-  if (app && isMakers(app)) return "maker";
-  if (app && turnFailed(app)) return "failed";
-  if (app && finishBack(app)) return "review";
+  if (stage === "finishing" || stage === "online") return "queued";
+  if (stage === "maker") return "maker";
+  if (app && saysFailed(asItStands(app))) return "failed";
+  // It waits for the person, also beside a paused agent, of which the server tells nobody; not what they put off until later.
+  if (stage === "yours" && state === "idle" && !isAside(app)) return "review";
   // Its workflow ended in a final step of the done kind with work on its branch: Finish is left. With none, it is done.
-  if (app && finishLeft(app)) return "finish";
-  if (app && doneNothingLeft(app)) return "done";
-  // At rest, "needs you" is the server's to say (lib/move.ts); its check may still be at it.
-  if (state === "idle" && moveOf(app).why === "working") return "running";
+  if (stage === "finish") return "finish";
+  if (stage === "ended") return "done";
+  // At rest, "needs you" is the server's to say (lib/move.ts).
   if (card.status.waiting || card.status.needs_person || (state === "idle" && (!app?.move || isYours(app)))) return "review";
   if (state === "new") return "queued";
   return null;
@@ -194,7 +202,7 @@ export function CardPanel({ card: boardCard, state: boardState, agent, steps, bu
                 </div>
               )}
               <div className="flex flex-wrap gap-2">
-                {state === "finish" && v && (
+                {v && idle && finishOffered(v) && (
                   <Button id="cp-finish" className="wb-press wb-glow h-9 rounded-full" title={finishTitle(base, goesOnline(v.project, v.task), !!v.task.also?.length)}
                     onClick={() => void finish(card.id, base).then((done) => { if (done) reread(); })}>
                     <GitMerge />{finishLabel(base, goesOnline(v.project, v.task), !!v.task.also?.length)}

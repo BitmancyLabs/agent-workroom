@@ -2162,6 +2162,13 @@ fn finish_let_go_keeps_an_unread_away_row_and_drops_a_normal_one() {
     std::fs::rename(p.folder(), &away).unwrap();
     p.e = open(&p.dir);
     p.walk();
+    // Also before the first look has written why the line stands.
+    p.set("UPDATE finish_line SET still = '' WHERE task_id = ?1", t);
+    let of = crate::engine::whose_move::tests::said(&p.e, t);
+    assert_eq!(
+        (&of["who"], &of["why"]),
+        (&json!("you"), &json!("line_stands"))
+    );
     assert!(p.e.finish_let_go(t, "you took it out").is_none());
     assert_eq!(text(&p.e.finish_row(t).unwrap(), "state"), "waits");
     let err = p.e.finish_stopped(t).unwrap_err();
@@ -2186,6 +2193,11 @@ fn an_unread_row_is_not_let_go_after_the_folder_returns_before_the_next_look() {
         let view = p.view(t);
         assert_eq!(view["stays"], json!(true), "{view}");
         assert!(text(&view, "why").contains("looking now"), "{view}");
+        let of = crate::engine::whose_move::tests::said(&p.e, t);
+        assert_eq!(
+            (&of["who"], &of["why"]),
+            (&json!(""), &json!("line_to_finish"))
+        );
         for (how, res) in [
             ("out", p.e.finish_out(t).map(|_| ())),
             ("stop", p.e.stop(t).map(|_| ())),

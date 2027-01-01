@@ -43,25 +43,27 @@ impl Engine {
     }
 
     fn write_for_start(&self, name: &str, text: &str, count: usize) {
-        let _ = self.db(|c| {
+        self.save_may_lose("the line for heavy commands over a restart", |c| {
             db::exec(
                 c,
                 "INSERT INTO upkeep (name, stage, lines, ts) VALUES (?1, ?2, ?3, ?4) \
                  ON CONFLICT(name) DO UPDATE SET stage = excluded.stage, lines = excluded.lines, ts = excluded.ts",
                 params![name, text, count as i64, now()],
             )
+            .map(|_| ())
         });
     }
 
     /// No restart is made after all: what was written for it is of no use to a later start. What this run knows of
     /// commands cut before it stays as it is in the line.
     pub(super) fn drop_kept_places(&self) {
-        let _ = self.db(|c| {
+        self.save_may_lose("that no restart is made after all", |c| {
             db::exec(
                 c,
                 "DELETE FROM upkeep WHERE name IN (?1, ?2)",
                 params![PLACES, CUT],
             )
+            .map(|_| ())
         });
     }
 

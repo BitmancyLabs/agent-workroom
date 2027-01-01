@@ -8,19 +8,22 @@ import { Switch } from "@/components/ui/switch";
 import { Picker, type PickOption } from "@/components/workbench";
 import { choiceLabel, settingWords, useSettingWords } from "@/lib/settingWords";
 import { useAccounts, type Program } from "@/lib/queries";
-import { kindsFor, loginOptions, modelNotListed, preferredLogin, programOption, readiness, wayOf, type Account, type ApiFacts, type KindFacts, type Way } from "@/lib/accounts";
+import { kindsFor, loginOptions, preferredLogin, programOption, readiness, type Account, type ApiFacts, type KindFacts, type Way } from "@/lib/accounts";
+import { isHere, kindsHere, keptKeyOf, keyKind, missingIn, pickedInto, startOf, triedInto, type Form } from "@/lib/accountForm";
+import { KEYS, saveAccount, unlessRefused, type PasswordKept, type Saved, type SaveCalls, type SaveEnd, type SavedWords } from "@/lib/accountSave";
 import { cn } from "@/lib/utils";
 import { dateTime } from "@/lib/time";
 import { CopyText } from "@/components/app/copy";
-import { Field, FormDialog, NAME_FIRST, Refusal, Segmented, TextInput } from "@/components/app/form";
-import { api, ApiError, send } from "@/lib/api";
+import { Field, FormDialog, Refusal, Segmented, TextInput } from "@/components/app/form";
+import { api, send } from "@/lib/api";
 import { queryClient } from "@/lib/query";
 import { Button } from "@/components/ui/button";
 import { useHere, type Here } from "@/lib/here";
 import { useOrgs } from "@/lib/org";
 import { useQuery } from "@tanstack/react-query";
 import { KeptPassword } from "./server-password";
-import { ContextWords, FindServers, sameServer, suggestedName, TryIt, type ContextSaid, type Picked } from "./model-servers";
+import { sameServer, suggestedName } from "@/lib/modelServer";
+import { ContextWords, FindServers, TryIt, type ContextSaid, type Picked } from "./model-servers";
 
 // Who uses an account, as the page says it: those of the open organization by name, and of the others only how many.
 function usersSaid(users: AccountUser[], here: Here | null) {
@@ -66,104 +69,10 @@ export const WAY: Record<Way, { words: string; icon: typeof LogIn; about: string
   key: { words: "API key", icon: KeyRound, about: "A provider’s key, or a gateway of your own. The key is kept outside every sandbox." },
   server: { words: "Your own model server", icon: Server, about: "On this computer or another: vLLM, llama.cpp, Ollama, LM Studio and the like." },
 };
-/** What a change to an account makes the page ask again. */
-export const KEYS = [["accounts"], ["agent-programs"]];
+/** What a change to an account makes the page ask again (lib/accountSave.ts). */
+export { KEYS };
 
 // ------------------------------------------------------------------------------------------------- the form
-
-type Form = {
-  way: Way; id: string; label: string; kind: string; login_dir: string; program: string;
-  keyMode: "provider" | "gateway"; api: string; base_url: string; key_header: string; model: string; runs_on: string; context_tokens: string; key: string;
-  /** The key a model server asks for, as typed, and whether one that is kept stays; `unencrypted`: the person lets it go to
-   *  the server of this address with nothing encrypted. */
-  password: string; keepPassword: boolean; unencrypted: boolean;
-  /** An open ACP agent's own: the words after its program, its network list and its sign-in file. */
-  args: string; egress: string; login_file: string;
-  /** The organizations whose projects may use it, split at commas; empty for every one. */
-  orgs: string;
-};
-const blank: Form = { way: "signin", id: "", label: "", kind: "claude", login_dir: "", program: "", keyMode: "provider", api: "anthropic", base_url: "", key_header: "", model: "", runs_on: "", context_tokens: "", key: "", password: "", keepPassword: false, unencrypted: false, args: "", egress: "", login_file: "", orgs: "" };
-
-function formOf(a: Account): Form {
-  const way = wayOf(a);
-  return {
-    ...blank, way, id: a.id, label: a.label, kind: a.kind, login_dir: a.login_dir ?? "",
-    keyMode: a.api ? "provider" : "gateway", api: a.api ?? "anthropic",
-    base_url: a.api ? "" : (a.base_url ?? ""), key_header: a.api ? "" : (a.key_header ?? ""),
-    keepPassword: way === "server" && !!a.wants_password, unencrypted: !!a.key_unencrypted,
-    model: a.model ?? "", runs_on: a.runs_on ?? "", context_tokens: a.context_tokens ? String(a.context_tokens) : "",
-    // An ACP agent of a program Workroom does not know has its program written: the form starts with it, so an edit
-    // of its other values is not refused for a program left out.
-    program: a.kind === "acp" ? a.program ?? "" : "",
-    args: a.args ?? "", egress: a.egress ?? "", login_file: a.kind === "acp" ? a.sign_in_file ?? "" : "",
-    orgs: (a.orgs ?? []).join(","),
-  };
-}
-
-/** The settings an account's form says, every key named (empty when it does not apply), as POST /api/accounts takes them. */
-function bodyOf(f: Form, kinds: KindFacts[], apis: ApiFacts[]): Record<string, string | number> {
-  const kind = f.way === "key" ? keyKind(f, kinds, apis) : f.kind;
-  const folder = f.way === "signin" && !!kinds.find((k) => k.kind === kind)?.movable_login;
-  // A program Workroom does not know (any ACP agent) is started with the words, network and sign-in its account names.
-  const open = f.way === "signin" && !kinds.find((k) => k.kind === kind)?.program;
-  return {
-    kind, label: f.label.trim(),
-    login_dir: folder ? f.login_dir.trim() : "",
-    program: f.way === "signin" ? f.program.trim() : "",
-    api: f.way === "key" && f.keyMode === "provider" ? f.api : "",
-    base_url: f.way === "server" || (f.way === "key" && f.keyMode === "gateway") ? f.base_url.trim() : "",
-    key_header: f.way === "key" && f.keyMode === "gateway" ? f.key_header.trim() : "",
-    model: f.way === "signin" ? "" : f.model.trim(),
-    runs_on: f.way === "server" ? f.runs_on.trim() : "",
-    context_tokens: f.way === "server" && f.context_tokens.trim() ? Number(f.context_tokens.trim()) : "",
-    wants_password: f.way === "server" && (f.keepPassword || f.password.trim()) ? (f.unencrypted && !/^https:/i.test(f.base_url.trim()) ? "unencrypted" : "true") : "",
-    args: open ? f.args.trim() : "",
-    egress: open ? f.egress.trim() : "",
-    login_file: open ? f.login_file.trim() : "",
-    orgs: f.orgs,
-  };
-}
-
-/** What a form changes of an account. Another address always says how its key goes there: a yes to send it unencrypted is
- *  for one server, and is said again for the next. */
-function changedOf(now: Record<string, string | number>, before: Record<string, string | number>): Record<string, string | number> {
-  return Object.fromEntries(Object.entries(now).filter(([k, v]) => v !== before[k] || (k === "wants_password" && v !== "" && now.base_url !== before.base_url)));
-}
-
-/** The program a key account runs: the one that speaks its provider's API, and for a gateway the one the form names
- *  (Claude Code for Anthropic's Messages API, Model only for the OpenAI chat API). */
-function keyKind(f: Form, kinds: KindFacts[], apis: ApiFacts[]): string {
-  if (f.keyMode === "provider") return apis.find((a) => a.word === f.api)?.kind ?? kindsFor(kinds, "key")[0]?.kind ?? f.kind;
-  return kindsFor(kinds, "key").some((k) => k.kind === f.kind) ? f.kind : kindsFor(kinds, "key")[0]?.kind ?? f.kind;
-}
-
-/** What is missing before the server is asked, in words; the server still checks the rest and says what it refuses.
- *  `start` is the form as it opened. */
-function missingIn(f: Form, kinds: KindFacts[], apis: ApiFacts[], start: Form): Partial<Record<keyof Form, string>> {
-  const out: Partial<Record<keyof Form, string>> = {};
-  if (!f.label.trim() && !f.id.trim()) out.label = NAME_FIRST;
-  const k = kinds.find((x) => x.kind === f.kind);
-  if (f.way === "signin" && k && !k.program && !f.program.trim()) out.program = `Say which program: ${k.name} has no usual name.`;
-  if (f.way === "server" || (f.way === "key" && f.keyMode === "gateway")) {
-    if (!f.base_url.trim()) out.base_url = "Give the server’s address, such as 192.0.2.50:8000.";
-  }
-  if (f.way === "server" && !f.model.trim()) out.model = "Press “Find its models” above, or type the model’s name as the server knows it.";
-  if (f.way === "key" && keyKind(f, kinds, apis) === "model" && !f.model.trim()) out.model = "Give the model’s name, as the provider lists it.";
-  if (f.way === "key" && f.keyMode === "gateway" && !f.key_header.trim()) out.key_header = "Say which header takes the key, such as authorization.";
-  if (f.way === "server" && f.context_tokens.trim() && !/^\d+$/.test(f.context_tokens.trim())) out.context_tokens = "A whole number, such as 131072.";
-  if (f.way === "server" && /\s/.test(f.password.trim())) out.password = "A key is one word, with no space in it.";
-  else if (f.way === "server" && f.keepPassword && !f.password.trim() && !sameServer(f.base_url, start.base_url)) out.password = "The kept one is for the old address alone: give it again for this one.";
-  return out;
-}
-
-/** What a saved account's answer says. */
-type Saved = { said?: string; account?: { id: string; sign_in_command: string | null }; model_check?: ModelCheck | null };
-/** `password`: the server asks for one, and says nothing of its models without it. */
-type ModelCheck = { model: string; listed?: boolean; offers?: string[]; password?: "wanted" };
-type PasswordKept = { said?: string; usage?: Account["usage"] };
-/** A key that the server refused is said in the form, where it is typed again, and not as something done. */
-const unlessRefused = (r: PasswordKept) => (r.usage?.password === "refused" ? null : r.said || "Saved.");
-const checkWords = (c: ModelCheck) => (c.password === "wanted" ? "The server asks for an API key, and none was given." : !c.listed ? modelNotListed(c.model, c.offers) : null);
 
 // An ACP agent of any other program, in the server's words for it, as Settings offers it.
 const acpKind = (): PickOption => {
@@ -177,15 +86,6 @@ const signinKinds = (kinds: KindFacts[], programs: Program[]): PickOption[] => k
   return programOption(k.kind, p?.name ?? k.name, p);
 });
 
-// Is a kind's program on this machine? One with no program of its own (Model only) always is; one the page has not
-// heard of yet is taken to be, so nothing is hidden while the programs are still being asked.
-const isHere = (k: KindFacts, programs: Program[]) => !k.program || (programs.find((p) => p.kind === k.kind)?.found ?? true);
-// The kinds a way offers, those on this machine first: a person with no Claude Code is not handed it first.
-const kindsHere = (kinds: KindFacts[], way: Way, programs: Program[]) => {
-  const all = kindsFor(kinds, way);
-  return [...all.filter((k) => isHere(k, programs)), ...all.filter((k) => !isHere(k, programs))];
-};
-
 export function AccountDialog({ account, programs, current, onClose }: { account: Account | null; programs: Program[]; current?: Account; onClose: () => void }) {
   useSettingWords();
   // What Workroom knows of each kind: which take a sign-in, a login folder of their own, a key or a model server.
@@ -195,12 +95,7 @@ export function AccountDialog({ account, programs, current, onClose }: { account
   const apis: ApiFacts[] = facts?.apis ?? [];
   const editing = account !== null;
   // A new account starts as a login of a program that is on this machine; with none here, as a model server.
-  const start = useMemo(() => {
-    if (account) return formOf(account);
-    const login = kindsHere(kinds, "signin", programs).find((k) => k.program && isHere(k, programs));
-    if (login || !programs.length) return { ...blank, kind: login?.kind ?? blank.kind };
-    return { ...blank, way: "server" as Way, kind: kindsHere(kinds, "server", programs)[0]?.kind ?? "model" };
-  }, [account]); // eslint-disable-line react-hooks/exhaustive-deps
+  const start = useMemo(() => startOf(account, kinds, programs), [account]); // eslint-disable-line react-hooks/exhaustive-deps
   const [f, setF] = useState<Form>(start);
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -208,7 +103,7 @@ export function AccountDialog({ account, programs, current, onClose }: { account
   // The account is in use and would become another program: what uses it, and the program it would become, until the
   // person switches anyway or adds a new account in its place.
   const [inUse, setInUse] = useState<{ words: string; to: string } | null>(null);
-  const [done, setDone] = useState<{ id: string; command: string | null; said: string; keyNote: string | null; offered: boolean; modelNote: string | null; added?: boolean } | null>(null);
+  const [done, setDone] = useState<SavedWords | null>(null);
   // A new account is offered for new tasks unless the person says not: what most tools do once a login is added.
   const [offer, setOffer] = useState(true);
   // New work runs as it when what it runs as now cannot run a turn: no account yet, or one that is not ready, as setup
@@ -229,129 +124,61 @@ export function AccountDialog({ account, programs, current, onClose }: { account
   // size the server does not say is left empty, never the last pick's. A name the person typed is kept.
   const lastName = useRef("");
   const pick = (p: Picked) => {
-    const named = lastName.current;
-    const name = suggestedName(p, (facts?.accounts ?? []).map((a) => a.label));
-    lastName.current = name;
-    setF((s) => ({ ...s, base_url: p.base_url, model: p.model, context_tokens: p.context ? String(p.context) : "", password: p.password ?? s.password, unencrypted: s.unencrypted && sameServer(s.base_url, p.base_url, "port left out"), runs_on: sameServer(s.base_url, p.base_url, "any port") ? s.runs_on : "", label: !s.label.trim() || s.label === named ? name : s.label }));
+    const taken = (facts?.accounts ?? []).map((a) => a.label);
+    const last = lastName.current;
+    lastName.current = suggestedName(p, taken);
+    setF((s) => pickedInto(s, p, last, taken));
     keepSaid(p);
   };
   // "Try it" makes a server load the model, and some say its size only then. It fills an empty field of a new account;
   // an account that is there keeps what it says, with the server's word beside it.
   const triedContext = (asked: { base_url: string; model: string }, context: number) => {
     keepSaid({ base_url: asked.base_url, model: asked.model, context, said_once_loaded: false });
-    if (!editing) setF((s) => s.base_url.trim() === asked.base_url && s.model.trim() === asked.model && !s.context_tokens.trim() ? { ...s, context_tokens: String(context) } : s);
+    if (!editing) setF((s) => triedInto(s, asked, context, editing));
   };
   // The account whose kept key its server is asked with, while no other is typed and the address is still that server's.
   const elsewhere = !sameServer(f.base_url, start.base_url);
-  const keptOf = f.keepPassword && !f.password.trim() && !elsewhere ? account?.id ?? "" : "";
+  const keptOf = keptKeyOf(f, start, account?.id ?? null);
   // What Workroom knows of the program the form names now.
   const kind = kinds.find((k) => k.kind === f.kind);
 
-  // An account changed in place. A change to another program while items or named agents use it is asked about in
-  // the dialog (switch anyway, or add a new account), not refused with a note.
-  const inUseNow = useRef(false);
-  const change = async (changed: Record<string, unknown>): Promise<{ r: Saved | null; error: string | null }> => {
-    inUseNow.current = false;
-    try {
-      const r = await api<Saved>("POST", `/api/accounts/${encodeURIComponent(account!.id)}`, changed);
+  // The requests of a save, each as this dialog asks it today: `send` shows what the server said and reads the
+  // queries again; `post` is one call to the account in place.
+  const calls: SaveCalls = {
+    send,
+    post: async (path, body) => {
+      const r = await api<Saved>("POST", path, body);
       for (const k of KEYS) void queryClient.invalidateQueries({ queryKey: k });
-      return { r, error: null };
-    } catch (e) {
-      const err = e as ApiError;
-      const sw = err.api?.switch as { to?: string } | undefined;
-      if (err.status === 409 && sw) { inUseNow.current = true; setInUse({ words: err.message, to: sw.to ?? "the new program" }); }
-      return { r: null, error: err.message };
-    }
+      return r;
+    },
   };
-  const switchAnyway = async () => {
-    if (!account) return;
-    setBusy(true); setRefused(null);
-    const before = bodyOf(start, kinds, apis);
-    const changed = changedOf(bodyOf(f, kinds, apis), before);
-    const { r, error } = await change({ ...changed, fresh: true });
-    setBusy(false);
-    if (!r) { setInUse(null); setRefused(error); return; }
-    setInUse(null);
-    setDone({ id: account.id, command: r.account?.sign_in_command ?? null, said: r.said ?? "", keyNote: null, offered: true, modelNote: null });
+  const show = (end: SaveEnd) => {
+    if (end.how === "nothing-changed" || end.how === "saved") onClose();
+    else if (end.how === "saved-with-words") setDone(end.words);
+    else if (end.how === "refused") setRefused(end.words);
+    else setInUse({ words: end.words, to: end.to });
   };
-  // The new program as an account of its own beside this one, which stays as it is: the same values, a name that says
-  // which program, offered for new tasks.
-  const addInstead = async () => {
-    if (!account) return;
-    setBusy(true); setRefused(null);
-    const program = kinds.find((k) => k.kind === f.kind)?.name ?? f.kind;
-    const fresh = Object.fromEntries(Object.entries(bodyOf(f, kinds, apis)).filter(([, v]) => v !== ""));
-    const { r, error } = await send<Saved>("/api/accounts", { ...fresh, label: `${f.label.trim() || account.label} (${program})`, offer: true }, KEYS, null);
-    setBusy(false);
-    if (!r) { setRefused(error); return; }
-    setInUse(null);
-    setDone({ id: r.account?.id ?? "", command: r.account?.sign_in_command ?? null, said: r.said ?? "", keyNote: null, offered: true, modelNote: null, added: true });
-  };
-
   const save = async () => {
     setTried(true); setRefused(null); setInUse(null);
     if (Object.keys(missingIn(f, kinds, apis, start)).length) return;
-    const password = f.way === "server" ? f.password.trim() : "";
     setBusy(true);
-    const body = bodyOf(f, kinds, apis);
-    let r: Saved | null, error: string | null;
-    if (editing) {
-      const before = bodyOf(start, kinds, apis);
-      const changed = changedOf(body, before);
-      if (!Object.keys(changed).length && !password) { setBusy(false); onClose(); return; }
-      ({ r, error } = Object.keys(changed).length ? await change(changed) : { r: {}, error: null });
-      if (!r && inUseNow.current) { setBusy(false); return; }
-    } else {
-      const fresh = Object.fromEntries(Object.entries(body).filter(([, v]) => v !== ""));
-      if (f.id.trim()) fresh.id = f.id.trim();
-      ({ r, error } = await send("/api/accounts", { ...fresh, offer, default: offer && useIt }, KEYS, null));
-    }
-    if (!r) { setBusy(false); setRefused(error); return; }
-    let keyNote: string | null = null;
-    const id = r.account?.id ?? account?.id ?? "";
-    if (!editing && f.way === "key" && f.key.trim()) {
-      const k = await send<{ said?: string }>(`/api/accounts/${encodeURIComponent(id)}/key`, { key: f.key.trim() }, KEYS, null);
-      keyNote = k.r ? "Its key is kept outside every sandbox." : `The account is saved, but its key was not kept: ${k.error}`;
-    }
-    // The server was asked for its models: a model it does not list is said, and the account is kept as typed.
-    let modelNote = r.model_check && !password ? checkWords(r.model_check) : null;
-    if (password) {
-      const k = await send<PasswordKept>(`/api/accounts/${encodeURIComponent(id)}/key`, { key: password }, KEYS, unlessRefused);
-      keyNote = k.r ? k.r.said ?? null : null;
-      // The server was asked again with it: what it says now is what counts.
-      if (!k.r) modelNote = `The account is saved, but its key was not kept: ${k.error}`;
-      else if (k.r.usage?.password === "refused") { modelNote = k.r.said ?? "The server didn’t accept the key."; keyNote = null; }
-      else if (k.r.usage?.ok && k.r.usage.model_listed === false) modelNote = modelNotListed(f.model.trim(), k.r.usage.models);
-    }
+    const end = await saveAccount({ form: f, account, kinds, apis, start, calls, chosen: { kind: "save", offer, useIt } });
     setBusy(false);
-    if (editing && !modelNote) { onClose(); return; }
-    setDone({ id, command: r.account?.sign_in_command ?? null, said: r.said ?? "", keyNote, offered: offer, modelNote });
+    show(end);
+  };
+  // An account in use would become another program: the question offers switch anyway, or add a new account in its
+  // place.
+  const asked = async (chosen: { kind: "switch-anyway" } | { kind: "add-instead" }) => {
+    if (!account) return;
+    setBusy(true); setRefused(null);
+    const end = await saveAccount({ form: f, account, kinds, apis, start, calls, chosen });
+    setBusy(false);
+    // A refused "switch anyway" closes the question and shows the words; a refused "add another" leaves it open.
+    if (end.how !== "refused" || chosen.kind === "switch-anyway") setInUse(null);
+    show(end);
   };
 
-  if (done) {
-    const saved = editing && !done.added;
-    return (
-      <FormDialog id="account-form" open onOpenChange={(o) => !o && onClose()} title={saved ? "Account saved" : "Account added"} submit="Done" cancel={null} onSubmit={onClose}
-        description={saved ? <>Saved. Its tasks ask for the model it names from their next turn.</> : <>Saved as <span className="font-mono">{done.id}</span>. {done.offered
-          ? <>New task offers it now; “Before you start” asks you again before an agent starts.</>
-          : <>New task does not offer it until you switch on “Offered for new tasks” in its row.</>}</>}>
-        {done.modelNote && (
-          <p id="account-model-note" role="alert" className="flex gap-2 rounded-lg bg-wb-s-amber/10 px-3 py-2 text-sm text-foreground">
-            <CircleAlert className="mt-0.5 size-4 shrink-0 text-wb-s-amber" aria-hidden />{done.modelNote} Edit the account to change it.
-          </p>
-        )}
-        {done.command && (
-          <div className="grid gap-2">
-            <p className="text-sm font-semibold">Now sign it in</p>
-            <p className="text-sm text-muted-foreground">Run this in a terminal on the machine Workroom runs on. The program asks for your sign-in itself; Workroom never sees it.</p>
-            <CopyText text={done.command} />
-          </div>
-        )}
-        {done.keyNote && <p className="text-sm text-muted-foreground">{done.keyNote}</p>}
-        {!done.command && f.way === "key" && !f.key.trim() && <p className="text-sm text-muted-foreground">It has no key yet: choose Set key in its row’s menu.</p>}
-      </FormDialog>
-    );
-  }
+  if (done) return <SavedAnswer words={done} inPlace={editing && !done.added} noKey={f.way === "key" && !f.key.trim()} onClose={onClose} />;
 
   // An empty field's `example` says that it is one, so nobody takes it for a value that is filled in.
   const field = (k: keyof Form, props: { label: string; hint?: React.ReactNode; optional?: boolean; example?: string; placeholder?: string; mono?: boolean; type?: string; inputMode?: "numeric"; autoComplete?: string }) => (
@@ -504,17 +331,49 @@ export function AccountDialog({ account, programs, current, onClose }: { account
             <span className="text-xs text-muted-foreground">{`A task, quick chat or item that names no agent runs as it${current ? `, in place of ${current.label}${currentReady ? "" : `, which cannot run a turn yet (${currentReadiness?.words.toLowerCase()})`}` : ""}. You can change it on this page.`}</span></span>
         </label>
       )}
-      {inUse && (
-        <div id="account-in-use" role="alert" className="grid gap-3 rounded-lg border border-wb-s-amber/40 bg-wb-s-amber/10 px-3 py-3 text-sm">
-          <p className="flex gap-2"><CircleAlert className="mt-0.5 size-4 shrink-0 text-wb-s-amber" aria-hidden /><span className="min-w-0 break-words">{inUse.words}</span></p>
-          <div className="flex flex-wrap gap-2">
-            <Button id="account-switch-anyway" type="button" size="sm" disabled={busy} onClick={() => void switchAnyway()}>Switch to {inUse.to} anyway</Button>
-            <Button id="account-add-instead" type="button" size="sm" variant="outline" disabled={busy} onClick={() => void addInstead()}>Add a new account for {inUse.to}</Button>
-          </div>
-        </div>
-      )}
+      {inUse && <InUseQuestion words={inUse.words} to={inUse.to} busy={busy} onSwitch={() => void asked({ kind: "switch-anyway" })} onAdd={() => void asked({ kind: "add-instead" })} />}
       <Refusal text={refused} />
     </FormDialog>
+  );
+}
+
+/** The answer after saving: that the account is saved (or added in place of one in use), what the server said, its
+ *  sign-in command, and a note of its key and of a model it does not list. */
+function SavedAnswer({ words, inPlace, noKey, onClose }: { words: SavedWords; inPlace: boolean; noKey: boolean; onClose: () => void }) {
+  return (
+    <FormDialog id="account-form" open onOpenChange={(o) => !o && onClose()} title={inPlace ? "Account saved" : "Account added"} submit="Done" cancel={null} onSubmit={onClose}
+      description={inPlace ? <>Saved. Its tasks ask for the model it names from their next turn.</> : <>Saved as <span className="font-mono">{words.id}</span>. {words.offered
+        ? <>New task offers it now; “Before you start” asks you again before an agent starts.</>
+        : <>New task does not offer it until you switch on “Offered for new tasks” in its row.</>}</>}>
+      {words.modelNote && (
+        <p id="account-model-note" role="alert" className="flex gap-2 rounded-lg bg-wb-s-amber/10 px-3 py-2 text-sm text-foreground">
+          <CircleAlert className="mt-0.5 size-4 shrink-0 text-wb-s-amber" aria-hidden />{words.modelNote} Edit the account to change it.
+        </p>
+      )}
+      {words.command && (
+        <div className="grid gap-2">
+          <p className="text-sm font-semibold">Now sign it in</p>
+          <p className="text-sm text-muted-foreground">Run this in a terminal on the machine Workroom runs on. The program asks for your sign-in itself; Workroom never sees it.</p>
+          <CopyText text={words.command} />
+        </div>
+      )}
+      {words.keyNote && <p className="text-sm text-muted-foreground">{words.keyNote}</p>}
+      {!words.command && noKey && <p className="text-sm text-muted-foreground">It has no key yet: choose Set key in its row’s menu.</p>}
+    </FormDialog>
+  );
+}
+
+/** The question where an account in use would become another program: switch anyway, or add a new account in its
+ *  place. */
+function InUseQuestion({ words, to, busy, onSwitch, onAdd }: { words: string; to: string; busy: boolean; onSwitch: () => void; onAdd: () => void }) {
+  return (
+    <div id="account-in-use" role="alert" className="grid gap-3 rounded-lg border border-wb-s-amber/40 bg-wb-s-amber/10 px-3 py-3 text-sm">
+      <p className="flex gap-2"><CircleAlert className="mt-0.5 size-4 shrink-0 text-wb-s-amber" aria-hidden /><span className="min-w-0 break-words">{words}</span></p>
+      <div className="flex flex-wrap gap-2">
+        <Button id="account-switch-anyway" type="button" size="sm" disabled={busy} onClick={onSwitch}>Switch to {to} anyway</Button>
+        <Button id="account-add-instead" type="button" size="sm" variant="outline" disabled={busy} onClick={onAdd}>Add a new account for {to}</Button>
+      </div>
+    </div>
   );
 }
 

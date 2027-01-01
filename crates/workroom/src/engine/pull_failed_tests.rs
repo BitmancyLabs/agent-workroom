@@ -3,6 +3,7 @@
 // fits: engine/pull_failed.rs engine/pull_follow.rs engine/check_ci.rs engine/check_ci/*.rs tests/fake_gh_pulls.py
 
 use super::super::finish_pull::tests::{again, git, Online};
+use super::super::leads::Standings;
 use super::*;
 
 const LOG: &str =
@@ -71,7 +72,38 @@ fn waits(o: &Online, t: i64) {
         words.contains("What failed online runs once more there"),
         "{words}"
     );
+    // A coordinator hears the same, without the check's name.
+    let told = o.p.e.stands_now(&o.p.e.row("tasks", t).unwrap(), 99, 0);
+    let bare = text(&place, "why").replace(" (Links of @ann)", "");
+    assert!(words.contains("(Links of @ann)"), "{words}");
+    assert!(
+        told.contains(text(&place, "words")) && told.contains(&bare) && !told.contains("@ann"),
+        "{told}"
+    );
     assert_eq!(asks(o), 1);
+}
+
+#[test]
+fn a_row_without_names_stands_as_the_row_does() {
+    let again = json!({"runs": ["1"], "old": [2], "failed": ["Links of @ann", "flow of @ann"]});
+    for (way, more) in [
+        ("", json!({"again": again})),
+        ("", json!({"again": again, "passed": true})),
+        ("", json!({"again": again, "output": "@ann"})),
+        (GOES_BACK, json!({"names": "@ann", "output": "@ann"})),
+        ("check", json!({"names": "@ann", "given": true})),
+        ("check", json!({"names": "@ann", "left": "said @ann"})),
+        ("check", json!({"cancelled": "@ann"})),
+    ] {
+        let mut failed = more.clone();
+        failed["of"] = json!("s");
+        let row = json!({"state": "open", "number": 7, "way": way, "sent": "s", "there": "s", "at": "h", "seen": "h",
+            "failed": failed.to_string()});
+        let page = super::super::finish_pull::words(&row);
+        let told = super::super::finish_pull::words(&pull_follow::without_names(row));
+        assert_eq!(told.0, page.0, "{way} {more}");
+        assert!(!told.1.contains("@ann"), "{way} {more}: {told:?}");
+    }
 }
 
 /// How often the task's agent was sent it, or it was put in the line of turns, as the conversation says.
@@ -342,13 +374,30 @@ fn the_tasks_coordinator_hears_of_it_without_a_name_from_online() {
     };
     let told = one("SELECT body AS said FROM notices WHERE key LIKE 'pull-%'");
     assert!(told.contains("Links of @ann"), "{told}");
-    let news = || one("SELECT group_concat(text, ' ') AS said FROM messages");
-    assert!(news().contains("A check failed online"), "{}", news());
+    // As the agent is given it: with where the task stands now.
+    let news = || {
+        let rows =
+            o.p.e
+                .db(|c| db::rows(c, "SELECT * FROM messages ORDER BY id", []));
+        let told: Vec<String> = rows
+            .unwrap()
+            .iter()
+            .map(|m| o.p.e.news_told(m, &[]))
+            .collect();
+        told.join(" ")
+    };
+    let failed = news();
+    assert!(
+        failed.contains("A check failed online") && failed.contains("Where these tasks stand now"),
+        "{failed}"
+    );
+    assert!(!failed.contains("@ann"), "{failed}");
     // Nor of who closed it.
     o.there(&["close", "7", "bob"]);
     o.look();
     let news = news();
-    assert!(news.contains("Closed online, not merged"), "{news}");
+    let told = "its pull request #7: \u{201c}Closed online, not merged";
+    assert!(news.contains(told), "{news}");
     assert!(!news.contains("@ann") && !news.contains("bob"), "{news}");
 }
 

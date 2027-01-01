@@ -279,6 +279,8 @@ impl Engine {
             "restart" => "restarting",
             "refused" => "starts_later",
             "paused" => "agent_paused",
+            // A turn of it is being started: nothing says any more what it waits for.
+            _ if in_line && line.is_null() => return Ok("working"),
             _ if in_line => "in_line",
             _ => "",
         };
@@ -292,8 +294,13 @@ impl Engine {
         }
         // Its finished work is in a pull request (`finish_pull.rs`): somebody merges that, or the person has to act on it.
         // One with newer work than that is a task like any other.
+        let checks = flow.waits_for_check() || flow.waits_for_command();
         match rows.online(task_id) {
             pull_stands::Stands::Waits => return Ok("online"),
+            // Over there, and its workflow goes on here by itself: that is said first.
+            pull_stands::Stands::Yours if pull_stands::over(rows.pull(task_id)) && checks => {
+                return Ok("working")
+            }
             pull_stands::Stands::Yours => return Ok("online_back"),
             pull_stands::Stands::None | pull_stands::Stands::MovedOn => {}
         }
@@ -317,10 +324,11 @@ impl Engine {
         if !flow.waiting_for_person().is_empty() {
             return Ok("decide");
         }
-        if flow.waits_for_check() || flow.waits_for_command() {
+        if checks {
             return Ok("working");
         }
-        if flow.waits_for_items() {
+        // Only where their end takes it further.
+        if flow.waits_for_items() && self.items_take_on(task, &mut rows.versions.borrow_mut()) {
             return Ok("waits_for_items");
         }
         if task["state"] == TaskState::New {

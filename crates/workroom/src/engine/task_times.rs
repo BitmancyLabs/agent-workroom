@@ -201,6 +201,23 @@ fn line_why(detail: &Value) -> Why {
     }
 }
 
+/// Whether an entry says that the work was sent online, and so the task waits for its pull request to be merged there
+/// until an end of it or a turn: `task.pull_request`, or GitHub told to merge it by itself again (`task.pull_request_again`).
+fn online(action: &str) -> bool {
+    matches!(action, "task.pull_request" | "task.pull_request_again")
+}
+
+/// What `task.pull_request_held` says of the wait: GitHub does not merge it by itself any more. Only the wait online ends
+/// there, and it ends into what is left of the work: its Finish where the task stands in a step of the kind `done` and is
+/// not finished, else nothing known. Every other wait goes on as it was.
+fn held_why(now: Why, ready: bool, closed: bool) -> Why {
+    match now {
+        Why::Online if ready && !closed => Why::Finish,
+        Why::Online => Why::Unknown,
+        _ => now,
+    }
+}
+
 /// What a step's start that went into the line waits for, where `entry` is the step's own entry for it: what the line
 /// wrote right before it in the record. None where it wrote nothing for this start, or the turn has begun since.
 fn step_in_line(entries: &[Value], entry: Option<&Value>, turns: &[i64]) -> Option<Why> {
@@ -319,7 +336,8 @@ fn waits_said(
             "finish.line.left" | "finish.line.out" => {
                 out_of_line((action, detail), now, ready && !closed)
             }
-            "task.pull_request" => Why::Online,
+            _ if online(action) => Why::Online,
+            "task.pull_request_held" => held_why(now, ready, closed),
             "account.rest" if detail["starts_again"] == true => {
                 rest_over = int(detail, "until") + rest::AFTER_RESET_SECS + rest::WORTH_SAYING_SECS;
                 Why::Rest
@@ -1127,6 +1145,113 @@ mod tests {
 
     fn wait(why: Why, from: i64, to: i64) -> (What, i64, i64) {
         (What::Wait(why), from, to)
+    }
+
+    /// A task that sent its work online, had it held by GitHub and sent it online again: the order the record says.
+    #[test]
+    fn a_task_that_sent_its_work_online_again_waits_for_its_pull_request_until_it_is_merged_or_a_turn(
+    ) {
+        let moves = |at: i64, category: &str| entry(at, "task.move", json!({"category": category}));
+        let entries = [
+            entry(60, "task.pull_request", json!({"number": 7})),
+            moves(80, "active"),
+            entry(100, "task.pull_request_held", json!({"number": 7})),
+            entry(101, "turn.line", json!({"for": "turns"})),
+            moves(110, "done"),
+            entry(120, "task.pull_request_again", json!({"number": 7})),
+        ];
+        let runs = [
+            run(true, 1, 0, 10, &[]),
+            run(true, 2, 105, 108, &[]),
+            run(true, 3, 150, 160, &[]),
+        ];
+        // With the times in between held: the wait online, the held, the turn line until its turn begins (105), the
+        // turn, its Finish, and the wait online again until a turn begins at 150.
+        let lines = laid(
+            &runs,
+            &waits_said(5, &entries, &[0, 105, 150], &[], &[]),
+            200,
+        );
+        assert_eq!(
+            lines,
+            [
+                (What::Run(0), 0, 10),
+                wait(Why::Unknown, 10, 60),
+                wait(Why::Online, 60, 100),
+                wait(Why::Unknown, 100, 101),
+                wait(Why::TurnLine, 101, 105),
+                (What::Run(1), 105, 108),
+                wait(Why::Unknown, 108, 110),
+                wait(Why::Finish, 110, 120),
+                wait(Why::Online, 120, 150),
+                (What::Run(2), 150, 160),
+                wait(Why::Unknown, 160, 200)
+            ],
+            "{lines:?}"
+        );
+    }
+
+    /// `task.pull_request_held` with no turn after it: it ends the wait online and no other.
+    #[test]
+    fn one_whose_pull_request_github_holds_waits_for_its_finish_where_it_stands_in_a_done_step() {
+        let online = entry(60, "task.pull_request", json!({"number": 7}));
+        let held = entry(100, "task.pull_request_held", json!({"number": 7}));
+        let why = |last: Value| {
+            waits_said(5, &[online.clone(), last, held.clone()], &[0], &[], &[])
+                .last()
+                .map_or(Why::Unknown, |s| s.1)
+        };
+        // In a step of the kind `done` and not finished: it waits for its Finish from then on.
+        let done = entry(80, "task.move", json!({"category": "done", "to": "last"}));
+        assert_eq!(
+            after_a_turn(&[online.clone(), done.clone(), held.clone()], 200),
+            [
+                wait(Why::Unknown, 10, 60),
+                wait(Why::Online, 60, 100),
+                wait(Why::Finish, 100, 200)
+            ]
+        );
+        // Elsewhere nothing is said of it, and every other wait goes on as it was.
+        assert_eq!(
+            why(entry(
+                80,
+                "task.move",
+                json!({"category": "active", "to": "building"})
+            )),
+            Why::Unknown
+        );
+        assert_eq!(why(entry(70, "finish.line", json!({}))), Why::FinishLine);
+        assert_eq!(
+            why(entry(
+                90,
+                "workflow.action",
+                json!({"action": "wait_for_person", "result": "waiting"})
+            )),
+            Why::Choice
+        );
+        assert_eq!(why(done), Why::Finish);
+    }
+
+    /// The wait online ends as every wait ends: a turn does, and a check at GitHub does not.
+    #[test]
+    fn a_turn_ends_the_wait_online_and_a_check_at_github_does_not() {
+        let online = entry(60, "task.pull_request", json!({"number": 7}));
+        let of = |turns: &[i64]| {
+            waits_said(
+                5,
+                &[
+                    online.clone(),
+                    entry(80, "check.run", json!({"state": "failed"})),
+                ],
+                turns,
+                &[],
+                &[],
+            )
+            .last()
+            .map_or(Why::Unknown, |s| s.1)
+        };
+        assert_eq!(of(&[0]), Why::Online);
+        assert_eq!(of(&[0, 80]), Why::Unknown);
     }
 
     #[test]
