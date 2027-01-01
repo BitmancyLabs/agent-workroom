@@ -270,19 +270,21 @@ function AlwaysRow({ p, hidden, tries, projectName, speaker, busy, ans }: { p: a
     </div>;
   }
   const none = words.some((w) => !w);
+  // That a command only reads lets none of Antigravity CLI's through (`command_and_rules`, rules/command.rs).
+  const orReads = !command.shown.includes("CommandLine");
   const asks: string[] = p.still_asks ?? [];
   const about = asks.length && p.prefixes?.length ? `This line keeps asking, because of ${asks.map((c) => `“${writtenOut(c, true)}”`).join(" and ")}. You can still allow the rest of it.`
     : left ? "This line keeps asking, for what you left out."
     : rows.length > 1 ? "This line runs several commands that need your yes. It goes ahead by itself once commands that start with these words are allowed:"
     : !p.prefix ? "No words cover this line alone. You can still allow the commands that start with some words:"
-    : /[;&|]/.test(command.line) ? "A line of several commands goes ahead when each of them is allowed by its words or only reads." : "";
+    : /[;&|]/.test(command.line) ? `A line of several commands goes ahead when each of them is allowed by its words${orReads ? " or only reads" : ""}.` : "";
   return <div className="always-row" hidden={hidden}>
     {later}
     {about ? <div className="dim small perm-about">{about}</div> : null}
     {rows.map((r, n) => {
       const box = <input type="text" className="perm-prefix mono" value={r} onChange={(e) => setRows(rows.map((was, i) => (i === n ? e.target.value : was)))} placeholder="e.g. cargo test" autoComplete="off" spellCheck={false}
         aria-label={rows.length > 1 ? `Commands that start with, ${n + 1} of ${rows.length}` : undefined}
-        title="The words a command must start with. In a line of several commands, each must be allowed or only read; a line with $, ` or output to a file asks." />;
+        title={`The words a command must start with. In a line of several commands, each must be allowed${orReads ? " or only read" : ""}; a line with $, \` or output to a file asks.`} />;
       if (rows.length < 2) return <label className="small" key={n}>Commands that start with{box}</label>;
       return <div className="row perm-words" key={n}>{box}
         <button className="link perm-leave" type="button" disabled={busy} aria-label={`Leave out “${words[n]}”`} onClick={() => { setRows(rows.filter((_, i) => i !== n)); setLeft(true); }}>Leave out</button>

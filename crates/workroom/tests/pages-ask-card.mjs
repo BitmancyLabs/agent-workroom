@@ -81,8 +81,8 @@ try {
     ok(rising(await order("#asks pre", has)), `the card says all of it: ${has.join(", ")}`, await b.text("#asks"));
   }
 
-  // A command of Antigravity CLI reads as Claude Code's does, on each card and in the step it becomes. The server takes no
-  // words for it yet: only every command is offered.
+  // A command of Antigravity CLI reads as Claude Code's does, on each card and in the step it becomes, and is allowed by
+  // its words. Where its request holds a field nobody knows, only every command is offered.
   await b.viewport(1280, 800);
   await post("/api/accounts", { id: "ag", kind: "acp", label: "Antigravity stand-in", program: path.join(import.meta.dirname, "fake_acp.py") });
   await post("/api/settings", { key: "agent.kinds", value: "claude,ag" });
@@ -91,13 +91,23 @@ try {
   const lines = await asks("Several lines", `askuse acp:execute ${JSON.stringify({ CommandLine: "cd app\nnpm test", WaitMsBeforeAsync: 5000, NotificationTimeoutSeconds: 60, Cwd: "/srv/other" })}`);
   await b.goto(`${w.url}#task-${lines}`); await b.wait("#asks .perm-allow", 20000);
   ok(await b.evaluate("document.querySelector('#asks pre').textContent") === "$ cd app\nnpm test\nCwd: /srv/other", "a command of several lines is whole, without its waiting times, and with what else it holds", await b.text("#asks"));
-  for (const [hash, box] of [["overview", `.need[data-task="${agy}"]`], ["needs", `#needs-cards .need[data-task="${agy}"]`], [`task-${agy}`, "#asks"]]) {
+  await b.click("#asks .perm-more"); await b.settle();
+  ok(/cannot yet allow .* by the words/.test(await b.text("#asks .always-row")) && !(await b.evaluate("!!document.querySelector('#asks .perm-prefix, #asks .perm-always-project')")), "no words are offered that would be refused", await b.text("#asks .always-row"));
+  const byWords = await asks("Tidy up", "agybash make a place|mkdir one && ls\nagybash make another|mkdir two", "ag");
+  await b.goto(`${w.url}#task-${byWords}`); await b.wait("#asks .perm-more", 20000);
+  await b.click("#asks .perm-more"); await b.settle();
+  const boxes = await b.evaluate("[...document.querySelectorAll('#asks .perm-prefix')].map((i) => i.value).join('|')");
+  ok(boxes === "mkdir one|ls" && !/only read/.test(await b.evaluate("document.querySelector('#asks .always-row').outerHTML")), "a line is offered the words of each command, one that only reads too, and no word says that reading goes ahead", boxes);
+  await w.shot("ask-card-agy-always.png");
+  await b.click("#asks .perm-leave"); await b.wait("#asks .perm-prefix", 5000);
+  await b.click("#asks .perm-always");
+  await waitFor(async () => (await get(`/api/tasks/${byWords}`)).task_rules.length, "the words to be allowed", 20000);
+  ok((await get(`/api/tasks/${byWords}`)).task_rules.every((r) => r.tool === "acp:execute" && r.prefix === "ls"), "the words left in the box are what is allowed");
+  for (const [hash, box] of [["overview", `.need[data-task="${agy}"]`],["needs", `#needs-cards .need[data-task="${agy}"]`], [`task-${agy}`, "#asks"]]) {
     await b.goto(`${w.url}#${hash}`); await b.wait(`${box} pre`, 20000);
     ok(rising(await order(box, ["The agent says: Count the words", "$ echo counted", "This command writes words.txt"])) && !/CommandLine|toolSummary|WaitMs/.test(await b.text(box)), `#${hash.split("-")[0]} shows its command in plain words`, await b.text(box));
   }
   await b.click("#asks .perm-more"); await b.settle();
-  ok(/cannot yet allow .* by the words/.test(await b.text("#asks .always-row")) && !(await b.evaluate("!!document.querySelector('#asks .perm-prefix, #asks .perm-always-project')")), "no words are offered that would be refused", await b.text("#asks .always-row"));
-  await w.shot("ask-card-agy-always.png");
   await b.click("#asks .perm-always-all");
   await waitFor(async () => (await get(`/api/tasks/${agy}`)).task.state === "idle", "the command to run", 30000);
   ok((await get(`/api/tasks/${agy}`)).task_rules.some((r) => r.tool === "acp:execute" && !r.prefix), "every command, as offered, is allowed");

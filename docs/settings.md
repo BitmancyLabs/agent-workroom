@@ -83,8 +83,9 @@ judged by its shape (each program in it, joined by `|`, `;`, `&&` or `||`, with 
 `$`, no backquote) and it still runs in the sandbox; a refusal of commands refuses it too. "Always allow" on a
 command holds for the commands that start with the words you give (`cargo test`, also `cargo test 2>&1`); a line of
 several commands joined the same way goes ahead when each of them is one you allowed by its words or only reads (`cd
-crates/x && cargo test 2>&1 | tail` does, `cargo test; curl ...` asks). The words offered are ones that, allowed, let
-that very line through under your rules: for a line of several commands that ask, the words of each (at most five),
+crates/x && cargo test 2>&1 | tail` does, `cargo test; curl ...` asks). For Antigravity
+CLI a command that only reads is one like any other, also in a line of several: it needs your yes too. The words
+offered are ones that, allowed, let that very line through under your rules: for a line of several commands that ask, the words of each (at most five),
 given together with one press, each to change or leave out. A command that no words can cover is named, and the line
 keeps asking because of it. Words that would let any code through
 are never offered and not taken when you type them: a program that runs the code it is handed (`python3`, `bash`,

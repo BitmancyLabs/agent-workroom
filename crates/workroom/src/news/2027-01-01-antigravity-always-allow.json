@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "16:30",
+  "kind": "fixed",
+  "title": "Allow Antigravity CLI's commands by their words",
+  "body": "When Antigravity CLI asks to run a command, \"Always allow\" now offers the words it starts with, such as \"npm test\". The next one like it goes ahead, and its other commands still ask. Before, you could only allow every command.",
+  "open": "",
+  "moved": []
+}

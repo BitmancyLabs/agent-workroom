@@ -636,8 +636,10 @@ fn say_offer(
     input: &Value,
     (grants, rules): &(Vec<rules::Grant>, rules::Rules),
 ) {
-    let offer = rules::command_of(tool, input)
-        .map(|c| rules::suggest_prefixes(tool, &c, grants, rules))
+    // By the rules the gate decides such a request by. One in a turn that only reads is refused there, never asked.
+    let (command, rules) = rules::command_and_rules(tool, input, rules, false);
+    let offer = command
+        .map(|c| rules::suggest_prefixes(tool, &c, grants, &rules))
         .filter(|o| {
             o.words
                 .iter()
@@ -666,7 +668,8 @@ fn summarize(tool: &str, input: &Value) -> String {
     let pick = |key: &str| input[key].as_str().map(str::to_string);
     let text = match tool {
         "Bash" => pick("command"),
-        "Write" | "Edit" | "Read" | "NotebookEdit" | "MultiEdit" => pick("file_path"),
+        "Write" | "Edit" | "Read" | "MultiEdit" => pick("file_path"),
+        "NotebookEdit" => pick("notebook_path").or_else(|| pick("file_path")),
         "WebFetch" => pick("url"),
         "WebSearch" => pick("query"),
         "AskUserQuestion" => input["questions"][0]["question"]
