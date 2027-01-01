@@ -1548,6 +1548,13 @@ therefore read on a second connection that cannot write (`page_reads.rs`): in th
 waits for no writer. Each call of it reads as of one moment. With the database held for 30 seconds these answers took up
 to 30 seconds before and 0.05 now. Changes, and the page's other answers, still wait.
 
+A wait for a task (`GET /api/tasks/N/status?wait=S`) is read on that second connection too. It looks when something happened to its task
+(`engine/stirred.rs`), and every two seconds besides, for what nobody tells of. What is shown of the line for room
+(`Engine::line_as_shown`) takes some thirty questions to the database for each turn that waits. It is made once for all who
+ask at the same time (`engine/shared_answer.rs`): each gets an answer begun after they asked. It is made without the lock
+that turns start under, so that reading holds up no start; what decides who starts still looks under that lock.
+`engine/reading_cost_tests.rs` holds how much these answers read.
+
 **Finding what was said** (`engine/find_said.rs`) is one search, for the person's Ctrl K (`GET /api/find?q=WORDS`) and
 for the agents' `search_sessions` ([messages.md](messages.md#reading-other-sessions)). The two differ only in what
 they may see. The person's looks through what they wrote, what agents said and asked, and the answers they picked, in

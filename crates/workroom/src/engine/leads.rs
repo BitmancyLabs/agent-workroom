@@ -775,7 +775,10 @@ impl Engine {
                 "note",
                 json!({"text": format!("Made the task “{title}” in {}. It starts by itself after others.", project["name"].as_str().unwrap_or("")), "task": id}),
             );
-            let waits = self.waits_view().remove(&id).unwrap_or(Value::Null);
+            let waits = self
+                .waits_view(&Default::default())
+                .remove(&id)
+                .unwrap_or(Value::Null);
             return Ok(format!(
                 "Made task {id} \u{201c}{title}\u{201d}. {}. It starts by itself, so do not start it again. You hear when its turn ends, or when it cannot start.",
                 waits["words"].as_str().unwrap_or("What it waited for is finished")
@@ -879,7 +882,7 @@ impl Engine {
             .collect();
         let source = format!("lead:{lead}");
         let (mut open, mut ended) = (Vec::new(), Vec::new());
-        let in_line = self.waits_view();
+        let in_line = self.waits_view(&waits::HoldsAll::default());
         let changes = self.who_changes_what(project_id);
         let attempts = self.open_attempts().unwrap_or_default();
         let shown = |t: &&Value| !attempts.contains(&t["id"].as_i64().unwrap_or(0));
