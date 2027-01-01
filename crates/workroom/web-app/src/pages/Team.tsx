@@ -17,6 +17,7 @@ import { EmptyState } from "@/components/workbench/empty-state";
 import { ErrorState, LoadingRows } from "@/components/workbench/load-state";
 import { logAction } from "@/components/workbench/log";
 import { useNarrowPlace } from "@/hooks/use-narrow";
+import { useScrollStop } from "@/hooks/use-scroll-stop";
 import { cn } from "@/lib/utils";
 import { Field, FormDialog, Refusal, TextInput } from "@/components/app/form";
 import { act, api, takenOut } from "../lib/api";
@@ -85,7 +86,9 @@ export default function TeamPage() {
   // A team chat opened by its address is drawn once it is known whose it is, and that organization is open (`useOrgOfPlace`).
   const row = open === null ? undefined : rooms.data?.rooms.find((r) => r.id === open);
   const known = !!here && (rooms.isError || (!!rooms.data && (!row || here.holdsOrg(row.org))));
-  const showList = !phone || open === null;
+  // With none made and none open, the empty page says so, and no list beside it says it again.
+  const none = open === null && rooms.isSuccess && list.length === 0;
+  const showList = !none && (!phone || open === null);
   // On a phone, and in a place as narrow as one, an open room is the whole view, as a task is: it fills the frame (`full`,
   // shell/PlaceView.tsx), its own head says where it is and leads back, and only what was said scrolls, so the box stays
   // in view.
@@ -101,7 +104,7 @@ export default function TeamPage() {
       purpose="Talk with several agents at once. @mention one to ask it, or write to all of them; they answer one at a time, and an agent can ask a teammate by @mentioning it.">
       {/* With a room open in a wider place the page fills the frame (`room`, shell/PlaceView.tsx): the list and the room
           take the height left, each scrolling on its own, so the room's box stays docked at the bottom. */}
-      <div className={whole ? "contents" : cn("grid min-h-0 gap-4",!phone && "grid-cols-[15rem_minmax(0,1fr)]", !phone && open !== null && "flex-1 grid-rows-[minmax(0,1fr)]")}>
+      <div className={whole ? "contents" : cn("grid min-h-0 gap-4", !phone && !none && "grid-cols-[15rem_minmax(0,1fr)]", !phone && open !== null && "flex-1 grid-rows-[minmax(0,1fr)]")}>
         {showList && (
           <nav aria-label="Team chats" className="flex min-h-0 flex-col gap-1 overflow-y-auto">
             {rooms.isError ? (
@@ -163,7 +166,7 @@ function RoomView({ id }: { id: number }) {
   // The window with the team's files: closed, open on the list (null), or on one of them.
   const [files, setFiles] = useState<{ file: string | null } | null>(null);
   const [aboutOpen, setAboutOpen] = useState(false);
-  const end = useRef<HTMLDivElement>(null);
+  const end = useRef<HTMLLIElement>(null), stop = useScrollStop<HTMLOListElement>();
   const count = v?.lines.length ?? 0;
   const asking = v?.agents.filter((a) => a.waits_for_person || a.asks_folder).map((a) => a.id).join() ?? "";
   useEffect(() => { end.current?.scrollIntoView({ block: "nearest" }); }, [count, asking]);
@@ -223,13 +226,13 @@ function RoomView({ id }: { id: number }) {
           </li>
         </ul>
       </header>
-      <ol id="room-lines" aria-live="polite"
-        className={cn("m-0 flex list-none flex-col gap-4 overflow-y-auto text-sm", phone ? "min-h-0 flex-1 px-3 py-3" : "min-h-32 flex-1 px-5 py-4")}>
+      <ol id="room-lines" {...stop} aria-label="What was said" aria-live="polite"
+        className={cn("m-0 flex list-none flex-col gap-4 overflow-y-auto text-sm focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring", phone ? "min-h-0 flex-1 px-3 py-3" : "min-h-32 flex-1 px-5 py-4")}>
         {v.lines.length === 0 ? (
           <li><EmptyState title="Nothing said yet" body="Write to everyone below, or start with @ and an agent’s handle to ask one of them." /></li>
         ) : v.lines.map((l) => <LineView key={l.id} l={l} there={there} onFile={(file) => setFiles({ file })} />)}
         {waiting.length > 0 && <RoomAsks agents={waiting} phone={phone} />}
-        <div ref={end} />
+        <li ref={end} aria-hidden />
       </ol>
       <div className={cn("flex flex-none flex-col gap-2 border-t", phone ? "px-3 pb-3 pt-2" : "px-5 pb-5 pt-3")}>
         <p id="room-status" role="status" className="m-0 flex min-h-9 flex-wrap items-center gap-2 text-xs text-muted-foreground">

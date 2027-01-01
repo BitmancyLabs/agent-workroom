@@ -6,6 +6,7 @@
 //! that has not ended, makes it wait again, and its end sets the list off anew.
 
 use super::*;
+use crate::marks::unquoted;
 
 impl Engine {
     /// The tasks a task blocks, by id: those it is linked to with `blocks`.
@@ -114,11 +115,8 @@ impl Engine {
         if blocked.is_empty() {
             return;
         }
-        let title = self
-            .row("tasks", task_id)
-            .ok()
-            .and_then(|t| t["title"].as_str().map(str::to_string))
-            .unwrap_or_default();
+        let task = self.row("tasks", task_id);
+        let title = task.map_or(String::new(), |t| unquoted(&self.title_for_agents(&t)));
         for b in blocked {
             let Ok(row) = self.row("tasks", b) else {
                 continue;

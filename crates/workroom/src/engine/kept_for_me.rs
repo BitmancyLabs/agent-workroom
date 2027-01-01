@@ -12,6 +12,8 @@
 //! - **A limit holds only the turns that draw on it** ([`draws`]): one that no turn of an agent uses is not kept here at
 //!   all, and one model's own holds the turns on that model and those whose model is not known.
 //! - **No agent program is named here.** What each says of its limits is read in its own file of `plan_usage/`.
+//! - **A held turn may go on with the next account** (`agent.kept_goes_on`). What holds it ([`Engine::kept_back`]) is asked as
+//!   ever, so the person still sends it on its own account; where it may go is another question ([`Engine::kept_goes_on`]).
 
 use super::accounts::{usage_of, Afresh};
 use super::*;
@@ -28,8 +30,10 @@ pub(super) struct Looks {
     last: HashMap<String, i64>,
     /// How often an account's rows were made void: an answer to a question from before that is of the sign-in before.
     void: u64,
-    /// What held the turn of each task in line when the line was last looked along.
-    held: HashMap<i64, KeptBack>,
+    /// What held the turn of each task in line when that was last looked along, and whether it goes on elsewhere.
+    held: HashMap<i64, (KeptBack, bool)>,
+    /// The accounts that refused a turn of a task which was to go on with them (`turn/moving.rs`), the last one last.
+    passed: HashMap<i64, Vec<String>>,
     /// What the turns of each account said of its plan: only shown, and nothing here goes by it
     /// (`plan_usage/from_turn.rs`). It is here because a new sign-in makes it void with the rest.
     in_turns: HashMap<String, plan_usage::from_turn::Said>,
@@ -38,9 +42,9 @@ pub(super) struct Looks {
 /// A limit of an account that is past the part the person keeps, and until when it holds.
 #[derive(Clone, Debug)]
 pub(super) struct KeptBack {
-    limit: String,
-    used: f64,
-    keep: u64,
+    pub limit: String,
+    pub used: f64,
+    pub keep: u64,
     until: i64,
     /// It resets then, as its program said.
     resets: bool,
@@ -50,10 +54,8 @@ impl KeptBack {
     /// Why a turn waits and until when, for a person; `name` is what they call the account.
     pub(super) fn why(&self, name: &str) -> String {
         format!(
-            "you keep the last {}% of {name} for yourself, and its “{}” is {}% used. It starts by itself {}",
-            self.keep,
-            self.limit,
-            self.used,
+            "you {}. It starts by itself {}",
+            self.past(name),
             self.starts()
         )
     }
@@ -66,6 +68,14 @@ impl KeptBack {
             self.keep,
             self.used,
             self.starts()
+        )
+    }
+
+    /// What is past the mark, after "you".
+    pub(super) fn past(&self, name: &str) -> String {
+        format!(
+            "keep the last {}% of {name} for yourself, and its “{}” is {}% used",
+            self.keep, self.limit, self.used
         )
     }
 
@@ -192,9 +202,56 @@ impl Engine {
             .max_by_key(|k| k.until)
     }
 
-    /// The limit that holds the turn of a task that waits in line, for whoever asks from below the line itself: as the
-    /// line found it last, which knows the agent that takes the turn.
+    /// Where a turn that nobody asked for goes on when a kept part would hold it on `own`: the next account that can run it, is
+    /// not past its kept part and did not refuse it. Where `own` rests, the one that takes over is asked about. None: waits.
+    pub(super) fn kept_goes_on(&self, task_id: i64, own: &str, model: &str) -> Option<rest::Moved> {
+        let agents = self.agents();
+        if !agents.kept_goes_on || self.is_side(task_id) {
+            return None;
+        }
+        // Another program does not take the model along (`who_runs.rs`).
+        let program = |a: &str| budgets::agent_of_account(&agents, a).map(who_runs::program_of);
+        let same = |a: &str| program(a) == program(own);
+        let kept_on = |a: &str| self.kept_back(a, if same(a) { model } else { "" });
+        let first = match self.can_run(own) {
+            true => own.to_string(),
+            false => self.fallback_from(own, task_id)?,
+        };
+        let kept = kept_on(&first)?;
+        let passed = self.passed_over(task_id);
+        let can = |a: &str| self.can_run(a) && !passed.contains(&a.into()) && kept_on(a).is_none();
+        Some(rest::Moved {
+            from: own.to_string(),
+            to: self.fallbacks(own, task_id, can)?.into_iter().next()?,
+            until: self.resting(own).map(|(until, _)| until),
+            kept: (first == own).then_some(kept),
+            back: false,
+        })
+    }
+
+    pub(super) fn passed_over(&self, task_id: i64) -> Vec<String> {
+        let looks = lock(&self.plan_looks);
+        looks.passed.get(&task_id).cloned().unwrap_or_default()
+    }
+
+    /// An account refused the task's turn; or, with none, that turn has started or is not in the line any more.
+    pub(super) fn pass_over(&self, task_id: i64, account: Option<&str>) {
+        let passed = &mut lock(&self.plan_looks).passed;
+        match account {
+            Some(account) => passed.entry(task_id).or_default().push(account.into()),
+            None => drop(passed.remove(&task_id)),
+        }
+    }
+
+    /// [`Engine::held_in_line`] where the turn waits for the reset, for a sender who is told of it: else it waits for room.
     pub(super) fn kept_in_line(&self, task_id: i64) -> Option<KeptBack> {
+        let (kept, goes) = self.held_in_line(task_id)?;
+        (!goes).then_some(kept)
+    }
+
+    /// The limit that holds the turn of a task that waits in line, for whoever asks from below the line itself: as the
+    /// line found it last, which knows the agent that takes the turn. And whether it goes on with another account.
+    pub(super) fn held_in_line(&self, task_id: i64) -> Option<(KeptBack, bool)> {
         let row = self.db(|c| {
             let sql = "SELECT * FROM turn_line WHERE task_id = ?1 AND now = 0";
             db::one(c, sql, params![task_id])
@@ -204,10 +261,10 @@ impl Engine {
     }
 
     /// The line found that this holds the task's turn, or that nothing of a plan does.
-    pub(super) fn kept_found(&self, task_id: i64, kept: Option<&KeptBack>) {
+    pub(super) fn kept_found(&self, task_id: i64, kept: Option<(KeptBack, bool)>) {
         let held = &mut lock(&self.plan_looks).held;
         match kept {
-            Some(kept) => held.insert(task_id, kept.clone()),
+            Some(kept) => held.insert(task_id, kept),
             None => held.remove(&task_id),
         };
     }

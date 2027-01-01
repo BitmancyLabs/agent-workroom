@@ -71,17 +71,18 @@ impl Engine {
 
     /// Take a waiting message back: it is not sent. Its words are given back, for the page to put in the box.
     pub fn queued_drop(&self, task_id: i64, id: i64) -> R<Value> {
+        // Where a turn took it just now, that turn has its words too: nothing of it is given back.
         let row = self.db(|c| {
-            db::one(
-                c,
-                "SELECT text FROM queued WHERE id = ?1 AND task_id = ?2",
-                params![id, task_id],
-            )
+            let sql = "SELECT id FROM queued WHERE id = ?1 AND task_id = ?2";
+            match db::one(c, sql, params![id, task_id])? {
+                Some(_) => take_queued(c, id),
+                None => Ok(None),
+            }
         })?;
         let Some(row) = row else {
             return Err(no(404, "that message is not waiting any more"));
         };
-        self.db(|c| db::exec(c, "DELETE FROM queued WHERE id = ?1", params![id]))?;
+        self.told_first_stays(task_id, &Extra::whole_in(&row).preface);
         self.line_message_dropped(task_id)?;
         self.happened(
             "person",
@@ -114,7 +115,8 @@ impl Engine {
         order.remove(at);
         let to = usize::try_from(to).unwrap_or(usize::MAX).min(order.len());
         order.insert(to, id);
-        self.db(|c| {
+        let held_until = self.held_until(task_id, false);
+        let placed = self.db(|c| {
             for (i, q) in order.iter().enumerate() {
                 db::exec(
                     c,
@@ -122,8 +124,11 @@ impl Engine {
                     params![i as i64 + 1, q, task_id],
                 )?;
             }
-            Ok(())
+            place_to_first(c, task_id, held_until)
         })?;
+        if placed > 0 {
+            self.line_soon();
+        }
         self.happened(
             "person",
             "prompt.queue.move",
@@ -229,8 +234,14 @@ impl Engine {
         first: i64,
         waits: bool,
     ) -> R<Option<Value>> {
+        let held_until = self.held_until(task_id, waits);
+        self.db(|c| next_queued(c, task_id, first, held_until))
+    }
+
+    /// Up to when a message was written that [`Engine::next_message`] holds back; none where it holds back none.
+    fn held_until(&self, task_id: i64, waits: bool) -> Option<i64> {
         let last = self.last_author_turn(task_id).unwrap_or(Value::Null);
-        let held_until = if waits {
+        if waits {
             Some(i64::MAX)
         } else if last.is_null() || last["state"] == "done" {
             None
@@ -238,8 +249,7 @@ impl Engine {
             // 0 where the end was not kept: then all of it is held back.
             let ended = last["ended_ts"].as_i64().filter(|ts| *ts > 0);
             Some(ended.unwrap_or(i64::MAX))
-        };
-        self.db(|c| next_queued(c, task_id, first, held_until))
+        }
     }
 
     fn send_waiting(self: &Arc<Self>, task_id: i64, from_line: Option<(i64, &str)>) {
@@ -290,6 +300,10 @@ impl Engine {
         if let Some(unread) = self.unread_for_turn(&task, writer::Ask::Nothing, "person") {
             self.say_unread(task_id, &unread);
             if let Some((_, preface)) = from_line {
+                // Where that can't be read, the next look asks again.
+                let Ok(preface) = self.kept_with_message(task_id, preface) else {
+                    return;
+                };
                 self.save_once(
                     &format!("that a queued message of task {task_id} waits"),
                     |c| {
@@ -315,6 +329,7 @@ impl Engine {
 
     /// A waiting message could not go: the page puts its words, and the places it replies to, back in the box.
     fn message_back(&self, task_id: i64, why: &str, text: &str, extra: &Extra) {
+        self.told_first_stays(task_id, &extra.preface);
         let mut note = json!({"text": format!("A waiting message could not be sent: {why}. It is back in the box."), "error": true, "text_back": text});
         if !extra.marks.is_empty() {
             note["marks_back"] = extra.marks_stored();
@@ -323,7 +338,12 @@ impl Engine {
     }
 
     /// Send this message, that waits in a task at rest, as whoever wrote it.
-    fn send_now(self: &Arc<Self>, task: &Value, next: &Value, from_line: Option<(i64, &str)>) {
+    pub(in crate::engine) fn send_now(
+        self: &Arc<Self>,
+        task: &Value,
+        next: &Value,
+        from_line: Option<(i64, &str)>,
+    ) {
         let task_id = task["id"].as_i64().unwrap_or(0);
         let id = next["id"].as_i64().unwrap_or(0);
         let mut extra = Extra::whole_in(next);
@@ -358,18 +378,19 @@ impl Engine {
         }
         // The message leaves the line as its turn begins (`begin_turn_with`), not before.
         extra.queued = Some(id);
-        if let Some((_, preface)) = from_line {
-            extra.from_line = true;
-            // Else what the message was kept with, if anything.
-            if !preface.is_empty() {
-                extra.preface = preface.to_string();
-            }
-        }
-        let told = self.choice_with_message(task_id, &mut extra);
+        // What the message was kept with joins it below, with what others that wait were.
+        extra.preface = from_line.map_or("", |(_, preface)| preface).to_string();
+        extra.from_line = from_line.is_some();
+        // Where that can't be read, the message waits as it is for the next look.
+        let Ok(first) = self.with_told_first(task_id, &text, &mut extra) else {
+            return;
+        };
+        let told = self.choice_with_message(task_id, &text, &mut extra);
         let started = self.author_session(task_id).and_then(|s| {
             self.begin_turn_with(s["id"].as_i64().unwrap_or(0), &text, "person", extra)
         });
         if let Ok(turn) = started {
+            self.first_was_told(task_id, turn, &first);
             self.choice_went(task_id, turn, told);
         }
         if let Err(e) = started {
@@ -441,6 +462,20 @@ fn next_queued(
          AND (now = 1 OR rest = 1 OR id = ?2 OR ?3 IS NULL OR created_ts > ?3) \
          ORDER BY now DESC, id = ?2 DESC, pos, id LIMIT 1",
         params![task_id, first, held_until],
+    )
+}
+
+/// The waiting messages were put in another order: a place in the line that is for one of them is for the first now that
+/// goes by itself, as [`next_queued`] has it; the one it was for does. How many places that changed.
+fn place_to_first(c: &Connection, task_id: i64, held_until: Option<i64>) -> Result<usize, String> {
+    db::exec(
+        c,
+        "UPDATE turn_line SET queued = f.id FROM (SELECT q.id FROM queued q JOIN turn_line l ON l.task_id = q.task_id \
+           WHERE q.task_id = ?1 AND (q.held = 0 OR q.now = 1) \
+           AND (q.now = 1 OR q.rest = 1 OR q.id = l.queued OR ?2 IS NULL OR q.created_ts > ?2) \
+           ORDER BY q.pos, q.id LIMIT 1) AS f \
+         WHERE task_id = ?1 AND how = 'message' AND queued <> f.id",
+        params![task_id, held_until],
     )
 }
 

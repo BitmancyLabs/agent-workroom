@@ -43,6 +43,10 @@ use crate::workflows::{self, Schedule};
 /// How late a firing may be and still happen. Later than this it is let pass.
 pub(crate) const GRACE: i64 = 5 * 60;
 
+/// How much a clock may be put back in all, since a schedule's time fired, for that time to stay done. After more it was
+/// a wrong clock that the time fired by, and the right time is still to come.
+const PUT_BACK: i64 = 15 * 60;
+
 /// What coming into a step does to an item: `starts` when its `enter` list does work (an agent, a command, a move,
 /// new items), `asks` when it only waits for the person, `nothing` when it has none.
 fn then_of(step: Option<&workflows::Step>) -> &'static str {
@@ -72,7 +76,7 @@ pub(super) struct Intake {
     timers: HashMap<String, Timer>,
     /// Schedules whose last firing was skipped for an item that has not ended: the skip is recorded once.
     skipping: HashSet<String>,
-    counters: hooks::Counters,
+    pub(super) counters: hooks::Counters,
 }
 
 /// When a schedule fires next, and for which cron line and zone that was worked out.
@@ -82,6 +86,23 @@ struct Timer {
     next: Option<i64>,
     /// The last time that was let pass, when one was.
     missed: Option<i64>,
+    /// What the clock said at the last look, and the time that fired last: it fires no more.
+    seen: i64,
+    done: Option<i64>,
+    /// How much was taken back from the clock since then, all corrections together.
+    back: i64,
+}
+
+impl Timer {
+    /// The clock was put back: the next time is worked out from what it says now. A time that fired does not fire
+    /// again when only a little was taken back; after more, the clock was wrong when it fired. One that was only let
+    /// pass is still to come.
+    fn clock_went_back(&mut self, now: i64, next_after: impl Fn(i64) -> Option<i64>) {
+        self.back += self.seen - now;
+        self.done = self.done.filter(|_| self.back <= PUT_BACK);
+        self.next = next_after(self.done.map_or(now, |done| done.max(now)));
+        self.missed = self.missed.filter(|missed| *missed <= now);
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -92,34 +113,45 @@ enum Due {
 }
 
 /// One look at the clock for one schedule. A schedule seen for the first time, or whose line changed, gets its
-/// next time from now on: nothing before now is owed.
+/// next time from now on: nothing before now is owed. Of several times that passed since the last look, the newest
+/// fires when it is no older than `GRACE`, and the others are let pass.
 fn look(
     timer: &mut Option<Timer>,
     spec: &str,
     now: i64,
     next_after: impl Fn(i64) -> Option<i64>,
 ) -> Due {
-    match timer {
-        Some(t) if t.spec == spec => match t.next {
-            Some(at) if at <= now => {
-                t.next = next_after(now);
-                if now - at > GRACE {
-                    t.missed = Some(at);
-                    Due::Missed(at)
-                } else {
-                    Due::Fire(at)
-                }
-            }
-            _ => Due::No,
-        },
-        _ => {
-            *timer = Some(Timer {
-                spec: spec.to_string(),
-                next: next_after(now),
-                missed: None,
-            });
-            Due::No
-        }
+    let Some(t) = timer.as_mut().filter(|t| t.spec == spec) else {
+        *timer = Some(Timer {
+            spec: spec.to_string(),
+            next: next_after(now),
+            missed: None,
+            seen: now,
+            done: None,
+            back: 0,
+        });
+        return Due::No;
+    };
+    if now < t.seen {
+        t.clock_went_back(now, &next_after);
+    }
+    t.seen = now;
+    let Some(at) = t.next.filter(|at| *at <= now) else {
+        return Due::No;
+    };
+    let later = |t: &i64| next_after(*t).filter(|next| *next <= now);
+    let newest = std::iter::successors(later(&at.max(now - GRACE - 1)), later)
+        .last()
+        .unwrap_or(at);
+    t.next = next_after(now);
+    if newest > at || now - at > GRACE {
+        t.missed = Some(at);
+    }
+    if now - newest > GRACE {
+        Due::Missed(at)
+    } else {
+        (t.done, t.back) = (Some(newest), 0);
+        Due::Fire(newest)
     }
 }
 
@@ -616,7 +648,7 @@ impl Engine {
     }
 
     /// Write a hook's table to the settings file, or take it out, and say so in the record.
-    fn hook_save(&self, id: &str, new: Option<&HookText>, action: &str) -> R<()> {
+    pub(super) fn hook_save(&self, id: &str, new: Option<&HookText>, action: &str) -> R<()> {
         // The organization's files first, then the settings file, as every change that needs both takes them: its workflow
         // is not given to another workspace between this look and the save (`given.rs`).
         let _files = lock(&agents_page::SAVING_ORG_FILES);
@@ -641,6 +673,8 @@ impl Engine {
                     ),
                 ))
             }
+            // A key left by a hook of this name that was taken out of the file by hand is not this one's.
+            ("hook.add", None) => hooks::remove_key(&self.home, id),
             ("hook.change" | "hook.remove", None) => return Err(not_found("hook", id)),
             _ => {}
         }
@@ -683,8 +717,6 @@ impl Engine {
         }
         let hook = self.hook_from(body, None)?;
         self.hook_save(&id, Some(&hook), "hook.add")?;
-        // A key left by a hook of this name that was taken out of the file by hand is not this one's.
-        hooks::remove_key(&self.home, &id);
         self.emit(0, 0, "state", json!({"hook": id}));
         Ok(json!({"ok": true, "hook": self.hook_json(&id, &hook)}))
     }
@@ -771,17 +803,14 @@ impl Engine {
         }))
     }
 
-    /// `POST /hooks/ID`: a request from outside. Gives the answer's status and body. See the head of this file
-    /// for what is promised; the order here is the order of the guards.
-    pub fn hook_receive(
+    /// The hook and the time of a request its key signed, by what holds now; else the refusal, counted. It came at `at`.
+    fn hook_let_in(
         &self,
         id: &str,
-        msg_id: Option<&str>,
-        timestamp: Option<&str>,
-        signatures: Option<&str>,
+        (msg_id, timestamp, signatures): (Option<&str>, Option<&str>, Option<&str>),
         body: &[u8],
-    ) -> (u16, Value) {
-        let at = now();
+        at: i64,
+    ) -> Result<(HookText, i64), (u16, Value)> {
         let hook = Some(id)
             .filter(|id| hooks::id_ok(id))
             .and_then(|id| self.agents().hooks.get(id).cloned());
@@ -790,11 +819,11 @@ impl Engine {
         let refuse = |why: &'static str| {
             lock(&self.intake).counters.refused(name, why, at);
             // The same words whatever was wrong: a sender without the key learns nothing from them.
-            (401, json!({"error": "not taken"}))
+            Err((401, json!({"error": "not taken"})))
         };
         if body.len() > hooks::MAX_BODY {
             lock(&self.intake).counters.refused(name, "too large", at);
-            return (413, json!({"error": "the request is too large"}));
+            return Err((413, json!({"error": "the request is too large"})));
         }
         let Some(hook) = hook else {
             return refuse("no such hook");
@@ -808,6 +837,24 @@ impl Engine {
             Err(Bad::Time) => return refuse("time"),
             Err(Bad::Signature) => return refuse("signature"),
         };
+        Ok((hook, sent))
+    }
+
+    /// `POST /hooks/ID`: a request from outside. Gives the answer's status and body. See the head of this file
+    /// for what is promised; the order here is the order of the guards.
+    pub fn hook_receive(
+        &self,
+        id: &str,
+        msg_id: Option<&str>,
+        timestamp: Option<&str>,
+        signatures: Option<&str>,
+        body: &[u8],
+    ) -> (u16, Value) {
+        let at = now();
+        let look = || self.hook_let_in(id, (msg_id, timestamp, signatures), body, at);
+        if let Err(refused) = look() {
+            return refused;
+        }
         // Only a request signed with the hook's key counts toward its limit, so that requests without the key,
         // however many, never keep the real sender out.
         if !lock(&self.intake).counters.admit(id, at) {
@@ -821,6 +868,11 @@ impl Engine {
         // From here on the sender holds the key. One request at a time: the look for its id and the making of
         // its item are one step.
         let _one = lock(&self.firing);
+        // What holds now lets it in and says where its item goes: the key or the hook may have changed while it waited.
+        let (hook, sent) = match look() {
+            Ok(now) => now,
+            Err(refused) => return refused,
+        };
         // This request's own, it may be, which goes together with the id it was taken under.
         if self.unsaved.waits(new_task::NOT_MADE) {
             let why =
@@ -992,5 +1044,139 @@ mod tests {
         // The line was changed in its file: the next time is worked out again, and nothing is owed.
         assert_eq!(look(&mut timer, "b", noon + 9 * 3600, next), Due::No);
         assert_eq!(timer.as_ref().unwrap().next, Some(noon + 10 * 3600));
+    }
+
+    /// docs/workflows.md: a time is let pass when it "is more than five minutes old when it next looks".
+    #[test]
+    fn after_a_sleep_a_time_of_two_minutes_ago_fires_though_older_ones_passed() {
+        let line = Cron::parse("0 9 * * *").unwrap();
+        let next = |t: i64| line.next_after(t, &jiff::tz::TimeZone::UTC);
+        let nine = |day| cron::utc(2026, 3, day, 9, 0);
+        let mut timer = None;
+        // Seen on Friday; the lid is closed until Monday, 09:02.
+        assert_eq!(look(&mut timer, "a", nine(6) + 3600, next), Due::No);
+        assert_eq!(
+            look(&mut timer, "a", nine(9) + 120, next),
+            Due::Fire(nine(9))
+        );
+        assert_eq!(timer.as_ref().unwrap().next, Some(nine(10)));
+    }
+
+    /// The machine began with a clock two hours ahead (one kept in local time), which was put right a minute later.
+    #[test]
+    fn a_clock_that_was_ahead_and_is_put_right_does_not_skip_the_days_time() {
+        let line = Cron::parse("0 9 * * *").unwrap();
+        let next = |t: i64| line.next_after(t, &jiff::tz::TimeZone::UTC);
+        let nine = cron::utc(2026, 3, 9, 9, 0);
+        let mut timer = None;
+        // It is 08:30, and the clock says 10:30.
+        assert_eq!(look(&mut timer, "a", nine + 5400, next), Due::No);
+        assert_eq!(look(&mut timer, "a", nine - 1740, next), Due::No);
+        assert_eq!(look(&mut timer, "a", nine + 3, next), Due::Fire(nine));
+    }
+
+    /// A clock that is put right by seconds, as every machine's is now and then, does nothing twice and forgets nothing.
+    #[test]
+    fn a_small_correction_of_the_clock_fires_nothing_twice() {
+        let line = Cron::parse("0 9 * * *").unwrap();
+        let next = |t: i64| line.next_after(t, &jiff::tz::TimeZone::UTC);
+        let nine = |day| cron::utc(2026, 3, day, 9, 0);
+        let mut timer = None;
+        assert_eq!(look(&mut timer, "a", nine(9) - 60, next), Due::No);
+        assert_eq!(look(&mut timer, "a", nine(9) - 70, next), Due::No);
+        assert_eq!(look(&mut timer, "a", nine(9) + 1, next), Due::Fire(nine(9)));
+        for after in [-20, -25, 2, -1, 4] {
+            assert_eq!(look(&mut timer, "a", nine(9) + after, next), Due::No);
+            assert_eq!(timer.as_ref().unwrap().next, Some(nine(10)));
+        }
+    }
+
+    /// What counts is how much the clock was put back in all, and not how far it is before the time that fired.
+    #[test]
+    fn corrections_one_after_another_fire_nothing_twice_until_they_are_a_wrong_clock_put_right() {
+        let line = Cron::parse("0 9 * * *").unwrap();
+        let next = |t: i64| line.next_after(t, &jiff::tz::TimeZone::UTC);
+        let nine = cron::utc(2026, 3, 9, 9, 0);
+        let fired = || {
+            let mut timer = None;
+            assert_eq!(look(&mut timer, "a", nine - 60, next), Due::No);
+            assert_eq!(look(&mut timer, "a", nine + 2, next), Due::Fire(nine));
+            timer
+        };
+        let mut timer = fired();
+        for after in [-200, -400, 2, -400, 3] {
+            assert_eq!(look(&mut timer, "a", nine + after, next), Due::No, "twice");
+        }
+        // Half an hour at once, or in steps: it fired by a wrong clock.
+        for steps in [&[-1800][..], &[-600, -1200, -1800]] {
+            let mut timer = fired();
+            for after in steps {
+                assert_eq!(look(&mut timer, "a", nine + after, next), Due::No);
+            }
+            assert_eq!(look(&mut timer, "a", nine + 1, next), Due::Fire(nine));
+        }
+    }
+
+    /// Times let pass by a clock that was far ahead were not missed: they are still to come.
+    #[test]
+    fn what_a_clock_that_was_ahead_let_pass_is_not_missed_once_it_is_put_right() {
+        let line = Cron::parse("0 9 * * *").unwrap();
+        let next = |t: i64| line.next_after(t, &jiff::tz::TimeZone::UTC);
+        let nine = cron::utc(2026, 3, 9, 9, 0);
+        let mut timer = None;
+        assert_eq!(look(&mut timer, "a", nine - 1800, next), Due::No);
+        assert_eq!(look(&mut timer, "a", nine + 5400, next), Due::Missed(nine));
+        assert_eq!(look(&mut timer, "a", nine - 1740, next), Due::No);
+        assert_eq!(timer.as_ref().unwrap().next, Some(nine));
+        assert_eq!(timer.as_ref().unwrap().missed, None);
+        assert_eq!(look(&mut timer, "a", nine + 3, next), Due::Fire(nine));
+    }
+
+    /// The same where it is put right to a few minutes before the time, which did not fire and so is not done.
+    #[test]
+    fn a_time_let_pass_by_a_wrong_clock_fires_also_when_it_is_put_right_shortly_before() {
+        let line = Cron::parse("0 9 * * *").unwrap();
+        let next = |t: i64| line.next_after(t, &jiff::tz::TimeZone::UTC);
+        let nine = cron::utc(2026, 3, 9, 9, 0);
+        let mut timer = None;
+        assert_eq!(look(&mut timer, "a", nine - 300, next), Due::No);
+        assert_eq!(look(&mut timer, "a", nine + 3600, next), Due::Missed(nine));
+        assert_eq!(look(&mut timer, "a", nine - 200, next), Due::No);
+        let t = timer.clone().unwrap();
+        assert_eq!((t.next, t.missed), (Some(nine), None), "still to come");
+        assert_eq!(look(&mut timer, "a", nine + 3, next), Due::Fire(nine));
+    }
+
+    /// Of several times within the five minutes the newest fires, once, and the rest are let pass.
+    #[test]
+    fn of_several_recent_times_only_the_newest_fires() {
+        let line = Cron::parse("* * * * *").unwrap();
+        let next = |t: i64| line.next_after(t, &jiff::tz::TimeZone::UTC);
+        let noon = cron::utc(2026, 3, 2, 12, 0);
+        let mut timer = None;
+        assert_eq!(look(&mut timer, "a", noon - 30, next), Due::No);
+        let woke = noon + 3600 + 10;
+        assert_eq!(look(&mut timer, "a", woke, next), Due::Fire(noon + 3600));
+        assert_eq!(timer.as_ref().unwrap().missed, Some(noon));
+        assert_eq!(look(&mut timer, "a", woke + 5, next), Due::No);
+    }
+
+    /// The hour that comes twice in autumn: the clock the machine counts by does not go back in it.
+    #[test]
+    fn a_time_in_the_hour_that_comes_twice_fires_once() {
+        let line = Cron::parse("30 2 * * *").unwrap();
+        let Ok(tz) = cron::zone("Europe/Berlin") else {
+            return;
+        };
+        let next = |t: i64| line.next_after(t, &tz);
+        // 02:30 in summer time; an hour later the clocks on the wall say 02:30 again.
+        let first = cron::utc(2026, 10, 25, 0, 30);
+        let mut timer = None;
+        assert_eq!(look(&mut timer, "a", first - 60, next), Due::No);
+        assert_eq!(look(&mut timer, "a", first + 2, next), Due::Fire(first));
+        assert_eq!(look(&mut timer, "a", first + 3602, next), Due::No);
+        // A small correction within it changes nothing.
+        assert_eq!(look(&mut timer, "a", first + 3590, next), Due::No);
+        assert_eq!(look(&mut timer, "a", first + 3610, next), Due::No);
     }
 }

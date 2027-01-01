@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "17:20",
+  "kind": "improved",
+  "title": "What a webhook sends waits for you first",
+  "body": "When a webhook makes an item and it waits for you to let it in, no agent sees what it says before you do. The project's coordinator is not started by it, and knows only that an item waits for you. Once you let it in, the coordinator hears of it as of any other.",
+  "open": "",
+  "moved": []
+}

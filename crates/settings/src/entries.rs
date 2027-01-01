@@ -40,10 +40,16 @@ pub(super) fn text(v: &str) -> Item {
     }
 }
 
-/// Write one key of a table, or (`Item::None`) take it out.
-pub(super) fn set(table: &mut dyn TableLike, key: &str, new: Item) {
+/// Write one key of a table, or (`Item::None`) take it out with its line. Of a line that is there only the value changes:
+/// what the person wrote above it and beside it stays (an `insert` would drop what is above).
+pub(super) fn set(table: &mut dyn TableLike, key: &str, mut new: Item) {
     if new.is_none() {
         table.remove(key);
+    } else if let Some(was) = table.get_mut(key) {
+        if let (Some(was), Some(new)) = (was.as_value(), new.as_value_mut()) {
+            *new.decor_mut() = was.decor().clone();
+        }
+        *was = new;
     } else {
         table.insert(key, new);
     }

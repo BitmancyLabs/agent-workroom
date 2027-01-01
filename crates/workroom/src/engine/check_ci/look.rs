@@ -4,7 +4,7 @@
 
 use super::again::Again;
 use super::runs::{cancelled_words, failed_apart, not_again, runs_of, verdict, RUNS_JQ};
-use super::runs::{workflow_run, workflow_runs, Run};
+use super::runs::{workflow_run, workflow_runs, Run, FAILED};
 use super::words::kept_of;
 use super::*;
 
@@ -17,6 +17,9 @@ pub(in crate::engine) enum CiStands {
     Failed(String, String, String),
     /// These failed, and GitHub was asked to run them once more.
     Again(Again),
+    /// In GitHub's line for merging: these failed, and no line of them names a file the work changes; and their lines.
+    /// Both are empty where the line's time was up and no job had failed.
+    Unnamed(String, String),
     /// All passed, the second time.
     Passed,
     /// All has ended, and nothing failed but for jobs that were cancelled there: which, for the person.
@@ -34,6 +37,10 @@ pub(in crate::engine) enum CiTime<'a> {
     First(&'a [String], i64),
     /// The second, of what this was asked for.
     Second(&'a Again),
+    /// One in GitHub's line for merging, which is over there: nothing is run once more, and it is only asked whether what
+    /// failed names one of these files, where they are known. `true`: the line's time was up, so what still runs is not
+    /// waited for.
+    Line(Option<&'a [String]>, bool),
 }
 
 impl Engine {
@@ -71,10 +78,11 @@ impl Engine {
             ".workflow_runs[] | .status",
         )?;
         let others = ask(format!("commits/{commit}/status?"), ".statuses[] | .state")?;
-        if runs.iter().any(|r| !r.2.ended())
+        let late = matches!(time, CiTime::Line(_, true));
+        let goes_on = runs.iter().any(|r| !r.2.ended())
             || made.lines().any(|l| l.trim() != "completed")
-            || others.lines().any(|l| l.trim() == "pending")
-        {
+            || others.lines().any(|l| l.trim() == "pending");
+        if goes_on && !late {
             return Ok(CiStands::Runs);
         }
         let not_well = |l: &str| ["failure", "error"].contains(&l.trim());
@@ -89,14 +97,22 @@ impl Engine {
             if second.is_some() && !elsewhere && verdict(&runs).0 == "passed" {
                 return Ok(CiStands::Passed);
             }
+            // Another service can say so in a check of its own too.
+            let theirs = |r: &Run| workflow_run(r).is_none() && FAILED.contains(&r.3.as_str());
+            if late && !elsewhere && !runs.iter().any(theirs) {
+                return Ok(CiStands::Unnamed(String::new(), String::new()));
+            }
             let cancelled = cancelled_words(&runs, &jobs).filter(|_| !elsewhere);
             return Ok(cancelled.map_or(CiStands::NoJob, CiStands::Cancelled));
         }
         // Another service's failure would stay, and one of whose lines nothing is read may be the change's.
         let (files, project_id) = match time {
             CiTime::First(files, id) if !elsewhere && own.len() <= 6 => (Some(files), id),
+            CiTime::Line(files, _) if !elsewhere && own.len() <= 6 => (files, 0),
             _ => (None, 0),
         };
+        let names: Vec<&str> = own.iter().map(|r| r.1.as_str()).collect();
+        let names = clip(&names.join(", "), 200);
         let mut again = files.is_some();
         let mut said = String::new();
         for (n, run) in own.iter().take(6).enumerate() {
@@ -108,7 +124,11 @@ impl Engine {
             again = again && files.is_some_and(|f| not_again(&name, Some(&words), f).is_none());
             said.push_str(&format!("{line}{words}\n"));
         }
+        let said = kept_of(&redact(&said));
         let mut why_not = String::new();
+        if again && matches!(time, CiTime::Line(..)) {
+            return Ok(CiStands::Unnamed(names, said));
+        }
         if again {
             let ids = workflow_runs(jobs.iter());
             let times = self.ci_times((dir, gh), (owner, repo), &ids);
@@ -121,11 +141,6 @@ impl Engine {
                 why_not = format!("Not run once more: GitHub did not take the ask. {last}");
             }
         }
-        let names: Vec<&str> = own.iter().map(|r| r.1.as_str()).collect();
-        Ok(CiStands::Failed(
-            clip(&names.join(", "), 200),
-            kept_of(&redact(&said)),
-            why_not,
-        ))
+        Ok(CiStands::Failed(names, said, why_not))
     }
 }

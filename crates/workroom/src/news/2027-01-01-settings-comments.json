@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "03:08",
+  "kind": "fixed",
+  "title": "Your notes in the settings file stay",
+  "body": "When you change a setting on the page, a comment you wrote beside it in the settings file now stays. And the daily backup keeps your goals and workspaces also while the settings file has a mistake in it.",
+  "open": "settings",
+  "moved": []
+}

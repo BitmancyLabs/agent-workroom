@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "02:53",
+  "kind": "fixed",
+  "title": "Schedules run after a long sleep",
+  "body": "When your computer wakes within five minutes after a schedule's time, that run now happens, also when it slept through earlier ones. And when the computer's clock was ahead and is put right, schedules go on at the right times instead of staying silent.",
+  "open": "triggers",
+  "moved": []
+}

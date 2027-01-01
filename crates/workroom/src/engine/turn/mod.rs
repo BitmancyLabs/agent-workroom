@@ -15,6 +15,7 @@ mod count;
 mod finish;
 mod keep_parts;
 mod keep_work;
+mod moving;
 mod spawn;
 mod stream;
 

@@ -37,6 +37,7 @@ RULES = [
     (ENGINE + "own_servers.rs", "flow:server_off flow:account_fallback"),
     (ENGINE + "server_off.rs", "flow:server_off flow:turn_line flow:account_fallback page:server-off"),
     (ENGINE + "turn/begin.rs", "flow:starts flow:turn_line flow:budgets flow:account_fallback flow:agent_switch"),
+    (ENGINE + "turn/moving.rs", "flow:kept_goes_on flow:kept_goes_on_refused flow:kept_goes_on_not_its_own flow:kept_goes_on_cut flow:kept_goes_on_rest"),
     (ENGINE + "turn/after.rs", "flow:account_limits flow:check_fix flow:messages flow:workflow_actions"),
     (ENGINE + "turn/count.rs", "flow:cut_use flow:budgets"),
     (ENGINE + "mod.rs", "flow:walk flow:live_stream flow:harder"),
@@ -98,6 +99,7 @@ RULES = [
     (ENGINE + "check_ci/*", "flow:check_ci flow:check_ci_again flow:check_ci_reads_on flow:check_ci_stretches flow:check_ci_waits "
                             "flow:finish_online_failed_twice page:check-ci-again"),
     (ENGINE + "check_fix.rs", "flow:quick_check flow:slow_calls"),
+    (ENGINE + "check_fix/*", "flow:check_fix flow:quick_check flow:slow_calls"),
     (ENGINE + "quick_check.rs", "flow:check_fix flow:own_words"),
     # A quick check made from the person's own sentences: Workroom's part, and the reader it puts in the project.
     (ENGINE + "own_words.rs", "flow:own_words_alone flow:own_words_between flow:own_words page:own-words"),
@@ -109,7 +111,7 @@ RULES = [
     (ENGINE + "parts/*", "flow:every_part page:every-part flow:check_fix"),
     (ENGINE + "verdict*", "flow:every_part page:every-part flow:check_fix"),
     *[(ENGINE + name, "flow:every_part") for name in (
-        "check.rs", "check_fix.rs", "quick_check.rs", "shell.rs", "setup.rs", "after_finish.rs", "actions/command.rs")],
+        "check.rs", "check_fix.rs", "check_fix/*", "quick_check.rs", "shell.rs", "setup.rs", "after_finish.rs", "actions/command.rs")],
     (ENGINE + "command_memory.rs", "flow:heavy_commands"),
     (ENGINE + "command_sandbox.rs", "flow:check_fix flow:task_setup flow:packages flow:venv_links flow:workflow_actions"),
     (ENGINE + "command_sandbox_tests.rs", "unit:workroom"),

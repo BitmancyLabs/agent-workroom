@@ -1690,8 +1690,8 @@ try {
     assert.deepEqual(log.map((l) => l[1]), ["/api/accounts", "/api/accounts/n1/key"]);
     assert.equal(log[0][2].offer, true);
     assert.equal(log[0][2].default, false);
-    // The key goes to its own request, not with the account.
-    assert.equal(log[0][2].key, undefined);
+    // The key goes to its own request, and is nowhere in the account's.
+    assert.equal(JSON.stringify(log[0][2]).includes("sk-test"), false);
     assert.equal(log[1][2].key, "sk-test");
   });
   await scene("an account saved with no change says nothing and closes; one changed sends only what differs", async () => {
@@ -1711,6 +1711,12 @@ try {
     const { calls } = fake([{ throw: { status: 409, message: "Items use this account.", api: { switch: { to: "Codex" } } } }]);
     const end = await saveRules.saveAccount({ ...asks, calls, form: f, chosen: { kind: "save", offer: false, useIt: false } });
     assert.deepEqual(end, { how: "in-use", words: "Items use this account.", to: "Codex" });
+    // A server's key typed in the same form is not sent before the question is answered: the account's request alone went.
+    const { calls: ck, log: lk } = fake([{ throw: { status: 409, message: "Items use this account.", api: { switch: { to: "Codex" } } } }]);
+    const asked = await saveRules.saveAccount({ ...asks, calls: ck, form: { ...f, password: "sk-typed" }, chosen: { kind: "save", offer: false, useIt: false } });
+    assert.equal(asked.how, "in-use");
+    assert.deepEqual(lk.map((l) => l[1]), ["/api/accounts/s1"]);
+    assert.equal(JSON.stringify(lk[0][2]).includes("sk-typed"), false);
     // Switch anyway: the account in place, as a fresh one.
     const { calls: c2, log } = fake([{ r: { said: "Switched.", account: { id: "s1", sign_in_command: null } } }]);
     const sw = await saveRules.saveAccount({ ...asks, calls: c2, form: f, chosen: { kind: "switch-anyway" } });
@@ -1728,24 +1734,92 @@ try {
     assert.equal(l3[0][2].label, "Mine (Codex)");
     assert.equal(l3[0][2].offer, true);
   });
-  // What the two of the question send when a server's key was typed in the same form: each sends the account's request
-  // alone, and the key goes with neither. This is what the code does today, said here so a change to it is seen.
-  await scene("a typed key with an account in use: each of the two sends the account's request alone, and the key is not sent", async () => {
+  // A server's key typed in the form of an account in use goes to the account that was saved, after it: the used one's
+  // own id for "Switch", the new account's for "Add", and never the one that was there.
+  await scene("a typed key with an account in use: each of the two saves the account, then sends the key to it alone", async () => {
     const start = formRules.formOf(serverAccount);
     const asks = { account: serverAccount, kinds, apis, start };
     const f = { ...start, model: "llama-4", password: "sk-typed" };
-    const { calls: c1, log: l1 } = fake([{ r: { said: "Switched.", account: { id: "s1", sign_in_command: null } } }]);
+    const { calls: c1, log: l1 } = fake([
+      { r: { said: "Switched.", account: { id: "s1", sign_in_command: null } } },
+      { r: { said: "Key kept.", usage: { ok: true } } },
+    ]);
     const sw = await saveRules.saveAccount({ ...asks, calls: c1, form: f, chosen: { kind: "switch-anyway" } });
     assert.equal(sw.how, "saved-with-words");
-    assert.deepEqual(l1.map((l) => l[1]), ["/api/accounts/s1"]);
-    assert.equal("key" in l1[0][2], false);
+    assert.deepEqual(l1.map((l) => l[1]), ["/api/accounts/s1", "/api/accounts/s1/key"]);
+    assert.equal(JSON.stringify(l1[0][2]).includes("sk-typed"), false);
     assert.equal(l1[0][2].model, "llama-4");
-    const { calls: c2, log: l2 } = fake([{ r: { said: "Added.", account: { id: "n2", sign_in_command: null } } }]);
+    assert.equal(l1[1][2].key, "sk-typed");
+    assert.equal(sw.words.keyNote, "Key kept.");
+    // Add instead: the key goes to the new account alone, not to the one that was there.
+    const { calls: c2, log: l2 } = fake([
+      { r: { said: "Added.", account: { id: "n2", sign_in_command: null } } },
+      { r: { said: "Key kept.", usage: { ok: true } } },
+    ]);
     const add = await saveRules.saveAccount({ ...asks, calls: c2, form: f, chosen: { kind: "add-instead" } });
     assert.equal(add.how, "saved-with-words");
-    assert.deepEqual(l2.map((l) => l[1]), ["/api/accounts"]);
-    assert.equal("key" in l2[0][2], false);
+    assert.deepEqual(l2.map((l) => l[1]), ["/api/accounts", "/api/accounts/n2/key"]);
+    assert.equal(JSON.stringify(l2[0][2]).includes("sk-typed"), false);
     assert.equal(l2[0][2].label, "My server (Model only)");
+    assert.equal(add.words.noKey, false);
+  });
+  await scene("a key the server refuses after an account in use was switched anyway is said, and the account is saved", async () => {
+    const start = formRules.formOf(serverAccount);
+    const asks = { account: serverAccount, kinds, apis, start, form: { ...start, model: "llama-4", password: "sk-bad" }, chosen: { kind: "switch-anyway" } };
+    const { calls, log } = fake([
+      { r: { said: "Switched.", account: { id: "s1", sign_in_command: null } } },
+      { r: { said: "The server didn’t take it.", usage: { password: "refused" } } },
+    ]);
+    const end = await saveRules.saveAccount({ ...asks, calls });
+    assert.equal(end.how, "saved-with-words");
+    assert.equal(end.words.modelNote, "The server didn’t take it.");
+    assert.equal(end.words.keyNote, null);
+    assert.deepEqual(log.map((l) => l[1]), ["/api/accounts/s1", "/api/accounts/s1/key"]);
+    // The same refusal with "Add": Workroom has the key still, so no "It has no key yet".
+    const added = await saveRules.saveAccount({ ...asks, chosen: { kind: "add-instead" }, calls: fake([{ r: { said: "Added.", account: { id: "n2", sign_in_command: null } } }, { r: { said: "The server didn’t take it.", usage: { password: "refused" } } }]).calls });
+    assert.equal(added.words.modelNote, "The server didn’t take it.");
+    assert.equal(added.words.noKey, false);
+    // The request for the key fails: nothing of it is kept, and the new account is said to have none yet.
+    const none = await saveRules.saveAccount({ ...asks, chosen: { kind: "add-instead" },
+      calls: fake([{ r: { said: "Added.", account: { id: "n3", sign_in_command: null } } }, { error: "not for this organization" }]).calls });
+    assert.equal(none.words.modelNote, "The account is saved, but its key was not kept: not for this organization");
+    assert.equal(none.words.noKey, true);
+  });
+  // An answer with no account of its own: no key is sent, and none is made up on the page.
+  await scene("a saved account the server names no id of keeps no key", async () => {
+    const start = formRules.formOf(serverAccount);
+    const { calls, log } = fake([{ r: { said: "Added." } }]);
+    const end = await saveRules.saveAccount({ account: serverAccount, kinds, apis, start, form: { ...start, password: "sk-typed" }, chosen: { kind: "add-instead" }, calls });
+    assert.deepEqual(log.map((l) => l[1]), ["/api/accounts"]);
+    assert.equal(end.words.modelNote, "The account is saved, but its key was not kept: Workroom did not say which account was saved.");
+    assert.equal(end.words.noKey, true);
+  });
+  // "Add" with a kept key and none typed: the account is added with no request of its own for a key, and the answer says
+  // it has none yet (the kept one stays with the account that was there).
+  await scene("an added account with no key typed says it has no key yet, with one request only", async () => {
+    const start = formRules.formOf(serverAccount);
+    const f = { ...start, model: "llama-4", keepPassword: true, password: "" };
+    const { calls, log } = fake([{ r: { said: "Added.", account: { id: "n2", sign_in_command: null } } }]);
+    const end = await saveRules.saveAccount({ account: serverAccount, kinds, apis, start, calls, form: f, chosen: { kind: "add-instead" } });
+    assert.equal(end.how, "saved-with-words");
+    assert.deepEqual(log.map((l) => l[1]), ["/api/accounts"]);
+    assert.equal(end.words.noKey, true);
+    assert.equal(end.words.keyNote, null);
+    assert.equal(end.words.modelNote, null);
+    // A server that asks for no key is not said to have none yet.
+    const none = await saveRules.saveAccount({ account: serverAccount, kinds, apis, start, form: { ...f, keepPassword: false }, chosen: { kind: "add-instead" }, calls: fake([{ r: { said: "Added.", account: { id: "n3", sign_in_command: null } } }]).calls });
+    assert.equal(none.words.noKey, false);
+  });
+  await scene("a model the server does not list is said by what the key's request answers", async () => {
+    const start = formRules.formOf(serverAccount);
+    const f = { ...start, model: "llama-9", password: "sk-typed" };
+    const { calls } = fake([
+      { r: { said: "", account: { id: "s1", sign_in_command: null } } },
+      { r: { said: "Key kept.", usage: { ok: true, model_listed: false, models: ["a"] } } },
+    ]);
+    const end = await saveRules.saveAccount({ form: f, account: serverAccount, kinds, apis, start, calls, chosen: { kind: "save", offer: false, useIt: false } });
+    assert.equal(end.how, "saved-with-words");
+    assert.match(end.words.modelNote, /does not list llama-9; it offers a\./);
   });
   await scene("a server's key the server refuses is said as the note, and nothing of keeping it", async () => {
     const start = formRules.formOf(serverAccount);
@@ -2193,6 +2267,33 @@ try {
     assert.equal(blocks[1].items[0].text, "Shorter", "the message is their own, without the lead");
     const [marked] = build([["note", { text: "You wrote: Shorter", comment: true, marks: [{ at: { start: 0, end: 3 }, words: "Short", remark: "r" }], by: "person" }]]).blocks;
     assert.deepEqual(marked.items[0].marks, [{ at: { start: 0, end: 3 }, words: "Short", remark: "r" }], "a comment with marks is as today");
+  });
+  check("the conversation: what a person wrote with a choice or a move stands as their own message", () => {
+    const first = ["note", { text: "one" }];
+    const moved = { text: "Moved from Waiting to Drafting by a person (changes): Shorter: by half", moved: { from: "ok", to: "draft", word: "changes", by: "person", message: "Shorter: by half" } };
+    const last = ["note", { text: "The agent goes on." }, 300];
+    const { blocks } = build([first, ["note", moved, 200], last]);
+    assert.deepEqual(blocks.map((b) => b.t), ["setup", "msg", "setup"], "the message stands between two groups by itself");
+    assert.equal(blocks[1].items[0].text, "Shorter: by half");
+    assert.equal(blocks[1].ts, 200);
+    assert.equal(blocks[2].rows[0].text, "Moved from Waiting to Drafting by a person (changes).", "Workroom's line does not say the words again");
+    // The message's own key begins with "w"; its one item keeps the event's number, as any item of a message does.
+    const keys = blocks.flatMap((b) => [b.key, ...b.rows?.map((r) => r.key) ?? []]);
+    assert.equal(new Set(keys).size, keys.length, `no two blocks and their rows have one key: ${keys}`);
+    assert.equal(blocks[1].key, `w2`, "the message's block begins with w, where the group after it is `b` with the number");
+    const hand = build([first, ["note", { text: "Moved from Waiting to Drafting by a person: Shorter", moved: { by: "person", message: "Shorter" } }, 200]]).blocks;
+    assert.equal(hand[1].items[0].text, "Shorter", "a move by hand has no word");
+    assert.equal(hand[2].rows[0].text, "Moved from Waiting to Drafting by a person.");
+    const none = build([first, ["note", { text: "Moved from Waiting to Drafting by a person.", moved: { by: "person", message: "" } }, 200]]).blocks;
+    assert.deepEqual(none.map((b) => b.t), ["setup"], "with nothing written, as today");
+    assert.equal(none[0].rows.length, 2);
+    const after = (third) => build([["note", { error: true, workflow: { waiting: "flagged" }, text: "The workflow stopped." }, 100], ["note", moved, 200], third]).blocks;
+    assert.equal(after(last)[0].bad, false, "a move with words undoes the stop, in its own group");
+    // Words Workroom's own line adds a full stop after (what was written before goes on with the next agent).
+    const kept = build([first, ["note", { text: "Moved from Waiting to Drafting by a person: Shorter. What you wrote before goes to the agent that starts next.", moved: { by: "person", message: "Shorter" } }, 200]]).blocks;
+    assert.equal(kept[2].rows[0].text, "Moved from Waiting to Drafting by a person. What you wrote before goes to the agent that starts next.", "one full stop, not two");
+    const three = build([first, ["note", { text: "two" }, 200], ["note", { text: "three" }, 300]]).blocks;
+    assert.deepEqual(three[0].rows.map((r) => r.ts), [100, 200, 300], "each row keeps its own time");
   });
   check("the conversation: a group of Workroom's notes shows the time of the note its line shows", () => {
     const group = (third) => build([["note", { text: "one" }, 100], ["note", { text: "two" }, 200], third]).blocks[0];

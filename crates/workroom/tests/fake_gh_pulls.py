@@ -8,8 +8,8 @@ A test acts as the people there with:
                                             mergeCommit: none)
   DIR ran N JOBS [STATE]                    the jobs of GitHub's own on the commit it is at now, as JSON: each [NAME, END, LOG],
                                             END empty while it runs, LOG null where it cannot be read, and a fourth, `last`, for one
-                                            that began when the others were over and took 3 s; and the STATE that
-                                            another service says of it. What `checks` says is said apart
+                                            that began when the others were over and took 3 s, or `elsewhere` for a check of
+                                            another service's; and the STATE that another service says of it. What `checks` says is said apart
   DIR again N JOBS                          the same jobs at the second time of their run, with new numbers. Asked to run what
                                             failed once more, GitHub shows the old ones until a test says this, as it does at first
   DIR add N FILE TEXT                       somebody adds a commit to its branch
@@ -248,7 +248,11 @@ elif what == "gh":
             if kind == "status" and run["other"]:
                 print(run["other"])
             for n, (name, end, _, *last) in enumerate(run["jobs"] if kind != "status" else []):
-                times = "2003\t2006" if last else "1000\t2000"
+                times = "2003\t2006" if last == ["last"] else "1000\t2000"
+                if last == ["elsewhere"]:
+                    if kind != "runs":
+                        print(f"{p['number'] * 100 + r * 10 + n}\t{name}\tcompleted\t{end}\thttps://scan.example.invalid/{n}\t{times}\t1")
+                    continue
                 state, job = "completed" if end else "in_progress", p["number"] * 100 + r * 10 + n + 5 * (run.get("time", 1) - 1)
                 print(state if kind == "runs" else f"{job}\t{name}\t{state}\t{end}\thttps://github.com/acme/widget/actions/runs/{p['number']}/job/{job}\t{times}\t1")
     elif "repos/acme/widget/actions/runs?event=merge_group&" in text:

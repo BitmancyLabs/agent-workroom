@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "13:24",
+  "kind": "improved",
+  "title": "A chance failure holds finished work up less",
+  "body": "When GitHub's line for merging throws work out a second time over something that names no file the work changed, it joins the line once more by itself and says so. This needs Run what failed in CI once more, in the project's check settings.",
+  "open": "",
+  "moved": []
+}

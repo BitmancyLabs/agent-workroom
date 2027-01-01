@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "03:06",
+  "kind": "fixed",
+  "title": "The bell forgets a held message you have decided",
+  "body": "A message between agents that is held for you stayed unread in the bell after you had let it go or dropped it. Now deciding it marks the notification as read too.",
+  "open": "",
+  "moved": []
+}

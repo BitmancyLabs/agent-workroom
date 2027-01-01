@@ -9,6 +9,14 @@ pub(crate) fn engine_in(dir: &Path, more: &str) -> Arc<Engine> {
     engine_with(dir, &settings, None)
 }
 
+/// As [`engine_in`], with `dir` as the person's home folder, where the login folders of accounts are.
+pub(super) fn engine_at_home(dir: &Path, more: &str) -> Arc<Engine> {
+    let file = dir.join("settings.toml");
+    std::fs::write(&file, format!("[agent]\nprogram = \"/bin/true\"\n{more}")).unwrap();
+    let settings = crate::settings::Settings::load_from(Some(file)).unwrap();
+    engine_with(dir, &settings, Some(dir))
+}
+
 /// The same with settings read before, and `me` as the person's home folder.
 pub(super) fn engine_with(
     dir: &Path,

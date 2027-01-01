@@ -119,6 +119,7 @@ fn a_task_on_an_account_gets_that_accounts_sign_in_and_never_another() {
         fallback: Vec::new(),
         turns_at_once: Vec::new(),
         keep_for_me: Vec::new(),
+        kept_goes_on: false,
         machine_turns: 0,
         machine_free_memory: 0,
         machine_commands: 0,

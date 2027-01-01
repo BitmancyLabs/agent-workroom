@@ -13,6 +13,7 @@ import { useConfirm } from "@/components/workbench/confirm";
 import { logAction } from "@/components/workbench/log";
 import { cn } from "@/lib/utils";
 import { ChangeThere, type Change } from "@/components/app/change-there";
+import { FoldOut } from "@/components/app/fold-out";
 import { Field, FormDialog, NAME_FIRST, Refusal, TextInput } from "@/components/app/form";
 import { limitChanges, limitLabel, limitWords, NO_LIMITS, OrgLimits, type Limits } from "@/components/app/limits-field";
 import { idleWords, useBudgetsLive } from "@/components/app/budgets-of";
@@ -79,7 +80,7 @@ function OrgCard({ o, current, nameOf, onEdit, onRemove, delay, asked }: { o: Or
           {o.ok ? <Building2 className="size-5" /> : <AlertTriangle className="size-5" />}
         </span>
         <div className="min-w-0 flex-1">
-          <h3 className="org-name line-clamp-2 break-words text-balance font-display text-lg font-bold tracking-tight" title={name}>{name}</h3>
+          <h2 className="org-name line-clamp-2 break-words text-balance font-display text-lg font-bold tracking-tight" title={name}>{name}</h2>
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-xs text-muted-foreground">
             <span className="truncate">{o.id}</span>
             {o.builtin ? <span className="rounded-full bg-muted px-2 py-0.5">Built-in</span> : null}
@@ -123,7 +124,10 @@ function OrgCard({ o, current, nameOf, onEdit, onRemove, delay, asked }: { o: Or
         ) : null}
         {o.ok ? <Button variant="ghost" className="org-edit wb-press h-9 rounded-full" onClick={onEdit}><Pencil />Edit</Button> : null}
         {o.builtin
-          ? <span className="text-xs text-muted-foreground">Stays: it is the settings folder itself.</span>
+          ? <>
+            <span className="text-xs text-muted-foreground">Built in, so it can’t be removed.</span>
+            <FoldOut label="Details" className="w-full">Its files are in the settings folder itself, not in a folder of their own.</FoldOut>
+          </>
           : <Button variant="ghost" className="org-remove wb-press h-9 rounded-full text-destructive hover:text-destructive" onClick={onRemove}><Trash2 />Remove</Button>}
       </div>
     </article>

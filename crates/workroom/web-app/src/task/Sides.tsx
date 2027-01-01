@@ -86,7 +86,7 @@ export function SidesCard({ task }: { task: number }) {
   if (!sides.length) return null;
   return (
     <section id="d-sides" className="d-card kit" aria-labelledby="d-sides-h">
-      <h4 id="d-sides-h" className="d-card-h">{`Side questions (${sides.length})`}</h4>
+      <h3 id="d-sides-h" className="d-card-h">{`Side questions (${sides.length})`}</h3>
       <ul className="m-0 flex flex-col p-0">
         {sides.map((s) => (
           <li key={s.id}>
@@ -162,8 +162,10 @@ const Closed = ({ why }: { why: string }) => <p id="side-closed" className="m-0 
 
 export function SideView() {
   const { path } = useRoute();
+  const nav = useNav();
   const task = Number(path[0] ?? 0), side = Number(path[1] ?? 0);
-  if (!task) return <EmptyState title="No task" body="Side questions are asked in a task." />;
+  if (!task) return <EmptyState icon={<MessagesCircle className="size-5" />} title="Side questions" body="A side question is asked in a task. Open the task it is about first."
+    action={<Button variant="outline" className="wb-press h-10 rounded-full px-5" onClick={() => nav.go("tasks")}>Open Tasks</Button>} />;
   return side ? <OneSide key={side} task={task} side={side} /> : <AllSides key={task} task={task} />;
 }
 

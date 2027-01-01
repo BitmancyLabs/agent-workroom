@@ -239,7 +239,7 @@ pub const SECTIONS: [(&str, &str); 5] = [
 
 /// The labels and help of the words of a [`Shape::Word`] setting, as the page offers them.
 pub(super) type Labels = &'static [(&'static str, &'static str, &'static str)];
-pub(super) const CHOICE_LABELS: [(&str, Labels); 8] = [
+pub(super) const CHOICE_LABELS: [(&str, Labels); 9] = [
     (
         SANDBOX_OFF,
         &[
@@ -289,6 +289,13 @@ pub(super) const CHOICE_LABELS: [(&str, Labels); 8] = [
                 "Before a task starts, move the base forward to its remote branch by itself, where that loses nothing; else say why",
             ),
             ("off", "Off", "Fetch nothing; say nothing"),
+        ],
+    ),
+    (
+        KEPT_GOES_ON,
+        &[
+            ("off", "Waits", "It waits until the limit resets"),
+            ("on", "Goes on", "It goes on with the next account that can"),
         ],
     ),
     (
@@ -385,7 +392,7 @@ pub(super) const CHOICE_LABELS: [(&str, Labels); 8] = [
 pub(super) const ALLOW_ASK_DENY: &[&str] = &["allow", "ask", "deny"];
 
 /// Every setting, in the order `workroom config list`, the page and docs/settings.md show them.
-pub const SETTINGS: [Setting; 49] = [
+pub const SETTINGS: [Setting; 50] = [
     Setting::new(
         "home",
         "WORKROOM_HOME",
@@ -674,6 +681,19 @@ pub const SETTINGS: [Setting; 49] = [
         "Kept for you",
         "The last percent of each limit of an account's plan that you keep for yourself: its id, =, and the number, such as claude=20. Past it, turns you did not ask for (a workflow's step, a schedule, another agent's message) wait in line until the limit resets; what you write or start goes ahead. Accounts shows it too, and which accounts say how much is used: the others hold nothing back.",
     ),
+    Setting::new(
+        KEPT_GOES_ON,
+        "WORKROOM_AGENT_KEPT_GOES_ON",
+        Shape::Word(&["off", "on"]),
+        "whether a turn you did not ask for goes on with the next account of agent.fallback when agent.keep_for_me would hold it, in a new conversation in the same work: on or off. An account you listed may be paid for what it uses, and then such work costs money. With none listed, or none that can take it, the turn waits (default off)",
+    )
+    .default("off")
+    .page(
+        "agent",
+        "Work you did not ask for, past the part kept for you",
+        "Whether it waits, or goes on with the next of the accounts to go on with at a usage limit, in a new conversation in the same work. An account you listed may be paid for what it uses, and then such work costs money. What you write or start stays on its own account.",
+    )
+    .empty_is_default(),
     Setting::new(
         MACHINE_TURNS,
         "WORKROOM_MACHINE_TURNS",
@@ -1151,7 +1171,7 @@ pub const PROJECT_KEYS: [&str; 12] = keys_where(Flag::Project, false);
 pub(super) const FOLLOW_THE_KIND: [&str; 4] = keys_where(Flag::FollowsKind, true);
 
 /// Settings whose empty value means the default, not none.
-pub(super) const EMPTY_IS_DEFAULT: [&str; 35] = keys_where(Flag::EmptyIsDefault, false);
+pub(super) const EMPTY_IS_DEFAULT: [&str; 36] = keys_where(Flag::EmptyIsDefault, false);
 
 /// Is `v` a value the setting can have? Only what can be told from the value alone: a folder, a kind, a rule, a
 /// list of places is checked where it is used, in [`check_all`].

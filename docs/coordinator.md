@@ -139,12 +139,16 @@ timer. News starts it at once only when it is of:
 - **A task in kept news that needs you and that nobody looks after**: one that a schedule or a webhook made, that was handed over to you, or
   that such a task's or the coordinator's own task's workflow made, and that nobody has taken up since. It needs you when
 
-  - it waits for your answer or your press: a request, a question, letting it in, its workflow asking you, a choice
+  - it waits for your answer or your press: a request, a question, its workflow asking you, a choice
     between two versions, "Before you start", the line of finished work standing still on it, or a pull request only a
     person merges;
   - something failed that does not mend by itself: its turn failed or was cut, its start was refused, its check did not
     pass, its Finish did not go in, or its pull request does not go on;
   - or somebody handed it over to you, and it is your move.
+
+  An item a webhook made that you have not [let in](intake.md#the-item-it-makes) does not start it: it is yours to read
+  first. News, `project_status` and the other tools name it by its number and say that it waits for you, never its title or
+  text. Once you have let it in, it is told as any other.
 
   A task driven by name or by a script that was not heard from for longer than `tasks.maker_quiet_hours` counts as one
   nobody looks after, once its turn has ended; one that stands on a request does not.

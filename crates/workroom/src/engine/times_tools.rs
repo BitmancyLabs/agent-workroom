@@ -255,7 +255,7 @@ mod tests {
         events.drain(..2);
         assert_eq!(one(200, &events)["longest_tool"]["asked"], "its own run 16");
         // Every answer that names a run begins as `by_turn` reads it.
-        let source = include_str!("check_fix.rs");
+        let source = include_str!("check_fix/words.rs");
         for begins in ["Run {n} is not over yet", "Run {n} waits "] {
             assert!(source.contains(begins), "{begins}");
         }

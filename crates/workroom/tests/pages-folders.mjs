@@ -1,6 +1,7 @@
 // Adding a folder of everyday files, not code (issue 253): a folder in Dropbox is no risk, since Workroom keeps the
 // folder's history in its own data folder and writes nothing into it; a large video is named; and the history leaves
 // out what the system and office programs leave beside the files (.DS_Store, a Word lock file). No git word is shown.
+// fits: crates/workroom/web-app/src/task/Review.tsx
 //   node pages-folders.mjs WORKROOM [PICTURE-FOLDER]
 import { docx, xlsx } from "./documents.mjs";
 import { git, startWorkroom, waitFor } from "./kitpage.mjs";
@@ -133,6 +134,12 @@ try {
   await b.wait("#rv-files [data-file='letter.docx']", 10000);
   // Both files are drawn as words and cells, so the first is open by itself and there are no lines to count.
   await b.wait("#preview[data-preview=sheets] [data-sheet=Budget] table", 10000);
+  // It stands in sight: the file comes before the Finish bar and the summary, and its top is in the window.
+  const order = await b.evaluate(`(() => { const g = document.querySelector('.rv-grid'), f = document.querySelector('.finish-bar'), t = document.querySelector('.rv-top');
+    const before = (x, y) => !!(x.compareDocumentPosition(y) & Node.DOCUMENT_POSITION_FOLLOWING);
+    return [before(g, f), before(f, t), document.querySelector('#preview').getBoundingClientRect().top < innerHeight]; })()`);
+  ok(order[0] && order[1] && order[2], "with only files drawn as words and cells, the file opens in sight: it stands before the Finish bar and the summary, and its top is in the window",
+    JSON.stringify(order));
   ok(await b.text("#rv-file") === "budget.xlsx" && await b.text("#rv-lines") === "",
     "with only files drawn as words and cells, the first opens by itself and no lines are counted", await b.text("#rv-file"));
   await b.click("#rv-files [data-file='letter.docx']");
@@ -160,7 +167,10 @@ try {
   await b.evaluate(`document.querySelector("#rv-short [data-short='letter.docx']").focus()`);
   await b.key("Enter");
   await b.wait("#preview[data-preview=document] .preview-doc", 10000);
-  ok(await b.text("#rv-file") === "letter.docx", "a name at the top of Review opens that file in Review", await b.text("#rv-file"));
+  ok(await b.text("#rv-file") === "letter.docx", "a name in the 'Edited' box opens that file in Review", await b.text("#rv-file"));
+  const shown = await b.evaluate(`(() => { const d = document.querySelector('.rv-diff').getBoundingClientRect().top, tabs = document.querySelector('.details > .tabs').getBoundingClientRect().bottom;
+    return [d >= 0 && d <= innerHeight / 2, document.querySelector('#rv-file').getBoundingClientRect().top >= tabs]; })()`);
+  ok(shown[0] && shown[1], "pressing a name in the 'Edited' box brings the shown file into sight, clear of the row of tabs", JSON.stringify(shown));
 
   // All files, chosen by the person, stays chosen: not the first file, and not by itself again after a further turn.
   await b.click("#rv-files > button:first-child");
@@ -186,5 +196,16 @@ try {
     && await b.evaluate("document.querySelector('#rv-files > button:first-child').className.includes('on')")
     && !!(await b.text("#rv-lines")),
     "a file with lines beside them, the list of all files is what is shown and the lines added are counted", await b.text("#rv-lines"));
+  ok(await b.evaluate(`(() => { const a = document.querySelector('.finish-bar'), g = document.querySelector('.rv-grid');
+    return !!(a.compareDocumentPosition(g) & Node.DOCUMENT_POSITION_FOLLOWING) && !document.querySelector('#preview'); })()`),
+    "a file with lines beside them, the summary and the Finish bar stand before the list, as before, and no file opens by itself");
+
+  // At a phone's width the name of the file and the Save button both stay inside the head of the shown file.
+  await b.viewport(390, 844, true);
+  await b.click("#rv-files [data-file='budget.xlsx']");
+  await b.wait("#preview[data-preview=sheets] [data-sheet=Budget] table", 10000);
+  const inside = await b.evaluate(`(() => { const h = document.querySelector('.rv-diff-head').getBoundingClientRect().right;
+    return [...document.querySelectorAll('.rv-diff-head *')].every((c) => c.getBoundingClientRect().right <= h + 1); })()`);
+  ok(inside, "at a phone's width nothing of the shown file's head runs past its right edge", String(inside));
 } catch (e) { await w.done(e); }
 await w.done();

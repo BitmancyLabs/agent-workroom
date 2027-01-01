@@ -238,6 +238,8 @@ struct Entry {
     let_go: bool,
     /// It stands behind the task's first, and starts in its place ([`Engine::start_instead`]).
     behind: bool,
+    /// The look along the line found where it goes on: `account` is that one, and its row's is its own still.
+    goes_on: bool,
     row: Value,
 }
 
@@ -250,6 +252,7 @@ impl Entry {
             now: row["now"] == json!(1),
             let_go: row["now"] != json!(0),
             behind: false,
+            goes_on: false,
             row,
         }
     }
@@ -551,8 +554,25 @@ impl Engine {
                 return Some("its workflow waits for room first".into());
             }
         }
-        // Last, as the one of these that the person can let go.
-        self.plan_holds(e).map(|(_, why)| Held::by("kept", why))
+        // Last, as the one of these that the person can let go. Not where it goes on with another account.
+        let kept = self.plan_holds(e);
+        self.kept_found(e.task_id, kept.clone().map(|(_, k)| (k, e.goes_on)));
+        let (account, kept) = kept.filter(|_| !e.goes_on)?;
+        Some(Held::by("kept", kept.why(&self.account_name(&account))))
+    }
+
+    /// While held turns go on: the next account, or the one a turn that nothing holds runs on now. None where it is held.
+    fn goes_on_at(&self, e: &Entry) -> Option<String> {
+        if !self.agents().kept_goes_on || e.let_go || kept_for_me::row_of_person(&e.row) {
+            return None;
+        }
+        let extra = composer::Extra::stored_in(&e.row);
+        let anew = turn_behind::anew_in(&e.row);
+        if let Some(moved) = self.goes_on_next(e.task_id, &extra, anew) {
+            return Some(moved.to);
+        }
+        let (on, model) = self.runs_next(e.task_id, &extra, anew)?;
+        self.kept_back(&on, &model).is_none().then_some(on)
     }
 
     /// The account whose reset this turn of the line waits for, and when it goes then. None where one that may take it is
@@ -580,18 +600,14 @@ impl Engine {
         self.paused_next(&task, &extra, anew)
     }
 
-    /// The account whose rest the person keeps for themselves, and why that holds this turn of the line now.
-    fn plan_holds(&self, e: &Entry) -> Option<(String, String)> {
+    /// The account and its limit that holds this turn of the line now, also where it may go on elsewhere (`goes_on_at`).
+    fn plan_holds(&self, e: &Entry) -> Option<(String, kept_for_me::KeptBack)> {
         // As its start will read them.
         let anew = turn_behind::anew_in(&e.row);
-        let kept = (!e.let_go && !kept_for_me::row_of_person(&e.row))
+        (!e.let_go && !kept_for_me::row_of_person(&e.row))
             .then(|| self.runs_next(e.task_id, &composer::Extra::stored_in(&e.row), anew))
             .flatten()
-            .and_then(|(account, model)| Some((self.kept_back(&account, &model)?, account)));
-        self.kept_found(e.task_id, kept.as_ref().map(|(k, _)| k));
-        let (kept, account) = kept?;
-        let why = kept.why(&self.account_name(&account));
-        Some((account, why))
+            .and_then(|(a, model)| self.kept_back(&a, &model).map(|kept| (a, kept)))
     }
 
     /// Whether the person asked for a turn that is to start, or let it go: the part of a plan they keep for themselves
@@ -670,7 +686,10 @@ impl Engine {
             .line_entries()?
             .into_iter()
             .filter(|e| !room.taking.contains_key(&e.task_id))
-            .map(|e| {
+            .map(|mut e| {
+                if let Some(on) = self.goes_on_at(&e) {
+                    (e.account, e.goes_on) = (on, true);
+                }
                 starts.push(self.start_instead(&e));
                 let held = self.line_held(&e);
                 (e, held)
@@ -850,10 +869,11 @@ impl Engine {
         // What the person said is kept with the item, not with a step's turn that may never begin.
         let apart = w.extra.apart.as_deref();
         let own = apart.map_or((w.prompt, w.preface), |a| (a.prompt.as_str(), ""));
-        let stored = apart
-            .map_or(w.extra, |a| &a.extra)
-            .stored_whole()
-            .to_string();
+        let mut stored = apart.map_or(w.extra, |a| &a.extra).stored_whole();
+        if message && apart.is_none() {
+            stored["preface"] = json!(self.kept_with_message(w.task_id, own.1)?);
+        }
+        let stored = stored.to_string();
         let queued = match w.extra.queued {
             Some(q) => q,
             None if message => {
@@ -1117,6 +1137,7 @@ impl Engine {
             })
             .is_ok_and(|n| n > 0);
         if left {
+            self.pass_over(task_id, None);
             // A cut turn that waited here for room does not start any more (one that starts leaves with its turn).
             self.does_not_go_on(task_id);
             self.line_changed();
@@ -2148,6 +2169,106 @@ mod tests {
         assert_eq!(reads(new, "for"), "");
     }
 
+    #[test]
+    fn a_held_turn_goes_on_with_the_next_account_that_can_take_it_and_else_waits() {
+        let server = |id: &str, port: u16| {
+            format!("[accounts.{id}]\nkind = \"claude\"\nbase_url = \"http://127.0.0.1:{port}\"\nmodel = \"qwen\"\n")
+        };
+        let plan =
+            |id: &str| format!("[accounts.{id}]\nkind = \"claude\"\nlogin_dir = \"~/{id}\"\n");
+        let settings = format!(
+            "kinds = \"claude,off,b,c,mine\"\nfallback = \"claude,unoffered,off,b,c,mine\"\nkeep_for_me = \"claude=20,b=20\"\n\
+             kept_goes_on = \"on\"\n{}{}{}{}{}",
+            plan("unoffered"),
+            plan("b"),
+            plan("c"),
+            server("off", 8011),
+            server("mine", 8010)
+        );
+        let (_dir, e) = {
+            let dir = testdir::TestDir::new("wr", "turn-line-goes-on");
+            let e = crate::engine::tests::engine_at_home(&dir, &settings);
+            (dir, e)
+        };
+        let plain = composer::Extra::default;
+        let uses = |account: &str, percent: f64| {
+            let usage = json!({"quotas": [{"name": "Weekly limit", "used_percent": percent, "resets": "2099-01-08T00:00:00Z"}]});
+            e.plan_told(account, &json!({}), &usage, e.plans_void());
+        };
+        let rests = |account: &str, until: i64| {
+            let sql = "INSERT OR REPLACE INTO account_rest (account, until, kind, since) VALUES (?1, ?2, '', 1)";
+            e.db(|c| db::exec(c, sql, params![account, until])).unwrap();
+        };
+        let goes = |t: (i64, i64)| e.goes_on_at(&e.line_entry(t.0).unwrap());
+        let on = |account: &str| Some(account.to_string());
+        let reads = |t: (i64, i64)| {
+            let all = waits::HoldsAll::default();
+            let view = e.line_view(&all);
+            view[&t.0]["for"].as_str().unwrap().to_string()
+        };
+        let lines_up = || {
+            let t = task(&e);
+            line_up(&e, t, "work", "workflow:o/w", plain());
+            t
+        };
+        uses("claude", 85.0);
+        let (step, tried, local) = (lines_up(), lines_up(), lines_up());
+        let theirs = task(&e);
+        acting::with_principal("person", || {
+            line_up(&e, theirs, "work", "workflow:o/w", plain())
+        });
+        // One that is not offered is passed over, and one whose server is off.
+        assert_eq!(goes(step), on("off"));
+        let stands = model_server::Stands::Off;
+        e.servers_off.found("http://127.0.0.1:8011", stands, now());
+        assert_eq!([goes(step), goes(theirs)], [on("b"), None]);
+        assert_eq!(reads(step), "");
+        // What holds it is known still, so it is no combining; who writes to it is told of room, not of a reset.
+        assert!(e.held_in_line(step.0).is_some() && e.kept_in_line(step.0).is_none());
+        assert!(!e.combines_when_room(step.0));
+        // An attempt is compared with the others, and a turn on a server of the person's own has nothing that holds it.
+        e.db(|c| {
+            c.execute_batch(&format!(
+                "INSERT INTO tries (id, project_id, title, base_sha, created_ts) VALUES (9, 1, 't', '', 1);
+                 INSERT INTO attempts (task_id, try_id, place) VALUES ({}, 9, 1);
+                 UPDATE tasks SET kind = 'mine' WHERE id = {}",
+                tried.0, local.0
+            ))
+            .map_err(|e| e.to_string())
+        })
+        .unwrap();
+        assert_eq!([goes(tried), goes(local)], [None, on("mine")]);
+        assert!(e.kept_goes_on(local.0, "mine", "").is_none());
+        // A resting one is passed over, and one past its own kept part, down to a server of the person's own.
+        rests("b", now() + 900);
+        assert_eq!(goes(step), on("c"));
+        rests("b", 1);
+        uses("b", 90.0);
+        assert_eq!(goes(step), on("c"));
+        // Its own account rests and the next is past its kept part: the one after, and the rest is the reason.
+        rests("claude", now() + 900);
+        let moved = e.kept_goes_on(step.0, "claude", "").unwrap();
+        assert!(
+            (
+                moved.to.as_str(),
+                moved.kept.is_none(),
+                moved.until.is_some()
+            ) == ("c", true, true)
+        );
+        rests("claude", 1);
+        rests("c", now() + 900);
+        assert_eq!(goes(step), on("mine"));
+        // A refused one is passed over while the turn stands in the line.
+        e.pass_over(step.0, Some("mine"));
+        assert_eq!((goes(step), reads(step).as_str()), (None, "kept"));
+        assert!(e.kept_in_line(step.0).is_some() && !e.combines_when_room(step.0));
+        // "Start it now anyway" is for its own account.
+        e.line_now(step.0).unwrap();
+        assert_eq!(goes(step), None);
+        e.out_of_line(step.0).unwrap();
+        assert!(e.passed_over(step.0).is_empty());
+    }
+
     /// A move by hand takes the old step's turn out of the line, and nothing else.
     #[test]
     fn a_step_that_is_left_by_hand_leaves_its_messages_and_not_its_turn() {
@@ -2315,6 +2436,45 @@ mod tests {
         assert_eq!(e.queued(a.0).unwrap().len(), 1);
     }
 
+    /// A message that reopened a finished task, whose agent is to be told how its branch stands now: taken out of the line
+    /// and sent later, the agent is told that still.
+    #[test]
+    fn a_message_taken_out_of_the_line_keeps_what_its_agent_is_told_first() {
+        let (_dir, e) = engine("turn-line-out-told", "[machine]\nturns = \"1\"\n");
+        let (task_id, sid) = task(&e);
+        let extra = composer::Extra {
+            message: true,
+            ..Default::default()
+        };
+        // As `take_message` starts it after `reopen`, with no room: `wait_in_line` gives the words apart.
+        e.line_up(&Waiting {
+            sid,
+            task_id,
+            prompt: "one more thing",
+            by: "person",
+            preface: "Your earlier work in this task was merged into main.",
+            extra: &extra,
+            account: "claude",
+            access: Access::Writes,
+        })
+        .unwrap();
+        assert!(e.out_of_line(task_id).unwrap());
+        let row = e
+            .db(|c| {
+                db::one(
+                    c,
+                    "SELECT * FROM queued WHERE task_id = ?1",
+                    params![task_id],
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            composer::Extra::whole_in(&row).preface,
+            "Your earlier work in this task was merged into main."
+        );
+    }
+
     #[test]
     fn a_place_kept_for_a_message_that_does_not_go_by_itself_is_given_back() {
         let (_dir, e) = engine("turn-line-kept-message", "[machine]\nturns = \"1\"\n");
@@ -2333,6 +2493,106 @@ mod tests {
         assert_eq!(order(&e), [b.0], "nothing of it goes by itself");
         assert_eq!(e.queued(a.0).unwrap()[0]["text"], "the first");
         assert_eq!(e.line_as_shown()[&b.0]["for"], "", "the next one starts");
+    }
+
+    /// Two messages wait with the task's place in the line, and the person puts the second in front: it goes first.
+    #[test]
+    fn a_message_moved_to_the_front_goes_first_when_the_place_in_the_line_comes() {
+        let (_dir, e) = engine("turn-line-moved-message", "[machine]\nturns = \"1\"\n");
+        let a = task(&e);
+        for text in ["first do this", "then that"] {
+            let extra = composer::Extra {
+                message: true,
+                ..Default::default()
+            };
+            line_up(&e, a, text, "person", extra);
+        }
+        let second = e.queued(a.0).unwrap()[1]["id"].as_i64().unwrap();
+        e.queued_move(a.0, second, &json!({"to": 0})).unwrap();
+        assert_eq!(
+            e.queued(a.0).unwrap()[0]["text"],
+            "then that",
+            "as it is shown"
+        );
+        let its = e.line_entry(a.0).unwrap().row["queued"].as_i64().unwrap();
+        let goes = e.next_message(a.0, its, false).unwrap().unwrap();
+        assert_eq!(goes["text"], "then that", "as it goes");
+        // Back behind the other, and a move of one that leaves the first where it is.
+        e.queued_move(a.0, second, &json!({"to": 1})).unwrap();
+        let first = e.queued(a.0).unwrap()[0]["id"].as_i64().unwrap();
+        let its = || e.line_entry(a.0).unwrap().row["queued"].as_i64().unwrap();
+        assert_eq!(its(), first);
+        line_up(
+            &e,
+            a,
+            "and this",
+            "person",
+            composer::Extra {
+                message: true,
+                ..Default::default()
+            },
+        );
+        e.queued_move(a.0, second, &json!({"to": 2})).unwrap();
+        assert_eq!(its(), first);
+    }
+
+    /// A task in the line with three messages: one that a failed turn holds back, then M, which has the place, and N.
+    fn one_held_back(name: &str) -> (testdir::TestDir, Arc<Engine>, (i64, i64), [i64; 3]) {
+        let (dir, e) = engine(name, "[machine]\nturns = \"1\"\n");
+        let a = task(&e);
+        e.db(|c| {
+            db::insert(
+                c,
+                "INSERT INTO turns (session_id, prompt, state, started_ts, ended_ts) VALUES (?1, 'p', 'failed', 1, ?2)",
+                params![a.1, now() - 1],
+            )
+        })
+        .unwrap();
+        let k = e
+            .db(|c| composer::queue_message(c, a.0, "held back", "", false))
+            .unwrap();
+        e.db(|c| db::exec(c, "UPDATE queued SET created_ts = created_ts - 5", []))
+            .unwrap();
+        for text in ["M", "N"] {
+            let extra = composer::Extra {
+                message: true,
+                ..Default::default()
+            };
+            line_up(&e, a, text, "person", extra);
+        }
+        let q = e.queued(a.0).unwrap();
+        let id = |i: usize| q[i]["id"].as_i64().unwrap();
+        assert_eq!(id(0), k);
+        let ids = [k, id(1), id(2)];
+        (dir, e, a, ids)
+    }
+
+    /// The message that goes when the place comes.
+    fn goes(e: &Engine, a: (i64, i64)) -> String {
+        let its = e.line_entry(a.0).unwrap().row["queued"].as_i64().unwrap();
+        let goes = e.next_message(a.0, its, false).unwrap().unwrap();
+        goes["text"].as_str().unwrap().to_string()
+    }
+
+    #[test]
+    fn a_message_moved_up_behind_one_that_is_held_back_goes_first() {
+        let (_d, e, a, [_, _, n]) = one_held_back("turn-line-moved-up");
+        assert_eq!(goes(&e, a), "M");
+        e.queued_move(a.0, n, &json!({"to": 1})).unwrap();
+        assert_eq!(goes(&e, a), "N", "the page shows N before M");
+    }
+
+    #[test]
+    fn a_message_moved_down_sends_none_that_is_held_back() {
+        let (_d, e, a, [_, m, _]) = one_held_back("turn-line-moved-down");
+        assert_eq!(goes(&e, a), "M");
+        e.queued_move(a.0, m, &json!({"to": 2})).unwrap();
+        assert_eq!(goes(&e, a), "N", "the held back one must not go");
+        // Nor one that the person took out of the line, moved to the front.
+        let taken_out = "UPDATE queued SET held = 1 WHERE id = ?1";
+        e.db(|c| db::exec(c, taken_out, params![m])).unwrap();
+        e.queued_move(a.0, m, &json!({"to": 0})).unwrap();
+        assert_eq!(goes(&e, a), "N");
     }
 
     /// One held back by a turn that failed does not take the place of one that was taken back.

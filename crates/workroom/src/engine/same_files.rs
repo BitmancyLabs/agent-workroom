@@ -16,6 +16,7 @@
 use super::made::MadeFiles;
 use super::named_files::{expected_of, MAX_CHANGES};
 use super::*;
+use crate::marks::{quoted, unquoted};
 
 /// How many files of a task are named where it is one line among others.
 const NAMED: usize = 5;
@@ -219,7 +220,7 @@ impl Engine {
             for (task, other, title) in [(task_id, s.task, &s.title), (s.task, task_id, &mine)] {
                 let text = format!(
                     "“{}” has changed {} too. Nothing is held up: the two changes come together when both tasks are finished.",
-                    clip(title, 80),
+                    clip(&unquoted(title), 80),
                     few(&new, NAMED)
                 );
                 // The page shows it to the person. An agent that reads the conversation is shown it only where it may
@@ -236,8 +237,8 @@ impl Engine {
                 task,
                 "same_files",
                 &format!(
-                    "it and task {other} \u{201c}{}\u{201d} have both changed {}",
-                    clip(title, 80),
+                    "it and task {other} {} have both changed {}",
+                    quoted(&clip(title, 80)),
                     few(&new, NAMED)
                 ),
             );
@@ -437,9 +438,9 @@ impl Engine {
             }
             if !both.is_empty() {
                 found.push(format!(
-                    "task {} \u{201c}{}\u{201d} ({})",
+                    "task {} {} ({})",
                     t["id"],
-                    clip(t["title"].as_str().unwrap_or(""), 80),
+                    quoted(&clip(t["title"].as_str().unwrap_or(""), 80)),
                     few(&both, 3)
                 ));
             }

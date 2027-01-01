@@ -61,7 +61,7 @@ try {
     "a turn whose program started says it waits for its model server, under the account's name", await b.text("#working"));
   await w.go(t.id);
   await b.wait(".ask-card.perm", 30000);
-  ok((await b.text(".ask-card.perm h4")) === "Qwen 4 on this machine wants to change a file", "the request names the account, not Claude", await b.text(".ask-card.perm h4"));
+  ok((await b.text(".ask-card.perm h3")) === "Qwen 4 on this machine wants to change a file", "the request names the account, not Claude", await b.text(".ask-card.perm h3"));
   const asked = await b.text(".ask-card.perm pre");
   ok(asked.endsWith("- first\n- second\n+ one\n+ two"), "every line of the old and the new text is marked", asked);
   await until("/waiting [3-9]s/.test(document.querySelector('.ask-card.perm .wait')?.innerText ?? '')", "the wait to count 3 s", 10000).catch(() => {});

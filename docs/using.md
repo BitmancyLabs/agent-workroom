@@ -144,6 +144,10 @@ told.
 If a check of your own on this computer (git's `pre-push` hook) stops **Finish: send online**, the task comes back to
 you, and its conversation shows what the check said, under Details: which file and line, if the check names them.
 
+More work on a task whose pull request is open goes into that one, also after the repository was renamed or moved on
+GitHub and you gave the project its new address. Give the project another repository (a fork, a copy), and Finish says
+that it opens a new one there; the earlier one stays open where it is.
+
 ### Tools and packages
 
 To give agents more than the programs in `/usr/bin`, such as a Node.js or Rust installation, name the tool's own folder:

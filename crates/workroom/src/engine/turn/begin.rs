@@ -32,13 +32,22 @@ struct PutOn<'a> {
     task: Value,
     /// Something may have been put on the item, so there is something to give back.
     changed: bool,
+    /// The account it was to go on with for the kept part of a plan (`moving.rs`).
+    next: Option<String>,
 }
 
 impl PutOn<'_> {
     /// No turn starts, for the reason `why`: the item is as it was.
     fn give_back(&self, why: Refusal) -> Refusal {
         if self.changed {
+            let task_id = self.task["id"].as_i64().unwrap_or(0);
             self.engine.agent_back(&self.task, Some(&self.session));
+            let e = self.engine;
+            e.save_once("an item given back", |c| moving::settled_in(c, task_id));
+            let own = |a: &&str| e.is_its_own(&self.task, a, &why).unwrap_or(false);
+            if let Some(next) = self.next.as_deref().filter(own) {
+                e.pass_over(task_id, Some(next));
+            }
         }
         why
     }
@@ -230,7 +239,9 @@ impl Engine {
         if extra.has_row {
             crate::test_hooks::wait(test_hook!("WORKROOM_TEST_WAITED_TURN_HOLD"));
         }
-        words_kept::with_words_kept(kept, || self.begin_turn_steps(sid, text, by, extra))
+        self.passing_over(sid, extra, |extra| {
+            words_kept::with_words_kept(kept, || self.begin_turn_steps(sid, text, by, extra))
+        })
     }
 
     fn begin_turn_steps(
@@ -312,11 +323,8 @@ impl Engine {
         let asked_for = self.asked_for(task_id, by, &extra);
         start.apart(|| {
             self.ask_its_server(task_id, &extra);
-            if let Some((account, model)) = (!asked_for)
-                .then(|| self.runs_next(task_id, &extra, asked.steps_agent_takes_it(&extra)))
-                .flatten()
-            {
-                self.look_at_plan(&account, &model);
+            if !asked_for {
+                self.plans_before(task_id, &extra, asked.steps_agent_takes_it(&extra));
             }
             crate::test_hooks::wait(test_hook!("WORKROOM_TEST_SERVER_HOLD"));
         });
@@ -603,6 +611,7 @@ impl Engine {
             session,
             task,
             changed,
+            next: None,
         })
     }
 
@@ -632,27 +641,36 @@ impl Engine {
             (session, task) = self.session_and_task(asked)?;
         }
         // The item's account rests after its usage limit: where the person listed accounts to go on with
-        // (`agent.fallback`), the item moves to the next one free, in a new conversation.
+        // (`agent.fallback`), the item moves to the next one free, in a new conversation; held work too (`kept_goes_on`).
         // The move is made here, and given back with the rest when no turn starts; it is said once the turn is there.
-        let mut moved = self.fallback_to(task_id);
+        let held = !self.asked_for(task_id, asked.by, extra);
+        let next = held.then(|| self.goes_on_next(task_id, extra, false));
+        put_on.next = next.iter().flatten().next().map(|m| m.to.clone());
+        let mut moved = next.flatten().or_else(|| self.fallback_to(task_id));
         let mut other_kind = false;
         if let Some(super::rest::Moved { to, .. }) = &moved {
             put_on.changed = true;
+            self.before_move(&put_on.task, &put_on.session, to)?;
             other_kind = self.fall_back(task_id, to)?;
             (session, task) = self.session_and_task(asked)?;
         }
         // The account is settled: where it is the one the work was written with, its conversation is there still.
-        if let Some(sw) = &mut switch {
+        if switch.is_some() || put_on.next.is_some() {
             let goes_on = match &ask {
                 Some(a) => a.writer && self.writer_goes_on(task_id, asked.sid)?,
                 None => self.comes_back(task_id, asked.sid)?,
             };
             if goes_on {
-                sw.goes_on(&self.agent_id(task_id));
-                // Its conversation is on the account the item was moved to: that was said when it moved, and nothing of
-                // it is new.
-                moved = None;
-                other_kind = false;
+                if let Some(sw) = &mut switch {
+                    sw.goes_on(&self.agent_id(task_id));
+                }
+                match &mut moved {
+                    // Each move for the kept part is said, also one back.
+                    Some(m) if put_on.next.is_some() => m.back = true,
+                    // Its conversation is on the account the item was moved to: that was said when it moved, and nothing
+                    // of it is new.
+                    _ => (moved, other_kind) = (None, false),
+                }
                 (session, task) = self.session_and_task(asked)?;
             }
         }
@@ -713,6 +731,8 @@ impl Engine {
         extra: &composer::Extra,
     ) -> R<i64> {
         self.own_cut_behind(asked.task_id, asked.by, true)?;
+        // One that waits for room on the next account is still a turn of its own: the line works out where it may go.
+        let own = chosen.moved.as_ref().filter(|m| m.kept.is_some());
         self.line_up(&turn_line::Waiting {
             sid: asked.sid,
             task_id: asked.task_id,
@@ -720,7 +740,7 @@ impl Engine {
             by: asked.by,
             preface,
             extra,
-            account: &chosen.agent.id,
+            account: own.map_or(&chosen.agent.id, |m| &m.from),
             access: chosen.access,
         })?;
         self.waits_from_here(start, asked)
@@ -878,6 +898,7 @@ impl Engine {
             let begun = begin_in(&tx, &row, |c| budget.take_allowed(c))?;
             if let Some(begun) = &begun {
                 metered(&tx, begun.turn_id)?;
+                moving::settled_in(&tx, asked.task_id)?;
                 // With the turn: between two writes `resume_tick` would take it for one the person went on without.
                 Self::own_behind(&tx, asked.task_id, asked.by, &chosen.agent.id)?;
                 put_together(begun, &chosen.task, &mut chosen.switch, first, extra);

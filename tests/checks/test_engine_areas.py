@@ -74,11 +74,11 @@ check Engine::check_has_ended
 check Engine::task_view
 check actions::command_copy
 check_ci/send publish::plain
-check_fix Engine::begin_turn
 check_fix Engine::big_words
-check_fix Engine::lead_news
-check_fix Engine::prompt_for
-check_fix Engine::queued
+check_fix/after_failed Engine::begin_turn
+check_fix/after_failed Engine::lead_news
+check_fix/after_failed Engine::prompt_for
+check_fix/after_failed Engine::queued
 disk_room Engine::bringing_back
 examples Engine::add_workflow
 finish_line Engine::after_making

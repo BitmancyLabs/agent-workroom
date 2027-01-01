@@ -260,10 +260,10 @@ impl Engine {
     /// Whether the task waits in line for room. A turn held for the part of a plan the person keeps is none of its
     /// combining, which they asked for: another agent wrote to it, say, and that may wait for days (`kept_for_me.rs`).
     /// Nor is one that waits for an agent the person paused, but for the combining itself, which waits there too when no
-    /// agent that could do it is started (`writer.rs`).
-    fn combines_when_room(&self, task_id: i64) -> bool {
+    /// agent that could do it is started (`writer.rs`); nor a held turn that waits for room on the next account.
+    pub(super) fn combines_when_room(&self, task_id: i64) -> bool {
         self.in_line(task_id)
-            && self.kept_in_line(task_id).is_none()
+            && self.held_in_line(task_id).is_none()
             && (self.paused_in_line(task_id).is_none() || self.ask_in_line(task_id))
     }
 

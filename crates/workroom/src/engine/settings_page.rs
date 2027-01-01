@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use agent::kinds::AgentKind;
 use serde_json::{json, Value};
 
-use super::{conflict, lock, no, unusable, Engine, R};
+use super::{budgets, conflict, lock, no, unusable, Engine, R};
 use crate::project_folder::WorksIn;
 use crate::settings::sandbox_off::{AGENT_SANDBOX, SANDBOX_OFF};
 use crate::settings::{self, Setting, Settings, PROJECT_KEYS, SECTIONS, SETTINGS};
@@ -108,7 +108,7 @@ fn used_when(key: &str) -> (&'static str, &'static str) {
             "It is used from now on: what waits in line and has room now starts within a few seconds. A turn that runs is not stopped.",
             "used from now on",
         ),
-        settings::KEEP_FOR_ME => (
+        settings::KEEP_FOR_ME | settings::KEPT_GOES_ON => (
             "It is used from now on: what waits for it and may go now starts within a few seconds. A turn that runs is not stopped.",
             "used from now on",
         ),
@@ -463,11 +463,28 @@ impl Engine {
                     .into(),
             );
         }
+        if key == settings::KEPT_GOES_ON && value == Some("on") {
+            said.extend(self.kept_goes_on_said(&after.fallback()));
+        }
         if !at_start(key) && view["consent_needed"] == true {
             said.push("Agents may now do more than \"Before you start\" said when you accepted it, so it asks you again before the next agent starts.".into());
         }
         view["said"] = json!(said.join(" "));
         Ok(Some(view))
+    }
+
+    /// What the person is told as held work is to go on with the accounts they `listed`.
+    fn kept_goes_on_said(&self, listed: &[String]) -> Option<String> {
+        if listed.is_empty() {
+            return Some("There is no next account yet, so such work waits: list two or more under \"Accounts to go on with at a usage limit\" (agent.fallback).".into());
+        }
+        let agents = self.agents();
+        let keyed = listed.iter().filter(|id| {
+            let server = budgets::agent_of_account(&agents, id).and_then(|a| a.server.as_ref());
+            server.is_some_and(|s| s.key.is_some())
+        });
+        let named: Vec<_> = keyed.map(|id| self.account_name(id)).collect();
+        (!named.is_empty()).then(|| format!("Of the accounts you listed, these use an API key, and work that goes on there costs money: {}.", named.join(", ")))
     }
 
     /// A project's own settings: for each one a project can have, the project's value (if it has one) and the value

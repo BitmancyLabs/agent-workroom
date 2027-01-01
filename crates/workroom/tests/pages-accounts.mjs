@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import http from "node:http";
 import { startWorkroom, sleep, waitFor } from "./kitpage.mjs";
+import { standIn } from "./server-form.mjs";
 
 // Three sections, side by side, each in a Workroom of its own: this file runs the first, accounts added, changed and
 // removed; pages-account-programs.mjs (a program's own sign-in and update) and pages-usage-tools.mjs (usage, budgets and
@@ -17,6 +18,8 @@ const { b, ok, get, post, answer, choose, dialogText, noDialog, press } = w;
 // A button by the words on it, inside what `within` names (the open dialog by default).
 // The menu's Allow more turns, by its words.
 const ALLOW_ITEM = "[...document.querySelectorAll('[role=menuitem]')].find((e) => e.innerText.trim() === 'Allow more turns')";
+// A key typed in an account's form while it changes its program: it goes to the account that is saved, after it.
+const TYPED_KEY = "kk-page-typed";
 // The row menu of a budget, opened as a finger opens it.
 const budgetMenu = async (id) => {
   await b.evaluate(`document.querySelector('#budget-list li[data-budget=${id}]').scrollIntoView({ block: 'center' })`); await b.settle();
@@ -118,6 +121,8 @@ try {
     await b.click("#account-edit-llama-on-this-machine");
     await b.wait("#account-form [data-name=server-kind][data-value=pi]");
     await b.click("#account-form [data-name=server-kind][data-value=pi]");
+    // The server's key, typed in the same form as the change of program.
+    await b.type("#account-form input[name=password]", TYPED_KEY);
     await b.click("#account-form-save");
     await b.wait("#account-in-use", 10000);
   };
@@ -134,6 +139,10 @@ try {
   let accs = (await get("/api/accounts")).accounts;
   ok(accs.find((a) => a.id === "llama-on-this-machine")?.kind === "claude" && accs.some((a) => a.kind === "pi" && a.label === "Llama on this machine (Pi)" && a.base_url === "http://127.0.0.1:8011"),
     "Add a new account keeps the used one as it was and adds the new program beside it with the same server", JSON.stringify(accs.map((a) => [a.id, a.kind, a.label])));
+  const addedCopy = accs.find((a) => a.kind === "pi" && a.label === "Llama on this machine (Pi)");
+  ok(addedCopy?.key?.set === true && accs.find((a) => a.id === "llama-on-this-machine")?.key?.set !== true,
+    "the key typed with Add a new account is kept for the account that was added, and not for the one that was there",
+    JSON.stringify([addedCopy?.key, accs.find((a) => a.id === "llama-on-this-machine")?.key]));
   // Two programs on one model server are shown as that server once, with each program under it, so neither reads as a
   // copy or a leftover of the other.
   const copy = accs.find((a) => a.kind === "pi" && a.base_url === "http://127.0.0.1:8011");
@@ -191,6 +200,8 @@ try {
   ok((await get("/api/accounts")).accounts.find((a) => a.id === "llama-on-this-machine")?.kind === "pi"
     && (await get(`/api/tasks/${user.id}`)).events.some((e) => e.kind === "note" && /now runs Pi/.test(e.data.text ?? "")),
     "Switch anyway changes the program and tells the item its next turn starts a new conversation");
+  ok((await get("/api/accounts")).accounts.find((a) => a.id === "llama-on-this-machine")?.key?.set === true,
+    "the key typed with Switch anyway is kept for that account, and not thrown away", JSON.stringify((await get("/api/accounts")).accounts.find((a) => a.id === "llama-on-this-machine")?.key));
 
   // With more than one organization, an account says which of them may use it, and what uses it now.
   const desk = (await post("/api/orgs", { name: "Letters desk" })).org?.id ?? "letters-desk";
@@ -386,6 +397,34 @@ try {
   ok(moved.task.kind !== "off-plan" && moved.agent_off === null, "the task runs as the agent picked, and says nothing more of the one that is off", JSON.stringify(moved.task.kind));
   await b.until("/You moved this task to/.test(document.body.innerText)", "the conversation to say the person moved it", 10000);
   await post("/api/accounts/off-plan/remove");
+
+  // A server that will not take the key typed with "Add a new account": the account is added and said with the note,
+  // and the question with its two buttons is gone, so it is not added twice. A server of its own, which answers a no
+  // to a key it does not take.
+  const picky = await standIn(["llama-3.3-70b"], { key: "the-right-key" });
+  try {
+    await post("/api/accounts", { id: "picky", kind: "claude", label: "Picky server", base_url: `http://127.0.0.1:${picky.address().port}`,
+      model: "llama-3.3-70b", wants_password: true, offer: true });
+    await post("/api/tasks", { project_id: w.project.id, title: "Uses the picky one", prompt: "say hi", kind: "picky" });
+    await w.open("accounts");
+    await b.wait("#account-list li[data-account=picky]", 20000); await b.settle();
+    await b.click("#account-list li[data-account=picky] button[aria-label^='More for']");
+    await b.click("#account-edit-picky");
+    await b.wait("#account-form [data-name=server-kind][data-value=pi]");
+    await b.click("#account-form [data-name=server-kind][data-value=pi]");
+    await b.type("#account-form input[name=password]", "kk-the-wrong-key");
+    await b.click("#account-form-save");
+    await b.wait("#account-in-use", 10000);
+    await b.click("#account-add-instead");
+    await b.wait("#account-model-note", 10000);
+    const saidNote = await dialogText();
+    ok(/Account added/.test(saidNote) && /did not accept/.test(saidNote) && !/no key yet/.test(saidNote)
+      && !(await b.evaluate("!!document.querySelector('#account-add-instead')")),
+      "an account added with a key the server refuses says the note, with no second Add and no word of a key it has not", saidNote);
+    const ofIt = (await get("/api/accounts")).accounts.filter((a) => a.label.startsWith("Picky server (") && a.kind === "pi");
+    ok(ofIt.length === 1, "one new account is there, not two", JSON.stringify(ofIt.map((a) => [a.id, a.kind])));
+    await press("Done"); await noDialog();
+  } finally { picky.closeAllConnections?.(); picky.close(); }
 
   }
 

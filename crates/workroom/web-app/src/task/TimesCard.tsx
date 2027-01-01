@@ -67,7 +67,7 @@ export function TimesCard({ task, steps }: { task: number; steps: { id: string; 
   const longest = lines.filter((l) => l.seconds > 0 && (l.what !== "wait" || waitedFor(l.for))).sort((a, b) => b.seconds - a.seconds).slice(0, 3);
   return (
     <section id="d-times" className="d-card" aria-labelledby="d-times-h">
-      <h4 id="d-times-h" className="d-card-h">Where its time went{data.ended ? null : <span id="d-times-as-of" className="ml-auto text-xs font-normal text-muted-foreground">{`as of ${hm(data.to)}`}</span>}</h4>
+      <h3 id="d-times-h" className="d-card-h">Where its time went{data.ended ? null : <span id="d-times-as-of" className="ml-auto text-xs font-normal text-muted-foreground">{`as of ${hm(data.to)}`}</span>}</h3>
       <dl id="d-times-sums" className="kv">
         <dt>Agents worked</dt><dd>{`${longWords(sums.agents_seconds)}${toolsWords(sums)}`}</dd>
         <dt>Checks ran</dt><dd>{`${longWords(sums.checks_seconds)} while no agent worked${sums.checks_beside_seconds ? `, ${longWords(sums.checks_beside_seconds)} beside a turn` : ""}`}</dd>
@@ -75,7 +75,7 @@ export function TimesCard({ task, steps }: { task: number; steps: { id: string; 
         <dt>In all</dt><dd>{longWords(sums.all_seconds)}</dd>
       </dl>
       {longest.length ? <>
-        <h5 id="d-times-longest-h" className="m-0 text-xs font-semibold">What took longest</h5>
+        <h4 id="d-times-longest-h" className="m-0 text-xs font-semibold">What took longest</h4>
         <ol id="d-times-longest" className="m-0 grid list-none gap-1 p-0 text-xs" aria-labelledby="d-times-longest-h">
           {longest.map((l, i) => <li key={i} className="wrap-anywhere"><b className="wb-num font-semibold">{longWords(l.seconds)}</b>{` ${lineWords(l, lines, steps)}`}</li>)}
         </ol>

@@ -386,10 +386,11 @@ copy of your files. What it wrote comes back through one checked path, and you r
    workflow does where the step it is in names an outcome `failed`.
    No check follows a turn of a task with no change of its own (it would be a check of the base), nor a turn that an
    update from the base follows at once: the check is then of what the update made.
-   A check that fails after a turn goes back to the agent (`engine/check_fix.rs`): Workroom names the tests it failed
-   on, read from the words test programs print (cargo, pytest, Go, Jest and Vitest, TAP, RSpec, or a compiler's
-   errors), and starts a turn of its own (by `workroom` in the record) that sends the agent the command, those tests
-   and the end of the output, so it fixes the work and the check runs again on its next commit. It does so up to the
+   A check that fails after a turn goes back to the agent (`engine/check_fix.rs` and `engine/check_fix/`): Workroom
+   names the tests it failed on, read from the words test programs print (cargo, pytest, Go, Jest and Vitest, TAP,
+   RSpec, or a compiler's errors), and starts a turn of its own (by `workroom` in the record) that sends the agent
+   the command, those tests and the end of the output, so it fixes the work and the check runs again on its next
+   commit. It does so up to the
    project's number of times in a row (2 when it says nothing, 0 never); a message of yours starts the count again,
    and a failed check that was not sent has a button that sends it as your message. Where the task's workflow waits for
    the check in its step (`run_check`), Workroom sends nothing: the workflow decides
@@ -406,7 +407,7 @@ copy of your files. What it wrote comes back through one checked path, and you r
    A run goes on by itself (`engine/check_line.rs`): the call that asked for it comes back once the work copy was read
    and 3 more seconds passed, with the result or with the run's number, and the agent gets the result with `wait_for`.
    The result has the end of the output: at most the last 12,000 bytes, and only the last 2,000 when the run passed, names
-   no failure and did more than read (`check_fix::short_answer`), as what an agent is told stays in its conversation. With
+   no failure and did more than read (`check_fix/words.rs`, `short_answer`), as what an agent is told stays in its conversation. With
    `"output": "long"` in the call it has the 12,000 then too; `run-check`, below, always asks so.
    A wait for a run also comes back when another run that the agent asked for in the same turn has ended without passing
    and no answer has told it so yet, and names that run: Claude Code gives the answers of a step only when the last is back.
@@ -836,8 +837,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    back until GitHub says so); after that, and after somebody turned it off online, only the person's press
    (`finish-line/online-rules`) or their next Finish turns it on again. One that GitHub itself took out of its merge
    queue, whose checks run on several changes together, joins it once more by itself (`again`): the same commit, by the
-   same rules, and only while its own checks have not failed and the project still has GitHub merge such work. A second
-   time, what failed there goes back as a check that failed on the pull request does, below. Taken
+   same rules, and only while its own checks have not failed and the project still has GitHub merge such work. That holds
+   where checks failed there, and where they did not end in the time the queue allows. A second
+   time, what failed there goes back as a check that failed on the pull request does, below, unless it joins once more by the rule said there. Taken
    out for another reason, or by a person or another program, it waits for the person. Out of the line and still open at
    one look, nothing is concluded before the next, as GitHub takes it out a moment before it merges it. A pull request that a rule wants up to date first
    GitHub brings up to date, one at a time. Workroom asks GitHub how those it sent stand (`engine/pull_follow.rs`: each minute for an hour, then each
@@ -857,19 +859,27 @@ copy of your files. What it wrote comes back through one checked path, and you r
    merging stays as it was told. After two hours the person has it, and how it ends later is still read. Passed then, it goes on as if it had passed at once, and the conversation says once that
    it was the second time. Failed again, or where GitHub refuses the ask (the conversation says why), it goes the way
    above. GitHub counts the times, so neither a restart of Workroom nor somebody's press there leads to a third. While
-   the project is paused nothing is asked for. A check in GitHub's merge queue has no such second time.
+   the project is paused nothing is asked for. A check in GitHub's merge queue is not run again there, as a run of the queue
+   that is over brings no work back in. In such a project, work that the queue threw out a second time joins it once more
+   instead, by the same conditions as the first time, where no line of the failed jobs names a file that the work changes, or
+   the queue's time was up before a job had failed. That is asked also where others' work was in the run. It is kept in
+   the row before GitHub is told, so a restart neither joins twice nor sends it to the agent too. The conversation says it
+   once, with the failed jobs' names, and with the end and the beginning of their lines under Details, for the person only:
+   no agent is given them, nor shown them by the tools that read a conversation. A third time it goes the way it goes
+   without this, and never joins a fourth time by itself; the person's press to have GitHub merge it begins the count anew. The names are a guess: a
+   failure of the work's own that names none of its files costs one more run there, and GitHub's checks still decide.
    The person has it, with the reason, where another service said
    so, the lines cannot be read, or the project is paused (until it goes on). Where no job of GitHub's own failed and one was
    cancelled (by a time limit there, a newer run or a person), the task names it and how long it had run. On the pull request
    itself that is asked about again with each look (`cancelled`), so once somebody has it run again, how it ends then counts;
    in GitHub's merge queue it is not. The person has it with no reason of its own where somebody added commits. A check that failed in GitHub's merge queue goes the same way once the work was thrown out of it a second
-   time, but only where the run tested this work on nothing but the project's own newest version. GitHub is asked once then
+   time (a third, where it joined once more), but only where the run tested this work on nothing but the project's own newest version. GitHub is asked once then
    for its `merge_group` runs: the last one of this pull request begun since it joined again, whose branch is named
    `gh-readonly-queue/BASE/pr-NUMBER-SHA`, with a SHA that the project's branch online has. With others' work in the run,
    or a name that does not read so (GitHub's documentation promises only its beginning), it is the person's, and the
    reason says so. What is known of it is kept in the column `pull_requests.failed` (`engine/pull_failed.rs`), as JSON: the
    commit it is of, whether it failed in the merge queue (`line`), the names of the failed checks for the person, the lines, where in the conversation it was said, what GitHub was asked to run once more (`again`) and when (`asked`), whether that
-   `passed`, and whether the agent was given it, or why not. An older Workroom does not know the column and leaves it alone: there a check
+   `passed`, that it joins the queue once more (`joins`) after which `run`, and whether the agent was given it, or why not. An older Workroom does not know the column and leaves it alone: there a check
    that fails online waits for the person, as it did before. When
    somebody merged it, the project here moves forward to the version online. The task is finished only when what was
    merged has all of what was sent (`worktree::last_merged`): merged a moment before more came, or after its branch was set
@@ -1520,14 +1530,14 @@ authority's folder `https/`, `page-password`, `page-account`, `page-sessions` an
 accounts' login folders, all known by their real paths wherever in the folder they are; and any other file that is a
 private key or a sign-in by its name (`.pem`, `.key`, `.env`, `credentials.json` and the like) or by what it holds (a
 PEM or PGP private key, a password's hash). When the settings file cannot be read, so that what it names is not known,
-only it and the organizations, named agents, workflows and prompts beside it are copied. The entry names these secrets
+only it and the organizations, named agents, workflows, prompts, goals and workspaces beside it are copied. The entry names these secrets
 under `never_in_a_backup`, apart from `left_out`, and the backup's `README.txt` says what to do without them. What this
 does not hold: a secret under an ordinary name that no setting points to and that does not look like a key, or one
 written into a prompt or another text, is copied as any file is; and backups made before this rule are left as they
 are. The settings folder and the data folder are compared by their real paths, so a
 settings folder that holds the data folder leaves it out however it is named (a relative `WORKROOM_CONFIG`, a link), and
-when the settings file is in the data folder itself only it and the organizations, named agents, workflows and prompts
-beside it are copied. Links are not followed, and a settings file over 16 MiB or a settings entry that cannot be read is
+when the settings file is in the data folder itself only it and the organizations, named agents, workflows, prompts, goals
+and workspaces beside it are copied. Links are not followed, and a settings file over 16 MiB or a settings entry that cannot be read is
 left out, the rest still backed up; the `workroom.backup` entry names what was left out and why. No backup is begun
 without room on the disk for the database's copy. A backup is written as `.partial-NAME` (any left by a stop is removed
 by the next) and renamed when whole, into `backups/` of the data folder, folders and files readable by their owner only;
@@ -1705,8 +1715,8 @@ is given the tool's variable for the place (`CARGO_HOME`, `RUSTUP_HOME`, `npm_co
 project on the page ([shares.md](shares.md), often in answer to an agent's `ask_for_folder`) is such a bind too, at
 `/opt/ref/NAME`, under the same rules, kept by its real path and left out of a turn when it no longer passes; it is an
 answer of the person's on the record, not a setting, and does not change "Before you start". And Workroom moves work between accounts only
-where the person listed accounts to go on with when one reaches its usage limit (`agent.fallback`, off by default),
-and spreads no work otherwise. A login folder is checked by its name and by where links lead (inside the home folder,
+where the person listed accounts to go on with when one reaches its usage limit (`agent.fallback`, off by default) or, by
+a choice of its own (`agent.kept_goes_on`, off by default), is past the part they keep, and spreads no work otherwise. A login folder is checked by its name and by where links lead (inside the home folder,
 outside the data folder and every project), not by looking into it; the same holds the other way round, so a folder
 that holds or lies in a login folder is not added as a project or started with git, and an account written by hand
 into a project Workroom knows leaves the settings file unused. The same holds for every sign-in file: an account's,
@@ -2243,7 +2253,8 @@ every session has that server, for `read_web_page` ([below](#web-search-and-web-
   unread. A test in `crates/workroom/tests/flow_messages.py` holds a chain of two stand-in agents answering each other: it is held at the
   fifth message, held again four after a release, and still after a drop.
 - **An agent file narrows, never widens.** A named agent's `messages` (`send`, `receive`, `off`) takes tools or
-  peers away; with `messages.reach` off no file gives them back. A call that waits for an answer holds only the
+  peers away; with `messages.reach` off no file gives them back. One thing is given all the same, also where messages are off: the
+  answer to the agent's own [request](requests.md), which Workroom passes on. A call that waits for an answer holds only the
   proxy's connection for that call, at most 240 seconds, and a turn of its own is never started by the answer.
 - **A question goes through the one gate.** `ask_user` is a request for the person like Claude Code's
   `AskUserQuestion`: one that names the sign-in is refused by the rule every request meets, and the rest are stored,
@@ -2683,8 +2694,7 @@ sign-in, is sent one question and no prompt, and may renew that sign-in as any s
 Code runs with no hooks, plugins, MCP servers or tools. Of an account with an API key nothing is asked: no request
 says what is left of a key without spending from it, and the key is sent only with a task's own requests. Each is
 asked when the list is asked for, as the Agents page asks. The answers are kept in memory, a plan's last good
-numbers for up to a day when it cannot be asked again. Workroom reads no sign-in file or token for it, and does not move
-a task to another account because one is used up.
+numbers for up to a day when it cannot be asked again. Workroom reads no sign-in file or token for it.
 
 A running turn's messages say how much is used as well. They come from inside the task's sandbox, so what they say never
 takes the place of what the program said outside it: it is only shown beside that, named as a turn's. It holds no turn
@@ -2697,7 +2707,8 @@ its reset or a new sign-in; and a program is asked again before a turn that may 
 five minutes old. Held turns wait in the line that is there for room (`engine/turn_line.rs`). Whether the person asked for
 a turn is decided where it starts, and kept with a turn that waits, so neither a restart nor a wait makes a schedule's or
 another agent's turn theirs. It is a courtesy between the person's own turns and not a limit of what an agent can spend:
-a turn that runs is never cut for it.
+a turn that runs is never cut for it. Where the person chose it, a held turn goes on with the next account they
+listed. What the task was is kept until that turn is written, so a stop in between undoes the move (`engine/turn/moving.rs`).
 
 The form that adds a model server asks two things more, each only when the person presses its button, from this
 machine and outside any sandbox, with the key given there or the placeholder: which servers answer at the usual ports of

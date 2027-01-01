@@ -980,7 +980,7 @@ try {
   await b.until("document.querySelector('#t-title').textContent === 'Three' && !document.querySelector('#task').hidden", "the third task to open");
   await b.click("#act-start");
   await b.wait("#asks .perm-more", 30000);
-  ok(/wants to write a file/.test(await b.text("#asks .ask-card h4")) && /Only this task's own copy/.test(await b.text("#asks .ask-card .note")) && await b.evaluate("document.querySelector('#asks .always-row').hidden"), "a request says what the agent wants in words, and keeps the standing answers folded", await b.text("#asks"));
+  ok(/wants to write a file/.test(await b.text("#asks .ask-card h3")) && /Only this task's own copy/.test(await b.text("#asks .ask-card .note")) && await b.evaluate("document.querySelector('#asks .always-row').hidden"), "a request says what the agent wants in words, and keeps the standing answers folded", await b.text("#asks"));
   await b.click("#asks .perm-more");
   ok(/change files without asking/.test(await b.text("#asks .always-row")) && await b.text("#asks .perm-always") === "In this task" && /^In every task of /.test(await b.text("#asks .perm-always-project")), "Always allow offers this task or every task of the project", await b.text("#asks .always-row"));
   await shot("always-allow.png");
