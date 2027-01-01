@@ -102,7 +102,6 @@ impl Engine {
             consent_word: Mutex::new(None),
             checking: Mutex::new(HashMap::new()),
             check_stops: Mutex::default(),
-            copies_made: Mutex::default(),
             quick_after: Mutex::default(),
             quick_begins: Mutex::default(),
             own_words_trials: Mutex::new(Vec::new()),

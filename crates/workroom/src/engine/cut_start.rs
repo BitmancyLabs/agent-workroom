@@ -14,7 +14,7 @@ pub(super) struct Making<'a>(&'a Engine, i64);
 
 impl Drop for Making<'_> {
     fn drop(&mut self) {
-        let mut making = lock(&self.0.copies_made);
+        let mut making = lock(&self.0.starting.copies_made);
         if let Some(n) = making.get_mut(&self.1) {
             *n -= 1;
             if *n == 0 {
@@ -27,7 +27,7 @@ impl Drop for Making<'_> {
 impl Engine {
     /// The task's copies are made from here on, and written down before what this gives is dropped.
     pub(super) fn makes_copies(&self, task_id: i64) -> Making<'_> {
-        *lock(&self.copies_made).entry(task_id).or_insert(0) += 1;
+        *lock(&self.starting.copies_made).entry(task_id).or_insert(0) += 1;
         Making(self, task_id)
     }
 
@@ -50,7 +50,13 @@ impl Engine {
         }
         let of = task["part_of"].as_i64().filter(|of| *of != 0).unwrap_or(id);
         // In this order: who makes one writes its row before they are done.
-        if !at.is_dir() || lock(&self.copies_made).get(&of).copied().unwrap_or(0) > makers {
+        if !at.is_dir()
+            || lock(&self.starting.copies_made)
+                .get(&of)
+                .copied()
+                .unwrap_or(0)
+                > makers
+        {
             return Ok(());
         }
         let place = at.to_string_lossy();
@@ -275,7 +281,7 @@ mod tests {
         assert!(worktree::is_worktree(&left));
         drop(making);
         p.e.worktree_and_session(task, "person").unwrap();
-        assert!(lock(&p.e.copies_made).is_empty());
+        assert!(lock(&p.e.starting.copies_made).is_empty());
     }
 
     #[test]

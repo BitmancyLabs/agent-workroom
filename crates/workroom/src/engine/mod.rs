@@ -1264,8 +1264,6 @@ pub struct Engine {
     checking: Mutex<HashMap<i64, Option<check::AskedBy>>>,
     /// The checks a person can end now, by their task: set, the check ends (`Engine::stop_check`).
     check_stops: Mutex<HashMap<i64, check::Stop>>,
-    /// The tasks whose copies are being made, and by how many at once (`cut_start.rs`).
-    copies_made: Mutex<HashMap<i64, usize>>,
     /// Tasks whose quick check Workroom runs after a turn now (`quick_after.rs`). Never in `checking`: it is no check.
     quick_after: Mutex<HashMap<i64, quick_after::Runs>>,
     /// Held while one of these is looked for and begun, so that one work never gets two.
