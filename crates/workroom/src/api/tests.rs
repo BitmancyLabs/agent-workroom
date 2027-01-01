@@ -155,6 +155,11 @@ fn only_this_users_own_requests_to_this_machine_go_without_a_password() {
         "forwarded",
         "x-real-ip",
         "x-forwarded-host",
+        "x-forwarded-proto",
+        "x-forwarded-port",
+        "x-forwarded-server",
+        "x-forwarded-ssl",
+        "via",
     ] {
         let r = req("GET", &[("host", "127.0.0.1:7480"), (h, "203.0.113.9")]);
         assert!(!own(Peer::Me, &r, 7480), "{h}");
@@ -951,6 +956,52 @@ fn a_request_that_comes_too_slowly_is_let_go() {
     assert!(started.elapsed() < Duration::from_secs(HEAD_SECS + 4));
     drop(stream);
     client.join().unwrap();
+}
+
+/// The same over TLS: with a whole handshake behind it, a record that comes a byte now and then; and a handshake that
+/// comes so.
+#[test]
+fn a_request_that_comes_too_slowly_over_tls_is_let_go() {
+    let (_dir, config, client) = tls_ends("slow-tls");
+    let late = |shaken: bool| {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut tcp = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let client = client.clone();
+        let browser = std::thread::spawn(move || {
+            let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
+            let mut tls = rustls::ClientConnection::new(client, name).unwrap();
+            if shaken {
+                while tls.is_handshaking() {
+                    tls.complete_io(&mut tcp).unwrap();
+                }
+                tls.writer().write_all(b"GET / HTTP/1.1\r\n").unwrap();
+            }
+            let mut slow = Vec::new();
+            tls.write_tls(&mut slow).unwrap();
+            for byte in slow.iter().take(HEAD_SECS as usize + 5) {
+                if tcp.write_all(&[*byte]).is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        });
+        let started = Instant::now();
+        let mut s = Conn::open(
+            listener.accept().unwrap().0,
+            Some(&config),
+            Duration::from_secs(30),
+        );
+        let got = read_request(&mut s, &|_, _| MAX_BODY);
+        assert_eq!(got.err().map(|e| e.0), Some(408), "{shaken}");
+        respond_json(&mut s, 408, &json!({"error": "late"}));
+        drop(s);
+        assert!(started.elapsed() < Duration::from_secs(HEAD_SECS + 4));
+        browser.join().unwrap();
+    };
+    std::thread::scope(|all| {
+        all.spawn(|| late(true));
+        all.spawn(|| late(false));
+    });
 }
 
 /// A connection that sends nothing is late too, not broken: its read waits out the time left and ends in 408.
@@ -2190,11 +2241,16 @@ fn a_connection_says_when_its_browser_has_gone() {
     wait_until_gone(&s);
 }
 
-/// The same over TLS, where the browser says that it closes in a record of TLS.
-#[test]
+/// A server's TLS with an authority of its own, and a browser's that trusts it.
 #[allow(deprecated)]
-fn a_connection_over_tls_says_when_its_browser_has_gone() {
-    let dir = testdir::TestDir::new("wr-api", "gone-tls");
+fn tls_ends(
+    name: &str,
+) -> (
+    testdir::TestDir,
+    Arc<rustls::ServerConfig>,
+    Arc<rustls::ClientConfig>,
+) {
+    let dir = testdir::TestDir::new("wr-api", name);
     let file = dir.join("settings.toml");
     std::fs::write(&file, "[https]\nserve = \"on\"\n").unwrap();
     let settings = crate::settings::Settings::load_from(Some(file)).unwrap();
@@ -2213,6 +2269,13 @@ fn a_connection_over_tls_says_when_its_browser_has_gone() {
     .unwrap()
     .with_root_certificates(roots)
     .with_no_client_auth();
+    (dir, served.config.clone(), Arc::new(client))
+}
+
+/// The same over TLS, where the browser says that it closes in a record of TLS.
+#[test]
+fn a_connection_over_tls_says_when_its_browser_has_gone() {
+    let (_dir, config, client) = tls_ends("gone-tls");
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let at = listener.local_addr().unwrap();
     let (close, closes) = std::sync::mpsc::channel::<()>();
@@ -2221,7 +2284,7 @@ fn a_connection_over_tls_says_when_its_browser_has_gone() {
     tcp.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
     let browser = std::thread::spawn(move || {
         let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
-        let mut tls = rustls::ClientConnection::new(Arc::new(client), name).unwrap();
+        let mut tls = rustls::ClientConnection::new(client, name).unwrap();
         let mut stream = rustls::Stream::new(&mut tls, &mut tcp);
         stream.write_all(b"asked").unwrap();
         closes.recv().unwrap();
@@ -2232,7 +2295,7 @@ fn a_connection_over_tls_says_when_its_browser_has_gone() {
     });
     let mut s = Conn::open(
         listener.accept().unwrap().0,
-        Some(&served.config),
+        Some(&config),
         Duration::from_secs(60),
     );
     assert!(s.secure());
