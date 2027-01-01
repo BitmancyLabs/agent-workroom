@@ -524,6 +524,31 @@ fn a_choice_between_two_versions_is_the_persons_however_the_question_came() {
     assert_ne!(said(&e, id)["level"], "stops");
 }
 
+/// A task that made items waits for them only where its step says what follows their end.
+#[test]
+fn items_whose_end_does_nothing_hide_no_failed_turn() {
+    let (_dir, e) = engine("moves-items", "");
+    let p = project(&e);
+    let parsed = json!({"steps": [{"id": "listens", "on": {"children_done": ["start_agent"]}}, {"id": "not", "on": {}}]});
+    let add = "INSERT INTO workflow_versions (sha, workflow, text, parsed, created_ts) VALUES ('v', 'own', '', ?1, 1)";
+    e.db(|c| db::exec(c, add, params![parsed.to_string()]))
+        .unwrap();
+    for (step, last, why, whose) in [
+        ("listens", "failed", "waits_for_items", ""),
+        ("not", "failed", "failed", "you"),
+        ("not", "done", "ready", "you"),
+    ] {
+        let id = at_rest(&e, p, &format!("workflow = 'own', workflow_sha = 'v', step = '{step}', flow = '{{\"kids\": \"waiting\"}}', base_sha = 'aa', head_sha = 'bb'"));
+        sql(&e, &format!("UPDATE turns SET state = '{last}' WHERE session_id = (SELECT id FROM sessions WHERE task_id = ?1)"), id);
+        let of = said(&e, id);
+        assert_eq!(
+            (&of["why"], &of["who"]),
+            (&json!(why), &json!(whose)),
+            "{step} {last}"
+        );
+    }
+}
+
 #[test]
 fn whoever_writes_to_a_task_has_its_next_move() {
     let (_dir, e) = engine("moves-write", "");

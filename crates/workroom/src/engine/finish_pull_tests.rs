@@ -455,9 +455,30 @@ fn one_that_is_closed_there_is_the_persons_again_and_a_new_finish_opens_a_new_on
     );
     assert_eq!(o.p.e.standing_word(t), "online_back");
     assert_eq!(o.p.notices("pull-"), 1, "told once");
+    // Its workflow goes on by itself meanwhile: that is said first, but never of one that is open there.
+    let waits = ["run_check", "run_command"]
+        .map(|action| json!({"running": {"action": action, "waits": true}}).to_string());
+    let word_while = |flow: &str| {
+        let set = |flow: &str| {
+            o.p.set(
+                &format!("UPDATE tasks SET flow = '{flow}' WHERE id = ?1"),
+                t,
+            )
+        };
+        set(flow);
+        let word = o.p.e.standing_word(t);
+        set("");
+        word
+    };
+    assert_eq!(waits.each_ref().map(|f| word_while(f)), ["working"; 2]);
     o.finish(t);
     assert_eq!(o.row(t)["number"], 8, "{}", o.said(t));
     assert_eq!(o.p.e.standing_word(t), "online");
+    assert_eq!(waits.each_ref().map(|f| word_while(f)), ["online"; 2]);
+    o.there(&["say", "8", "checks", "FAILURE"]);
+    o.look();
+    o.look();
+    assert_eq!(waits.each_ref().map(|f| word_while(f)), ["online_back"; 2]);
 }
 
 #[test]

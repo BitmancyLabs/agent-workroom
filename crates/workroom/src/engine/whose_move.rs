@@ -135,13 +135,8 @@ impl Engine {
     /// The same, whether the person has put it aside or not.
     fn next_move(&self, task: &Value, word: &str, rows: &AtOnce) -> Value {
         let id = task["id"].as_i64().unwrap_or(0);
-        // The line stands still on this task for something only the person can put right.
-        let line_stands = || {
-            let place = rows.finish(id);
-            place["state"] == "waits" && !place["still"].as_str().unwrap_or("").is_empty()
-        };
         let word = match word {
-            "line_to_finish" if line_stands() => "line_stands",
+            "line_to_finish" if self.finish_stands_on(rows.finish(id)) => "line_stands",
             // Merged online, and only the person can say what comes of what keeps it out of their folder.
             "online_back" if rows.merged_online(id) => "line_stands",
             _ => word,

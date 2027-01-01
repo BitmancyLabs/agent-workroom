@@ -1131,24 +1131,55 @@ try {
   check("a word the page does not know is never guessed at, whatever else the task's row says", () => {
     for (const why of ["", "a_new_word"]) for (const more of [{}, { last_turn: { state: "failed" } }, { waits: { for: "restart" } }, { state: "working" }]) assert.equal(words.stageOf({ state: "idle", move: { who: "you", why, words: "" }, ...more }), "other", `${why} ${JSON.stringify(more)}`);
   });
-  check("where the page and the server name different things of one task, the page shows what it did", () => {
-    const pull = { state: "online", kind: "" }, flagged = { waiting: "flagged" }, failed = { state: "failed" }, limit = { for: "limit" };
-    for (const [stage, why, more, who = ""] of [
-      ["held", "working", { state: "new", flow: { waiting: "held" } }], ["new", "working", { state: "new" }], ["new", "waits_for_items", { state: "new" }],
-      ["line", "sent_back", { line: { for: "step" }, finish_line: { state: "left", kind: "check" } }, "you"], ["line", "line_to_finish", { line: { for: "turns" }, finish_line: { state: "waits" } }],
-      // Its turn is being started: in the line still for the server, and with no `line` any more.
-      ["new", "in_line", { state: "new", line: null }], ["rest", "in_line", { line: null }], ["failed", "in_line", { last_turn: failed }], ["chat", "in_line", { chat: true }],
-      ["finish", "in_line", { ended_in: { category: "done" } }], ["ended", "in_line", { ended_in: { category: "done", changed: false } }], ["rest", "in_line", { flow: flagged }], ["yours", "in_line", { state: "new", flow: flagged }],
-      ["finishing", "in_line", { finish_line: { state: "combines" } }], ["online", "in_line", { finish_line: pull }], ["checking", "in_line", { flow: { running: { action: "run_check" } } }],
-      ["online", "resting", { waits: limit, finish_line: pull }], ["online", "working", { finish_line: pull }], ["finishing", "resting", { waits: limit, finish_line: { state: "combines" } }],
-      ["rest", "line_to_finish", { finish_line: { state: "waits", still: true, stays: true } }], ["yours", "online_back", { finish_line: { ...pull, kind: "check", still: true } }, "maker"],
-      ["rest", "resting", { waits: limit, flow: flagged }], ["yours", "working", { flow: flagged }], ["resting", "working", { waits: limit }],
-      ["checking", "online_back", { flow: { running: { action: "run_check" } }, finish_line: { ...pull, kind: "closed", still: true } }, "you"],
-      ...["working", "waits_for_items"].map((why) => ["failed", why, { last_turn: failed }]), ["failed", "asks", { last_turn: failed }, "you"], ["failed", "online_back", { last_turn: failed, finish_line: { ...pull, kind: "closed", still: true } }, "you"],
-      ["yours", "working", { finish_line: { state: "left", kind: "check" } }], ["finish", "working", { ended_in: { category: "done" } }], ["finish", "answer", { ended_in: { category: "done", changed: true } }, "you"],
-      ["chat", "asks", { chat: true }, "you"], ["yours", "before_you_start", { waits: { for: "consent" }, move: { who: "you", why: "before_you_start", choice: "Two versions" } }],
-    ]) assert.equal(words.stageOf({ state: "idle", pending: 0, move: { who, why, words: "" }, ...more }), stage, `${why} ${JSON.stringify(more)}`);
+  check("the page and the server name the same of one task: what goes on by itself before what is left to the person", () => {
+    const pull = { state: "online", kind: "" }, still = { ...pull, still: true }, over = { ...still, kind: "closed" }, flagged = { waiting: "flagged" }, failed = { state: "failed" }, limit = { for: "limit" };
+    const done = { ended_in: { category: "done", changed: true } }, none = { ended_in: { category: "done", changed: false } }, checks = { flow: { running: { action: "run_check" } } }, left = { finish_line: { state: "left", kind: "check" } };
+    const rows = [
+      ["busy", "working", { state: "new", flow: { waiting: "held" } }],
+      ["finishing", "line_to_finish", { line: { for: "turns" }, finish_line: { state: "waits" } }], ["yours", "sent_back", { line: { for: "step" }, ...left }, "you"],
+      ["resting", "resting", { waits: limit, finish_line: pull }], ["busy", "working", { finish_line: pull }], ["resting", "resting", { waits: limit, finish_line: { state: "combines" } }],
+      ["yours", "line_stands", { finish_line: { state: "waits", still: true, stays: true } }, "you"], ["finishing", "line_to_finish", { finish_line: { state: "waits", still: true, stays: true } }],
+      ["maker", "online_back", { finish_line: still }, "maker"],
+      ...[["resting", "resting"], ["busy", "working"], ["resting", "restarting"], ["resting", "starts_later"], ["line", "in_line"]].map(([stage, why]) => [stage, why, { flow: flagged, line: why === "in_line" ? { for: "turns" } : null }]),
+      ["busy", "working", { waits: limit }],
+      ["checking", "working", { ...checks, finish_line: over }], ["command", "working", { flow: { running: { action: "run_command", waits: true } }, finish_line: over }],
+      ["busy", "working", { state: "new" }], ["rest", "waits_for_items", { state: "new" }],
+      ["busy", "working", { last_turn: failed }], ["rest", "waits_for_items", { last_turn: failed }], ["busy", "working", left],
+      ...[{ chat: true }, done, none].map((more) => ["busy", "working", more]), ...[{ chat: true }, none].map((more) => ["yours", "asks", more, "you"]),
+      ["answer", "answer", done, "you"],
+      // Another thing that waits for the person, beside a word that does not go on by itself.
+      ...["before_you_start", "agent_paused"].flatMap((why) => [{ flow: flagged }, { finish_line: still }].map((more) => ["yours", why, { waits: { for: "paused" }, ...more }, why === "agent_paused" ? "" : "you"])),
+      ["rest", "agent_paused", { flow: flagged, archived_ts: 1 }], ["resting", "agent_paused", { finish_line: pull }],
+      ["failed", "asks", { last_turn: failed }, "you"], ["failed", "online_back", { last_turn: failed, finish_line: over }, "you"], ["yours", "online_back", { last_turn: failed, finish_line: still }, "you"],
+      ["finish", "asks", done, "you"], ["yours", "before_you_start", { waits: { for: "consent" }, move: { who: "you", why: "before_you_start", choice: "Two versions" } }],
+    ];
+    const of = ([, why, more, who = ""]) => ({ state: "idle", pending: 0, move: { who, why, words: "" }, ...more });
+    for (const row of rows) assert.equal(words.stageOf(of(row)), row[0], JSON.stringify(row));
+    for (const row of rows) if (row[2].state === "new") assert.ok(words.notStarted(of(row)), `it stands with those not started: ${JSON.stringify(row)}`);
+    assert.deepEqual(["new", "idle"].map((state) => words.busyWords({ state })), ["getting ready", "under way"]);
+    // A workflow that stopped for the failed turn says so too; a pull request that needs the person keeps its own words.
+    for (const [says, ...row] of [[true, "decide", { flow: flagged, last_turn: failed }, "you"], [false, "decide", { flow: flagged }, "you"], [true, "failed", { last_turn: failed }, "maker"],
+      [false, "online_back", { last_turn: failed, finish_line: still }, "you"], [false, "working", { flow: flagged, last_turn: failed }]]) assert.equal(words.saysFailed(of(["", ...row])), says, JSON.stringify(row));
+    // What a button goes by stays so while something is at the task.
+    assert.ok(words.turnFailed(of(["", "working", { last_turn: failed }])) && words.finishLeft(of(["", "working", done])));
   });
+  {
+    // The rule stands in a file that draws: cut out, it runs here.
+    const source = readFileSync(join(app, "src/pages/CardPanel.tsx"), "utf8"), from = source.indexOf("export function stateOf(");
+    const rule = ts.transpileModule(source.slice(from, source.indexOf("\n}\n", from) + 3), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
+    writeFileSync(join(out, "stateOf.mjs"), `import { choiceWaits, saysFailed, stageOf } from "./words.mjs";\nimport { asItStands, isAside, isYours } from "./move.mjs";\n${rule}`);
+    const { stateOf } = await import(pathToFileURL(join(out, "stateOf.mjs")).href);
+    check("a card on the board says that its agent asks before that its step is busy, and a closed card stays closed", () => {
+      const later = { since: 1, until: 0 }, asks = { state: "working", pending: 1, move: { who: "you", why: "asks" } };
+      const card = (task, status = {}) => stateOf({ status: { waiting: false, needs_person: false, busy: false, ...status } }, { pending: 0, ...task });
+      assert.equal(card(asks, { busy: true }), "review");
+      assert.equal(card({ ...asks, move: { who: "", why: "asks", later } }, { busy: true }), "aside");
+      assert.equal(card({ state: "working", move: { who: "", why: "working" } }, { busy: true }), "running");
+      assert.deepEqual(["discarded", "merged"].map((state) => card({ ...asks, state })), ["discarded", "done"]);
+      // The person's move, put off until later, with nothing asked: no badge.
+      assert.equal(card({ state: "idle", move: { who: "", why: "ready", later } }), null);
+    });
+  }
   check("a choice between two versions waits where the server says so, however the last turn ended", () => {
     const choice = "Two versions wait for your choice: a.txt", move = { who: "you", why: "choice", words: "", choice };
     for (const more of [{}, { last_turn: { state: "failed", outcome: "other" } }, { last_turn: { state: "stopped" } }, { waits: { for: "restart", words: "w", why: "y" } }, { ended_in: { category: "done" } }, { finish_line: { state: "online", why: "", words: "" } }]) {

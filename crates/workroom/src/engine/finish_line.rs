@@ -2179,6 +2179,17 @@ impl Engine {
         Some(refusal)
     }
 
+    /// Whether the line stands still on `row` for something only the person can put right. While it is not known whether
+    /// its work is in, `still` is of the last look: a folder that is away now is theirs to bring back (or the project to
+    /// archive), and where Workroom can look again it does so by itself.
+    pub(super) fn finish_stands_on(&self, row: &Value) -> bool {
+        match self.finish_unread_hold(row) {
+            Some((_, why)) if why == UNREAD_LOOKING_WHY => false,
+            Some((_, why)) if why != UNREAD_PROJECT_WHY => true,
+            _ => text(row, "state") == "waits" && !text(row, "still").is_empty(),
+        }
+    }
+
     /// If `row` waits to learn whether its work is in the project, why the line stands still for it.
     fn finish_away_why(&self, row: &Value) -> Option<String> {
         self.finish_unread_hold(row).map(|(still, _)| still)

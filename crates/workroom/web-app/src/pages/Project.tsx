@@ -25,7 +25,7 @@ import { place, useNav, useRoute } from "../lib/route";
 import { useLiveReread } from "../lib/soon";
 import { startMade } from "../lib/startTask";
 import { ago } from "../lib/time";
-import { checkWhen, finishButton, finishPlace, isClosed, isResting, notStarted, restWhy, restWords, STATE_WORDS, stageOf, type TaskState } from "../lib/words";
+import { busyWords, checkWhen, finishButton, finishPlace, isClosed, isResting, notStarted, restWhy, restWords, STATE_WORDS, stageOf, type TaskState } from "../lib/words";
 import { isAside, isYours } from "../lib/move";
 import { asideWords } from "../lib/putAside";
 import { MoveLine } from "../task/MoveLine";
@@ -64,7 +64,7 @@ export const GROUPS: { id: string; words: string; tone: Tone; icon: typeof Inbox
   { id: "aside", words: "Put aside", tone: "muted", icon: Clock, stages: ["aside"], about: "You put it aside until later: it comes back by itself" },
   { id: "finishing", words: "In line to finish", tone: "green", icon: CircleCheck, stages: ["finishing"], about: "Finished by you: its work goes into the project by itself when its turn comes" },
   { id: "online", words: "Waiting online", tone: "green", icon: CircleCheck, stages: ["online"], about: "Finished by you and sent as a pull request: once it is merged there, it goes into the project by itself" },
-  { id: "working", words: "Working", tone: "primary", icon: Loader2, stages: ["running", "busy", "checking", "command"], about: "Its agent is taking a turn, or its workflow waits for the project's check or for its command's place" },
+  { id: "working", words: "Working", tone: "primary", icon: Loader2, stages: ["running", "busy", "checking", "command"], about: "Its agent is taking a turn, or something else goes on at it, such as its check or its workflow" },
   { id: "line", words: "Waiting to start", tone: "muted", icon: Clock, stages: ["line"], about: "It starts by itself: when there is room for it, or once the tasks it waits for are finished" },
   { id: "new", words: "Not started", tone: "muted", icon: CircleDot, stages: ["new"], about: "Made, with no turn yet" },
   { id: "quiet", words: "Idle", tone: "muted", icon: Clock, stages: ["resting", "rest", "ended", "chat", "other"], about: "Not at work: its next turn starts by itself later, for the reason beside it, or it is done with nothing to finish" },
@@ -94,9 +94,10 @@ function TaskRow({ t }: { t: Task }) {
         <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{t.title}</span>
           <MoveLine task={t} /></span>
         {isAside(t) ? <span className="flex-none text-xs text-muted-foreground">{asideWords(t)}</span> : t.pending > 0 ? <Pill tone="amber">asks you</Pill> : stageOf(t) === "failed" ? <Pill tone="red">turn failed</Pill>
-          : t.line ? <span className="min-w-0 max-w-[50%] truncate text-xs text-muted-foreground" title={[t.line.words, t.line.why].filter(Boolean).join(" · ")}>{t.line.words}</span>
+          : stageOf(t) === "busy" ? <span className="flex-none text-xs text-muted-foreground">{busyWords(t)}</span>
+          : stageOf(t) === "line" && t.line ? <span className="min-w-0 max-w-[50%] truncate text-xs text-muted-foreground" title={[t.line.words, t.line.why].filter(Boolean).join(" · ")}>{t.line.words}</span>
           : isClosed(t) ? <span className="flex-none text-xs text-muted-foreground">{STATE_WORDS[t.state as TaskState][0]}</span>
-          : isResting(t) ? <span className="flex-none text-xs text-muted-foreground" title={restWhy(t)}>{restWords(t)}</span>
+          : stageOf(t) === "resting" && isResting(t) ? <span className="flex-none text-xs text-muted-foreground" title={restWhy(t)}>{restWords(t)}</span>
           : t.finish_line ? <span className="min-w-0 max-w-[50%] truncate text-xs text-muted-foreground" title={[t.finish_line.words, t.finish_line.why].filter(Boolean).join(" · ")}>{t.finish_line.words}</span> : null}
         {isArchived(t) ? <span className="flex-none font-mono text-[11px] text-muted-foreground">archived</span> : null}
         <span className="w-8 flex-none text-right font-mono text-[11px] text-muted-foreground wb-num" title="Since it last changed">{ago(t.state_ts ?? t.created_ts)}</span>

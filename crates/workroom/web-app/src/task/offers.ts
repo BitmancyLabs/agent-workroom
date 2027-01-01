@@ -3,12 +3,12 @@
 // server is not asked here, so tests/web-lib.mjs holds these rules to what they say without a browser.
 import { isOpenAttempt, isTrial, taskIn, type AttemptOf } from "../lib/attempts";
 import { isArchived } from "../lib/archive";
-import { moveOf, type Move } from "../lib/move";
+import { hasAnswer, moveOf, type Move } from "../lib/move";
 import type { Tab } from "../lib/openTask";
 import { ownWordsOf, ownWordsUsed } from "../lib/ownWords";
 import { mayBeCut, type Waiting } from "../lib/restart";
 import { restEnds } from "../lib/time";
-import { choiceWaits, choiceWords, CLOSE_WORDS, combiner, combinesOf, commandWaits, CUT_FINISH, cutWords, failWords, finishClash, finishLabel, finishLeft, finishPlace, finishTitle, finishWaits, finishWords, goesOnline, isClosed, isResting, lineOf, restWhy, turnCut, turnFailed, type Combines, type CommandWaits, type FinishPlace, type TaskLine, type TaskState, type Waits } from "../lib/words";
+import { choiceWaits, choiceWords, CLOSE_WORDS, combiner, combinesOf, commandWaits, CUT_FINISH, cutWords, failWords, finishClash, finishLabel, finishLeft, finishPlace, finishTitle, finishWaits, finishWords, goesFirst, goesOnline, isClosed, isResting, lineOf, restWhy, turnCut, turnFailed, type Combines, type CommandWaits, type FinishPlace, type TaskLine, type TaskState, type Waits } from "../lib/words";
 import { commandAwaited } from "../lib/workflows";
 
 /** A task as the server gives it, as far as these rules read it. */
@@ -177,8 +177,9 @@ function nextOf({ id, v, st, changed, detailsShown, tab }: Known, now: Standing,
 
 /** The line under the title, and the one of a restart. */
 function underTitle({ id, v: { task, project }, st }: Known, { toChoose, cut, running, chat, line, place }: Standing, toFinish: boolean) {
+  const left = !goesFirst(task);
   const note = toChoose ? choiceWords(task) : isResting(task) ? restWhy(task)
-    : turnFailed(task) ? failWords(task.last_turn) : cut ? cutWords(task) : toFinish ? finishWords({ ...task, chat, line, finish_line: place }, project.base_branch) : task.note && !["finished", "merged"].includes(task.note) ? task.note : "";
+    : turnFailed(task) && left ? failWords(task.last_turn) : cut && left ? cutWords(task) : toFinish && left && !hasAnswer(task) ? finishWords({ ...task, chat, line, finish_line: place }, project.base_branch) : task.note && !["finished", "merged"].includes(task.note) ? task.note : "";
   // A restart that waits may cut it; else, for a turn that goes on with one a restart cut, how often that was.
   const restart = mayBeCut(st?.restart?.waiting, id, restEnds)
     || (running && task.last_turn?.state === "interrupted" && task.last_turn.outcome ? `${task.last_turn.outcome}.` : "");
