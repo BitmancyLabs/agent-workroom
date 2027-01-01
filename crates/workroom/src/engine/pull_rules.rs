@@ -17,8 +17,9 @@
 //! - **Turned off online**, or thrown out of GitHub's line: the person is told with GitHub's reason ([`OFF`]), and
 //!   nothing is turned on again before they say so ([`Engine::pull_rules_again`]). But for one time: where GitHub itself
 //!   took it out of its line, whose checks run on several changes together, it joins again by itself (`again`), the same
-//!   commit by the same rules. Mostly the failure is another change's. A second time what failed goes back to its agent
-//!   where the run held this work alone (`pull_failed.rs`); else it is the person's.
+//!   commit by the same rules. Mostly the failure is another change's. A second time it joins once more where the project
+//!   has what failed run once more and that names no file this work changes. Else, and a third time, what failed goes back
+//!   to its agent where the run held this work alone (`pull_failed.rs`); else it is the person's.
 //! - **Newer work online**: where a rule wants the branch up to date, GitHub brings it up to date, one pull request at a
 //!   time. All at once, each merge would have the checks of all the others run again.
 //!
@@ -150,9 +151,11 @@ pub(super) fn words(row: &Value) -> Option<(String, String)> {
         )),
         "" | "queued" if on && int(row, "again") > 0 => Some((
             "Waits online".into(),
-            "GitHub took it out of its line for merging once, as it does when checks fail there. Often another change is at \
-             fault, so it went in line once more by itself. The project here stays as it is until it is merged"
-                .into(),
+            pull_failed::joins_words(row).unwrap_or_else(|| {
+                "GitHub took it out of its line for merging, as it does when checks fail there or do not end in time. Often \
+                 another change is at fault, so it went in line once more by itself"
+                    .into()
+            }) + ". The project here stays as it is until it is merged",
         )),
         "" if on => Some((
             "Waits online".into(),
@@ -312,10 +315,13 @@ impl Engine {
         let told = p.by_itself || p.queued;
         let lately = now() - int(row, "rules_at") < A_WHILE;
         let armed = text(row, "armed") == sent;
-        let first = int(row, "again") == 0 && p.thrown_out && p.in_the_way.is_empty();
+        // The first time, and the second where an earlier look kept that it does.
+        let again = int(row, "again");
+        let kept = again == 0 || again == 1 && pull_failed::joins_words(row).is_some();
+        let joins = kept && p.thrown_out && p.in_the_way.is_empty();
         // By itself only while the project still has GitHub merge such work.
         let joins_again =
-            armed && !told && !lately && first && self.github_merges(int(row, "task_id"), project);
+            armed && !told && !lately && joins && self.github_merges(int(row, "task_id"), project);
         if armed && !joins_again {
             if told {
                 lock(&self.pulls.out).remove(&int(row, "task_id"));
@@ -335,6 +341,7 @@ impl Engine {
                             None => return,
                         }
                     }
+                    _ if p.late => "its checks there did not end in time".into(),
                     _ if p.thrown_out => "checks failed while it waited its turn there".into(),
                     "" => {
                         "it was turned off there, or a check failed while it waited its turn there"
@@ -377,6 +384,7 @@ impl Engine {
         if !wanted.is_ok_and(|n| n > 0) {
             return;
         }
+        self.line_joins(int(row, "task_id"));
         let done = match told {
             true => Ok(()),
             false => self.pull_merge_by_itself(dir, repo, p),

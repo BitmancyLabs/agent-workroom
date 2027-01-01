@@ -97,7 +97,6 @@ crates/workroom/src/engine/project_files.rs files_call 120
 crates/workroom/src/engine/proposals.rs accept_proposal 140
 crates/workroom/src/engine/proposals.rs propose 150
 crates/workroom/src/engine/publish.rs publish_plan 120
-crates/workroom/src/engine/pull_failed.rs look_at_failed 120
 crates/workroom/src/engine/pull_follow.rs pull_first_part 120
 crates/workroom/src/engine/pull_follow.rs pull_lands 120
 crates/workroom/src/engine/quick_check.rs quick_check_call 180
