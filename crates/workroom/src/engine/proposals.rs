@@ -314,16 +314,7 @@ impl Engine {
         if taken != 1 {
             return Err(no(409, format!("proposal {id} was decided already")));
         }
-        let give_back = |e| {
-            let _ = self.db(|c| {
-                db::exec(
-                    c,
-                    "UPDATE proposals SET state = 'open', decided_ts = 0 WHERE id = ?1 AND state = 'accepted' AND task_made = 0",
-                    params![id],
-                )
-            });
-            e
-        };
+        let give_back = |e| self.offer_again(id, e);
         // A proposal that names a goal is a request to it: made by the person's Start, answered back to the item.
         let (task_id, request) = if asked.is_empty() {
             let words = json!({"project_id": project, "title": p["title"], "prompt": p["prompt"], "start": body["start"]});
@@ -376,6 +367,27 @@ impl Engine {
         Ok(
             json!({"ok": true, "id": task_id, "task": task_id, "started": started, "request": request}),
         )
+    }
+
+    /// The task of a proposal could not be made, for the reason `e`: it is open again. Gives what the person is told.
+    fn offer_again(&self, id: i64, mut e: Refusal) -> Refusal {
+        let open = self.save_soon(
+            &format!("that proposal {id} is open again"),
+            move |c| {
+                let sql = "UPDATE proposals SET state = 'open', decided_ts = 0 \
+                           WHERE id = ?1 AND state = 'accepted' AND task_made = 0";
+                db::exec(c, sql, params![id])
+            },
+            move |eng| {
+                eng.emit(0, 0, "state", json!({"proposal": id}));
+            },
+        );
+        if !open {
+            e.text += ". The proposal could not be given back yet either, so it can't be started now: Workroom goes on \
+                       trying, and then it is offered to you again. If Workroom is stopped before that, it is not \
+                       offered again.";
+        }
+        e
     }
 
     /// The person drops a proposal.

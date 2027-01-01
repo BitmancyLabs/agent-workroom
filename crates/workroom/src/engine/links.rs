@@ -248,11 +248,12 @@ impl Engine {
         }
         if let Err(e) = self.rec(by, "link.add", &subject(task_id), detail) {
             // A link that is not in the record is not made.
-            let _ = self.db(|c| match same {
-                Some(_) => db::exec(c, "UPDATE links SET starts = 0 WHERE id = ?1", params![id]),
-                None => db::exec(c, "DELETE FROM links WHERE id = ?1", params![id]),
-            });
-            return Err(no(500, e));
+            let undo = match same {
+                Some(_) => "UPDATE links SET starts = 0 WHERE id = ?1",
+                None => "DELETE FROM links WHERE id = ?1",
+            };
+            let undo = move |c: &Connection| db::exec(c, undo, params![id]);
+            return Err(self.link_as_it_was(e, (id, from, to), undo));
         }
         for t in [from, to] {
             self.emit(t, 0, "state", json!({"links": id}));
@@ -263,6 +264,28 @@ impl Engine {
             self.after_soon();
         }
         Ok(json!({"ok": true, "id": id, "from": from, "to": to, "kind": kind}))
+    }
+
+    /// The record refused a change of a link, for the reason `e`: `undo` takes it back. Then the pages read the links again,
+    /// and what waits on them is looked at again. Gives what is told.
+    fn link_as_it_was(
+        &self,
+        e: String,
+        (id, from, to): (i64, i64, i64),
+        undo: impl Fn(&Connection) -> Result<usize, String> + Send + 'static,
+    ) -> Refusal {
+        let undone = self.save_soon(
+            &format!("that a link of task {from} is as it was"),
+            undo,
+            move |eng| {
+                for t in [from, to] {
+                    eng.emit(t, 0, "state", json!({"links": id}));
+                }
+                eng.unblocked_soon(to);
+                eng.after_soon();
+            },
+        );
+        saved::not_in_the_record(e, undone)
     }
 
     /// One task may be linked once more.
@@ -299,15 +322,16 @@ impl Engine {
         self.db(|c| db::exec(c, "DELETE FROM links WHERE id = ?1", params![link_id]).map(|_| ()))?;
         let detail = json!({"link": link_id, "from": from, "to": to, "kind": l["kind"]});
         if let Err(e) = self.rec(by, "link.remove", &subject(from), detail) {
-            let _ = self.db(|c| {
+            // Where its number was given to another link meanwhile, it gets a new one.
+            let put_back = move |c: &Connection| {
                 db::exec(
                     c,
-                    "INSERT INTO links (id, from_task, to_task, kind, starts, by, ts, person_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    "INSERT INTO links (id, from_task, to_task, kind, starts, by, ts, person_id) VALUES \
+                     ((SELECT ?1 WHERE NOT EXISTS (SELECT 1 FROM links WHERE id = ?1)), ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                     params![link_id, from, to, l["kind"].as_str().unwrap_or(""), l["starts"].as_i64().unwrap_or(0), l["by"].as_str().unwrap_or(""), l["ts"].as_i64().unwrap_or(0), people::of(&l)],
                 )
-                .map(|_| ())
-            });
-            return Err(no(500, e));
+            };
+            return Err(self.link_as_it_was(e, (link_id, from, to), put_back));
         }
         for t in [from, to] {
             self.emit(t, 0, "state", json!({"links": link_id}));

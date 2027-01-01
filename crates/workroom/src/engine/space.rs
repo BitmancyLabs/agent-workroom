@@ -310,7 +310,9 @@ impl Engine {
         let began = Instant::now();
         match give_back(&crate::paths::db_file(&self.home), WORTH_IT) {
             Ok(given) => {
-                let _ = self.db(|c| repeats::set_stage(c, Stage::Done));
+                self.save_may_lose("that free space was given back (looked at again)", |c| {
+                    repeats::set_stage(c, Stage::Done)
+                });
                 if let Some(g) = given {
                     let freed = g.before.saturating_sub(g.after);
                     let _ = self.rec(

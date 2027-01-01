@@ -169,7 +169,7 @@ impl Engine {
                 body,
             });
         }
-        let _ = self.db(|c| {
+        self.save_may_lose("which news were told (looked at again)", |c| {
             for e in &untold {
                 db::exec(
                     c,

@@ -233,25 +233,26 @@ impl Engine {
         }
         // Cancelled here, or already by the turn's end, which takes away what its turn waited for without a word:
         // either way the person is told why, once, by this call.
-        let _ = self.db(|c| {
-            db::exec(
-                c,
-                "UPDATE permissions SET state = 'cancelled', answered_ts = ?1 WHERE id = ?2 AND state = 'pending'",
-                params![now(), perm_id],
-            )
-        });
-        let cancelled = self
-            .row("permissions", perm_id)
-            .is_ok_and(|p| p["state"] == "cancelled");
-        if cancelled {
-            self.emit(
-                task_id,
-                sid,
-                "answer",
-                json!({"permission_id": perm_id, "tool": tool, "decision": "deny", "by": "workroom",
-                    "message": format!("The agent stopped waiting for your answer: {why}.")}),
-            );
-        }
+        let told = json!({"permission_id": perm_id, "tool": tool, "decision": "deny", "by": "workroom",
+            "message": format!("The agent stopped waiting for your answer: {why}.")});
+        self.save_soon(
+            &format!("that a question of task {task_id} waits for no answer any more"),
+            move |c| {
+                db::exec(
+                    c,
+                    "UPDATE permissions SET state = 'cancelled', answered_ts = ?1 WHERE id = ?2 AND state = 'pending'",
+                    params![now(), perm_id],
+                )
+            },
+            move |eng| {
+                let cancelled = eng
+                    .row("permissions", perm_id)
+                    .is_ok_and(|p| p["state"] == "cancelled");
+                if cancelled {
+                    eng.emit(task_id, sid, "answer", told);
+                }
+            },
+        );
         Err(why)
     }
 

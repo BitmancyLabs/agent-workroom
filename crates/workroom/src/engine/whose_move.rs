@@ -425,13 +425,14 @@ impl Engine {
             Driver::Person => return,
             Driver::Named(name) => {
                 let was = self.driver_seen(name);
-                let _ = self.db(|c| {
+                self.save_may_lose("when a program that drives tasks was last heard of", |c| {
                     db::exec(
                         c,
                         "INSERT INTO drivers (name, seen_ts) VALUES (?1, ?2) \
                          ON CONFLICT (name) DO UPDATE SET seen_ts = ?2",
                         params![name, at],
                     )
+                    .map(|_| ())
                 });
                 was
             }
@@ -494,11 +495,11 @@ impl Engine {
             Driver::Script => "A script".into(),
             Driver::Person => String::new(),
         };
-        self.keep_driver(
-            task_id,
-            "person",
-            &json!({"name": name, "why": why, "ts": now()}).to_string(),
-        );
+        let handed = json!({"name": name, "why": why, "ts": now()}).to_string();
+        if !self.keep_driver(task_id, "person", &handed) {
+            let why = "the task was not handed over: that could not be saved just now. Try again";
+            return Err(no(500, why));
+        }
         self.happened(
             "person",
             "task.hand_over",
