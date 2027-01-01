@@ -230,7 +230,7 @@ impl Engine {
     }
 
     /// The messages that wait for an item, oldest first. One from another project waits on, given to nobody, while its two
-    /// ends are not in one organization: a project may have moved since the person allowed it.
+    /// ends are not in one organization: a project may have moved since the person allowed it, or asked for an answer.
     pub(in crate::engine) fn waiting_for(&self, task_id: i64) -> Vec<Value> {
         let mut waiting = self
             .db(|c| {
@@ -242,7 +242,7 @@ impl Engine {
             })
             .unwrap_or_default();
         waiting.retain(|m| {
-            m["crossing"] == json!(0)
+            m["crossing"] == json!(0) && !is_request(m)
                 || self
                     .same_org(m["from_task"].as_i64().unwrap_or(0), task_id)
                     .unwrap_or(false)
