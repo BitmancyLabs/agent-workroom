@@ -37,6 +37,7 @@ impl Engine {
     ) -> TurnAfter {
         told::hold_if_told();
         *lock(&live.steerable) = None;
+        self.steer_ended(live, ctx);
         let unit = lock(&live.turn).as_ref().and_then(|h| h.unit.clone());
         let again = self.finish_turn(live, ctx, end);
         if let Some(unit) = unit {

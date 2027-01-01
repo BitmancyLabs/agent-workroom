@@ -55,6 +55,7 @@ mod account_runs;
 mod account_users;
 mod accounts;
 mod acp;
+mod acp_steer;
 mod acp_used;
 mod acting;
 mod actions;
@@ -986,6 +987,8 @@ pub struct Live {
     /// A Claude Code turn that takes a person's message while it runs (it reads it in as soon as its tool calls
     /// end, as Claude Code does in a terminal): the turn's own context, until its last answer.
     steerable: Mutex<Option<TurnCtx>>,
+    /// Steering state for an ACP agent's running program (`acp_steer.rs`), kept across warm turns.
+    steering: Mutex<acp_steer::Steering>,
     /// The sign-in of an agent other than Claude Code, shown only until its conversation is open. None: Claude Code,
     /// no sign-in, or one that is shown for the whole turn.
     sign_in: Option<entry::SignInShown>,

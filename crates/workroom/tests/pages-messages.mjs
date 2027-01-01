@@ -105,7 +105,10 @@ try {
   const card = await b.text(`#needs-list .held-msg[data-message="${again.id}"]`);
   ok(/Message held/.test(card) && /bounce\n\(answer to \*\*\d+\*\*\)/.test(card) && /held for you: let it go or drop it/.test(card) && !/held: /.test(card), "Needs you lists the held message with its words and why, in the person's words", card);
   const st = await get("/api/state");
-  ok((await b.text("#needs-count")).trim() === String(st.tasks.filter((t) => t.state === "idle").length + st.held_messages.length), "the side column's count takes the held message in", await b.text("#needs-count"));
+  const due = String(st.tasks.filter((t) => t.state === "idle").length + st.held_messages.length);
+  // The page hears a moment after the API that the last item rests.
+  await b.until(`document.querySelector('#needs-count')?.textContent.trim() === '${due}'`, "the count of Needs you", 10000).catch(() => {});
+  ok((await b.text("#needs-count")).trim() === due, "the side column's count takes the held message in", await b.text("#needs-count"));
   await w.shot("messages-needs.png");
   // Open its messages opens that item on its Messages tab, and only that one: an item or a quick chat opened after it
   // opens on its conversation.
@@ -175,8 +178,8 @@ try {
   await b.goto(`${w.url}#task-${stopper}`);
   await b.click(".ask-card.perm .perm-deny-note", 30000);
   await b.wait(".ask-card.perm .perm-why-later", 5000);
-  ok(/Your words go to it as your next message/.test(await b.text(".ask-card.perm .perm-why-later")),
-    "Say no, and why tells the person that this agent hears only the no now, and their words next", await b.text(".ask-card.perm"));
+  ok(/Your words reach it as soon as it can read them: while it works, or when this turn ends\./.test(await b.text(".ask-card.perm .perm-why-later")),
+    "Say no, and why tells the person that their words reach the agent while it works or when this turn ends", await b.text(".ask-card.perm"));
   await b.type(".ask-card.perm .perm-why", "hold on, I am updating the project");
   await b.click(".ask-card.perm .perm-deny-send");
   await waitFor(async () => { const v = await get(`/api/tasks/${stopper}`); return v.task.state === "idle" && v.events.filter((e) => e.kind === "prompt").length >= 2 && v.turns.every((t) => t.state !== "running"); },
@@ -184,6 +187,9 @@ try {
   const sent = (await get(`/api/tasks/${stopper}`)).events.filter((e) => e.kind === "prompt").map((e) => e.data);
   ok(sent[1]?.by === "person" && sent[1]?.text === "About the request I said no to (echo first): hold on, I am updating the project",
     "the words with the no went to the agent as the person's next message, naming the request", JSON.stringify(sent[1]));
+  await b.until("[...document.querySelectorAll('#stream .step[data-state=refused]')].some((e) => /your words go to it as your next message/.test(e.textContent))",
+    "the refused step to say that the words go as the next message", 10000);
+  ok(true, "for an agent without steering, the answer says the words go as the next message");
   await b.until("[...document.querySelectorAll('.event')].some((e) => /stopped after you said no/.test(e.textContent))", "the line that says the agent stopped on the no", 10000);
   // The task's own conversation only (#stream): the page's other views stay in the page, hidden, and the Overview's
   // text names the failed turns of this file's earlier tasks, which once made this check fail by chance.
@@ -191,6 +197,26 @@ try {
   await b.until(stoppedRight, "the stopped turn's two dropped calls to read not run", 10000).catch(() => {});
   ok(await b.evaluate(stoppedRight),
     "the turn that stopped on the no is not shown as failed, and the two calls it dropped read not run", (await b.text("#stream")).slice(0, 800));
+
+  // An ACP agent that supports steering takes the words of a no in the running turn: the answer may not say they go
+  // as the next message.
+  await post("/api/accounts", { id: "steerer", label: "Steering agent", kind: "acp", program: path.join(import.meta.dirname, "fake_acp.py"), args: "acp --steering", egress: "", offer: true });
+  await post("/api/consent", { hash: (await get("/api/consent")).hash });
+  const steerer = (await post("/api/tasks", { project_id: pid, title: "Steer on no", kind: "steerer", prompt: "steermode inject\nbash touch steer-me" })).id;
+  await post(`/api/tasks/${steerer}/start`);
+  await b.goto(`${w.url}#task-${steerer}`);
+  await b.wait(`#t-key[data-id="${steerer}"]`, 20000);
+  await b.click(".ask-card.perm .perm-deny-note", 30000);
+  await b.type(".ask-card.perm .perm-why", "steer instead");
+  await b.click(".ask-card.perm .perm-deny-send");
+  await waitFor(async () => { const v = await get(`/api/tasks/${steerer}`); return v.task.state === "idle" && v.turns.every((t) => t.state !== "running"); },
+    "the steered refusal turn to end", 60000);
+  const steeredOk = "[...document.querySelectorAll('#stream .step[data-state=refused]')].some((e) => /You said: steer instead/.test(e.textContent) && !/as your next message/.test(e.textContent))";
+  await b.until(steeredOk, "the refused step to omit 'as your next message' once the words went in", 10000).catch(() => {});
+  const sv = await get(`/api/tasks/${steerer}`);
+  ok(await b.evaluate(steeredOk) && sv.turns.length === 1 && sv.events.some((e) => e.kind === "prompt" && e.data?.steered),
+    "for an agent that takes steering, the words went into the running turn and the answer does not say 'as your next message'",
+    JSON.stringify({ turns: sv.turns.length, text: await b.text("#stream") }).slice(0, 500));
 
   // ---------------------------------------------------------------------------------------------- a proposed task
   // An agent proposes follow-up tasks; they wait in Needs you, and nothing is made until the person presses Start (#256).
