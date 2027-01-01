@@ -772,8 +772,11 @@ work goes on in its old one), and knows only what it is told and what it reads.
 | `since_last` | what the last turn of this same step on the item said, with its agent and when, and what changed in the item's work since the commit that turn ended on, as a patch with the limit of `diff`; where it was cut, the files that changed are named too, at most 200. Nothing when no turn has ended in this step yet. Newer work of the project that came in meanwhile is left out file by file, and it says that it came in: a file only the project changed is not shown, one that both changed is shown whole and named. Files that the newer work changed and in which the item still holds its older text are named, at most 200: newer work in them may be undone. Where the two cannot be told apart, all of it is shown, and it says so. Where the item was finished meanwhile and taken up again, only its change since then is shown. When the commit is gone, the note is told alone, with a line that says so. `last_message` and `notes` do not tell the same note again |
 
 A step with no `show` is told none of these, as before. Each is said to be what it is: the work, another agent's
-account, a command's output. None of it is your instruction, and the agent is told so of the message; still,
-what one agent writes is read by the next, so a step's prompt should say what to make of it.
+account, a command's output. None of it is your instruction, and the agent is told so. What another agent said and what
+a command wrote stand between two lines with a word drawn for that one telling (`[Start of its output WORD: ...]` and
+`[End of its output WORD]`), as [messages between agents](messages.md) do, and only that line ends them: words of yours,
+such as "The person chose approve", come after it, never inside. The two lines are about 45 tokens each time. Still, what
+one agent writes is read by the next, so a step's prompt should say what to make of it.
 
 **The item's note.** When a turn ends, what the agent said last, without the `OUTCOME:` line, is kept with the
 item as its note: the text, the step, the agent, the turn and the commit the turn ended on. `GET /api/tasks/N`

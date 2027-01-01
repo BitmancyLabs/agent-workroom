@@ -299,8 +299,14 @@ impl Engine {
             .unwrap_or(Value::Null);
         let tool = asked["tool"].as_str().unwrap_or("");
         // The command or path it asked for, as the agent gave it (Antigravity CLI says `CommandLine` and `Path`).
+        // One of no kind Workroom knows is named as the agent named it.
         let what = rules::command_of(tool, &input)
+            .or_else(|| called(tool, &input))
             .or_else(|| {
+                let input = match tool == rules::UNNAMED_TOOL {
+                    true => &input["input"],
+                    false => &input,
+                };
                 ["CommandLine", "command", "Path", "path", "title"]
                     .iter()
                     .find_map(|k| input[*k].as_str().filter(|s| !s.trim().is_empty()))

@@ -12,6 +12,7 @@ What it does is written in the prompt, one command a line; other lines are ignor
   agyedit PATH TEXT        ask to edit PATH as Antigravity CLI asks (`args` with `Path`, `Target` and `Replacement`, the
                            title `File PATH`, its `locations` and a diff), TEXT being the text to replace, and append a
                            line to the file if allowed
+  askother TITLE|JSON      ask, as a call of kind other titled TITLE (`\\n` a line break), to do what JSON holds
   agybash WHY|COMMAND      ask to run COMMAND as Antigravity CLI asks (`CommandLine`, WHY as `toolSummary`, and how long
                            it waits), and run it if allowed
   writenow PATH TEXT       write the file without asking (as an agent in an "accept edits" mode would)
@@ -553,15 +554,17 @@ def run_prompt(msg):
             else:
                 done(sid, tid, "refused", True); last = f"not allowed to write {name}"
             say(sid, last)
-        elif verb == "piconfirm":
+        elif verb in ("piconfirm", "askother"):
             # A Pi extension's confirm, as the pi-acp adapter asks it: no tool call first, id pi-ui-N, kind other,
             # the extension's title and message in rawInput, and Yes / No.
             title, _, message = (p.strip() for p in rest.partition("|"))
+            given = {"method": "confirm", "title": title, "message": message}
+            if verb == "askother":
+                title, given = title.replace("\\n", "\n"), json.loads(message)
             next_id += 1
             rid = next_id
             out({"jsonrpc": "2.0", "id": rid, "method": "session/request_permission",
-                 "params": {"sessionId": sid, "toolCall": {"toolCallId": f"pi-ui-{rid}", "title": title, "kind": "other", "status": "pending",
-                                                           "rawInput": {"method": "confirm", "title": title, "message": message}},
+                 "params": {"sessionId": sid, "toolCall": {"toolCallId": f"pi-ui-{rid}", "title": title, "kind": "other", "status": "pending", "rawInput": given},
                             "options": [{"optionId": "yes", "name": "Yes", "kind": "allow_once"}, {"optionId": "no", "name": "No", "kind": "reject_once"}]}})
             while True:
                 got = read()

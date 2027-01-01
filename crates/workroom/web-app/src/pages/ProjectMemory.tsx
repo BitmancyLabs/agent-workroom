@@ -165,7 +165,7 @@ export function MemoryCard({ projectId }: { projectId: number }) {
         {open && !open.editing ? (
           <div key={open.name} ref={focusIt} id="pp-memory-read" role="region" aria-label={`What ${open.name} says`} tabIndex={0}
             className="max-h-[60dvh] min-w-0 overflow-y-auto overscroll-contain rounded-lg text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">
-            {open.text.trim() ? <MarkdownFile text={open.text} open={beside} /> : <p className="text-muted-foreground">This note is empty.</p>}
+            {open.text.trim() ? <MarkdownFile answered text={open.text} open={beside} /> : <p className="text-muted-foreground">This note is empty.</p>}
           </div>
         ) : null}
         {open?.editing ? <MarkdownArea file id="pp-memory-text" autoFocus={open.made} aria-label="The note, in Markdown" className="max-h-[60dvh] min-h-64 font-mono text-sm" value={open.text} onChange={(e) => { setOpen({ ...open, text: e.target.value }); setWhy(""); }} /> : null}

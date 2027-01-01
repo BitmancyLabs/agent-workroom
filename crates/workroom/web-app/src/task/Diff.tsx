@@ -1,5 +1,6 @@
 // A change's patch, taken apart into its files, and those drawn with their line numbers.
 import { useMemo, type HTMLAttributes, type ReactNode, type Ref } from "react";
+import { WRITTEN_OUT, writtenOut } from "../lib/unseen";
 
 // `binary`: git has no lines to count for it (a picture, a Word document, a workbook): no +0 −0 is shown.
 // `of`: the other project it is in, of a task that changes several; `id` tells its files from those of the same name there.
@@ -10,7 +11,7 @@ export type Size = { files: number; add: number; del: number };
 export const filesWord = (n: number) => `${n} file${n === 1 ? "" : "s"}`;
 
 /** A file's name as a person reads it: with its project's before it, where that is not the task's own. */
-export const shownPath = (f: Pick<DiffFile, "path" | "of">) => (f.of ? `${f.of.name}: ${f.path}` : f.path);
+export const shownPath = (f: Pick<DiffFile, "path" | "of">) => (f.of ? `${f.of.name}: ${writtenOut(f.path, true)}` : writtenOut(f.path, true));
 
 /** The other projects of a task that changes several, each with its own diff, as `GET /api/tasks/N/diff` gives them. */
 type Part = { project_id: number; project: string; into: string; kept?: boolean; head: string; patch: string; cut?: boolean; uncommitted?: number; files: { status: string; path: string }[]; after_finish?: string; after_group?: string };
@@ -85,10 +86,15 @@ export function rowsOf(files: DiffFile[], file: string | null): Row[] {
 // A change with its line numbers, old and new. `id`: the drawn element's own, where a page shows several. `lines`: its
 // lines can be marked (MarkLines.tsx), so each has an address, `data-line`, its place in `rows`.
 export function DiffRows({ rows, id, lines = false, box, ...rest }: { rows: Row[]; id: string; lines?: boolean; box?: Ref<HTMLDivElement> } & HTMLAttributes<HTMLDivElement>) {
-  const drawn = useMemo(() => rows.map((r, i) => (
+  const drawn = useMemo(() => {
+    // A line may end as another system ends its lines: that is no sign within it.
+    const shown = rows.map((r) => { const line = r.code.replace(/\r$/, ""); return [writtenOut(line), line]; });
+    const hidden = shown.some(([out, line]) => out !== line);
+    return [hidden ? <div key="says" className="dim nolines" role="presentation" data-written-out>{WRITTEN_OUT}</div> : null, ...rows.map((r, i) => (
     <div key={i} className={r.cls || undefined} {...(!lines ? {} : r.line ? { "data-line": i, id: `${id}-line-${i}`, role: "option", "aria-selected": false } : { role: "presentation" })}>
-      <span className="ln">{r.a}</span><span className="ln">{r.b}</span><span className="code">{r.code}</span></div>
-  )), [rows, id, lines]);
+      <span className="ln">{r.a}</span><span className="ln">{r.b}</span><span className="code">{shown[i][0]}</span></div>
+    ))];
+  }, [rows, id, lines]);
   return <div id={id} ref={box} className={`diff numbered${lines ? " lines" : ""}`} {...rest}>{drawn}</div>;
 }
 

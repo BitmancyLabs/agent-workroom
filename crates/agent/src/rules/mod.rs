@@ -26,9 +26,11 @@ pub fn acp_tool(kind: Option<&str>) -> String {
     ];
     match kind.filter(|k| KNOWN.contains(k)) {
         Some(k) => format!("acp:{k}"),
-        None => "acp:other".into(),
+        None => UNNAMED_TOOL.into(),
     }
 }
+/// The tool of an ACP agent's request that says of no known kind what it is ([`acp_tool`]).
+pub const UNNAMED_TOOL: &str = "acp:other";
 /// The tool by which the agent asks the person a question. Only a person can answer it.
 pub const QUESTION_TOOL: &str = "AskUserQuestion";
 /// The tool Claude Code asks with, in plan mode, to start work on its plan. Its input carries the plan (`plan`, the
