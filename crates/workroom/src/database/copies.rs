@@ -317,9 +317,11 @@ fn staying(all: &[Copy]) -> Vec<&Copy> {
     stay
 }
 
-/// The copies that go now.
-pub(super) fn going(home: &Path) -> Vec<String> {
-    let all = list(home);
+/// The copies that go now. The one `made` just now counts as the newest whatever the times in the others' names say, which
+/// a clock that was ahead may have given them: it is the way back that the person is told of.
+pub(super) fn going(home: &Path, made: Option<&str>) -> Vec<String> {
+    let mut all = list(home);
+    all.sort_by_key(|c| Some(c.name.as_str()) != made);
     let stay = staying(&all);
     all.iter()
         .filter(|c| !stay.contains(c))
@@ -327,16 +329,16 @@ pub(super) fn going(home: &Path) -> Vec<String> {
         .collect()
 }
 
-pub fn keep_newest(home: &Path) {
-    for name in going(home) {
+pub fn keep_newest(home: &Path, made: &str) {
+    for name in going(home, Some(made)) {
         forget(home, &name);
     }
 }
 
 /// Starts that stop in the middle of the change, one after another, each leave a copy: they do not pile up either.
-pub(super) fn keep_few(home: &Path) {
+pub(super) fn keep_few(home: &Path, made: &str) {
     if list(home).iter().filter(|c| !c.aside).count() > KEPT + 1 {
-        keep_newest(home);
+        keep_newest(home, made);
     }
 }
 

@@ -202,3 +202,23 @@ fn a_program_that_is_being_started_does_not_go_on_holding_the_database() {
         drop(of_the_new_program);
     }
 }
+
+/// The database that was there is the way back from a put-back, which names it, also where the clock was ahead before.
+#[test]
+fn the_database_put_aside_just_now_stays_also_where_the_clock_went_back() {
+    let t = TestDir::new("wr-database", "aside-clock-back");
+    let home = data(&t);
+    let copy = went_on(&home);
+    let now = 1_800_000_100;
+    for days in [3, 2] {
+        let done = put_back::put_back(&home, &copy, now + days * 86_400).unwrap();
+        assert!(done.removed.is_empty(), "{:?}", done.removed);
+    }
+    let done = put_back::put_back(&home, &copy, now).unwrap();
+    let (aside, there) = (done.aside.unwrap(), files(&home));
+    assert!(
+        there.contains(&aside) && !done.removed.contains(&aside),
+        "{aside} is named, and the folder holds {there:?}"
+    );
+    assert_eq!((done.removed.len(), there.len()), (1, 3));
+}

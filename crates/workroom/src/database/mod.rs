@@ -62,7 +62,7 @@ fn open_once(home: &Path, begins: &mut impl FnMut()) -> Result<Connection, Troub
             }
             let copy = copies::make(conn, home, version, crate::clock::now())?;
             made = Some(copy.name.clone());
-            copies::keep_few(home);
+            copies::keep_few(home, &copy.name);
             Ok((copy, began))
         },
         |(copy, began)| {
@@ -77,7 +77,7 @@ fn open_once(home: &Path, begins: &mut impl FnMut()) -> Result<Connection, Troub
     );
     match (&opened, made) {
         // Only now: until the change is made, an older copy may be the better one.
-        (Ok(_), Some(_)) => copies::keep_newest(home),
+        (Ok(_), Some(name)) => copies::keep_newest(home, &name),
         // Nothing was changed, so the database itself is what this copy holds. After an error of the very last step
         // that is not certain, and the copy stays.
         (Err(_), Some(name)) if undone.get() => copies::forget(home, &name),

@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "03:10",
+  "kind": "fixed",
+  "title": "The copy made before an update stays",
+  "body": "Workroom keeps a copy of its database before an update changes it, as the way back. If your computer's clock had been ahead at an earlier update, that new copy was removed right away. Now it stays.",
+  "open": "",
+  "moved": []
+}
