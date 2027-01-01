@@ -166,7 +166,9 @@ impl Engine {
             return Ok(());
         }
         let dir = Path::new(project.folder());
-        let saved = worktree::save_folder(dir, &format!("{YOUR_OWN}{why}"))
+        let saved = self
+            .kept_comes_free(project)
+            .and_then(|()| worktree::save_folder(dir, &format!("{YOUR_OWN}{why}")))
             .map_err(|e| {
                 no(
                     409,

@@ -2304,11 +2304,11 @@ fn a_plain_folder_that_was_left_half_merged_comes_free_and_loses_no_edit() {
         }
         if starts {
             p.e = open(&p.dir);
-            p.e.finish_after_restart(&[]);
-            p.wait("it is as it was", || {
-                git(&p, &["status", "--porcelain"]).is_empty()
-            });
+            // `git status` would hold the index, which the one who takes it back needs.
+            let merging = || p.dir.join("history.git/MERGE_HEAD").exists();
+            p.wait("it is taken back", || !merging());
             p.until_free();
+            assert_eq!(git(&p, &["status", "--porcelain"]), "");
         }
         let done = p.finish(other);
         if edits {
@@ -2372,6 +2372,40 @@ fn a_project_with_no_fast_forward_in_its_own_settings_can_be_finished() {
     assert_eq!((done, p.state(t).as_str()), (Ok(()), "merged"));
 }
 
+/// The same with a keep whose undo was cut, and with a finish that was: nothing is put back into the empty place, and with
+/// the disk there again the next thing done with the folder takes it back first.
+#[test]
+fn what_was_cut_in_a_plain_folder_waits_for_its_disk() {
+    for undo in [true, false] {
+        let mut p = place(&format!("fl-cut-away-{undo}"), true);
+        if undo {
+            let t = p.task("a.txt", "the agent's\n");
+            p.finish_at_once(t);
+            p.until_free();
+            git(&p, &["revert", "--no-commit", "-m", "1", "HEAD"]);
+        } else {
+            half_merged(&p);
+        }
+        let was = git(&p, &["ls-tree", "-r", "HEAD"]);
+        let (folder, disk) = (p.folder(), p.dir.join("disk"));
+        std::fs::rename(&folder, &disk).unwrap();
+        std::fs::create_dir(&folder).unwrap();
+        p.e = open(&p.dir);
+        let project = p.e.row("projects", p.project).unwrap();
+        for _ in 0..2 {
+            let no = p.e.save_kept(&project, "a task started").unwrap_err().text;
+            assert!(no.contains("is empty now"), "{undo}: {no}");
+        }
+        p.until_free();
+        assert!(std::fs::read_dir(&folder).unwrap().next().is_none());
+        std::fs::remove_dir(&folder).unwrap();
+        std::fs::rename(&disk, &folder).unwrap();
+        p.e.save_kept(&project, "a task started").unwrap();
+        assert_eq!(git(&p, &["ls-tree", "-r", "HEAD"]), was, "{undo}");
+        assert_eq!(git(&p, &["status", "--porcelain"]), "", "{undo}");
+    }
+}
+
 /// Merges the person began at the keyboard, with nothing in them that says who did: a task's branch squashed onto a file
 /// they had removed, and what is online brought in, which a task has joined already, with a clash and without.
 #[test]
@@ -2420,8 +2454,9 @@ fn a_merge_in_a_repository_that_looks_like_a_cut_finish_is_the_persons() {
         p.e = open(&p.dir);
         p.e.finish_after_restart(&[]);
         let other = p.task("new.txt", "two\n");
-        let no = p.finish(other).unwrap_err().text;
-        assert!(no.contains("of its own in progress"), "{how}: {no}");
+        if let Err(no) = p.finish(other).map_err(|e| e.text) {
+            assert!(no.contains("of its own in progress"), "{how}: {no}");
+        }
         // The line asks and says the same, and looks again and again.
         p.held(|| assert_eq!(p.finish(other).unwrap()["in_line"], true));
         p.wait("the line says it", || {

@@ -179,10 +179,17 @@ pub(crate) fn free_name(file: &str, label: &str, is_free: impl Fn(&str) -> bool)
         .unwrap_or_default()
 }
 
+/// Held while an undo goes on, so that one under way is never taken for one that was cut ([`take_back_undo`]).
+pub(crate) fn one_undo() -> std::sync::MutexGuard<'static, ()> {
+    static UNDO: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    UNDO.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Take a keep back out of the kept `folder`: what the keep at `keep_commit` brought in goes, and what the person
 /// changed after it stays. Where they changed since a file the keep brought, nothing is done and the files are
 /// named. Returns the commit the folder's history is at now.
 pub fn undo_keep(folder: &Path, keep_commit: &str, message: &str) -> Result<String, String> {
+    let _alone = one_undo();
     if !is_kept(folder) {
         return Err(format!(
             "{} is not a folder whose history Workroom keeps",

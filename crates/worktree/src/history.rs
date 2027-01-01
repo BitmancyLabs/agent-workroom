@@ -111,7 +111,7 @@ pub fn start_history(folder: &Path, git_dir: &Path, message: &str) -> Result<Rep
 /// Whether the files of a kept folder are there. Where it is on a disk or a share that is away, an empty folder stands in
 /// its place: taken for the folder itself, a save would have the person delete every file, and work would go where nobody
 /// finds it. Who did empty the folder says so with any file in it.
-pub(crate) fn is_in_place(folder: &Path) -> Result<(), String> {
+pub fn is_in_place(folder: &Path) -> Result<(), String> {
     if !holds_no_file(folder) || git(folder, &["ls-tree", "--name-only", "HEAD"])?.is_empty() {
         return Ok(());
     }
@@ -134,10 +134,10 @@ pub fn save_folder(folder: &Path, message: &str) -> Result<Option<String>, Strin
             folder.display()
         ));
     }
+    is_in_place(folder)?;
     if let Some(what) = in_progress(folder) {
         return Err(format!("the folder's history has {what} in progress"));
     }
-    is_in_place(folder)?;
     stage_all(folder)?;
     let staged = run(folder, &["diff", "--cached", "--quiet"])?.0;
     if staged == 0 {

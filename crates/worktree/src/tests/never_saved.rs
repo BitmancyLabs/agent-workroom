@@ -542,3 +542,33 @@ fn an_ignored_file_that_the_project_has_too_is_in_the_copy_after_an_update_is_le
     assert!(why.starts_with(".env in the task's own copy"), "{why}");
     assert_eq!(read(&wt, ".env"), MINE);
 }
+
+#[test]
+fn a_cut_undo_is_not_taken_back_into_the_place_of_a_disk_that_is_away() {
+    let t = temp("undo-away");
+    let dir = t.join("Share");
+    put(&dir, "plan.md", "plan\n");
+    put(&dir, "notes.md", "one\n");
+    start_history(&dir, &t.join("history/share.git"), "first").unwrap();
+    let wt = t.join("t1");
+    worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+    put(&wt, "plan.md", "the agent's\n");
+    let work = commit_all(&wt, "task", "agent").unwrap().unwrap();
+    let kept = keep_work(&dir, "main", &work, "keep", &BTreeMap::new()).unwrap();
+    git(&dir, &["revert", "--no-commit", "-m", "1", &kept]).unwrap();
+    let disk = t.join("disk");
+    std::fs::rename(&dir, &disk).unwrap();
+    std::fs::create_dir(&dir).unwrap();
+    let took = take_back_undo(&dir, "mine");
+    let there: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    let saved = save_folder(&dir, "next start");
+    let has = git(&dir, &["ls-tree", "--name-only", "HEAD"]).unwrap();
+    forget_history(&dir);
+    assert!(
+        there.is_empty(),
+        "took {took:?}; written {there:?}; the save then: {saved:?}; the history holds {has:?}"
+    );
+}

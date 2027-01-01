@@ -161,6 +161,10 @@ pub(crate) fn edited(repo: &Path) -> Result<Vec<String>, String> {
 /// clashing and not touch it (it has another name on the other side, where it was removed), and would put the last commit's
 /// version over the edit.
 pub(crate) fn take_back_but(repo: &Path, mine: &[String]) -> Result<(), String> {
+    // Into the empty place of a disk that is away the files would go where nobody finds them.
+    if is_kept(repo) {
+        is_in_place(repo)?;
+    }
     // A file with another time and the same content is no edit.
     let _ = run(repo, &["update-index", "-q", "--refresh"]);
     for file in unmerged(repo)? {
@@ -194,8 +198,14 @@ fn below_a_file(repo: &Path, file: &str) -> bool {
 
 /// Take back what an undo of a keep ([`undo_keep`]) left in the kept `folder` when it was cut before its commit. The
 /// history is Workroom's own, so the undo is too; a file that was edited since is kept beside ([`take_back_beside`]).
+/// Cheap where there is none.
 pub fn take_back_undo(folder: &Path, label: &str) -> Result<Vec<String>, String> {
-    if !is_kept(folder) || in_progress(folder) != Some("a revert") {
+    let cut = || one_line(folder, &["rev-parse", "--verify", "-q", "REVERT_HEAD"]).is_ok();
+    if !is_kept(folder) || !cut() {
+        return Ok(Vec::new());
+    }
+    let _alone = one_undo();
+    if !cut() {
         return Ok(Vec::new());
     }
     let staged = staged(folder)?;
@@ -207,6 +217,9 @@ pub fn take_back_undo(folder: &Path, label: &str) -> Result<Vec<String>, String>
 /// [`take_back`] where the person said to, though it may hold an edit of theirs: each of `files` is first copied beside
 /// itself, with `label` in the copy's name, so nothing they wrote is lost. Gives the copies.
 pub fn take_back_beside(repo: &Path, files: &[String], label: &str) -> Result<Vec<String>, String> {
+    if is_kept(repo) {
+        is_in_place(repo)?;
+    }
     let clashing = unmerged(repo)?;
     let mut copies = Vec::new();
     for f in files {

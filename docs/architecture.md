@@ -745,8 +745,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    finish staged (`worktree::half_done`); when that cannot be told from an edit of the person's, nothing is touched,
    and the line stands still and asks, on whichever task is next. A merge that met a clash is taken back at
    once (`worktree::take_back`), and where git cannot do that it is said. In a plain folder, whose history is
-   Workroom's own, the next Finish and the next start find what is left of it (`finish_half_found`). In a repository it is
-   left to the person, as it cannot be told for sure from a merge they began. `crates/workroom/tests/flow_finish_line.py` walks it.
+   Workroom's own, the next Finish, the next start and the next save find what is left of it (`finish_half_found`), and of
+   an undo that was cut (`worktree::take_back_undo`); while the folder's disk is away nothing is put back into its empty
+   place. In a repository it is left to the person, as it cannot be told for sure from a merge they began. `crates/workroom/tests/flow_finish_line.py` walks it.
    A project with a copy on github.com may have its finished work go in through a pull request instead
    (`engine/finish_pull.rs`, `projects.finish_by`, `POST /api/projects/N/finish-by`): off until the person turns it on,
    and refused while the project's branch here has work that is not online, or no sign-in here may open pull requests

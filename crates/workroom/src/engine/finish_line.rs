@@ -1900,38 +1900,41 @@ impl Engine {
             pressed_by(row, || self.finish_recover(row));
             self.run_over(int(row, "project_id"));
         }
-        self.finish_halves_at_start();
     }
 
-    /// A plain folder that was left half merged comes free, also with nobody in its line. Beside the start: a folder may
-    /// be slow to read. An undo of a keep that was cut is taken back first.
-    fn finish_halves_at_start(&self) {
+    /// A plain folder that was left half merged comes free at a start, also with nobody in its line. Beside the start: a
+    /// folder may be slow to read.
+    pub(super) fn finish_halves_at_start(&self) {
         let sql = format!("SELECT * FROM {} p", project_folder::ROWS);
-        let mut projects = self.db(|c| db::rows(c, &sql, [])).unwrap_or_default();
-        projects.retain(kept::is_kept);
-        for project in &projects {
-            if let Err(e) = worktree::take_back_undo(Path::new(project.folder()), COPY) {
-                eprintln!("an undo that was cut could not be taken back: {e}");
-            }
-        }
+        let projects = self.db(|c| db::rows(c, &sql, [])).unwrap_or_default();
         let Some(me) = self.me.get().and_then(std::sync::Weak::upgrade) else {
             return;
         };
         let _ = std::thread::Builder::new()
             .name("finish-halves".into())
             .spawn(move || {
-                for project in &projects {
-                    // The line is held only where there is something: a Finish pressed meanwhile would have to wait.
-                    if worktree::merge_head(Path::new(project.folder())).is_some() {
-                        let moving = me.finish_begin(int(project, "id"));
-                        if moving.is_some() {
-                            me.finish_half_left(project);
-                            drop(moving);
-                            me.finish_soon();
-                        }
-                    }
+                for project in projects.iter().filter(|p| kept::is_kept(p)) {
+                    // Its disk may be away: the next save tries it again, and says so.
+                    let _ = me.kept_comes_free(project);
                 }
             });
+    }
+
+    /// Take back what an undo or a finish of Workroom's own left half done in a plain folder, where that can be: before
+    /// each save, as nothing else can be done with the folder until then. An error: an undo is in it still. It costs two
+    /// short calls of git where there is nothing.
+    pub(super) fn kept_comes_free(&self, project: &Value) -> Result<(), String> {
+        let folder = Path::new(project.folder());
+        worktree::take_back_undo(folder, COPY)?;
+        if worktree::merge_head(folder).is_some() {
+            // Who is at the line has looked at it already, or is just putting it there.
+            if let Some(moving) = self.finish_begin(int(project, "id")) {
+                self.finish_half_left(project);
+                drop(moving);
+                self.finish_soon();
+            }
+        }
+        Ok(())
     }
 
     /// Whether the work of a task that began to go in is in the project, whatever its finish ended with. Where it is,
@@ -2310,17 +2313,25 @@ impl Engine {
             .get(&project_id)
             .filter(|(at, _)| Some(at) == look.as_ref())
             .map(|(_, files)| files.clone());
-        let files = known.unwrap_or_else(|| match self.finish_compare(&half, project) {
-            worktree::HalfDone::Nothing => Vec::new(),
-            worktree::HalfDone::Ours if worktree::take_back(repo).is_ok() => Vec::new(),
-            worktree::HalfDone::Unsure(files) if !files.is_empty() => files,
-            _ => vec!["the project folder".to_string()],
+        let whole = || vec!["the project folder".to_string()];
+        // No file: it is the finish's own. Git may not be able to take it back at once, as while another git holds the
+        // index, so that is tried again at each look.
+        let files = known.or_else(|| match self.finish_compare(&half, project) {
+            worktree::HalfDone::Nothing => None,
+            worktree::HalfDone::Ours => Some(Vec::new()),
+            worktree::HalfDone::Unsure(files) if files.is_empty() => Some(whole()),
+            worktree::HalfDone::Unsure(files) => Some(files),
         });
-        if files.is_empty() {
+        let files = files.filter(|f| !f.is_empty() || worktree::take_back(repo).is_err());
+        let Some(files) = files else {
             let _ = self.finish_half_gone(project_id);
             return None;
-        }
-        let named = json!(files).to_string();
+        };
+        let named = match files.is_empty() {
+            true => json!(whole()),
+            false => json!(files),
+        };
+        let named = named.to_string();
         if text(&half, "files") != named {
             self.save_may_lose(
                 &format!("the files left half finished in project {project_id}"),
@@ -2390,6 +2401,12 @@ impl Engine {
 
     /// Why the line stands still over it, as the task of `row` says it: the change may be another task's.
     pub(super) fn finish_half_words(&self, half: &Value, row: &Value, project: &Value) -> String {
+        if let (true, Err(away)) = (
+            kept::is_kept(project),
+            worktree::is_in_place(Path::new(project.folder())),
+        ) {
+            return away;
+        }
         let whose = if half["task_id"] == row["task_id"] {
             "this task's work".to_string()
         } else {
