@@ -72,9 +72,10 @@ const PLAN: Option = ["plan", "Plan first", "The named agent starts in plan mode
 
 // The goals a task of this project can be put in: the active ones of the project's organization, none first. A goal
 // spans projects, but only of one organization (docs/goals.md).
-export function useGoalOptions(st: any, projectId: string): Option[] {
+export function useGoalOptions(st: any, projectId: string, open: boolean): Option[] {
   const on = !!projectId && projectId !== CHAT;
-  const all = useAllGoals({ enabled: on }).data?.goals ?? [];
+  // Read anew each time the form opens; the goals it has read stand in the menu meanwhile.
+  const all = useAllGoals({ enabled: on && open, staleTime: 0 }).data?.goals ?? [];
   if (!on) return [];
   const org = st?.projects?.find((p: any) => String(p.id) === projectId)?.org || "default";
   const mine = all.filter((g) => g.ok && g.org === org && g.status === "active");
@@ -165,7 +166,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
   const flowNow = gets.workflow && gets.flows.some((w) => w.id === flow) ? flow : "";
   const namedNow = agents.find((a) => a.id === r.named);
   // Another project may be in another organization, with other goals: a goal it has not got is none.
-  const goals = useGoalOptions(st, chosen);
+  const goals = useGoalOptions(st, chosen, open);
   const goalNow = goals.some(([v]) => v === goal) ? goal : "";
   const its = r.said ? "" : gets.agent?.id ?? "";
   const itsThere = agents.some((a) => a.id === its);

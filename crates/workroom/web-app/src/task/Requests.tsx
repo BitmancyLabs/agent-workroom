@@ -92,7 +92,10 @@ function AskDialog({ task, st, open, onClose }: { task: any; st: any; open: bool
   const [busy, setBusy] = useState(false);
   const [missing, setMissing] = useState("");
   const org = st?.projects?.find((p: any) => p.id === task.project_id)?.org || "default";
-  const goals = (useAllGoals({ enabled: open }).data?.goals ?? []).filter((g) => g.ok && g.org === org && g.status === "active");
+  // Read anew at each opening. What was read before stands until the answer is there; with nothing read yet it says that
+  // it is reading.
+  const asked = useAllGoals({ enabled: open, staleTime: 0 });
+  const goals = (asked.data?.goals ?? []).filter((g) => g.ok && g.org === org && g.status === "active");
   const goalOptions: Option[] = goals.map((g): Option => [g.id, g.name, g.id === task.goal ? "This task's own goal" : g.about || "A goal from the Goals page"]);
   const projects: Option[] = projectsIn(st, org)
     .map((p: any): Option => [String(p.id), p.name, p.path ?? ""]);
@@ -120,7 +123,8 @@ function AskDialog({ task, st, open, onClose }: { task: any; st: any; open: bool
         {goalOptions.length ? (
           <Choose id="request-goal" name="request-goal" label="Goal" icon={Target} value={d.goal} search
             onChange={(v) => { setD({ ...d, goal: v }); setMissing(""); }} options={[["", "Pick a goal", "An active goal of this organization"], ...goalOptions]} />
-        ) : <div className="dim small">This organization has no active goal. Make one on the Goals page first.</div>}
+        ) : asked.isPending ? <div className="dim small">Reading the goals…</div>
+        : <div className="dim small">This organization has no active goal. Make one on the Goals page first.</div>}
         {missing === "goal" ? <div className="text-sm text-destructive">Pick the goal to ask.</div> : null}
       </div>
       <Choose id="request-project" name="request-project" label="Project" icon={FolderGit2} value={project}

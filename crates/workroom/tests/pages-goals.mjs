@@ -1,4 +1,5 @@
-// seconds: 11
+// seconds: 15
+// fits: crates/workroom/web-app/src/task/Requests.tsx crates/workroom/web-app/src/lib/goals.ts crates/workroom/web-app/src/views/NewTask.tsx
 // The Goals page, the Goal menu of New task and the Overview's goals: a goal made, a task put in it from its card and
 // one from New task, the counts each place shows, the goal paused, and removed, each checked against what the API then
 // holds; then the page at a phone's width.
@@ -6,7 +7,7 @@
 import { startWorkroom } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-goals");
-const { b, ok, get, answer, fits, pick } = w;
+const { b, ok, get, post, answer, fits, pick } = w;
 const GOAL = "launch-the-shop";
 const goalOf = async () => (await get("/api/orgs/default/goals")).goals.find((g) => g.id === GOAL);
 const tasksIn = async () => (await get("/api/state")).tasks.filter((t) => t.goal === GOAL);
@@ -54,6 +55,34 @@ try {
   await b.click("#task-create");
   await b.until(`fetch('/api/state').then((r) => r.json()).then((s) => s.tasks.some((t) => t.title === 'Payments' && t.goal === '${GOAL}'))`, "the second task in the goal");
   ok(true, "a goal picked in New task's Goal menu is the task's goal");
+
+  // Ask a goal (a task's Details): while the goals are being read it says it is reading, not that there is no goal; and
+  // each opening reads them anew, so a goal made elsewhere a moment ago is there at the second opening.
+  const idle = (await post("/api/tasks", { project_id: w.project.id, title: "Checkout page", prompt: "say ready" })).id;
+  // The first reading of the goals stands held back until `window.__let()` lets it go; the ones after go at once.
+  const held = await b.onLoad(`(() => { const f = window.fetch.bind(window); window.__reads = 0; const kept = [];
+    window.fetch = (u, o) => { if (!String(u).includes('/api/goals')) return f(u, o);
+      const answer = f(u, o); if (++window.__reads > 1) return answer;
+      return new Promise((yes) => { kept.push(() => answer.then(yes)); }); };
+    window.__let = () => kept.splice(0).forEach((go) => go()); })()`);
+  // The address loaded again after the script is in place, so the script is in the page that reads the goals.
+  await b.goto(`${w.url}#task-${idle}`); await b.reload();
+  await b.wait("#d-requests #request-new", 20000);
+  await b.click("#request-new");
+  await b.wait("#request-form", 5000);
+  ok(/Reading the goals/.test(await b.text("#request-goal-field")), "Ask a goal says it is reading the goals, not that there is no goal",
+    await b.text("#request-goal-field"));
+  await b.evaluate("window.__let()");
+  await b.wait("#request-goal", 15000);
+  await pick("#request-goal", "Launch the shop");
+  ok(true, "and then the goals it read");
+  await b.key("Escape");
+  await b.until("!document.querySelector('#request-form')", "the form to close", 5000);
+  const before = await b.evaluate("window.__reads");
+  await b.click("#request-new"); await b.wait("#request-form", 5000);
+  await b.until(`window.__reads > ${before}`, "the goals to be asked for again", 5000).then(() => ok(true, "Ask a goal reads the goals anew at each opening"), () => ok(false, "Ask a goal reads the goals anew at each opening"));
+  await b.key("Escape"); await b.until("!document.querySelector('#request-form')", "the form to close", 5000);
+  await held();
 
   // The Overview lists the goal with its tasks counted; its row opens the Goals page.
   await w.open("overview");
