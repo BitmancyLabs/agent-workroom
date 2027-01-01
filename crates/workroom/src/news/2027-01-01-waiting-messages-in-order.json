@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "03:18",
+  "kind": "fixed",
+  "title": "Waiting messages go in the order you gave them",
+  "body": "Put a waiting message first while its task stands in line, and it now goes first. A message to a finished task that you take out of the line and send later still tells the agent that its earlier work was merged.",
+  "open": "",
+  "moved": []
+}

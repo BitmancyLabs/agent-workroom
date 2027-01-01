@@ -1526,6 +1526,7 @@ impl Engine {
                 );
             }
         }
+        self.told_first_is_over(task_id);
         self.set_task(task_id, TaskState::Idle, "reopened");
         Ok(Some(preface))
     }

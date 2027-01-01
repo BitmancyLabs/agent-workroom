@@ -40,11 +40,13 @@ impl Engine {
             };
             let text = row["text"].as_str().unwrap_or("").to_string();
             let mut extra = composer::Extra::stored_in(&row);
+            let first = self.told_first_by(&row);
             extra.mentions = composer::mentions_in(&text, &ctx.worktree);
             self.save_attached(ctx.task_id, ctx.sid, live, &mut extra);
             self.marks_now(ctx.task_id, &mut extra);
-            let mut content =
-                vec![json!({"type": "text", "text": ctx.words(&extra.text_after(&text, true))})];
+            let mut content = vec![
+                json!({"type": "text", "text": ctx.words(&format!("{first}{}", extra.text_after(&text, true)))}),
+            ];
             content.extend(extra.images.iter().map(|(kind, data, _)| {
                 json!({"type": "image", "source": {"type": "base64", "media_type": kind, "data": data}})
             }));

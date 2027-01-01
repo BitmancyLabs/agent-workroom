@@ -67,6 +67,7 @@ pub(super) use command_wait::{in_order, keep_said, said_goes_back, take_said_bef
 mod limits;
 mod outcomes;
 pub(super) use super::words_kept::is_choice_told;
+pub(super) use outcomes::has_paragraphs;
 mod project_check;
 mod quick_step;
 mod room;

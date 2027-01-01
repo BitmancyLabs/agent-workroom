@@ -634,7 +634,9 @@ survives a restart, and starts nothing while Workroom waits to restart.
 
 The task, the lists and the board say where it stands ("Waiting for room: 2 ahead of it") and what it waits for. On the
 task or its card you can let it go first, start it now anyway, or take it out of the line; Stop and Discard take it out
-too. A message you take out of the line is kept in the task and not sent. A workflow's step that waits for its
+too. A message you take out of the line is kept in the task and not sent. Of several, the first on the page goes when the
+place comes. What a message that took a finished task up again has to tell its agent (how its branch stands now) goes with
+the first message that is sent after all, once. A workflow's step that waits for its
 account's usage limit says "resting until" and has none of these buttons, nor has a turn that the limit cut. A turn that
 you started and a message you wrote keep them, and the line says until when the account rests. A paused project, [a paused
 agent](#pause-an-agent), or an account that rests after its usage limit, keeps its tasks' places and holds up nobody behind them; nor does a turn that a restart cut while

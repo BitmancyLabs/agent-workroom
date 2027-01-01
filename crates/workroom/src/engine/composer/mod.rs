@@ -8,6 +8,7 @@ mod choices;
 pub(super) mod item_files;
 mod marks;
 mod queue;
+mod told_first;
 
 use super::attached_folder::{saved_dir, SAVED_DIR};
 use super::combining::Told;
@@ -488,9 +489,13 @@ impl Engine {
     ) -> R<Value> {
         // One that waits after all is kept without the words of a choice, which that other turn may tell.
         let mut with = extra.clone();
+        let first = self.with_told_first(task_id, &mut with);
         let told = self.choice_with_message(task_id, &mut with);
         match self.begin_turn_with(sid, text, "person", with) {
-            Ok(turn) => self.choice_went(task_id, turn, told),
+            Ok(turn) => {
+                self.first_was_told(task_id, turn, &first);
+                self.choice_went(task_id, turn, told);
+            }
             Err(e) if e.status == 409 && self.running_session(task_id)?.is_some() => {
                 return self.message_waits(task_id, text, &extra, false, referred);
             }

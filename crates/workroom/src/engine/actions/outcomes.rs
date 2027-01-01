@@ -16,7 +16,7 @@ fn without_ahead(preface: &str, ahead: &str) -> String {
 }
 
 /// Whether these words stand in the text as whole paragraphs.
-fn has_paragraphs(text: &str, words: &str) -> bool {
+pub(in crate::engine) fn has_paragraphs(text: &str, words: &str) -> bool {
     format!("\n\n{}\n\n", text.trim()).contains(&format!("\n\n{}\n\n", words.trim()))
 }
 
@@ -143,6 +143,14 @@ impl Engine {
                 .join("\n\n");
         }
         Some(told)
+    }
+
+    /// The words told ahead of a message, without those of a choice that [`Self::choice_with_message`] put there.
+    pub(in crate::engine) fn without_choice(&self, task_id: i64, preface: &str) -> String {
+        match choice_told(&self.flow_kept(task_id, "choice")) {
+            Some(told) => without_ahead(preface, &told),
+            None => preface.to_string(),
+        }
     }
 
     /// The turn `turn` of that message began: its agent was told `told`, and the next one is not told it again. What the

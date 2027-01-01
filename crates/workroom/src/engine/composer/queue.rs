@@ -74,7 +74,7 @@ impl Engine {
         let row = self.db(|c| {
             db::one(
                 c,
-                "SELECT text FROM queued WHERE id = ?1 AND task_id = ?2",
+                "SELECT text, extra FROM queued WHERE id = ?1 AND task_id = ?2",
                 params![id, task_id],
             )
         })?;
@@ -82,6 +82,7 @@ impl Engine {
             return Err(no(404, "that message is not waiting any more"));
         };
         self.db(|c| db::exec(c, "DELETE FROM queued WHERE id = ?1", params![id]))?;
+        self.told_first_stays(task_id, &Extra::whole_in(&row));
         self.line_message_dropped(task_id)?;
         self.happened(
             "person",
@@ -114,7 +115,8 @@ impl Engine {
         order.remove(at);
         let to = usize::try_from(to).unwrap_or(usize::MAX).min(order.len());
         order.insert(to, id);
-        self.db(|c| {
+        let first = order[0];
+        let placed = self.db(|c| {
             for (i, q) in order.iter().enumerate() {
                 db::exec(
                     c,
@@ -122,8 +124,17 @@ impl Engine {
                     params![i as i64 + 1, q, task_id],
                 )?;
             }
-            Ok(())
+            // The task's place in the line for room is for the message that goes first: this one, or the one it let past.
+            db::exec(
+                c,
+                "UPDATE turn_line SET queued = ?1 WHERE task_id = ?2 AND how = 'message' AND queued <> ?1 \
+                 AND (?1 = ?3 OR queued = ?3)",
+                params![first, task_id, id],
+            )
         })?;
+        if placed > 0 {
+            self.line_soon();
+        }
         self.happened(
             "person",
             "prompt.queue.move",
@@ -290,6 +301,7 @@ impl Engine {
         if let Some(unread) = self.unread_for_turn(&task, writer::Ask::Nothing) {
             self.say_unread(task_id, &unread);
             if let Some((_, preface)) = from_line {
+                let preface = self.kept_with_message(task_id, preface);
                 self.save_once(
                     &format!("that a queued message of task {task_id} waits"),
                     |c| {
@@ -315,6 +327,7 @@ impl Engine {
 
     /// A waiting message could not go: the page puts its words, and the places it replies to, back in the box.
     fn message_back(&self, task_id: i64, why: &str, text: &str, extra: &Extra) {
+        self.told_first_stays(task_id, extra);
         let mut note = json!({"text": format!("A waiting message could not be sent: {why}. It is back in the box."), "error": true, "text_back": text});
         if !extra.marks.is_empty() {
             note["marks_back"] = extra.marks_stored();
@@ -358,18 +371,16 @@ impl Engine {
         }
         // The message leaves the line as its turn begins (`begin_turn_with`), not before.
         extra.queued = Some(id);
-        if let Some((_, preface)) = from_line {
-            extra.from_line = true;
-            // Else what the message was kept with, if anything.
-            if !preface.is_empty() {
-                extra.preface = preface.to_string();
-            }
-        }
+        // What the message was kept with joins it below, with what others that wait were.
+        extra.preface = from_line.map_or("", |(_, preface)| preface).to_string();
+        extra.from_line = from_line.is_some();
+        let first = self.with_told_first(task_id, &mut extra);
         let told = self.choice_with_message(task_id, &mut extra);
         let started = self.author_session(task_id).and_then(|s| {
             self.begin_turn_with(s["id"].as_i64().unwrap_or(0), &text, "person", extra)
         });
         if let Ok(turn) = started {
+            self.first_was_told(task_id, turn, &first);
             self.choice_went(task_id, turn, told);
         }
         if let Err(e) = started {
