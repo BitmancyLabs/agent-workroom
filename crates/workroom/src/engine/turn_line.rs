@@ -38,6 +38,7 @@
 
 use std::time::Instant;
 
+use super::read_once::{self, reading_once};
 use super::*;
 
 /// What a turn's start gives for the turn's id when the task waits in line instead.
@@ -538,6 +539,8 @@ impl Engine {
         // What a workflow does with a message comes first; a turn the workflow itself started is part of that. The person's
         // own that was cut goes behind the start of a step that the workflow is about to make.
         let own = e.text("how") != "turn" || turn_behind::is_own_cut(&e.row);
+        // What the workflow wrote before it let the task go is in the row that is read after that is asked.
+        read_once::task_anew(e.task_id);
         if own && self.not_while_flowing(e.task_id).is_err() {
             return Some("its workflow is acting on it".into());
         }
@@ -670,6 +673,15 @@ impl Engine {
     /// The line, walked. A `coming` turn is walked with it, behind it or in front of it, and its verdict is given
     /// apart; the entries of tasks whose start has its place already are not in it.
     fn look_along(
+        &self,
+        room: &Room,
+        coming: Option<(i64, Use, bool)>,
+    ) -> R<(Look, Option<Verdict>)> {
+        // Each question of each turn reads its task and its project for itself.
+        reading_once(|| self.looked_along(room, coming))
+    }
+
+    fn looked_along(
         &self,
         room: &Room,
         coming: Option<(i64, Use, bool)>,
@@ -2063,6 +2075,36 @@ mod tests {
         // Closed, it is out of the line.
         e.set_task(a.0, TaskState::Discarded, "");
         assert_eq!(order(&e), [cut.0, b.0]);
+    }
+
+    /// A look reads a task once (`read_once.rs`), and not where its workflow may have let it go since.
+    #[test]
+    fn what_a_workflow_wrote_during_a_look_holds_the_turn_in_that_look() {
+        let (_dir, e) = engine("turn-line-once", "");
+        let item = task(&e);
+        let wakes = composer::Extra {
+            woken: vec![json!(1)],
+            ..Default::default()
+        };
+        line_up(&e, item, "answer", "workroom", wakes);
+        let entry = e.line_entry(item.0).unwrap();
+        assert_eq!(entry.text("how"), "wake");
+        let held = |flow: &str| {
+            let set = |flow: &str| {
+                let sql = "UPDATE tasks SET flow = ?1 WHERE id = ?2";
+                e.db(|c| db::exec(c, sql, params![flow, item.0])).unwrap();
+            };
+            set("");
+            reading_once(|| {
+                assert!(e.line_held(&entry).is_none());
+                set(flow);
+                e.line_held(&entry).map(|held| held.why)
+            })
+        };
+        let waits = held(r#"{"waiting": "asked", "why": "Is this right?"}"#);
+        assert_eq!(waits.unwrap(), "its workflow waits for you first");
+        let command = held(r#"{"running": {"action": "run_command", "waits": true}}"#);
+        assert_eq!(command.unwrap(), "its workflow is acting on it");
     }
 
     #[test]

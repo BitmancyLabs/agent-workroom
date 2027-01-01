@@ -1599,8 +1599,10 @@ rests about as long as it took, at most 5 seconds (`web-app/src/lib/soon.ts`); w
 
 A wait for a task (`GET /api/tasks/N/status?wait=S`) is read on that second connection too. It looks when something happened to its task
 (`engine/stirred.rs`), and every two seconds besides, for what nobody tells of. What is shown of the line for room
-(`Engine::line_as_shown`) takes some thirty questions to the database for each turn that waits. It is made once for all who
-ask at the same time (`engine/shared_answer.rs`): each gets an answer begun after they asked. It is made without the lock
+(`Engine::line_as_shown`) takes several questions to the database for each turn that waits. Inside one look along the line a
+task's row, its project's and its parts are read once (`engine/read_once.rs`), and the next look reads them anew, so nothing read
+before the lock was taken decides who starts. What is shown is made once for all who ask at the same time
+(`engine/shared_answer.rs`): each gets an answer begun after they asked. It is made without the lock
 that turns start under, so that reading holds up no start; what decides who starts still looks under that lock.
 `engine/reading_cost_tests.rs` holds how much these answers read.
 
