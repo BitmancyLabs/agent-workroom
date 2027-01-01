@@ -68,7 +68,9 @@ pub fn plain_may_reach(ip: std::net::IpAddr, unencrypted: bool) -> bool {
 /// Is this the same model? Claude Code writes `[1m]` after a name to ask for the longer conversation, and leaves it
 /// out of its requests.
 fn same_model(asked: &str, model: &str) -> bool {
-    let plain = |m: &str| m.strip_suffix("[1m]").unwrap_or(m).to_string();
+    fn plain(m: &str) -> &str {
+        m.strip_suffix("[1m]").unwrap_or(m)
+    }
     plain(asked) == plain(model)
 }
 
@@ -92,7 +94,7 @@ fn manages_models(method: &str, path: &str) -> bool {
 }
 
 /// The text with each `%XX` as the byte it stands for, as a server reads a path or a query.
-fn percent_decoded(text: &str) -> String {
+pub(super) fn percent_decoded(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut at = 0;
@@ -112,82 +114,192 @@ fn models_of_query(query: &str) -> Vec<String> {
     query
         .split('&')
         .filter_map(|pair| pair.split_once('='))
-        .filter(|(name, _)| percent_decoded(name) == "model")
+        .filter(|(name, _)| percent_decoded(name).eq_ignore_ascii_case("model"))
         .map(|(_, value)| percent_decoded(&value.replace('+', " ")))
         .collect()
 }
 
-/// Every value a JSON object gives a model's name in at its top: `model`, and `name`, which Ollama reads as the same.
-/// All of them, for a name said twice: which one counts is the server's choice.
-struct Models(Vec<serde_json::Value>);
+/// The first model a JSON object asks for at its top that is not the one given, as it is told: in `model`, or in
+/// `name`, which Ollama reads as the same, in any letter case, as servers written in Go read them. Every one of them
+/// counts, for a name said twice: which one holds is the server's choice. A value that is no text is another model too,
+/// and it is passed over, not kept.
+struct OtherIn<'a>(&'a str);
 
-impl<'de> serde::Deserialize<'de> for Models {
-    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
-        struct Top;
-        impl<'de> serde::de::Visitor<'de> for Top {
-            type Value = Models;
-            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-                f.write_str("a JSON object")
-            }
-            fn visit_map<A: serde::de::MapAccess<'de>>(
-                self,
-                mut map: A,
-            ) -> Result<Models, A::Error> {
-                let mut found = Vec::new();
-                while let Some(key) = map.next_key::<String>()? {
-                    if key == "model" || key == "name" {
-                        found.push(map.next_value()?);
-                    } else {
-                        map.next_value::<serde::de::IgnoredAny>()?;
-                    }
-                }
-                Ok(Models(found))
+impl<'de> serde::de::DeserializeSeed<'de> for OtherIn<'_> {
+    type Value = Option<String>;
+    fn deserialize<D: serde::Deserializer<'de>>(self, from: D) -> Result<Self::Value, D::Error> {
+        from.deserialize_map(self)
+    }
+}
+
+impl<'de> serde::de::Visitor<'de> for OtherIn<'_> {
+    type Value = Option<String>;
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a JSON object")
+    }
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let mut other = None;
+        while let Some(key) = map.next_key::<String>()? {
+            if key.eq_ignore_ascii_case("model") || key.eq_ignore_ascii_case("name") {
+                let asked = map.next_value_seed(OtherName(self.0))?;
+                other = other.or(asked);
+            } else {
+                map.next_value::<serde::de::IgnoredAny>()?;
             }
         }
-        from.deserialize_map(Top)
+        Ok(other)
     }
+}
+
+/// One such value: None where it is the model given.
+struct OtherName<'a>(&'a str);
+
+const NO_NAME: &str = "something that is no name";
+
+impl<'de> serde::de::DeserializeSeed<'de> for OtherName<'_> {
+    type Value = Option<String>;
+    fn deserialize<D: serde::Deserializer<'de>>(self, from: D) -> Result<Self::Value, D::Error> {
+        from.deserialize_any(self)
+    }
+}
+
+impl<'de> serde::de::Visitor<'de> for OtherName<'_> {
+    type Value = Option<String>;
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a model's name")
+    }
+    fn visit_str<E>(self, asked: &str) -> Result<Self::Value, E> {
+        Ok((!same_model(asked, self.0)).then(|| told(asked)))
+    }
+    fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+        Ok(Some(NO_NAME.into()))
+    }
+    fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+        Ok(Some(NO_NAME.into()))
+    }
+    fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+        Ok(Some(NO_NAME.into()))
+    }
+    fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+        Ok(Some(NO_NAME.into()))
+    }
+    fn visit_unit<E>(self) -> Result<Self::Value, E> {
+        Ok(Some(NO_NAME.into()))
+    }
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut of: A) -> Result<Self::Value, A::Error> {
+        while of.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+        Ok(Some(NO_NAME.into()))
+    }
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut of: A) -> Result<Self::Value, A::Error> {
+        while of
+            .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
+            .is_some()
+        {}
+        Ok(Some(NO_NAME.into()))
+    }
+}
+
+/// Another model's name as the program is told it.
+fn told(name: &str) -> String {
+    name.chars().filter(|c| !c.is_control()).take(200).collect()
+}
+
+/// [`OtherIn`] a request's body, which is that one object and nothing behind it.
+fn other_in(body: &[u8], model: &str) -> serde_json::Result<Option<String>> {
+    use serde::de::DeserializeSeed;
+    let mut from = serde_json::Deserializer::from_slice(body);
+    let other = OtherIn(model).deserialize(&mut from)?;
+    from.end()?;
+    Ok(other)
 }
 
 /// Why a request may not pass for the model it asks for, or None. One that names no model is the server's to answer:
 /// with the one it has, or not at all.
 fn another_model(query: &str, body: &[u8], model: &str) -> Option<String> {
-    let mut asked: Vec<serde_json::Value> = models_of_query(query)
+    let asked = models_of_query(query)
         .into_iter()
-        .map(serde_json::Value::from)
-        .collect();
-    if !body.iter().all(u8::is_ascii_whitespace) {
-        match serde_json::from_slice::<Models>(body) {
-            Ok(Models(more)) => asked.extend(more),
+        .find(|m| !same_model(m, model))
+        .map(|m| told(&m));
+    let other = match asked {
+        None if !body.iter().all(u8::is_ascii_whitespace) => match other_in(body, model) {
+            Ok(other) => other,
             Err(_) => {
                 return Some(
                     "only a request whose body is a JSON object passes to the model server".into(),
                 )
             }
-        }
-    }
-    let other = asked
-        .iter()
-        .find(|m| !m.as_str().is_some_and(|m| same_model(m, model)))?;
-    let other: String = other
-        .as_str()
-        .map_or_else(|| other.to_string(), str::to_string)
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(200)
-        .collect();
+        },
+        asked => asked,
+    }?;
     Some(format!(
         "this agent runs on the model {model}, and on no other of this server's ({other} was asked for). Which model \
          it runs on is the person's choice, made in Workroom"
     ))
 }
 
-/// The body of a request, whole.
-fn read_body(mut from: impl BufRead, body: &Body) -> std::io::Result<Vec<u8>> {
+/// How much of the long requests of one session is held at once, from before their bodies are read until they are with
+/// the server. One that finds no room waits for it; the fenced side's own sending waits with it.
+#[derive(Default)]
+pub(super) struct Room {
+    held: Mutex<u64>,
+    less: Condvar,
+}
+
+/// A body up to this long waits for no other: with [`MAX_TUNNELS`] of them at once they come to [`MOST_BODY`].
+const SHORT_BODY: u64 = 1024 * 1024;
+
+/// Room taken, given back when it is dropped.
+struct Held<'a>(&'a Room, u64);
+
+impl Room {
+    /// Room for the whole of a body that `n` is the length of, taken once, so that no two that wait hold each other up.
+    fn take(&self, n: u64) -> Held<'_> {
+        let n = n.min(MOST_BODY);
+        let mut held = lock(&self.held);
+        while *held + n > MOST_BODY {
+            held = self.less.wait(held).unwrap_or_else(|e| e.into_inner());
+        }
+        *held += n;
+        Held(self, n)
+    }
+}
+
+impl Held<'_> {
+    /// No more than `n` of it is needed after all.
+    fn only(&mut self, n: u64) {
+        let less = self.1.saturating_sub(n);
+        self.1 -= less;
+        *lock(&self.0.held) -= less;
+        self.0.less.notify_all();
+    }
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        *lock(&self.0.held) -= self.1;
+        self.0.less.notify_all();
+    }
+}
+
+/// The body of a request, whole, and the room a long one takes ([`Room`]). One in chunks doesn't say how long it gets:
+/// past a short one it takes all the room there is until it is read.
+fn read_body<'a>(
+    mut from: impl BufRead,
+    body: &Body,
+    room: &'a Room,
+) -> std::io::Result<(Vec<u8>, Option<Held<'a>>)> {
     let bad = || std::io::Error::from(std::io::ErrorKind::InvalidData);
     let mut out = Vec::new();
+    let mut held = None;
     let mut take = |from: &mut dyn BufRead, n: u64| {
         if n > MOST_BODY - out.len() as u64 {
             return Err(bad());
+        }
+        if held.is_none() && out.len() as u64 + n > SHORT_BODY {
+            held = Some(room.take(match body {
+                Body::Chunked => MOST_BODY,
+                _ => n,
+            }));
         }
         match from.take(n).read_to_end(&mut out)? as u64 {
             got if got == n => Ok(()),
@@ -209,7 +321,10 @@ fn read_body(mut from: impl BufRead, body: &Body) -> std::io::Result<Vec<u8>> {
             }
         },
     }
-    Ok(out)
+    if let Some(held) = &mut held {
+        held.only(out.len() as u64);
+    }
+    Ok((out, held))
 }
 
 /// The request as it goes to the server: its head without what is this connection's own, and its body with a length.
@@ -218,7 +333,7 @@ fn whole_request(
     first: &str,
     lines: &[(String, &[u8])],
     body: &Body,
-    said: &[u8],
+    mut said: Vec<u8>,
     signed: Option<&str>,
 ) -> Vec<u8> {
     const OWN: [&str; 7] = [
@@ -230,7 +345,7 @@ fn whole_request(
         "content-length",
         "transfer-encoding",
     ];
-    let mut out = Vec::with_capacity(said.len() + 1024);
+    let mut out = Vec::with_capacity(1024);
     out.extend_from_slice(first.as_bytes());
     out.extend_from_slice(b"\r\n");
     out.extend_from_slice(signed.unwrap_or_default().as_bytes());
@@ -244,8 +359,9 @@ fn whole_request(
         out.extend_from_slice(format!("Content-Length: {}\r\n", said.len()).as_bytes());
     }
     out.extend_from_slice(b"Connection: close\r\n\r\n");
-    out.extend_from_slice(said);
-    out
+    // In front of the body where that is: a long one is not copied, and both go out in one piece.
+    said.splice(0..0, out);
+    said
 }
 
 /// Why a request of `first` (its request line) with this body may not pass to a server held to `model`, or None.
@@ -275,6 +391,20 @@ fn signed_lines(server: &Server, password: &Password, value: &str) -> String {
     format!("Host: {}{port}\r\nAuthorization: {value}\r\n", server.host)
 }
 
+/// Those lines for a server that asks for a password, as it is now. Why there is none to use is not said here: it names
+/// files of this machine. The page says it to the person.
+fn signed_for(server: &Server, place: &str) -> Result<Option<String>, String> {
+    let Some(password) = &server.password else {
+        return Ok(None);
+    };
+    match (password.value)() {
+        Ok(value) if header_value_ok(&value) => Ok(Some(signed_lines(server, password, &value))),
+        _ => Err(format!(
+            "no usable password for {place}; the person sets it in Workroom, on Accounts"
+        )),
+    }
+}
+
 /// A connection to the server: to a listed place's address ([`reach_listed`]), and with a password in plain HTTP only
 /// where it may go ([`plain_may_reach`]). Which address a name has is a name service's word, and the password would be read by
 /// whoever is there and on the way.
@@ -300,7 +430,13 @@ fn reach(server: &Server) -> Result<TcpStream, String> {
 }
 
 /// A request to the session's model server, whose head is already read.
-pub(super) fn serve_server(conn: UnixStream, head: &[u8], server: &Server, counts: &Counts) {
+pub(super) fn serve_server(
+    conn: UnixStream,
+    head: &[u8],
+    server: &Server,
+    counts: &Counts,
+    room: &Room,
+) {
     let place = format!("{}:{}", server.host, server.port);
     let fail = |code: &str, why: &str| {
         count(counts, &place, false);
@@ -319,7 +455,7 @@ pub(super) fn serve_server(conn: UnixStream, head: &[u8], server: &Server, count
                 let _ = (&conn).write_all(b"HTTP/1.1 100 Continue\r\n\r\n");
             }
             let _ = conn.set_read_timeout(Some(Duration::from_secs(60)));
-            let Ok(body) = read_body(BufReader::new(&conn), &read.body) else {
+            let Ok((body, held)) = read_body(BufReader::new(&conn), &read.body, room) else {
                 return fail(
                     "400 Bad Request",
                     "refused: the request's body could not be read, or is too long",
@@ -332,28 +468,12 @@ pub(super) fn serve_server(conn: UnixStream, head: &[u8], server: &Server, count
                 return fail("403 Forbidden", &format!("refused: {why}"));
             }
             // Asked for last, when all else of the request may pass.
-            let signed = match server.password.as_ref().map(|p| (p, (p.value)())) {
-                None => None,
-                Some((p, Ok(value))) if header_value_ok(&value) => {
-                    Some(signed_lines(server, p, &value))
-                }
-                // Why is not said here: it names files of this machine. The page says it to the person.
-                Some(_) => {
-                    return fail(
-                        "502 Bad Gateway",
-                        &format!(
-                            "no usable password for {place}; the person sets it in Workroom, on Accounts"
-                        ),
-                    )
-                }
+            let signed = match signed_for(server, &place) {
+                Ok(signed) => signed,
+                Err(why) => return fail("502 Bad Gateway", &why),
             };
-            Some(whole_request(
-                read.first,
-                &read.lines,
-                &read.body,
-                &body,
-                signed.as_deref(),
-            ))
+            let whole = whole_request(read.first, &read.lines, &read.body, body, signed.as_deref());
+            Some((whole, held))
         }
     };
     // The same rule as a listed place: a name is never joined to an address of this machine. Workroom's page
@@ -391,7 +511,13 @@ pub(super) fn serve_server(conn: UnixStream, head: &[u8], server: &Server, count
         }
     };
     // With no model named the head goes on as it was read: nothing in it chose the place, and nothing is added to it.
-    if far.write_all(read.as_deref().unwrap_or(head)).is_err() {
+    let unread = read.is_none();
+    let sent = far.write_while(read.as_ref().map_or(head, |(whole, _)| whole), || {
+        still_there(&conn)
+    });
+    // The answer may take many minutes: the request is not kept for it.
+    drop(read);
+    if sent.is_err() {
         return fail(
             "502 Bad Gateway",
             &format!("the model server {place} closed the connection"),
@@ -400,13 +526,20 @@ pub(super) fn serve_server(conn: UnixStream, head: &[u8], server: &Server, count
     count(counts, &place, true);
     let _ = conn.set_read_timeout(None);
     match far {
-        Far::Plain(far) if read.is_none() => {
+        Far::Plain(far) if unread => {
             if let Ok(far) = far.try_clone() {
                 join(conn, far);
             }
         }
         far => answer_only(&conn, far),
     }
+}
+
+/// Is the program still there to read an answer? One that only said that it writes no more is.
+fn still_there(conn: &UnixStream) -> bool {
+    // Nothing is written: the kernel says only whether anything could be.
+    let mut conn = conn;
+    !matches!(conn.write(&[]), Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe)
 }
 
 /// Pass the one answer back. The fenced side is still listened to: when it lets go of the connection the server is

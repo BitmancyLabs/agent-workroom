@@ -518,7 +518,8 @@ impl Engine {
     /// Stop the answer that is being given.
     pub fn stop_aside(&self, task_id: i64, side: i64) -> R<Value> {
         self.side_row(task_id, side)?;
-        self.stop_running(side)
+        self.stop_running(side)?;
+        Ok(json!({"ok": true}))
     }
 
     /// Discard a side question: what runs of it is stopped, and it is gone.

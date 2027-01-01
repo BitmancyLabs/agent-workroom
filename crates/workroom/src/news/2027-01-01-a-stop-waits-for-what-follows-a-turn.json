@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "04:59",
+  "kind": "fixed",
+  "title": "A task no longer stands still after a stop",
+  "body": "When you stopped Workroom just as a turn ended, the task could stand still: no notification, no check, no start again after a usage limit. Now Workroom does that before it stops, which takes five seconds at most.",
+  "open": "",
+  "moved": []
+}

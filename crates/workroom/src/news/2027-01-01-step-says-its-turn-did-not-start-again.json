@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-01",
+  "time": "03:18",
+  "kind": "fixed",
+  "title": "A step that can't go on by itself says so",
+  "body": "When a workflow step's agent was cut off and could not be started again, because a budget was used up for example, the item looked as if it still worked. Now it waits for you and tells you why, in the bell too.",
+  "open": "",
+  "moved": []
+}

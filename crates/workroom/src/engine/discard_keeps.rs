@@ -214,10 +214,11 @@ impl Engine {
 
     /// Where the last Discard set the task's folder aside (`Engine::set_copy_aside`). One set aside before the task was
     /// last taken up again, or its keep undone, says nothing of what that Discard saved; nor does one that a new copy took
-    /// the place of (`new_copy.rs`). With `copy` only that copy's: the task's own, or a part's.
+    /// the place of (`new_copy.rs`), nor what lay there before the task was started (`before_start`). With `copy` only that copy's: the task's own, or a part's.
     pub(super) fn lies_aside(&self, task_id: i64, copy: Option<i64>) -> Option<String> {
         let sql = "SELECT json_extract(e.data, '$.set_aside') AS at FROM events e WHERE task_id = ?1 AND kind = 'note' \
                    AND json_valid(data) AND json_extract(data, '$.set_aside') IS NOT NULL \
+                   AND json_extract(data, '$.before_start') IS NULL \
                    AND id > (SELECT COALESCE(MAX(id), 0) FROM events WHERE task_id = ?1 AND kind = 'note' AND json_valid(data) \
                    AND (json_extract(data, '$.reopened') = 1 OR json_extract(data, '$.unkept') = 1)) \
                    AND (?2 IS NULL OR instr(json_extract(e.data, '$.set_aside'), 'unreadable-copies/t' || ?2 || '-') > 0) \

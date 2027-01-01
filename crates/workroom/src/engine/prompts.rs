@@ -175,10 +175,12 @@ impl Engine {
         usable(org)?;
         let folder = orgs::folder_of(&root, org);
         let file = workflows::prompt_in(&folder, org, path).map_err(|why| {
-            // A path a prompt may have, with no file there: what the address names is not there. Any other: the
-            // path is wrong, or names what is not read.
+            // A path a prompt may have, with no file there: what the address names is not there. Nor is a file of
+            // another organization, whose folder the built-in one's holds. Any other: the path is wrong, or names
+            // what is not read.
+            let anothers = org == orgs::DEFAULT && path.starts_with("orgs/");
             if workflows::prompt_path_ok(path).is_ok()
-                && std::fs::canonicalize(folder.join(path)).is_err()
+                && (anothers || std::fs::canonicalize(folder.join(path)).is_err())
             {
                 not_found("prompt", path)
             } else {

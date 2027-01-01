@@ -12,7 +12,7 @@ const WORD: &str = "zebrafish";
 
 /// The reads of the table `tasks` that need the rows of side questions too, by file, and why. Everything else reads
 /// `seen_tasks`, one row by its id, or the row another table names.
-const READS_ALL: [(&str, usize, &str); 16] = [
+const READS_ALL: [(&str, usize, &str); 18] = [
     ("db.rs", 1, "the view itself"),
     (
         "db/together.rs",
@@ -30,12 +30,22 @@ const READS_ALL: [(&str, usize, &str); 16] = [
         "the side questions of one task, for its own list",
     ),
     (
+        "engine/cut_start.rs",
+        1,
+        "whether any row at all names a folder, before it is taken away",
+    ),
+    (
+        "engine/finish_line.rs",
+        1,
+        "whose work stands half merged in a project: a part's too",
+    ),
+    (
         "engine/placing.rs",
         2,
         "which organization a row is in, and the rules that go with a project",
     ),
     (
-        "engine/parts_worktrees.rs",
+        "engine/branch_gone.rs",
         1,
         "the parts of one task that was discarded with them",
     ),

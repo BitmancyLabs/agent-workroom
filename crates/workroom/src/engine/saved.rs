@@ -854,7 +854,7 @@ mod tests {
             ("actions/command_wait.rs", 1), ("actions/mod.rs", 1), ("actions/project_check.rs", 2),
             ("actions/room.rs", 3), ("actions/stall.rs", 1), ("actions/status.rs", 4), ("agent_pause.rs", 1),
             ("agent_stop.rs", 1), ("attempts.rs", 1), ("cut_runs.rs", 2), ("cuts.rs", 3), ("disk_room.rs", 2),
-            ("finish_command.rs", 1), ("finish_line.rs", 3), ("gate.rs", 1), ("intake.rs", 1),
+            ("finish_command.rs", 1), ("finish_line.rs", 4), ("gate.rs", 1), ("intake.rs", 1),
             ("lapses.rs", 1), ("leads.rs", 2), ("links.rs", 1), ("messages/crossing.rs", 1),
             ("messages/crossing_person.rs", 2), ("messages/deliver.rs", 1), ("messages/person.rs", 1),
             ("news.rs", 1), ("notices.rs", 2), ("opening.rs", 1), ("own_words/mend.rs", 1), ("probe.rs", 1),

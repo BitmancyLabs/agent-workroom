@@ -42,6 +42,7 @@
 
 use super::acting::{acting_for, with_principal};
 use super::check::{tail, Fenced, FencedEnd};
+use super::pull_stands::IN_STEP_SINCE;
 pub(super) use super::task_facts::starts_on_enter;
 use super::task_facts::step_of;
 use super::workflows::visits_of;
@@ -65,6 +66,7 @@ mod combined;
 mod command;
 mod command_wait;
 pub(super) use command_wait::{in_order, keep_said, said_goes_back, take_said_before, GOES_ALONG};
+mod finished;
 mod limits;
 mod outcomes;
 pub(super) use super::words_kept::is_choice_told;
@@ -1020,6 +1022,21 @@ impl Engine {
             .is_ok_and(|t| Flow::of(&t).0["running"]["action"] == "start_agent")
     }
 
+    /// A turn of the session was refused. Where the workflow waited for its end, the item waits for the person, with `why`:
+    /// nothing else tells it that no turn runs. Not where one of the step starts later after all: at a limit's reset, or
+    /// behind another. Nor while a turn runs, as where the person's message began one first: its end moves the item on.
+    /// Says whether the person was told so.
+    pub(in crate::engine) fn step_is_stuck(&self, task_id: i64, sid: i64, why: &str) -> bool {
+        let stuck = self.flow_starts(task_id)
+            && !matches!(self.running_session(task_id), Ok(Some(_)))
+            && !self.step_waits_behind(task_id)
+            && !self.waits_for_reset(sid);
+        if stuck {
+            self.flow_stuck(task_id, &self.with_goes_along(task_id, why.to_string()));
+        }
+        stuck
+    }
+
     /// A turn that waited in line for room, or for a restart, has begun: when it is the one that asks the agent again for
     /// its outcome ([`Self::flow_ask_again`]), its number is known only now.
     pub(super) fn asked_again_in(&self, task_id: i64, turn: i64) {
@@ -1571,7 +1588,7 @@ impl Engine {
             let both = db::write_tx(c)?;
             db::exec(
                 &both,
-                "UPDATE tasks SET step_ts = CAST(strftime('%s', 'now') AS INTEGER), step = ?1, visits = ?2, flow = ?3 WHERE id = ?4",
+                &format!("UPDATE tasks SET step_ts = {IN_STEP_SINCE}, step = ?1, visits = ?2, flow = ?3 WHERE id = ?4"),
                 params![to, visits.to_string(), flow.text(), at.task_id],
             )?;
             // One or the other: a start finds the item moved, or still to be moved.

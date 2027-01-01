@@ -157,7 +157,7 @@ fn bring_in(
         Updated::Merged(sha) => Ok(Ok(sha)),
         Updated::UpToDate => head(worktree).map(Ok),
         Updated::Conflicts(files) => {
-            git(worktree, &["merge", "--abort"])?;
+            leave_update(worktree)?;
             Ok(Err(files))
         }
     }

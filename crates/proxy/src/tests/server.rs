@@ -83,6 +83,7 @@ fn a_request_for_the_accounts_model_passes_and_one_for_another_never_arrives() {
     let passes = [
         post("/v1/chat/completions", r#"{"model":"qwen","messages":[]}"#),
         post("/v1/messages?beta=true", r#"{"model":"qwen"}"#),
+        post("/api/chat", r#"{"Model":"qwen"}"#),
         // No model named: the server answers with what it has.
         post("/tokenize", r#"{"content":"the model: other"}"#),
         "GET /v1/models HTTP/1.1\r\n\r\n".to_string(),
@@ -100,6 +101,13 @@ fn a_request_for_the_accounts_model_passes_and_one_for_another_never_arrives() {
         post("/v1/messages", r#"{"mo\u0064el":"other"}"#),
         post("/v1/messages", r#"{"model":["qwen"]}"#),
         post("/api/show", r#"{"name":"other"}"#),
+        // In any letter case, as some servers read them.
+        post("/api/chat", r#"{"model":"qwen","MODEL":"other"}"#),
+        post("/api/show", r#"{"Name":"other"}"#),
+        "GET /props?Model=other HTTP/1.1\r\n\r\n".to_string(),
+        post("/v1/messages", r#"{"model":null}"#),
+        post("/v1/messages", r#"{"model":{"model":"qwen"}}"#),
+        post("/v1/messages", r#"{"model":"qwen"} {"model":"other"}"#),
         post("/v1/messages", "model=other"),
         "GET /props?model=other HTTP/1.1\r\n\r\n".to_string(),
         "GET /props?a=1&mod%65l=oth%65r HTTP/1.1\r\n\r\n".to_string(),
@@ -395,4 +403,77 @@ fn a_yes_to_send_a_password_unencrypted_is_for_private_networks_alone() {
     ] {
         assert!(!plain_may_reach(other, true), "{other}");
     }
+}
+
+/// What the long requests of a session hold is bounded: one that finds no room waits, and passes once there is some. A
+/// short one waits for nobody.
+#[test]
+fn a_long_request_waits_for_room_and_a_short_one_does_not() {
+    let (port, seen) = keeping_server();
+    let place = Place::new("room");
+    let sock = place.0.join("relay.sock");
+    let _proxy = held(&sock, port, "qwen");
+    let long = |name: &str| {
+        let text = "a".repeat(40 * 1024 * 1024);
+        post(
+            "/v1/messages",
+            &format!(r#"{{"model":"qwen","{name}":"{text}"}}"#),
+        )
+    };
+    let first = long("first");
+    let mut slow = UnixStream::connect(&sock).unwrap();
+    let (begun, rest) = first.as_bytes().split_at(2 * 1024 * 1024);
+    slow.write_all(begun).unwrap();
+    std::thread::scope(|all| {
+        let (done, ended) = std::sync::mpsc::channel();
+        let sock = &sock;
+        all.spawn(move || {
+            let mut conn = UnixStream::connect(sock).unwrap();
+            conn.write_all(long("second").as_bytes()).unwrap();
+            let mut said = String::new();
+            conn.read_to_string(&mut said).unwrap();
+            done.send(said).unwrap();
+        });
+        assert!(ended.recv_timeout(Duration::from_secs(3)).is_err());
+        assert!(whole(sock, &post("/v1/messages", r#"{"model":"qwen"}"#)).ends_with("ok"));
+        slow.write_all(rest).unwrap();
+        let mut said = String::new();
+        slow.read_to_string(&mut said).unwrap();
+        assert!(said.ends_with("ok"), "{said}");
+        let said = ended.recv_timeout(Duration::from_secs(60)).unwrap();
+        assert!(said.ends_with("ok"), "{said}");
+    });
+    let seen = seen.lock().unwrap();
+    let order: Vec<bool> = seen.iter().map(|r| r.len() > 1024 * 1024).collect();
+    assert_eq!(order, [false, true, true]);
+}
+
+/// A server that takes no more of a long request: one in chunks keeps only the room it needs once it is read, and one
+/// whose program has gone keeps none.
+#[test]
+fn a_request_that_a_server_does_not_read_keeps_no_more_room_than_it_needs() {
+    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    let place = Place::new("silent");
+    let sock = place.0.join("relay.sock");
+    let _proxy = held(&sock, silent.local_addr().unwrap().port(), "qwen");
+    let text = |mb: usize| "a".repeat(mb * 1024 * 1024);
+    let other = |mb| {
+        post(
+            "/v1/messages",
+            &format!(r#"{{"model":"other","x":"{}"}}"#, text(mb)),
+        )
+    };
+    let body = format!(r#"{{"model":"qwen","x":"{}"}}"#, text(20));
+    let chunked = format!(
+        "POST /v1/messages HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{body}\r\n0\r\n\r\n",
+        body.len()
+    );
+    let mut stays = UnixStream::connect(&sock).unwrap();
+    stays.write_all(chunked.as_bytes()).unwrap();
+    assert!(whole(&sock, &other(2)).starts_with("HTTP/1.1 403 "));
+    let mut goes = UnixStream::connect(&sock).unwrap();
+    goes.write_all(post("/v1/messages", &body).as_bytes())
+        .unwrap();
+    drop((stays, goes));
+    assert!(whole(&sock, &other(60)).starts_with("HTTP/1.1 403 "));
 }

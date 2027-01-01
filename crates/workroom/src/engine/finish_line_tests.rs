@@ -496,7 +496,8 @@ fn work_that_changed_or_was_written_to_or_stopped_leaves_and_a_discarded_task_to
     let (written, stopped, gone, changed) =
         (new("a.txt"), new("b.txt"), new("c.txt"), new("d.txt"));
     p.e.finish_written_to(written);
-    assert_eq!(p.e.stop(stopped).unwrap()["ok"], true);
+    let answer = p.e.stop(stopped).unwrap();
+    assert_eq!(answer, json!({"ok": true, "stopped": ["finish_line"]}));
     assert_eq!(
         p.e.stop(stopped).unwrap_err().status,
         409,
@@ -1580,6 +1581,7 @@ fn nothing_but_the_persons_requests_finishes_work_or_moves_the_line() {
         "pull_text_tests.rs",
         "pull_key_tests.rs",
         "finish_line_tests.rs",
+        "finished_tests.rs",
         "finish_line_fault_tests.rs",
         "finish_command_tests.rs",
         "finish_combine_tests.rs",
@@ -2048,6 +2050,23 @@ fn out_of_the_line_while_it_is_not_known_whether_it_is_in() {
     assert_eq!((p.state(t), p.went_in(t)), ("merged".into(), 2));
 }
 
+/// The work is in, and Workroom cannot read that: the answer to Stop must not have it finished again unseen.
+#[test]
+fn a_stop_names_work_apart_that_may_be_in_the_project_already() {
+    let mut p = place("fl-stop-not-known", false);
+    let t = p.task("a.txt", "2\n");
+    stop_at(&mut p, t, "committed");
+    p.set(
+        "UPDATE finish_line SET tip = '0000000000000000000000000000000000000000' WHERE task_id = ?1",
+        t,
+    );
+    p.e = open(&p.dir);
+    p.walk();
+    let answer = p.e.stop(t).unwrap();
+    assert_eq!(answer["stopped"], json!(["finish_not_known"]));
+    assert_eq!(p.went_in(t), 1);
+}
+
 #[test]
 fn a_part_whose_folder_is_away_refuses_discard_while_archiving_still_works() {
     let p = place("fl-not-known-part", false);
@@ -2094,12 +2113,28 @@ fn a_part_whose_folder_is_away_refuses_discard_while_archiving_still_works() {
 }
 
 #[test]
+fn a_stop_names_what_waited_in_the_task_and_that_its_work_left_the_line() {
+    let p = place("fl-stop-both", false);
+    let t = p.task("a.txt", "2\n");
+    let moving = p.e.finish_begin(p.project).unwrap();
+    p.finish(t).unwrap();
+    p.set(
+        "UPDATE tasks SET flow = '{\"running\":{\"action\":\"run_check\",\"step\":\"doing\"}}' WHERE id = ?1",
+        t,
+    );
+    let answer = p.e.stop(t).unwrap();
+    assert_eq!(answer["stopped"], json!(["check_wait", "finish_line"]));
+    drop(moving);
+    assert!(p.e.finish_row(t).is_none());
+}
+
+#[test]
 fn finish_let_go_keeps_an_unread_away_row_and_drops_a_normal_one() {
     let p = place("fl-let-go-unread", false);
     let normal = p.task("a.txt", "2\n");
     p.check(normal, "running");
     p.finish(normal).unwrap();
-    assert!(p.e.finish_let_go(normal, "you took it out"));
+    assert!(p.e.finish_let_go(normal, "you took it out").is_some());
     assert!(p.e.finish_row(normal).is_none());
 
     let mut p = place("fl-let-go-away", false);
@@ -2109,7 +2144,7 @@ fn finish_let_go_keeps_an_unread_away_row_and_drops_a_normal_one() {
     std::fs::rename(p.folder(), &away).unwrap();
     p.e = open(&p.dir);
     p.walk();
-    assert!(!p.e.finish_let_go(t, "you took it out"));
+    assert!(p.e.finish_let_go(t, "you took it out").is_none());
     assert_eq!(text(&p.e.finish_row(t).unwrap(), "state"), "waits");
     let err = p.e.finish_stopped(t).unwrap_err();
     assert!(err.text.contains("cannot tell yet"), "{}", err.text);
@@ -2219,4 +2254,346 @@ fn a_task_let_go_first_passes_one_whose_saved_commit_is_missing() {
     assert_eq!((p.state(b).as_str(), p.went_in(b)), ("merged", 1));
     assert_eq!(text(&p.e.finish_row(a).unwrap(), "state"), "waits");
     p.e.finish_out(a).unwrap();
+}
+
+/// In a plain folder both gave one file another name, and both changed a second one.
+#[test]
+fn a_plain_folder_is_as_it_was_while_its_finish_waits_for_a_choice() {
+    let mut p = place("fl-renamed-and-changed", true);
+    let t = p.task("b.txt", "the agent's\n");
+    let wt = p.dir.join(format!("home/worktrees/t{t}"));
+    std::fs::rename(wt.join("a.txt"), wt.join("a-final.txt")).unwrap();
+    p.works(t, "b.txt", "the agent's words\n");
+    let other = p.task("c.txt", "two\n");
+    std::fs::rename(p.folder().join("a.txt"), p.folder().join("a-2026.txt")).unwrap();
+    std::fs::write(p.folder().join("b.txt"), "the person's words\n").unwrap();
+    let no = p.finish(t).unwrap_err();
+    assert!(
+        no.text.contains("Nothing in your folder changed"),
+        "{}",
+        no.text
+    );
+    let first = p.read("b.txt");
+    let others = |p: &Place| p.finish(other).map(drop).map_err(|e| e.text);
+    let before = others(&p);
+    p.e = open(&p.dir);
+    p.e.finish_after_restart(&[]);
+    let after = match &before {
+        Ok(()) => Ok(()),
+        Err(_) => others(&p),
+    };
+    assert_eq!(
+        (first.as_str(), before, after),
+        ("the person's words\n", Ok(()), Ok(()))
+    );
+}
+
+/// A folder of the project became one file there, while a task changed what was in the folder.
+#[test]
+fn a_finish_that_clashes_over_a_folder_that_became_a_file_leaves_the_project_as_it_was() {
+    let p = place("fl-folder-to-file", false);
+    std::fs::create_dir(p.folder().join("config")).unwrap();
+    std::fs::write(p.folder().join("config/app"), "1\n2\n3\n").unwrap();
+    worktree::commit_all(&p.folder(), "config", "person").unwrap();
+    let t = p.task("config/app", "1\n2\n3\nthe task's\n");
+    p.works(t, "config/more", "new\n");
+    let other = p.task("c.txt", "two\n");
+    std::fs::remove_dir_all(p.folder().join("config")).unwrap();
+    std::fs::write(p.folder().join("config"), "all in one file\n").unwrap();
+    worktree::commit_all(&p.folder(), "one file", "person").unwrap();
+    let no = p.finish(t).unwrap_err();
+    assert!(no.text.contains("nothing changed"), "{}", no.text);
+    let status = git(&p, &["status", "--porcelain"]);
+    let others = p.finish(other).map(drop).map_err(|e| e.text);
+    assert_eq!((status.as_str(), others), ("", Ok(())));
+}
+
+/// A folder of the project became one file there, and the work of a task that changed what was in it stands half merged
+/// over that, as a cut finish leaves it, and as versions before this left it after a clash. Gives the task, and another.
+fn half_merged(p: &Place) -> (i64, i64) {
+    let save = |what: &str| match p.kept {
+        true => worktree::save_folder(&p.folder(), what).unwrap(),
+        false => worktree::commit_all(&p.folder(), what, "person").unwrap(),
+    };
+    std::fs::create_dir(p.folder().join("config")).unwrap();
+    std::fs::write(p.folder().join("config/app"), "1\n").unwrap();
+    save("config");
+    let t = p.task("config/app", "1\nthe task's\n");
+    let other = p.task("c.txt", "two\n");
+    std::fs::remove_dir_all(p.folder().join("config")).unwrap();
+    std::fs::write(p.folder().join("config"), "all in one file\n").unwrap();
+    save("one file");
+    let work = git(p, &["rev-parse", &format!("task/t{t}")]);
+    let how = if p.kept { "--no-ff" } else { "--squash" };
+    git(p, &["merge", how, "--no-commit", &work]);
+    assert!(!git(p, &["ls-files", "-u"]).is_empty());
+    if p.kept {
+        // That version settled this name too, and the index did not know the file it wrote.
+        let named = git(p, &["rev-parse", "HEAD:config"]);
+        let whole = format!("100644,{named},config~HEAD");
+        git(
+            p,
+            &["update-index", "--add", "--replace", "--cacheinfo", &whole],
+        );
+    }
+    (t, other)
+}
+
+#[test]
+fn a_plain_folder_that_was_left_half_merged_comes_free_and_loses_no_edit() {
+    for (edits, starts) in [(false, false), (false, true), (true, false)] {
+        let mut p = place(&format!("fl-left-{edits}-{starts}"), true);
+        let (_, other) = half_merged(&p);
+        if edits {
+            std::fs::write(p.folder().join("config/app"), "the person's since\n").unwrap();
+        }
+        if starts {
+            p.e = open(&p.dir);
+            // `git status` would hold the index, which the one who takes it back needs.
+            let merging = || p.dir.join("history.git/MERGE_HEAD").exists();
+            p.wait("it is taken back", || !merging());
+            p.until_free();
+            assert_eq!(git(&p, &["status", "--porcelain"]), "");
+        }
+        let done = p.finish(other);
+        if edits {
+            assert!(p.state(other) == "idle", "{done:?}");
+            assert_eq!(p.read("config/app"), "the person's since\n");
+            continue;
+        }
+        p.wait("it is in", || p.state(other) == "merged");
+        assert_eq!(p.read("config"), "all in one file\n");
+        assert_eq!(git(&p, &["status", "--porcelain"]), "");
+    }
+}
+
+/// A merge of the person's own, of a task's branch even, is theirs to end.
+#[test]
+fn a_merge_the_person_began_in_the_project_is_not_taken_back() {
+    let p = place("fl-own-merge", false);
+    let t = p.task("a.txt", "the task's\n");
+    let other = p.task("c.txt", "two\n");
+    std::fs::write(p.folder().join("a.txt"), "the person's\n").unwrap();
+    worktree::commit_all(&p.folder(), "mine", "person").unwrap();
+    for how in ["--no-ff", "--squash"] {
+        git(&p, &["merge", how, &format!("task/t{t}")]);
+        let before = (p.read("a.txt"), git(&p, &["status", "--porcelain"]));
+        assert!(before.0.contains("<<<<<<<"), "{before:?}");
+        p.e.finish_after_restart(&[]);
+        let _ = p.finish(other);
+        p.until_free();
+        let after = (p.read("a.txt"), git(&p, &["status", "--porcelain"]));
+        assert_eq!((after, p.state(other).as_str()), (before, "idle"), "{how}");
+        git(&p, &["reset", "--merge"]);
+    }
+}
+
+/// The one copy of a file that a rule leaves out is in the task's own copy, and the project starts one of that name.
+#[test]
+fn an_update_keeps_what_only_the_tasks_copy_has() {
+    let p = place("fl-update-ignored", false);
+    std::fs::write(p.folder().join(".gitignore"), ".env\n").unwrap();
+    worktree::commit_all(&p.folder(), "rules", "person").unwrap();
+    let t = p.task("a.txt", "two\n");
+    let env = p.dir.join(format!("home/worktrees/t{t}/.env"));
+    std::fs::write(&env, "the only copy\n").unwrap();
+    std::fs::write(p.folder().join(".gitignore"), "").unwrap();
+    std::fs::write(p.folder().join(".env"), "an example\n").unwrap();
+    worktree::commit_all(&p.folder(), "env", "person").unwrap();
+    let hash = crate::consent::hash(&p.e.facts());
+    p.e.accept_consent(&hash).unwrap();
+    let done = p.e.update(t, false).map(drop).map_err(|e| e.text);
+    let now = std::fs::read_to_string(&env).unwrap();
+    assert_eq!(now, "the only copy\n", "{done:?} {}", p.now());
+}
+
+/// The person's own merges in this repository always make a merge commit, and say so in its `.git/config`.
+#[test]
+fn a_project_with_no_fast_forward_in_its_own_settings_can_be_finished() {
+    let p = place("fl-no-ff", false);
+    git(&p, &["config", "merge.ff", "false"]);
+    let t = p.task("a.txt", "two\n");
+    let done = p.finish(t).map(drop).map_err(|e| e.text);
+    assert_eq!((done, p.state(t).as_str()), (Ok(()), "merged"));
+}
+
+/// "Take it back" where the person worked on in the folder that one file takes the place of again: what they wrote goes
+/// beside that file, also what git does not track, and an ignored file, which git would delete.
+#[test]
+fn an_edit_in_a_folder_that_is_a_file_again_goes_beside_it() {
+    for what in ["app", "notes.txt", "deep/left.log"] {
+        let p = place(&format!("fl-beside-{}", &what[..3]), true);
+        std::fs::write(p.folder().join(".gitignore"), "*.log\n").unwrap();
+        let (_, other) = half_merged(&p);
+        let at = p.folder().join("config").join(what);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(&at, "the person's since\n").unwrap();
+        let _ = p.finish(other);
+        p.until_free();
+        assert_eq!(
+            std::fs::read_to_string(&at).unwrap(),
+            "the person's since\n"
+        );
+        p.e.finish_take_back(other).map_err(|e| e.text).unwrap();
+        assert_eq!(p.read("config"), "all in one file\n", "{what}");
+        let leaf = Path::new(what).file_name().unwrap().to_str().unwrap();
+        let (stem, dot, end) = match leaf.split_once('.') {
+            Some((stem, end)) => (stem, ".", end),
+            None => (leaf, "", ""),
+        };
+        let copy = format!("{stem} (as it was at the restart){dot}{end}");
+        assert_eq!(p.read(&copy), "the person's since\n", "{what}");
+        p.wait("it is in", || p.state(other) == "merged");
+    }
+}
+
+/// The same with a keep whose undo was cut, and with a finish that was: nothing is put back into the empty place, and with
+/// the disk there again the next thing done with the folder takes it back first.
+#[test]
+fn what_was_cut_in_a_plain_folder_waits_for_its_disk() {
+    for undo in [true, false] {
+        let mut p = place(&format!("fl-cut-away-{undo}"), true);
+        if undo {
+            let t = p.task("a.txt", "the agent's\n");
+            p.finish_at_once(t);
+            p.until_free();
+            git(&p, &["revert", "--no-commit", "-m", "1", "HEAD"]);
+        } else {
+            half_merged(&p);
+        }
+        let was = git(&p, &["ls-tree", "-r", "HEAD"]);
+        let (folder, disk) = (p.folder(), p.dir.join("disk"));
+        std::fs::rename(&folder, &disk).unwrap();
+        std::fs::create_dir(&folder).unwrap();
+        p.e = open(&p.dir);
+        let project = p.e.row("projects", p.project).unwrap();
+        for _ in 0..2 {
+            let no = p.e.save_kept(&project, "a task started").unwrap_err().text;
+            assert!(no.contains("is empty now"), "{undo}: {no}");
+        }
+        p.until_free();
+        assert!(std::fs::read_dir(&folder).unwrap().next().is_none());
+        std::fs::remove_dir(&folder).unwrap();
+        std::fs::rename(&disk, &folder).unwrap();
+        p.e.save_kept(&project, "a task started").unwrap();
+        assert_eq!(git(&p, &["ls-tree", "-r", "HEAD"]), was, "{undo}");
+        assert_eq!(git(&p, &["status", "--porcelain"]), "", "{undo}");
+    }
+}
+
+/// Merges the person began at the keyboard, with nothing in them that says who did: a task's branch squashed onto a file
+/// they had removed, and what is online brought in, which a task has joined already, with a clash and without.
+#[test]
+fn a_merge_in_a_repository_that_looks_like_a_cut_finish_is_the_persons() {
+    for how in ["squash", "clash", "clean"] {
+        let mut p = place(&format!("fl-own-{how}"), false);
+        if how == "squash" {
+            let t = p.task("a.txt", "the task's\n");
+            std::fs::remove_file(p.folder().join("a.txt")).unwrap();
+            worktree::commit_all(&p.folder(), "removed", "person").unwrap();
+            git(&p, &["merge", "--squash", &format!("task/t{t}")]);
+        } else {
+            let t = p.task("c.txt", "the task's\n");
+            git(&p, &["branch", "-q", "online"]);
+            let (there, wt) = (
+                p.dir.join("there"),
+                p.dir.join(format!("home/worktrees/t{t}")),
+            );
+            git(
+                &p,
+                &["worktree", "add", "-q", &there.to_string_lossy(), "online"],
+            );
+            std::fs::write(there.join("b.txt"), "online\n").unwrap();
+            worktree::commit_all(&there, "online", "others").unwrap();
+            git(&p, &["update-ref", "refs/remotes/origin/main", "online"]);
+            git(&p, &["remote", "add", "origin", "nowhere"]);
+            git(
+                &p,
+                &["branch", "-q", "--set-upstream-to=origin/main", "main"],
+            );
+            let tip = git(&p, &["rev-parse", "online"]);
+            worktree::merge_online_in(&wt, &tip, "join").unwrap();
+            let mine = if how == "clash" { "b.txt" } else { "a.txt" };
+            std::fs::write(p.folder().join(mine), "the person's\n").unwrap();
+            worktree::commit_all(&p.folder(), "mine", "person").unwrap();
+            git(&p, &["merge", "--no-ff", "--no-commit", "origin/main"]);
+        }
+        let now = |p: &Place| {
+            (
+                git(p, &["status", "--porcelain"]),
+                worktree::merge_head(&p.folder()),
+            )
+        };
+        let before = now(&p);
+        assert!(!before.0.is_empty(), "{how}");
+        p.e = open(&p.dir);
+        p.e.finish_after_restart(&[]);
+        let other = p.task("new.txt", "two\n");
+        if let Err(no) = p.finish(other).map_err(|e| e.text) {
+            assert!(no.contains("of its own in progress"), "{how}: {no}");
+        }
+        // The line asks and says the same, and looks again and again.
+        p.held(|| assert_eq!(p.finish(other).unwrap()["in_line"], true));
+        p.wait("the line says it", || {
+            let row = p.e.finish_row(other).unwrap();
+            text(&row, "still").contains("of its own in progress")
+        });
+        p.until_free();
+        assert_eq!(now(&p), before, "{how}");
+    }
+}
+
+/// A plain folder on a disk that is away: an empty folder stands in its place.
+#[test]
+fn nothing_goes_into_the_empty_place_of_a_plain_folder_whose_disk_is_away() {
+    let p = place("fl-disk-away", true);
+    let t = p.task("new.txt", "the agent's work\n");
+    let (folder, disk) = (p.folder(), p.dir.join("disk"));
+    std::fs::rename(&folder, &disk).unwrap();
+    std::fs::create_dir(&folder).unwrap();
+    let no = p.finish(t).unwrap_err().text;
+    assert!(no.contains("is empty now"), "{no}");
+    let project = p.e.row("projects", p.project).unwrap();
+    let start = p.e.save_kept(&project, "another task started").unwrap_err();
+    assert!(start.text.contains("Is the disk"), "{}", start.text);
+    // One that waits in line says why, and goes in by itself once the disk is back.
+    p.held(|| assert_eq!(p.finish(t).unwrap()["in_line"], true));
+    p.wait("the line says it", || {
+        let row = p.e.finish_row(t).unwrap();
+        text(&row, "still").contains("is empty now")
+    });
+    p.until_free();
+    assert_eq!(p.state(t), "idle");
+    assert!(std::fs::read_dir(&folder).unwrap().next().is_none());
+    std::fs::remove_dir(&folder).unwrap();
+    std::fs::rename(&disk, &folder).unwrap();
+    p.wait("it is in", || p.state(t) == "merged");
+    assert_eq!(p.read("new.txt"), "the agent's work\n");
+    assert_eq!(p.read("b.txt"), "one\n");
+}
+
+/// Finished work that waits in line goes in by itself once the disk is back, also where an undo was cut in the folder.
+#[test]
+fn finished_work_goes_in_by_itself_once_the_disk_with_a_cut_undo_is_back() {
+    let mut p = place("fl-undo-line", true);
+    let t = p.task("a.txt", "the agent's\n");
+    p.finish_at_once(t);
+    p.until_free();
+    let other = p.task("c.txt", "two\n");
+    git(&p, &["revert", "--no-commit", "-m", "1", "HEAD"]);
+    let (folder, disk) = (p.folder(), p.dir.join("disk"));
+    std::fs::rename(&folder, &disk).unwrap();
+    std::fs::create_dir(&folder).unwrap();
+    p.e = open(&p.dir);
+    p.held(|| drop(p.finish(other).unwrap()));
+    p.wait("it says why it waits", || {
+        text(&p.view(other), "why").contains("is empty now")
+    });
+    assert!(std::fs::read_dir(&folder).unwrap().next().is_none());
+    p.held(|| {
+        std::fs::remove_dir(&folder).unwrap();
+        std::fs::rename(&disk, &folder).unwrap();
+    });
+    p.wait("it is in", || p.state(other) == "merged");
+    assert_eq!(p.read("a.txt"), "the agent's\n");
 }

@@ -6,6 +6,27 @@ use super::*;
 use crate::copy_size;
 use std::time::Instant;
 
+/// What a Stop stopped, as its answer names it. What each means for a person is in `task_cli/stop.rs`.
+pub(crate) mod stopped {
+    /// A turn that runs: it is asked to end, and its work is brought back after that.
+    pub const TURN: &str = "turn";
+    /// The same of an agent that only reads or tries things.
+    pub const TURN_KEEPS_NOTHING: &str = "turn_keeps_nothing";
+    pub const STARTING: &str = "starting";
+    pub const COMMAND: &str = "command";
+    pub const COMMAND_WAIT: &str = "command_wait";
+    pub const MADE_FILES: &str = "made_files";
+    pub const TURN_LINE: &str = "turn_line";
+    pub const CHECK_WAIT: &str = "check_wait";
+    pub const QUICK_CHECK_WAIT: &str = "quick_check_wait";
+    pub const CUT_TURN: &str = "cut_turn";
+    pub const FINISH_LINE: &str = "finish_line";
+    /// Combined work left the line that its workflow's reader has not seen, or may not have.
+    pub const FINISH_UNREAD: &str = "finish_unread";
+    /// Finished work left the line that may be in the project already: that cannot be read there.
+    pub const FINISH_NOT_KNOWN: &str = "finish_not_known";
+}
+
 /// The folder a person named for a project, by its real path: as a folder is named when a project is added any other
 /// way (`adding::real_folder`), so a path typed from the home folder (`~/code/app`) is taken here as it is there.
 fn project_folder(body: &Value) -> R<PathBuf> {
@@ -374,6 +395,7 @@ impl Engine {
     /// person, or the task's workflow), and found again afterwards. Returns the session. A copy that was made once and is
     /// gone is not made anew here: the task would go on from the newest files, without its earlier work, and say nothing.
     pub(super) fn worktree_and_session(&self, task_id: i64, actor: &str) -> R<i64> {
+        let _making = self.makes_copies(task_id);
         let task = self.row("tasks", task_id)?;
         if !self.is_chat(task_id) {
             self.needs_its_copies(&task, actor)?;
@@ -448,6 +470,7 @@ impl Engine {
     pub(super) fn make_worktree(&self, task: &Value, project: &Value) -> R<NewWorktree> {
         let task_id = task["id"].as_i64().unwrap_or(0);
         let repo = Path::new(project.folder());
+        self.cut_start_makes_way(task, 1)?;
         let stem = branch_name(task_id, task["title"].as_str().unwrap_or(""));
         // Another Workroom (another home folder) may have used the name in this repository already.
         let branch = (1..=50)
@@ -460,7 +483,7 @@ impl Engine {
             })
             .find(|b| !worktree::branch_exists(repo, b))
             .ok_or_else(|| no(409, format!("no free branch name like {stem}")))?;
-        let worktree = self.home.join("worktrees").join(format!("t{task_id}"));
+        let worktree = self.copy_goes_to(task_id);
         let base = project.base_branch();
         let newest = || {
             // With base.check_remote = "update", the base is brought up to date with its remote branch first.
@@ -492,37 +515,44 @@ impl Engine {
     }
 
     /// The person's Stop. Finished work that waits to go into the project leaves its line, whether anything runs or not.
+    /// The answer names what was stopped (`stopped`, keys of [`stopped`]).
     pub fn stop(&self, task_id: i64) -> R<Value> {
         let line = self.finish_stopped(task_id);
-        let stopped = self.stop_running(task_id);
+        let ran = self.stop_running(task_id);
         // The project's coordinator does not start what they stopped (`actions/by_lead.rs`), until a turn has begun since.
-        if stopped.is_ok() || matches!(line, Ok(true)) {
+        if ran.is_ok() || matches!(line, Ok(Some(_))) {
             let turn = self.last_turn(task_id).0;
             self.flow_keep(task_id, task_facts::STOPPED, &json!({"turn": turn}));
         }
-        match (stopped, line) {
-            (Ok(done), _) => Ok(done),
-            (Err(e), Ok(true)) if e.status == 409 => Ok(json!({"ok": true})),
+        match (ran, line) {
+            (Ok(ran), Ok(Some(left))) => Ok(json!({"ok": true, "stopped": [ran, left]})),
+            (Ok(ran), _) => Ok(json!({"ok": true, "stopped": [ran]})),
+            (Err(e), Ok(Some(left))) if e.status == 409 => {
+                Ok(json!({"ok": true, "stopped": [left]}))
+            }
             (Err(e), Err(why)) if e.status == 409 => Err(why),
             (Err(e), _) => Err(e),
         }
     }
 
-    /// Stop what runs in the task now.
-    pub(super) fn stop_running(&self, task_id: i64) -> R<Value> {
+    /// Stop what runs in the task now. Returns what that was (a key of [`stopped`]).
+    pub(super) fn stop_running(&self, task_id: i64) -> R<&'static str> {
         let mut running = self.running_session(task_id)?;
         if running.is_none() {
             // A turn whose files are still being copied is stopped too, and so is a command of the task's workflow.
-            if self.stop_starting(task_id)? || self.stop_command(task_id)? {
-                return Ok(json!({"ok": true}));
+            if self.stop_starting(task_id)? {
+                return Ok(stopped::STARTING);
+            }
+            if let Some(what) = self.stop_command(task_id)? {
+                return Ok(what);
             }
             // A turn that waits in line for room does not start.
             if self.out_of_line(task_id)? {
-                return Ok(json!({"ok": true}));
+                return Ok(stopped::TURN_LINE);
             }
             // An item that waits in its step for the project's check waits no more.
-            if self.stop_check_wait(task_id)? {
-                return Ok(json!({"ok": true}));
+            if let Some(what) = self.stop_check_wait(task_id)? {
+                return Ok(what);
             }
             // It may have been written between the two looks.
             running = self.running_session(task_id)?;
@@ -535,9 +565,15 @@ impl Engine {
         let Some(live) = live else {
             // Cut by the last stop, and its work still on the way back: it does not go on by itself then.
             if self.stop_bringing_back(task_id)? {
-                return Ok(json!({"ok": true}));
+                return Ok(stopped::CUT_TURN);
             }
             return Err(no(409, "the session is not running in this Workroom"));
+        };
+        // Asked before it is ended: afterwards no turn may run that says it.
+        let what = if self.access_now(task_id).keeps_nothing() {
+            stopped::TURN_KEEPS_NOTHING
+        } else {
+            stopped::TURN
         };
         self.end_turn(
             (task_id, sid, &live),
@@ -551,7 +587,7 @@ impl Engine {
         if self.turn_kept(sid) {
             self.out_of_line(task_id)?;
         }
-        Ok(json!({"ok": true}))
+        Ok(what)
     }
 
     /// End the turn that runs in a session: for the person, or with the outcome `early` as its step has no need of it any
@@ -1359,7 +1395,8 @@ impl Engine {
 
     /// Take a finished or discarded task up again, for a message the person sends it. A finished task's branch starts
     /// again from the tip of the base branch, which holds its earlier work, so what comes now is a new change on top
-    /// of it; a discarded task gets its worktree back, on its branch, with the work it had. The agent's conversation
+    /// of it; a discarded task gets its worktree back, on its branch, with the work it had, or is told that the branch was
+    /// deleted (`branch_gone.rs`). The agent's conversation
     /// goes on where it ended. An item of a workflow of the person's own that stands in a final step goes back to the
     /// step where its work is done (`reopen_in_workflow`), so the steps after that one run on the new change.
     /// `message` is what the person wrote: a merged task's later commits are named after it, as the new work it is.
@@ -1398,16 +1435,13 @@ impl Engine {
         self.make_way(&task)?;
         // Sandboxes made before this hold the files as they were.
         self.drop_task_lives(task_id);
-        self.parts_back(task_id)?;
-        let brought_back = !wt.is_dir();
-        if brought_back {
-            worktree::worktree_readd(&repo, &wt, &branch, &base).map_err(|e| {
-                no(
-                    409,
-                    format!("the task's worktree could not be made again: {e}"),
-                )
-            })?;
-        }
+        let (brought_back, gone) = self.copy_again(&task, &project).map_err(|e| {
+            no(
+                409,
+                format!("the task's worktree could not be made again: {e}"),
+            )
+        })?;
+        let parts_gone = self.parts_back(task_id)?;
         let short = |s: &str| s[..s.len().min(10)].to_string();
         // One ended with nothing to bring in starts again from the newest base too: it had no work of its own.
         let was_merged = state == TaskState::Merged;
@@ -1466,27 +1500,8 @@ impl Engine {
                 conflicts,
             )
         } else {
-            let base_sha = task["base_sha"].as_str().unwrap_or("").to_string();
-            let (person, agent) = self.lies_beside(task_id)?.unwrap_or_else(|| {
-                let with = ", with the work it had";
-                match self.lies_aside(task_id, None) {
-                    // Not all of it was saved on the branch.
-                    Some(at) => (
-                        format!("{with} saved there. Its folder from before is at {at}."),
-                        format!("{with} saved there; files that were not saved are not in it."),
-                    ),
-                    None => (
-                        format!("{with} when the task was discarded."),
-                        format!("{with} then."),
-                    ),
-                }
-            });
-            (
-                format!("Reopened. The worktree is back on {branch}{person}"),
-                format!("This task was discarded and is now taken up again: its working folder is back on its branch{agent}"),
-                base_sha,
-                Vec::new(),
-            )
+            let back = self.returned(&task, gone.as_ref(), &parts_gone)?;
+            (back.person, back.agent, back.base_sha, Vec::new())
         };
         let head = worktree::head(&wt).map_err(|e| no(500, e))?;
         self.db(|c| {
@@ -1623,6 +1638,7 @@ impl Engine {
         // Before all that lets go of something: where it can't be, nothing is.
         let beside = self.save_copies(&task, pressed)?;
         self.pull_let_go(task_id)?;
+        self.keep_heads(&task)?;
         // One set aside by a Discard that did not get further (Workroom was stopped) is not said to be removed.
         let there = Path::new(task["worktree"].as_str().unwrap_or("")).is_dir();
         let before = self.lies_aside(task_id, None).filter(|_| !there);
@@ -1639,6 +1655,7 @@ impl Engine {
             task["worktree"].as_str().unwrap_or(""),
         );
         let removed = self.take_worktree(&task)?;
+        self.no_cut_start_stays(&task);
         self.drop_task_copies(task_id);
         self.clear_versions(task_id);
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
@@ -1670,6 +1687,8 @@ impl Engine {
         }
         self.emit(task_id, 0, "note", note);
         self.set_task(task_id, TaskState::Discarded, "discarded");
+        // Only now: a check that still waits for room says that the task ended.
+        self.end_check_of_discarded(task_id, pressed.is_some());
         lock(&self.not_saved).remove(&task_id);
         Ok(json!({"ok": true}))
     }

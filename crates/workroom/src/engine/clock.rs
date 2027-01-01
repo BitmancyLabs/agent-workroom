@@ -41,7 +41,7 @@ impl Engine {
                     // A turn that its account's usage limit cut starts again once the limit has reset, unless its item has
                     // left the step it is of.
                     engine.left_go();
-                    engine.say_rests(engine.resume_tick(clock()));
+                    engine.say_not_started(engine.resume_tick(clock()));
                     engine.say_put_off(clock());
                     seen.stamp(now());
                     // Model servers that turns wait for: whether they answer again, on threads of their own.
@@ -96,6 +96,8 @@ impl Engine {
                     // The index of what was said: built, or brought up to date, on a thread of its own.
                     engine.said_index_tick(now());
                     seen.stamp(now());
+                    // Items whose Finish ended without their work, and whose workflow had something to do meanwhile.
+                    engine.after_finish_look();
                     // Items that stayed in a step with a time limit longer than it allows.
                     engine.stall_tick(clock());
                     seen.stamp(now());

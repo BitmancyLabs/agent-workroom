@@ -11,12 +11,19 @@ use crate::engine::not_kept::{what_helps, LEFT_OUT};
 pub(super) struct KeptWork {
     /// The commit made of it, empty when there was nothing to commit or it could not be.
     pub commit: String,
+    /// Whether what the turn changed is in the worktree, committed or not (two versions still to combine, say).
+    pub wrote: bool,
     /// What went wrong with the work itself. It fails the turn: "finished" is never said over work that did not come
     /// back or was not committed.
     pub problem: Option<String>,
     /// What the agent is told in a turn of its own: the command that writes the project's made files did not work on
     /// what it combined (`made.rs`).
     pub follow_up: Option<String>,
+}
+
+/// Whether the worktree holds work that is not committed. One that can't be read is taken to.
+pub(in crate::engine) fn holds_work(worktree: &Path) -> bool {
+    worktree::uncommitted_work(worktree).map_or(true, |n| n > 0)
 }
 
 /// What came out of the sandbox at a turn's end.
@@ -235,7 +242,9 @@ impl Engine {
                 }
             }
         }
+        let came = !(brought.is_empty() && removed.is_empty());
         KeptWork {
+            wrote: !commit.is_empty() || came && holds_work(&ctx.worktree),
             commit,
             problem,
             follow_up,

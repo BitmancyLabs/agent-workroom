@@ -1,5 +1,6 @@
 //! A person's word to a task on a workflow: a comment that sets the step's actions off, and a chosen outcome.
 
+use super::super::pull_stands::IN_STEP_SINCE;
 use super::*;
 pub(super) use crate::engine::words_kept::choice_told;
 
@@ -251,7 +252,7 @@ impl Engine {
             self.db(|c| {
                 db::exec(
                     c,
-                    "UPDATE tasks SET step_ts = CAST(strftime('%s', 'now') AS INTEGER), step = ?1, visits = ?2, flow = ?3 WHERE id = ?4",
+                    &format!("UPDATE tasks SET step_ts = {IN_STEP_SINCE}, step = ?1, visits = ?2, flow = ?3 WHERE id = ?4"),
                     params![to, visits.to_string(), flow, task_id],
                 )
             })?;

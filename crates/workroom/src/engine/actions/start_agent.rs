@@ -277,6 +277,35 @@ mod tests {
         e
     }
 
+    /// Each agent whose work of the step was saved is one who wrote it, whatever became of its turn, and one that came after
+    /// them and wrote nothing takes nobody's place.
+    #[test]
+    fn nobody_who_wrote_in_a_step_checks_it_however_their_turn_ended() {
+        let dir = testdir::TestDir::new("wr", "who-wrote");
+        let e = rested(&dir, &json!({"id": "build", "name": "Build"}), 1);
+        let on = |agent: &str| {
+            let sql = "UPDATE tasks SET named_agent = ?1 WHERE id = 1";
+            e.db(|c| db::exec(c, sql, params![agent])).unwrap();
+        };
+        for (agent, wrote) in [("one", true), ("two", true), ("one", true), ("idle", false)] {
+            on(agent);
+            e.keep_who_wrote(1, 1, wrote);
+        }
+        on("last");
+        e.flow_keep_ran(1);
+        let check = json!({"id": "check", "independent_of": ["build"]});
+        let may = |agent: &str| {
+            let who = who_runs::Who::from([("named_agent", agent.to_string())]);
+            e.independent_check(1, &check, "", &who)
+        };
+        for agent in ["one", "two", "last"] {
+            let why = may(agent).unwrap_err();
+            assert!(why.contains("another agent than Build"), "{agent}: {why}");
+        }
+        assert_eq!(may("idle"), Ok(()));
+        assert_eq!(e.flow_kept(1, "wrote:build").as_array().unwrap().len(), 2);
+    }
+
     /// The step's turn waits in line, as the caller has taken the machine's one place: what its agent is told can be read.
     fn started(e: &Arc<Engine>, step: Value) -> Value {
         let at = At {

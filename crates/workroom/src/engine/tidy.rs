@@ -194,7 +194,12 @@ impl Engine {
         let kept = kept.ok().flatten().unwrap_or_default();
         // The place comes first: the page cuts a long reason short.
         let text = format!("The task's folder{whose} was set aside with everything in it, and is now at {}. Take from it what you still need: Workroom does not delete it by itself.{cut}{kept} {why}.", to.display());
-        self.emit(task_id, 0, "note", json!({"text": text, "set_aside": to}));
+        let mut note = json!({"text": text, "set_aside": to});
+        // What a cut start left (`cut_start.rs`): a task that has no folder written down was not started yet.
+        if copy["before_start"] == true || copy["worktree"] == "" {
+            note["before_start"] = json!(true);
+        }
+        self.emit(task_id, 0, "note", note);
     }
 
     /// Cut off each copy that was set aside and still has its link: by an earlier version, or Workroom was stopped right

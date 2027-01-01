@@ -318,6 +318,29 @@ impl Engine {
         })
     }
 
+    /// The items whose workflow's command runs now (`actions/command.rs`). Not one whose command waits for its place, nor
+    /// the command that writes a project's made files. One that has its place and is about to begin is waited for, as it
+    /// may still wait on.
+    pub(super) fn commands_that_run(&self) -> Vec<i64> {
+        let here: Vec<i64> = lock(&self.commands).keys().copied().collect();
+        let until = std::time::Instant::now() + Duration::from_secs(1);
+        let runs = |id: i64| loop {
+            if !self.waits_for_command(id) {
+                return self.row("tasks", id).is_ok_and(|t| {
+                    let flow = t["flow"].as_str().unwrap_or("");
+                    let flow: Value = serde_json::from_str(flow).unwrap_or_default();
+                    let runs = &flow["running"];
+                    runs["action"] == "run_command" && runs["waits"] != json!(true)
+                });
+            }
+            if !lock(&self.commands).contains_key(&id) || std::time::Instant::now() > until {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        here.into_iter().filter(|id| runs(*id)).collect()
+    }
+
     /// Whether a turn of the step's agent is under way with the project's check beside it (`actions/beside.rs`).
     pub(super) fn check_is_beside(&self, task_id: i64) -> bool {
         self.row("tasks", task_id).is_ok_and(|t| {
