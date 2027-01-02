@@ -2,8 +2,8 @@
   "date": "2027-01-02",
   "time": "07:22",
   "kind": "fixed",
-  "title": "A message that waits in line stays waiting",
-  "body": "When another agent's message had to wait in line for room, a start that walked the line right away could miss it and say nothing waited. The message is now back to wait as soon as its place in line is written.",
+  "title": "A message that waits for room starts the other agent",
+  "body": "When an agent writes to another agent and there is no room to start it yet, the message waits in line. Now and then that start failed with \"nothing that wakes it waits\", and nothing happened until something else started the agent. Now it starts once there is room.",
   "open": "",
   "moved": []
 }
