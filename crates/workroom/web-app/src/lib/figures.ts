@@ -30,7 +30,7 @@ export function costWords(spend: string, reasons: string[]): string {
   const some = "What the agent's program reported, not a bill.";
   if (!spend.includes(NOT_KNOWN)) return `${some} With a plan, you pay the plan's price.`;
   if (spend === NOT_KNOWN) return why ? `No cost is known: ${why}.` : "The agent's program did not say what it cost.";
-  return `${some} ${why ? `${spend.includes("turn") ? "Some turns are" : "Some searches are"} not in it: ${why}.` : "It did not say what the other turns cost."}`;
+  return `${some} ${why ? `${spend.includes("turn") && spend.includes("search") ? "Some turns and searches are" : spend.includes("turn") ? "Some turns are" : "Some searches are"} not in it: ${why}.` : "It did not say what the other turns cost."}`;
 }
 export const whole = (n: number | null | undefined) => (n === null || n === undefined ? "—" : new Intl.NumberFormat("en-US").format(n));
 export const compact = (n: number) => new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(n);

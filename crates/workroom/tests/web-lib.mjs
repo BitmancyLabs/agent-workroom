@@ -1060,6 +1060,14 @@ try {
     const spend = figures.taskCost({ sessions: [{ cost_usd: 1 }], turns: [], searches: [{ state: "done", cost_usd: 0.5 }, { state: "failed", cost_usd: null }, { state: "running", cost_usd: null }] });
     assert.equal(spend, "$1.50, and 1 search not known");
     assert.match(figures.costWords(spend, ["cut"]), /Some searches are not in it: cut\.$/);
+    // One turn and one search both not known: the words name both.
+    const both = figures.taskCost({ sessions: [{ cost_usd: 1 }], turns: [{ state: "done", cost_usd: null }], searches: [{ state: "done", cost_usd: null }] });
+    assert.equal(both, "$1.00, and 1 turn and 1 search not known", "case 6");
+    assert.match(figures.costWords(both, ["cut"]), /Some turns and searches are not in it: cut\.$/, "case 7");
+    // One turn running and one search done: the running turn is not missing, the search is.
+    const withRunning = figures.taskCost({ sessions: [{ cost_usd: 2 }], turns: [{ state: "running", cost_usd: null }], searches: [{ state: "done", cost_usd: null }] });
+    assert.equal(withRunning, "$2.00, and 1 search not known", "case 8");
+    assert.match(figures.costWords(withRunning, ["cut"]), /Some searches are not in it: cut\.$/, "case 9");
   });
   check("a title made of a long prompt ends with a whole word", () => {
     assert.equal(words.titleFrom("  Fix it.\nMore.  "), "Fix it.");
@@ -2128,7 +2136,7 @@ try {
   });
   // A search that goes through one of the person's accounts (lib/searches.ts): what the tool's name says of it, and the
   // words its card is made of. Its name is "web search through the account ID", the id holding no space.
-  const finds = await load("searches");
+  const finds = await load("searches", { "./figures": 'export * from "./figures.mjs";' });
   const NOT_A_SEARCH = [["an id that never comes", "web search through the account "], ["accounts, not one",
     "web search through the accounts x"], ["a capital W", "Web search through the account x"], ["a tool the person added",
     "mcp__x__web search through the account y"], ["no tool at all", undefined], ["the empty name", ""], ["nothing", null], ["a number", 7]];
@@ -2137,6 +2145,30 @@ try {
     same(finds.searchOf("web search through the account claude"), { account: "claude" }, "case 2");
     same(finds.searchOf("web search through the account work-2"), { account: "work-2" }, "case 3");
     for (const [what, name] of NOT_A_SEARCH) same(finds.searchOf(name), null, what);
+  });
+  // Turns and searches counted together (lib/searches.ts): what ran, and what a row does not know. An answer without
+  // the fields counts as 0. The cases are numbered, for an assertion's message holds no account's id.
+  check("turns and searches are said together, and none of both is 0 turns", () => {
+    assert.equal(finds.ran(1, 0), "1 turn", "case 1");
+    assert.equal(finds.ran(0, 3), "3 searches", "case 2");
+    assert.equal(finds.ran(1, 3), "1 turn and 3 searches", "case 3");
+    assert.equal(finds.ran(0, 0), "0 turns", "case 4");
+    assert.equal(finds.ran(undefined, undefined), "0 turns", "case 5");
+    assert.equal(finds.ran(2, 1), "2 turns and 1 search", "case 6");
+    // The counts keep the thousands separator, as the Turns card's does.
+    assert.equal(finds.ran(1234, 0), "1,234 turns", "case 7");
+    assert.equal(finds.ran(0, 2500), "2,500 searches", "case 8");
+    assert.equal(finds.ran(1200, 30), "1,200 turns and 30 searches", "case 9");
+  });
+  check("what a row does not know is turns and searches together, and a row with either ran", () => {
+    same(finds.missingOf({ turns_without_cost: 1, searches_without_cost: 2, turns_without_tokens: 3, searches_without_tokens: 0 }), { cost: 3, tokens: 3 }, "case 1");
+    same(finds.missingOf({}), { cost: 0, tokens: 0 }, "case 2");
+    // A turn with a cost and a search without one, and the other way round.
+    same(finds.missingOf({ turns_without_tokens: 2, searches_without_cost: 1 }), { cost: 1, tokens: 2 }, "case 3");
+    assert.ok(finds.somethingRan({ turns: 1 }), "case 4");
+    assert.ok(finds.somethingRan({ searches: 1 }), "case 5");
+    assert.ok(!finds.somethingRan({ turns: 0, searches: 0 }), "case 6");
+    assert.ok(!finds.somethingRan({}), "case 7");
   });
   check("a search's card says it wants to search the web, and an account's names the account it goes through", () => {
     same(finds.searchWords({ account: null }), ["wants to search the web", "search the web"], "case 1");

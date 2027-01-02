@@ -16,6 +16,7 @@ import { cn } from "@/lib/utils";
 import { Page } from "./Page";
 import { ListCard, ProblemNote, RowMenu } from "./accounts-shared";
 import { amount, bare, budgetWords, compact, dollars, NOT_KNOWN, PERIOD_WORDS, scopeWords, whole } from "@/lib/figures";
+import { missingOf, ran, somethingRan } from "@/lib/searches";
 import { StatePill } from "@/components/app/budgets-of";
 import { Field, FormDialog, Refusal, Segmented, TextInput } from "@/components/app/form";
 import { cannotWords, changedOf, measureHint, missingIn, newOf, orgOfScope, startOf, withAccount, withGone, type BForm, type ScopeKind } from "./budgetRules";
@@ -31,9 +32,11 @@ type Row = {
   turns: number; running: number; cost_usd: number | null; turns_without_cost: number;
   input_tokens: number | null; output_tokens: number | null; cache_read_tokens: number | null; cache_write_tokens: number | null;
   turns_without_tokens: number;
+  // The searches, counted beside the turns (an answer without them counts as 0).
+  searches?: number; searches_without_cost?: number; searches_without_tokens?: number;
 };
-/** Why some turns of an account have no tokens, or no cost. */
-type NotKnown = { what: "tokens" | "cost"; account: string; why: string; turns: number };
+/** Why some turns or searches of an account have no tokens, or no cost. */
+type NotKnown = { what: "tokens" | "cost"; account: string; why: string; turns: number; searches?: number };
 type UsageAnswer = { by: string; since: number; tz?: string | null; usage: Row[]; not_known?: NotKnown[]; note: string };
 
 type Period = "today" | "7" | "30";
@@ -71,9 +74,10 @@ function daysOf(p: Period): string[] {
 }
 const tokensOf = (r: Row) => (r.input_tokens === null ? null : (r.input_tokens ?? 0) + (r.output_tokens ?? 0) + (r.cache_read_tokens ?? 0) + (r.cache_write_tokens ?? 0));
 
-/** Beside a sum that some turns are missing from: that they are not known, and that the real use is therefore higher. */
-const missingWords = (n: number, sum: number | null) =>
-  `${whole(n)} ${n === 1 ? "turn" : "turns"} ${NOT_KNOWN}${sum === null ? "" : ", so more was used"}`;
+/** Beside a sum that some turns or searches are missing from: that they are not known, and that the real use is
+ *  therefore higher. */
+const missingWords = (turns: number, searches: number, sum: number | null) =>
+  `${ran(turns, searches)} ${NOT_KNOWN}${sum === null ? "" : ", so more was used"}`;
 
 export default function UsagePage() {
   const [period, setPeriod] = useState<Period>("7");
@@ -97,8 +101,9 @@ export default function UsagePage() {
   const grouped = useQuery<UsageAnswer>({ queryKey: ["usage", by, since, zone, asked], enabled, refetchOnMount: "always", queryFn: () => api("GET", `/api/usage?by=${by}&since=${since}${zone}${asked}`) });
   const rows = daily.data?.usage ?? [];
   const sum = (f: (r: Row) => number | null) => rows.reduce<number | null>((a, r) => { const v = f(r); return v === null ? a : (a ?? 0) + v; }, null);
-  const cost = sum((r) => r.cost_usd), tokens = sum(tokensOf), turns = sum((r) => r.turns) ?? 0;
-  const noCost = rows.reduce((a, r) => a + r.turns_without_cost, 0), noTokens = rows.reduce((a, r) => a + r.turns_without_tokens, 0);
+  const cost = sum((r) => r.cost_usd), tokens = sum(tokensOf), turns = sum((r) => r.turns) ?? 0, searches = sum((r) => r.searches ?? null) ?? 0;
+  const noCost = rows.reduce((a, r) => a + r.turns_without_cost, 0), noSearchCost = rows.reduce((a, r) => a + (r.searches_without_cost ?? 0), 0);
+  const noTokens = rows.reduce((a, r) => a + r.turns_without_tokens, 0), noSearchTokens = rows.reduce((a, r) => a + (r.searches_without_tokens ?? 0), 0);
   const series = (f: (r: Row) => number | null) => days.map((d) => f(rows.find((r) => r.day === d) ?? ({} as Row)) ?? 0);
   const parts = ([["in", "input_tokens"], ["out", "output_tokens"], ["cache read", "cache_read_tokens"], ["cache written", "cache_write_tokens"]] as const)
     .map(([word, key]) => `${compact(sum((r) => r[key]) ?? 0)} ${word}`).join(" · ");
@@ -118,9 +123,9 @@ export default function UsagePage() {
           that no figure is cut: a card has room for $12,345.67, and a longer one goes on in a second line. */}
       <div className="[&_.wb-num]:whitespace-normal [&_.wb-num]:wrap-anywhere @max-[56rem]/main:[&_.wb-num]:text-3xl @max-[48rem]/main:[&>div]:grid-cols-2 @max-[35rem]/main:[&>div]:grid-cols-1"><StatGrid stats={[
         { label: "Spend", loading, error, value: cost === null ? undefined : dollars(cost), trend: period === "today" ? undefined : series((r) => r.cost_usd),
-          detail: turns === 0 ? `No turns ${periodWords}` : noCost ? missingWords(noCost, cost) : "As the programs reported it" },
+          detail: turns === 0 && searches === 0 ? `No turns ${periodWords}` : noCost || noSearchCost ? missingWords(noCost, noSearchCost, cost) : "As the programs reported it" },
         { label: "Tokens", loading, error, value: tokens === null ? undefined : compact(tokens), trend: period === "today" ? undefined : series(tokensOf),
-          detail: turns === 0 ? `No turns ${periodWords}` : [tokens === null ? "" : parts, noTokens ? missingWords(noTokens, tokens) : ""].filter(Boolean).join(". ") },
+          detail: turns === 0 && searches === 0 ? `No turns ${periodWords}` : [tokens === null ? "" : parts, noTokens || noSearchTokens ? missingWords(noTokens, noSearchTokens, tokens) : ""].filter(Boolean).join(". ") },
         { label: "Turns", loading, error, value: turns === 0 && !loading ? undefined : whole(turns), trend: period === "today" ? undefined : series((r) => r.turns),
           detail: turns === 0 ? `No agent has worked ${part ? `${look.at} ` : ""}yet in this period` : `Of agents ${periodWords}` },
       ]} /></div>
@@ -144,10 +149,10 @@ function DayBars({ days, rows, loading, error, onRetry, look }: { days: string[]
   const useCost = rows.some((r) => r.cost_usd !== null);
   const val = (r?: Row) => (r ? (useCost ? r.cost_usd ?? 0 : tokensOf(r) ?? 0) : 0);
   const max = Math.max(...byDay.map(val), 0);
-  const turns = byDay.reduce((a, r) => a + (r?.turns ?? 0), 0);
-  // A day on which turns ran and none said its use is not known; one on which none ran used nothing.
+  const turns = byDay.reduce((a, r) => a + (r?.turns ?? 0), 0), searched = byDay.reduce((a, r) => a + (r?.searches ?? 0), 0);
+  // A day on which a turn or a search ran and none said its use is not known; one on which nothing ran used nothing.
   const fmt = (r?: Row) => {
-    const n = !r || !r.turns ? 0 : useCost ? r.cost_usd : tokensOf(r);
+    const n = !r || !somethingRan(r) ? 0 : useCost ? r.cost_usd : tokensOf(r);
     return useCost ? dollars(n) : n === null ? `tokens ${NOT_KNOWN}` : `${whole(n)} tokens`;
   };
   const label = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" });
@@ -156,21 +161,21 @@ function DayBars({ days, rows, loading, error, onRetry, look }: { days: string[]
     <ListCard title={useCost ? "Spend by day" : "Tokens by day"}>
       {error ? <ErrorState name="usage-days" body={error} onRetry={onRetry} />
         : loading ? <LoadingRows rows={2} label="Loading the days" />
-        : turns === 0 && look ? <EmptyState icon={<BarChart3 className="size-5" />} title={`No usage ${look.at} yet`} body={`No agent has run a turn ${look.at} in these days.`}
+        : turns === 0 && searched === 0 && look ? <EmptyState icon={<BarChart3 className="size-5" />} title={`No usage ${look.at} yet`} body={`No agent has run a turn ${look.at} in these days.`}
             action={<Button variant="outline" className="h-10 rounded-full" onClick={() => look.choose("")}>{SHOW_ALL}</Button>} />
-        : turns === 0 ? <EmptyState icon={<BarChart3 className="size-5" />} title="No usage yet" body="Each day’s spend shows here once an agent has run a turn. Start a task, and what its program reports is counted." />
-        : max === 0 ? <EmptyState icon={<CircleAlert className="size-5" />} title="Turns ran, with nothing to draw"
-            body={`${whole(turns)} ${turns === 1 ? "turn ran" : "turns ran"} in these days. ${useCost ? `The cost their programs reported adds up to ${dollars(0)}` : "What they used is not known: their programs said no cost and no tokens"}, so there is no bar to draw; the turns are counted under Turns.`} />
+        : turns === 0 && searched === 0 ? <EmptyState icon={<BarChart3 className="size-5" />} title="No usage yet" body="Each day’s spend shows here once an agent has run a turn. Start a task, and what its program reports is counted." />
+        : max === 0 ? <EmptyState icon={<CircleAlert className="size-5" />} title="Something ran, with nothing to draw"
+            body={`${ran(turns, searched)} ran in these days. ${useCost ? `The cost their programs reported adds up to ${dollars(0)}` : "What they used is not known: their programs said no cost and no tokens"}, so there is no bar to draw${turns ? "; the turns are counted under Turns" : ""}.`} />
         : (
           <div className="px-5 pb-4">
             <p className="wb-num flex h-5 justify-between gap-3 text-xs text-muted-foreground" aria-live="polite">
               <span>
-              {hover !== null ? <><span className="font-medium text-foreground">{label(days[hover])}</span> · {fmt(h)} · {whole(h?.turns ?? 0)} turns</> : "Point at a day for its figures."}</span>
+              {hover !== null ? <><span className="font-medium text-foreground">{label(days[hover])}</span> · {fmt(h)} · {ran(h?.turns, h?.searches)}</> : "Point at a day for its figures."}</span>
               <span className="font-mono">Highest {useCost ? dollars(max) : `${whole(max)} tokens`}</span>
             </p>
             <div className="mt-2 flex h-36 items-end gap-0.5 border-b border-border" onMouseLeave={() => setHover(null)}>
               {byDay.map((r, i) => (
-                <button key={days[i]} type="button" aria-label={`${label(days[i])}: ${fmt(r)}, ${r?.turns ?? 0} turns`}
+                <button key={days[i]} type="button" aria-label={`${label(days[i])}: ${fmt(r)}, ${ran(r?.turns, r?.searches)}`}
                   onMouseEnter={() => setHover(i)} onFocus={() => setHover(i)} onBlur={() => setHover(null)}
                   className="group flex h-full min-w-0 flex-1 items-end justify-center rounded-t focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                   <span className={cn("block w-full max-w-10 rounded-t-[4px] transition-colors", hover === i ? "bg-primary" : "bg-primary/70")}
@@ -192,11 +197,11 @@ function NotKnownList({ rows }: { rows: NotKnown[] }) {
   if (!rows.length) return null;
   return (
     <ListCard id="usage-not-known" title="Not known, and why">
-      <p className="-mt-1 px-5 pb-3 text-sm text-muted-foreground">What these turns used is not in the sums above.</p>
+      <p className="-mt-1 px-5 pb-3 text-sm text-muted-foreground">What these used is not in the sums above.</p>
       <ul className="divide-y border-t">
         {rows.map((r) => (
           <li key={`${r.what} ${r.account} ${r.why}`} data-what={r.what} data-account={r.account} className="px-5 py-3 text-sm">
-            <span className="font-semibold">{`${r.what === "tokens" ? "Tokens" : "Cost"} of ${whole(r.turns)} ${r.turns === 1 ? "turn" : "turns"} of ${r.account}`}</span>
+            <span className="font-semibold">{`${r.what === "tokens" ? "Tokens" : "Cost"} of ${ran(r.turns, r.searches)} of ${r.account}`}</span>
             <span className="block text-muted-foreground [overflow-wrap:anywhere]">{r.why ? r.why[0].toUpperCase() + r.why.slice(1) : "Nothing was said of it."}</span>
           </li>
         ))}
@@ -210,7 +215,8 @@ function Breakdown({ by, options, setBy, q, periodWords }: { by: By; options: Pi
   const rows: Shown[] = (q.data?.usage ?? []).map((r) => {
     const key = r[by];
     const name = by === "project" || by === "workspace" ? r.name ?? "" : by === "item" ? `#${key} ${r.title ?? ""}`.trim() : by === "day" ? String(key) : String(key || (by === "model" ? "Not known" : "None"));
-    const missing = [r.turns_without_cost ? `cost: ${r.turns_without_cost}` : "", r.turns_without_tokens ? `tokens: ${r.turns_without_tokens}` : "", r.running ? `${r.running} running` : ""].filter(Boolean).join(", ");
+    const miss = missingOf(r);
+    const missing = [miss.cost ? `cost: ${miss.cost}` : "", miss.tokens ? `tokens: ${miss.tokens}` : "", r.running ? `${r.running} running` : ""].filter(Boolean).join(", ");
     return { ...r, id: r.name === undefined ? String(key ?? name) : `${key ?? ""} ${name} ${r.beside}`, name, cost: r.cost_usd, tokens: tokensOf(r), missing: missing || "—" };
   });
   const columns: Column<Shown>[] = [
@@ -223,7 +229,7 @@ function Breakdown({ by, options, setBy, q, periodWords }: { by: By; options: Pi
     { key: "output_tokens", label: "Out", align: "right", wide: true, render: (r) => whole(r.output_tokens) },
     { key: "cache_read_tokens", label: "Cache read", align: "right", wide: true, render: (r) => whole(r.cache_read_tokens) },
     { key: "cache_write_tokens", label: "Cache written", align: "right", wide: true, render: (r) => whole(r.cache_write_tokens) },
-    { key: "missing", label: "Turns not known", wide: true, render: (r) => <span className="text-xs text-muted-foreground">{r.missing}</span> },
+    { key: "missing", label: "Not known", wide: true, render: (r) => <span className="text-xs text-muted-foreground">{r.missing}</span> },
   ];
   return (
     <div id="usage-breakdown" className="grid gap-3">
@@ -365,7 +371,7 @@ function BudgetRow({ b, scope, called, above, onEdit, onAllow, onRemove }: { b: 
         {b.problem && <p className="text-xs text-destructive">{b.problem}</p>}
         {b.cannot_measure && <p className="text-xs text-wb-s-amber">It cannot count this account’s turns: {b.cannot_measure}. A budget in turns always can.</p>}
         {(b.unmeasured ?? []).map((u) => (
-          <p key={`${u.account}${u.why}`} data-not-known={u.account} className="text-xs text-wb-s-amber">What {whole(u.turns)} {u.turns === 1 ? "turn" : "turns"} of {u.account} used is not known{b.spent == null ? "" : ", so more was used than this shows"}: {u.why}</p>
+          <p key={`${u.account}${u.why}`} data-not-known={u.account} className="text-xs text-wb-s-amber">What {ran(u.turns, u.searches)} of {u.account} used is not known{b.spent == null ? "" : ", so more was used than this shows"}: {u.why}</p>
         ))}
       </div>
       <div className="flex items-center gap-2">
@@ -383,7 +389,7 @@ function BudgetRow({ b, scope, called, above, onEdit, onAllow, onRemove }: { b: 
   );
 }
 
-const missingOf = (s: Status) => (s.unmeasured ?? []).reduce((n, u) => n + u.turns, 0);
+const itemMissing = (s: Status) => (s.unmeasured ?? []).reduce((n, u) => n + u.turns, 0);
 function ItemMeters({ b, called }: { b: Budget; called: string }) {
   const items = b.items ?? [];
   if (!items.length) return <p className="text-sm text-muted-foreground">No item has used any of it yet. Each item is counted by itself.</p>;
@@ -392,7 +398,7 @@ function ItemMeters({ b, called }: { b: Budget; called: string }) {
       {items.slice(0, 4).map((it) => (
         <li key={it.item} className="space-y-1">
           <div className="flex items-center justify-between gap-2 text-sm">
-            <span className="wb-num">Item #{it.item} · <span className="text-muted-foreground">{it.spent === null ? NOT_KNOWN : `${bare(b.measure, it.spent)} of ${amount(b.measure, b.limit)}`}{it.spent !== null && missingOf(it) ? `, and ${missingWords(missingOf(it), null)}` : ""}</span></span>
+            <span className="wb-num">Item #{it.item} · <span className="text-muted-foreground">{it.spent === null ? NOT_KNOWN : `${bare(b.measure, it.spent)} of ${amount(b.measure, b.limit)}`}{it.spent !== null && itemMissing(it) ? `, and ${missingWords(itemMissing(it), 0, null)}` : ""}</span></span>
             <StatePill s={it} />
           </div>
           <Meter s={it} warnAt={b.warn_at} label={`Item ${it.item} of ${called}`} />
