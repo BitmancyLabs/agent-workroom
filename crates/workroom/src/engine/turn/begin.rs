@@ -89,6 +89,14 @@ struct ToldFirst {
     moved: Option<(String, composer::Extra)>,
 }
 
+fn keeps_unread(extra: &composer::Extra) -> bool {
+    extra.has_row
+        || extra.from_line
+            && !extra.over_ask
+            && extra.ask == writer::Ask::Nothing
+            && (extra.after_limit.is_some() || extra.after_restart.is_some())
+}
+
 /// What a turn goes on from.
 #[derive(Debug, PartialEq)]
 struct GoesOnFrom {
@@ -294,11 +302,12 @@ impl Engine {
         // Git can't read the folder the turn would write to (`copy_unread.rs`). One that was cut, or held for a restart, is
         // kept as it is, and the next look asks again; its item waits for the person meanwhile.
         let unread = self.unread_for_turn(&task, extra.ask, by);
-        if extra.has_row {
+        let kept = keeps_unread(&extra);
+        if kept {
             self.flow_waits_for_folder(task_id, unread.as_ref().map(|u| u.said()));
         }
         if let Some(unread) = unread {
-            if !extra.has_row {
+            if !kept {
                 return Err(self.unread_refused(task_id, by, &unread));
             }
             self.say_unread(task_id, &unread);
@@ -347,7 +356,7 @@ impl Engine {
         }
         let plan_void = self.rest_void(&chosen.agent.id);
         let rests = self
-            .limits_let_through(asked, &chosen)
+            .limits_let_through(asked, &chosen, extra.from_line)
             .map_err(|e| put_on.give_back(e))?;
 
         // Its place on the account and the machine, kept until the turn is there, and asked for before the files are
@@ -711,11 +720,17 @@ impl Engine {
         })
     }
 
+    fn line_budget(&self, chosen: &Chosen, by: &str, from_line: bool) -> R<budgets::BudgetPass> {
+        let id = chosen.task["id"].as_i64().unwrap_or(0);
+        let prev = from_line.then(|| self.line_again_why(id)).flatten();
+        self.budget_gate(&chosen.task, &chosen.agent, by, prev.as_deref())
+    }
+
     /// The person's limits, before anything is made for the turn: a budget that is used up refuses it here, and so does
     /// an account resting after its usage limit, saying until when. Not a turn that a workflow starts: that one waits for
     /// the reset in the line, which is what this says.
-    fn limits_let_through(&self, asked: Asked, chosen: &Chosen) -> R<bool> {
-        self.budget_gate(&chosen.task, &chosen.agent, asked.by)?;
+    fn limits_let_through(&self, asked: Asked, chosen: &Chosen, from_line: bool) -> R<bool> {
+        self.line_budget(chosen, asked.by, from_line)?;
         if asked.by.starts_with("workflow:") {
             return Ok(self.resting(&chosen.agent.id).is_some());
         }
@@ -851,7 +866,7 @@ impl Engine {
         if let Some(why) = self.task_held(asked.task_id) {
             return Err(no(409, why));
         }
-        let budget = self.budget_gate(&chosen.task, &chosen.agent, asked.by)?;
+        let budget = self.line_budget(chosen, asked.by, extra.from_line)?;
         let principal = acting::acting_for().unwrap_or_default();
         let person = self.person_for(asked.by, &principal, asked.task_id);
         // In the line, or held back for a restart.

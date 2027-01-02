@@ -530,7 +530,13 @@ impl Engine {
     /// What lets the turn start is only decided here: the turn may still not start (its sandbox cannot be made,
     /// the message it was to send has gone), so an allowed turn is used, and `budget.pass`, `budget.warn` and
     /// `budget.unmeasured` are written, by [`Engine::budget_passed`] once the turn is there.
-    pub(super) fn budget_gate(&self, task: &Value, agent: &AgentEntry, by: &str) -> R<BudgetPass> {
+    pub(super) fn budget_gate(
+        &self,
+        task: &Value,
+        agent: &AgentEntry,
+        by: &str,
+        prev_why: Option<&str>,
+    ) -> R<BudgetPass> {
         let agents = self.agents();
         let all = &agents.budgets;
         let task_now = self.counted_on(task);
@@ -633,21 +639,35 @@ impl Engine {
                     .collect::<Vec<_>>(),
             );
             let api = stop_api(&stops[0].0, task_id);
-            for (b, s) in &stops {
-                self.note(task_id, "workroom", "budget.stop", pass.detail(b, s));
+            if prev_why != Some(text.as_str()) {
+                self.say_budget_stopped(task_id, said_on, &pass, &stops, &text, &api);
             }
-            self.emit(
-                said_on,
-                0,
-                "note",
-                json!({"text": format!("Budget: {text}"), "error": true,
-                    "budget": {"stop": stops.iter().map(|(b, _)| b.id.clone()).collect::<Vec<_>>(), "api": api}}),
-            );
             let mut refusal = no(409, text);
             refusal.api = Some(api);
             return Err(refusal);
         }
         Ok(pass)
+    }
+
+    fn say_budget_stopped(
+        &self,
+        task_id: i64,
+        said_on: i64,
+        pass: &BudgetPass,
+        stops: &[(Budget, budgets::Status)],
+        text: &str,
+        api: &Value,
+    ) {
+        for (b, s) in stops {
+            self.note(task_id, "workroom", "budget.stop", pass.detail(b, s));
+        }
+        let ids: Vec<_> = stops.iter().map(|(b, _)| b.id.clone()).collect();
+        self.emit(
+            said_on,
+            0,
+            "note",
+            json!({"text": format!("Budget: {text}"), "error": true, "budget": {"stop": ids, "api": api}}),
+        );
     }
 
     /// Of a turn that budgets stop: whether none but this account's own do, so that it may start on another.

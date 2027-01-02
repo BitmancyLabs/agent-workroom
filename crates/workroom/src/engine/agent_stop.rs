@@ -625,6 +625,7 @@ impl Engine {
                     "UPDATE turn_line SET anew = 1 WHERE task_id = ?1",
                     params![task],
                 )?;
+                line_again::clear_in(&tx, *task)?;
             }
             for (task, account) in &accounts {
                 db::exec(

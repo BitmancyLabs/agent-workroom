@@ -130,7 +130,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    (`engine/agent_pause.rs`): it is asked for here, before anything is copied, and again as the turn is written, so none
    slips through in between. Only the page's requests pause an agent or start it again (`engine/agent_stop.rs`), no tool of
    an agent's; what a pause stopped beside a turn that waits already is kept in `turn_behind` ([agents.md](agents.md#pause-an-agent),
-   `flow_agent_pause.py`). A task that is to start after others does
+   `flow_agent_pause.py`). A cut turn whose start from the line is refused stays there and is tried again every
+   10 minutes, six times (`engine/line_again.rs`, `flow_line_again.py`); a refusal for "Before you start" uses no try,
+   and at the sixth refusal of a step's turn the person's words go back to the item. A task that is to start after others does
    not come here before they are finished: until then it has no session and no copy (`engine/starts_after.rs`,
    `flow_starts_after.py`; [links.md](links.md#starting-after-other-tasks)).
    Once a turn's work is committed, the files it changed are held against those of the project's other open tasks, and

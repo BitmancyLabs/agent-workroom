@@ -558,6 +558,17 @@ impl Engine {
         if let Some(why) = self.task_held(e.task_id) {
             return Some(why.into());
         }
+        // A cut turn whose folder git can't read takes no room while it waits, and goes on once git can read it.
+        if line_again::tries_again(&e.row, e.behind) {
+            let unread = self.unread_told(e.task_id).0;
+            if !unread.is_empty()
+                && self
+                    .row("tasks", e.task_id)
+                    .is_ok_and(|t| self.copies_unread(&t).is_some())
+            {
+                return Some(unread.into());
+            }
+        }
         // Never: it leaves the line, or the turn of the step the item is in now takes its place (`turn_behind.rs`).
         let left = self
             .row("tasks", e.task_id)
@@ -620,6 +631,13 @@ impl Engine {
             if task_facts::waits_for_room(&task) {
                 return Some("its workflow waits for room first".into());
             }
+        }
+        if let Some((why, at)) = line_again::held(&e.row, crate::clock::clock()) {
+            return Some(Held {
+                what: "refused",
+                why,
+                at: Some(at),
+            });
         }
         // Last, as the one of these that the person can let go. Not where it goes on with another account.
         let kept = self.plan_holds(e);
@@ -701,6 +719,11 @@ impl Engine {
         let Some(e) = self.line_entry(task_id) else {
             return;
         };
+        let paused = self.entry_paused(&e).is_some();
+        if !paused && self.line_again_clear(task_id) {
+            self.line_changed();
+            self.line_soon();
+        }
         let Some((account, _)) = self.plan_holds(&e) else {
             return;
         };
@@ -712,7 +735,7 @@ impl Engine {
             )
         });
         // While its agent is paused it does not go now, and nothing is said of the plan.
-        if let_go.is_ok_and(|n| n > 0) && self.entry_paused(&e).is_none() {
+        if let_go.is_ok_and(|n| n > 0) && !paused {
             let words = format!(
                 "You asked for something here, so the turn that waited goes first and does not wait any more: it uses the part of {} \
                  you keep for yourself.",
@@ -1261,7 +1284,7 @@ impl Engine {
         Ok(next.is_some())
     }
 
-    /// Start what has room now, oldest first, in a thread of its own.
+    /// Start what has room now, in the line's order, in a thread of its own.
     pub(super) fn line_soon(&self) {
         // The other line, of finished work, is looked at at the same moments.
         self.finish_soon();
@@ -1447,28 +1470,35 @@ impl Engine {
     fn line_start_refused(&self, task_id: i64, e: &Entry, why: &Refusal) {
         // Taken out of the line, or its task closed, while its start was under way: that was said then. Or what
         // Workroom asks for itself has its place now, and it waits behind that.
-        let its = |now: Entry| {
+        let its = |now: &Value| {
             ["prompt", "stopped", "step"]
                 .iter()
-                .all(|k| now.row[k] == e.row[k])
+                .all(|k| now[k] == e.row[k])
         };
-        let left = if e.behind {
+        let sid = e.row["session_id"].as_i64().unwrap_or(0);
+        let (left, gave_up) = if e.behind {
             // The request it was to take the place of goes alone now.
-            self.drop_behind(task_id, turn_behind::is_steps_start)
+            (self.drop_behind(task_id, turn_behind::is_steps_start), None)
+        // Not where its conversation is gone: no later try finds it again.
+        } else if line_again::tries_again(&e.row, e.behind) && self.row("sessions", sid).is_ok() {
+            let Some(by_step) = self.line_again_refused(task_id, sid, &why.text, its) else {
+                return;
+            };
+            (true, Some(by_step))
         } else {
-            let owns = self.line_entry(task_id).is_some_and(its);
+            let owns = self.line_entry(task_id).is_some_and(|n| its(&n.row));
             // Hold news before leaving the line: `wake` has early refusals before `lead_was_refused` (such as
             // turned-off messaging), and holding it first prevents a race once the row is gone.
             if owns && e.text("how") == "wake" {
                 self.lead_hold_waiting(task_id);
             }
-            owns && self.leave_line(task_id)
+            (owns && self.leave_line(task_id), None)
         };
         if !left {
             return;
         }
         self.consent_look_again(&why.text);
-        self.line_start_failed(task_id, e, why);
+        self.line_start_failed(task_id, e, why, gave_up);
         self.line_soon();
         if e.text("how") != "wake" {
             self.lead_after_line(task_id);
@@ -1476,14 +1506,21 @@ impl Engine {
     }
 
     /// A turn of the line could not start: whoever waits for it hears, as when a start fails at once.
-    fn line_start_failed(&self, task_id: i64, e: &Entry, why: &Refusal) {
+    fn line_start_failed(&self, task_id: i64, e: &Entry, why: &Refusal, gave_up: Option<bool>) {
         let sid = e.row["session_id"].as_i64().unwrap_or(0);
         let text = format!(
             "its turn in the line came, and it could not start: {}",
             why.text
         );
+        let text = match gave_up {
+            Some(_) => format!(
+                "{}. Workroom has stopped trying",
+                text.trim_end_matches('.')
+            ),
+            None => text,
+        };
         // Another turn of the step waits behind it: the step goes on with that one.
-        if self.flow_starts(task_id) && !self.step_waits_behind(task_id) {
+        if self.flow_starts(task_id) && !self.step_waits_behind(task_id) && gave_up != Some(false) {
             self.flow_stuck(task_id, &self.with_goes_along(task_id, text));
         } else if self
             .row("tasks", task_id)
@@ -1491,7 +1528,13 @@ impl Engine {
         {
             self.start_failed(task_id, sid, why);
         } else {
-            self.tell_failed(task_id, sid, &format!("After its wait in line, {}.", text));
+            let said = format!("After its wait in line, {text}.");
+            let said = if gave_up == Some(true) {
+                self.with_goes_along(task_id, said)
+            } else {
+                said
+            };
+            self.tell_failed(task_id, sid, &said);
         }
     }
 
@@ -1519,7 +1562,10 @@ impl Engine {
     /// does.
     pub fn line_now(&self, task_id: i64) -> R<Value> {
         let e = self.waits_or_not_found(task_id)?;
-        if let Some(held) = self.line_held(&e).filter(|h| h.what != "kept") {
+        if let Some(held) = self
+            .line_held(&e)
+            .filter(|h| !["kept", "refused"].contains(&h.what))
+        {
             return Err(conflict(format!("it cannot start now: {}", held.why)));
         }
         self.db(|c| {
@@ -1527,7 +1573,8 @@ impl Engine {
                 c,
                 "UPDATE turn_line SET now = 1 WHERE task_id = ?1",
                 params![task_id],
-            )
+            )?;
+            line_again::clear_in(c, task_id).map(|_| ())
         })?;
         self.happened("person", "turn.line.now", &subject(task_id), json!({}));
         self.line_acted(task_id)
@@ -1588,8 +1635,8 @@ impl Engine {
     // ------------------------------------------------------------------ how it reads
 
     /// Every task that waits in line, with what is shown of it: `ahead` (how many before it wait for the same),
-    /// `for` (`account`, `turns`, `memory`, or, for something else than room, `server`, `kept`, `paused`, `limit` or `held`),
-    /// and both in words. `at`: when it goes, for `limit`, which the task tells as what it `waits` for (`waits.rs`).
+    /// `for` (`account`, `turns`, `memory`, or, for something else than room, `server`, `kept`, `paused`, `limit`, `refused` or `held`),
+    /// and both in words. `at`: when it goes, for `limit` and `refused`, which the task tells as what it `waits` for (`waits.rs`).
     ///
     /// Every open page and every wait for a task asks this, so all who ask at the same time share one answer, and the
     /// look along the line, which reads the database many times, is made without the lock that turns start under: what
@@ -1636,6 +1683,7 @@ impl Engine {
                         "Waiting for a limit to reset".to_string()
                     }
                     Verdict::Held if what == "paused" => "Waiting for its agent".to_string(),
+                    Verdict::Held if what == "refused" => "Waiting to try again".to_string(),
                     Verdict::Held => "Waiting in line".to_string(),
                     _ => format!("Waiting for room: {}", task_facts::place_words(ahead)),
                 };

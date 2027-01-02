@@ -143,6 +143,7 @@ RULES = [
     (ENGINE + "agent_pause.rs", "flow:agent_pause flow:agent_pause_waits page:agent-pause"),
     (ENGINE + "agent_stop.rs", "flow:agent_pause flow:agent_pause_again flow:agent_pause_around page:agent-pause"),
     (ENGINE + "turn_behind.rs", "flow:agent_pause_again flow:agent_pause_waits flow:account_limits flow:restart_cuts"),
+    (ENGINE + "line_again.rs", "flow:line_again flow:turn_line unit:workroom"),
     (ENGINE + "said_in_turn.rs", "flow:cut_told_during flow:cut_told_during_limit flow:cut_told_during_kill flow:cut_told_during_on"),
     (ENGINE + "copilot_login.rs", "flow:accounts"),
     (ENGINE + "program_runs.rs", "page:accounts page:setup"),
