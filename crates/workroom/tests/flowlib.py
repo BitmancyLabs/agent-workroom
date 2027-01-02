@@ -145,7 +145,7 @@ def as_root(said):
 class Workroom:
     def __init__(self, home, extra_env=None, accept=True):
         self.home, self.proc, self.url, self.accept = home, None, None, accept
-        self.printed = threading.Lock()  # see `how_it_is`
+        self.printed, self._said = threading.Lock(), ""  # see `how_it_is`
         self.holds_record_back = False  # a part that keeps the record from being written says so: see `recorded`
         self.program = WORKROOM  # a part that replaces the program under the running one names a copy
         self.env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "LANG")}
@@ -172,6 +172,8 @@ class Workroom:
         A turn that the last stop cut starts again by itself at the first look of the clock, 5 seconds after the start. A part
         that does something in the task before that says `cut_waits`, or it has 5 seconds for it, which a busy machine
         takes longer than: the clock of this start is a day behind, so the turn's time has not come."""
+        self.not_refused()
+        self._said = ""
         env = dict(self.env)
         if cut_waits:
             assert "WORKROOM_TEST_CLOCK_FILE" not in env, "the part has a clock of its own: put that one back instead"
@@ -219,6 +221,14 @@ class Workroom:
             kept = pathlib.Path(self.home) / "record" / "waiting.ndjson"
             until(lambda: not kept.exists(), "the steps kept beside the record to go into it", 30, 0.05)
 
+    def _printed_last(self):
+        fd, said = self.proc.stdout.fileno(), b""
+        with self.printed:  # two calls may lose their answers at once
+            while select.select([fd], [], [], 0)[0] and (more := os.read(fd, 65536)):
+                said += more
+            self._said += said.decode(errors="replace")
+            return self._said
+
     def how_it_is(self):
         """For a call that got no answer: whether Workroom still runs, or how it ended. What it printed last is a line of
         its own above the failed check: a request that broke off in it (a panic) says there why."""
@@ -228,12 +238,16 @@ class Workroom:
             how = "Workroom still runs"
         if self.proc.stdout is None:  # a part that has it print to a file
             return how
-        fd, said = self.proc.stdout.fileno(), b""
-        with self.printed:  # two calls may lose their answers at once
-            while select.select([fd], [], [], 0)[0] and (more := os.read(fd, 65536)):
-                said += more
-        print(f"note   what the Workroom of {pathlib.Path(self.home).name} printed last: {said.decode(errors='replace')[-3000:]!r}", flush=True)
+        print(f"note   what the Workroom of {pathlib.Path(self.home).name} printed last: {self._printed_last()[-3000:]!r}", flush=True)
         return how
+
+    def not_refused(self):
+        """Fail if this Workroom aborted on a refused database call (`page_reads::fails_the_run`)."""
+        if not self.proc or self.proc.poll() != -signal.SIGABRT or self.proc.stdout is None:
+            return
+        if "ended, as this is a test build" in self._printed_last():
+            check(False, f"the Workroom of {pathlib.Path(self.home).name} refused a database call inside another", self._said[-3000:])
+            self._said = ""
 
     def patiently(self, method, path, body=None, secs=20):
         """Ask as `call` does, and give its (status, answer). A task can look at rest a moment before its workflow has taken
@@ -373,6 +387,7 @@ class Workroom:
     def kill(self, sig=signal.SIGKILL):
         self.proc.send_signal(sig)
         self.proc.wait(timeout=10)
+        self.not_refused()
 
 
 def git(cwd, *args):

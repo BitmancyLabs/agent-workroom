@@ -80,6 +80,7 @@ fn comes_back<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) {
 #[test]
 fn a_database_call_inside_another_is_refused_and_says_where() {
     comes_back(|| {
+        page_reads::tests::ON_PURPOSE.set(true);
         let dir = testdir::TestDir::new("wr", "db-in-db");
         let eng = engine_in(&dir, "");
         let one = |_: &Connection| Ok(1);
@@ -107,9 +108,21 @@ fn a_database_call_inside_another_is_refused_and_says_where() {
     });
 }
 
+/// A refused call answers with an error that its caller may pass over, so a run must fail by itself, on any thread.
+#[test]
+fn a_refused_database_call_fails_the_test_run() {
+    let dir = testdir::TestDir::new("wr", "db-in-db-fails");
+    let eng = engine_in(&dir, "");
+    let passed_over = || eng.db(|_| Ok(eng.db(|_| Ok(1)).unwrap_or(0)));
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(passed_over));
+    assert!(failed.is_err(), "the caller went on with nothing");
+    assert_eq!(eng.db(|_| Ok(1)).unwrap(), 1, "the lock is free after it");
+}
+
 #[test]
 fn an_entry_written_inside_a_database_call_loses_nothing() {
     comes_back(|| {
+        page_reads::tests::ON_PURPOSE.set(true);
         let dir = testdir::TestDir::new("wr", "entry-in-db");
         let (eng, id, _) = engine_with_two_projects(&dir);
         let one = |_: &Connection| Ok(1);

@@ -124,6 +124,8 @@ def main():
                 except subprocess.TimeoutExpired:
                     one.proc.kill()
                     check(False, f"the Workroom of {pathlib.Path(one.home).name} did not end within 10 seconds of being told to stop")
+            elif one.proc:
+                one.not_refused()
         left = processes_of(base)
         for pid, _ in left:
             try: os.kill(pid, signal.SIGKILL)
