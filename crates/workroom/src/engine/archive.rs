@@ -1,5 +1,5 @@
-//! Archive, as in Claude Code: a task the person archives leaves its project's list in the side column, and nothing
-//! else changes. Its work copy, branch, conversation and record stay as they are, a turn that runs goes on, and it can
+//! Archive, as in Claude Code: a task the person archives leaves its project's list in the side column (a quick chat
+//! leaves the list of quick chats), and nothing else changes. Its work copy, branch, conversation and record stay as they are, a turn that runs goes on, and it can
 //! be opened, continued or merged as before; the Board and the search still find it. It also leaves Needs you, where
 //! what the person has seen and put away would only bury what they have not: an agent of it that asks for something
 //! still shows there, and so does what happens on it after the archive (`whose_move.rs`). Unarchive brings it
@@ -20,11 +20,18 @@ impl Engine {
             Value::Bool(b) => *b,
             _ => return Err(no(400, "archived is true or false")),
         };
-        // A quick chat (a coordinator's conversation is one) is in no project's list, so there is nothing to leave.
-        if self.is_chat(task_id) {
+        // A project's coordinator is listed under its project; a team chat's agent is listed with its team chat.
+        // Both hold for bringing back too (such a chat is never archived). A former coordinator has `lead_of` 0.
+        if task["lead_of"].as_i64().unwrap_or(0) != 0 {
             return Err(no(
-                400,
-                "a quick chat is not archived: it is in no project's list",
+                409,
+                "this is a project's coordinator: archive the project, or turn its coordinator off",
+            ));
+        }
+        if !task["room"].as_str().unwrap_or("").is_empty() {
+            return Err(no(
+                409,
+                "this chat is an agent's in a team chat, and is listed with it",
             ));
         }
         if archived && TaskState::of(&task) == Some(TaskState::Discarded) {

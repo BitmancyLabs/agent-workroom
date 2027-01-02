@@ -959,8 +959,31 @@ try {
   await b.click("#toast-act");
   await b.until(`fetch("/api/tasks/${arc}").then((r) => r.json()).then((v) => v.task.archived_ts === 0)`, "Undo to bring it back", 10000);
   ok(true, "Undo on the note takes the archive back");
-  const chatLines = await b.evaluate(`fetch("/api/state").then((r) => r.json()).then((s) => s.tasks.filter((t) => t.chat).map((t) => !!document.querySelector(".tarchive[data-task='" + t.id + "']")))`);
-  ok(chatLines.every((x) => !x), "a quick chat's line offers no Archive: it is in no project's list", JSON.stringify(chatLines));
+  // A quick chat can be archived from its line in #chats; Archived (N) shows it again, and Unarchive brings it back.
+  // With nine chats and the newest archived, the eight others stay listed (archived ones leave before the eight are counted).
+  const firstChat = await w.post("/api/chats", { prompt: "say c1", title: "Chat one" });
+  const cLine = `#chats .tnav[data-task='${firstChat.id}']`;
+  await b.wait(`#chats .tarchive[data-task='${firstChat.id}']`, 10000);
+  const chatLines = await b.evaluate(`fetch("/api/state").then((r) => r.json()).then((s) => s.tasks.filter((t) => t.chat && !t.room && !t.lead_of).map((t) => !!document.querySelector("#chats .tarchive[data-task='" + t.id + "']")))`);
+  ok(chatLines.length > 0 && chatLines.every(Boolean), "every quick chat listed offers Archive", JSON.stringify(chatLines));
+  await b.click(`#chats .tarchive[data-task='${firstChat.id}']`);
+  await b.gone(cLine, 5000);
+  await b.until("/Archived \\(1\\)/.test(document.querySelector('#chats .archived-toggle')?.textContent ?? '')", "Archived (1) in #chats", 5000);
+  await b.click("#chats .archived-toggle");
+  await b.wait(`${cLine}.archived`, 5000);
+  await b.click(`#chats .tarchive[data-task='${firstChat.id}']`);
+  await b.until(`!!document.querySelector("${cLine}:not(.archived)") && !document.querySelector('#chats .archived-toggle')`, "the chat back and the toggle gone", 5000);
+  ok(true, "a quick chat is archived from #chats, shown under Archived (1), and unarchived back with the toggle gone");
+  const extraChats = [];
+  for (let i = 2; i <= 9; i++) extraChats.push((await w.post("/api/chats", { prompt: `say c${i}`, title: `Chat ${i}` })).id);
+  const newestChat = extraChats[extraChats.length - 1];
+  const expectedEight = [firstChat.id, ...extraChats.slice(0, -1)];
+  await b.wait(`#chats .tarchive[data-task='${newestChat}']`, 10000);
+  await b.click(`#chats .tarchive[data-task='${newestChat}']`);
+  await b.until(`document.querySelectorAll('#chats .tnav:not(.archived)').length === 8 && !document.querySelector("#chats .tnav[data-task='${newestChat}']:not(.archived)")`, "the eight others to be listed", 5000).catch(() => {});
+  const shownEight = await b.evaluate(`[...document.querySelectorAll('#chats .tnav:not(.archived)')].map((e) => Number(e.dataset.task))`);
+  ok(shownEight.length === 8 && expectedEight.every((id) => shownEight.includes(id)),
+    "with nine chats and the newest archived, the eight others are listed", JSON.stringify([expectedEight, shownEight]));
   await b.evaluate("location.hash = 'overview'");
   // A named agent from the Agents page starts a task: the form takes its program, model and mode, and the task says so.
   await b.evaluate(`fetch("/api/orgs/default/agents", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "Planner", kind: "claude", model: "opus", mode: "plan", instructions: "Plan, then wait." }) }).then((r) => r.status)`);

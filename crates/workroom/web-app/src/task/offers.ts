@@ -14,6 +14,7 @@ import { commandAwaited } from "../lib/workflows";
 /** A task as the server gives it, as far as these rules read it. */
 export type TaskRow = {
   id: number; state: TaskState; project_id?: number; title?: string; note?: string | null; head_sha?: string | null; merge_sha?: string | null; worktree?: string | null;
+  room?: string; lead_of?: number;
   also?: unknown[] | null; update_after?: unknown; archived_ts?: number; attempt?: AttemptOf | null; move?: Move | null; waits?: Waits | null;
   line?: TaskLine | null; finish_line?: FinishPlace | null; command_waits?: CommandWaits | null;
   last_turn?: { state: string; outcome?: string | null } | null; ended_in?: { name?: string; category?: string; changed?: boolean } | null;
@@ -106,8 +107,8 @@ function shown({ v, changed }: Known, { running, ready, several, failed, line, p
     // While a turn runs, Update waits for it to end and happens then: no need to stop the agent or start a new task.
     update: !chat && !!task.worktree && (ready || running), discard: !running && !isClosed(task),
     carry: chat && task.state !== "new",
-    // Archive only takes the task out of the side column's list: offered whatever it is doing, a turn running too.
-    archive: !chat && task.state !== "discarded",
+    // Archive only takes the task or quick chat out of the side column's list: offered whatever it is doing, a turn running too.
+    archive: task.state !== "discarded" && !task.room && !task.lead_of,
     // A plain folder's kept work can be taken back out again.
     unkeep: !!project.history && !several && task.state === "merged" && !!task.merge_sha,
     // One of several attempts: the choice stands in Finish's place.
@@ -149,7 +150,9 @@ function buttonsOf({ v }: Known, now: Standing, show: Show, words: ReturnType<ty
       : kept ? `Gives the task your folder's newest files. Where you both changed the same part of a file, ${by} brings the two together.`
       : now.running ? `When this turn ends, brings what changed in this project's local ${base} branch since the task started into its work copy, before anything else goes to the agent. The turn is not stopped.`
       : `Brings what changed in this project's local ${base} branch since the task started into its work copy (in git words: merges ${base} into the task's branch), and checks if ${base} is behind its remote. Where both changed the same lines, ${by} is asked to resolve it.` },
-    archive: { label: archived ? "Unarchive" : "Archive", title: archived ? "Put this task back in its project's list in the side column" : "Take this task out of its project's list and out of Needs you. Nothing else changes: its work, branch and conversation stay, and a message to it brings it back." },
+    archive: now.chat
+      ? { label: archived ? "Unarchive" : "Archive", title: archived ? "Put this chat back in the side column" : "Take this chat out of the side column and out of Needs you. Nothing else changes: what was said and its files stay, and a message to it brings it back." }
+      : { label: archived ? "Unarchive" : "Archive", title: archived ? "Put this task back in its project's list in the side column" : "Take this task out of its project's list and out of Needs you. Nothing else changes: its work, branch and conversation stay, and a message to it brings it back." },
     unkeep: { label: "Undo keeping", title: "Take this task's work back out of your folder" },
     discard: { cls: "danger", label: "Discard", title: "Give this task up: its work copy is removed; its work stays in the project, on its branch." },
   };

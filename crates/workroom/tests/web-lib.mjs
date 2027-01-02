@@ -1337,10 +1337,12 @@ try {
       ["an attempt of a trial", [{ attempt: { ...attempt, trial: true } }], "check discard archive", ""],
       ["an attempt that was not kept", [{ state: "discarded", attempt: { ...attempt, state: "kept" } }], "", ""],
       ["the attempt that was kept", [{ attempt: null }], `merge ${rest}`, FINISH],
-      ["a quick chat", [move("answer"), chat], "discard carry", "Make it a task"],
-      ["a quick chat, its agent off", [{}, { ...chat, agent_off: {} }], "discard carry", "Make it a task"],
-      ["a quick chat not begun", [not_begun, chat], "start discard", "Start the agent"],
-      ["a quick chat at work", [{ state: "working" }, chat], "stop carry", ""],
+      ["a quick chat", [move("answer"), chat], "discard carry archive", "Make it a task"],
+      ["a quick chat, its agent off", [{}, { ...chat, agent_off: {} }], "discard carry archive", "Make it a task"],
+      ["a quick chat not begun", [not_begun, chat], "start discard archive", "Start the agent"],
+      ["a quick chat at work", [{ state: "working" }, chat], "stop carry archive", ""],
+      ["a chat in a team chat", [{ room: "1" }, chat], "discard carry", "Make it a task"],
+      ["a project's coordinator", [{ lead_of: 1 }, chat], "discard carry", "Make it a task"],
       ["a folder of files", [{}, folder], "merge update discard archive", "Keep the work"],
       ["a folder that has the work", [{ state: "merged", merge_sha: "a" }, folder], "archive unkeep", ""],
       ["several projects", [two, { check: { state: "passed" }, project: { base_branch: "main" } }], `merge ${rest}`, "Finish: add to its projects"],
@@ -1388,6 +1390,10 @@ try {
       assert.match(says("check", {}, { no_sandbox: true }), /^Run the check\|.+ as you: the sandbox is off$/);
       assert.match(says("check"), /in a sandbox of its own$/);
       assert.deepEqual([says("archive"), says("archive", { archived_ts: 3 })].map((w) => w.split("|")[0]), ["Archive", "Unarchive"]);
+      assert.deepEqual([says("archive", {}, chat), says("archive", { archived_ts: 3 }, chat)], [
+        "Archive|Take this chat out of the side column and out of Needs you. Nothing else changes: what was said and its files stay, and a message to it brings it back.",
+        "Unarchive|Put this chat back in the side column",
+      ]);
       assert.deepEqual([offer(not_begun).next.title, offer(cut).next.title, offer(failed).next.title], ["Start the agent on this task's text", offer(cut).buttons.merge.title, offer(failed).buttons.retry.title]);
     });
     check("a task's page: the line under the title says what matters most of it, and nothing twice", () => {
