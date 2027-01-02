@@ -55,8 +55,9 @@ where it comes from. An environment variable of the same meaning wins over the f
 | `agent.sandbox` | `WORKROOM_AGENT_SANDBOX` | Whether agents, and the checks and commands of their tasks, run in a sandbox: on, or off where sandbox.off allows it; an account with an API key keeps the sandbox (default on) | yes |
 | `messages.reach` | `WORKROOM_MESSAGES_REACH` | Which other items' agents an agent may message: project (every item of its project), goal (those, and every item of its goal in the organization's other projects), family (the items its item made, made it, or were made beside it) or off (default project) | |
 | `sessions.reach` | `WORKROOM_SESSIONS_REACH` | Which other items' sessions (conversations and records) an agent may read, read-only: project (every item of its project), goal (those, and every item of its goal in the organization's other projects), family (the items its item made, made it, or were made beside it) or off (default project) | |
-| `web.search` | `WORKROOM_WEB_SEARCH` | Where a web search goes that an agent without a working one of its own asks Workroom for: exa or parallel (hosted, no key), searxng (your own server, at web.searxng) or off; each search asks as rules.other_tools says (default exa) | |
+| `web.search` | `WORKROOM_WEB_SEARCH` | Where a web search goes that an agent without a working one of its own asks Workroom for: exa or parallel (hosted, no key), searxng (your own server, at web.searxng), account (one of your accounts, at web.account) or off; each search asks as rules.other_tools says (default exa) | |
 | `web.searxng` | `WORKROOM_WEB_SEARXNG` | The address of your own SearXNG server, such as http://127.0.0.1:8888, used when web.search is searxng; it may be on this machine or your network, and must have json among its search formats | |
+| `web.account` | `WORKROOM_WEB_ACCOUNT` | The account that searches when web.search is account: claude (the program's own sign-in) or an added Claude Code account with a sign-in folder of its own; never a key or a model server | |
 
 <!-- end of settings -->
 

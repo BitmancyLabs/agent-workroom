@@ -601,6 +601,31 @@ fn where_searches_go_is_said_and_another_place_asks_again() {
     assert!(!accepts(Some(&mine), &to(&own("http://searx.example/"))));
     // From off to a service asks too.
     assert!(!accepts(Some(&accepted(&facts())), &to(&Service::Exa)));
+    // An account names the person's label, says it takes a little of its plan, and re-asks only for who picks it.
+    let acct = |id: &str, label: &str| {
+        let mut f = to(&Service::Account(id.into()));
+        f.names.insert(id.into(), label.into());
+        f
+    };
+    let work = acct("acct-w", "Work Plan");
+    let text = render(&work);
+    assert!(text.contains("your account Work Plan (acct-w, its own web search)"));
+    assert!(text.contains("takes a little of its plan"));
+    assert!(text.contains("never uses paid extra use"));
+    assert!(!render(&to(&Service::Exa)).contains("takes a little of its plan"));
+    assert!(accepts(Some(&exa), &to(&Service::Exa)));
+    assert!(!accepts(Some(&exa), &work));
+    assert_eq!(
+        status_of(Some(&exa), &work)["changed"],
+        json!(["where web searches go"])
+    );
+    let accepted_work = accepted(&work);
+    assert!(accepts(Some(&accepted_work), &acct("acct-w", "Renamed")));
+    assert!(!accepts(Some(&accepted_work), &acct("acct-x", "Other")));
+    assert!(accepts(Some(&accepted_work), &facts()));
+    // The default login falls back to the program's readable name.
+    assert!(render(&to(&Service::Account("claude".into())))
+        .contains("your account Claude Code (claude, its own web search)"));
 }
 
 /// A key lets agents do more, so giving a tool one asks again, and so does another organization for it. Taking either

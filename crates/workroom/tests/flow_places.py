@@ -216,6 +216,15 @@ def answers_apart(h, pb):
         got = h.call("POST", path, body, headers=ours)[1]
         rows = [c for c in got["agent_choices"] if c["word"] == "walrus-login"]
         check(rows and "name" not in rows[0] and rows[0]["elsewhere"] and "Walrus login" not in json.dumps(got), f"POST {path} answers with the other's account as one elsewhere", str(rows))
+    cfg = pathlib.Path(h.env["WORKROOM_CONFIG"])
+    was_cfg = cfg.read_text()
+    for key, value in (("web.account", "walrus-login"), ("web.search", "account")):
+        if key == "web.search":
+            cfg.write_text(was_cfg + '\n[web]\naccount = "walrus-login"\n')
+        st, got = h.call("POST", "/api/settings", {"key": key, "value": value}, headers=ours)
+        check(st == 400 and got.get("error") == "not saved: that account is not allowed for this organization. Choose another one",
+              f"POST /api/settings refuses {key} for another organization without naming it", str((st, got)))
+    cfg.write_text(was_cfg)
     accept(h)
     gone = said("/api/accounts/lent/remove", {"anyway": True}, 200)
     check("an item or agent of another organization was stopped" in gone["said"], "an account taken away says that it stopped something elsewhere", gone["said"])

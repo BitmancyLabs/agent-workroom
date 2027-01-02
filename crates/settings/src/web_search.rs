@@ -24,6 +24,16 @@ impl Service {
             Service::Account(id) => format!("your account {id} (its own web search)"),
         }
     }
+
+    /// As [`Service::said`], calling an account by the name `name` gives it when different from its id.
+    pub fn said_named(&self, name: &str) -> String {
+        match self {
+            Service::Account(id) if !name.trim().is_empty() && name != id => {
+                format!("your account {name} ({id}, its own web search)")
+            }
+            _ => self.said(),
+        }
+    }
 }
 
 /// The address of the person's own SearXNG server, as they typed it. It may be on this machine or their network.

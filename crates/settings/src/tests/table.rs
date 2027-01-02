@@ -61,6 +61,7 @@ fn the_lists_the_table_makes_are_the_ones_it_replaced() {
             SESSIONS_REACH,
             WEB_SEARCH,
             WEB_SEARXNG,
+            WEB_ACCOUNT,
         ]
     );
     assert_eq!(
@@ -167,7 +168,10 @@ fn the_lists_the_table_makes_are_the_ones_it_replaced() {
             (AGENT_SANDBOX, vec!["on", "off"]),
             (MESSAGES_REACH, vec!["project", "goal", "family", "off"]),
             (SESSIONS_REACH, vec!["project", "goal", "family", "off"]),
-            (WEB_SEARCH, vec!["exa", "parallel", "searxng", "off"]),
+            (
+                WEB_SEARCH,
+                vec!["exa", "parallel", "searxng", "account", "off"],
+            ),
         ]
     );
     // Hermes Agent is a kind agent.kind takes, but runs only as an account: the page does not offer it.
@@ -254,6 +258,7 @@ fn searches_go_to_the_service_that_is_named_and_never_to_another_in_its_place() 
     use crate::web_search::Service;
     if std::env::var_os("WORKROOM_WEB_SEARCH").is_some()
         || std::env::var_os("WORKROOM_WEB_SEARXNG").is_some()
+        || std::env::var_os("WORKROOM_WEB_ACCOUNT").is_some()
     {
         return;
     }
@@ -283,6 +288,22 @@ fn searches_go_to_the_service_that_is_named_and_never_to_another_in_its_place() 
     let why = check_all(&s, Some(WEB_SEARXNG)).unwrap_err();
     assert!(why.contains("name or password"), "{why}");
     assert_eq!(s.searches(), None);
+    // One of the person's accounts: named first, and not cleared while it is the one searches go to.
+    s.put(WEB_SEARXNG, None);
+    s.put(WEB_SEARCH, Some("account"));
+    assert_eq!(s.searches(), None);
+    let why = check_all(&s, Some(WEB_SEARCH)).unwrap_err();
+    assert!(why.contains("web.account"), "{why}");
+    s.put(WEB_ACCOUNT, Some("claude"));
+    check_all(&s, Some(WEB_SEARCH)).unwrap();
+    assert_eq!(s.searches(), Some(Service::Account("claude".into())));
+    assert_eq!(
+        s.searches().unwrap().said_named("Claude Code"),
+        "your account Claude Code (claude, its own web search)"
+    );
+    s.put(WEB_ACCOUNT, None);
+    assert!(check_all(&s, Some(WEB_ACCOUNT)).is_err());
+    check_all(&s, Some("port")).unwrap();
 }
 
 #[test]

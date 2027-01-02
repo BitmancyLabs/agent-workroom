@@ -325,16 +325,9 @@ pub(super) fn cut(
         ["mcp"] => tools(&mut answer, open),
         ["orgs"] => orgs(&mut answer, open),
         ["orgs", _, "workflows"] => answer["elsewhere"] = json!(workflows_elsewhere(open)),
-        // What `agent.kinds` can name: the setting is the computer's and holds the words of all.
+        // What `agent.kinds` and `web.account` can name: the settings are the computer's and hold the words of all.
         ["settings"] | ["accounts", _, "offer"] => {
-            let choices = answer
-                .get_mut("agent_choices")
-                .and_then(Value::as_array_mut);
-            for choice in choices.into_iter().flatten() {
-                if !usable(&choice["orgs"], open) {
-                    *choice = bare(choice, &["word", "account", "orgs"]);
-                }
-            }
+            settings_accounts(&mut answer, open, &engine.orgs_of_accounts());
         }
         ["restart", ..] => {
             let seen = seen()?;
@@ -466,6 +459,81 @@ impl<'a> Feed<'a> {
     }
 }
 
+/// Refuses setting `web.account` or `web.search = "account"` to an account of another organization, without naming it.
+pub(super) fn search_account_refused(
+    engine: &Engine,
+    open: Option<&str>,
+    key: &str,
+    value: Option<&str>,
+) -> R<()> {
+    let Some(open) = open else { return Ok(()) };
+    let id = if key == crate::settings::WEB_ACCOUNT {
+        value
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_string)
+    } else if key == crate::settings::WEB_SEARCH && value == Some("account") {
+        crate::settings::Settings::load()
+            .ok()
+            .and_then(|s| s.get(crate::settings::WEB_ACCOUNT).map(|(v, _)| v))
+    } else {
+        None
+    };
+    let Some(id) = id else { return Ok(()) };
+    if engine
+        .orgs_of_accounts()
+        .get(id.trim())
+        .is_some_and(|o| !usable(&json!(o), open))
+    {
+        return Err(no(
+            400,
+            "not saved: that account is not allowed for this organization. Choose another one",
+        ));
+    }
+    Ok(())
+}
+
+/// Hides accounts of other organizations in settings answers, and clears a cross-org `web.account` choice and error.
+fn settings_accounts(
+    answer: &mut Value,
+    open: &str,
+    limited: &std::collections::HashMap<String, Vec<String>>,
+) {
+    for (list, keep) in [
+        ("agent_choices", &["word", "account", "orgs"][..]),
+        ("search_accounts", &["orgs"][..]),
+    ] {
+        for row in answer
+            .get_mut(list)
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            if !usable(&row["orgs"], open) {
+                *row = bare(row, keep);
+            }
+        }
+    }
+    let Some(row) = answer["settings"].as_array_mut().and_then(|rs| {
+        rs.iter_mut()
+            .find(|r| r["key"] == crate::settings::WEB_ACCOUNT)
+    }) else {
+        return;
+    };
+    if ["value", "file_value"].iter().any(|k| {
+        row[*k]
+            .as_str()
+            .and_then(|id| limited.get(id.trim()))
+            .is_some_and(|o| !usable(&json!(o), open))
+    }) {
+        row["elsewhere"] = json!(true);
+        for k in ["value", "file_value", "file_text"] {
+            row[k] = Value::Null;
+        }
+        answer["search_account_error"] = Value::Null;
+    }
+}
+
 /// The tools of this computer: whose agents of the open organization have each, and how many others do.
 fn tools(answer: &mut Value, open: &str) {
     for tool in answer["tools"].as_array_mut().into_iter().flatten() {
@@ -559,6 +627,21 @@ mod tests {
         assert_eq!(answer["problems"], json!([{"org": "a", "problem": "x"}]));
         assert_eq!(answer["problems_elsewhere"], 1);
         assert!(!answer.to_string().contains("\"b\""));
+    }
+
+    #[test]
+    fn settings_hides_another_orgs_search_account_value_and_error() {
+        let limited = std::collections::HashMap::from([("other-acct".into(), vec!["b".into()])]);
+        let mut answer = json!({
+            "settings": [{"key": "web.account", "value": "other-acct", "file_value": "other-acct", "file_text": "other-acct"}],
+            "search_accounts": [{"id": "other-acct", "name": "Secret", "orgs": ["b"], "why": "Secret is signed out"}],
+            "search_account_error": "Secret is signed out",
+        });
+        settings_accounts(&mut answer, "a", &limited);
+        let text = answer.to_string();
+        assert!(!text.contains("other-acct") && !text.contains("Secret"));
+        assert_eq!(answer["settings"][0]["elsewhere"], json!(true));
+        assert!(answer["search_account_error"].is_null());
     }
 
     #[test]

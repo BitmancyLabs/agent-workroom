@@ -32,6 +32,7 @@ fn facts() -> Facts {
         each_project: BTreeMap::new(),
         intake: vec![],
         searches: None,
+        searches_account: None,
         no_sandbox: None,
         names: BTreeMap::new(),
     }

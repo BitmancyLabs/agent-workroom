@@ -815,6 +815,13 @@ fn change(settings: &mut Settings, key: &str, new: Option<&str>) -> ExitCode {
         eprintln!("workroom config: not saved: {why}");
         return ExitCode::FAILURE;
     }
+    let data = home_folder(None, settings).unwrap_or_default();
+    if let Err(why) =
+        crate::engine::searcher::check_search_setting(settings, key, &data, &|_, _| false)
+    {
+        eprintln!("workroom config: not saved: {why}");
+        return ExitCode::FAILURE;
+    }
     match settings.save() {
         Ok(path) => {
             match new {

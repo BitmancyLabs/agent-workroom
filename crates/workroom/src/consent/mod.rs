@@ -85,6 +85,9 @@ pub struct Facts {
     /// Where the web searches go that Workroom makes for an agent (`web.search`): the service and its place, in words.
     /// None when they are off. Another service is another place that gets their words, so it asks again.
     pub searches: Option<String>,
+    /// The account id when `searches` is one of the person's accounts; kept out of `to_json` so only who chooses an
+    /// account sees the plan line and re-accepts, and `names` gives the label without re-asking on rename.
+    pub searches_account: Option<String>,
     /// What may run with no sandbox, as the settings and this computer's organizations have it; none when nothing may,
     /// and then the text says nothing of it and an acceptance does not hold it.
     pub no_sandbox: Option<Open>,
@@ -243,6 +246,7 @@ impl Facts {
             each_project: BTreeMap::new(),
             intake: vec![],
             searches: None,
+            searches_account: None,
             no_sandbox: None,
             names: BTreeMap::new(),
         }
@@ -301,6 +305,10 @@ impl Facts {
     /// With where an agent's web searches go, as `web.search` says.
     pub fn with_searches(mut self, service: Option<&crate::web::Service>) -> Facts {
         self.searches = service.map(crate::web::Service::said);
+        self.searches_account = match service {
+            Some(crate::web::Service::Account(id)) => Some(id.clone()),
+            _ => None,
+        };
         self
     }
 

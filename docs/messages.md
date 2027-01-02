@@ -85,6 +85,7 @@ Where searches go is **Settings, Network, Web searches go to** (`web.search`):
 | `exa` (default) | [Exa](https://exa.ai)'s hosted search, `mcp.exa.ai`: no key, free up to a limit of its own |
 | `parallel` | [Parallel](https://parallel.ai)'s hosted search, `mcp.parallel.ai`: the same |
 | `searxng` | Your own [SearXNG](https://docs.searxng.org) server, at `web.searxng`, such as `http://127.0.0.1:8888`. Its own settings file must list `json` under `search: formats:` |
+| `account` | One of your Claude Code accounts, at `web.account`: search words go to its company, each search takes a little of its plan, and paid extra use is never used |
 | `off` | Nowhere: agents get `read_web_page` only |
 
 "Before you start" names the service and asks again when it changes. When a service refuses, the agent and you are told

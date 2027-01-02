@@ -495,6 +495,7 @@ RULES = [
     (APP + "views/settings/controls.tsx", "page:settings-search page:check-fix page:quick-check page:task-setup page:after-finish page:network"),
     (APP + "views/settings/ProjectSettingsDialog.tsx", "page:settings-search page:check-fix page:quick-check page:task-setup page:after-finish page:network"),
     (APP + "views/settings/SettingsDialog.tsx", "page:settings-search"),
+    (APP + "views/settings/SearchAccount.tsx", "page:search-account page:settings-search"),
     (APP + "views/settings/bothWindows.tsx", "page:settings-search page:network page:task-setup"),
     (APP + "views/settings/Reach.tsx", "page:settings-search"),
     (APP + "views/settings/CommandCards.tsx", "page:task-setup page:after-finish page:settings-search"),

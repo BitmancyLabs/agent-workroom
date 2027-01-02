@@ -89,7 +89,180 @@ fn refused(usage: &Value, name: &str, now: i64) -> Option<Failed> {
     )
 }
 
+/// The name of an account or agent kind from `agents`, as a person reads it.
+pub(crate) fn name_in(agents: &crate::settings::Agents, id: &str) -> String {
+    if let Some(a) = agents.account(id) {
+        return a.name();
+    }
+    if agents.every.id == id {
+        return agents.name_of(&agents.every);
+    }
+    AgentKind::ALL
+        .iter()
+        .find(|k| k.word() == id)
+        .map_or_else(|| id.to_string(), |k| k.name().to_string())
+}
+
+/// Whether `agent` (`id`) itself may search, with no task, turn or moment in question.
+/// Both `may_search` and the places that choose an account call this, so the reasons stay in one place.
+fn check_account(
+    agents: &crate::settings::Agents,
+    agent: &AgentEntry,
+    id: &str,
+    is_this_page: &dyn Fn(&str, u16) -> bool,
+) -> Result<(), String> {
+    let name = name_in(agents, id);
+    if agent.kind != AgentKind::Claude {
+        return Err(format!(
+            "{name} can't search: it isn't Claude Code, so it can't be held to searching only"
+        ));
+    }
+    if agent.server.as_ref().is_some_and(|s| s.api().is_some()) {
+        return Err(format!(
+            "{name} can't search: it uses an API key, so every search would be billed"
+        ));
+    }
+    if agent.server.is_some() {
+        return Err(format!(
+            "{name} can't search: it uses a model server, not a Claude Code sign-in"
+        ));
+    }
+    let added = agents.account(id);
+    // An "always allow" for it would outlive a move of the sign-in it falls back on (`taken_up.rs`).
+    if added.is_some_and(|a| a.login_dir.is_none()) {
+        return Err(format!(
+            "{name} has no login folder of its own, so it has the program's own sign-in. For that one the account to \
+             choose is `claude`"
+        ));
+    }
+    if let Some(why) = agent.program_problem() {
+        return Err(why);
+    }
+    if !agent.login_file.as_ref().is_some_and(|f| f.exists()) {
+        return Err(format!("{name} is not signed in"));
+    }
+    // The program says how much is used of the plan it is signed in to by itself, and of no other file's.
+    let told_of = match std::env::var_os("CLAUDE_CONFIG_DIR") {
+        Some(dir) => Some(Path::new(&dir).join(".credentials.json")),
+        None => taken_up::usual_sign_in(agent.user_home.as_deref()),
+    };
+    if added.is_none() && agent.login_file != told_of {
+        return Err(format!(
+            "{name} signs in here from another file than the program does by itself (agent.login_file, or \
+             CLAUDE_CONFIG_DIR where Workroom runs). How much of that plan is used can't be found out, so \
+             nothing is searched with it"
+        ));
+    }
+    let mut places = agent.egress.iter().chain(&agent.commands_egress);
+    if places.any(|(host, port)| is_this_page(host, *port)) {
+        return Err(format!(
+            "The network list of {name} names Workroom's own page"
+        ));
+    }
+    Ok(())
+}
+
+const TURNED_OFF: &str = "is turned off in agent.kinds, so it can't be chosen to search";
+
+/// Whether the account `id` in `agents` may be chosen to search, across organizations.
+pub(crate) fn check_account_id(
+    agents: &crate::settings::Agents,
+    id: &str,
+    is_this_page: &dyn Fn(&str, u16) -> bool,
+) -> Result<(), String> {
+    let name = name_in(agents, id);
+    let Some(agent) = agents.of_kind(&agents.chats, id) else {
+        if agents.account(id).is_some() || id == AgentKind::Claude.word() {
+            return Err(format!("{name} {TURNED_OFF}"));
+        }
+        return Err(format!(
+            "No account named {name} exists anymore. Choose another in Workroom's settings (web.search)"
+        ));
+    };
+    check_account(agents, agent, id, is_this_page)
+}
+
+/// Check `web.search` / `web.account` in `settings` (after `key` was written) against [`check_account_id`].
+pub(crate) fn check_search_setting(
+    settings: &crate::settings::Settings,
+    key: &str,
+    data: &Path,
+    is_this_page: &dyn Fn(&str, u16) -> bool,
+) -> Result<(), String> {
+    if !matches!(
+        key,
+        crate::settings::WEB_SEARCH | crate::settings::WEB_ACCOUNT
+    ) {
+        return Ok(());
+    }
+    let id = if key == crate::settings::WEB_ACCOUNT {
+        settings
+            .get(crate::settings::WEB_ACCOUNT)
+            .map(|(v, _)| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    } else {
+        None
+    }
+    .or_else(|| match settings.searches() {
+        Some(Service::Account(id)) => Some(id),
+        _ => None,
+    });
+    let Some(id) = id else {
+        return Ok(());
+    };
+    let agents = crate::settings::Agents::of(settings, crate::paths::user_home().as_deref(), data)?;
+    check_account_id(&agents, &id, is_this_page)
+}
+
 impl Engine {
+    /// What passes by itself for an eligible search account (a rest, a recent limit, a kept share, a budget), to show
+    /// beside it without greying it out. Reads kept `account_use` rows only; never starts a program.
+    pub(in crate::engine) fn search_account_note(&self, id: &str) -> Option<String> {
+        let name = self.account_name(id);
+        if let Some((until, _)) = self.resting(id) {
+            return Some(format!(
+                "{name} has reached its usage limit. It rests until {}",
+                rest::when(until)
+            ));
+        }
+        let now = crate::clock::clock();
+        let rows = self
+            .db(|c| {
+                db::rows(
+                    c,
+                    "SELECT name, model, used, resets, seen FROM account_use WHERE account = ?1 AND seen >= ?2",
+                    params![id, now - MOST_AGE],
+                )
+            })
+            .ok()
+            .unwrap_or_default();
+        if let Some(seen) = rows.first().and_then(|r| r["seen"].as_i64()) {
+            let quotas: Vec<Value> = rows
+                .iter()
+                .map(|r| {
+                    let mut q = json!({"name": r["name"], "used_percent": r["used"]});
+                    if let Some(m) = r["model"].as_str().filter(|m| !m.is_empty()) {
+                        q["for"] = json!({"model": m});
+                    }
+                    if let Some(t) = r["resets"]
+                        .as_i64()
+                        .filter(|&t| t > 0)
+                        .and_then(|t| jiff::Timestamp::from_second(t).ok())
+                    {
+                        q["resets"] = json!(t.to_string());
+                    }
+                    q
+                })
+                .collect();
+            if let Some(failed) = refused(&json!({"given": seen, "quotas": quotas}), &name, now) {
+                return Some(failed.why);
+            }
+        }
+        self.kept_back(id, MODEL)
+            .map(|k| k.no_search(&name))
+            .or_else(|| self.account_budget_over(id))
+    }
+
     /// The account as it would search now, and what the search counts as; or why it may not, in words.
     pub(in crate::engine) fn may_search(
         &self,
@@ -97,43 +270,30 @@ impl Engine {
     ) -> Result<(AgentEntry, Turn, i64), Failed> {
         let (id, name) = (of.account, self.account_name(of.account));
         let cannot = |why: String| Failed::from(format!("{}. {CHOOSE}", why.trim_end_matches('.')));
-        let agent = self.agent_of_task_as(of.task_id, Some(id));
-        let agent = agent.map_err(|e| cannot(e.text))?;
-        if agent.kind != AgentKind::Claude || agent.server.is_some() {
-            return Err(cannot(format!(
-                "{name} can't search: only Claude Code with a sign-in of its own can, and never with a key"
-            )));
-        }
         let agents = self.agents();
-        let added = agents.account(id);
-        // An "always allow" for it would outlive a move of the sign-in it falls back on (`taken_up.rs`).
-        if added.is_some_and(|a| a.login_dir.is_none()) {
-            let why = "has no login folder of its own, so it has the program's own sign-in. For that one the account to \
-                       choose is `claude`";
-            return Err(cannot(format!("{name} {why}")));
+        if agents.account(id).is_none() && id != AgentKind::Claude.word() {
+            return Err(cannot(format!("No account named {name} exists anymore")));
         }
-        if let Some(why) = agent.program_problem() {
-            return Err(cannot(why));
+        let task = self.task(of.task_id).map_err(|e| cannot(e.text))?;
+        let project = self.project(task.project_id).map_err(|e| cannot(e.text))?;
+        if self.agent_of_kind(project.folder(), id).is_none() {
+            let org = agents.org_of(project.folder());
+            return Err(cannot(if !agents.may_use(id, org) {
+                format!("{name} is not allowed for this organization, so it can't search here")
+            } else if agents.of_kind(&agents.chats, id).is_some() {
+                format!(
+                    "{name} is not among the agents of this project, so it can't search here. \
+                     Choose another account, or add `{id}` to agent.kinds in a terminal \
+                     (workroom config set agent.kinds, keeping what is already listed)"
+                )
+            } else {
+                format!("{name} {TURNED_OFF}")
+            }));
         }
-        if !agent.login_file.as_ref().is_some_and(|f| f.exists()) {
-            return Err(cannot(format!("{name} is not signed in")));
-        }
-        // The program says how much is used of the plan it is signed in to by itself, and of no other file's.
-        let told_of = match std::env::var_os("CLAUDE_CONFIG_DIR") {
-            Some(dir) => Some(Path::new(&dir).join(".credentials.json")),
-            None => taken_up::usual_sign_in(agent.user_home.as_deref()),
-        };
-        if added.is_none() && agent.login_file != told_of {
-            let why = "signs in here from another file than the program does by itself (agent.login_file, or \
-                       CLAUDE_CONFIG_DIR where Workroom runs). How much of that plan is used can't be found out, so \
-                       nothing is searched with it";
-            return Err(cannot(format!("{name} {why}")));
-        }
-        let mut places = agent.egress.iter().chain(&agent.commands_egress);
-        if places.any(|(host, port)| self.is_this_page(host, *port)) {
-            let why = format!("The network list of {name} names Workroom's own page");
-            return Err(cannot(why));
-        }
+        let agent = self
+            .agent_of_task_as(of.task_id, Some(id))
+            .map_err(|e| cannot(e.text))?;
+        check_account(&agents, &agent, id, &|h, p| self.is_this_page(h, p)).map_err(cannot)?;
         if let Some((until, _)) = self.resting(id) {
             let when = rest::when(until);
             let why = format!("{name} has reached its usage limit. It rests until {when}");

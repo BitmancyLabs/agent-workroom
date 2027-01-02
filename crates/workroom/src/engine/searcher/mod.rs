@@ -15,6 +15,8 @@
 //! Area: Project setup.
 
 mod answer;
+#[cfg(test)]
+mod choose_tests;
 mod claude;
 mod may;
 mod run;
@@ -24,6 +26,7 @@ use super::*;
 use crate::budgets::Reported;
 use answer::Answer;
 pub(super) use may::Search;
+pub(crate) use may::{check_account_id, check_search_setting, name_in};
 pub(super) use run::{MakesRoom, Room};
 
 /// The longest line read, and the most of a program's whole output. A real answer is about 10 kB in all.
