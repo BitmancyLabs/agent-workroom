@@ -142,6 +142,10 @@ def agent_pause_left(base, others):
     check(sum("your-words" in x["prompt"] for x in h.task(wrote)["turns"]) == 1, "what you had written is still there after a move by hand, and goes")
 
     # With a start of its step behind it, the stopped turn is cut again by a restart, then by a limit.
+    def followed_still(t):
+        with contextlib.closing(sqlite3.connect(h.home / "workroom.db", timeout=10)) as con:
+            return "ended" in json.loads(con.execute("SELECT flow FROM tasks WHERE id = ?", (t,)).fetchone()[0] or "{}")
+
     def two(title, prompt):
         """An item with a stopped turn and another start of its step behind it."""
         w.says_at("work", prompt)
@@ -153,6 +157,9 @@ def agent_pause_left(base, others):
         w.ran(t, "work-begun")
         w.pause()
         w.held(t)
+        # Until the end of its turn is taken up, a blocker that ends counts as one that ended while the turn ran: then the
+        # second start comes only after the stopped turn.
+        until(lambda: not followed_still(t), "the end of the stopped turn to be taken up")
         w.says_at("work", "say second-ran\noutcome done")
         h.ok("POST", f"/api/tasks/{first}/discard")
         until(lambda: t in [x["task"] for x in w.view()["waiting"]], "the second start to wait")
