@@ -26,6 +26,7 @@ fn facts() -> Facts {
         rules: rules_facts(&Rules::default()),
         projects: vec![],
         choices: vec![],
+        chosen: BTreeMap::new(),
         new_work: None,
         mcp: vec![],
         mcp_users: BTreeMap::new(),

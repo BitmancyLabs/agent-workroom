@@ -434,6 +434,29 @@ fn an_acceptance_from_before_commands_lost_the_network_holds_until_a_place_is_op
     }
 }
 
+fn choice_agent(kind: AgentKind, id: &str, egress: &[(&str, u16)], rules: Rules) -> AgentEntry {
+    let program = format!("/usr/local/bin/{}", kind.word());
+    AgentEntry {
+        id: id.into(),
+        kind,
+        args: kind.acp_args().iter().map(|s| (*s).into()).collect(),
+        program: program.clone().into(),
+        program_named: program.into(),
+        login_file: None,
+        egress: egress.iter().map(|(h, p)| ((*h).into(), *p)).collect(),
+        commands_egress: vec![],
+        extra_ro: vec![],
+        tools: vec![],
+        user_home: None,
+        rules,
+        kept: vec![],
+        server: None,
+        mcp: vec![],
+        hermes: None,
+        pi: None,
+    }
+}
+
 #[test]
 fn a_project_may_take_away_but_not_add_without_asking() {
     // No sign-in file here, so a project's agent is shown none either.
@@ -441,30 +464,12 @@ fn a_project_may_take_away_but_not_add_without_asking() {
         sign_in: None,
         ..facts()
     };
-    let agent = |egress: Vec<(&str, u16)>, commands| AgentEntry {
-        id: "claude".into(),
-        kind: AgentKind::Claude,
-        args: vec![],
-        program: "/usr/local/bin/claude".into(),
-        program_named: "/usr/local/bin/claude".into(),
-        login_file: None,
-        egress: egress
-            .into_iter()
-            .map(|(h, p)| (h.to_string(), p))
-            .collect(),
-        commands_egress: vec![],
-        extra_ro: vec![],
-        tools: vec![],
-        user_home: None,
-        rules: Rules {
+    let agent = |egress: Vec<(&str, u16)>, commands| {
+        let rules = Rules {
             commands,
             ..Rules::default()
-        },
-        kept: vec![],
-        server: None,
-        mcp: vec![],
-        hermes: None,
-        pi: None,
+        };
+        choice_agent(AgentKind::Claude, "claude", &egress, rules)
     };
     let own = |keys: &[&'static str]| {
         BTreeMap::from([(
@@ -537,6 +542,213 @@ fn a_project_may_take_away_but_not_add_without_asking() {
             &["rules.commands"]
         )
     ));
+}
+
+fn with_pc(ps: &[(&str, AgentEntry, &'static str)], cs: &[(&str, AgentEntry)]) -> Facts {
+    let (mut agents, mut own, mut choices) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
+    for (d, a, k) in ps {
+        agents.insert((*d).into(), a.clone());
+        own.insert((*d).into(), vec![(*k, String::new())]);
+    }
+    for (d, a) in cs {
+        choices.insert(((*d).into(), a.id.clone()), a.clone());
+    }
+    Facts {
+        sign_in: None,
+        ..facts()
+    }
+    .with_projects(&agents, &own)
+    .with_choices(&choices)
+}
+
+fn rule_with(f: impl FnOnce(&mut Rules)) -> Rules {
+    let mut r = Rules::default();
+    f(&mut r);
+    r
+}
+
+fn last_of(f: &Facts) -> Last {
+    Last {
+        action: "consent.accept".into(),
+        ts: 1,
+        hash: hash(f),
+        version: VERSION,
+        facts: f.to_json(),
+    }
+}
+
+#[test]
+fn a_projects_first_own_setting_keeps_an_accepted_second_agent() {
+    use agent::rules::Answer::{Ask, Deny};
+    let api = ("api.anthropic.com", 443);
+    let extra = ("extra.example", 443);
+    let cl = |r| choice_agent(AgentKind::Claude, "claude", &[api], r);
+    let cop = || {
+        choice_agent(
+            AgentKind::Copilot,
+            "copilot",
+            &[("api.githubcopilot.com", 443)],
+            Rules::default(),
+        )
+    };
+    let deny = rule_with(|r| r.other_tools = Deny);
+    let ask = rule_with(|r| r.commands = Ask);
+    let plain_f = with_pc(&[], &[("", cop())]);
+    let plain = last_of(&plain_f);
+    let c2 = [("", cop()), ("/srv/one", cop())];
+    let p_deny = ("/srv/one", cl(deny.clone()), "rules.other_tools");
+    let one_deny = with_pc(std::slice::from_ref(&p_deny), &c2);
+    let one_ask = with_pc(&[("/srv/one", cl(ask), "rules.commands")], &c2);
+    let two_deny = with_pc(
+        &[p_deny.clone(), ("/srv/two", cl(deny), "rules.other_tools")],
+        &[("", cop()), ("/srv/one", cop()), ("/srv/two", cop())],
+    );
+    let team = |e: &[(&str, u16)]| choice_agent(AgentKind::Claude, "team", e, Rules::default());
+    let acct_plain = last_of(&with_pc(&[], &[("", team(&[api, extra]))]));
+    let acct_one = with_pc(
+        &[p_deny],
+        &[("", team(&[api, extra])), ("/srv/one", team(&[api]))],
+    );
+    // g, h, i, l fail before this change; j stays accepted.
+    assert!(accepts(Some(&plain), &one_deny), "g");
+    assert!(accepts(Some(&plain), &one_ask), "h");
+    assert!(accepts(Some(&plain), &two_deny), "i");
+    assert!(accepts(Some(&last_of(&one_ask)), &plain_f), "j");
+    assert!(accepts(Some(&acct_plain), &acct_one), "l");
+    // f. An acceptance JSON exactly as written before this change (sentences only) still covers both.
+    let old_json: Value = serde_json::from_str(concat!(
+        r#"{"kind":"claude","program":"/usr/local/bin/claude","args":null,"network":["api.anthropic.com:443"],"#,
+        r#""commands_egress":[],"data":"/srv/workroom","tools":[],"extra_ro":[],"sign_in":null,"sign_in_none":false,"#,
+        r#""rules":["edits=ask","commands=ask","other_tools=ask","read_commands=allow"],"projects":[],"#,
+        r#""choices":["GitHub Copilot CLI: /usr/local/bin/copilot; no sign-in file; connects only to api.githubcopilot.com:443"],"#,
+        r#""new_work":null,"each_project":{},"intake":[],"searches":null,"mcp":[]}"#,
+    )).unwrap();
+    assert_eq!(old_json, plain.facts, "f matches current JSON");
+    let old = Last {
+        facts: old_json,
+        ..plain
+    };
+    assert!(
+        accepts(Some(&old), &plain_f) && accepts(Some(&old), &one_deny),
+        "f"
+    );
+}
+
+#[test]
+fn a_projects_second_agent_that_differs_or_widens_asks_again() {
+    let cop_api = ("api.githubcopilot.com", 443);
+    let extra = ("extra.example", 443);
+    let cl = |r| {
+        choice_agent(
+            AgentKind::Claude,
+            "claude",
+            &[("api.anthropic.com", 443)],
+            r,
+        )
+    };
+    let cop = |e: &[(&str, u16)]| choice_agent(AgentKind::Copilot, "copilot", e, Rules::default());
+    let with_one = |dir, p| {
+        with_pc(
+            &[(dir, cl(Rules::default()), "rules.other_tools")],
+            &[("", cop(&[cop_api])), (dir, p)],
+        )
+    };
+    let asks = |last: &Last, now: &Facts, label| {
+        let s = status_of(Some(last), now);
+        let c = s["changed"].as_array().unwrap();
+        assert!(
+            s["accepted"] == false && c.iter().any(|x| x == "the other agents a task can run"),
+            "{label}: {c:?}"
+        );
+    };
+    let plain = last_of(&with_pc(&[], &[("", cop(&[cop_api]))]));
+    let other_prog = || {
+        let mut a = cop(&[cop_api]);
+        a.program = "/usr/local/bin/other".into();
+        a.program_named = a.program.clone();
+        a
+    };
+    // a. Wider network; b. Another program or sign-in file; c. No accepted line for this agent.
+    asks(&plain, &with_one("/srv/one", cop(&[cop_api, extra])), "a");
+    asks(&plain, &with_one("/srv/one", other_prog()), "b program");
+    let dir = scratch("choice-sign-in");
+    let login = dir.join("creds.json");
+    std::fs::write(&login, "{}").unwrap();
+    let mut with_login = cop(&[cop_api]);
+    with_login.login_file = Some(login);
+    asks(&plain, &with_one("/srv/one", with_login), "b sign-in");
+    let _ = std::fs::remove_dir_all(dir);
+    let agy = choice_agent(
+        AgentKind::Antigravity,
+        "antigravity",
+        &[extra],
+        Rules::default(),
+    );
+    asks(&plain, &with_one("/srv/one", agy.clone()), "c");
+    // New agent offered both without a place and in a project getting its first own setting.
+    let agy_both = with_pc(
+        &[("/srv/one", cl(Rules::default()), "rules.other_tools")],
+        &[
+            ("", cop(&[cop_api])),
+            ("/srv/one", cop(&[cop_api])),
+            ("", agy.clone()),
+            ("/srv/one", agy),
+        ],
+    );
+    asks(&plain, &agy_both, "c both");
+    // Different words to start the agent (`agent.args`).
+    let mut other_args = cop(&[cop_api]);
+    other_args.args.push("--yolo".into());
+    asks(&plain, &with_one("/srv/one", other_args), "args");
+    // e. Crafted folder or id names never make two different agents look the same.
+    for fake_dir in ["/srv/x: runs /usr/local/bin/other", "/srv/a in /srv/b"] {
+        asks(&plain, &with_one(fake_dir, other_prog()), "e folder");
+    }
+    let tc = |id| choice_agent(AgentKind::Copilot, id, &[cop_api], Rules::default());
+    let tp = last_of(&with_pc(&[], &[("", tc("team in /srv/one"))]));
+    let ts = [("", tc("team in /srv/one")), ("/srv/one", tc("team"))];
+    let tn = with_pc(
+        &[("/srv/one", cl(Rules::default()), "rules.other_tools")],
+        &ts,
+    );
+    asks(&tp, &tn, "e");
+    // k. A project that already had own settings when accepted, with fewer places: widening asks.
+    let own = |pe| {
+        with_pc(
+            &[("/srv/own", cl(Rules::default()), "rules.commands")],
+            &[("", cop(&[cop_api, extra])), ("/srv/own", cop(pe))],
+        )
+    };
+    asks(&last_of(&own(&[cop_api])), &own(&[cop_api, extra]), "k");
+}
+
+#[test]
+fn a_projects_first_looser_setting_asks_with_or_without_a_second_agent() {
+    let (api, cop_api) = (("api.anthropic.com", 443), ("api.githubcopilot.com", 443));
+    let cl = |e: &[(&str, u16)], r| choice_agent(AgentKind::Claude, "claude", e, r);
+    let cop = || choice_agent(AgentKind::Copilot, "copilot", &[cop_api], Rules::default());
+    let edits = cl(&[api], rule_with(|r| r.edits = agent::rules::Answer::Allow));
+    let mut tool = cl(&[api], Rules::default());
+    tool.tools = vec!["/opt/node".into()];
+    let place = cl(&[api, ("example.com", 443)], Rules::default());
+    let two = [("", cop()), ("/srv/one", cop())];
+    // d. Each looser first own setting asks, without and with a second agent, and does not blame choices.
+    for (n, label) in [(0, "alone"), (1, "with second")] {
+        let plain = last_of(&with_pc(&[], &two[..n]));
+        for (agent, key) in [
+            (edits.clone(), "rules.edits"),
+            (tool.clone(), "agent.tools"),
+            (place.clone(), "agent.egress"),
+        ] {
+            let now = with_pc(&[("/srv/one", agent, key)], &two[..n * 2]);
+            let s = status_of(Some(&plain), &now);
+            assert_eq!(
+                (&s["accepted"], &s["changed"]),
+                (&json!(false), &json!(["the settings of a project"])),
+                "{label} {key}"
+            );
+        }
+    }
 }
 
 #[test]

@@ -162,7 +162,8 @@ How it is kept:
 - When the text changes in a way that matters (a new place on the network list, a new kind of access, a limit that
   goes away), its version goes up and the screen is shown again with the changes marked.
 - The facts in the text are read from the running settings, not written once: the agent program's path, the network
-  list and the data folder are the real ones. If a setting changes one of those facts, the screen is shown again.
+  list and the data folder are the real ones. If a change lets agents do more than was accepted, the screen is shown
+  again; one that only takes away needs no new acceptance.
 - `workroom consent show` prints the text and when it was accepted. `workroom consent withdraw` puts the screen back
   and stops new tasks until it is accepted again. Neither deletes anything.
 - A script can pass `workroom setup --accept VERSION` or `workroom consent accept VERSION`, which work only with the
