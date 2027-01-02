@@ -1,11 +1,15 @@
 // The page's helpers that need no browser, judged here in Node: each file of web-app/src/lib named below is made
 // JavaScript with the TypeScript the page is built with, then imported. A file named here imports packages only (from
 // web-app/node_modules, where the JavaScript is written), not other files of the page.
-// fits: crates/workroom/web-app/src/lib/accountForm.ts crates/workroom/web-app/src/lib/accountSave.ts crates/workroom/web-app/src/lib/modelServer.ts crates/workroom/web-app/src/lib/agentDraft.ts crates/workroom/web-app/src/lib/agentRuns.ts
+// fits: crates/workroom/web-app/src/lib/accountForm.ts crates/workroom/web-app/src/lib/accountSave.ts crates/workroom/web-app/src/lib/modelServer.ts crates/workroom/web-app/src/lib/agentDraft.ts crates/workroom/web-app/src/lib/agentRuns.ts crates/workroom/web-app/src/lib/searches.ts
 //   node web-lib.mjs                       (after `npm ci` in crates/workroom/web-app)
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+// `same`: for a value that may hold an account's id. Node adds the compared values to a message of `assert.deepEqual`
+// and of `assert.equal`, so an id would be printed with it; `assert.ok` prints its message alone.
+import { isDeepStrictEqual } from "node:util";
+const same = (got, want, what) => assert.ok(isDeepStrictEqual(got, want), what);
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { workflowFiles } from "./workflow_files.mjs";
@@ -2122,7 +2126,35 @@ try {
     assert.deepEqual(plain.plainWhy(""), { head: "", more: false });
     assert.deepEqual(plain.plainWhy(undefined), { head: "", more: false });
   });
-  const convo = await load("conversation", { "../lib/ownTools": 'export * from "./ownTools.mjs";', "../lib/words": 'export * from "./words.mjs";', "../lib/figures": "export const cost = () => \"\";", "../lib/plain": 'export * from "./plain.mjs";' }, "src/task");
+  // A search that goes through one of the person's accounts (lib/searches.ts): what the tool's name says of it, and the
+  // words its card is made of. Its name is "web search through the account ID", the id holding no space.
+  const finds = await load("searches");
+  const NOT_A_SEARCH = [["an id that never comes", "web search through the account "], ["accounts, not one",
+    "web search through the accounts x"], ["a capital W", "Web search through the account x"], ["a tool the person added",
+    "mcp__x__web search through the account y"], ["no tool at all", undefined], ["the empty name", ""], ["nothing", null], ["a number", 7]];
+  check("a search through an account is told from a search of the web, and from no search at all", () => {
+    same(finds.searchOf("WebSearch"), { account: null }, "case 1");
+    same(finds.searchOf("web search through the account claude"), { account: "claude" }, "case 2");
+    same(finds.searchOf("web search through the account work-2"), { account: "work-2" }, "case 3");
+    for (const [what, name] of NOT_A_SEARCH) same(finds.searchOf(name), null, what);
+  });
+  check("a search's card says it wants to search the web, and an account's names the account it goes through", () => {
+    same(finds.searchWords({ account: null }), ["wants to search the web", "search the web"], "case 1");
+    // Cases 2 and 3: the words of `searchOf`, as `askTitle` gives them.
+    for (const [n, id] of [[2, "claude"], [3, "work-2"]]) {
+      same(finds.searchWords(finds.searchOf(`web search through the account ${id}`)),
+        ["wants to search the web", `search the web through the account ${id}`], `case ${n}`);
+    }
+  });
+  const convo = await load("conversation", { "../lib/ownTools": 'export * from "./ownTools.mjs";', "../lib/words": 'export * from "./words.mjs";', "../lib/searches": 'export * from "./searches.mjs";', "../lib/figures": "export const cost = () => \"\";", "../lib/plain": 'export * from "./plain.mjs";' }, "src/task");
+  check("a search of the web says the same whatever account it goes through", () => {
+    // One message of its own for each, naming only the case: `same`, so that the words it fell back on are not printed.
+    const said = ["Searched the web for “x”", "searching the web", "web"];
+    for (const [n, tool] of [[1, "WebSearch"], [2, "web search through the account work-2"]]) {
+      const s = convo.stepWords(tool, { query: "x" });
+      same([s.done, s.doing, s.cat], said, `case ${n}`);
+    }
+  });
   check("a check that could not run says its reason's line, and keeps the whole reason for Details", () => {
     const blocks = convo.buildConversation([{ id: 1, kind: "check", ts: 10, data: { state: "error", by: "workroom", why: dump, command: "make ci", head: "eef0431", duration_ms: 40200 } }], {}, undefined, { task: 19, project: 1 });
     const c = blocks.find((b) => b.t === "check");

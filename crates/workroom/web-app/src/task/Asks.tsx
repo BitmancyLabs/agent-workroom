@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { act, api, takenOut } from "../lib/api";
 import { agentName, capital, COMMAND_TOOLS, commandIn, finishWaits, local, ordinal } from "../lib/words";
 import { ago, useNow } from "../lib/time";
+import { searchOf, searchWords } from "../lib/searches";
 import { saidPlain, sentWords, ServiceAsk } from "./ServiceAsk";
 import { writtenOut } from "../lib/unseen";
 import { CUT, Exactly, Fold, Says, SaysOut, type Shown } from "./WaitCard";
@@ -42,7 +43,8 @@ export function askTitle(p: any): [string, string] {
   if (p.tool === "Write") return ["wants to write a file", "change files"];
   if (CHANGE_TOOLS.includes(p.tool)) return ["wants to change a file", "change files"];
   if (["WebFetch", "acp:fetch"].includes(p.tool)) return ["wants to read a web page", "read web pages"];
-  if (p.tool === "WebSearch") return ["wants to search the web", "search the web"];
+  const search = searchOf(p.tool);
+  if (search) return searchWords(search);
   if (p.tool === UNNAMED) return ["wants to do something Workroom has no name for", "do things Workroom has no name for"];
   // A tool the person added, by its own name and the one they gave where it comes from (`mcp__ID__TOOL`).
   const added = /^mcp__([a-z0-9-]+?)__(.+)$/.exec(String(p.tool));
@@ -53,7 +55,8 @@ export function askTitle(p: any): [string, string] {
 // nothing is left out), and, when Workroom does it for the agent, where the words go or who reads the address.
 export function webAsk(p: any): { text: string; note: string } | null {
   const i = p.input ?? {};
-  const main = p.tool === "WebSearch" ? i.query : p.tool === "WebFetch" ? i.url : null;
+  const search = searchOf(p.tool);
+  const main = search ? i.query : p.tool === "WebFetch" ? i.url : null;
   if (typeof main !== "string" || !main) return null;
   const known = ["query", "url", "results", "goes_to", "read_by"];
   const rest = Object.entries(i).filter(([k]) => !known.includes(k)).map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`);
