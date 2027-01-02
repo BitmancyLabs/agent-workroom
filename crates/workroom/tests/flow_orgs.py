@@ -299,7 +299,7 @@ def orgs(base, others):
         items = lambda part: {r["item"] for r in used(part)}
         check(items("&workspace=marketing") == {poster} and used("&workspace=marketing")[0]["cost_usd"] == 0.25 and items("&workspace=-") and poster not in items("&workspace=-")
               and items("&workspace=-") | {poster} == items("") == items("&workspace="), "usage can be asked for one workspace, and for the projects in none", str([used(p) for p in ("&workspace=marketing", "&workspace=-", "")])[:900])
-        wrong = [h.call("GET", f"/api/usage?by=item&{q}") for q in ("org=newsroom&workspace=tea", "org=newsroom&workspace=nobody", "workspace=marketing")]
+        wrong = [h.call("GET", f"/api/usage?by=item&since=2020-01-01&{q}") for q in ("org=newsroom&workspace=tea", "org=newsroom&workspace=nobody", "workspace=marketing")]
         check([s for s, _ in wrong] == [404, 404, 400] and wrong[0][1]["error"].replace("tea", "nobody") == wrong[1][1]["error"],
               "another organization's workspace is refused as one that is not there, and one with no organization is not guessed", str(wrong))
         # The command line does it for a project, with the same refusals.

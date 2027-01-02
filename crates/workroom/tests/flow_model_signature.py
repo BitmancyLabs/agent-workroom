@@ -113,7 +113,7 @@ def model_signature(base, others):
         v = answer_all(h, t)
         check(says(v)[-1:] == ["done"] and results(v) == [False] * 10 and len(server.asked) == 11,
               "ten answers in a row with a signed tool call: each call goes back with its signature, and the turn goes on to its end", last(v))
-        used = next((x for x in h.ok("GET", "/api/usage?by=item")["usage"] if x["item"] == t), {})
+        used = next((x for x in h.ok("GET", "/api/usage?by=item&since=2020-01-01")["usage"] if x["item"] == t), {})
         check([used.get(k) for k in ("input_tokens", "output_tokens")] == [11 * 40, 11 * 20],
               "the turn's tokens are the ones the server said, with the thinking that only its total has", str(used))
         check("thought_signature" not in json.dumps(v) and "extra_content" not in json.dumps(v), "the signature is not shown")

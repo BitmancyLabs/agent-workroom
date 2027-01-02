@@ -301,7 +301,7 @@ try {
   }
   sent.length = 0;
   for (const org of ["default", LAB]) {
-    for (const p of ["state", "tasks", "rooms", "goals", "schedules", "hooks", "mcp", "accounts", `accounts/${OF[org].word}-login/users`, "orgs", "requests", "settings", "agent-programs", "program-runs", "abilities", "track-record", "restart", "doctor", "notices", "budgets", "usage?by=item", "record?limit=2000"])
+    for (const p of ["state", "tasks", "rooms", "goals", "schedules", "hooks", "mcp", "accounts", `accounts/${OF[org].word}-login/users`, "orgs", "requests", "settings", "agent-programs", "program-runs", "abilities", "track-record", "restart", "doctor", "notices", "budgets", "usage?by=item&since=2020-01-01", "record?limit=2000"])
       sent.push({ what: `/api/${p}`, org, text: JSON.stringify(await get(`/api/${p}${p.includes("?") ? "&" : "?"}org=${org}`)) });
     const found = spilled(org, OF[org].other);
     ok(!found.length, `nor does any list for ${OF[org].name}, asked for by a program`, found.join("\n"));

@@ -42,7 +42,7 @@ def cut_use(base, others):
 
     def cut():
         """a turn cut midway, by a restart and by a stop, keeps what it had used, and a budget counts it"""
-        h.ok("POST", "/api/budgets", {"id": "team", "scope": "org:default", "measure": "usd", "limit": 1.2, "period": "month", "tz": "UTC"})
+        h.ok("POST", "/api/budgets", {"id": "team", "scope": "org:default", "measure": "usd", "limit": 1.2, "period": "total"})
         t = h.new_task(p, CUT.format("stopped is done"), title="Stopped", start=True)
         counted(t)
         v = h.task(t)
