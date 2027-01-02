@@ -30,7 +30,7 @@ try {
   if (PART === "usage-tools") {
   // A budget of each item, before any turn has run: there is no item to let past it, so its menu offers no "Allow
   // more turns" (which could only have sent item 0).
-  await post("/api/budgets", { id: "each-item", scope: "item", measure: "turns", limit: "5", period: "day" });
+  await post("/api/budgets", { id: "each-item", scope: "item", measure: "turns", limit: "5", period: "total" });
   await w.open("usage");
   await b.wait("#budget-list li[data-budget=each-item]", 20000);
   await budgetMenu("each-item");

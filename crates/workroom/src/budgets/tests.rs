@@ -690,6 +690,119 @@ fn a_budget_adds_up_what_its_turns_reported_in_its_period_and_nothing_else() {
 }
 
 #[test]
+fn at_the_turn_of_a_year_each_period_counts_the_turns_that_started_in_it() {
+    let conn = meter();
+    let turns = |zone: &str, period: &str, now: i64| {
+        let mut t = text("org:acme", "turns", "10", period);
+        t.tz = zone.into();
+        let b = Budget::parse("b", &t).unwrap();
+        status(&conn, &b, None, now, &nowhere()).unwrap().turns
+    };
+    let (old, new) = (
+        at("2026-12-31T23:59:50+00:00[UTC]"),
+        at("2027-01-01T00:00:05+00:00[UTC]"),
+    );
+    let midnight = at("2027-01-01T00:00:00+00:00[UTC]");
+    let all = |zone: &str, now: i64| ["day", "week", "month"].map(|p| turns(zone, p, now));
+    ran(
+        &conn,
+        1,
+        1,
+        "acme",
+        "claude",
+        "build",
+        old,
+        Some(1.0),
+        Some(10),
+    );
+    assert_eq!(all("UTC", midnight - 1), [1, 1, 1]);
+    assert_eq!(all("UTC", midnight), [0, 1, 0]);
+    // New York is five hours behind: there it is still December 31.
+    assert_eq!(all("America/New_York", midnight), [1, 1, 1]);
+    // Usage takes `since` as the server does where the question names none: this month's first second.
+    let utc = tz("UTC");
+    let ask = |since: i64, zone: &TimeZone| {
+        usage(&conn, "item", since, zone, None, None, &nowhere()).unwrap()
+    };
+    assert_eq!(
+        ask(bounds(Period::Month, &utc, midnight).unwrap().0, &utc).len(),
+        0
+    );
+    assert_eq!(ask(0, &utc)[0]["turns"], 1);
+    ran(
+        &conn,
+        2,
+        1,
+        "acme",
+        "claude",
+        "build",
+        new,
+        Some(2.0),
+        Some(20),
+    );
+    assert_eq!(all("UTC", midnight + 60), [1, 2, 1]);
+    assert_eq!(all("America/New_York", midnight + 60), [2, 2, 2]);
+    // The days both turns began on: two in UTC, and one in New York, where both are on the 31st.
+    let days = |zone: &str| {
+        usage(&conn, "day", 0, &tz(zone), None, None, &nowhere())
+            .unwrap()
+            .iter()
+            .map(|d| d["day"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(days("UTC"), ["2026-12-31", "2027-01-01"]);
+    assert_eq!(days("America/New_York"), ["2026-12-31"]);
+}
+
+#[test]
+fn a_turn_that_runs_over_midnight_stays_whole_in_the_period_it_started_in() {
+    let conn = meter();
+    let midnight = at("2027-01-01T00:00:00+00:00[UTC]");
+    let t = Turn {
+        task_id: 1,
+        org: "acme".into(),
+        account: "claude".into(),
+        workflow: "build".into(),
+        ..Turn::default()
+    };
+    meter_start(
+        &conn,
+        1,
+        &t,
+        1,
+        "claude",
+        "doing",
+        "person",
+        SAYS_ALL,
+        midnight - 10,
+    )
+    .unwrap();
+    let r = Reported {
+        model: "m".into(),
+        cost_usd: Some(1.0),
+        ..Reported::default()
+    };
+    meter_end(&conn, 1, "done", &r, midnight + 20).unwrap();
+    let spent = |period: &str| {
+        let mut b = text("org:acme", "usd", "10", period);
+        b.tz = "UTC".into();
+        status(
+            &conn,
+            &Budget::parse("b", &b).unwrap(),
+            None,
+            midnight + 60,
+            &nowhere(),
+        )
+        .unwrap()
+        .spent
+    };
+    assert_eq!(
+        (spent("day"), spent("month"), spent("week")),
+        (0.0, 0.0, 1.0)
+    );
+}
+
+#[test]
 fn turns_a_person_allowed_hold_for_the_period_and_the_item_they_were_given_for() {
     let conn = meter();
     let now = at("2026-12-15T10:00:00+00:00[UTC]");

@@ -643,8 +643,8 @@ class Runs(unittest.TestCase):
 
     def test_a_test_left_out_for_its_length_is_no_lack_of_this_place(self):
         code, said = self.script([qc.TESTS + "page.mjs"], os.environ["PATH"])
-        self.assertEqual(code, 2, said)
-        self.assertIn("no test was run", said)
+        # A change to page.mjs picks checks:usage_since (WIDE), which runs and passes; page.mjs itself is left out for its length.
+        self.assertEqual(code, 0, said)
         self.assertIn(f"not run: {qc.TESTS}page.mjs: ", said)
         self.assertNotIn("lacks", said)
         # That one of them needs a systemd is this place's.

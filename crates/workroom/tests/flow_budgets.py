@@ -54,6 +54,12 @@ def budgets(base, others):
         check(u["by"] == "account" and len(u["usage"]) == 1 and a["account"] == "claude" and a["turns"] == 2 and abs(a["cost_usd"] - 0.251) < 1e-9
               and a["input_tokens"] == 24 and a["output_tokens"] == 600 and a["cache_read_tokens"] == 4376 and a["turns_without_cost"] == 0,
               "GET /api/usage adds the meter up by account", str(u)[:500])
+        # Without `since` the server counts this month alone, on the machine's own clock: the same as asking from this
+        # month's first second, unless midnight has passed between the two answers.
+        began = lambda: int(datetime.now().replace(day=1, hour=0, minute=0, second=0, microsecond=0).timestamp())
+        first = began()
+        plain, this = h.ok("GET", "/api/usage?by=account")["usage"], h.ok("GET", f"/api/usage?by=account&since={first}")["usage"]
+        check(began() != first or plain == this, "without since it is this month", str((plain, this))[:400])
         # The days the turns began on, in a zone: two of them where the part ran past midnight.
         days = lambda zone: sorted({datetime.fromtimestamp(r["started_ts"], zone).strftime("%Y-%m-%d") for r in meter()})
         by = {k: h.ok("GET", f"/api/usage?by={k}&since=2020-01-01")["usage"] for k in ("org", "item", "day")}
@@ -63,7 +69,7 @@ def budgets(base, others):
         status, said = h.call("GET", "/api/usage?by=model&since=2020-01-01")
         check(status == 200 and [(x["model"], x["turns"]) for x in said.get("usage", [])] == [("stand-in-model", 2)],
               "and by the model each turn ran on", str(said))
-        status, said = h.call("GET", "/api/usage?by=folder")
+        status, said = h.call("GET", "/api/usage?by=folder&since=2020-01-01")
         check(status == 400 and "by is" in said.get("error", ""), "a grouping the meter does not have is refused", str(said))
         check(h.ok("GET", f"/api/usage?since={int(time.time()) + 3600}")["usage"] == [], "since leaves out what started before it")
         # The days are those of a time zone the asker names (the page sends the browser's): 14 hours ahead of UTC and
@@ -102,11 +108,12 @@ def budgets(base, others):
               "the new budget is in the record, by the person", str(e)[:300])
         status, said = h.call("POST", "/api/budgets", {"id": "org-usd", "scope": "item", "measure": "usd", "limit": 1, "period": "day"})
         check(status == 409, "a second budget of the same name is refused", str(said))
-        b = budget("org-usd")
-        month = time.gmtime()
+        before, b, after = time.time(), budget("org-usd"), time.time()
+        months = {(m.tm_year, m.tm_mon, 1, 0, 0, 0) for m in map(time.gmtime, (before, after))}
+        # Where midnight falls between the two turns and this question, spent and turns are of the new month and the check can still fail.
         check(abs(b["spent"] - 0.251) < 1e-9 and b["percent"] == 25.1 and b["state"] == "ok" and b["turns"] == 2 and b["unmeasured"] == []
-              and time.gmtime(b["period_start"])[:6] == (month.tm_year, month.tm_mon, 1, 0, 0, 0) and time.gmtime(b["period_end"])[2:6] == (1, 0, 0, 0)
-              and b["period_end"] > time.time() > b["period_start"] and b["period_start_shown"].endswith("-01 00:00 UTC"),
+              and time.gmtime(b["period_start"])[:6] in months and time.gmtime(b["period_end"])[2:6] == (1, 0, 0, 0)
+              and b["period_start"] <= after and b["period_end"] > before and b["period_start_shown"].endswith("-01 00:00 UTC"),
               "GET /api/budgets shows what a budget has counted in its period: spent, percent, and where the period starts and ends", str(b))
 
         # Past warn_at the turn starts and the item is told once; at the limit no turn starts.
@@ -299,14 +306,14 @@ def budgets(base, others):
               "and what was reported counts: past its limit the budget refuses", str(said))
 
         # The command line prints the same sums.
-        r = subprocess.run([WORKROOM, "usage", "--home", str(home)], env=h.env, capture_output=True, text=True, timeout=60)
+        r = subprocess.run([WORKROOM, "usage", "--since", "2020-01-01", "--home", str(home)], env=h.env, capture_output=True, text=True, timeout=60)
         lines = r.stdout.splitlines()
         row = {l.split()[0]: l for l in lines if l.split()[:1] in (["claude"], ["other"])}
         check(r.returncode == 0 and "Workroom works out no price of its own" in lines[0] and "account" in lines[2] and "cost (USD)" in lines[2]
               and "not known" in row.get("other", "") and "0.0110" in row.get("other", "") and "tokens: 5" in row.get("other", "")
               and any(l.strip().startswith("other-usd:") and "STOPPED" in l for l in lines) and any(l.strip().startswith("org-usd:") and "% used" in l for l in lines),
               "`workroom usage` prints the meter as a short table, and the budgets under it", r.stdout + r.stderr)
-        r = subprocess.run([WORKROOM, "usage", "--by", "day", "--json", "--home", str(home)], env=h.env, capture_output=True, text=True, timeout=60)
+        r = subprocess.run([WORKROOM, "usage", "--by", "day", "--json", "--since", "2020-01-01", "--home", str(home)], env=h.env, capture_output=True, text=True, timeout=60)
         d = json.loads(r.stdout or "{}")
         check(r.returncode == 0 and d.get("by") == "day" and sorted(x["day"] for x in d["usage"]) == days(None) and sum(x["turns"] for x in d["usage"]) == len(meter()) and len(d["budgets"]) == 2,
               "and as JSON, by day", r.stdout[:300] + r.stderr)

@@ -148,7 +148,7 @@ def budget_places(base, others):
           "another organization is not shown them", str(sorted(listed("?org=the-press"))))
     run = lambda *words: subprocess.run([WORKROOM, *words, "--home", str(h.home)], env=h.env, capture_output=True, text=True, timeout=60).stdout
     usage, doctor = run("usage"), run("doctor")
-    parts = run("usage", "--by", "project"), run("usage", "--by", "workspace")
+    parts = run("usage", "--by", "project", "--since", "2020-01-01"), run("usage", "--by", "workspace", "--since", "2020-01-01")
     check("bp-letters" in parts[0] and "Quick chats" in parts[0] and "Marketing" in parts[1] and "No workspace" in parts[1], "`workroom usage` adds up by both, by name", "\n".join(parts))
     line = next((l for l in usage.splitlines() if l.strip().startswith("team:")), "")
     check("the workspace marketing of default" in line and "% used" in line, "`workroom usage` counts them too", usage)
