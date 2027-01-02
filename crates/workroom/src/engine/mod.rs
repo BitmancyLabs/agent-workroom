@@ -267,6 +267,7 @@ mod task_facts;
 use access::Access;
 use no_sandbox::{may_do, reads_only, where_it_runs};
 use task_agent::*;
+mod line_again;
 mod task_parts;
 mod task_times;
 mod tasks;

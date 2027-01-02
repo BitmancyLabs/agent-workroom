@@ -195,7 +195,7 @@ fn a_budget_warns_of_a_hidden_attempt_without_what_it_used() {
         })
         .unwrap();
         let agent = e.agent_of_task(task).unwrap();
-        let pass = e.budget_gate(&e.row("tasks", task).unwrap(), &agent, "person");
+        let pass = e.budget_gate(&e.row("tasks", task).unwrap(), &agent, "person", None);
         e.budget_passed(&pass.unwrap_or_else(|_| panic!("the budget is not used up")));
         let bell = "SELECT title, body FROM notices WHERE task_id = ?1 AND kind = 'budget'";
         let row = e

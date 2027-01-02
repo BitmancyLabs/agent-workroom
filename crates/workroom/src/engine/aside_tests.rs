@@ -370,12 +370,14 @@ fn a_budget_of_the_task_refuses_its_side_question() {
     let side = e.new_side(&row, "why?").unwrap();
     let side_row = e.row("tasks", side).unwrap();
     let agent = e.agent_of_task(side).unwrap();
-    assert!(e.budget_gate(&side_row, &agent, "person").is_ok());
+    assert!(e.budget_gate(&side_row, &agent, "person", None).is_ok());
     e.meter_begin(1, &side_row, &agent, "person");
     // The one turn is used, for the task as for what is asked beside it.
     for row in [&row, &side_row] {
         assert_eq!(
-            e.budget_gate(row, &agent, "person").unwrap_err().status,
+            e.budget_gate(row, &agent, "person", None)
+                .unwrap_err()
+                .status,
             409
         );
     }

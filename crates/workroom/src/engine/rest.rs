@@ -35,7 +35,7 @@ pub const MOST_REST_SECS: i64 = 8 * 24 * 3600;
 pub const AFTER_RESET_SECS: i64 = 15;
 /// How long after a refused start at the reset the cut turn is tried again, and how often, before it is left to
 /// the person.
-const RETRY_SECS: i64 = 600;
+pub(super) const RETRY_SECS: i64 = 600;
 pub(super) const MOST_TRIES: i64 = 6;
 /// A turn that goes on by itself and is put off for longer than this says so in the conversation.
 pub(super) const WORTH_SAYING_SECS: i64 = 60;

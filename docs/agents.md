@@ -338,7 +338,8 @@ reply or as the turn's result. The turn ends, and Workroom:
   third time. Until then nothing that follows a turn runs for it (the check, the workflow's outcome, a message that
   waits). A turn started on the item meanwhile, on another account, takes over from it. When the account rests again
   by then (another item's limit moved the reset later), the cut turn waits for that reset; when its start is refused
-  for another reason (a budget is used up), Workroom tries again every 10 minutes, six times. While "Before you start"
+  for another reason (a budget is used up), Workroom tries again every 10 minutes, six times, whether it waited for
+  the account's reset or in the line for room (not in the line when its conversation is gone). While "Before you start"
   waits for you, as after an update that changed it, nothing is tried and nothing given up: the cut turn, and one a
   restart cut, goes on within half a minute after you accept, however long that took, and so does a message that waits,
   a team chat whose round was cut, and an agent another agent's message wakes. A turn that was to go on by itself and

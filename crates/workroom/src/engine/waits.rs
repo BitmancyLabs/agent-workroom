@@ -149,8 +149,13 @@ impl Engine {
     /// the task is in the line for room.
     pub(super) fn waits_for(&self, task: &Value, row: Option<&Value>, all: &HoldsAll) -> Value {
         let id = task["id"].as_i64().unwrap_or(0);
-        if let Some(at) = all.line_of(self, id)["at"].as_i64() {
-            return limit(at);
+        let line = all.line_of(self, id);
+        if let Some(at) = line["at"].as_i64() {
+            return if line["for"] == "refused" {
+                refused(line["why"].as_str().unwrap_or(""), at)
+            } else {
+                limit(at)
+            };
         }
         let Some(row) = row.filter(|_| !self.in_line(id)) else {
             return Value::Null;
@@ -336,6 +341,10 @@ impl Engine {
             )
         } else if let Some(update) = restart {
             ("Waiting in line", restarting(update))
+        } else if line["for"] == "refused" && waits["for"] == "refused" {
+            let mut shown = line;
+            (shown["words"], shown["why"]) = (waits["words"].clone(), waits["why"].clone());
+            return shown;
         } else {
             return line;
         };

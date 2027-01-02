@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-02",
+  "time": "05:33",
+  "kind": "fixed",
+  "title": "Cut turns retry after a refused start from the line",
+  "body": "A cut turn whose start from the line is refused now stays there and retries every 10 minutes, six times, instead of dropping at once.",
+  "open": "",
+  "moved": []
+}
