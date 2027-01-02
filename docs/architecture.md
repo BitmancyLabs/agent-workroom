@@ -879,8 +879,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    without this, and never joins a fourth time by itself; the person's press to have GitHub merge it begins the count anew. The names are a guess: a
    failure of the work's own that names none of its files costs one more run there, and GitHub's checks still decide.
    The person has it, with the reason, where another service said
-   so, the lines cannot be read, or the project is paused (until it goes on). Where no job of GitHub's own failed and one was
-   cancelled (by a time limit there, a newer run or a person), the task names it and how long it had run. On the pull request
+   so, the lines cannot be read, or the project is paused (until it goes on). Where no job of GitHub's own failed, no other
+   service's check failed, and one was cancelled (by a time limit there, a newer run or a person), the task names it and how
+   long it had run. On the pull request
    itself that is asked about again with each look (`cancelled`), so once somebody has it run again, how it ends then counts;
    in GitHub's merge queue it is not. The person has it with no reason of its own where somebody added commits. A check that failed in GitHub's merge queue goes the same way once the work was thrown out of it a second
    time (a third, where it joined once more), but only where the run tested this work on nothing but the project's own newest version. GitHub is asked once then
