@@ -19,7 +19,9 @@
                 is, the ask to cancel its run, for lack of permission
   line          "page" has the status that the file `status` in the state folder holds (`queued`, `in_progress`), and has
                 passed where there is none; while it holds `none`, the run goes on and "page" is not in the list yet.
-                While it holds `unbegun`, there is no check at all.
+                While it holds `unbegun`, there is no check at all. While it holds `stuck`, the run is over and "page"
+                says `in_progress` with the conclusion `success` and an end: GitHub's run that is over while a job still
+                says it runs.
                 While the file `lint-fails` is there, "lint" has failed. The run can be cancelled, as that of `waits`
   norun         the project's CI does not run on the pushed branch: no check, no check suite and no run
 The second time it fails in another test than the first time.
@@ -79,11 +81,13 @@ if m and args[3:4] == ["--jq"]:
         if status == "unbegun":
             sys.exit(0)
         if what == "suites":
-            print("completed" if status == "completed" else "queued")
+            print("completed" if status in ("completed", "stuck") else "queued")
             sys.exit(0)
         print(f"{i + 1}\tlint\tcompleted\t{'failure' if there('lint-fails') else 'success'}\t{page(i + 1)}\t100\t160\t5")
         if status != "none":
-            print(f"{i + 2}\tpage\t{status}\t" + ("success\t" if status == "completed" else "\t") + f"{page(i + 2)}\t100\t{160 if status == 'completed' else 0}\t5")
+            done = status in ("completed", "stuck")
+            say = "in_progress" if status == "stuck" else status
+            print(f"{i + 2}\tpage\t{say}\t" + ("success\t" if done else "\t") + f"{page(i + 2)}\t100\t{160 if done else 0}\t5")
         sys.exit(0)
     if calc == "held":
         going = os.path.exists(os.path.join(state, "hold"))
