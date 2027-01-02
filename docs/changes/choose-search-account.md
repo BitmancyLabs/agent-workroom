@@ -1,0 +1,1 @@
+- You can now choose one of your Claude Code accounts to search the web for agents without a working search of their own, in Settings, Network (`web.search` = `account` and `web.account`) or with `workroom config set`.

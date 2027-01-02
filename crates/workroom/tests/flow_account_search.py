@@ -1,6 +1,6 @@
 """The flow check's `account_search` part, in a Workroom of its own: `flow.py WORKROOM --only account_search` runs it alone.
 The stand-in agent searches as its sign-in file says (`search` in fake_claude.py). What the parts share is in flowlib.py."""
-import json, os, sqlite3
+import json, os, sqlite3, subprocess
 from flow_kept_for_me import Kept
 from flow_same_tools import answered
 from flowlib import check, idle, ModelServer, processes_of, says, until
@@ -15,7 +15,7 @@ def account_search(base, others):
     """An agent with no search of its own searches through an account of the person's: what the account's program may do,
     what ends it, what it costs, and what is left of it."""
     server = ModelServer()
-    w = Kept(base, others, "acs", keep="", week=50, env={"WORKROOM_TEST_SEARCH_ACCOUNT": ACCOUNT, "WORKROOM_TEST_SEARCH_MS": "20000"})
+    w = Kept(base, others, "acs", keep="", week=50, env={"WORKROOM_TEST_SEARCH_MS": "20000"})
     h, sign_in = w.h, w.logins[ACCOUNT] / ".credentials.json"
     (w.repo / "notes.txt").write_text("the project's own notes\n")
 
@@ -29,9 +29,9 @@ def account_search(base, others):
             db.row_factory = sqlite3.Row
             return [dict(r) for r in db.execute("SELECT * FROM searches ORDER BY id")]
 
-    def begin(words=WORDS, **more):
+    def begin(words=WORDS, start=True, **more):
         ask = json.dumps({"query": words, "results": 3})
-        return h.new_task(w.p, f"patience 60\nwr web_search {ask}", title="Searches", kind="cq", start=True, **more)
+        return h.new_task(w.p, f"patience 60\nwr web_search {ask}", title="Searches", kind="cq", start=start, **more)
 
     def run(case, decide=lambda p: {"decision": "allow"}, **more):
         """A search of the kind `case`: the task's view, what its agent said, and the requests."""
@@ -46,6 +46,23 @@ def account_search(base, others):
     h.ok("POST", "/api/accounts", {"id": "cq", "kind": "claude", "label": "cq", "base_url": f"http://127.0.0.1:{server.port}", "model": "stand-in-qwen"})
     h.ok("POST", "/api/settings", {"key": "agent.kinds", "value": "claude,b,cq"})
     h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
+    # CLI refuses an account that can't search, with the same sentence as the API.
+    status, api_why = h.call("POST", "/api/settings", {"key": "web.account", "value": "cq"})
+    cli = subprocess.run([h.program, "config", "set", "web.account", "cq"], env={**h.env, "WORKROOM_CONFIG": str(w.cfg)}, capture_output=True, text=True)
+    check(status == 400 and cli.returncode != 0 and api_why["error"].replace("not saved: ", "") in cli.stderr,
+          "the command refuses an account that cannot search with the same sentence", json.dumps([status, api_why, cli.returncode, cli.stderr]))
+    # Switching from Exa to an account asks for consent again, names it, and mentions its plan.
+    h.ok("POST", "/api/settings", {"key": "web.account", "value": ACCOUNT})
+    h.ok("POST", "/api/settings", {"key": "web.search", "value": "account"})
+    consent = h.ok("GET", "/api/consent")
+    words_shown = json.dumps(consent["text"])
+    check(not consent["accepted"] and consent["changed"] == ["where web searches go"]
+          and "Claude Code (claude, its own web search)" in words_shown and "takes a little of its plan" in words_shown,
+          "choosing an account asks for consent again, names it, and mentions its plan", json.dumps(consent.get("changed")))
+    wait_task = begin(words="wait for consent", start=False)
+    status, why = h.call("POST", f"/api/tasks/{wait_task}/start")
+    check(status == 409 and not rows(), "searches wait until the new consent is accepted", json.dumps([status, why]))
+    h.ok("POST", "/api/consent", {"hash": consent["hash"]})
     w.used(50, login=ACCOUNT)
     w.later(400)
 
@@ -131,11 +148,14 @@ def account_search(base, others):
     check("has reached its usage limit. It rests until" in said and status == 409 and "rests until" in why.get("error", ""),
           "a limit met in a search is said with its time, and holds the account's next turn", json.dumps([said[-400:], status, why]))
 
-    # An account with a login folder of its own, which the "always" for the program's own sign-in is not for.
-    h.kill()
-    h.env["WORKROOM_TEST_SEARCH_ACCOUNT"], sign_in = "b", w.logins["b"] / ".credentials.json"
+    # An account with a login folder of its own: switching asks consent again with its label, and old "always" is not for it.
+    h.ok("POST", "/api/settings", {"key": "web.account", "value": "b"})
+    consent_b = h.ok("GET", "/api/consent")
+    check(not consent_b["accepted"] and "Second plan (b, its own web search)" in json.dumps(consent_b["text"]),
+          "switching to another account asks consent again and calls it by its label", json.dumps(consent_b.get("changed")))
+    h.ok("POST", "/api/consent", {"hash": consent_b["hash"]})
+    sign_in = w.logins["b"] / ".credentials.json"
     w.used(50, login="b")
-    h.start()
     _, said, asked = run("well")
     check([p["tool"] for p in asked] == ["web search through the account b"] and "tides.example" in said and rows()[-1]["account"] == "b",
           "another account searches by its own sign-in, once the person allows that one", json.dumps([said[-500:], asked]))

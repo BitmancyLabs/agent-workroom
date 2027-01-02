@@ -18,7 +18,7 @@
 //! - A service that refuses is not replaced by another: the agent is told why, and so is the person. One that does not
 //!   answer in time is asked once more by itself, unless the turn was stopped (`web/search.rs`).
 //! - A search can go through an account of the person's instead, whose own program makes it in a sandbox of its own
-//!   (`searcher/`). Nobody can choose that yet.
+//!   (`searcher/`).
 
 use super::allowed::{Called, Wish};
 use super::gate::Looked;
@@ -347,7 +347,8 @@ impl Engine {
         let wanted = Wanted::of(&tools, name, args)?;
         let through = wanted.through(called);
         if let Some(search) = &through {
-            // Before the person is asked for what cannot be.
+            // Consent and eligibility before the person is asked for what cannot be.
+            self.require_consent()?;
             self.may_search(search)
                 .map_err(|failed| self.came_to_nothing(called, &wanted, failed))?;
         }

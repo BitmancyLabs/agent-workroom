@@ -241,7 +241,7 @@ mod same_files;
 mod sandbox_room;
 mod saved;
 mod scratch;
-mod searcher;
+pub(crate) mod searcher;
 mod server_off;
 mod services;
 mod serving;

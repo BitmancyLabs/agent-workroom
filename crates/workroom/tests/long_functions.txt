@@ -17,7 +17,6 @@ crates/proxy/src/lib.rs serve_one 110
 crates/proxy/src/opener.rs look 130
 crates/proxy/src/server.rs serve_server 110
 crates/settings/src/agents.rs accounts_of 120
-crates/workroom/src/api/apart.rs cut 110
 crates/workroom/src/api/http.rs read_request_for 110
 crates/workroom/src/api/mod.rs handle 120
 crates/workroom/src/api/mod.rs start 200

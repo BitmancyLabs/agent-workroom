@@ -503,6 +503,26 @@ impl Engine {
         Ok((turn, turns_project(&task)))
     }
 
+    /// Whether an account budget (not in turns) that counts `id` is used up now.
+    pub(super) fn account_budget_over(&self, id: &str) -> Option<String> {
+        let (agents, now) = (self.agents(), now());
+        let places = places_of(&agents);
+        agents
+            .budgets
+            .iter()
+            .filter(|b| {
+                b.measure != Measure::Turns && b.scope == budgets::Scope::Account(id.into())
+            })
+            .find(|b| {
+                self.db(|c| budgets::status(c, b, None, now, &places))
+                    .is_ok_and(|s| s.over(b))
+            })
+            .map(|b| {
+                let (w, h) = self.budget_called(b);
+                format!("{w} ({h}) is used up")
+            })
+    }
+
     /// Before a turn starts: every budget that counts it is asked. One at or past its limit, with no turn the
     /// person allowed left, refuses the turn. Called under the lock that starts turns one at a time, so two turns
     /// cannot both take the last allowed one.

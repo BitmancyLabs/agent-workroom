@@ -325,6 +325,39 @@ impl Engine {
         Ok(crate::checks::list_json(&checks))
     }
 
+    fn search_accounts(&self, s: &Settings, data: &std::path::Path) -> (Value, Option<String>) {
+        let Ok(agents) = settings::Agents::of(s, crate::paths::user_home().as_deref(), data) else {
+            return (json!([]), None);
+        };
+        let claude = AgentKind::Claude.word().to_string();
+        let mut ids: Vec<(String, Option<Vec<String>>)> =
+            (!agents.accounts.iter().any(|a| a.id == claude))
+                .then_some((claude, None))
+                .into_iter()
+                .collect();
+        ids.extend(
+            agents
+                .accounts
+                .iter()
+                .map(|a| (a.id.clone(), s.account_text(&a.id).map(|t| t.org_ids()))),
+        );
+        let check = |id: &str| {
+            super::searcher::check_account_id(&agents, id, &|h, p| self.is_this_page(h, p))
+        };
+        let rows = ids.into_iter().map(|(id, orgs)| {
+            let name = super::searcher::name_in(&agents, &id);
+            match check(&id) {
+                Ok(()) => json!({"id": id, "name": name, "orgs": orgs, "can": true, "why": null, "note": self.search_account_note(&id)}),
+                Err(why) => json!({"id": id, "name": name, "orgs": orgs, "can": false, "why": why, "note": null}),
+            }
+        }).collect();
+        let err = match s.searches() {
+            Some(settings::web_search::Service::Account(id)) => check(&id).err(),
+            _ => None,
+        };
+        (Value::Array(rows), err)
+    }
+
     pub fn settings_view(&self) -> R<Value> {
         let s = Settings::load().map_err(unusable)?;
         let now = s.resolve(&self.cfg.flags);
@@ -357,9 +390,12 @@ impl Engine {
                 )
             })
             .collect();
+        let (search_accounts, search_account_error) = self.search_accounts(&s, &self.home);
         Ok(json!({
             "file": s.path.as_ref().map(|p| p.display().to_string()),
             "agent_choices": agent_choices(&s, &self.home),
+            "search_accounts": search_accounts,
+            "search_account_error": search_account_error,
             "sections": SECTIONS,
             "home": self.home.display().to_string(),
             "database_copies": crate::database::copies::view(&self.home),
@@ -418,6 +454,10 @@ impl Engine {
         }
         let mut after = before.clone();
         after.put(key, value);
+        super::searcher::check_search_setting(&after, key, &self.home, &|h, p| {
+            self.is_this_page(h, p)
+        })
+        .map_err(|why| no(400, format!("not saved: {why}")))?;
         let file = self.save_settings(
             &before,
             &after,

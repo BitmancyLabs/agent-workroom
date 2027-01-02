@@ -746,6 +746,7 @@ fn answer(
         ("POST", ["api", "accounts", id, "key", "remove"]) => engine.remove_account_key(id),
         ("POST", ["api", "settings"]) => {
             let (key, value) = setting_change(&body)?;
+            apart::search_account_refused(engine, org, key, value)?;
             engine.change_setting(key, value)
         }
         ("GET", ["api", "projects", id, "settings"]) => engine.project_settings_view(id_of(id)?),

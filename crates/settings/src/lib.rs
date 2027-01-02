@@ -148,10 +148,12 @@ pub const MESSAGES_REACH: &str = "messages.reach";
 pub const SESSIONS_REACH: &str = "sessions.reach";
 
 /// Which service an agent's `web_search` goes to (`engine::web`): `exa` (the default), `parallel`, `searxng` (the
-/// person's own server, at [`WEB_SEARXNG`]) or `off`. A search leaves this machine, so a change of it asks "Before you
-/// start" again. It says nothing of `read_web_page`, which reads the address itself and asks no service.
+/// person's own server, at [`WEB_SEARXNG`]), `account` (an account of the person's, at [`WEB_ACCOUNT`]) or `off`. A
+/// search leaves this machine, so a change of it asks "Before you start" again. It says nothing of `read_web_page`,
+/// which reads the address itself and asks no service.
 pub const WEB_SEARCH: &str = "web.search";
 pub(crate) const WEB_SEARXNG: &str = "web.searxng";
+pub const WEB_ACCOUNT: &str = "web.account";
 
 /// The accounts an item moves along, in order, when its account reaches its usage limit ([`Settings::fallback`],
 /// `engine::rest`). None by default: an item waits for its own account's reset.
@@ -744,24 +746,21 @@ impl Settings {
     }
 
     /// Where an agent's web searches go ([`WEB_SEARCH`]); none when they are off, for a word that is not one of the
-    /// setting's, and for a server of the person's own whose address is not there or cannot be read: never another
-    /// service in its place.
+    /// setting's, for a server of the person's own whose address is not there or cannot be read, or for an account
+    /// that is not named: never another service in its place.
     pub fn searches(&self) -> Option<web_search::Service> {
         use web_search::{own_address, Service};
-        // Nobody can choose an account yet: a debug build can be told one, for the tests and a first real search.
-        #[cfg(debug_assertions)]
-        if let Some(id) = std::env::var("WORKROOM_TEST_SEARCH_ACCOUNT")
-            .ok()
-            .filter(|id| !id.is_empty())
-        {
-            return Some(Service::Account(id));
-        }
         match self.word(WEB_SEARCH)? {
             "exa" => Some(Service::Exa),
             "parallel" => Some(Service::Parallel),
             "searxng" => {
                 let (at, _) = self.get(WEB_SEARXNG)?;
                 Some(Service::Searxng(own_address(&at).ok()?))
+            }
+            "account" => {
+                let (id, _) = self.get(WEB_ACCOUNT)?;
+                let id = id.trim();
+                (!id.is_empty()).then(|| Service::Account(id.to_string()))
             }
             _ => None,
         }
@@ -979,8 +978,8 @@ pub fn check_all(settings: &Settings, file_key: Option<&str>) -> Result<(), Stri
             check_value(s, &v)?;
         }
     }
-    // The two of the web search, like a word: checked where one of them is being set.
-    if matches!(file_key, Some(WEB_SEARCH | WEB_SEARXNG)) {
+    // The web search settings, like a word: checked where one of them is being set.
+    if matches!(file_key, Some(WEB_SEARCH | WEB_SEARXNG | WEB_ACCOUNT)) {
         let at = pick(WEB_SEARXNG).filter(|v| !v.is_empty());
         if let Some(at) = &at {
             web_search::own_address(at).map_err(|why| format!("{WEB_SEARXNG}: {why}"))?;
@@ -988,6 +987,13 @@ pub fn check_all(settings: &Settings, file_key: Option<&str>) -> Result<(), Stri
             return Err(format!(
                 "searches cannot go to your own SearXNG server without its address: set {WEB_SEARXNG} (Your SearXNG \
                  server's address) first, and clear it only after {WEB_SEARCH} names another service"
+            ));
+        }
+        let account = pick(WEB_ACCOUNT).filter(|v| !v.trim().is_empty());
+        if pick(WEB_SEARCH).as_deref() == Some("account") && account.is_none() {
+            return Err(format!(
+                "searches cannot go to one of your accounts without choosing one: set {WEB_ACCOUNT} first, and clear \
+                 it only after {WEB_SEARCH} names another service"
             ));
         }
     }

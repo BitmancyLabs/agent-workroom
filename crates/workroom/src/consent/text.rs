@@ -1034,9 +1034,30 @@ fn agents_of(may: &MayUse) -> Vec<String> {
 fn say_web(s: &Setup, say: &mut Abilities) {
     // Said whichever agent runs: an account whose own search works is not given Workroom's, another one is.
     if let Some(service) = &s.facts.searches {
+        let (where_to, plan) = match &s.facts.searches_account {
+            Some(id) => {
+                let name = s
+                    .facts
+                    .names
+                    .get(id)
+                    .map(String::as_str)
+                    .or_else(|| {
+                        AgentKind::ALL
+                            .iter()
+                            .find(|k| k.word() == id)
+                            .map(|k| k.name())
+                    })
+                    .unwrap_or(id);
+                (
+                    crate::settings::web_search::Service::Account(id.clone()).said_named(name),
+                    " Each search takes a little of its plan, and Workroom never uses paid extra use for it.",
+                )
+            }
+            None => (service.clone(), ""),
+        };
         say.can.push(format!(
             "Ask Workroom to search the web, where they have no working web search of their own: the words of each \
-             search leave this computer and go to {service}. Each search comes to your rules for other tools first"
+             search leave this computer and go to {where_to}.{plan} Each search comes to your rules for other tools first"
         ));
     }
     say.can.push(

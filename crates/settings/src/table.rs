@@ -370,6 +370,11 @@ pub(super) const CHOICE_LABELS: [(&str, Labels); 9] = [
                 "The words of each search go to the address below",
             ),
             (
+                "account",
+                "One of your accounts",
+                "The account below searches with its own web search; each search takes a little of its plan",
+            ),
+            (
                 "off",
                 "Off",
                 "No agent is given Workroom's web search; it can still ask to read a page",
@@ -392,7 +397,7 @@ pub(super) const CHOICE_LABELS: [(&str, Labels); 9] = [
 pub(super) const ALLOW_ASK_DENY: &[&str] = &["allow", "ask", "deny"];
 
 /// Every setting, in the order `workroom config list`, the page and docs/settings.md show them.
-pub const SETTINGS: [Setting; 50] = [
+pub const SETTINGS: [Setting; 51] = [
     Setting::new(
         "home",
         "WORKROOM_HOME",
@@ -1101,8 +1106,8 @@ pub const SETTINGS: [Setting; 50] = [
     Setting::new(
         WEB_SEARCH,
         "WORKROOM_WEB_SEARCH",
-        Shape::Word(&["exa", "parallel", "searxng", "off"]),
-        "where a web search goes that an agent without a working one of its own asks Workroom for: exa or parallel (hosted, no key), searxng (your own server, at web.searxng) or off; each search asks as rules.other_tools says (default exa)",
+        Shape::Word(&["exa", "parallel", "searxng", "account", "off"]),
+        "where a web search goes that an agent without a working one of its own asks Workroom for: exa or parallel (hosted, no key), searxng (your own server, at web.searxng), account (one of your accounts, at web.account) or off; each search asks as rules.other_tools says (default exa)",
     )
     .default("exa")
     .page(
@@ -1122,6 +1127,18 @@ pub const SETTINGS: [Setting; 50] = [
         "network",
         "Your SearXNG server's address",
         "Such as http://127.0.0.1:8888. Fill it in before you choose SearXNG above. It may be on this computer or another one of yours; only searches go to it. Its settings.yml must list json under search: formats:.",
+    )
+    .widening(),
+    Setting::new(
+        WEB_ACCOUNT,
+        "WORKROOM_WEB_ACCOUNT",
+        Shape::Text,
+        "the account that searches when web.search is account: claude (the program's own sign-in) or an added Claude Code account with a sign-in folder of its own; never a key or a model server",
+    )
+    .page(
+        "network",
+        "Account that searches",
+        "Search words go to the company behind this account, each search takes a little of its plan, and Workroom never uses paid extra use for it.",
     )
     .widening(),
 ];

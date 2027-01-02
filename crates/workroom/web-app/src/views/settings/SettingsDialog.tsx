@@ -32,6 +32,7 @@ import { KEYBOARD, KeyboardRows, keysFound } from "./Keyboard";
 import { NAME_WORDS, NameRow } from "./NameRow";
 import { putCodeAway, SIGNING_IN, SIGNING_IN_WORDS, SigningIn, useNewCode } from "./SigningIn";
 import { REACH_WORDS, reachLines, ReachRows } from "./Reach";
+import { WebSearchSetting } from "./SearchAccount";
 
 // Start Workroom again from the page. While an agent or a check is at work the restart waits for them, and the line
 // under the page's top bar says for which (shell/Restarting.tsx); with none, the page loads again on the new start.
@@ -171,7 +172,8 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
   // picked on the left, whole.
   const words = wordsOf(typed), finding = words.length > 0;
   const titleOf = (k: string) => (k === "changes" ? "Changes" : v.sections.find((x: [string, string]) => x[0] === k)?.[1] ?? k);
-  const found = (k: string): any[] => rowsFound(words, v.settings.filter((r: any) => r.section === k), (r: any) => [r.label, r.help, r.key], [titleOf(k)]);
+  const webAccount = v.settings.find((x: any) => x.key === "web.account");
+  const found = (k: string): any[] => rowsFound(words, v.settings.filter((r: any) => r.section === k && r.key !== "web.account"), (r: any) => (r.key === "web.search" ? [r.label, r.help, r.key, webAccount?.label ?? "", webAccount?.help ?? "", "web.account"] : [r.label, r.help, r.key]), [titleOf(k)]);
   const browserFound = browserKeys().filter((k) => finds(words, titleOf("general"), "This browser", k, ...BROWSER_SETTINGS[k]));
   const orgsFound = finds(words, titleOf("general"), ...ORGS_WORDS, WORKSPACES_WORDS), nameFound = finds(words, titleOf("general"), ...NAME_WORDS);
   const reachFound = reachLines(st).length > 0 && finds(words, titleOf("network"), REACH_WORDS), changesFound = finds(words, "Changes history record of the settings"), signingInFound = finds(words, ...SIGNING_IN_WORDS), extraFound = finds(words, titleOf("advanced"), "Settings file Projects of its own Decided by the environment", COPIES_WORDS);
@@ -193,6 +195,7 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
     };
     // agent.kinds is shown as switches, with what is installed: the server lists what it can name.
     const row = r.key === "agent.kinds" && !wins ? { ...r, options: v.agent_choices, own_kind: v.settings.find((x: any) => x.key === "agent.kind")?.value || v.settings.find((x: any) => x.key === "agent.kind")?.default || "" } : r;
+    if (r.key === "web.search") return <WebSearchSetting key={r.key} row={row} scope={scope} marks={marks} v={v} words={finding ? words : []} networkTitle={titleOf("network")} save={save} setV={setV} afterSave={afterSave} />;
     return <SettingRow key={r.key} r={row} scope={scope} marks={marks} />;
   });
   const advanced = v.settings.filter((r: any) => r.by === "environment");
