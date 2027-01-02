@@ -57,6 +57,8 @@ pub(super) struct Extra {
     /// The messages from other agents a wake took for this turn (`messages/`), as their rows. The turn takes their
     /// chain on before it can run, so a message it sends at once is one hop further along it.
     pub woken: Vec<Value>,
+    /// The start in the line has put `woken` back to wait (`turn_line.rs`).
+    pub woken_back: Arc<AtomicBool>,
     /// The waiting message this turn sends, by its id in `queued`. It leaves the line in the same step that writes
     /// the turn and makes the task working, so that no one reading the task sees the message in neither place, or a
     /// turn running in a task that says it is idle.

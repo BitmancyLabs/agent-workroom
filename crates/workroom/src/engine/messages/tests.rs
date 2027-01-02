@@ -623,3 +623,35 @@ fn waking_message_skips_non_waking_messages_ahead_of_news() {
     assert_eq!(eng.waking_message(&[&note, &kept, &news])["id"], 12);
     assert_eq!(eng.waking_message(&[&note, &ask, &news])["id"], 13);
 }
+
+#[test]
+fn a_wake_whose_line_put_its_message_back_leaves_another_walkers_take() {
+    let dir = testdir::TestDir::new("wr", "msg-woken-back");
+    let eng = crate::engine::tests::engine_in(&dir, "");
+    let id = eng
+        .db(|c| {
+            let id = write_message(c, &message_to(2))?.0;
+            // Taken by another walker after `line_up` put it back, before its turn row is written.
+            db::exec(
+                c,
+                "UPDATE messages SET state = 'delivered', delivered_turn = 0, delivered_ts = 5 WHERE id = ?1",
+                params![id],
+            )?;
+            Ok(id)
+        })
+        .unwrap();
+    let msg = eng.row("messages", id).unwrap();
+    let state = || {
+        let r = eng.row("messages", id).unwrap();
+        (
+            r["state"].as_str().unwrap().to_string(),
+            r["delivered_turn"].as_i64().unwrap(),
+        )
+    };
+    let back = AtomicBool::new(true);
+    eng.save_untaken_unless_back(&[&msg], &back);
+    assert_eq!(state(), ("delivered".into(), 0));
+    back.store(false, Ordering::SeqCst);
+    eng.save_untaken_unless_back(&[&msg], &back);
+    assert_eq!(state(), ("waiting".into(), 0));
+}
