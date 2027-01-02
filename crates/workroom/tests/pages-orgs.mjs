@@ -284,8 +284,53 @@ try {
   await b.wait("#agent-programs [data-program]", 10000); await b.settle();
   ok((await b.text("#ag-runs button")).includes(otherName) && !/Not saved yet/.test(await b.text("#ag-form")),
     "a new agent opened before the programs answered takes the machine's default program once they do", `${drawn} -> ${await b.text("#ag-runs button")}`);
+  // The accounts, and what the form takes while they are read: Claude Code is not signed in, so the form stands at a
+  // second login of it ("work"), and nothing counts as changed. Then Claude Code is signed in and the accounts are
+  // read again: the form goes back to Claude Code's own login, and still nothing counts as changed.
+  await post("/api/accounts", { id: "work", kind: "claude", label: "The work plan", login_dir: "~/logins/work" });
+  await b.goto(w.url);
+  await b.evaluate(`(() => {
+    const real = window.fetch;
+    let signedIn = false;
+    window.fetch = async (url, init) => {
+      const r = await real(url, init);
+      if (!String(url).startsWith('/api/accounts')) return r;
+      window.__acctHits = (window.__acctHits ?? 0) + 1;
+      const v = await r.json();
+      const claude = v.accounts.find((a) => a.default);
+      claude.signed_in = signedIn ? 'yes' : 'no';
+      const work = v.accounts.find((a) => a.id === 'work');
+      if (work) { work.signed_in = 'yes'; work.offered = true; }
+      return new Response(JSON.stringify(v), { status: r.status, headers: { 'content-type': 'application/json' } });
+    };
+    window.__signIn = () => { signedIn = true; };
+  })()`);
+  await b.evaluate(`location.hash = '#agents/${ORG}'`);
+  await b.click("#ag-new", 20000); await b.wait("#ag-form #ag-runs button", 5000);
+  await b.until("document.querySelector('#ag-runs')?.dataset.account === 'work'", "the form at the login new work runs as", 15000);
+  ok(!/Not added yet/.test(await b.text("#ag-form")), "the form at the login new work runs as counts as no change");
+  // Claude Code is signed in after all, and "Check again" reads the accounts again: the form goes back to Claude
+  // Code's own login, and still nothing counts as changed.
+  await b.evaluate("window.__signIn()");
+  await b.click("#ag-check", 20000);
+  const own = `document.querySelector('#ag-runs')?.dataset.kind === 'claude' && document.querySelector('#ag-runs')?.dataset.account === ''`;
+  await b.until(own, "the form back at Claude Code's own login", 15000);
+  ok(!/Not added yet/.test(await b.text("#ag-form")), "going back to the default program's own login counts as no change");
+  // A login the person picks under "Runs as" themselves stays, also once Claude Code is signed in and read again.
+  const planItem = `[...document.querySelectorAll('[data-slot=popover-content] [data-slot=command-item]')].find((e) => e.innerText.split('\\n')[0].trim() === 'The work plan')`;
+  await b.click("#ag-runs button"); await b.wait("[cmdk-item]", 5000);
+  const menu = await b.evaluate(`[...document.querySelectorAll('[cmdk-group] [cmdk-item]')].map((i) => i.innerText.split('\\n')[0].trim())`);
+  ok(menu.includes("The work plan"), "The work plan in the Runs as menu", JSON.stringify(menu));
+  await b.evaluate(`${planItem}.click()`);
+  await b.until("document.querySelector('#ag-runs')?.dataset.account === 'work'", "the form at the picked login");
+  await b.click("#ag-check", 20000);
+  await b.until("window.__acctHits >= 3", "the accounts read again", 15000);
+  await b.settle();
+  ok(await b.evaluate("document.querySelector('#ag-runs')?.dataset.account === 'work'"),
+    "a login the person picked under Runs as stays", await b.text("#ag-runs button"));
   await b.evaluate("[...document.querySelectorAll('#ag-form button')].find((x) => x.innerText.trim() === 'Cancel').click()");
   await b.gone("#ag-form", 5000);
+  await post("/api/accounts/work/remove", { anyway: true });
 
   // A program that cannot start says why in a few plain words, and what it printed is folded away under them.
   await b.goto(w.url);
