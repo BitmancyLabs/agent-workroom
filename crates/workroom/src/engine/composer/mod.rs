@@ -787,6 +787,30 @@ mod tests {
         assert_eq!(left(), 1, "one that was not promised stays");
     }
 
+    /// A promised message goes after the task's cut turn where that starts at the clock's next look, and only there: not
+    /// behind one whose account rests until later, nor behind one that was refused and is tried again minutes later.
+    #[test]
+    fn a_promised_message_waits_only_for_a_cut_turn_that_starts_next() {
+        let dir = testdir::TestDir::new("wr", "promised-cut-turn");
+        let e = engine_with_a_task(&dir);
+        let goes = |why: &str, ahead: i64, tries: i64| {
+            let at = crate::clock::clock() + ahead;
+            let sql = "INSERT OR REPLACE INTO resume_after_limit (session_id, task_id, at, since, prompt, why, tries) \
+                       VALUES (1, 1, ?1, 1, 'p', ?2, ?3)";
+            e.db(|c| db::exec(c, sql, params![at, why, tries])).unwrap();
+            e.db(|c| db::exec(c, "DELETE FROM queued", [])).unwrap();
+            e.db(|c| queue_message(c, 1, "m", "{}", true)).unwrap();
+            // Its start is tried, and refused here for want of a folder.
+            e.send_queued(1);
+            e.queued(1).unwrap().is_empty()
+        };
+        for why in ["restart", ""] {
+            assert!(!goes(why, 0, 0), "{why:?}: the cut turn is next");
+            assert!(goes(why, 3600, 0), "{why:?}: its account rests");
+            assert!(goes(why, 0, 1), "{why:?}: it was refused");
+        }
+    }
+
     #[test]
     fn a_path_is_found_by_its_name_first_then_anywhere_then_by_its_letters() {
         assert!(

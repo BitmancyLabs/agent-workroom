@@ -193,9 +193,11 @@ def new_copy_cut(base, others):
     h = w.h
     hold = base / "nk-hold"
     h.env["WORKROOM_TEST_WAITED_TURN_HOLD"] = str(hold)
+    looked = base / "nk-looked"
+    h.env["WORKROOM_TEST_CUT_LOOKED_HOLD"] = str(looked)
 
-    def cut(how, on_its_way=False):
-        name = f"a cut turn{' on its way' if on_its_way else ''}, {how.__name__}"
+    def cut(how, on_its_way=False, between=False):
+        name = f"a cut turn{' on its way' if on_its_way else ' looked at already' if between else ''}, {how.__name__}"
         t, copy = w.task()
         h.prompt(t, "told all\nsay begun\nwaitfor go\nsay cut-ran")
         h.wait(t, lambda v: "begun" in says(v))
@@ -208,8 +210,12 @@ def new_copy_cut(base, others):
             # A look has read what the turn is to be told, and the press comes before it starts.
             hold.write_text("")
             until(lambda: hold.read_text() == "waits", "a look to take the turn up")
+        if between:
+            # A look has refused the turn, and the press comes before the same look sends the messages that wait.
+            looked.write_text("")
+            until(lambda: looked.read_text() == "waits", "a look to have passed the turn")
         status, why = w.press(t)
-        hold.unlink(missing_ok=True)
+        hold.unlink(missing_ok=True); looked.unlink(missing_ok=True)
         h.wait(t, lambda v: len(v["turns"]) == 3 and says(v).count("begun") == 2)
         h.go(t)
         v = h.wait(t, lambda v: idle(v) and len(v["turns"]) == 4)
@@ -220,6 +226,7 @@ def new_copy_cut(base, others):
     for how in (gone, broken, missing):
         piece(f"a cut turn, {how.__name__}", lambda: cut(how))
     piece("a cut turn on its way", lambda: cut(gone, on_its_way=True))
+    piece("a cut turn that a look has passed", lambda: cut(gone, between=True))
 
     def nothing():
         t, copy = w.task()
