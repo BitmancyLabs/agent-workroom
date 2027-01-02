@@ -3,7 +3,7 @@
   "time": "21:27",
   "kind": "fixed",
   "title": "Your reason for a no reaches the agent while it works",
-  "body": "When you say no to a request and write why, an agent that can take messages while it works (Pi, from pi-acp 0.0.36) now reads your reason at once. For the others, the reasons you gave during one turn go together as one message afterwards, and no longer as one turn each.",
+  "body": "When you say no to a request and write why, an agent that can take messages while it works (Pi, from pi-acp 0.0.36) now reads your reason while it works. For the others, the reasons you gave during one turn go together as one message afterwards, and no longer as one turn each.",
   "open": "",
   "moved": []
 }

@@ -2978,7 +2978,8 @@ same task begun anew.
   (Pi needs pi-acp 0.0.36 or later; Copilot CLI 1.0.128 announces it too; Antigravity CLI and Hermes do not yet),
   Workroom sends the words of a refusal into the running turn with `_session/steering` (while the conversation already
   has a name). Otherwise the words wait in the line and several refusals of the same turn go together as one message
-  after it. Messages typed while such an agent works, "Send now", and messages from other agents still wait.
+  for each person who said no, after it. Messages typed while such an agent works, "Send now", and messages from
+  other agents still wait.
 - **Model choice only where offered.** A task's model and thinking level reach the program only through the choices
   the program itself offers over ACP; one that offers none uses the model in its own settings, and the task says so.
 

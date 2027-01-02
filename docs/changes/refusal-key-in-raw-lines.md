@@ -1,0 +1,1 @@
+- A key written into the reason of a no is no longer kept in Workroom's raw lines of what was sent to the agent.

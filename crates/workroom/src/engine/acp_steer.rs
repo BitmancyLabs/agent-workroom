@@ -289,7 +289,7 @@ impl Engine {
             db::exec(
                 c,
                 "INSERT INTO frames (ts, session_id, turn_id, dir, body) VALUES (?1, ?2, ?3, 'out', ?4)",
-                params![now(), sid, turn_id, line],
+                params![now(), sid, turn_id, redact(&line)],
             )
             .map(|_| ())
         });
