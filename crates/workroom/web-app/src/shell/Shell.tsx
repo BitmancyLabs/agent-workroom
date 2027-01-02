@@ -412,18 +412,17 @@ function TaskLink({ t, openId }: { t: Task; openId: number | null }) {
   const open = t.id === openId || attemptsOf(t).some((a) => a.task === openId) || (!!words && addressOf(route) === placeOfRow(t));
   return (
     <SidebarMenuItem>
-      <SidebarMenuButton size="sm" isActive={open} className={cn("tnav pl-3", !t.chat && !words && "pr-7", openId !== null && !open && !t.chat && ROOM, open && "open", archived && "archived text-muted-foreground", words && "h-auto! py-1")} data-task={t.id}
+      <SidebarMenuButton size="sm" isActive={open} className={cn("tnav pl-3", !words && "pr-7", openId !== null && !open && ROOM, open && "open", archived && "archived text-muted-foreground", words && "h-auto! py-1")} data-task={t.id}
         {...row(placeOfRow(t), () => { logAction("nav.task", { id: t.id }); setOpenMobile(false); })}>
         <span className={cn("dot size-1.5 flex-none rounded-full", STAGE_DOT[stageOf(t)])}></span>{words
           ? <span className="flex min-w-0 flex-col"><span className="t truncate">{t.title}</span><span data-attempts className="text-xs text-muted-foreground whitespace-normal">{words}</span></span>
           : <span className="t truncate">{t.title}</span>}
         {t.messages_held ? <span className="held-mark ml-auto flex-none rounded-full bg-wb-s-amber-bg px-1.5 font-mono text-[10px] text-wb-s-amber wb-num" title="Messages between agents held for you">{`${t.messages_held} held`}</span> : null}
       </SidebarMenuButton>
-      <OpenBeside where={placeOfRow(t)} words={t.title} className={t.chat || words ? undefined : "right-7.5 max-[640px]:right-10.5"} />
-      {/* Archive, as in Claude Code: shown on hover or focus, it only takes the task out of this list. A quick chat is
-          in no project's list, and the server refuses to archive one. Attempts are archived one by one, each on its page:
-          here it would put away one of them and leave the row. */}
-      {!t.chat && !words && <SidebarMenuAction showOnHover className={cn("tarchive", SMALL)} data-task={t.id} title={archived ? `Unarchive ${t.title}` : `Archive ${t.title}`}
+      <OpenBeside where={placeOfRow(t)} words={t.title} className={words ? undefined : "right-7.5 max-[640px]:right-10.5"} />
+      {/* Archive, as in Claude Code: shown on hover or focus, it only takes the task or quick chat out of this list.
+          Attempts are archived one by one, each on its page: here it would put away one of them and leave the row. */}
+      {!words && <SidebarMenuAction showOnHover className={cn("tarchive", SMALL)} data-task={t.id} title={archived ? `Unarchive ${t.title}` : `Archive ${t.title}`}
         aria-label={archived ? `Unarchive ${t.title}` : `Archive ${t.title}`} onClick={() => void setArchived(t.id, !archived)}>
         {archived ? <ArchiveRestore /> : <Archive />}
       </SidebarMenuAction>}
@@ -431,26 +430,33 @@ function TaskLink({ t, openId }: { t: Task; openId: number | null }) {
   );
 }
 
+// The line that shows or hides archived rows under a project or under Quick chats.
+function ArchivedTasks({ tasks, openId, project }: { tasks: Task[]; openId: number | null; project?: number }) {
+  const [showArchived, setShowArchived] = useState(false);
+  if (!tasks.length) return null;
+  return (
+    <>
+      <SidebarMenuItem>
+        <SidebarMenuButton size="sm" className="archived-toggle pl-3 text-xs text-muted-foreground" data-project={project} aria-expanded={showArchived}
+          onClick={() => setShowArchived((v) => !v)}>
+          <Archive className="size-3.5" /><span>{showArchived ? "Hide archived" : `Archived (${tasks.length})`}</span>
+        </SidebarMenuButton>
+      </SidebarMenuItem>
+      {showArchived && tasks.map((t) => <TaskLink key={t.id} t={t} openId={openId} />)}
+    </>
+  );
+}
+
 // A project's tasks in the side column: those not archived, then the three newest that have ended, then a line that shows
 // or hides the archived ones. Archiving the task that is open takes it out of the list at once too, as Claude Code does
 // and as the note says ("It left the list"); the task stays open where it is.
 function ProjectTasks({ tasks, projectId, openId }: { tasks: Task[]; projectId: number; openId: number | null }) {
-  const [showArchived, setShowArchived] = useState(false);
   const shown = (t: Task) => !isArchived(t);
-  const archived = tasks.filter((t) => !shown(t));
   return (
     <>
       {tasks.filter((t) => !isClosed(t) && shown(t)).map((t) => <TaskLink key={t.id} t={t} openId={openId} />)}
       {tasks.filter((t) => isClosed(t) && shown(t)).slice(0, 3).map((t) => <TaskLink key={t.id} t={t} openId={openId} />)}
-      {archived.length ? (
-        <SidebarMenuItem>
-          <SidebarMenuButton size="sm" className="archived-toggle pl-3 text-xs text-muted-foreground" data-project={projectId} aria-expanded={showArchived}
-            onClick={() => setShowArchived((v) => !v)}>
-            <Archive className="size-3.5" /><span>{showArchived ? "Hide archived" : `Archived (${archived.length})`}</span>
-          </SidebarMenuButton>
-        </SidebarMenuItem>
-      ) : null}
-      {showArchived && archived.map((t) => <TaskLink key={t.id} t={t} openId={openId} />)}
+      <ArchivedTasks tasks={tasks.filter((t) => !shown(t))} openId={openId} project={projectId} />
     </>
   );
 }
@@ -503,7 +509,8 @@ function Side({ st, here, view, openId }: { st: any; here: Here | null; view: Vi
   const tasks: Task[] = here?.tasks ?? [];
   // A team chat's agents speak in quick chats of their own: those are the team chat's, listed with it, not here.
   // A project's coordinator talks in a quick chat of its own: that one is listed under its project, not here.
-  const chats = tasks.filter((t) => t.chat && !t.room && !t.lead_of).slice(0, 8);
+  const everyChat = tasks.filter((t) => t.chat && !t.room && !t.lead_of);
+  const chats = everyChat.filter((t) => !isArchived(t)).slice(0, 8);
   const close = () => setOpenMobile(false);
   // The project whose own page is open, to mark it in the list.
   const route = useRoute();
@@ -549,8 +556,12 @@ function Side({ st, here, view, openId }: { st: any; here: Here | null; view: Vi
           <SidebarGroup id="chats">
             <SidebarGroupLabel className="font-mono text-[11px]">Quick chats</SidebarGroupLabel>
             <SidebarMenu>
-              {chats.length ? chats.map((t) => <TaskLink key={t.id} t={t} openId={openId} />)
-                : <li className="px-2 py-1 text-xs text-muted-foreground">None yet. Chat starts one.</li>}
+              {everyChat.length ? (
+                <>
+                  {chats.map((t) => <TaskLink key={t.id} t={t} openId={openId} />)}
+                  <ArchivedTasks tasks={everyChat.filter(isArchived)} openId={openId} />
+                </>
+              ) : <li className="px-2 py-1 text-xs text-muted-foreground">None yet. Chat starts one.</li>}
             </SidebarMenu>
           </SidebarGroup>
           <TeamChats view={view} close={close} />

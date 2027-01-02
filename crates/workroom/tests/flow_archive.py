@@ -58,12 +58,35 @@ def archive(base, others):
     check(codes == [200] * 8 and archived_ts(lone) > 0 and len(record_of(h, lone, "task.archive")) == 1,
           "eight archives at once make one change and one entry in the record", f"{codes} {len(record_of(h, lone, 'task.archive'))}")
 
-    # A quick chat is in no project's list; a discarded task has left it already.
-    chat = h.ok("POST", "/api/chats", {"prompt": "say hi"})["id"]
-    c_status, c_body = h.call("POST", f"/api/tasks/{chat}/archive", {})
+    # A quick chat can be archived now, and a message brings it back; its files stay.
+    chat = h.ok("POST", "/api/chats", {"prompt": "writenow note.txt kept\nsay hi"})["id"]
+    cv = h.wait(chat, idle)
+    c_wt, c_state = pathlib.Path(cv["task"]["worktree"]), cv["task"]["state"]
+    c_got = h.ok("POST", f"/api/tasks/{chat}/archive", {})
+    check(c_got["archived"] is True and archived_ts(chat) > 0 and len(record_of(h, chat, "task.archive")) == 1
+          and h.task(chat)["task"]["state"] == c_state and (c_wt / "note.txt").is_file(),
+          "a quick chat is archived, keeps its state and its file, and the record has one entry", f"{c_got} {c_state}")
+    h.ok("POST", f"/api/tasks/{chat}/prompt", {"text": "say back"})
+    until(lambda: archived_ts(chat) == 0, "a message to bring the chat back", secs=10)
+    check(len(record_of(h, chat, "task.unarchive")) == 1 and record_of(h, chat, "task.unarchive")[-1].get("because") == "message",
+          "a message from the person brings an archived quick chat back, and the record says that was why")
+    h.wait(chat, lambda v: idle(v) and len(v["turns"]) >= 2)
+
+    # A project's coordinator, a team chat's agent chat and a discarded task stay refused (409), with no record entry.
+    lead = h.ok("POST", f"/api/projects/{project}/coordinator", {"on": True, "may": "make"})["task"]
+    h.ok("POST", "/api/orgs/default/agents", {"name": "Alpha", "kind": "claude"})
+    h.ok("POST", "/api/orgs/default/agents", {"name": "Beta", "kind": "claude"})
+    room_chat = h.ok("POST", "/api/rooms", {"agents": ["alpha", "beta"], "name": "Room"})["agents"][0]["task"]
+    lead_err = "this is a project's coordinator: archive the project, or turn its coordinator off"
+    room_err = "this chat is an agent's in a team chat, and is listed with it"
+    l_res = [h.call("POST", f"/api/tasks/{lead}/archive", body) for body in ({}, {"archived": False})]
+    r_res = [h.call("POST", f"/api/tasks/{room_chat}/archive", body) for body in ({}, {"archived": False})]
     gone = h.new_task(project, "say gone", title="Discarded first")
     h.ok("POST", f"/api/tasks/{gone}/discard")
     d_status, _ = h.call("POST", f"/api/tasks/{gone}/archive", {})
-    check(c_status == 400 and "quick chat" in c_body.get("error", "") and d_status == 409
-          and not record_of(h, chat, "task.archive") and not record_of(h, gone, "task.archive"),
-          "a quick chat and a discarded task are not archived, and the record has no entry for either", f"{c_status} {c_body} {d_status}")
+    check(all(s == 409 and b.get("error") == lead_err for s, b in l_res)
+          and all(s == 409 and b.get("error") == room_err for s, b in r_res) and d_status == 409
+          and not any(record_of(h, x, act) for x in (lead, room_chat) for act in ("task.archive", "task.unarchive"))
+          and not record_of(h, gone, "task.archive"),
+          "a coordinator, a team chat's agent chat and a discarded task are refused 409, with nothing in the record",
+          f"{l_res} {r_res} {d_status}")

@@ -1728,7 +1728,9 @@ does not reach a task that is already made. The record's `task.create` entry hol
 A quick chat can be held with one too: press Chat on the agent's page, or choose it under "As" in the quick chat's form. It
 has the agent's instructions, model and tools. The form starts no chat in "Plan first"; the chat's reply box can. Made into
 a task, the chat's agent is chosen for the task where the project's tasks can run what it runs as, unless the chat was
-moved to another account, or the agent is gone, cannot be used or runs as another account now.
+moved to another account, or the agent is gone, cannot be used or runs as another account now. A quick chat (not a
+project's coordinator or an agent's chat in a team chat) can be archived from the side column or its details; it leaves
+Quick chats and Needs you while its files and conversation stay, and Unarchive or a message to it brings it back.
 
 Over the API, each change in the record, by the person (`named_agent.add`, `named_agent.change`,
 `named_agent.remove`):
