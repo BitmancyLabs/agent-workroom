@@ -2,7 +2,7 @@
 `flow.py WORKROOM --only crossing_always`, `crossing_always_asks`, `crossing_always_loop` and `crossing_always_ends`.
 What the parts share is in flowlib.py."""
 # fits: crates/workroom/src/engine/messages/always.rs crates/workroom/src/engine/messages/crossing.rs crates/workroom/src/engine/messages/crossing_person.rs
-import json, threading
+import json, threading, time
 from flow_crossing import Across
 from flowlib import check, idle, record_of, until
 
@@ -154,10 +154,13 @@ def crossing_always_asks(base, others):
     h.ok("POST", f"/api/projects/{printer}/pause", {})
     asks("its project is paused", "a paused project is given nothing")
     h.ok("POST", f"/api/projects/{printer}/pause", {"paused": False})
+    h.ok("POST", f"/api/tasks/{press}/archive", {})
+    press_ts = h.task(press)["task"]["archived_ts"]
+    until(lambda: int(time.time()) > press_ts, "the next second after archiving the task")
     h.ok("POST", f"/api/projects/{printer}/archive", {})
     asks("its project is archived", "nor an archived one")
     h.ok("POST", f"/api/projects/{printer}/archive", {"archived": False})
-    asks("none of its open tasks", "its tasks stay archived until the person brings one back")
+    asks("none of its open tasks", "a task archived before the project stays archived until the person brings it back")
     h.ok("POST", f"/api/tasks/{press}/archive", {"archived": False})
     check(len(a.allowed(site)[0]) == 1, "which keeps what is allowed")
     goes("and it goes again after")

@@ -81,8 +81,10 @@ export async function setProjectHeld(p: any, what: "pause" | "archive", on: bool
   const r: any = await act(() => api("POST", `/api/projects/${p.id}/${what}`, what === "pause" ? { paused: on } : { archived: on }), null);
   if (!r) return false;
   const stopped = r.stopped?.length ? ` ${r.stopped.length === 1 ? "One turn was" : `${r.stopped.length} turns were`} stopped.` : "";
+  const n = r.tasks?.length ?? 0;
+  const back = n === 0 ? `${p.name} is back.` : n === 1 ? `${p.name} is back, with its task.` : `${p.name} is back, with the ${n} tasks it took along.`;
   toast(what === "pause" ? (on ? `Paused: nothing starts in ${p.name} until you resume it.${stopped}` : `Resumed: write to a task to go on with it.`)
-    : on ? `Archived: ${p.name} left the side column, with its tasks.${stopped}` : `${p.name} is back. Its tasks stay archived until you open one.`);
+    : on ? `Archived: ${p.name} left the side column, with its tasks.${stopped}` : back);
   await loadState().catch(() => {});
   return true;
 }
@@ -101,7 +103,7 @@ export function ProjectPauseArchive({ p }: { p: any }) {
   };
   return (
     <section className="settings-sec" data-section="pause" id="ps-pause"><h3 className="text-balance">Pause or archive</h3>
-      <p className="dim small">Paused, nothing runs in this project until you resume it. Archived, it also leaves the side column with its tasks; unarchive brings the project back, and you pick which task to go on with.</p>
+      <p className="dim small">Paused, nothing runs in this project until you resume it. Archived, it also leaves the side column with its tasks; unarchive brings the project back with them.</p>
       <div className="row">
         <Button id="ps-pause-toggle" type="button" variant="outline" className="rounded-full" onClick={() => void pause()}>{paused ? <><Play />Resume</> : <><Pause />Pause</>}</Button>
         <Button id="ps-archive-toggle" type="button" variant="outline" className="rounded-full" onClick={() => void archive()}>{archived ? <><ArchiveRestore />Unarchive</> : <><Archive />Archive</>}</Button>

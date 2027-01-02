@@ -48,7 +48,8 @@ page:
   itself: write to a task to go on (`POST /api/projects/N/pause`, `{"paused": false}` to resume).
 - **Archive**: the project leaves the side column, every task of it is archived, and it is held as a paused one is.
   Its folder, branches and conversations stay. Unarchive (on its page, found from the Tasks list or the jump box)
-  brings the project back, not its tasks: open the one to go on with (`POST /api/projects/N/archive`).
+  brings the project back with the tasks it took along; one you had archived yourself before stays archived, and no
+  turn starts by itself (`POST /api/projects/N/archive`).
 
 Each change is one entry in the record: `project.new_tasks`, `project.pause`, `project.resume`, `project.archive`
 and `project.unarchive`, the last four by the person, with the tasks they stopped and the tasks they archived.

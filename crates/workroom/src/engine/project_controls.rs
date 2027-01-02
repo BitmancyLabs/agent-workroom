@@ -9,8 +9,8 @@
 //!   schedule, a hook or another item) until the person resumes it. Messages wait in their task's line. Resuming
 //!   starts nothing by itself: a task goes on when it is written to, as a Claude project's thread does.
 //! - Archive: `projects.archived_ts` (0: not archived). The project leaves the side column, every task of it is
-//!   archived as one the person archives is, and it is held as a paused one is. Unarchive brings the project back,
-//!   not its tasks: the person says which work to pick up, by writing to a task or unarchiving it.
+//!   archived as one the person archives is, and it is held as a paused one is. Unarchive brings the project back with
+//!   the tasks it took along; one the person had archived before stays archived; no turn starts by itself.
 //!
 //! Each change is one entry in the record (`project.new_tasks`, `project.pause`, `project.resume`,
 //! `project.archive`, `project.unarchive`); one that changes nothing writes none.
@@ -203,42 +203,69 @@ impl Engine {
         let project = self.persons_project(project_id, "archive")?;
         let archived = yes_or_no(body, "archived")?;
         let ts = if archived { now().max(1) } else { 0 };
-        let changed = self.db(|c| {
-            db::exec(
-                c,
-                "UPDATE projects SET archived_ts = ?1 WHERE id = ?2 AND (archived_ts > 0) != ?3",
-                params![ts, project_id, archived],
-            )
-        })?;
-        let (mut stopped, mut tasks) = (Vec::new(), Vec::new());
-        if changed > 0 {
-            if archived {
+        let seen_ids = |rows: &[Value]| -> Vec<i64> {
+            let mut ids: Vec<i64> = rows
+                .iter()
+                .filter(|r| r["side_of"].as_i64() == Some(0) && r["part_of"].as_i64() == Some(0))
+                .filter_map(|r| r["id"].as_i64())
+                .collect();
+            ids.sort_unstable();
+            ids
+        };
+        let (changed, stopped, tasks) = if archived {
+            let changed = self.db(|c| {
+                db::exec(
+                    c,
+                    "UPDATE projects SET archived_ts = ?1 WHERE id = ?2 AND (archived_ts > 0) != ?3",
+                    params![ts, project_id, archived],
+                )
+            })?;
+            let (mut stopped, mut tasks) = (Vec::new(), Vec::new());
+            if changed > 0 {
                 stopped = self.stop_project(project_id);
                 // `archived_working` stays 0, also for a task whose stop has not ended yet: the person stopped it and put
                 // it away in one press, so a stop that ends in this second is no news to them.
-                tasks = self
-                    .db(|c| {
-                        db::rows(
-                            c,
-                            "UPDATE tasks SET archived_ts = ?1, later = '' WHERE project_id = ?2 AND archived_ts = 0 \
-                             AND state != 'discarded' RETURNING id",
-                            params![ts, project_id],
-                        )
-                    })?
-                    .iter()
-                    .filter_map(|r| r["id"].as_i64())
-                    .collect();
-                tasks.sort_unstable();
+                let rows = self.db(|c| {
+                    db::rows(
+                        c,
+                        "UPDATE tasks SET archived_ts = ?1, later = '' WHERE project_id = ?2 AND archived_ts = 0 \
+                         AND state != 'discarded' \
+                         AND EXISTS (SELECT 1 FROM projects WHERE id = ?2 AND archived_ts = ?1) \
+                         RETURNING id, side_of, part_of",
+                        params![ts, project_id],
+                    )
+                })?;
+                tasks = seen_ids(&rows);
             }
+            (changed, stopped, tasks)
+        } else {
+            let (back, changed) = self.db(|c| {
+                // Tasks first: if Workroom ends between the two, the project is still archived and a second press finishes it.
+                let back = db::rows(
+                    c,
+                    "UPDATE tasks SET archived_ts = 0, archived_working = 0 WHERE project_id = ?1 AND archived_ts > 0 \
+                     AND state != 'discarded' AND archived_ts = (SELECT archived_ts FROM projects WHERE id = ?1) \
+                     RETURNING id, side_of, part_of",
+                    params![project_id],
+                )?;
+                let changed = db::exec(
+                    c,
+                    "UPDATE projects SET archived_ts = 0 WHERE id = ?1 AND archived_ts > 0",
+                    params![project_id],
+                )?;
+                Ok((back, changed))
+            })?;
+            (changed, Vec::new(), seen_ids(&back))
+        };
+        if changed > 0 {
             let action = if archived {
                 "project.archive"
             } else {
                 "project.unarchive"
             };
-            let mut detail = json!({"project": project_id, "name": project.name});
+            let mut detail = json!({"project": project_id, "name": project.name, "tasks": tasks});
             if archived {
                 detail["stopped"] = json!(stopped);
-                detail["tasks"] = json!(tasks);
             }
             self.happened("person", action, &format!("project/{project_id}"), detail);
             self.emit(0, 0, "state", json!({"project": project_id}));
