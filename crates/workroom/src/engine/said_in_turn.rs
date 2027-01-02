@@ -67,7 +67,8 @@ impl Engine {
 
     /// The person's messages that went into the turn, their answers, and their words with a no, in the order they said them.
     fn words_in_turn(&self, task_id: i64, turn: i64) -> R<Vec<Value>> {
-        // An ACP agent hears no words with a no: those are the person's next message (`Engine::refusal_note_next`).
+        // An ACP agent hears no words with a no: those are the person's next message, or went into the turn as a steered one
+        // (`Engine::refusal_note_next`), which the first half of the query has.
         let sql = "SELECT id AS at, 0 AS n, data, '' AS tool, '' AS input FROM events WHERE task_id = ?1 AND kind = 'prompt' \
                AND json_extract(data, '$.turn') = ?2 AND json_extract(data, '$.steered') AND json_extract(data, '$.by') = 'person' \
              UNION ALL SELECT IFNULL((SELECT e.id FROM events e WHERE e.task_id = ?1 AND e.kind = 'answer' \

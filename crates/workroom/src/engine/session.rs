@@ -261,7 +261,7 @@ impl Engine {
                 Some(line) => db::exec(
                     c,
                     "INSERT INTO frames (ts, session_id, turn_id, dir, body) VALUES (?1, ?2, ?3, 'out', ?4)",
-                    params![now(), sid, p["turn_id"].as_i64().unwrap_or(0), line],
+                    params![now(), sid, p["turn_id"].as_i64().unwrap_or(0), redact(line)],
                 ),
                 None => Ok(0),
             }

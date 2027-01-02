@@ -1,7 +1,7 @@
 """The flow check's `allow_line` part, in a Workroom of its own: `flow.py WORKROOM --only allow_line` runs it alone.
 What the parts share is in flowlib.py."""
-import json
-from flowlib import check, idle, new_repo, record_of, Workroom
+import contextlib, json, signal, sqlite3
+from flowlib import check, idle, new_repo, record_of, until, Workroom
 
 
 # seconds: 7
@@ -72,3 +72,21 @@ def allow_line(base, others):
     v = h.wait(u, lambda v: idle(v) or v["permissions"])
     check(allowed == [("Bash", "touch"), ("Bash", "mkdir")] and not v["permissions"],
           "given for the project, both hold in its other tasks", json.dumps([allowed, v["permissions"]])[:600])
+
+    # A no with words: the line kept of it holds the words but not a key in them. (`touch` is allowed for the whole
+    # project by the check above, so the command here must be one that still asks.)
+    key = "gh" + "p_" + "0123456789" * 3 + "AbCdef"
+    w = h.new_task(p, "bash rm g1", title="A no with words", mode="ask", start=True)
+    g = h.wait(w, lambda v: v["permissions"])["permissions"][0]
+    # The person sent it on after the notice of a key (flow_key_notice.py), as "key_anyway" does.
+    h.ok("POST", f"/api/permissions/{g['id']}/answer", {"decision": "deny", "key_anyway": True, "message": f"hold on, {key} please"})
+    h.wait(w, idle)
+
+    def kept():
+        with contextlib.closing(sqlite3.connect(f"file:{h.home / 'workroom.db'}?mode=ro", uri=True)) as conn:
+            return [r[0] for r in conn.execute("SELECT body FROM frames WHERE dir = 'out' AND body LIKE '%hold on%'")]
+
+    lines = until(kept, "a kept line of the no's words", 10)
+    h.kill(signal.SIGTERM)
+    check(len(lines) == 1 and key not in lines[0] and "hold on," in lines[0] and "please" in lines[0],
+          "the kept line of a no with words holds the words but not a key in them", json.dumps(lines)[:300])

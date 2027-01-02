@@ -271,11 +271,12 @@ copy of your files. What it wrote comes back through one checked path, and you r
    into the running turn via `_session/steering` (where the conversation has a name), and waits up to two seconds
    without holding a lock before writing the refusal. Only `"outcome": "injected"` takes the words out of the line and
    shows them as a message that went into the turn; any other answer, an error, or no answer before the turn ends
-   leaves them waiting. When words wait after a turn, refusal notes of the same turn are joined into one message in
-   the order said, leaving messages the person wrote in between where they stand. Messages typed while an ACP agent
-   works, "Send now", and messages from other agents still wait. When an ACP agent ends a turn without a word after a
-   rule refused one of its requests, the turn is not a failure: the conversation says what was refused and why, and
-   Workroom tells the agent the same in a turn it starts for it at once (by `workroom` in the record), so it can go on.
+   leaves them waiting. When words wait after a turn, refusal notes of the same turn are joined into one message for
+   each person who said no, in the order said, leaving messages the person wrote in between where they stand.
+   Messages typed while an ACP agent works, "Send now", and messages from other agents still wait. When an ACP agent
+   ends a turn without a word after a rule refused one of its requests, the turn is not a failure: the conversation
+   says what was refused and why, and Workroom tells the agent the same in a turn it starts for it at once (by
+   `workroom` in the record), so it can go on.
    Once in a row: an agent that stops on a refusal again fails the turn with words that name the refusal, and a message
    of yours that waits goes to it instead of Workroom's.
 6. The work copy is read back into the worktree, and the program commits it on the task's branch, leaving out build

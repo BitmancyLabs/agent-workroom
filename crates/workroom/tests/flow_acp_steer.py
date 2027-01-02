@@ -1,7 +1,7 @@
 """The flow check's `acp_steer` part, in a Workroom of its own: `flow.py WORKROOM --only acp_steer` runs it alone.
 What the parts share is in flowlib.py."""
 # fits: crates/workroom/src/engine/acp_steer.rs crates/workroom/src/engine/acp.rs crates/workroom/src/engine/session.rs crates/workroom/src/engine/composer/queue.rs crates/workroom/src/engine/turn/finish.rs
-import pathlib, signal, time
+import contextlib, pathlib, signal, sqlite3, time
 from flowlib import check, FAKE_ACP, idle, new_repo, record_of, says, until, Workroom
 
 
@@ -27,6 +27,14 @@ def answers(v):
 def work_of(h, v):
     sid = v["turns"][-1]["session_id"]
     return pathlib.Path(h.home) / "sessions" / f"s{sid}" / "work"
+
+
+def frames(h, what, secs=10):
+    """The raw lines kept so far, once one of them holds `what` (Workroom may keep them still on its way out)."""
+    def lines():
+        with contextlib.closing(sqlite3.connect(f"file:{h.home / 'workroom.db'}?mode=ro", uri=True)) as conn:
+            return [r[0] for r in conn.execute("SELECT body FROM frames ORDER BY id")]
+    return until(lambda: [x for x in lines() if "_session/steering" in x and what in x], f"a kept line with {what[:30]}", secs)
 
 
 # seconds: 45
@@ -256,7 +264,27 @@ def acp_steer(base, others):
               'edited before late "injected": edited words stay and go in 1 turn after, nothing steered, note shown',
               f"turns={len(v['turns'])} prompts={p} notes={notes}")
 
-    for fn in (injected, not_injected, late_injected, never_answered, without_steering_two_noes,
+    def key_in_the_words():
+        """the words of a no hold a key"""
+        t = sh.new_task(sproj, "steermode inject\nbash echo first", title="Steer key", start=True)
+        # Put together from two pieces, so that no file holds a whole one.
+        key = "gh" + "p_" + "0123456789" * 3 + "AbCdef"
+        # The person sent it on after the notice of a key (flow_key_notice.py), as "key_anyway" does.
+        p = wait_perm(sh, t, "first")
+        sh.ok("POST", f"/api/permissions/{p['id']}/answer", {"decision": "deny", "key_anyway": True, "message": f"skip the first, {key} please"})
+        v = sh.wait(t, idle, secs=60)
+        said = "\n".join(says(v))
+        steered = "\n".join(x["text"] for x in prompts(v) if x.get("steered"))
+        # The one kept steering line of this case: its words are the only ones with a comma after "skip the first"
+        # (the "injected" case above keeps a "/skip the first" line too, and has no comma).
+        line = frames(sh, "skip the first, ")[0]
+        check(key not in line and "skip the first" in line and "please" in line
+              and "steered: About the request I said no to (echo first): skip the first, " in said
+              and key in steered,
+              "the words of a no hold a key: the kept line has none but keeps the other words, and the agent is given them",
+              f"said={said[-300:]} steered={steered[-200:]} line={line[-200:]}")
+
+    for fn in (injected, key_in_the_words, not_injected, late_injected, never_answered, without_steering_two_noes,
                without_steering_message_between, no_without_words_or_yes, taken_back_before_injected,
                edited_before_late_injected, send_now_on_waiting, warm_program_steers, stop_after_inject_warns):
         part(fn)

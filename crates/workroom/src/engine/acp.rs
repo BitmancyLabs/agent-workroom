@@ -838,7 +838,8 @@ impl Engine {
                             // The person said no, and the agent stopped there without a word, as Antigravity CLI
                             // does (it cancels the calls it had lined up, which come back as failed with nothing in
                             // them). That is the turn ending on the person's answer, not a failure: any words they
-                            // gave with the no wait as their next message (`session::refusal_note_next`).
+                            // gave with the no that did not go into the turn wait as their next message
+                            // (`session::refusal_note_next`).
                             let name = kind.map_or("The agent", |k| k.name());
                             let waits =
                                 self.queued(task_id).map(|q| !q.is_empty()).unwrap_or(false);

@@ -2,7 +2,7 @@
   "date": "2027-01-02",
   "time": "00:38",
   "kind": "fixed",
-  "title": "A check that GitHub had ended no longer waited",
+  "title": "A check that GitHub has ended is no longer waited for",
   "body": "A check is no longer waited for when GitHub has ended it and still calls one of its jobs running.",
   "open": "",
   "moved": []
