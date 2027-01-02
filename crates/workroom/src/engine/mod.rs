@@ -1103,6 +1103,8 @@ struct TurnCtx {
     principal: Option<String>,
     /// Who started it, or for whom it runs (`crate::people`).
     person: String,
+    /// How often the turn's account's sign-in was made void when the turn started (`kept_for_me.rs`).
+    plan_void: u64,
 }
 
 #[cfg(test)]
@@ -1139,6 +1141,7 @@ impl TurnCtx {
             by: "person".into(),
             principal: None,
             person: String::new(),
+            plan_void: 0,
         }
     }
 }

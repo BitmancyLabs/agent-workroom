@@ -18,7 +18,7 @@ struct Settled {
     /// account's rest, kept before the turn was saved as ended.
     limit: Option<(
         super::rest::Limit,
-        super::rest::Rest,
+        Option<super::rest::Rest>,
         Option<cut_before::Whole>,
     )>,
     /// The account's model server is off, which is what failed the turn.
@@ -316,14 +316,14 @@ impl Engine {
         ctx: &TurnCtx,
         end: &TurnEnd,
         outcome: &str,
-    ) -> Option<(super::rest::Limit, super::rest::Rest)> {
+    ) -> Option<(super::rest::Limit, Option<super::rest::Rest>)> {
         let limit = end.limit.clone().or_else(|| {
             super::rest::limit_in_words(ctx.kind, outcome).then(|| super::rest::Limit {
                 kind: String::new(),
                 until: None,
             })
         })?;
-        let rest = self.rest_from(self.agent_id(ctx.task_id), &limit);
+        let rest = self.rest_from(self.agent_id(ctx.task_id), &limit, ctx.plan_void);
         Some((limit, rest))
     }
 
@@ -483,7 +483,7 @@ impl Engine {
             };
         }
         if let Some((limit, rest, whole)) = &limit {
-            return self.follows_limit(ctx, limit, rest, whole.as_ref());
+            return self.follows_limit(ctx, limit, rest.as_ref(), whole.as_ref());
         }
         // A side question does not wait for its server: the person asks it again.
         if server_off && !self.is_side(task_id) {
@@ -506,7 +506,7 @@ impl Engine {
         &self,
         ctx: &TurnCtx,
         limit: &super::rest::Limit,
-        rest: &super::rest::Rest,
+        rest: Option<&super::rest::Rest>,
         whole: Option<&cut_before::Whole>,
     ) -> TurnAfter {
         let (task_id, sid) = (ctx.task_id, ctx.sid);

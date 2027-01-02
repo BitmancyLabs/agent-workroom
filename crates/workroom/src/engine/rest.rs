@@ -115,7 +115,7 @@ fn why_again(restart: bool) -> &'static str {
     if restart {
         "Workroom has started again after a restart"
     } else {
-        "The account's usage limit has reset"
+        "The account can be used again"
     }
 }
 
@@ -134,7 +134,7 @@ pub(super) fn again_prompt(request: &str, moved: bool, access: Access) -> String
     let (reset, usual) = if moved {
         ("", NOTHING_LOST[0])
     } else {
-        (" It has reset now.", NOTHING_LOST[1])
+        (" It can be used again now.", NOTHING_LOST[1])
     };
     let on = access.goes_on(usual);
     format!("Your last turn was cut off because the account reached its usage limit.{reset} {on} The request was:\n\n{request}")
@@ -591,43 +591,79 @@ impl Engine {
         Err(no(409, text))
     }
 
-    /// Keep that an account rests after its limit cut a turn. The time is worked out once, before the first try, so that
-    /// a save that comes late makes no rest longer.
-    pub(super) fn rest_from(&self, account: String, limit: &Limit) -> Rest {
+    /// Keep that an account rests until `until` after its limit cut a turn, if the account has not changed sign-in
+    /// since `void`. The time is worked out once, before the first try, so that a save that comes late makes no rest longer.
+    pub(super) fn rest_from(&self, account: String, limit: &Limit, void: u64) -> Option<Rest> {
         let now = now();
         let said = rest_until(limit, crate::clock::clock());
         // A rest that lasts longer already is kept: the turn starts again when the account is free.
         let kept = std::cell::RefCell::new((said, limit.kind.clone()));
-        self.save(&format!("until when the account {account} rests"), |c| {
-            *kept.borrow_mut() = keep_rest(c, &account, said, &limit.kind, now)?;
-            Ok(())
-        });
+        let saved = self.save_while(
+            &format!("until when the account {account} rests"),
+            |go| self.with_rest_void(&account, void, go),
+            |c| {
+                *kept.borrow_mut() = keep_rest(c, &account, said, &limit.kind, now)?;
+                Ok(())
+            },
+        );
+        if !saved {
+            return None;
+        }
         let (until, kind) = kept.into_inner();
-        Rest {
+        Some(Rest {
             account,
             until,
             kind,
+        })
+    }
+
+    /// Move forward cut turns that waited on a rest which `plan_void` just cleared.
+    pub(super) fn resume_after_void(&self) {
+        let now = crate::clock::clock();
+        let Ok(rows) = self.db(|c| {
+            let sql = "SELECT session_id, task_id, at, tries, extra FROM resume_after_limit WHERE at > ?1";
+            db::rows(c, sql, params![now])
+        }) else {
+            return;
+        };
+        for r in rows {
+            let (task_id, at) = (
+                r["task_id"].as_i64().unwrap_or(0),
+                r["at"].as_i64().unwrap_or(0),
+            );
+            let retry = r["tries"].as_i64().unwrap_or(0) > 0 && at <= now + RETRY_SECS;
+            let kept = composer::Extra::whole_in(&r);
+            if retry
+                || self.would_rest(task_id, &kept).is_some()
+                || self.just_reset(&self.agent_id(task_id), now)
+            {
+                continue;
+            }
+            let sid = r["session_id"].as_i64().unwrap_or(0);
+            let sql = "UPDATE resume_after_limit SET at = ?1 WHERE session_id = ?2 AND at > ?1";
+            self.save_once("moving a cut turn forward after a new sign-in", |c| {
+                db::exec(c, sql, params![now, sid]).map(|_| ())
+            });
         }
     }
 
     /// A turn failed on its account's limit: the account rests (`rest`, as [`Engine::rest_from`] kept it), and the turn
-    /// is started again once the limit has reset, unless it was such a start already (`ctx.extra.after_limit`). Returns
-    /// what the item is told, and whether the turn is to start again. `whole` as for [`Engine::after_limit_of`].
+    /// is started again once the limit has reset, or at once when `rest` is `None` (the account's sign-in changed).
+    /// Returns what the item is told, and whether the turn is to start again. `whole` as for [`Engine::after_limit_of`].
     pub(super) fn rest_after(
         &self,
         ctx: &TurnCtx,
         limit: &Limit,
-        rest: &Rest,
+        rest: Option<&Rest>,
         whole: Option<&cut_before::Whole>,
     ) -> (String, bool) {
         let (task_id, sid) = (ctx.task_id, ctx.sid);
         let now = now();
-        let (account, until, kind) = (rest.account.as_str(), rest.until, rest.kind.as_str());
         // Started again once already: not again, and the request is what was asked first, never the words that
         // started it again around it. A side question is asked again by the person, or not at all.
         let side = self.is_side(task_id);
         let again = !side && ctx.extra.after_limit.is_none();
-        if again {
+        let prepared = again.then(|| {
             let request = asked(ctx);
             let (chain, hop) = self.chain_of(ctx.turn_id);
             let (prompt, extra) = match whole {
@@ -638,21 +674,49 @@ impl Engine {
                 ),
             };
             let extra = self.with_the_steps_behind(task_id, extra);
-            let _ = self.db(|c| {
-                let tx = db::write_tx(c)?;
-                if let Some(whole) = whole {
-                    whole.messages_wait_in(&tx)?;
-                }
-                db::exec(
-                    &tx,
-                    "INSERT OR REPLACE INTO resume_after_limit (session_id, task_id, at, since, prompt, request, by, principal, chain, hop, tries, cut_turn, extra, person_id) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0, ?11, ?12, ?13)",
-                    params![sid, task_id, until + AFTER_RESET_SECS, now, prompt, request, ctx.by,
-                        ctx.principal.clone().unwrap_or_default(), chain, hop, ctx.turn_id, extra, ctx.person],
-                )?;
-                tx.commit().map_err(|e| format!("database: {e}"))
-            });
-        }
+            (request, chain, hop, prompt, extra)
+        });
+        let insert_resume = |tx: &Connection, at: i64| -> Result<(), String> {
+            let Some((request, chain, hop, prompt, extra)) = &prepared else {
+                return Ok(());
+            };
+            if let Some(whole) = whole {
+                whole.messages_wait_in(tx)?;
+            }
+            db::exec(
+                tx,
+                "INSERT OR REPLACE INTO resume_after_limit (session_id, task_id, at, since, prompt, request, by, principal, chain, hop, tries, cut_turn, extra, person_id) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0, ?11, ?12, ?13)",
+                params![sid, task_id, at, now, prompt, request, ctx.by,
+                    ctx.principal.clone().unwrap_or_default(), chain, hop, ctx.turn_id, extra, ctx.person],
+            )
+            .map(|_| ())
+        };
+        let current = rest.filter(|r| {
+            if again {
+                self.save_while(
+                    "keeping a cut turn for after the limit",
+                    |go| self.with_rest_void(&r.account, ctx.plan_void, go),
+                    |tx| insert_resume(tx, r.until + AFTER_RESET_SECS),
+                )
+            } else {
+                self.rest_void(&r.account) == ctx.plan_void
+            }
+        });
+        let Some(rest) = current else {
+            if again {
+                self.save("keeping a cut turn after a sign-in change", |tx| {
+                    insert_resume(tx, crate::clock::clock())
+                });
+                let told = "The account was removed or got another sign-in while this turn ran: Workroom starts this turn again by itself.";
+                return (told.into(), true);
+            }
+            return (
+                "This turn reached the usage limit of an earlier sign-in.".into(),
+                false,
+            );
+        };
+        let (account, until, kind) = (rest.account.as_str(), rest.until, rest.kind.as_str());
         self.note(
             task_id,
             "workroom",
@@ -660,12 +724,18 @@ impl Engine {
             json!({"account": account, "kind": kind, "until": until, "said_until": limit.until, "session": sid,
                 "starts_again": again}),
         );
+        let told = self.rest_told(task_id, rest, side, again);
+        (told, again)
+    }
+
+    fn rest_told(&self, task_id: i64, rest: &Rest, side: bool, again: bool) -> String {
+        let (account, until, kind) = (rest.account.as_str(), rest.until, rest.kind.as_str());
         let window = if kind.is_empty() {
             String::new()
         } else {
             format!(" ({kind})")
         };
-        let told = if side {
+        if side {
             format!(
                 "The account {} reached its usage limit{window}. It rests until {}. Ask again after that.",
                 self.account_name(account),
@@ -689,8 +759,7 @@ impl Engine {
                 self.account_name(account),
                 when(until)
             )
-        };
-        (told, again)
+        }
     }
 
     /// The chain of messages between agents a turn is on, and how far along: (0, 0) when none.
@@ -919,7 +988,7 @@ impl Engine {
                     } else if restart {
                         "Workroom has started again: the agent goes on with the turn the restart cut."
                     } else {
-                        "The account's usage limit has reset: Workroom started the cut turn again."
+                        "The account can be used again: Workroom started the cut turn again."
                     };
                     self.tell(task_id, sid, said);
                 }
@@ -1259,5 +1328,101 @@ mod tests {
             antigravity_limit("⚠ Something else.", "gemini-3-pro", Some(&expired), now),
             None
         );
+    }
+
+    #[test]
+    fn a_late_rest_from_before_a_new_sign_in_is_ignored_and_waiting_turns_move_forward() {
+        let dir = testdir::TestDir::new("wr", "void-resume");
+        let settings =
+            "kinds = \"claude,b\"\n[accounts.b]\nkind = \"claude\"\nlogin_dir = \"~/b\"\n";
+        let e = crate::engine::tests::engine_at_home(&dir, settings);
+        let now = crate::clock::clock();
+        let limit = Limit {
+            kind: "five_hour".into(),
+            until: Some(now + 3600),
+        };
+        let before = e.rest_void("claude");
+        e.plan_void("b");
+        assert!(
+            e.rest_from("claude".into(), &limit, before).is_some() && e.resting("claude").is_some()
+        );
+        e.plan_void("claude");
+        assert!(
+            e.rest_from("claude".into(), &limit, before).is_none() && e.resting("claude").is_none()
+        );
+        let ctx = TurnCtx {
+            sid: 9,
+            task_id: 9,
+            plan_void: before,
+            ..TurnCtx::for_tests()
+        };
+        assert!(e.rest_after(&ctx, &limit, None, None).1 && e.resting("claude").is_none());
+        let live = e
+            .rest_from("claude".into(), &limit, e.rest_void("claude"))
+            .unwrap();
+        let ins_task = "INSERT INTO tasks (project_id, title, prompt, state, created_ts, kind, workflow, step) VALUES (?1, 't', 'p', 'idle', 1, ?2, 'own', 'review')";
+        let ins_res = "INSERT INTO resume_after_limit (session_id, task_id, at, since, prompt, tries) VALUES (?1, ?2, ?3, 1, 'go', ?4)";
+        let t1 = e
+            .db(|c| {
+                let p = project_folder::for_a_test(c, "p", "/nonexistent/p")?;
+                let mut first = 0;
+                for (sid, kind, tries, at) in [
+                    (1, "claude", 0, now + 3600),
+                    (2, "claude", 1, now + 300),
+                    (3, "b", 0, now + 3600),
+                ] {
+                    let t = db::insert(c, ins_task, params![p, kind])?;
+                    if sid == 1 {
+                        first = t;
+                    }
+                    db::exec(c, ins_res, params![sid, t, at, tries])?;
+                }
+                db::exec(c, "INSERT INTO message_turns VALUES (42, 7, 3)", [])?;
+                keep_rest(c, "b", now + 3600, "seven_day", 1)?;
+                Ok(first)
+            })
+            .unwrap();
+        let ctx_live = TurnCtx {
+            sid: 42,
+            task_id: t1,
+            turn_id: 42,
+            plan_void: e.rest_void("claude"),
+            ..TurnCtx::for_tests()
+        };
+        assert!(e.rest_after(&ctx_live, &limit, Some(&live), None).1);
+        let row = e
+            .db(|c| {
+                db::one(
+                    c,
+                    "SELECT chain, hop, extra FROM resume_after_limit WHERE session_id = 42",
+                    [],
+                )
+            })
+            .unwrap()
+            .unwrap();
+        let ex: Value = serde_json::from_str(row["extra"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            (
+                row["chain"].as_i64(),
+                row["hop"].as_i64(),
+                ex["step"].as_str()
+            ),
+            (Some(7), Some(3), Some("review/0"))
+        );
+        e.plan_void("claude");
+        let at = |sid: i64| {
+            e.db(|c| {
+                db::one(
+                    c,
+                    "SELECT at FROM resume_after_limit WHERE session_id = ?1",
+                    params![sid],
+                )
+            })
+            .unwrap()
+            .unwrap()["at"]
+                .as_i64()
+                .unwrap()
+        };
+        assert!(at(9) <= now && at(1) <= now && at(2) > now && at(3) > now);
     }
 }
