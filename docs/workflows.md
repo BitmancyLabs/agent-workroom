@@ -1293,6 +1293,10 @@ A workflow is always one of the task's organization, and everybody's there or fo
 is not there, cannot be used, or is another workspace's, refuses the task with the reason: a task is never quietly made on another workflow than the one that was meant. Quick chats are always on
 `simple`.
 
+Where a project may use more than one workflow, New task shows the one the task gets and can choose another, and the
+project's settings say which it is and why (as they do where it names one or it cannot be used); with workspaces they always
+do.
+
 ## A task keeps the version it was made with
 
 A task's row holds its workflow's id, the SHA-256 of the file as it was when the task was made, the step it is in,

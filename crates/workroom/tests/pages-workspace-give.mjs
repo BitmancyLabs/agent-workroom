@@ -3,8 +3,9 @@
 // A person who runs Marketing and Research gives a copy editor and a campaign's workflow to Marketing, and says there that
 // its new tasks get both. A task made there without a choice runs as that agent on that workflow; the next one is made with
 // neither; a project of Research is offered neither, and a line says that there are some. What cannot be is refused where it
-// was pressed, by name. Then all of it is undone on the page. Before that: an organization with no workspace, which has none
-// of it. No text editor is used, except by somebody else who makes a word wrong.
+// was pressed, by name. Then all of it is undone on the page. Before that: an organization with no workspace, which shows
+// only the workflow choice in New task once it has another workflow, and none of the rest. No text editor is used, except by
+// somebody else who makes a word wrong.
 // The forms at every width are in pages-workspace-give-widths.mjs.
 //   node pages-workspace-give.mjs WORKROOM [PICTURE-FOLDER]
 import fs from "node:fs";
@@ -54,8 +55,8 @@ try {
   ok(!(await has("#ag-who-can")) && !/who can use it/i.test(await text("#ag-form")), "with no workspace an agent's form asks nothing new");
   await flowSettings("campaign");
   ok(!(await has("#wf-who")) && !(await has("[data-for-workspace]")), "nor do a workflow's settings");
-  await go("overview", "#task-new"); await b.click("#task-new"); await b.wait("#task-dialog:not([hidden]) #task-named", 10000); await b.settle();
-  ok(!(await has("#task-workflow")) && !(await has("#task-named-from")) && !(await has("#task-for-others")) && (await value("#task-named")) === "", "and New task is as it was");
+  await go("overview", "#task-new"); await b.click("#task-new"); await b.wait("#task-dialog:not([hidden]) #task-named", 10000); await stands("#task-workflow", "simple"); await b.settle();
+  ok((await value("#task-workflow")) === "simple" && !(await has("#task-workflow-from")) && !(await has("#task-named-from")) && !(await has("#task-for-others")) && (await value("#task-named")) === "", "and New task shows only the workflow choice");
   await b.click("#task-cancel");
 
   // -------------------------------------------------------------------------------------- a copy editor, for Marketing
