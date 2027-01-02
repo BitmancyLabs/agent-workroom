@@ -334,9 +334,10 @@ impl Engine {
     }
 
     /// Whether a cut turn of the task starts at the clock's next look (`resume_tick`). Not one that was refused: that is
-    /// tried again minutes later, and the person was told that a message goes on before it. Yes where that can't be read.
+    /// tried again minutes later, and the person was told that a message goes on before it. Nor one whose account rests
+    /// until later: the message may go to another account meanwhile. Yes where that can't be read.
     fn cut_turn_goes_first(&self, task_id: i64) -> bool {
-        let sql = "SELECT 1 FROM resume_after_limit WHERE task_id = ?1 AND tries = 0 AND (at <= ?2 OR why = 'restart')";
+        let sql = "SELECT 1 FROM resume_after_limit WHERE task_id = ?1 AND tries = 0 AND at <= ?2";
         let now = crate::clock::clock();
         !matches!(
             self.db(|c| db::one(c, sql, params![task_id, now])),
