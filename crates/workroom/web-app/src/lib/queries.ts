@@ -197,7 +197,8 @@ export type Abilities = { abilities: Ability[]; note: { text: string; settings: 
 export const useAbilities = (eager: Eager = {}) =>
   useQuery<Abilities>({ queryKey: ["abilities"], queryFn: () => api("GET", "/api/abilities"), ...eager });
 
-type Unmeasured = { account: string; turns: number; why: string };
+// Turns and searches of an account a budget counts that reported nothing of its measure (an answer without `searches` counts as 0).
+type Unmeasured = { account: string; turns: number; searches?: number; why: string };
 export type BudgetStatus = {
   spent: number | null; percent: number | null; state: "ok" | "warn" | "stopped" | "allowed"; turns: number;
   period_start?: number | null; period_end?: number | null; period_end_shown?: string | null; period_start_shown?: string | null; allowed_turns_left: number; unmeasured: Unmeasured[];
