@@ -30,6 +30,8 @@ pub(super) struct Looks {
     last: HashMap<String, i64>,
     /// How often an account's rows were made void: an answer to a question from before that is of the sign-in before.
     void: u64,
+    /// The same per account, for usage-limit rests (`rest.rs`, `searcher/may.rs`).
+    rest_void: HashMap<String, u64>,
     /// What held the turn of each task in line when that was last looked along, and whether it goes on elsewhere.
     held: HashMap<i64, (KeptBack, bool)>,
     /// The accounts that refused a turn of a task which was to go on with them (`turn/moving.rs`), the last one last.
@@ -274,6 +276,26 @@ impl Engine {
         lock(&self.plan_looks).void
     }
 
+    /// How often `account`'s sign-in was made void so far.
+    pub(super) fn rest_void(&self, account: &str) -> u64 {
+        lock(&self.plan_looks)
+            .rest_void
+            .get(account)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Run `f` while `account`'s sign-in count is still `void`, holding `plan_looks` (`plan_void` waits for it).
+    pub(super) fn with_rest_void<T>(
+        &self,
+        account: &str,
+        void: u64,
+        f: impl FnOnce() -> T,
+    ) -> Option<T> {
+        let looks = lock(&self.plan_looks);
+        (looks.rest_void.get(account).copied().unwrap_or(0) == void).then(f)
+    }
+
     /// Keep what an account's program said of its limits. An answer it did not give now, or none, changes nothing.
     pub(super) fn plan_told(&self, account: &str, status: &Value, usage: &Value, void: u64) {
         let limits = limits_of(usage);
@@ -304,13 +326,31 @@ impl Engine {
         }
     }
 
-    /// The account has a new sign-in, or is another login or gone: what its limits were is no longer true of it.
+    /// The account has a new sign-in, or is another login or gone: what its limits and rest were is no longer true of it.
     pub(super) fn plan_void(&self, account: &str) {
-        let mut looks = lock(&self.plan_looks);
-        looks.void += 1;
-        looks.last.remove(account);
-        looks.in_turns.remove(account);
-        let _ = self.db(|c| forget(c, account));
+        let had_rest = std::cell::Cell::new(false);
+        {
+            let mut looks = lock(&self.plan_looks);
+            looks.void += 1;
+            *looks.rest_void.entry(account.into()).or_default() += 1;
+            looks.last.remove(account);
+            looks.in_turns.remove(account);
+            looks
+                .passed
+                .values_mut()
+                .for_each(|list| list.retain(|a| a != account));
+            looks.passed.retain(|_, list| !list.is_empty());
+            // Nor does it rest for a limit that the sign-in before had reached (`rest.rs`).
+            self.save_once(&format!("forgetting what was used of {account}"), |c| {
+                forget(c, account)?;
+                let sql = "DELETE FROM account_rest WHERE account = ?1";
+                had_rest.set(db::exec(c, sql, params![account])? > 0);
+                Ok(())
+            });
+        }
+        if had_rest.get() {
+            self.resume_after_void();
+        }
     }
 
     /// Keep what a turn that began at `void` said of its account's plan, to be shown. Whether its quotas are others than
@@ -530,5 +570,30 @@ mod tests {
         e.plan_told("claude", &yes, &used(90.0), e.plans_void());
         e.plan_told("claude", &yes, &json!({"no_limits": true}), e.plans_void());
         assert_eq!(holds(), None);
+    }
+
+    #[test]
+    fn plan_void_clears_rest_and_passed_over_for_that_account_only() {
+        let dir = testdir::TestDir::new("wr", "void-rest");
+        let e = crate::engine::tests::engine_in(&dir, "");
+        let until = crate::clock::clock() + 3600;
+        e.db(|c| {
+            rest::keep_rest(c, "claude", until, "five_hour", 1)?;
+            rest::keep_rest(c, "b", until, "seven_day", 1)
+        })
+        .unwrap();
+        e.pass_over(1, Some("claude"));
+        e.pass_over(1, Some("b"));
+        let before = e.rest_void("claude");
+        let b_before = e.rest_void("b");
+        e.plan_void("claude");
+        assert!(e.resting("claude").is_none() && e.resting("b").is_some());
+        assert_eq!(e.passed_over(1), vec!["b"]);
+        assert!(e.with_rest_void("claude", before, || 1).is_none());
+        assert_eq!(
+            e.with_rest_void("claude", e.rest_void("claude"), || 1),
+            Some(1)
+        );
+        assert_eq!(e.with_rest_void("b", b_before, || 1), Some(1));
     }
 }

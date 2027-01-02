@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-02",
+  "time": "00:06",
+  "kind": "fixed",
+  "title": "An account works at once after a new sign-in",
+  "body": "When you give an account a new sign-in, change its login folder or kind, or remove it, its usage-limit rest ends right away and turns held for it go on by themselves.",
+  "open": "accounts",
+  "moved": []
+}

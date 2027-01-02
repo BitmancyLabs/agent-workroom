@@ -227,6 +227,7 @@ impl Engine {
             go_on,
             so_far: &so_far,
         };
+        let void = self.rest_void(of.account);
         let ran = match &mut room {
             Ok(room) => run(&Claude, room, of.words, &bounds),
             Err(why) => Ran::not_started(&why.text),
@@ -239,7 +240,10 @@ impl Engine {
             (Err(_), _) => "failed",
         };
         // First of all, so that no other turn or search starts with it. An answer is the agent's, saved or not.
-        let rests = ran.limit.as_ref().map(|l| self.rest_after_search(of, l));
+        let rests = ran
+            .limit
+            .as_ref()
+            .and_then(|l| self.rest_after_search(of, l, void));
         self.save_once("the end of a search", |c| {
             search_end(c, id, state, &ran.used, now())
         });
@@ -250,19 +254,25 @@ impl Engine {
         })
     }
 
-    /// The account ran into its limit in a search: it rests, as after a turn. Gives until when.
-    fn rest_after_search(&self, of: &Search, limit: &Limit) -> i64 {
+    /// The account ran into its limit in a search: it rests, as after a turn, unless its sign-in changed since `void`.
+    /// Gives until when, if it rests now.
+    fn rest_after_search(&self, of: &Search, limit: &Limit, void: u64) -> Option<i64> {
         let said = rest::rest_until(limit, crate::clock::clock());
-        let (until, kind) = self
-            .db(|c| rest::keep_rest(c, of.account, said, &limit.kind, now()))
-            .unwrap_or((said, limit.kind.clone()));
+        let (until, kind) = self.with_rest_void(of.account, void, || {
+            let kept = std::cell::RefCell::new((said, limit.kind.clone()));
+            self.save_once("until when the account rests after a search", |c| {
+                *kept.borrow_mut() = rest::keep_rest(c, of.account, said, &limit.kind, now())?;
+                Ok(())
+            });
+            kept.into_inner()
+        })?;
         self.note(
             of.task_id,
             "workroom",
             "account.rest",
             json!({"account": of.account, "kind": kind, "until": until, "said_until": limit.until, "starts_again": false}),
         );
-        until
+        Some(until)
     }
 }
 
@@ -315,5 +325,32 @@ mod tests {
             assert!(said.why.contains("could not be found out") && !said.why.contains("no answer"));
             assert_eq!(said.details, "no answer came");
         }
+    }
+
+    #[test]
+    fn a_search_limit_from_before_a_new_sign_in_does_not_rest_the_account() {
+        let dir = testdir::TestDir::new("wr", "search-void");
+        let e = crate::engine::tests::engine_in(&dir, "");
+        let of = Search {
+            task_id: 1,
+            turn_id: 1,
+            account: "claude",
+            words: "q",
+            results: 1,
+        };
+        let limit = Limit {
+            kind: "five_hour".into(),
+            until: Some(crate::clock::clock() + 3600),
+        };
+        let before = e.rest_void("claude");
+        e.plan_void("b");
+        assert!(e.rest_after_search(&of, &limit, before).is_some());
+        e.plan_void("claude");
+        assert!(e.rest_after_search(&of, &limit, before).is_none());
+        assert!(e.resting("claude").is_none());
+        assert!(e
+            .rest_after_search(&of, &limit, e.rest_void("claude"))
+            .is_some());
+        assert!(e.resting("claude").is_some());
     }
 }

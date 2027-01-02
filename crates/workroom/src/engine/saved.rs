@@ -239,6 +239,36 @@ impl Engine {
         }
     }
 
+    /// Like [`Self::save`], checking `while_ok` anew on each try; holds no lock from it during the sleep.
+    /// Returns `false` if `while_ok` stops running `f`.
+    #[track_caller]
+    pub(super) fn save_while(
+        &self,
+        what: &str,
+        while_ok: impl Fn(&dyn Fn()) -> Option<()>,
+        f: impl Fn(&Connection) -> Result<(), String>,
+    ) -> bool {
+        let n = self.unsaved.next.fetch_add(1, Ordering::Relaxed);
+        let err = std::cell::RefCell::new(None);
+        loop {
+            if while_ok(&|| *err.borrow_mut() = self.try_to_save(&f).err()).is_none() {
+                self.unsaved.done(n);
+                return false;
+            }
+            let Some(why) = err.borrow_mut().take() else {
+                self.unsaved.done(n);
+                return true;
+            };
+            if why.contains(page_reads::REFUSED) {
+                lock(&self.unsaved.late).remove(&n);
+                self.unsaved.lost(what, &why);
+                return true;
+            }
+            self.unsaved.tried(n, what, SAVED, why);
+            std::thread::sleep(AGAIN);
+        }
+    }
+
     /// Where losing the write only costs a second look or repeats a note: one try, one log line, not counted in the
     /// health check.
     #[track_caller]
@@ -1314,7 +1344,6 @@ mod tests {
             ("actions/told_first.rs", 1),
             ("composer/item_files.rs", 2),
             ("cut_runs.rs", 1),
-            ("kept_for_me.rs", 1),
             ("lapses.rs", 1),
             ("leads.rs", 4),
             ("made.rs", 3),
@@ -1326,7 +1355,7 @@ mod tests {
             ("probe.rs", 2),
             ("pull_failed.rs", 1),
             ("ready.rs", 2),
-            ("rest.rs", 8),
+            ("rest.rs", 7),
             ("services/table.rs", 1),
             ("tidy.rs", 1),
             ("turn/spawn.rs", 2),

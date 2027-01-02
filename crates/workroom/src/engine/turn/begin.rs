@@ -345,6 +345,7 @@ impl Engine {
             put_on.give_back(no(409, ""));
             return self.waits_for_agent(start, asked, &pause, &first.given, &extra);
         }
+        let plan_void = self.rest_void(&chosen.agent.id);
         let rests = self
             .limits_let_through(asked, &chosen)
             .map_err(|e| put_on.give_back(e))?;
@@ -446,7 +447,8 @@ impl Engine {
         let handed = self.hand_messages(task_id, begun.turn_id, &mut extra);
         let same_files =
             self.same_files_for_turn(task_id, chosen.access.keeps_nothing(), &mut extra);
-        let ctx = Self::turn_ctx(asked, role, &chosen, &begun, head, extra, &live);
+        let mut ctx = Self::turn_ctx(asked, role, &chosen, &begun, head, extra, &live);
+        ctx.plan_void = plan_void;
         self.say_begun(&ctx, own);
         if let Some(two) = &on_the_way {
             let note = two.note(&self.speaker(task_id), chosen.told);
@@ -1094,6 +1096,7 @@ impl Engine {
             by: asked.by.to_string(),
             person: begun.person.clone(),
             principal: acting::acting_for(),
+            plan_void: 0,
         }
     }
 
