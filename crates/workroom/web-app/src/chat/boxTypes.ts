@@ -11,7 +11,7 @@ export type PastTask = { id: number; title: string; project: string; task: unkno
 export type View = {
   taskId: number;
   disabled: boolean; plusDisabled: boolean; closed: boolean; running: boolean; steers: boolean;
-  placeholder: string; sendTitle: string;
+  placeholder: string; sends: string | null; sendTitle: string;
   mode: { ico: string; words: string; short: string; cls: string; title: string };
   modeMenu: { head: string; items: Choice[] };
   when: string; // when a choice of these menus applies, and to whom where that is not the agent that replies
@@ -46,4 +46,6 @@ export type Bridge = {
   // Whether one of Workroom's own commands can be used now (its button is shown).
   usable(name: string): boolean;
   toast(text: string, bad?: boolean): void;
+  // Move what is written into a side question instead of sending it to the task.
+  aside(text: string): Promise<boolean>;
 };

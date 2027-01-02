@@ -670,7 +670,11 @@ is one answer for a step, whoever starts the turn. What follows from it:
 - `GET /api/tasks/N` says who it would be before you write, as `workflow.reply_to`: `agent` (a named agent's id,
   empty for the project's own), `name`, `account`, `of` (`step`, `item`, or `workflow` when the step's `comment`
   list starts no agent), `access` (`write`, `read` or `try`), `step`, and `by` (`comment` when the step's `comment` list
-  takes the message, else `message`). The page names the agent in the reply box and in the item's details.
+  takes the message, else `message`). Where `of` is `workflow`, it also has `moves`: where the list begins with a
+  `move_to` to another step in that version, `{"step", "name", "starts", "agent"}` (the target step, its name or id,
+  whether entering it starts an agent, and that agent's name or `null`); else `null`. The page names the agent in the
+  reply box and in the item's details; where `of` is `workflow` it names nobody, and when `moves` is set it says so
+  above the reply box, with a button that moves the draft into a side question.
 - An item's `named_agent` and `agent_name` are its own agent, in every view and on the board, also after other
   agents worked on it. The agent a step put on it last, when that is another one, is beside them as `agent_on`.
 - What Workroom itself asks about the work goes to somebody else: the agent that wrote it ([next](#who-combines)).

@@ -110,13 +110,24 @@ function standingOf(st: any, v: any): Standing {
 // ---- the box itself: what it says while it is empty, and its Send button
 function placeholderOf(st: any, v: any, now: Standing): string {
   if (now.state === "new") return notStartedWords(v.workflow);
-  if (now.state === "merged") return `Its work is in ${v.task?.also?.length ? "its projects" : "the project"}. Write to keep going from ${v.project?.base_branch ?? "the base branch"}`;
+  if (now.state === "merged") return v.project?.history && !v.task?.also?.length
+    ? "Its work is in your folder. Write to keep going from there"
+    : `Its work is in ${v.task?.also?.length ? "its projects" : "the project"}. Write to keep going from ${v.project?.base_branch ?? "the base branch"}`;
   if (now.state === "done") return "Closed. A message opens it again";
   if (now.closed) return "This task was discarded before it started";
   if (now.state === "discarded") return "Discarded. A message brings it back, with its work";
   if (now.steers) return "Write now: it goes in when the agent's current step ends";
   if (now.running) return "Write now: it waits, and goes when this turn ends";
+  if (v.workflow?.reply_to?.of === "workflow") return "Write a message, / for commands, @ for files";
   return `Reply to ${replyToWords(st, v)}, / for commands, @ for files`;
+}
+// Where the step's comment list begins with a move to another step and the box shows that last line.
+function sendsOf(v: any, now: Standing): string | null {
+  const to = v.workflow?.reply_to;
+  const m = to?.of === "workflow" ? to.moves : null;
+  if (!m || now.closed || now.steers || now.running || ["new", "merged", "done", "discarded"].includes(now.state)) return null;
+  const name = m.name || m.step;
+  return m.starts ? `What you write sends it to ${name}, where ${m.agent || "its agent"} works on it.` : `What you write sends it to ${name}.`;
 }
 // What a task that has not started waits for. On the built-in workflow, or none, that is the person's Start.
 function notStartedWords(workflow: any): string {
@@ -308,6 +319,7 @@ export function chatView(st: any, v: any, textBack: View["textBack"], agentPick:
     taskId: task.id,
     disabled: cannotWrite, plusDisabled: cannotWrite, closed: now.closed, running: now.running, steers: now.steers,
     placeholder: placeholderOf(st, v, now),
+    sends: sendsOf(v, now),
     sendTitle: sendTitleOf(now),
     mode: { ...modeButton(rules, next.mode), ...byItsPage },
     modeMenu: modeMenu(rules, own.mode, steps && "the item's own agent"),

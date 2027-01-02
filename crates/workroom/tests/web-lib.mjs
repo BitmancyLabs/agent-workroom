@@ -2661,12 +2661,24 @@ try {
     assert.deepEqual([ran.closed, ran.disabled, ran.placeholder], [false, false, "Discarded. A message brings it back, with its work"]);
     assert.deepEqual([never.closed, never.disabled, never.placeholder, never.ctx], [true, true, "This task was discarded before it started", null]);
     assert.equal(box({ state: "merged" }, { project: { base_branch: "trunk" } }).placeholder, "Its work is in the project. Write to keep going from trunk");
+    assert.equal(box({ state: "merged" }, { project: { history: true, base_branch: "trunk" } }).placeholder, "Its work is in your folder. Write to keep going from there");
+    assert.equal(box({ state: "merged", also: [{ id: 2 }] }, { project: { history: true, base_branch: "trunk" } }).placeholder, "Its work is in its projects. Write to keep going from trunk");
   });
   check("the reply box: a reply names the step's agent, else the task's own, and says when it only reads", () => {
     const to = (reply_to) => box({}, { workflow: { reply_to } }).placeholder;
     assert.equal(to(undefined), "Reply to Ann, / for commands, @ for files");
     assert.equal(to({ name: "Critic", access: "read" }), "Reply to Critic (it only reads in this step), / for commands, @ for files");
     assert.equal(to({ access: "read" }), "Reply to Ann (it only reads in this step), / for commands, @ for files");
+  });
+  check("the reply box: where a workflow handles the message, nobody is named and a sure move is said", () => {
+    const wf = (moves, task = {}) => box(task, { workflow: { reply_to: { of: "workflow", name: null, moves } } });
+    const named = { step: "draft", name: "Drafting", starts: true, agent: "Drafter" };
+    assert.deepEqual([wf(named).placeholder, wf(named).sends], ["Write a message, / for commands, @ for files", "What you write sends it to Drafting, where Drafter works on it."]);
+    assert.equal(wf({ step: "draft", name: "Drafting", starts: true, agent: null }).sends, "What you write sends it to Drafting, where its agent works on it.");
+    assert.equal(wf({ step: "wait", name: "Waiting", starts: false, agent: null }).sends, "What you write sends it to Waiting.");
+    assert.deepEqual([wf(null).placeholder, wf(null).sends], ["Write a message, / for commands, @ for files", null]);
+    assert.equal(wf(named, { state: "working" }).sends, null);
+    assert.equal(wf(named, { state: "merged" }).sends, null);
   });
   check("an item whose step's agent spoke last: a reply names the item's own agent, and its model is said beside the step's", () => {
     const own = { of: "item", name: "", account: "Claude Code" }, on = { agent_on: { agent: "reader", name: "Reader" }, speaker: "Reader" };

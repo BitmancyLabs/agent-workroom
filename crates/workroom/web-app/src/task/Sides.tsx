@@ -14,7 +14,7 @@ import { useConfirm } from "@/components/workbench/confirm";
 import { EmptyState } from "@/components/workbench/empty-state";
 import { ErrorState, LoadingRows } from "@/components/workbench/load-state";
 import { logAction } from "@/components/workbench/log";
-import { addBelow, keepWords, readDraft } from "../chat/drafts";
+import { addBelow, below, keepWords, openBox, readDraft } from "../chat/drafts";
 import { act, api, send, takenOut } from "../lib/api";
 import { bringBack, openBeside, putAside } from "../lib/beside";
 import { cost, dollars, whole } from "../lib/figures";
@@ -134,7 +134,9 @@ function Ask({ box, path, words, does, asked }: { box: number; path: string; wor
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
-  const write = (t: string) => { setText(t); keepWords(box, t); setRefused(null); };
+  const textRef = useRef(text); textRef.current = text;
+  const write = (t: string) => { textRef.current = t; setText(t); keepWords(box, t); setRefused(null); };
+  useEffect(() => openBox(box, (back) => { if (back.text) write(below(textRef.current, back.text)); }), [box]);
   const ask = async () => {
     if (busy) return;
     if (!text.trim()) { setRefused("Write your question first."); area.current?.focus(); return; }

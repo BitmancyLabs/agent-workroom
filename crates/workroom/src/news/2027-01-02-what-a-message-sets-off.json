@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-02",
+  "time": "01:56",
+  "kind": "improved",
+  "title": "See where a message sends your work",
+  "body": "When a workflow step handles your message itself, the reply box no longer names whoever spoke last. When it first moves the item on, a line above the box says where it goes (and which agent works there, if one starts), with a button to ask on the side instead.",
+  "open": "",
+  "moved": []
+}

@@ -2,8 +2,10 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useMemo, useRef, type Dispatch, type SetStateAction } from "react";
 import type { Bridge, View } from "../chat/Composer";
+import { addBelow } from "../chat/drafts";
 import { lastSent } from "../chat/lastMessage";
 import { act, api } from "../lib/api";
+import { openBeside } from "../lib/beside";
 import type { useHere } from "../lib/here";
 import { ONLY_MARKS, type Mark } from "../lib/marks";
 import { withEvents } from "../lib/queries";
@@ -47,7 +49,7 @@ export function useBridge() {
     send: (t, a) => latest.current!.send(t, a), stop: () => latest.current!.stop(), queue: (q, a, b) => latest.current!.queue(q, a, b),
     config: (b, w) => latest.current!.config(b, w), agent: (w, n) => latest.current!.agent(w, n), accounts: () => latest.current!.accounts(), files: (q) => latest.current!.files(q), ours: (n) => latest.current!.ours(n),
     tasks: (q) => latest.current!.tasks(q), summary: (n) => latest.current!.summary(n),
-    usable: (n) => latest.current!.usable(n), toast: (t, b) => latest.current!.toast(t, b),
+    usable: (n) => latest.current!.usable(n), toast: (t, b) => latest.current!.toast(t, b), aside: (t) => latest.current!.aside(t),
   }), []);
   return { bridge, latest };
 }
@@ -117,5 +119,12 @@ export function bridgeOf({ id, v, st, here, events, offers: { show, running }, a
     ours: (name) => { ours(name); },
     usable: (name) => !!SLASH[name] && show[SLASH[name]],
     toast: (text, bad) => toast(text, bad),
+    async aside(text) {
+      const r: any = await api("GET", `/api/tasks/${id}/sides`).catch(() => null);
+      openBeside(`side/${id}`);
+      if (!r || r.why_not) return false;
+      if (text.trim()) addBelow(-id, text);
+      return true;
+    },
   };
 }
