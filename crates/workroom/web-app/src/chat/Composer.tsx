@@ -112,6 +112,20 @@ function QueueRow({ x, i, n, v, bridge }: { x: Queued; i: number; n: number; v: 
   );
 }
 
+function SendsNotice({ text, onAside }: { text: string; onAside: () => Promise<void> }) {
+  const busy = useRef(false);
+  const press = async () => { if (busy.current) return; busy.current = true; try { await onAside(); } finally { busy.current = false; } };
+  return (
+    <div id="cm-sends" className="flex flex-wrap items-center gap-x-2 gap-y-1 px-2 pb-1 text-xs text-muted-foreground">
+      <span className="min-w-0 break-words">{text}</span>
+      <button id="cm-aside" type="button" onClick={() => void press()}
+        className="kit wb-press min-h-6 max-w-full cursor-pointer rounded text-left text-xs font-medium text-foreground underline decoration-border underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-[640px]:min-h-10">
+        Only a question? Ask on the side
+      </button>
+    </div>
+  );
+}
+
 function Box({ v, bridge }: { v: View; bridge: Bridge }) {
   const aui = useAui();
   // What was not sent: kept as it is typed, put back when the task opens again, filled from outside (useUnsent.ts).
@@ -181,6 +195,7 @@ function Box({ v, bridge }: { v: View; bridge: Bridge }) {
               ); }}
             </ComposerPrimitive.Attachments>
         </div>
+        {v.sends ? <SendsNotice text={v.sends} onAside={async () => { const t = aui.composer().getState().text; if (await bridge.aside(t) && aui.composer().getState().text === t) aui.composer().setText(""); }} /> : null}
         <ComposerPrimitive.TriggerPopoverRoot>
           <LexicalComposerInput id="followup" className="cm-input" aria-label="Message" placeholder={v.placeholder} formatter={formatter} directiveChip={Chip}
             submitMode={matchMedia("(pointer: coarse)").matches ? "ctrlEnter" : "enter"} cancelOnEscape><TaskUnchip to={unchip} /><CursorLast /></LexicalComposerInput>

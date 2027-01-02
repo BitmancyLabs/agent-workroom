@@ -97,7 +97,7 @@ def review_example(base, others):
         v = h.wait(a, lambda v: at("approval")(v) and len(v["turns"]) == 4, secs=90)
         told = [e["data"]["text"] for e in v["events"] if e["kind"] == "prompt"][2:]
         mv = [(e["detail"]["from"], e["detail"]["to"], e["detail"].get("by", "")) for e in h.entries("task.move", task=a)][3:]
-        check((to["of"], to["step"], to["by"]) == ("workflow", "approval", "comment") and [m[:2] for m in mv] == [("approval", "build"), ("build", "review"), ("review", "approval")]
+        check((to["of"], to["step"], to["by"]) == ("workflow", "approval", "comment") and to.get("moves") == {"step": "build", "name": "Building", "starts": True, "agent": "Builder"} and [m[:2] for m in mv] == [("approval", "build"), ("build", "review"), ("review", "approval")]
               and [e["detail"]["agent"] for e in h.acted(a, "start_agent")][2:] == ["builder", "reviewer"] and "writenow mine.txt asked" in told[0] and "+asked" in told[1]
               and v["turns"][2]["commit_sha"] != "" and v["turns"][3]["commit_sha"] == "" and (wt / "mine.txt").read_text().strip() == "asked",
               "a person's message after a review goes to the builder, and the reviewer reads the work again before the item waits for the person", json.dumps([to, mv, told])[:900])

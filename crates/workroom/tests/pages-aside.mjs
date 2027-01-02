@@ -4,7 +4,7 @@
 // sheet over it. What it costs is said first; the answer comes with its cost and goes into the task's reply box as a
 // quote below what is typed there; it is asked further, stopped, listed on the task and discarded.
 //   node pages-aside.mjs WORKROOM [PICTURE-FOLDER]
-import { startWorkroom, waitFor } from "./kitpage.mjs";
+import { FITS, startWorkroom, waitFor } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-aside");
 const { b, ok, get, post } = w;
@@ -132,6 +132,90 @@ try {
   await b.tap("#main .side-add");
   await b.until(`location.hash === ${q(`#task-${id}`)} && (document.querySelector(${q(ED)})?.innerText ?? "").includes("Two tables are missing")`, "the task with the quote in its box", 10000);
   ok(true, "Add to the task goes to the task, with the quote in its box");
+
+  // ----------------------------------------- workflow step whose comment moves to another step with its own agent
+  await post("/api/orgs/default/agents", { name: "Drafter", kind: "claude", instructions: "Draft." });
+  await post("/api/orgs/default/agents", { name: "Checker", kind: "claude", instructions: "Check." });
+  await post("/api/orgs/default/workflows", { text: `schema: 1
+id: draft-check
+name: Draft and check
+start: todo
+steps:
+  - id: todo
+    name: To do
+    category: backlog
+  - id: draft
+    name: Drafting
+    category: active
+    agent: drafter
+    on:
+      enter: [start_agent]
+      turn_end: [use_outcome]
+      comment: [start_agent]
+    outcomes:
+      done: check
+  - id: check
+    name: Checking
+    category: active
+    agent: checker
+    access: read
+    on:
+      enter: [start_agent]
+      turn_end: [use_outcome]
+    outcomes:
+      done: ok
+  - id: ok
+    name: Waiting for my OK
+    category: waiting
+    on:
+      enter: [wait_for_person]
+      comment: [{move_to: draft}]
+    outcomes:
+      approve: finished
+  - id: finished
+    name: Done
+    category: done
+` });
+  const wf = (await post("/api/tasks", { project_id: w.project.id, title: "Draft memo", prompt: "say Looked it over.\noutcome done", workflow: "draft-check" })).id;
+  await post(`/api/tasks/${wf}/move`, { step: "draft" });
+  await waitFor(async () => { const v = await get(`/api/tasks/${wf}`); return v.task.step === "ok" && v.task.state === "idle" && v.workflow?.waiting; }, "the workflow item waiting for OK", 60000);
+  const turnsBefore = (await get(`/api/tasks/${wf}`)).turns.length;
+  await b.viewport(1440, 900, false);
+  await b.goto(`${w.url}#task-${wf}`);
+  await b.wait("#cm-sends", 20000); await b.settle();
+  const sendsText = await words("#cm-sends");
+  const compText = await b.evaluate(`(() => { const c = document.querySelector("#main #composer"); return [c?.innerText ?? "", ...[...c.querySelectorAll("[placeholder],[aria-label]")].map((e) => (e.getAttribute("placeholder") || "") + " " + (e.getAttribute("aria-label") || ""))].join(" "); })()`);
+  ok(/What you write sends it to Drafting, where Drafter works on it\./.test(sendsText) && !/Reply to/.test(compText),
+    "#cm-sends names the target step and its agent, and nothing in #composer says Reply to", JSON.stringify([sendsText, compText]));
+  const asideStyle = await b.evaluate(`(() => { const s = getComputedStyle(document.querySelector("#cm-aside")); return [s.backgroundColor, s.borderTopWidth, s.borderRightWidth, s.borderBottomWidth, s.borderLeftWidth]; })()`);
+  ok(asideStyle[0] === "rgba(0, 0, 0, 0)" && asideStyle.slice(1).every((w) => w === "0px"),
+    "#cm-aside has a transparent background and no border", JSON.stringify(asideStyle));
+  await b.write(ED, "Is this right?");
+  await b.tap("#cm-aside");
+  await b.until(`document.querySelector("#beside #side-text")?.value === "Is this right?" && (document.querySelector(${q(ED)})?.innerText ?? "").trim() === ""`,
+    "the first words in #side-text and the task box empty", 10000);
+  const afterFirst = await get(`/api/tasks/${wf}`);
+  ok(afterFirst.task.step === "ok" && afterFirst.turns.length === turnsBefore,
+    "Ask on the side leaves the item in its step with the same number of turns", JSON.stringify([afterFirst.task.step, afterFirst.turns.length, turnsBefore]));
+  await b.write(ED, "And the second question?");
+  await b.tap("#cm-aside");
+  await b.until(`document.querySelector("#beside #side-text")?.value === "Is this right?\\n\\nAnd the second question?" && (document.querySelector(${q(ED)})?.innerText ?? "").trim() === ""`,
+    "the second words below the first in #side-text", 10000);
+  ok(true, "with the side page open, pressing Ask on the side puts the new words below the first");
+  await b.tap("#side-send");
+  await b.wait("#beside [data-side-open]", 20000);
+  await b.tap("#beside-aside"); await isAside();
+  await b.write(ED, "A third question after putting it aside");
+  await b.tap("#cm-aside");
+  await b.until(`location.hash === ${q(`#task-${wf}?beside=side/${wf}`)} && document.querySelector("#beside #side-text")?.value === "A third question after putting it aside" && (document.querySelector(${q(ED)})?.innerText ?? "").trim() === ""`,
+    "the third words in the list's #side-text after a question was put aside", 10000);
+  ok(true, "after a side question is put aside, Ask on the side opens the list with the new words visible");
+  await b.viewport(390, 844, true);
+  await b.tap("#beside-close").catch(() => {});
+  await b.goto(`${w.url}#task-${wf}`);
+  await b.wait("#cm-aside", 10000); await b.settle();
+  const asideH = await b.evaluate(`document.querySelector("#cm-aside").getBoundingClientRect().height`);
+  ok(await b.evaluate(FITS) && asideH >= 40, "at 390x844 nothing is wider than the window and #cm-aside is at least 40 px high", `${asideH}`);
 } catch (e) {
   ok(false, "the checks could run to their end", `${e.stack ?? e}\n${await b.evaluate("location.hash + ' ' + (document.querySelector('#beside')?.innerText ?? '').slice(0, 900)").catch(() => "")}`);
 }

@@ -371,14 +371,12 @@ impl Engine {
         if !Self::on_own_workflow(task) {
             return item("write", Value::Null);
         }
-        let step = self
-            .version(&text("workflow_sha"))
-            .ok()
-            .and_then(|p| step_of(&p, &text("step")).cloned());
+        let parsed = self.version(&text("workflow_sha")).ok();
+        let step = parsed.as_ref().and_then(|p| step_of(p, &text("step")));
         let Some(step) = step else {
             return item("write", Value::Null);
         };
-        let access = Access::of_step(&step).word();
+        let access = Access::of_step(step).word();
         // A step that says what a message sets off: its list is what happens with the message.
         let open = !TaskState::parse(&text("state")).is_some_and(TaskState::closed);
         let listed = step["on"]["comment"]
@@ -389,9 +387,34 @@ impl Engine {
         } else {
             "message"
         };
-        if listed.is_some_and(|a| !a.iter().any(|x| x == "start_agent")) {
+        if let Some(a) = listed.filter(|a| !a.iter().any(|x| x == "start_agent")) {
+            let moves = parsed
+                .as_ref()
+                .and_then(|p| first_move(a, p, &text("step")))
+                .map(|target| {
+                    let id = target["id"].as_str().unwrap_or("");
+                    let name = target["name"]
+                        .as_str()
+                        .filter(|n| !n.is_empty())
+                        .unwrap_or(id);
+                    let starts = task_facts::starts_on_enter(target);
+                    let agent = if !starts {
+                        Value::Null
+                    } else {
+                        match target["agent"].as_str().filter(|s| !s.is_empty()) {
+                            Some(id) => agents_page::named_agent(&self.org_of_task(task_id), id)
+                                .ok()
+                                .map_or(Value::Null, |a| json!(a.name)),
+                            None => own["agent_name"]
+                                .as_str()
+                                .filter(|s| !s.is_empty())
+                                .map_or(Value::Null, |s| json!(s)),
+                        }
+                    };
+                    json!({"step": id, "name": name, "starts": starts, "agent": agent})
+                });
             return json!({"agent": null, "name": null, "account": null, "of": "workflow", "access": access,
-                "step": step["id"], "by": by});
+                "step": step["id"], "by": by, "moves": moves});
         }
         let mut to = match step["agent"].as_str().filter(|a| !a.is_empty()) {
             None => item(access, step["id"].clone()),
@@ -605,5 +628,33 @@ impl Engine {
             &format!("note:{}", note["step"].as_str().unwrap_or("")),
             &note,
         );
+    }
+}
+
+/// The step the list's first action moves the item to, where the workflow has it and it is not the step the item is
+/// in: after another action the list may end before any later `move_to`.
+fn first_move<'a>(listed: &[Value], parsed: &'a Value, now: &str) -> Option<&'a Value> {
+    let to = listed.first()?["move_to"].as_str()?;
+    (to != now).then(|| step_of(parsed, to)).flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn first_move_reads_only_a_leading_move_to_another_known_step() {
+        let parsed = json!({"steps": [{"id": "ok"}, {"id": "draft", "name": "Drafting"}]});
+        let id = |list: Value| {
+            first_move(list.as_array().unwrap(), &parsed, "ok").and_then(|s| s["id"].as_str())
+        };
+        assert_eq!(id(json!([{"move_to": "draft"}])), Some("draft"));
+        assert_eq!(
+            id(json!([{"move_to": "draft"}, {"run_command": {"run": "true"}}])),
+            Some("draft")
+        );
+        assert_eq!(id(json!(["wait_for_person", {"move_to": "draft"}])), None);
+        assert_eq!(id(json!([{"move_to": "missing"}])), None);
+        assert_eq!(id(json!([{"move_to": "ok"}])), None);
     }
 }
