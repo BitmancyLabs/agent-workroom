@@ -44,7 +44,7 @@ export async function bootWorkroom(name, { files = {}, accept = true, askName = 
     // The two programs a start keeps are linked, not copied: a debug build's are more than 200 MB a start (programs.rs).
     WORKROOM_TEST_PROGRAMS_LINKED: "1" };
   for (const [k, v] of Object.entries(typeof more === "function" ? more(base) : more)) { if (v === undefined) delete env[k]; else env[k] = v; }
-  let server, out = "", checks = 0, bad = 0;
+  let server, out = "", closed, stopped = false, checks = 0, bad = 0;
   // However the check ends (a start that timed out, a refused call, an error nothing caught), the program is stopped
   // and its folder removed: nothing is left running or behind in /var/tmp. `stop` does the same on the way out.
   const leave = () => { try { server?.kill("SIGTERM"); } catch { /* gone */ } try { fs.rmSync(base, { recursive: true, force: true }); } catch { /* busy */ } };
@@ -57,9 +57,10 @@ export async function bootWorkroom(name, { files = {}, accept = true, askName = 
   const launch = async (port, ms = 30000) => {
     const from = out.length, began = Date.now(), secs = () => `${((Date.now() - began) / 1000).toFixed(1)} s`;
     let ended = false;
+    stopped = false;
     const child = server = spawn(path.resolve(bin), ["start", "--home", `${base}/data`, "--port", String(port)], { env });
     child.stdout.on("data", (d) => (out += d)); child.stderr.on("data", (d) => (out += d));
-    child.once("close", () => { ended = true; });
+    closed = new Promise((r) => child.once("close", () => { ended = true; r(); }));
     const at = () => out.slice(from).match(/is at (\S+)/)?.[1];
     while (!at() && !ended && Date.now() - began < ms) await sleep(100);
     if (!at()) notUp = ended ? `it ended after ${secs()} with ${child.exitCode ?? child.signalCode}` : `still running after ${secs()}, with these below it:\n${below(child.pid)}\n`;
@@ -74,8 +75,19 @@ export async function bootWorkroom(name, { files = {}, accept = true, askName = 
   };
   const url = await launch(0);
   if (!url) { console.log(`${name}: the program did not start: ${notUp} ${out}`); leave(); process.exit(1); }
+  // For a call that got no answer, or a stop after Workroom ended on its own: say how it ended and what it printed last.
+  const howItIs = async () => {
+    await Promise.race([closed, sleep(500)]);
+    const how = server.exitCode !== null || server.signalCode !== null ? `Workroom ended (${server.exitCode ?? server.signalCode})` : "Workroom still runs";
+    return `${how}; it printed last: ${JSON.stringify(out.slice(-3000))}`;
+  };
   const call = async (method, p, body) => {
-    const r = await answerTo(new URL(p, url), { method, headers: { "content-type": "application/json" }, body: method === "GET" ? undefined : JSON.stringify(body ?? {}) });
+    let r;
+    try {
+      r = await answerTo(new URL(p, url), { method, headers: { "content-type": "application/json" }, body: method === "GET" ? undefined : JSON.stringify(body ?? {}) });
+    } catch (e) {
+      throw new TypeError(`${method} ${p}: ${e.message}; ${await howItIs()}`, { cause: e });
+    }
     let data = {};
     try { data = JSON.parse(r.text); } catch { /* an answer in no JSON is none */ }
     if (r.status < 200 || r.status > 299) throw new Error(`${method} ${p}: ${r.status} ${JSON.stringify(data)}`);
@@ -146,8 +158,9 @@ export async function bootWorkroom(name, { files = {}, accept = true, askName = 
     // Stops the program, runs `between` (on the stopped home: `${base}/data`), and starts it again at the same address;
     // `program`: another one in its place from now on, as an update puts it there; `ms`: see `launch`.
     async restart(between, program, ms) {
-      const gone = new Promise((r) => server.once("exit", r));
+      const gone = server.exitCode === null && server.signalCode === null ? new Promise((r) => server.once("exit", r)) : null;
       server.kill("SIGTERM"); await gone;
+      if (server.signalCode === "SIGABRT") { ok(false, "Workroom did not abort before or during restart", await howItIs()); process.exitCode = 1; }
       if (between) await between(`${base}/data`);
       if (program) bin = program;
       if ((await launch(new URL(url).port, ms)) !== url) throw new Error(`the program did not start again: ${notUp} ${out.slice(-500)}`);
@@ -155,14 +168,26 @@ export async function bootWorkroom(name, { files = {}, accept = true, askName = 
     // Stops the program and removes its folder.
     async stop() {
       await picturesKept();
+      const first = !stopped;
+      stopped = true;
+      let failed = false;
+      if (first && (server.exitCode !== null || server.signalCode !== null)) {
+        failed = true;
+        ok(false, "Workroom ran until the test stopped it", await howItIs());
+        process.exitCode = 1;
+      }
       const gone = server.exitCode === null && server.signalCode === null ? new Promise((r) => server.once("exit", r)) : null;
       server.kill("SIGTERM");
       // Its end, or at most 5 s: the folder goes either way.
       await Promise.race([gone, sleep(5000)]);
+      if (first && !failed && server.signalCode === "SIGABRT") {
+        ok(false, "Workroom did not abort while stopping", await howItIs());
+        process.exitCode = 1;
+      }
       try { fs.rmSync(base, { recursive: true, force: true }); } catch { /* busy */ }
     },
     // Prints the count, and ends the process with an exit that says whether every check held.
-    end() { console.log(`${name}: ${checks - bad} of ${checks} checks held`); process.exit(bad ? 1 : 0); },
+    end() { console.log(`${name}: ${checks - bad} of ${checks} checks held`); process.exit(bad || process.exitCode ? 1 : 0); },
   };
 }
 

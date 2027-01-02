@@ -1603,7 +1603,10 @@ therefore read on a second connection that cannot write (`page_reads.rs`): in th
 waits for no writer. Each call of it reads as of one moment. With the database held for 30 seconds these answers took up
 to 30 seconds before and 0.05 now. Changes, and the page's other answers, still wait. For live events a page asks for
 each of the two once at a time (a read with no answer for 30 seconds is waited for no longer), and after a slow answer
-rests about as long as it took, at most 5 seconds (`web-app/src/lib/soon.ts`); what the person does is read at once.
+rests about as long as it took, at most 5 seconds (`web-app/src/lib/soon.ts`); what the person does is read at once. In a
+test build (`debug_assertions`), a database call made inside another on the same thread ends the run at once with both
+places (unless a test sets `page_reads::tests::ON_PURPOSE` for its own thread); a release build refuses the call, says
+so once and goes on.
 
 A wait for a task (`GET /api/tasks/N/status?wait=S`) is read on that second connection too. It looks when something happened to its task
 (`engine/stirred.rs`), and every two seconds besides, for what nobody tells of. What is shown of the line for room

@@ -57,11 +57,41 @@ impl Inside {
             if said.insert(why.clone()) {
                 eprintln!("workroom: {why}");
             }
+            drop(said);
+            #[cfg(debug_assertions)]
+            fails_the_run(&why);
             return Err(why);
         }
         HELD.set(Some((reading, at)));
         Ok(Inside(held))
     }
+}
+
+/// In a test build a refused call ends the run, on whatever thread it was made: its caller may go on with an empty answer,
+/// and every test that looks at something else stays green. A unit test fails by itself on its own thread, which is
+/// named for it; on any other, and in the Workroom that a flow or page test started, the program ends with the words.
+/// A release build refuses the call, says so and goes on.
+#[cfg(debug_assertions)]
+fn fails_the_run(why: &str) {
+    #[cfg(test)]
+    {
+        if tests::ON_PURPOSE.get() {
+            return;
+        }
+        if std::thread::current()
+            .name()
+            .is_some_and(|n| n.contains("::"))
+        {
+            panic!("{why}");
+        }
+    }
+    use std::io::Write;
+    // Not `eprintln!`, which a test run keeps to itself until the test ends.
+    let _ = writeln!(
+        std::io::stderr(),
+        "workroom: ended, as this is a test build: {why}"
+    );
+    std::process::abort();
 }
 
 impl Drop for Inside {
@@ -173,8 +203,13 @@ fn read<T>(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    thread_local! {
+        /// This thread makes calls that are refused, to look at the refusal.
+        pub(crate) static ON_PURPOSE: Cell<bool> = const { Cell::new(false) };
+    }
 
     #[test]
     fn what_is_read_inside_reading_waits_for_no_writer() {
