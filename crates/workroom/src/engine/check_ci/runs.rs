@@ -36,8 +36,9 @@ pub(super) fn runs_made(lines: &str) -> Vec<(String, bool)> {
         .collect()
 }
 
-/// How far a check is, by GitHub's status: any but `completed` and `in_progress` waits. In the order in which one of
-/// them says how all stand (`clocks::stand_of`).
+/// How far a check is: a job that has a conclusion and an end is over, whatever its status says (GitHub leaves one of
+/// a run that ended at `in_progress`); else by GitHub's status, where any but `completed` and `in_progress` waits. In
+/// the order in which one of them says how all stand (`clocks::stand_of`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Stage {
     Ended,
@@ -66,21 +67,29 @@ pub(super) fn runs_of(lines: &str) -> Option<Vec<Run>> {
             let [id, name, status, conclusion, page, began, ended, suite] = f[..] else {
                 return None;
             };
+            let (began, ended, suite) = (
+                began.parse().ok()?,
+                ended.parse().ok()?,
+                suite.parse().ok()?,
+            );
+            // Ended where GitHub has given both a way of ending and the time of it, though its status still says
+            // that it runs.
+            let over = !conclusion.is_empty() && ended > 0;
             Some((
                 id.parse().ok()?,
                 name.replace("\\t", " ").replace("\\n", " "),
-                match status {
-                    "completed" => Stage::Ended,
-                    "in_progress" => Stage::Runs,
-                    _ => Stage::Waits,
+                if over {
+                    Stage::Ended
+                } else {
+                    match status {
+                        "completed" => Stage::Ended,
+                        "in_progress" => Stage::Runs,
+                        _ => Stage::Waits,
+                    }
                 },
                 conclusion.to_string(),
                 page.to_string(),
-                (
-                    began.parse().ok()?,
-                    ended.parse().ok()?,
-                    suite.parse().ok()?,
-                ),
+                (began, ended, suite),
             ))
         })
         .collect::<Option<_>>()?;
@@ -295,6 +304,7 @@ pub(super) fn not_again(name: &str, words: Option<&str>, files: &[String]) -> Op
 
 #[cfg(test)]
 mod tests {
+    use super::super::clocks::stand_of;
     use super::super::words::minutes;
     use super::*;
 
@@ -378,6 +388,43 @@ mod tests {
         assert!(runs_of("7\ta\tcompleted\tsuccess\t\t0\t0").is_none());
         assert!(runs_of("7\ta\tcompleted\tsuccess\t").is_none());
         assert!(in_ci(&json!({"check_ci": "github"})) && !in_ci(&json!({})));
+    }
+
+    #[test]
+    fn a_job_github_has_ended_and_still_calls_running_is_over() {
+        let of = |line: &str| runs_of(line).unwrap().into_iter().next().unwrap();
+        let stage = |status: &str, conclusion: &str, end: i64| {
+            of(&format!("5\tpage\t{status}\t{conclusion}\t\t100\t{end}\t9"))
+        };
+        // A conclusion and an end: over, whatever the status says.
+        let done = stage("in_progress", "success", 160);
+        assert!(done.2 == Stage::Ended);
+        assert_eq!(
+            stand_of(&[
+                done.clone(),
+                of("6\tunit\tcompleted\tsuccess\t\t100\t160\t9")
+            ]),
+            Stage::Ended
+        );
+        let bad = stage("in_progress", "failure", 160);
+        assert!(bad.2 == Stage::Ended);
+        let jobs = [bad.clone(), done];
+        let (own, echoes) = failed_apart(&jobs);
+        assert_eq!((own.len(), echoes.len()), (1, 0));
+        assert_eq!(own[0].3, "failure");
+        // Only one of them: by its status, as before.
+        for ((status, conclusion, end), to) in [
+            (("in_progress", "success", 0), Stage::Runs),
+            (("in_progress", "", 160), Stage::Runs),
+            (("in_progress", "", 0), Stage::Runs),
+            (("queued", "", 0), Stage::Waits),
+        ] {
+            assert_eq!(
+                stage(status, conclusion, end).2,
+                to,
+                "{status} {conclusion} {end}"
+            );
+        }
     }
 
     #[test]

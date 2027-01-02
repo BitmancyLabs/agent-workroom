@@ -129,6 +129,16 @@ def check_ci_waits(base, others):
     end = over(t)
     check(end["state"] == "failed" and "A check failed, so Workroom did not wait for the rest and stopped what still ran: page" in end["output"]
           and len(cancels()) == 1, "a job that fails decides at once, and stops the one that waits", json.dumps(end)[:900])
+    (state / "lint-fails").unlink()
+
+    # ------------------------------------------------------------------ a run that is over while one job still says it runs
+    (state / "status").write_text("stuck")
+    t = h.new_task(project, "writenow calc.txt line", title="GitHub left one job running", mode="accept-edits", start=True)
+    end = over(t)
+    (state / "status").unlink()
+    check(end["state"] == "passed", "GitHub's run that ended while one job still says it runs ends the check, and it is not "
+          "waited for until the whole time for a check is over", json.dumps(end)[:900])
+    (state / "status").write_text("queued")
 
     # ------------------------------------------------------------------ the wait for a machine outlasts its limit
     h, project, calls, state = room("ci-waits-out", {"WORKROOM_TEST_CI_START_MS": "1", "WORKROOM_TEST_CI_WAIT_MS": "1500",
