@@ -659,6 +659,14 @@ fn untaken_back(c: &Connection, id: i64) -> Result<usize, String> {
     )
 }
 
+/// Put messages a wake took back to wait, in the caller's transaction or write.
+pub(super) fn woken_back_in(c: &Connection, woken: &[Value]) -> Result<(), String> {
+    for m in woken {
+        untaken_back(c, m["id"].as_i64().unwrap_or(0))?;
+    }
+    Ok(())
+}
+
 /// Has the task ended (merged, discarded, or in a final step of its workflow), as the database says now.
 fn ended_in(c: &Connection, task: &Value) -> bool {
     if TaskState::is_closed(task) {

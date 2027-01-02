@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-02",
+  "time": "07:22",
+  "kind": "fixed",
+  "title": "A message that waits in line stays waiting",
+  "body": "When another agent's message had to wait in line for room, a start that walked the line right away could miss it and say nothing waited. The message is now back to wait as soon as its place in line is written.",
+  "open": "",
+  "moved": []
+}

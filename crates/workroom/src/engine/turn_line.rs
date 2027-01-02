@@ -911,6 +911,22 @@ impl Engine {
         }))
     }
 
+    /// Which cut a turn goes on from when it waits in line.
+    fn cut_of(
+        extra: &composer::Extra,
+        paused: bool,
+        began: bool,
+    ) -> (&'static str, rest::AfterLimit) {
+        match (&extra.after_limit, &extra.after_restart) {
+            (Some(a), _) => ("limit", a.clone()),
+            (_, Some(a)) if extra.after_pause => (agent_pause::PAUSE, a.clone()),
+            // One that a restart held back began nothing that it could go on with.
+            (_, Some(a)) if paused && !began && a.chain == 0 => ("", a.clone()),
+            (_, Some(a)) => ("restart", a.clone()),
+            _ => ("", rest::AfterLimit::default()),
+        }
+    }
+
     /// The turn waits in line, kept as what starts it later: a person's message as one that waits in the task, which
     /// they can still change; messages that woke the agent as waiting still; any other turn whole. A task has one
     /// place, which it keeps whatever comes to it meanwhile.
@@ -1004,14 +1020,7 @@ impl Engine {
                     && !turn_behind::is_ask(row)
                     && !turn_behind::is_left(row, &step, &Value::Null)
             });
-            let (again, cut) = match (&w.extra.after_limit, &w.extra.after_restart) {
-                (Some(a), _) => ("limit", a.clone()),
-                (_, Some(a)) if w.extra.after_pause => (agent_pause::PAUSE, a.clone()),
-                // One that a restart held back began nothing that it could go on with.
-                (_, Some(a)) if paused && !began && a.chain == 0 => ("", a.clone()),
-                (_, Some(a)) => ("restart", a.clone()),
-                _ => ("", rest::AfterLimit::default()),
-            };
+            let (again, cut) = Self::cut_of(w.extra, paused, began);
             // The step it is of: of none for a message, and for what Workroom asks for itself.
             let step = if how == "turn" && !asks {
                 step.as_str()
@@ -1066,8 +1075,16 @@ impl Engine {
                 if let Some(apart) = apart {
                     actions::keep_said(&tx, w.task_id, apart.said.clone())?;
                 }
+                if how == "wake" {
+                    messages::woken_back_in(&tx, &w.extra.woken)?;
+                }
                 tx.commit().map_err(|e| format!("database: {e}"))
             })?;
+        } else if how == "wake" {
+            self.db(|c| messages::woken_back_in(c, &w.extra.woken))?;
+        }
+        if how == "wake" {
+            w.extra.woken_back.store(true, Ordering::SeqCst);
         }
         // The line keeps a cut turn from here on: it is not started a second time.
         // One that waits for its account's reset still goes after what Workroom asks for in between (`writer.rs`).
@@ -3255,5 +3272,174 @@ mod tests {
         let project = "UPDATE projects SET paused_ts = 1 WHERE id = (SELECT project_id FROM tasks WHERE id = ?1)";
         sql_on(&e, mend, project);
         assert_eq!((why(new), order(&e)[0]), (machine.to_string(), mend.0));
+    }
+
+    fn taken_message(e: &Engine, to: i64) -> Value {
+        let m = json!({"from_task": 1, "from_turn": 1, "from_actor": "agent:qa", "from_name": "QA", "to_task": to,
+            "text": "Done?", "needs_reply": 1, "reply_to": 0, "chain": 0, "hop": 0, "state": "waiting", "why": ""});
+        let id = e.db(|c| messages::write_message(c, &m)).unwrap().0;
+        e.db(|c| {
+            db::exec(
+                c,
+                "UPDATE messages SET state = 'delivered', delivered_ts = 5 WHERE id = ?1",
+                params![id],
+            )
+        })
+        .unwrap();
+        e.row("messages", id).unwrap()
+    }
+
+    fn message_state(e: &Engine, m: &Value) -> (String, i64) {
+        let r = e.row("messages", m["id"].as_i64().unwrap()).unwrap();
+        (
+            r["state"].as_str().unwrap().to_string(),
+            r["delivered_turn"].as_i64().unwrap(),
+        )
+    }
+
+    #[test]
+    fn a_wake_in_line_puts_its_message_back_and_sets_the_flag() {
+        let (_dir, e) = engine("turn-line-wake-back", "[machine]\nturns = \"1\"\n");
+        let (a, b) = (task(&e), task(&e));
+        // A new row in the line puts its message back in the same transaction and sets the flag.
+        let m1 = taken_message(&e, a.0);
+        let extra = composer::Extra {
+            woken: vec![m1.clone()],
+            ..Default::default()
+        };
+        let back = extra.woken_back.clone();
+        line_up(&e, a, "answer", "workroom", extra);
+        assert_eq!(e.line_entry(a.0).unwrap().text("how"), "wake");
+        assert_eq!(message_state(&e, &m1), ("waiting".into(), 0));
+        assert!(back.load(Ordering::SeqCst));
+
+        // A wake for a task that already has a place (`keeps`) keeps the row, puts its message back, and gives it once.
+        line_up(&e, b, "step", "workflow:o/w", composer::Extra::default());
+        let m2 = taken_message(&e, b.0);
+        let extra = composer::Extra {
+            woken: vec![m2.clone()],
+            ..Default::default()
+        };
+        let back = extra.woken_back.clone();
+        line_up(&e, b, "answer", "workroom", extra);
+        assert_eq!(e.line_entry(b.0).unwrap().text("how"), "turn");
+        assert_eq!(message_state(&e, &m2), ("waiting".into(), 0));
+        assert!(back.load(Ordering::SeqCst));
+        let mut turn_extra = composer::Extra::default();
+        let turn_id = e
+            .db(|c| {
+                db::insert(
+                    c,
+                    "INSERT INTO turns (session_id, prompt, state, started_ts) VALUES (?1, 'step', 'running', 1)",
+                    params![b.1],
+                )
+            })
+            .unwrap();
+        let handed = e.messages_for_turn(b.0, turn_id, &mut turn_extra);
+        assert_eq!(handed.len(), 1);
+        assert_eq!(handed[0].0["id"], m2["id"]);
+        assert_eq!(message_state(&e, &m2), ("delivered".into(), turn_id));
+        assert!(e.waiting_for(b.0).is_empty());
+    }
+
+    #[test]
+    fn early_returns_restart_and_failed_write_leave_the_flag_false() {
+        let (_dir, e) = engine("turn-line-wake-stays-out", "[machine]\nturns = \"1\"\n");
+        let (a, b, f) = (task(&e), task(&e), task(&e));
+        line_up(&e, a, "answer", "workroom", composer::Extra::default());
+        sql_on(
+            &e,
+            a,
+            "UPDATE turn_line SET how = 'wake' WHERE task_id = ?1",
+        );
+
+        // `from_line` leaves the message delivered and the flag false; wake puts it back.
+        let m_from = taken_message(&e, a.0);
+        let extra = composer::Extra {
+            from_line: true,
+            woken: vec![m_from.clone()],
+            ..Default::default()
+        };
+        let back = extra.woken_back.clone();
+        line_up(&e, a, "answer", "workroom", extra);
+        assert_eq!(e.line_entry(a.0).unwrap().text("how"), "wake");
+        assert!(!back.load(Ordering::SeqCst));
+        assert_eq!(message_state(&e, &m_from), ("delivered".into(), 0));
+        e.save_untaken_unless_back(&[&m_from], &back);
+        assert_eq!(message_state(&e, &m_from), ("waiting".into(), 0));
+
+        // `over_ask` leaves the message delivered and the flag false; wake puts it back.
+        let m_over = taken_message(&e, a.0);
+        let extra = composer::Extra {
+            over_ask: true,
+            woken: vec![m_over.clone()],
+            ..Default::default()
+        };
+        let back = extra.woken_back.clone();
+        line_up(&e, a, "answer", "workroom", extra);
+        assert!(!back.load(Ordering::SeqCst));
+        assert_eq!(message_state(&e, &m_over), ("delivered".into(), 0));
+        e.save_untaken_unless_back(&[&m_over], &back);
+        assert_eq!(message_state(&e, &m_over), ("waiting".into(), 0));
+
+        // Restart refuses a wake not from the line, and holds one that is; both leave the flag false.
+        let m_refused = taken_message(&e, b.0);
+        let row_b = e.row("tasks", b.0).unwrap();
+        let extra = composer::Extra {
+            woken: vec![m_refused.clone()],
+            ..Default::default()
+        };
+        assert!(e
+            .hold_turn(b.1, &row_b, "answer", "workroom", &extra)
+            .is_err());
+        assert!(!extra.woken_back.load(Ordering::SeqCst));
+        assert_eq!(message_state(&e, &m_refused), ("delivered".into(), 0));
+        e.save_untaken_unless_back(&[&m_refused], &extra.woken_back);
+        assert_eq!(message_state(&e, &m_refused), ("waiting".into(), 0));
+
+        let m_held = taken_message(&e, a.0);
+        let row_a = e.row("tasks", a.0).unwrap();
+        let extra = composer::Extra {
+            from_line: true,
+            woken: vec![m_held.clone()],
+            ..Default::default()
+        };
+        assert_eq!(
+            e.hold_turn(a.1, &row_a, "answer", "workroom", &extra)
+                .unwrap(),
+            restart::HELD
+        );
+        assert!(!extra.woken_back.load(Ordering::SeqCst));
+        assert_eq!(message_state(&e, &m_held), ("delivered".into(), 0));
+        e.save_untaken_unless_back(&[&m_held], &extra.woken_back);
+        assert_eq!(message_state(&e, &m_held), ("waiting".into(), 0));
+
+        // A failed write in `line_up` writes no row and leaves the flag false; wake puts the message back.
+        let m_fail = taken_message(&e, f.0);
+        let trig = format!(
+            "CREATE TRIGGER fail_line BEFORE INSERT ON turn_line WHEN NEW.task_id = {} BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+            f.0
+        );
+        e.db(|c| db::exec(c, &trig, [])).unwrap();
+        let extra = composer::Extra {
+            woken: vec![m_fail.clone()],
+            ..Default::default()
+        };
+        let res = e.line_up(&Waiting {
+            sid: f.1,
+            task_id: f.0,
+            prompt: "answer",
+            by: "workroom",
+            preface: "",
+            extra: &extra,
+            account: &e.agent_id(f.0),
+            access: Access::Writes,
+        });
+        assert!(res.is_err());
+        assert!(e.line_entry(f.0).is_none());
+        assert!(!extra.woken_back.load(Ordering::SeqCst));
+        assert_eq!(message_state(&e, &m_fail), ("delivered".into(), 0));
+        e.save_untaken_unless_back(&[&m_fail], &extra.woken_back);
+        assert_eq!(message_state(&e, &m_fail), ("waiting".into(), 0));
     }
 }

@@ -158,6 +158,7 @@ impl Extra {
             folders: String::new(),
             messages: String::new(),
             woken: Vec::new(),
+            woken_back: Default::default(),
             queued: None,
             after_limit: None,
             after_restart: None,

@@ -161,6 +161,7 @@ impl Engine {
             from_line,
             ..Default::default()
         };
+        let woken_back = extra.woken_back.clone();
         let first = self.waking_message(&given)["id"].as_i64().unwrap_or(0);
         let text = self.started_by(&given);
         let started = self.author_session(task_id).and_then(|s| {
@@ -169,7 +170,8 @@ impl Engine {
             })
         });
         if matches!(started, Ok(turn_line::IN_LINE | restart::HELD) | Err(_)) {
-            self.save_untaken_back(&given);
+            crate::test_hooks::wait(test_hook!("WORKROOM_TEST_WAKE_ENDS_HOLD"));
+            self.save_untaken_unless_back(&given, &woken_back);
             // News whose start was refused is held, whoever asked for the start: the line, the end of a turn or the news.
             if let (Err(_), Some((_, message))) = (&started, &look) {
                 self.lead_was_refused(task_id, message["id"].as_i64().unwrap_or(0), from_line);
@@ -227,6 +229,13 @@ impl Engine {
             },
             senders.join(", ")
         )
+    }
+
+    /// Put messages taken for a turn that did not start back to wait, unless the line already put them back.
+    pub(in crate::engine) fn save_untaken_unless_back(&self, given: &[&Value], back: &AtomicBool) {
+        if !back.load(Ordering::SeqCst) {
+            self.save_untaken_back(given);
+        }
     }
 
     /// Put messages taken for a turn that did not start back to wait.
