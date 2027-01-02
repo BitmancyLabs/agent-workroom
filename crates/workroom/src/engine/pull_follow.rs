@@ -44,7 +44,7 @@ pub(super) fn without_names(mut row: Value) -> Value {
     if failed.is_object() {
         let mut bare =
             json!({"of": failed["of"], "given": failed["given"], "names": "the task says which"});
-        if failed["cancelled"].is_string() {
+        if failed["cancelled"].is_string() && failed["joins"] != true {
             bare["cancelled"] = json!("the task says which");
         }
         if !text(&failed, "left").is_empty() {

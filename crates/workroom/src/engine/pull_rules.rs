@@ -384,7 +384,8 @@ impl Engine {
         if !wanted.is_ok_and(|n| n > 0) {
             return;
         }
-        self.line_joins(int(row, "task_id"));
+        let first_late = (joins_again && again == 0).then_some(p.late);
+        self.line_joins(int(row, "task_id"), first_late);
         let done = match told {
             true => Ok(()),
             false => self.pull_merge_by_itself(dir, repo, p),

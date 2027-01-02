@@ -94,6 +94,10 @@ fn a_row_without_names_stands_as_the_row_does() {
         ("check", json!({"names": "@ann", "given": true})),
         ("check", json!({"names": "@ann", "left": "said @ann"})),
         ("check", json!({"cancelled": "@ann"})),
+        (
+            "check",
+            json!({"joins": true, "names": "", "cancelled": "@ann"}),
+        ),
     ] {
         let mut failed = more.clone();
         failed["of"] = json!("s");
@@ -1285,6 +1289,75 @@ fn checks_that_do_not_end_in_time_there_have_it_join_again_and_then_are_the_pers
     let service = json!([["links", "", ""], ["scan", "failure", "", "elsewhere"]]);
     out_late(&o, "main", &service);
     is_the_persons(&o, t, "did not end in time");
+    let why = text(&o.p.view(t), "why").to_string();
+    assert!(
+        why.contains("GitHub has no lines of it that Workroom can read")
+            && !why.contains("what failed there"),
+        "{why}"
+    );
+    assert!(joins(&o, t).is_empty());
+
+    // Unreadable after retries when time was up: neutral words, not claiming anything failed.
+    let (o, t) = in_line_once("pf-line-late-unread");
+    out_late(&o, "main", &json!([["links", "failure", null]]));
+    o.look();
+    o.look();
+    is_the_persons(&o, t, "how its checks stood there could not be read");
+    let why = text(&o.p.view(t), "why").to_string();
+    assert!(!why.contains("what failed"), "{why}");
+}
+
+#[test]
+fn a_cancelled_job_when_time_was_up_is_named_and_does_not_change_joining() {
+    let cancelled = json!([["links", "cancelled", ""], ["texts", "", ""]]);
+    let (o, t) = in_line_once("pf-line-late-cancelled");
+    let asked = line_asks(&o);
+    out_late(&o, "main", &cancelled);
+    joined(&o, t, 2, 1);
+    assert_eq!(line_asks(&o), asked + 1);
+    let note = &joins(&o, t)[0];
+    let said = text(note, "text");
+    assert!(
+        said.contains("links, cancelled after 17 minutes")
+            && said.contains("Not run to its end there:")
+            && !said.contains("Details"),
+        "{note}"
+    );
+    let why = text(&o.p.view(t), "why").to_string();
+    assert!(why.contains("links, cancelled after 17 minutes"), "{why}");
+    // The third time it is the person's, still naming it, without saying it caused the timeout.
+    out_late(&o, "main", &cancelled);
+    goes(&o, t);
+    let place = o.p.view(t);
+    assert_eq!((text(&place, "kind"), sent(&o, t)), ("off", 0), "{place}");
+    let why = text(&place, "why");
+    assert!(
+        why.contains("twice more")
+            && why.contains("Not run to its end there: links, cancelled after 17 minutes"),
+        "{why}"
+    );
+    assert_eq!(o.p.notices("pull-"), 1);
+    assert!(o.p.e.online_failure(t).is_none());
+
+    // Without the setting it is the person's the second time, naming it.
+    let (o, t) = in_line_again("pf-line-late-cancelled-off");
+    out_late(&o, "main", &cancelled);
+    is_the_persons(&o, t, "links, cancelled after 17 minutes");
+    assert!(joins(&o, t).is_empty());
+
+    // With another service failing too, it is the person's with that reason, not the cancelled job.
+    let (o, t) = in_line_once("pf-line-late-cancelled-service");
+    let both = json!([
+        ["links", "cancelled", ""],
+        ["scan", "failure", "", "elsewhere"]
+    ]);
+    out_late(&o, "main", &both);
+    is_the_persons(&o, t, "GitHub has no lines of it");
+    let why = text(&o.p.view(t), "why").to_string();
+    assert!(
+        !why.contains("what failed there") && !why.contains("links, cancelled"),
+        "{why}"
+    );
     assert!(joins(&o, t).is_empty());
 }
 

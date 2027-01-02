@@ -44,6 +44,8 @@ const OTHERS: i64 = 2 * 60 * 60;
 const CANCELLED: &str = "no job of GitHub's own failed there, but this did not run to its end: ";
 /// Why nothing was read yet: looked at again once the project goes on.
 const PAUSED: &str = "nothing begins by itself while the project is paused";
+/// Why nothing can be told after [`TRIES`] failed looks.
+const UNREAD: &str = "what failed there could not be read";
 /// Why no agent gets the lines of such a run.
 const OTHERS_TOO: &str =
     "others' work was tested together with it, so what failed may be of theirs";
@@ -91,13 +93,17 @@ pub(super) fn joins_words(row: &Value) -> Option<String> {
             "this failed there: {names}. No line of that names a file this task changes, so"
         ),
     };
+    let also = match text(&kept, "cancelled") {
+        "" => String::new(),
+        which => format!(". Not run to its end there: {which}"),
+    };
     // Not yet while the project is paused, or Workroom is about to restart.
     let when = match row["again"].as_i64() {
         Some(2..) => "",
         _ => " as soon as it can",
     };
     Some(format!(
-        "GitHub took it out of its line for merging a second time: {why} Workroom has it join the line once more{when}"
+        "GitHub took it out of its line for merging a second time: {why} Workroom has it join the line once more{when}{also}"
     ))
 }
 
@@ -107,7 +113,11 @@ pub(super) fn words(row: &Value) -> Option<(String, String)> {
     let failed = kept(row);
     let names = text(&failed, "names");
     let then = "Write to its agent, then finish it again: that adds to the same pull request";
-    if let ("check", Some(which)) = (text(row, "way"), failed["cancelled"].as_str()) {
+    if let ("check", Some(which), false) = (
+        text(row, "way"),
+        failed["cancelled"].as_str(),
+        failed["joins"] == true,
+    ) {
         return Some((
             "A check was cancelled online".into(),
             format!(
@@ -237,10 +247,19 @@ impl Engine {
             };
             let read = match read {
                 Ok(Ok((CiStands::Runs, ..))) if waits => return None,
-                Ok(Ok((CiStands::Unnamed(..), ..))) if files.is_none() => return Some(again),
-                Ok(Ok((CiStands::Unnamed(names, lines), run, _))) => {
+                Ok(Ok((CiStands::Unnamed(_, _, cancelled), ..))) if files.is_none() => {
+                    return Some(match cancelled {
+                        Some(which) => format!("{again}. Not run to its end there: {which}"),
+                        None => again,
+                    });
+                }
+                Ok(Ok((CiStands::Unnamed(names, lines, cancelled), run, _))) => {
                     let lines = clip_ends(&lines, SHOWN);
-                    let found = json!({"joins": true, "names": names, "lines": lines, "run": run});
+                    let mut found =
+                        json!({"joins": true, "names": names, "lines": lines, "run": run});
+                    if let Some(which) = cancelled {
+                        found["cancelled"] = json!(which);
+                    }
                     self.keep_failed(row, &Value::Null, found, true, "");
                     return None;
                 }
@@ -250,7 +269,14 @@ impl Engine {
             found = self.look_at_failed(project, repo, row, &found, Some(read));
         }
         match found["left"].as_str() {
-            Some(left) if left != PAUSED && p.late => Some(again),
+            Some(left) if left != PAUSED && p.late => Some(format!(
+                "{again}. Its agent was given nothing from there: {}",
+                if left == UNREAD {
+                    "how its checks stood there could not be read"
+                } else {
+                    left
+                }
+            )),
             Some(left) if left != PAUSED => Some(format!(
                 "{again}. Its agent was not given what failed there: {left}"
             )),
@@ -289,9 +315,17 @@ impl Engine {
         self.ci_look(at, (&repo.owner, &repo.name), commit, time)
     }
 
-    /// Say that it joins GitHub's line once more though what failed there a second time was read: once, with the lines,
-    /// and only once it is kept that it joins.
-    pub(super) fn line_joins(&self, task_id: i64) {
+    /// Say that it joins GitHub's line once more: on the first time (`first_late` is `Some`), or on the second though what
+    /// failed there was read (once, with the lines, and only once it is kept that it joins).
+    pub(super) fn line_joins(&self, task_id: i64, first_late: Option<bool>) {
+        if let Some(late) = first_late {
+            let text = match late {
+                true => "GitHub took it out of its line for merging because its checks there did not end in time. Workroom puts it back in line once more by itself.",
+                false => "GitHub took it out of its line for merging, as it does when checks fail there or do not end in time. Often another change is at fault, so Workroom puts it back in line once more by itself.",
+            };
+            self.emit(task_id, 0, "note", json!({"text": text, "warn": true}));
+            return;
+        }
         let row = self.pull_row(task_id).unwrap_or_default();
         let Some(why) = joins_words(&row) else {
             return;
@@ -407,7 +441,7 @@ impl Engine {
                 // What was known of it holds.
                 Err(_) if cancelled => before.clone(),
                 Err(_) if tries + 1 < TRIES => json!({ "tries": tries + 1 }),
-                Err(_) => left("what failed there could not be read"),
+                Err(_) => left(UNREAD),
             }
         };
         self.keep_failed(row, before, found, line, &news)

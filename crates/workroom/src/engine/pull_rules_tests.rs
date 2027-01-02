@@ -438,6 +438,13 @@ fn one_that_github_took_out_of_its_line_joins_it_once_more_by_itself() {
     let place = o.p.view(t);
     assert!(text(&place, "why").contains("in line once more"), "{place}");
     assert_eq!(place["still"], false);
+    let first_notes = |t: i64| {
+        let sql = "SELECT data FROM events WHERE task_id = ?1 AND kind = 'note' AND data LIKE '%back in line once more by itself%'";
+        o.p.e.db(|c| db::rows(c, sql, params![t])).unwrap()
+    };
+    assert_eq!(first_notes(t).len(), 1, "first join writes one note");
+    o.look();
+    assert_eq!(first_notes(t).len(), 1, "still one note on later looks");
     // The same commit, by the same rules.
     let at = text(&o.row(t), "sent").to_string();
     let command =
@@ -472,6 +479,9 @@ fn one_whose_checks_did_not_end_in_time_there_joins_again_the_first_time_and_is_
     assert_eq!((told(&o, "pr merge"), int(&o.row(t), "again")), (2, 1));
     let why = text(&o.p.view(t), "why").to_string();
     assert!(why.contains("do not end in time"), "{why}");
+    let sql = "SELECT data FROM events WHERE task_id = ?1 AND kind = 'note' AND data LIKE '%did not end in time%' AND data LIKE '%back in line once more by itself%'";
+    let notes = o.p.e.db(|c| db::rows(c, sql, params![t])).unwrap();
+    assert_eq!(notes.len(), 1, "late first join writes one note");
     o.there(&["met", &n]);
     o.look();
     assert_eq!(o.p.state(t), "merged");

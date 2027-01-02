@@ -17,9 +17,10 @@ pub(in crate::engine) enum CiStands {
     Failed(String, String, String),
     /// These failed, and GitHub was asked to run them once more.
     Again(Again),
-    /// In GitHub's line for merging: these failed, and no line of them names a file the work changes; and their lines.
-    /// Both are empty where the line's time was up and no job had failed.
-    Unnamed(String, String),
+    /// In GitHub's line for merging: these failed, and no line of them names a file the work changes; their lines; and any
+    /// jobs of GitHub's own that were cancelled when time was up and nothing failed. Names and lines are empty where the
+    /// line's time was up and no job had failed.
+    Unnamed(String, String, Option<String>),
     /// All passed, the second time.
     Passed,
     /// All has ended, and nothing failed but for jobs that were cancelled there: which, for the person.
@@ -99,10 +100,10 @@ impl Engine {
             }
             // Another service can say so in a check of its own too.
             let theirs = |r: &Run| workflow_run(r).is_none() && FAILED.contains(&r.3.as_str());
-            if late && !elsewhere && !runs.iter().any(theirs) {
-                return Ok(CiStands::Unnamed(String::new(), String::new()));
-            }
             let cancelled = cancelled_words(&runs, &jobs).filter(|_| !elsewhere);
+            if late && !elsewhere && !runs.iter().any(theirs) {
+                return Ok(CiStands::Unnamed(String::new(), String::new(), cancelled));
+            }
             return Ok(cancelled.map_or(CiStands::NoJob, CiStands::Cancelled));
         }
         // Another service's failure would stay, and one of whose lines nothing is read may be the change's.
@@ -127,7 +128,7 @@ impl Engine {
         let said = kept_of(&redact(&said));
         let mut why_not = String::new();
         if again && matches!(time, CiTime::Line(..)) {
-            return Ok(CiStands::Unnamed(names, said));
+            return Ok(CiStands::Unnamed(names, said, None));
         }
         if again {
             let ids = workflow_runs(jobs.iter());
