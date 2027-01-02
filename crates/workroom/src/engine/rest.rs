@@ -1033,6 +1033,7 @@ impl Engine {
                 }
             }
         });
+        crate::test_hooks::wait(test_hook!("WORKROOM_TEST_CUT_LOOKED_HOLD"));
         // Messages that waited for a reset: each item's first goes now, as after a turn, once the margin after the
         // reset has passed, as the cut turn does (an account whose rest has ended is free again for anything else).
         let waiting = self

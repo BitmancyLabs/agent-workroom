@@ -296,6 +296,11 @@ impl Engine {
         if !now && flow.waiting_for_person() == "held" {
             return;
         }
+        // It was promised to go after the task's cut turn, which would not start again once this one has: the clock's look
+        // takes that turn first, and this goes once it has ended.
+        if !now && after_rest && self.cut_turn_goes_first(task_id) {
+            return;
+        }
         // Git can't read the task's folder: the message waits for that, and each look asks again. Asked only here, where one
         // would go. A place in the line for room is given to others meanwhile.
         if let Some(unread) = self.unread_for_turn(&task, writer::Ask::Nothing, "person") {
@@ -326,6 +331,17 @@ impl Engine {
         }
         let whose = people::of(&next);
         people::by(whose, || self.send_now(&task, &next, from_line));
+    }
+
+    /// Whether a cut turn of the task starts at the clock's next look (`resume_tick`). Not one that was refused: that is
+    /// tried again minutes later, and the person was told that a message goes on before it. Yes where that can't be read.
+    fn cut_turn_goes_first(&self, task_id: i64) -> bool {
+        let sql = "SELECT 1 FROM resume_after_limit WHERE task_id = ?1 AND tries = 0 AND (at <= ?2 OR why = 'restart')";
+        let now = crate::clock::clock();
+        !matches!(
+            self.db(|c| db::one(c, sql, params![task_id, now])),
+            Ok(None)
+        )
     }
 
     /// A waiting message could not go: the page puts its words, and the places it replies to, back in the box.

@@ -1,0 +1,1 @@
+- "Go on in a new copy" no longer loses a turn that a restart had cut when you press it just as Workroom looks at what waits: the turn goes on first, then your message.
