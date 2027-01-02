@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-02",
+  "time": "07:41",
+  "kind": "improved",
+  "title": "An archived project comes back with its tasks",
+  "body": "When you unarchive a project, the tasks that were put away with it come back too, and the note says how many. Any task you had archived by itself before stays archived, and no work starts until you write to a task.",
+  "open": "",
+  "moved": []
+}

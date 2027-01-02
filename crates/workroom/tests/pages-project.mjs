@@ -228,6 +228,8 @@ try {
   await b.click("#pp-unarchive");
   await b.wait(`#projects .project-open[data-project="${pid}"]`, 10000);
   ok((await project()).archived_ts === 0, "Unarchive on the banner brings the project back to the side column");
+  await waitFor(async () => (await get("/api/state")).tasks.filter((t) => t.project_id === pid).every((t) => t.archived_ts === 0), "the project's tasks to come back", 10000);
+  ok(/is back, with/.test(await b.text("#toast-text")), "and brings back the tasks it took along, and says so", await b.text("#toast-text"));
 
   // Files, as a Claude project's Context tab: the tab beside Tasks; a file chosen with Add files and one dropped on
   // the list are kept for every task of the project; one is downloaded and one taken away.
